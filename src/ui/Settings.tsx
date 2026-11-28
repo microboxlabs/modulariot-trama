@@ -1,0 +1,112 @@
+import { useState } from "react";
+import type { Auth } from "../auth/useAuth";
+import { BRAND } from "../brand";
+import { isDesktop } from "../storage/storage";
+import { InfoIcon, SparkIcon, UserIcon } from "./icons";
+import { LynxWordmark, TramaMark } from "./Logo";
+import { Modal } from "./Modal";
+
+export type SettingsSection = "cuenta" | "ia" | "acerca";
+
+const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Element }[] = [
+  { id: "cuenta", label: "Cuenta", icon: UserIcon },
+  { id: "ia", label: "IA", icon: SparkIcon },
+  { id: "acerca", label: "Acerca de", icon: InfoIcon },
+];
+
+interface Props {
+  auth: Auth;
+  initial: SettingsSection;
+  onClose: () => void;
+}
+
+export function Settings({ auth, initial, onClose }: Props) {
+  const [section, setSection] = useState(initial);
+  const title = SECTIONS.find((s) => s.id === section)!.label;
+
+  return (
+    <Modal label="Configuración" className="settings" onClose={onClose}>
+      <nav className="settings-nav" aria-label="Secciones">
+        <div className="settings-heading">Configuración</div>
+        {SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            className={s.id === section ? "settings-tab on" : "settings-tab"}
+            aria-current={s.id === section ? "page" : undefined}
+            data-autofocus={s.id === section ? "" : undefined}
+            onClick={() => setSection(s.id)}
+          >
+            <s.icon />
+            {s.label}
+          </button>
+        ))}
+      </nav>
+      <section className="settings-body" aria-label={title}>
+        <h2>{title}</h2>
+        {section === "cuenta" && <AccountSection auth={auth} />}
+        {section === "ia" && (
+          <div className="empty-state">
+            <SparkIcon />
+            <p>Aún no hay un proveedor de IA conectado.</p>
+          </div>
+        )}
+        {section === "acerca" && (
+          <div className="about">
+            <TramaMark size={56} />
+            <div>
+              <div className="about-name">
+                <LynxWordmark height={15} /> <span>{BRAND.product}</span>
+              </div>
+              <dl className="fields">
+                <dt>Versión</dt>
+                <dd>{__APP_VERSION__}</dd>
+                <dt>Entorno</dt>
+                <dd>{isDesktop() ? "Aplicación de escritorio" : "Navegador (desarrollo)"}</dd>
+              </dl>
+            </div>
+          </div>
+        )}
+      </section>
+    </Modal>
+  );
+}
+
+function AccountSection({ auth }: { auth: Auth }) {
+  const { state, baseUrl, configured } = auth;
+  const server = baseUrl ?? "Sin configurar (MIOT_BASE_URL)";
+  if (state.status !== "signedIn") {
+    return (
+      <>
+        <dl className="fields">
+          <dt>Sesión</dt>
+          <dd>{state.status === "pending" ? "Esperando el navegador" : "No has iniciado sesión"}</dd>
+          <dt>Servidor</dt>
+          <dd className="mono">{server}</dd>
+        </dl>
+        {state.status !== "pending" && (
+          <button className="signin inline" disabled={!configured} onClick={auth.signIn}>
+            Iniciar sesión
+          </button>
+        )}
+      </>
+    );
+  }
+  const { name, email, organization } = state.identity;
+  return (
+    <>
+      <dl className="fields">
+        <dt>Nombre</dt>
+        <dd>{name}</dd>
+        <dt>Correo</dt>
+        <dd>{email ?? "—"}</dd>
+        <dt>Organización</dt>
+        <dd>{organization ?? "—"}</dd>
+        <dt>Servidor</dt>
+        <dd className="mono">{server}</dd>
+      </dl>
+      <button className="secondary" onClick={auth.signOut}>
+        Cerrar sesión
+      </button>
+    </>
+  );
+}

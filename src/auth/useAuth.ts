@@ -17,6 +17,8 @@ export type AuthState =
 
 const EXPIRED = "Tu sesión venció. Inicia sesión de nuevo.";
 
+export type Auth = ReturnType<typeof useAuth>;
+
 export function useAuth() {
   const config = useMemo(() => authConfig(import.meta.env), []);
   const store = useMemo(createSessionStore, []);
@@ -90,5 +92,5 @@ export function useAuth() {
     setState({ status: "signedOut" });
   }, [store]);
 
-  return { state, configured: !!config, signIn, cancel, signOut };
+  return { state, configured: !!config, baseUrl: config?.baseUrl ?? null, signIn, cancel, signOut };
 }

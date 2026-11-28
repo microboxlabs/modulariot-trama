@@ -5,7 +5,10 @@ import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { createStorage, isDesktop } from "../storage/storage";
 import { BoardCanvas } from "./BoardCanvas";
+import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
+import { Settings, type SettingsSection } from "./Settings";
+import { Shortcuts } from "./Shortcuts";
 import { LynxWordmark, TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -33,6 +36,9 @@ export function App() {
   const viewRef = useRef<BoardView | null>(null);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const discardRef = useRef<() => void>(() => {});
+  const auth = useAuth();
+  const [settings, setSettings] = useState<SettingsSection | null>(null);
+  const [shortcuts, setShortcuts] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
@@ -264,7 +270,7 @@ export function App() {
           {!shown.length && <div className="none">Sin resultados</div>}
         </nav>
 
-        <Account />
+        <Account auth={auth} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
 
       <main className="stage">
@@ -315,6 +321,8 @@ export function App() {
           </div>
         )}
       </main>
+      {settings && <Settings auth={auth} initial={settings} onClose={() => setSettings(null)} />}
+      {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
     </div>
   );
 }
