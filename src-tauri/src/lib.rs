@@ -1,18 +1,33 @@
 mod claude;
+pub mod mcp;
 mod secrets;
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_oauth::init())
+        .setup(|app| {
+            if let Err(e) = mcp::host::start(app.handle()) {
+                eprintln!("Trama MCP host did not start: {e}");
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             secrets::session_read,
             secrets::session_write,
             secrets::session_delete,
-            claude::claude_detect
+            claude::claude_detect,
+            mcp::host::mcp_ready,
+            mcp::host::mcp_reply,
+            mcp::host::mcp_bridge
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the app");
+        .build(tauri::generate_context!())
+        .expect("error while building the app");
+    app.run(|_, event| {
+        if let tauri::RunEvent::Exit = event {
+            mcp::host::stop();
+        }
+    });
 }

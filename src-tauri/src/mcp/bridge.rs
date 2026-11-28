@@ -1,0 +1,136 @@
+//! `trama mcp`: the stdio MCP server that AI apps launch. It answers
+//! initialize, tools/list and the reference itself, and forwards every board
+//! tool call to the running Trama window over the loopback channel.
+
+use super::channel::{self, Call, Reply};
+use super::tools;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListResourcesResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    Resource, ResourceContents, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
+use serde_json::{json, Value};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+type Forward = Arc<dyn Fn(Call) -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Bridge {
+    forward: Forward,
+}
+
+impl Bridge {
+    pub fn to_app() -> Self {
+        Self::with_forward(Arc::new(|call| Box::pin(async move { channel::send(channel::read_endpoint(), call).await })))
+    }
+
+    pub fn with_forward(forward: Forward) -> Self {
+        Self { forward }
+    }
+}
+
+pub fn result(tool: &str, reply: Reply) -> CallToolResult {
+    if reply.get("error").is_some() {
+        return CallToolResult::structured_error(reply);
+    }
+    let ok = reply.get("ok").cloned().unwrap_or(Value::Null);
+    if tool == "board_snapshot" {
+        if let Some(data) = ok.get("image").and_then(Value::as_str) {
+            let mut meta = ok.clone();
+            if let Some(m) = meta.as_object_mut() {
+                m.remove("image");
+            }
+            return CallToolResult::success(vec![
+                ContentBlock::image(data.to_string(), "image/png"),
+                ContentBlock::text(meta.to_string()),
+            ]);
+        }
+    }
+    CallToolResult::structured(ok)
+}
+
+fn client_name(context: &RequestContext<RoleServer>) -> String {
+    context
+        .peer
+        .peer_info()
+        .map(|p| p.client_info.title.clone().unwrap_or_else(|| p.client_info.name.clone()))
+        .unwrap_or_else(|| "AI".into())
+}
+
+impl ServerHandler for Bridge {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
+            .with_server_info(Implementation::new("trama", env!("CARGO_PKG_VERSION")))
+            .with_instructions(tools::INSTRUCTIONS)
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(tools::all()))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let name = request.name.to_string();
+        if !tools::known(&name) {
+            return Ok(result(&name, channel::error("unknown_tool", &format!("Trama has no tool named {name}."))).into());
+        }
+        if tools::is_local(&name) {
+            return Ok(CallToolResult::success(vec![ContentBlock::text(tools::REFERENCE)]).into());
+        }
+        let args = request.arguments.map(Value::Object).unwrap_or_else(|| json!({}));
+        let call = Call { tool: name.clone(), args, client: client_name(&context) };
+        Ok(result(&name, (self.forward)(call).await).into())
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult::with_all_items(vec![Resource::new(tools::REFERENCE_URI, "board_reference")
+            .with_title("Trama board reference")
+            .with_description("Board format, node kinds, coordinates, layout guidance and workflow.")
+            .with_mime_type("text/markdown")]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        if request.uri != tools::REFERENCE_URI {
+            return Err(ErrorData::resource_not_found(format!("No resource {}", request.uri), None));
+        }
+        Ok(ReadResourceResult::new(vec![
+            ResourceContents::text(tools::REFERENCE, tools::REFERENCE_URI).with_mime_type("text/markdown")
+        ])
+        .into())
+    }
+}
+
+pub fn run() -> i32 {
+    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(_) => return 1,
+    };
+    rt.block_on(async {
+        match Bridge::to_app().serve(rmcp::transport::stdio()).await {
+            Ok(service) => {
+                let _ = service.waiting().await;
+                0
+            }
+            Err(_) => 1,
+        }
+    })
+}
