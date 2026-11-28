@@ -237,7 +237,7 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
                   busy={snap.busy[a.id]}
                   error={snap.error?.id === a.id ? snap.error.message : null}
                   index={i}
-                  onConnect={() => apps.connect(a.id).then(() => apps.setActive(a.id))}
+                  onConnect={() => apps.connect(a.id)}
                   onPick={() => apps.setActive(a.id)}
                   apps={apps}
                 />
