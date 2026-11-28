@@ -3,7 +3,7 @@ import { BRAND } from "../brand";
 import { emptyBoard, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
-import { AiApps, appInfo, createAppsBackend } from "../ai/apps";
+import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createStorage, isDesktop } from "../storage/storage";
@@ -18,24 +18,6 @@ import { Shortcuts } from "./Shortcuts";
 import { LynxWordmark, TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
-const NO_AI = "trama:without-ai";
-
-function readFlag(key: string) {
-  try {
-    return localStorage.getItem(key) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeFlag(key: string, on: boolean) {
-  try {
-    if (on) localStorage.setItem(key, "1");
-    else localStorage.removeItem(key);
-  } catch {
-    // a remembered choice is a convenience
-  }
-}
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
 
 function ago(iso: string) {
@@ -65,14 +47,14 @@ export function App() {
   useEffect(() => void apps.detect(), [apps]);
   const appsSnap = useSyncExternalStore(apps.subscribe, apps.get);
   const activeApp = useMemo(() => apps.activeApp(), [apps, appsSnap]);
-  const aiLabel = activeApp ? `${appInfo(activeApp).name} · conectada` : null;
+  const activeReady = !!activeApp && !unusable(apps.status(activeApp));
+  const aiLabel = activeApp ? `${appInfo(activeApp).name} · ${activeReady ? "conectada" : "sin conectar"}` : null;
+  const anyConnected = useMemo(() => apps.connectedApps().length > 0, [apps, appsSnap]);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState("");
-  const [onboarding, setOnboarding] = useState<"auto" | "open" | "closed">(() =>
-    readFlag(NO_AI) ? "closed" : "auto",
-  );
+  const [onboarding, setOnboarding] = useState<"auto" | "open" | "closed">("auto");
   const showOnboarding =
-    onboarding === "open" || (onboarding === "auto" && !!appsSnap.status && !activeApp);
+    onboarding === "open" || (onboarding === "auto" && !!appsSnap.status && !appsSnap.withoutAi && !anyConnected);
   useEffect(() => {
     if (onboarding === "auto" && showOnboarding) setOnboarding("open");
   }, [onboarding, showOnboarding]);
@@ -432,7 +414,7 @@ export function App() {
             pending={pending}
             onDismiss={() => setOnboarding("closed")}
             onWithoutAi={() => {
-              writeFlag(NO_AI, true);
+              apps.setWithoutAi(true);
               setOnboarding("closed");
             }}
             onDone={() => {
@@ -448,6 +430,9 @@ export function App() {
         <Composer
           apps={apps}
           activeApp={activeApp}
+          activeReady={activeReady}
+          connectedApps={apps.connectedApps()}
+          onPick={(id) => apps.setActive(id)}
           activity={activity}
           board={doc ? { id: doc.id, title: doc.title } : null}
           draft={draft}
@@ -455,11 +440,11 @@ export function App() {
           onNewNote={() => viewRef.current?.addNoteAtCenter()}
           onNewBoard={create}
           onConnect={(prompt) => {
-            if (activeApp && !prompt) {
+            if (anyConnected && !prompt) {
               setSettings("ia");
               return;
             }
-            writeFlag(NO_AI, false);
+            apps.setWithoutAi(false);
             if (prompt) setPending(prompt);
             setOnboarding("open");
           }}

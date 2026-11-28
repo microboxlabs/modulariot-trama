@@ -9,6 +9,10 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 interface Props {
   apps: AiApps;
   activeApp: AppId | null;
+  /** The chosen app is connected (or not yet known to be disconnected). */
+  activeReady: boolean;
+  connectedApps: AppId[];
+  onPick: (id: AppId) => void;
   activity: ActivityLog;
   board: { id: string; title: string } | null;
   /** Text the onboarding handed back after the person connected an app. */
@@ -27,9 +31,10 @@ export function promptFor(text: string, board: { id: string; title: string } | n
   return `${text}\n\n(Trama: trabaja en la pizarra «${board.title}», id ${board.id}, que tengo abierta. Usa las herramientas de Trama.)`;
 }
 
-export function Composer({ apps, activeApp, activity, board, draft, onDraft, onNewNote, onNewBoard, onConnect, onToast }: Props) {
+export function Composer({ apps, activeApp, activeReady, connectedApps, onPick, activity, board, draft, onDraft, onNewNote, onNewBoard, onConnect, onToast }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState(false);
+  const [targets, setTargets] = useState(false);
   const [waiting, setWaiting] = useState<{ app: AppId; since: number } | null>(null);
   const [sending, setSending] = useState(false);
   const last = useSyncExternalStore(activity.subscribe, activity.get);
@@ -69,7 +74,7 @@ export function Composer({ apps, activeApp, activity, board, draft, onDraft, onN
   const send = async () => {
     const text = draft.trim();
     if (!text || sending) return;
-    if (!activeApp) {
+    if (!activeApp || !activeReady) {
       onConnect(text);
       return;
     }
@@ -97,9 +102,11 @@ export function Composer({ apps, activeApp, activity, board, draft, onDraft, onN
 
   const placeholder = waiting
     ? `Esperando a ${appInfo(waiting.app).name}…`
-    : name
+    : name && activeReady
       ? `Pídele algo a ${name}`
-      : "Escribe lo que quieres ver en la pizarra";
+      : name
+        ? `Escribe; luego conectamos ${name}`
+        : "Escribe lo que quieres ver en la pizarra";
 
   return (
     <div className={waiting ? "composer waiting" : "composer"}>
@@ -124,10 +131,36 @@ export function Composer({ apps, activeApp, activity, board, draft, onDraft, onN
           <path d="M8 3v10M3 8h10" />
         </svg>
       </button>
-      {waiting && (
+      {waiting ? (
         <span className="composer-wait" aria-hidden="true">
           <AppMark id={waiting.app} size={22} />
         </span>
+      ) : activeApp ? (
+        <button
+          className={activeReady ? "composer-target" : "composer-target off"}
+          aria-haspopup="menu"
+          aria-expanded={targets}
+          title={activeReady ? `Tus mensajes van a ${name}` : `${name} no está conectada`}
+          onClick={() => setTargets((v) => !v)}
+        >
+          <AppMark id={activeApp} size={20} dim={!activeReady} />
+          <span>{name}</span>
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="m4 6 4 4 4-4" />
+          </svg>
+        </button>
+      ) : null}
+      {targets && activeApp && (
+        <PlusMenu
+          onClose={() => setTargets(false)}
+          items={[
+            ...connectedApps.map((id): [string, () => void] => [
+              `${id === activeApp ? "✓ " : ""}${appInfo(id).name}`,
+              () => onPick(id),
+            ]),
+            ["Apps de IA…", () => onConnect("")],
+          ]}
+        />
       )}
       <textarea
         ref={field}

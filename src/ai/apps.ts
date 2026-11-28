@@ -124,6 +124,14 @@ export interface Changed {
   backup: string | null;
 }
 
+/** The person's choices, persisted by the shell (desktop) or the browser. */
+export interface Prefs {
+  /** The app the composer sends to; set only by the person or adopted once when none was set. */
+  active?: AppId | null;
+  /** "Seguir sin IA": the onboarding does not open by itself. */
+  withoutAi?: boolean;
+}
+
 export interface AppsBackend {
   readonly simulated: boolean;
   detect(): Promise<AppStatus[]>;
@@ -133,6 +141,8 @@ export interface AppsBackend {
   /** Hands the prompt to the app; `prefilled` is false when the person must paste it. */
   send(id: AppId, prompt: string): Promise<{ prefilled: boolean }>;
   openPage(url: string): Promise<void>;
+  readPrefs(): Promise<Prefs>;
+  writePrefs(p: Prefs): Promise<void>;
 }
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>) =>
@@ -146,15 +156,19 @@ class DesktopBackend implements AppsBackend {
   login = (id: AppId) => invoke<void>("ai_app_login", { id });
   send = (id: AppId, prompt: string) => invoke<{ prefilled: boolean }>("ai_send", { id, prompt });
   openPage = async (url: string) => (await import("@tauri-apps/plugin-opener")).openUrl(url);
+  readPrefs = () => invoke<Prefs>("ai_prefs_read");
+  writePrefs = (prefs: Prefs) => invoke<void>("ai_prefs_write", { prefs });
 }
+
+const PREFS_KEY = "trama:ai-prefs";
 
 /** Browser dev build: no access to the machine, so apps are simulated in memory. */
 class SimulatedBackend implements AppsBackend {
   readonly simulated = true;
   private state: AppStatus[] = APPS.map((a) => ({
     id: a.id,
-    installed: a.id === "claude-desktop" || a.id === "claude-code",
-    version: a.id === "claude-desktop" ? "simulado" : a.id === "claude-code" ? "simulado" : null,
+    installed: a.id === "claude-desktop" || a.id === "claude-code" || a.id === "codex",
+    version: ["claude-desktop", "claude-code", "codex"].includes(a.id) ? "simulado" : null,
     signedIn: a.id === "claude-code" ? true : null,
     account: null,
     registration: "no",
@@ -173,11 +187,28 @@ class SimulatedBackend implements AppsBackend {
   login = async (id: AppId) => void this.set(id, { signedIn: true });
   send = async () => ({ prefilled: false });
   openPage = async (url: string) => void window.open(url, "_blank", "noopener");
+  readPrefs = async (): Promise<Prefs> => {
+    try {
+      return JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Prefs;
+    } catch {
+      return {};
+    }
+  };
+  writePrefs = async (p: Prefs) => {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+    } catch {
+      // the browser build keeps choices only as a convenience
+    }
+  };
 }
 
 export const createAppsBackend = (): AppsBackend => (isDesktop() ? new DesktopBackend() : new SimulatedBackend());
 
 export const connected = (s: AppStatus | undefined) => !!s && s.installed && s.registration === "yes";
+
+/** Detection says positively that the app cannot receive prompts (not a transient "unknown"). */
+export const unusable = (s: AppStatus | undefined) => !!s && (!s.installed || s.registration === "no" || s.registration === "other");
 
 const ORDER: AppId[] = APPS.map((a) => a.id);
 
@@ -188,17 +219,8 @@ export interface AppsSnapshot {
   error: { id: AppId; message: string } | null;
   backup: { id: AppId; path: string } | null;
   active: AppId | null;
+  withoutAi: boolean;
   simulated: boolean;
-}
-
-const ACTIVE_KEY = "trama:ai-active";
-
-function readActive(): AppId | null {
-  try {
-    return localStorage.getItem(ACTIVE_KEY) as AppId | null;
-  } catch {
-    return null;
-  }
 }
 
 /** Apps on this machine, Trama's registration in each, and which one the composer sends to. */
@@ -206,9 +228,14 @@ export class AiApps {
   private snap: AppsSnapshot;
   private listeners = new Set<() => void>();
   private watching: number | null = null;
+  private loaded: Promise<void>;
 
   constructor(private backend: AppsBackend) {
-    this.snap = { status: null, detecting: false, busy: {}, error: null, backup: null, active: readActive(), simulated: backend.simulated };
+    this.snap = { status: null, detecting: false, busy: {}, error: null, backup: null, active: null, withoutAi: false, simulated: backend.simulated };
+    this.loaded = backend.readPrefs().then(
+      (p) => this.patch({ active: p.active && ORDER.includes(p.active) ? p.active : null, withoutAi: !!p.withoutAi }),
+      () => {},
+    );
   }
 
   subscribe = (fn: () => void) => {
@@ -222,19 +249,26 @@ export class AiApps {
     return this.snap.status?.find((s) => s.id === id);
   }
 
-  /** The app prompts go to: the chosen one if still connected, else the first connected. */
+  /** The app the person chose. Detection never changes it. */
   activeApp(): AppId | null {
-    const { active } = this.snap;
-    if (active && connected(this.status(active))) return active;
-    return ORDER.find((id) => connected(this.status(id))) ?? null;
+    return this.snap.active;
+  }
+
+  connectedApps(): AppId[] {
+    return ORDER.filter((id) => connected(this.status(id)));
   }
 
   async detect() {
+    await this.loaded;
     this.patch({ detecting: true });
     try {
       this.patch({ status: await this.backend.detect() });
+      if (!this.snap.active) {
+        const first = this.connectedApps()[0];
+        if (first) this.setActive(first);
+      }
     } catch (e) {
-      this.patch({ error: { id: "claude-desktop", message: message(e) } });
+      this.patch({ error: { id: ORDER[0], message: message(e) } });
     } finally {
       this.patch({ detecting: false });
     }
@@ -255,13 +289,15 @@ export class AiApps {
     this.watching = null;
   }
 
+  /** Registers Trama in the app. It becomes the target only if the person had none. */
   async connect(id: AppId) {
     await this.change(id, "connect", () => this.backend.connect(id));
-    if (connected(this.status(id)) && !connected(this.status(this.snap.active ?? id))) this.setActive(id);
+    if (!this.snap.active && connected(this.status(id))) this.setActive(id);
   }
 
-  disconnect(id: AppId) {
-    return this.change(id, "disconnect", () => this.backend.disconnect(id));
+  async disconnect(id: AppId) {
+    await this.change(id, "disconnect", () => this.backend.disconnect(id));
+    if (this.snap.active === id && !connected(this.status(id))) this.setActive(null);
   }
 
   async login(id: AppId) {
@@ -285,17 +321,21 @@ export class AiApps {
   }
 
   setActive(id: AppId | null) {
-    try {
-      if (id) localStorage.setItem(ACTIVE_KEY, id);
-      else localStorage.removeItem(ACTIVE_KEY);
-    } catch {
-      // a remembered choice is a convenience
-    }
     this.patch({ active: id });
+    void this.savePrefs();
+  }
+
+  setWithoutAi(on: boolean) {
+    this.patch({ withoutAi: on });
+    void this.savePrefs();
   }
 
   dismissNotice() {
     this.patch({ error: null, backup: null });
+  }
+
+  private savePrefs() {
+    return this.backend.writePrefs({ active: this.snap.active, withoutAi: this.snap.withoutAi }).catch(() => {});
   }
 
   private async change(id: AppId, kind: "connect" | "disconnect", run: () => Promise<Changed>) {
