@@ -3,6 +3,7 @@ import { BRAND } from "../brand";
 import { emptyBoard, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
+import { AiApps, appInfo, createAppsBackend } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createStorage, isDesktop } from "../storage/storage";
@@ -40,7 +41,11 @@ export function App() {
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const discardRef = useRef<() => void>(() => {});
   const auth = useAuth();
-  const aiLabel: string | null = null;
+  const apps = useMemo(() => new AiApps(createAppsBackend()), []);
+  useEffect(() => void apps.detect(), [apps]);
+  const appsSnap = useSyncExternalStore(apps.subscribe, apps.get);
+  const activeApp = useMemo(() => apps.activeApp(), [apps, appsSnap]);
+  const aiLabel = activeApp ? `${appInfo(activeApp).name} · conectada` : null;
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -402,7 +407,7 @@ export function App() {
           </div>
         )}
       </main>
-      {settings && <Settings auth={auth} initial={settings} onClose={() => setSettings(null)} />}
+      {settings && <Settings auth={auth} apps={apps} initial={settings} onClose={() => setSettings(null)} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
     </div>
   );

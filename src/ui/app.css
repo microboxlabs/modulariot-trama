@@ -335,3 +335,37 @@ kbd {
   background: var(--brandInk); color: #fff; font-size: 12.5px;
   animation: rise-in var(--mid) var(--ease-out);
 }
+
+.ai-intro { margin: -6px 0 6px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.ai-list { align-items: stretch; gap: 8px; }
+.ai-list > .link { align-self: flex-start; }
+.app-row {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start;
+  padding: 12px 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line);
+  transition: box-shadow var(--mid) var(--ease), background-color var(--mid) var(--ease);
+}
+.app-row.on { box-shadow: 0 0 0 1px rgba(63, 143, 90, 0.35); }
+.app-mark {
+  display: grid; place-items: center; border-radius: 10px; flex: none;
+  font-weight: 700; letter-spacing: -0.02em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.app-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.app-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.app-name { font-size: 13.5px; font-weight: 650; color: var(--ink); }
+.app-sub { font-size: 12.5px; color: var(--muted); }
+.app-pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--active); color: var(--ink); }
+.app-pill.ok { background: rgba(63, 143, 90, 0.12); color: #2f6f45; }
+.app-note { margin: 4px 0 0; font-size: 12px; color: var(--ink); }
+.app-note code, .install-cmd { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.app-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.install { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.install-cmd { padding: 3px 7px; border-radius: 6px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); }
+.primary {
+  height: 32px; padding: 0 14px; border-radius: 9px; font-size: 13px; font-weight: 600;
+  background: var(--accent); color: #fff;
+  transition: filter var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.primary:hover { filter: brightness(1.05); }
+.primary:active { transform: scale(0.98); }
+.primary:disabled { opacity: 0.55; cursor: default; transform: none; }
+.primary.small { height: 30px; padding: 0 12px; font-size: 12.5px; }

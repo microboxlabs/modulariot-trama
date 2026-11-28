@@ -1,4 +1,5 @@
-mod claude;
+mod ai;
+mod apps;
 pub mod mcp;
 mod secrets;
 
@@ -18,7 +19,11 @@ pub fn run() {
             secrets::session_read,
             secrets::session_write,
             secrets::session_delete,
-            claude::claude_detect,
+            ai::ai_apps_detect,
+            ai::ai_app_connect,
+            ai::ai_app_disconnect,
+            ai::ai_app_login,
+            ai::ai_send,
             mcp::host::mcp_ready,
             mcp::host::mcp_reply,
             mcp::host::mcp_bridge
