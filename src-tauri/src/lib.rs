@@ -1,6 +1,7 @@
 use tauri::Manager;
 mod ai;
 pub mod apps;
+mod attachments;
 pub mod mcp;
 mod prefs;
 mod projects;
@@ -26,10 +27,16 @@ pub fn run() {
             }
             app.manage(reg);
             app.manage(sessions::Sessions::default());
+            app.manage(attachments::Attachments::default());
             if let Err(e) = mcp::host::start(app.handle()) {
                 eprintln!("Trama MCP host did not start: {e}");
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                attachments::on_drop(window.app_handle(), paths);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             secrets::session_read,
@@ -41,6 +48,10 @@ pub fn run() {
             ai::ai_app_disconnect,
             ai::ai_send,
             ai::pty_start,
+            ai::session_index_read,
+            ai::session_index_write,
+            attachments::attachments_pick,
+            attachments::attachments_commit,
             ai::pty_write,
             ai::pty_resize,
             ai::pty_stop,

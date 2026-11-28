@@ -52,6 +52,47 @@ pub struct Launch {
     pub args: Vec<String>,
 }
 
+/// Per-launch choices from the composer, validated before they become arguments.
+#[derive(Default, Clone, Debug)]
+pub struct Options {
+    pub model: Option<String>,
+    /// Resume this session id instead of starting a new one.
+    pub resume: Option<String>,
+    /// Id to give a new session, for CLIs that accept one.
+    pub session_id: Option<String>,
+    /// Project-relative image paths to attach to the initial prompt, for CLIs with an image flag.
+    pub images: Vec<String>,
+}
+
+pub fn valid_model(m: &str) -> bool {
+    !m.is_empty() && m.len() <= 60 && m.chars().all(|c| c.is_ascii_alphanumeric() || " ._-()[]".contains(c))
+}
+
+pub fn valid_session_id(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn valid_rel(p: &str) -> bool {
+    !p.is_empty() && !p.starts_with('/') && !p.split('/').any(|s| s == ".." || s.is_empty())
+}
+
+impl Options {
+    pub fn check(&self) -> Result<(), String> {
+        if self.model.as_deref().is_some_and(|m| !valid_model(m)) {
+            return Err("Modelo no válido.".into());
+        }
+        for id in [&self.resume, &self.session_id].into_iter().flatten() {
+            if !valid_session_id(id) {
+                return Err("Identificador de sesión no válido.".into());
+            }
+        }
+        if self.images.iter().any(|p| !valid_rel(p)) {
+            return Err("Ruta de imagen no válida.".into());
+        }
+        Ok(())
+    }
+}
+
 pub fn session_dir(project_id: &str) -> Result<PathBuf, String> {
     dirs::data_dir()
         .map(|d| d.join(IDENTIFIER).join("sessions").join(project_id))
@@ -90,8 +131,18 @@ fn shell_quote(s: &str) -> String {
 /// The command line for each CLI, using its documented way to take an initial prompt
 /// and, where it has one, a session-scoped way to load Trama's MCP server.
 pub fn launch(app: AppId, exe: &Path, dir: &Path, project_name: &str, prompt: Option<&str>, mode: Mode) -> Result<Launch, String> {
+    launch_with(app, exe, dir, project_name, prompt, mode, &Options::default())
+}
+
+pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, prompt: Option<&str>, mode: Mode, o: &Options) -> Result<Launch, String> {
+    o.check()?;
     let bin = |name: &str| apps::find_bin(name).ok_or_else(|| format!("{name} no está instalado."));
     let mut args: Vec<String> = vec![];
+    let model = |flag: &str, args: &mut Vec<String>| {
+        if let Some(m) = &o.model {
+            args.extend([flag.to_string(), m.clone()]);
+        }
+    };
     let program = match app {
         AppId::ClaudeCode => {
             let program = bin("claude")?;
@@ -111,8 +162,15 @@ pub fn launch(app: AppId, exe: &Path, dir: &Path, project_name: &str, prompt: Op
                 "--mcp-config".into(),
                 mcp.to_string_lossy().into_owned(),
             ]);
-            if mode == Mode::Continue {
-                args.push("--continue".into());
+            model("--model", &mut args);
+            match (&o.resume, mode) {
+                (Some(id), _) => args.extend(["--resume".into(), id.clone()]),
+                (None, Mode::Continue) => args.push("--continue".into()),
+                _ => {
+                    if let Some(id) = &o.session_id {
+                        args.extend(["--session-id".into(), id.clone()]);
+                    }
+                }
             }
             program
         }
@@ -127,8 +185,14 @@ pub fn launch(app: AppId, exe: &Path, dir: &Path, project_name: &str, prompt: Op
                 "-c".into(),
                 "mcp_servers.trama.args=[\"mcp\"]".into(),
             ]);
-            if mode == Mode::Continue {
-                args.extend(["resume".into(), "--last".into()]);
+            model("--model", &mut args);
+            for img in &o.images {
+                args.extend(["--image".into(), img.clone()]);
+            }
+            match (&o.resume, mode) {
+                (Some(id), _) => args.extend(["resume".into(), id.clone()]),
+                (None, Mode::Continue) => args.extend(["resume".into(), "--last".into()]),
+                _ => {}
             }
             program
         }
@@ -138,6 +202,9 @@ pub fn launch(app: AppId, exe: &Path, dir: &Path, project_name: &str, prompt: Op
                 return Ok(Launch { program, args: vec!["login".into()] });
             }
             args.extend(["--additional-mcp-config".into(), mcp_config(exe).to_string()]);
+            for img in &o.images {
+                args.extend(["--attachment".into(), img.clone()]);
+            }
             if mode == Mode::Continue {
                 args.push("--continue".into());
             }
@@ -148,8 +215,9 @@ pub fn launch(app: AppId, exe: &Path, dir: &Path, project_name: &str, prompt: Op
         }
         AppId::Gemini | AppId::Antigravity => {
             let program = bin(if app == AppId::Gemini { "gemini" } else { "agy" })?;
-            if mode == Mode::Continue && app == AppId::Antigravity {
-                args.push("--continue".into());
+            model("--model", &mut args);
+            if mode == Mode::Continue {
+                args.extend(if app == AppId::Antigravity { vec!["--continue".into()] } else { vec!["--resume".into(), "latest".into()] });
             }
             if let Some(p) = prompt {
                 args.extend(["-i".into(), p.into()]);
@@ -161,8 +229,14 @@ pub fn launch(app: AppId, exe: &Path, dir: &Path, project_name: &str, prompt: Op
             if mode == Mode::Login {
                 return Ok(Launch { program, args: vec!["login".into()] });
             }
-            if mode == Mode::Continue {
-                args.push("--continue".into());
+            match (&o.resume, mode) {
+                (Some(id), _) => args.extend(["--resume".into(), id.clone()]),
+                (None, Mode::Continue) => args.push("--continue".into()),
+                _ => {
+                    if let Some(id) = &o.session_id {
+                        args.extend(["--session-id".into(), id.clone()]);
+                    }
+                }
             }
             program
         }
@@ -435,6 +509,18 @@ mod tests {
         assert_eq!(&l.args[n - 2..], ["--", "hola"]);
         assert!(l.args.windows(2).any(|w| w[0] == "--remote-control" && w[1] == "Trama · P"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn launch_options_are_validated() {
+        assert!(Options { model: Some("sonnet".into()), ..Default::default() }.check().is_ok());
+        assert!(Options { model: Some("Claude Opus 5.5 (thinking)".into()), ..Default::default() }.check().is_ok());
+        assert!(Options { model: Some("x; rm -rf /".into()), ..Default::default() }.check().is_err());
+        assert!(Options { resume: Some("e4bd7f67-4a5a-47c7-842e-5c7d50522efa".into()), ..Default::default() }.check().is_ok());
+        assert!(Options { resume: Some("../x".into()), ..Default::default() }.check().is_err());
+        assert!(Options { images: vec!["adjuntos/2026-11-28/a.png".into()], ..Default::default() }.check().is_ok());
+        assert!(Options { images: vec!["../secret.png".into()], ..Default::default() }.check().is_err());
+        assert!(Options { images: vec!["/etc/a.png".into()], ..Default::default() }.check().is_err());
     }
 
     #[test]

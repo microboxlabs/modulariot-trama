@@ -151,6 +151,10 @@ pub async fn pty_start<R: tauri::Runtime>(
     mode: String,
     cols: u16,
     rows: u16,
+    model: Option<String>,
+    resume: Option<String>,
+    session_id: Option<String>,
+    images: Option<Vec<String>>,
 ) -> Result<Started, String> {
     use tauri::Manager;
     let id = AppId::parse(&app)?;
@@ -162,7 +166,8 @@ pub async fn pty_start<R: tauri::Runtime>(
     };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = crate::sessions::session_dir(&project)?;
-    let launch = crate::sessions::launch(id, &exe, &dir, &name, prompt.as_deref(), crate::sessions::Mode::parse(&mode))?;
+    let opts = crate::sessions::Options { model, resume, session_id, images: images.unwrap_or_default() };
+    let launch = crate::sessions::launch_with(id, &exe, &dir, &name, prompt.as_deref(), crate::sessions::Mode::parse(&mode), &opts)?;
     let sessions = handle.state::<crate::sessions::Sessions>();
     let run = sessions.start(&handle, &project, &root, launch, id, cols.max(20), rows.max(5))?;
     Ok(Started { run })
@@ -181,6 +186,25 @@ pub fn pty_resize(sessions: tauri::State<'_, crate::sessions::Sessions>, project
 #[tauri::command]
 pub fn pty_stop(sessions: tauri::State<'_, crate::sessions::Sessions>, project: String) {
     sessions.stop(&project);
+}
+
+/// The project's session list, kept by Trama in its own app data.
+#[tauri::command]
+pub fn session_index_read(project: String) -> Result<String, String> {
+    if !crate::projects::valid_board_id(&project) {
+        return Err("Proyecto no válido.".into());
+    }
+    Ok(std::fs::read_to_string(crate::sessions::session_dir(&project)?.join("index.json")).unwrap_or_else(|_| "[]".into()))
+}
+
+#[tauri::command]
+pub fn session_index_write(project: String, text: String) -> Result<(), String> {
+    if !crate::projects::valid_board_id(&project) || serde_json::from_str::<Vec<serde_json::Value>>(&text).is_err() {
+        return Err("Índice no válido.".into());
+    }
+    let dir = crate::sessions::session_dir(&project)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("index.json"), text).map_err(|e| e.to_string())
 }
 
 /// Opens the person's own terminal in the project folder with the app's CLI.
