@@ -118,9 +118,6 @@ export function App() {
       } else if (mod && key === "y") {
         e.preventDefault();
         store?.redo();
-      } else if (key === "backspace" || key === "delete") {
-        e.preventDefault();
-        viewRef.current?.deleteSelected();
       } else if (mod && key === "0") {
         e.preventDefault();
         viewRef.current?.fit();

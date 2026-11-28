@@ -106,6 +106,6 @@ export function noteNode(cx: number, cy: number, z: number): BoardNode {
     w,
     h,
     z,
-    spec: { text: "Nota" },
+    spec: { text: "" },
   };
 }

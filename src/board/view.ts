@@ -1,5 +1,23 @@
 import { FONT, THEME } from "../theme";
-import { noteNode, topZ, type BoardNode } from "./document";
+import { copySelection, instantiate, type Clip } from "./clipboard";
+import { newId, noteNode, topZ, type BoardNode, type Rect } from "./document";
+import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
+import {
+  CORNERS,
+  SIDES,
+  cornerPoint,
+  hitCorner,
+  hitSide,
+  marquee,
+  rectFrom,
+  resizeRect,
+  sidePoint,
+  NORMAL,
+  topHit,
+  type Corner,
+  type Point,
+  type Side,
+} from "./geometry";
 import {
   DRAG_SPRING,
   SETTLE_SPRING,
@@ -13,8 +31,10 @@ import {
   springAtRest,
   stepSpring,
   type Flight,
+  type Spring1,
 } from "./motion";
 import type { BoardStore } from "./store";
+import { clampLines, wrapText } from "./text";
 
 export interface PerfStats {
   renders: number;
@@ -33,20 +53,49 @@ const EXIT_S = 0.28;
 const OPEN_STAGGER_S = 0.014;
 const OPEN_STAGGER_MAX_S = 0.35;
 const ENTER_RISE = 18;
-const ACCENT = THEME.accent;
+const DRAG_THRESHOLD = 3;
+const CORNER_TOL = 7;
+const PORT_OFFSET = 14;
+const PORT_TOL = 8;
+const EDGE_TOL = 6;
+const NUDGE = 1;
+const NUDGE_BIG = 10;
+const PASTE_STEP = 24;
 
-interface Drag {
-  id: string;
-  offX: number;
-  offY: number;
-  x: number;
-  y: number;
-  moved: boolean;
-}
+const PAD_X = 14;
+const PAD_TOP = 14;
+const PAD_BOTTOM = 12;
+const FONT_PX = 14;
+const LINE_H = 20;
+const NOTE_FONT = `500 ${FONT_PX}px ${FONT}`;
+const EDGE_INK = "rgba(19, 39, 61, 0.34)";
+const EDGE_INK_HOVER = "rgba(19, 39, 61, 0.6)";
+
+let clipboard: Clip | null = null;
+let pasteCount = 0;
+
+type Gesture =
+  | { kind: "none" }
+  | { kind: "pan"; x: number; y: number; t: number }
+  | {
+      kind: "move";
+      ids: string[];
+      start: Map<string, Point>;
+      origin: Point;
+      dx: number;
+      dy: number;
+      moved: boolean;
+      clickId: string | null;
+    }
+  | { kind: "resize"; id: string; corner: Corner; start: Rect; origin: Point; rect: Rect }
+  | { kind: "connect"; from: string; side: Side; to: Point; target: string | null }
+  | { kind: "marquee"; origin: Point; to: Point; base: Set<string> };
 
 interface Anim {
-  x: { p: number; v: number };
-  y: { p: number; v: number };
+  x: Spring1;
+  y: Spring1;
+  w: Spring1;
+  h: Spring1;
   hover: number;
   sel: number;
   rot: number;
@@ -59,12 +108,22 @@ interface Ghost {
   removedAt: number;
 }
 
+interface TextLayout {
+  key: string;
+  lines: string[];
+  widths: number[];
+}
+
 const now = () => performance.now() / 1000;
+const isField = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
 
 function newAnim(n: BoardNode, born: number, rise: number): Anim {
   return {
     x: { p: n.x, v: 0 },
     y: { p: n.y + rise, v: 0 },
+    w: { p: n.w, v: 0 },
+    h: { p: n.h, v: 0 },
     hover: 0,
     sel: 0,
     rot: 0,
@@ -72,7 +131,9 @@ function newAnim(n: BoardNode, born: number, rise: number): Anim {
   };
 }
 
-/** Draws one board on a 2D canvas and turns pointer input into store edits. */
+const animRect = (a: Anim): Rect => ({ x: a.x.p, y: a.y.p, w: a.w.p, h: a.h.p });
+
+/** Draws one board on a 2D canvas and turns pointer and keyboard input into store edits. */
 export class BoardView {
   private ctx: CanvasRenderingContext2D;
   private cam = { x: 0, y: 0, k: 1 };
@@ -84,15 +145,22 @@ export class BoardView {
   private dpr = 1;
   private raf = 0;
   private lastTick = 0;
-  private selected: string | null = null;
+  private selected = new Set<string>();
+  private selectedEdges = new Set<string>();
   private hovered: string | null = null;
-  private drag: Drag | null = null;
-  private pan: { x: number; y: number; t: number } | null = null;
-  private down: { x: number; y: number } | null = null;
+  private hoveredEdge: string | null = null;
+  private hoveredPort: Side | null = null;
+  private gesture: Gesture = { kind: "none" };
+  private down: Point | null = null;
+  private space = false;
   private gestureK = 1;
   private anim = new Map<string, Anim>();
+  private edgeBorn = new Map<string, number>();
   private ghosts: Ghost[] = [];
   private lastSeen = new Map<string, BoardNode>();
+  private text = new Map<string, TextLayout>();
+  private editingId: string | null = null;
+  private editor: HTMLTextAreaElement;
   private reduced = false;
   private renderMs: number[] = [];
   private visible = 0;
@@ -111,6 +179,7 @@ export class BoardView {
     motion.addEventListener("change", (e) => (this.reduced = e.matches), {
       signal: this.abort.signal,
     });
+    this.editor = this.createEditor();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     this.resize();
@@ -119,22 +188,28 @@ export class BoardView {
   }
 
   setStore(store: BoardStore) {
+    this.commitEdit();
     this.unsubscribe();
     this.store = store;
-    this.selected = null;
+    this.selected.clear();
+    this.selectedEdges.clear();
     this.hovered = null;
-    this.drag = null;
+    this.hoveredEdge = null;
+    this.gesture = { kind: "none" };
     this.ghosts = [];
     this.anim.clear();
-    this.lastSeen = new Map(Object.entries(store.get().nodes));
+    this.edgeBorn.clear();
+    this.text.clear();
+    const doc = store.get();
+    this.lastSeen = new Map(Object.entries(doc.nodes));
     const t = now();
-    const nodes = Object.values(store.get().nodes).sort((a, b) => a.y - b.y || a.x - b.x);
+    const nodes = Object.values(doc.nodes).sort((a, b) => a.y - b.y || a.x - b.x);
     nodes.forEach((n, i) => {
       const delay = this.reduced ? -ENTER_S : Math.min(i * OPEN_STAGGER_S, OPEN_STAGGER_MAX_S);
       this.anim.set(n.id, newAnim(n, t + delay, 0));
     });
+    for (const id of Object.keys(doc.edges)) this.edgeBorn.set(id, this.reduced ? -Infinity : t + 0.2);
     this.unsubscribe = store.subscribe(() => {
-      if (this.selected && !store.get().nodes[this.selected]) this.selected = null;
       this.syncAnim();
       this.invalidate();
     });
@@ -142,9 +217,11 @@ export class BoardView {
   }
 
   destroy() {
+    this.commitEdit();
     this.unsubscribe();
     this.resizeObserver.disconnect();
     this.abort.abort();
+    this.editor.remove();
     cancelAnimationFrame(this.raf);
   }
 
@@ -184,12 +261,14 @@ export class BoardView {
   }
 
   deleteSelected() {
-    const id = this.selected;
-    if (!id) return;
+    const nodes = [...this.selected];
+    const edges = [...this.selectedEdges];
+    if (!nodes.length && !edges.length) return;
     this.store.edit((d) => {
-      delete d.nodes[id];
+      for (const id of nodes) delete d.nodes[id];
+      for (const id of edges) delete d.edges[id];
       for (const [edgeId, e] of Object.entries(d.edges)) {
-        if (e.from === id || e.to === id) delete d.edges[edgeId];
+        if (!d.nodes[e.from] || !d.nodes[e.to]) delete d.edges[edgeId];
       }
     });
   }
@@ -209,7 +288,7 @@ export class BoardView {
   }
 
   private syncAnim() {
-    const nodes = this.store.get().nodes;
+    const { nodes, edges } = this.store.get();
     const t = now();
     for (const n of Object.values(nodes)) {
       if (!this.anim.has(n.id)) {
@@ -219,10 +298,17 @@ export class BoardView {
     for (const [id, a] of this.anim) {
       if (nodes[id]) continue;
       this.anim.delete(id);
+      this.text.delete(id);
       if (this.hovered === id) this.hovered = null;
       const last = this.lastSeen.get(id);
       if (last && !this.reduced) this.ghosts.push({ node: last, anim: a, removedAt: t });
     }
+    for (const id of Object.keys(edges)) if (!this.edgeBorn.has(id)) this.edgeBorn.set(id, this.reduced ? -Infinity : t);
+    for (const id of this.edgeBorn.keys()) if (!edges[id]) this.edgeBorn.delete(id);
+    for (const id of this.selected) if (!nodes[id]) this.selected.delete(id);
+    for (const id of this.selectedEdges) if (!edges[id]) this.selectedEdges.delete(id);
+    if (this.hoveredEdge && !edges[this.hoveredEdge]) this.hoveredEdge = null;
+    if (this.editingId && !nodes[this.editingId]) this.cancelEdit();
     this.lastSeen = new Map(Object.entries(nodes));
     this.ghosts = this.ghosts.filter((g) => !nodes[g.node.id]);
   }
@@ -286,119 +372,109 @@ export class BoardView {
     return Object.values(this.store.get().nodes).sort((a, b) => a.z - b.z);
   }
 
-  private hit(wx: number, wy: number): BoardNode | null {
-    const nodes = this.sorted();
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const n = nodes[i];
-      if (wx >= n.x && wx <= n.x + n.w && wy >= n.y && wy <= n.y + n.h) return n;
-    }
-    return null;
+  private single(): BoardNode | null {
+    if (this.selected.size !== 1 || this.editingId) return null;
+    const [id] = this.selected;
+    return this.store.get().nodes[id] ?? null;
   }
 
-  private setHovered(id: string | null) {
-    if (id === this.hovered) return;
-    this.hovered = id;
+  /** The note whose connection ports are live: the hovered one, else the only selected one. */
+  private portNode(): BoardNode | null {
+    if (this.editingId) return null;
+    const nodes = this.store.get().nodes;
+    return (this.hovered && nodes[this.hovered]) || this.single();
+  }
+
+  private hitEdge(p: Point): string | null {
+    const { nodes, edges } = this.store.get();
+    const tol = EDGE_TOL / this.cam.k;
+    let best: string | null = null;
+    let bestD = tol;
+    for (const e of Object.values(edges)) {
+      const a = nodes[e.from];
+      const b = nodes[e.to];
+      if (!a || !b) continue;
+      const d = distanceToRoute(route(a, b), p);
+      if (d <= bestD) {
+        bestD = d;
+        best = e.id;
+      }
+    }
+    return best;
+  }
+
+  private selectOnly(nodes: string[], edges: string[] = []) {
+    this.selected = new Set(nodes);
+    this.selectedEdges = new Set(edges);
+  }
+
+  private setHover(node: string | null, edge: string | null, port: Side | null) {
+    if (node === this.hovered && edge === this.hoveredEdge && port === this.hoveredPort) return;
+    this.hovered = node;
+    this.hoveredEdge = edge;
+    this.hoveredPort = port;
     this.invalidate();
+  }
+
+  private updateHover(p: Point) {
+    const c = this.canvas;
+    if (this.space) {
+      c.style.cursor = "grab";
+      return;
+    }
+    const k = this.cam.k;
+    const one = this.single();
+    const corner = one ? hitCorner(one, p, CORNER_TOL / k) : null;
+    if (corner) {
+      this.setHover(one!.id, null, null);
+      c.style.cursor = corner === "nw" || corner === "se" ? "nwse-resize" : "nesw-resize";
+      return;
+    }
+    const port = this.portNode();
+    const side = port ? hitSide(port, p, PORT_OFFSET / k, PORT_TOL / k) : null;
+    if (port && side) {
+      this.setHover(port.id, null, side);
+      c.style.cursor = "crosshair";
+      return;
+    }
+    const n = topHit(this.sorted(), p);
+    const edge = n ? null : this.hitEdge(p);
+    this.setHover(n?.id ?? null, edge, null);
+    c.style.cursor = n ? "grab" : edge ? "pointer" : "default";
   }
 
   private listen() {
     const c = this.canvas;
     const opts = { signal: this.abort.signal };
 
+    c.addEventListener("pointerdown", (e) => this.onDown(e), opts);
+    c.addEventListener("pointermove", (e) => this.onMove(e), opts);
+    c.addEventListener("pointerup", () => this.onUp(), opts);
+    c.addEventListener("pointercancel", () => this.onUp(), opts);
     c.addEventListener(
-      "pointerdown",
-      (e) => {
-        if (e.button !== 0 && e.button !== 1) return;
-        c.setPointerCapture(e.pointerId);
-        this.stopCamera();
-        const p = this.local(e);
-        this.down = p;
-        const w = this.toWorld(p.x, p.y);
-        const n = e.button === 0 ? this.hit(w.x, w.y) : null;
-        if (n) {
-          this.selected = n.id;
-          this.drag = { id: n.id, offX: w.x - n.x, offY: w.y - n.y, x: n.x, y: n.y, moved: false };
-        } else {
-          this.selected = null;
-          this.pan = { ...p, t: performance.now() };
-        }
-        c.style.cursor = "grabbing";
-        this.invalidate();
-      },
+      "pointerleave",
+      () => this.gesture.kind === "none" && this.setHover(null, null, null),
       opts,
     );
-
-    c.addEventListener(
-      "pointermove",
-      (e) => {
-        const p = this.local(e);
-        if (this.drag && this.down) {
-          if (Math.hypot(p.x - this.down.x, p.y - this.down.y) > 3) this.drag.moved = true;
-          if (this.drag.moved) {
-            const w = this.toWorld(p.x, p.y);
-            this.drag.x = w.x - this.drag.offX;
-            this.drag.y = w.y - this.drag.offY;
-            this.invalidate();
-          }
-        } else if (this.pan) {
-          const t = performance.now();
-          const dx = p.x - this.pan.x;
-          const dy = p.y - this.pan.y;
-          const dt = Math.max(1, t - this.pan.t);
-          this.cam.x += dx;
-          this.cam.y += dy;
-          this.vel.x += ((dx / dt) * 1000 - this.vel.x) * 0.5;
-          this.vel.y += ((dy / dt) * 1000 - this.vel.y) * 0.5;
-          this.pan = { ...p, t };
-          this.invalidate();
-        } else {
-          const w = this.toWorld(p.x, p.y);
-          const n = this.hit(w.x, w.y);
-          this.setHovered(n?.id ?? null);
-          c.style.cursor = n ? "grab" : "default";
-        }
-      },
-      opts,
-    );
-
-    const end = () => {
-      const drag = this.drag;
-      const pan = this.pan;
-      this.drag = null;
-      this.pan = null;
-      this.down = null;
-      c.style.cursor = this.hovered ? "grab" : "default";
-      // A flick keeps gliding; a pan that stopped before release does not.
-      if (!pan || this.reduced || performance.now() - pan.t > 70) this.vel = { x: 0, y: 0 };
-      if (drag?.moved) {
-        this.store.edit((d) => {
-          const n = d.nodes[drag.id];
-          if (!n) return;
-          n.x = Math.round(drag.x);
-          n.y = Math.round(drag.y);
-          n.z = topZ(d) + 1;
-        });
-      }
-      this.invalidate();
-    };
-    c.addEventListener("pointerup", end, opts);
-    c.addEventListener("pointercancel", end, opts);
-    c.addEventListener("pointerleave", () => !this.down && this.setHovered(null), opts);
 
     c.addEventListener(
       "dblclick",
       (e) => {
         const p = this.local(e);
         const w = this.toWorld(p.x, p.y);
-        if (this.hit(w.x, w.y)) return;
+        const hit = topHit(this.sorted(), w);
+        if (hit) {
+          this.startEdit(hit.id);
+          return;
+        }
         let id = "";
         this.store.edit((d) => {
           const n = noteNode(w.x, w.y, topZ(d) + 1);
           id = n.id;
           d.nodes[n.id] = n;
         });
-        this.selected = id;
-        this.invalidate();
+        this.selectOnly([id]);
+        this.startEdit(id);
       },
       opts,
     );
@@ -449,6 +525,345 @@ export class BoardView {
       opts,
     );
     c.addEventListener("contextmenu", (e) => e.preventDefault(), opts);
+
+    window.addEventListener("keydown", (e) => this.onKey(e), opts);
+    window.addEventListener(
+      "keyup",
+      (e) => {
+        if (e.code !== "Space") return;
+        this.space = false;
+        if (this.gesture.kind === "none") c.style.cursor = "default";
+      },
+      opts,
+    );
+    window.addEventListener("blur", () => (this.space = false), opts);
+  }
+
+  private onDown(e: PointerEvent) {
+    const c = this.canvas;
+    this.commitEdit();
+    this.stopCamera();
+    const p = this.local(e);
+    const w = this.toWorld(p.x, p.y);
+    this.down = p;
+    c.setPointerCapture(e.pointerId);
+
+    if (e.button === 1 || (e.button === 0 && this.space)) {
+      this.gesture = { kind: "pan", x: p.x, y: p.y, t: performance.now() };
+      c.style.cursor = "grabbing";
+      return;
+    }
+    if (e.button !== 0) return;
+
+    const k = this.cam.k;
+    const one = this.single();
+    const corner = one ? hitCorner(one, w, CORNER_TOL / k) : null;
+    if (one && corner) {
+      const start = { x: one.x, y: one.y, w: one.w, h: one.h };
+      this.gesture = { kind: "resize", id: one.id, corner, start, origin: w, rect: start };
+      return;
+    }
+
+    const port = this.portNode();
+    const side = port ? hitSide(port, w, PORT_OFFSET / k, PORT_TOL / k) : null;
+    if (port && side) {
+      this.gesture = { kind: "connect", from: port.id, side, to: w, target: null };
+      c.style.cursor = "crosshair";
+      return;
+    }
+
+    const node = topHit(this.sorted(), w);
+    if (node) {
+      if (e.shiftKey) {
+        if (this.selected.has(node.id)) this.selected.delete(node.id);
+        else this.selected.add(node.id);
+      } else if (!this.selected.has(node.id)) {
+        this.selectOnly([node.id]);
+      }
+      const ids = [...this.selected];
+      if (this.selected.has(node.id)) {
+        const nodes = this.store.get().nodes;
+        this.gesture = {
+          kind: "move",
+          ids,
+          start: new Map(ids.map((id) => [id, { x: nodes[id].x, y: nodes[id].y }])),
+          origin: w,
+          dx: 0,
+          dy: 0,
+          moved: false,
+          clickId: e.shiftKey ? null : node.id,
+        };
+        c.style.cursor = "grabbing";
+      } else {
+        this.gesture = { kind: "none" };
+      }
+      this.invalidate();
+      return;
+    }
+
+    const edge = this.hitEdge(w);
+    if (edge) {
+      if (e.shiftKey) {
+        if (this.selectedEdges.has(edge)) this.selectedEdges.delete(edge);
+        else this.selectedEdges.add(edge);
+      } else this.selectOnly([], [edge]);
+      this.gesture = { kind: "none" };
+      this.invalidate();
+      return;
+    }
+
+    if (!e.shiftKey) this.selectOnly([]);
+    this.gesture = { kind: "marquee", origin: w, to: w, base: new Set(this.selected) };
+    this.invalidate();
+  }
+
+  private onMove(e: PointerEvent) {
+    const p = this.local(e);
+    const w = this.toWorld(p.x, p.y);
+    const g = this.gesture;
+    const far = this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > DRAG_THRESHOLD;
+    switch (g.kind) {
+      case "none":
+        if (!this.down) this.updateHover(w);
+        return;
+      case "pan": {
+        const t = performance.now();
+        const dx = p.x - g.x;
+        const dy = p.y - g.y;
+        const dt = Math.max(1, t - g.t);
+        this.cam.x += dx;
+        this.cam.y += dy;
+        this.vel.x += ((dx / dt) * 1000 - this.vel.x) * 0.5;
+        this.vel.y += ((dy / dt) * 1000 - this.vel.y) * 0.5;
+        Object.assign(g, { x: p.x, y: p.y, t });
+        break;
+      }
+      case "move":
+        if (far) g.moved = true;
+        if (g.moved) {
+          g.dx = w.x - g.origin.x;
+          g.dy = w.y - g.origin.y;
+        }
+        break;
+      case "resize":
+        g.rect = resizeRect(g.start, g.corner, w.x - g.origin.x, w.y - g.origin.y);
+        break;
+      case "connect": {
+        g.to = w;
+        const hit = topHit(this.sorted(), w);
+        g.target = hit && !edgeBlocked(this.store.get().edges, g.from, hit.id) ? hit.id : null;
+        this.hovered = g.target;
+        break;
+      }
+      case "marquee":
+        g.to = w;
+        if (far) {
+          const area = rectFrom(g.origin, w);
+          this.selected = new Set([...g.base, ...marquee(Object.values(this.store.get().nodes), area)]);
+        }
+        break;
+    }
+    this.invalidate();
+  }
+
+  private onUp() {
+    const g = this.gesture;
+    this.gesture = { kind: "none" };
+    this.down = null;
+    this.canvas.style.cursor = this.space ? "grab" : "default";
+    switch (g.kind) {
+      case "pan":
+        // A flick keeps gliding; a pan that stopped before release does not.
+        if (this.reduced || performance.now() - g.t > 70) this.vel = { x: 0, y: 0 };
+        break;
+      case "move":
+        if (g.moved) {
+          this.store.edit((d) => {
+            let z = topZ(d);
+            const order = g.ids.filter((id) => d.nodes[id]).sort((a, b) => d.nodes[a].z - d.nodes[b].z);
+            for (const id of order) {
+              const n = d.nodes[id];
+              const s = g.start.get(id)!;
+              n.x = Math.round(s.x + g.dx);
+              n.y = Math.round(s.y + g.dy);
+              n.z = ++z;
+            }
+          });
+        } else if (g.clickId && this.selected.size > 1) {
+          this.selectOnly([g.clickId]);
+        }
+        break;
+      case "resize": {
+        const r = g.rect;
+        const s = g.start;
+        if (r.x !== s.x || r.y !== s.y || r.w !== s.w || r.h !== s.h) {
+          this.store.edit((d) => {
+            const n = d.nodes[g.id];
+            if (!n) return;
+            n.x = Math.round(r.x);
+            n.y = Math.round(r.y);
+            n.w = Math.round(r.w);
+            n.h = Math.round(r.h);
+          });
+        }
+        break;
+      }
+      case "connect":
+        if (g.target) {
+          const target = g.target;
+          let id = "";
+          this.store.edit((d) => {
+            if (edgeBlocked(d.edges, g.from, target)) return;
+            id = newId("e");
+            d.edges[id] = { id, from: g.from, to: target };
+          });
+          if (id) this.selectOnly([], [id]);
+        }
+        this.hovered = null;
+        break;
+    }
+    this.invalidate();
+  }
+
+  private onKey(e: KeyboardEvent) {
+    if (isField(e.target) || this.editingId) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (!this.space) {
+        this.space = true;
+        if (this.gesture.kind === "none") this.canvas.style.cursor = "grab";
+      }
+      return;
+    }
+    if (key === "backspace" || key === "delete") {
+      e.preventDefault();
+      this.deleteSelected();
+    } else if (key === "escape") {
+      this.selectOnly([]);
+      this.invalidate();
+    } else if (key === "enter" && this.single()) {
+      e.preventDefault();
+      this.startEdit(this.single()!.id);
+    } else if (mod && key === "a") {
+      e.preventDefault();
+      this.selectOnly(Object.keys(this.store.get().nodes));
+      this.invalidate();
+    } else if (mod && key === "c") {
+      if (!this.selected.size) return;
+      e.preventDefault();
+      clipboard = copySelection(this.store.get(), this.selected);
+      pasteCount = 0;
+    } else if (mod && key === "v") {
+      if (!clipboard?.nodes.length) return;
+      e.preventDefault();
+      pasteCount++;
+      this.insertClip(clipboard, PASTE_STEP * pasteCount);
+    } else if (mod && key === "d") {
+      e.preventDefault();
+      if (this.selected.size) this.insertClip(copySelection(this.store.get(), this.selected), PASTE_STEP);
+    } else if (key.startsWith("arrow") && this.selected.size) {
+      e.preventDefault();
+      const step = e.shiftKey ? NUDGE_BIG : NUDGE;
+      const dx = key === "arrowleft" ? -step : key === "arrowright" ? step : 0;
+      const dy = key === "arrowup" ? -step : key === "arrowdown" ? step : 0;
+      const ids = [...this.selected];
+      this.store.edit((d) => {
+        for (const id of ids) {
+          const n = d.nodes[id];
+          if (n) {
+            n.x += dx;
+            n.y += dy;
+          }
+        }
+      });
+    }
+  }
+
+  private insertClip(clip: Clip, offset: number) {
+    let added: Clip = { nodes: [], edges: [] };
+    this.store.edit((d) => {
+      added = instantiate(clip, offset, offset, topZ(d));
+      for (const n of added.nodes) d.nodes[n.id] = n;
+      for (const e of added.edges) d.edges[e.id] = e;
+    });
+    this.selectOnly(added.nodes.map((n) => n.id));
+    this.invalidate();
+  }
+
+  private createEditor(): HTMLTextAreaElement {
+    const ta = document.createElement("textarea");
+    ta.className = "note-editor";
+    ta.placeholder = "Escribe una nota";
+    ta.spellcheck = true;
+    ta.setAttribute("aria-label", "Texto de la nota");
+    ta.style.display = "none";
+    ta.style.font = NOTE_FONT;
+    ta.style.lineHeight = `${LINE_H}px`;
+    ta.style.padding = `${PAD_TOP}px ${PAD_X}px ${PAD_BOTTOM}px`;
+    const opts = { signal: this.abort.signal };
+    ta.addEventListener("blur", () => this.commitEdit(), opts);
+    ta.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
+          e.preventDefault();
+          this.commitEdit();
+        }
+      },
+      opts,
+    );
+    this.canvas.parentElement?.appendChild(ta);
+    return ta;
+  }
+
+  private startEdit(id: string) {
+    const n = this.store.get().nodes[id];
+    if (!n) return;
+    this.editingId = id;
+    this.selectOnly([id]);
+    this.hovered = null;
+    const ta = this.editor;
+    ta.value = typeof n.spec.text === "string" ? n.spec.text : "";
+    ta.style.display = "block";
+    this.placeEditor();
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    this.invalidate();
+  }
+
+  private cancelEdit() {
+    this.editingId = null;
+    this.editor.style.display = "none";
+  }
+
+  private commitEdit() {
+    const id = this.editingId;
+    if (!id) return;
+    const value = this.editor.value;
+    this.cancelEdit();
+    this.editor.blur();
+    const n = this.store.get().nodes[id];
+    if (n && n.spec.text !== value) {
+      this.store.edit((d) => {
+        const node = d.nodes[id];
+        if (node) node.spec.text = value;
+      });
+    }
+    this.invalidate();
+  }
+
+  private placeEditor() {
+    const id = this.editingId;
+    const a = id ? this.anim.get(id) : null;
+    const n = id ? this.store.get().nodes[id] : null;
+    if (!a || !n) return;
+    const { cam } = this;
+    const s = this.editor.style;
+    s.width = `${n.w}px`;
+    s.height = `${n.h}px`;
+    s.transform = `translate(${cam.x + a.x.p * cam.k}px, ${cam.y + a.y.p * cam.k}px) scale(${cam.k})`;
   }
 
   private invalidate() {
@@ -464,6 +879,7 @@ export class BoardView {
     busy = this.stepNodes(dt, t) || busy;
     const t0 = performance.now();
     this.draw(t);
+    if (this.editingId) this.placeEditor();
     this.renderMs.push(performance.now() - t0);
     if (this.renderMs.length > 300) this.renderMs.shift();
     if (busy) this.invalidate();
@@ -486,7 +902,7 @@ export class BoardView {
       if (done) this.zoomTarget = null;
     }
     let gliding = false;
-    if (!this.pan && (this.vel.x || this.vel.y)) {
+    if (this.gesture.kind !== "pan" && (this.vel.x || this.vel.y)) {
       this.cam.x += this.vel.x * dt;
       this.cam.y += this.vel.y * dt;
       gliding = decay(this.vel, dt);
@@ -494,37 +910,54 @@ export class BoardView {
     return !!this.flight || !!this.zoomTarget || gliding;
   }
 
+  private target(n: BoardNode): { rect: Rect; held: boolean } {
+    const g = this.gesture;
+    if (g.kind === "move" && g.moved && g.start.has(n.id)) {
+      const s = g.start.get(n.id)!;
+      return { rect: { x: s.x + g.dx, y: s.y + g.dy, w: n.w, h: n.h }, held: true };
+    }
+    if (g.kind === "resize" && g.id === n.id) return { rect: g.rect, held: true };
+    return { rect: n, held: false };
+  }
+
   private stepNodes(dt: number, t: number): boolean {
     let busy = false;
     const nodes = this.store.get().nodes;
+    const g = this.gesture;
     for (const [id, a] of this.anim) {
       const n = nodes[id];
       if (!n) continue;
-      const dragging = this.drag?.moved && this.drag.id === id;
-      const tx = dragging ? this.drag!.x : n.x;
-      const ty = dragging ? this.drag!.y : n.y;
+      const { rect, held } = this.target(n);
+      const springs: [Spring1, number][] = [
+        [a.x, rect.x],
+        [a.y, rect.y],
+        [a.w, rect.w],
+        [a.h, rect.h],
+      ];
       if (this.reduced) {
-        a.x = { p: tx, v: 0 };
-        a.y = { p: ty, v: 0 };
+        for (const [s, to] of springs) Object.assign(s, { p: to, v: 0 });
       } else if (t >= a.born) {
-        const params = dragging ? DRAG_SPRING : SETTLE_SPRING;
-        stepSpring(a.x, tx, params, dt);
-        stepSpring(a.y, ty, params, dt);
-        if (springAtRest(a.x, tx) && springAtRest(a.y, ty)) {
-          a.x = { p: tx, v: 0 };
-          a.y = { p: ty, v: 0 };
-        } else busy = true;
+        const params = held ? DRAG_SPRING : SETTLE_SPRING;
+        let rest = true;
+        for (const [s, to] of springs) {
+          stepSpring(s, to, params, dt);
+          if (springAtRest(s, to)) Object.assign(s, { p: to, v: 0 });
+          else rest = false;
+        }
+        if (!rest) busy = true;
       } else busy = true;
 
-      const lift = (this.hovered === id && !this.down) || dragging ? 1 : 0;
-      const sel = this.selected === id ? 1 : 0;
+      const dragging = held && g.kind === "move";
+      const lift = (this.hovered === id && (g.kind === "none" || g.kind === "connect")) || dragging ? 1 : 0;
+      const sel = this.selected.has(id) ? 1 : 0;
       const tilt = dragging && !this.reduced ? clamp(a.x.v * 0.00035, -0.07, 0.07) : 0;
       a.hover = this.settle(a.hover, lift, 14, dt);
       a.sel = this.settle(a.sel, sel, 18, dt);
       a.rot = this.settle(a.rot, tilt, 12, dt, 0.0005);
       if (a.hover !== lift || a.sel !== sel || a.rot !== tilt || t - a.born < ENTER_S) busy = true;
     }
-    this.ghosts = this.ghosts.filter((g) => t - g.removedAt < EXIT_S);
+    for (const born of this.edgeBorn.values()) if (t - born < ENTER_S) busy = true;
+    this.ghosts = this.ghosts.filter((gh) => t - gh.removedAt < EXIT_S);
     return busy || this.ghosts.length > 0;
   }
 
@@ -534,6 +967,11 @@ export class BoardView {
     return Math.abs(to - next) < eps ? to : next;
   }
 
+  private worldTransform() {
+    const { ctx, cam, dpr } = this;
+    ctx.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * cam.x, dpr * cam.y);
+  }
+
   private draw(t: number) {
     const { ctx, cam, dpr, w, h } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -541,45 +979,50 @@ export class BoardView {
     ctx.fillRect(0, 0, w, h);
     this.drawGrid();
 
+    this.worldTransform();
+    this.drawEdges(t);
+
     const x0 = -cam.x / cam.k;
     const y0 = -cam.y / cam.k;
     const x1 = x0 + w / cam.k;
     const y1 = y0 + h / cam.k;
     this.visible = 0;
-    const dragId = this.drag?.moved ? this.drag.id : null;
+    const g = this.gesture;
+    const lifted = new Set(g.kind === "move" && g.moved ? g.ids : g.kind === "resize" ? [g.id] : []);
     const order = this.sorted();
-    if (dragId) {
-      const i = order.findIndex((n) => n.id === dragId);
-      if (i >= 0) order.push(order.splice(i, 1)[0]);
-    }
-    for (const g of this.ghosts) {
-      const out = clamp((t - g.removedAt) / EXIT_S, 0, 1);
-      this.drawAnimated(g.node, g.anim, 1 - easeOutCubic(out), 1 - 0.06 * out, false);
+    order.sort((a, b) => Number(lifted.has(a.id)) - Number(lifted.has(b.id)));
+    for (const gh of this.ghosts) {
+      const out = clamp((t - gh.removedAt) / EXIT_S, 0, 1);
+      this.drawAnimated(gh.node, gh.anim, 1 - easeOutCubic(out), 1 - 0.06 * out, false);
     }
     for (const n of order) {
       const a = this.anim.get(n.id);
       if (!a) continue;
-      const x = a.x.p;
-      const y = a.y.p;
-      if (x > x1 || y > y1 || x + n.w < x0 || y + n.h < y0) continue;
+      if (a.x.p > x1 || a.y.p > y1 || a.x.p + a.w.p < x0 || a.y.p + a.h.p < y0) continue;
       this.visible++;
       const enter = clamp((t - a.born) / ENTER_S, 0, 1);
       if (enter <= 0) continue;
       const scale = 0.92 + 0.08 * easeOutBack(enter);
-      this.drawAnimated(n, a, easeOutCubic(enter), scale, n.id === dragId);
+      this.drawAnimated(n, a, easeOutCubic(enter), scale, lifted.has(n.id) && g.kind === "move");
     }
+
+    this.worldTransform();
+    this.drawHandles();
+    this.drawPending();
   }
 
   private drawAnimated(n: BoardNode, a: Anim, alpha: number, scale: number, dragging: boolean) {
-    const { ctx, cam, dpr } = this;
+    const { ctx } = this;
     const s = scale * (1 + 0.012 * a.hover + (dragging ? 0.025 : 0));
-    ctx.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * cam.x, dpr * cam.y);
-    ctx.translate(a.x.p + n.w / 2, a.y.p + n.h / 2);
+    const cw = a.w.p;
+    const ch = a.h.p;
+    this.worldTransform();
+    ctx.translate(a.x.p + cw / 2, a.y.p + ch / 2);
     if (a.rot) ctx.rotate(a.rot);
     ctx.scale(s, s);
-    ctx.translate(-n.w / 2, -n.h / 2);
+    ctx.translate(-cw / 2, -ch / 2);
     ctx.globalAlpha = alpha;
-    this.drawNode(n, 1 / (cam.k * s), a.hover, a.sel);
+    this.drawNode(n, cw, ch, 1 / (this.cam.k * s), a.hover, a.sel);
     ctx.globalAlpha = 1;
   }
 
@@ -596,7 +1039,22 @@ export class BoardView {
     }
   }
 
-  private drawNode(n: BoardNode, px: number, lift: number, sel: number) {
+  private layout(n: BoardNode, text: string, w: number, h: number): TextLayout {
+    const key = `${text}\u0000${w}\u0000${h}`;
+    const cached = this.text.get(n.id);
+    if (cached?.key === key) return cached;
+    const { ctx } = this;
+    ctx.font = NOTE_FONT;
+    const measure = (s: string) => ctx.measureText(s).width;
+    const maxW = w - PAD_X * 2;
+    const maxLines = Math.floor((h - PAD_TOP - PAD_BOTTOM) / LINE_H);
+    const lines = clampLines(wrapText(text, maxW, measure), maxLines, maxW, measure);
+    const out = { key, lines, widths: lines.map(measure) };
+    this.text.set(n.id, out);
+    return out;
+  }
+
+  private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
     const { ctx, cam, dpr } = this;
     const z = dpr * Math.min(1.2, cam.k);
     ctx.save();
@@ -606,7 +1064,7 @@ export class BoardView {
       ctx.shadowOffsetY = (2 + 10 * lift) * z;
     }
     ctx.beginPath();
-    ctx.roundRect(0, 0, n.w, n.h, 12);
+    ctx.roundRect(0, 0, w, h, 12);
     ctx.fillStyle = THEME.card;
     ctx.fill();
     ctx.restore();
@@ -619,19 +1077,154 @@ export class BoardView {
       const gap = 4 * px;
       ctx.save();
       ctx.beginPath();
-      ctx.roundRect(-gap, -gap, n.w + gap * 2, n.h + gap * 2, 12 + gap);
-      ctx.strokeStyle = ACCENT;
+      ctx.roundRect(-gap, -gap, w + gap * 2, h + gap * 2, 12 + gap);
+      ctx.strokeStyle = THEME.accent;
       ctx.globalAlpha *= 0.5 * sel;
       ctx.lineWidth = 1.5 * px;
       ctx.stroke();
       ctx.restore();
     }
 
-    if (cam.k * 14 < 5) return;
-    const text = typeof n.spec.text === "string" ? n.spec.text : "";
-    ctx.font = `500 14px ${FONT}`;
-    ctx.fillStyle = THEME.ink;
+    if (n.id === this.editingId) return;
+    const raw = typeof n.spec.text === "string" ? n.spec.text : "";
+    const empty = raw.trim() === "";
+    const { lines, widths } = this.layout(n, empty ? "Nota vacía" : raw, w, h);
+    if (cam.k * FONT_PX < 5) {
+      ctx.fillStyle = "rgba(0,0,0,0.07)";
+      lines.forEach((_, i) => {
+        if (widths[i] > 0) ctx.fillRect(PAD_X, PAD_TOP + i * LINE_H + 5, widths[i], 10);
+      });
+      return;
+    }
+    ctx.font = NOTE_FONT;
+    ctx.fillStyle = empty ? THEME.faint : THEME.ink;
     ctx.textBaseline = "top";
-    ctx.fillText(text, 14, 14, n.w - 28);
+    lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
+  }
+
+  private strokeRoute(r: Route) {
+    const { ctx } = this;
+    ctx.beginPath();
+    ctx.moveTo(r.p0.x, r.p0.y);
+    ctx.bezierCurveTo(r.c0.x, r.c0.y, r.c1.x, r.c1.y, r.p1.x, r.p1.y);
+    ctx.stroke();
+  }
+
+  private arrowHead(r: Route, size: number) {
+    const { ctx } = this;
+    let dx = r.p1.x - r.c1.x;
+    let dy = r.p1.y - r.c1.y;
+    let l = Math.hypot(dx, dy);
+    if (l < 1e-6) {
+      dx = r.p1.x - r.p0.x;
+      dy = r.p1.y - r.p0.y;
+      l = Math.hypot(dx, dy) || 1;
+    }
+    const ux = dx / l, uy = dy / l;
+    ctx.beginPath();
+    ctx.moveTo(r.p1.x, r.p1.y);
+    ctx.lineTo(r.p1.x - ux * size - uy * size * 0.55, r.p1.y - uy * size + ux * size * 0.55);
+    ctx.lineTo(r.p1.x - ux * size + uy * size * 0.55, r.p1.y - uy * size - ux * size * 0.55);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawEdges(t: number) {
+    const { ctx } = this;
+    const px = 1 / this.cam.k;
+    const { edges } = this.store.get();
+    ctx.lineCap = "round";
+    for (const e of Object.values(edges)) {
+      const a = this.anim.get(e.from);
+      const b = this.anim.get(e.to);
+      if (!a || !b) continue;
+      const enter = Math.min(
+        clamp((t - (this.edgeBorn.get(e.id) ?? -Infinity)) / ENTER_S, 0, 1),
+        clamp((t - a.born) / ENTER_S, 0, 1),
+        clamp((t - b.born) / ENTER_S, 0, 1),
+      );
+      if (enter <= 0) continue;
+      const r = route(animRect(a), animRect(b));
+      const selected = this.selectedEdges.has(e.id);
+      const color = selected ? THEME.accent : this.hoveredEdge === e.id ? EDGE_INK_HOVER : EDGE_INK;
+      ctx.globalAlpha = easeOutCubic(enter);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = (selected ? 2 : 1.5) * px;
+      this.strokeRoute(r);
+      this.arrowHead(r, 7 * px);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawHandles() {
+    const { ctx, gesture: g } = this;
+    if (g.kind !== "none" && g.kind !== "connect") return;
+    const px = 1 / this.cam.k;
+    const one = g.kind === "none" ? this.single() : null;
+    if (one) {
+      const a = this.anim.get(one.id);
+      const r = a ? animRect(a) : one;
+      ctx.lineWidth = px;
+      for (const c of CORNERS) {
+        const q = cornerPoint(r, c);
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 4 * px, 0, Math.PI * 2);
+        ctx.fillStyle = THEME.card;
+        ctx.fill();
+        ctx.strokeStyle = THEME.accent;
+        ctx.stroke();
+      }
+    }
+    const port = g.kind === "none" ? this.portNode() : null;
+    if (port) {
+      const a = this.anim.get(port.id);
+      const r = a ? animRect(a) : port;
+      const alpha = a ? Math.max(a.hover, a.sel) : 1;
+      if (alpha < 0.02) return;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = px;
+      for (const s of SIDES) {
+        const q = sidePoint(r, s);
+        const n = NORMAL[s];
+        const on = this.hoveredPort === s && this.hovered === port.id;
+        ctx.beginPath();
+        ctx.arc(q.x + n.x * PORT_OFFSET * px, q.y + n.y * PORT_OFFSET * px, (on ? 5 : 3.5) * px, 0, Math.PI * 2);
+        ctx.fillStyle = on ? THEME.accent : THEME.card;
+        ctx.fill();
+        ctx.strokeStyle = on ? THEME.accent : EDGE_INK;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawPending() {
+    const { ctx, gesture: g } = this;
+    const px = 1 / this.cam.k;
+    if (g.kind === "connect") {
+      const a = this.anim.get(g.from);
+      if (!a) return;
+      const nodes = this.store.get().nodes;
+      const target = g.target ? this.anim.get(g.target) : null;
+      const r = target && nodes[g.target!] ? route(animRect(a), animRect(target)) : routeToPoint(animRect(a), g.side, g.to);
+      ctx.strokeStyle = THEME.accent;
+      ctx.fillStyle = THEME.accent;
+      ctx.lineWidth = 1.5 * px;
+      ctx.setLineDash(target ? [] : [5 * px, 5 * px]);
+      this.strokeRoute(r);
+      ctx.setLineDash([]);
+      if (target) this.arrowHead(r, 7 * px);
+    } else if (g.kind === "marquee" && (g.to.x !== g.origin.x || g.to.y !== g.origin.y)) {
+      const r = rectFrom(g.origin, g.to);
+      ctx.fillStyle = THEME.accentRing;
+      ctx.globalAlpha = 0.25;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.globalAlpha = 0.7;
+      ctx.strokeStyle = THEME.accent;
+      ctx.lineWidth = px;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.globalAlpha = 1;
+    }
   }
 }
