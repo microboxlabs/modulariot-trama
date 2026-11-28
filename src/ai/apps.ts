@@ -143,6 +143,14 @@ export interface AppsBackend {
   openPage(url: string): Promise<void>;
   readPrefs(): Promise<Prefs>;
   writePrefs(p: Prefs): Promise<void>;
+  /** Removes Trama from every app that has it (as Quitar does) and forgets the choices. */
+  reset(): Promise<Removed[]>;
+}
+
+export interface Removed {
+  id: AppId;
+  backup: string | null;
+  error: string | null;
 }
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>) =>
@@ -158,6 +166,7 @@ class DesktopBackend implements AppsBackend {
   openPage = async (url: string) => (await import("@tauri-apps/plugin-opener")).openUrl(url);
   readPrefs = () => invoke<Prefs>("ai_prefs_read");
   writePrefs = (prefs: Prefs) => invoke<void>("ai_prefs_write", { prefs });
+  reset = () => invoke<Removed[]>("ai_reset");
 }
 
 const PREFS_KEY = "trama:ai-prefs";
@@ -193,6 +202,12 @@ class SimulatedBackend implements AppsBackend {
     } catch {
       return {};
     }
+  };
+  reset = async (): Promise<Removed[]> => {
+    const had = this.state.filter((s) => s.registration === "yes").map((s) => s.id);
+    for (const id of had) this.set(id, { registration: "no" });
+    await this.writePrefs({});
+    return had.map((id) => ({ id, backup: null, error: null }));
   };
   writePrefs = async (p: Prefs) => {
     try {
@@ -328,6 +343,15 @@ export class AiApps {
   setWithoutAi(on: boolean) {
     this.patch({ withoutAi: on });
     void this.savePrefs();
+  }
+
+  /** Removes Trama from every app, clears the choices and re-detects. */
+  async reset(): Promise<Removed[]> {
+    this.unwatch();
+    const removed = await this.backend.reset();
+    this.patch({ active: null, withoutAi: false, error: null, backup: null });
+    await this.detect();
+    return removed;
   }
 
   dismissNotice() {

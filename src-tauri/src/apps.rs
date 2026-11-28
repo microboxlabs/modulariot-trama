@@ -83,6 +83,17 @@ pub struct AppStatus {
     needs_restart: bool,
 }
 
+impl AppStatus {
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+
+    /// A `trama` entry exists in this app, pointing at this or another copy of Trama.
+    pub fn has_entry(&self) -> bool {
+        self.installed && matches!(self.registration, Registration::Yes | Registration::Other)
+    }
+}
+
 pub struct Bridge {
     pub command: String,
     pub args: Vec<String>,

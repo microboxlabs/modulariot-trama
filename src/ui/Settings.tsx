@@ -19,11 +19,12 @@ const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Elem
 interface Props {
   auth: Auth;
   apps: AiApps;
+  onAiReset: () => void;
   initial: SettingsSection;
   onClose: () => void;
 }
 
-export function Settings({ auth, apps, initial, onClose }: Props) {
+export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
   const [section, setSection] = useState(initial);
   const title = SECTIONS.find((s) => s.id === section)!.label;
 
@@ -47,7 +48,7 @@ export function Settings({ auth, apps, initial, onClose }: Props) {
       <section className="settings-body" aria-label={title}>
         <h2>{title}</h2>
         {section === "cuenta" && <AccountSection auth={auth} />}
-        {section === "ia" && <AiSettings apps={apps} />}
+        {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
         {section === "acerca" && (
           <div className="about">
             <TramaMark size={56} />

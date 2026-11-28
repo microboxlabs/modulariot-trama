@@ -1,8 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { APPS, byProvider, connected, type AiApps, type AppInfo, type AppStatus } from "../ai/apps";
+import { APPS, appInfo, byProvider, connected, type AiApps, type AppInfo, type AppStatus, type Removed } from "../ai/apps";
 import { AppMark } from "./AppMark";
 
-export function AiSettings({ apps }: { apps: AiApps }) {
+export function AiSettings({ apps, onReset }: { apps: AiApps; onReset: () => void }) {
   const snap = useSyncExternalStore(apps.subscribe, apps.get);
   useEffect(() => {
     void apps.detect();
@@ -27,6 +27,7 @@ export function AiSettings({ apps }: { apps: AiApps }) {
       <button className="link" onClick={() => apps.detect()} disabled={snap.detecting}>
         {snap.detecting ? "Buscando…" : "Volver a buscar"}
       </button>
+      <ResetAi apps={apps} onReset={onReset} />
     </div>
   );
 }
@@ -132,6 +133,59 @@ export function InstallHint({ info, apps }: { info: AppInfo; apps: AiApps }) {
       >
         {info.install ? "Instrucciones oficiales" : "Descargar"}
       </button>
+    </div>
+  );
+}
+
+function ResetAi({ apps, onReset }: { apps: AiApps; onReset: () => void }) {
+  const snap = useSyncExternalStore(apps.subscribe, apps.get);
+  const [step, setStep] = useState<"idle" | "confirm" | "working">("idle");
+  const [result, setResult] = useState<Removed[] | null>(null);
+  const withEntry = APPS.filter((a) => {
+    const s = snap.status?.find((x) => x.id === a.id);
+    return !!s && s.installed && (s.registration === "yes" || s.registration === "other");
+  });
+
+  if (step === "confirm" || step === "working") {
+    return (
+      <div className="reset-confirm" role="alertdialog" aria-label="Reiniciar conexión de IA">
+        <p>
+          {withEntry.length
+            ? `Quitaré Trama de ${withEntry.map((a) => a.name).join(", ")} (con copia de seguridad donde edito un archivo), olvidaré tu app elegida y volverá la bienvenida.`
+            : "Olvidaré tu app elegida y volverá la bienvenida. Trama no está registrada en ninguna app."}
+        </p>
+        <span className="confirm-actions">
+          <button
+            className="danger"
+            autoFocus
+            disabled={step === "working"}
+            onClick={async () => {
+              setStep("working");
+              const removed = await apps.reset();
+              setResult(removed);
+              setStep("idle");
+              onReset();
+            }}
+          >
+            {step === "working" ? "Reiniciando…" : "Reiniciar"}
+          </button>
+          <button className="link" disabled={step === "working"} onClick={() => setStep("idle")}>
+            Cancelar
+          </button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="reset">
+      <button className="link" onClick={() => setStep("confirm")}>
+        Reiniciar conexión de IA
+      </button>
+      {result && (
+        <p className="app-note">
+          {result.length ? result.map((r) => `${appInfo(r.id).name}: ${r.error ? `error (${r.error})` : "quitada"}`).join(" · ") : "Nada que quitar."}
+        </p>
+      )}
     </div>
   );
 }

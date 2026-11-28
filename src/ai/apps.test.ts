@@ -34,6 +34,12 @@ function backend(registered: Partial<Record<AppId, Registration>>) {
     openPage: async () => {},
     readPrefs: async () => prefs,
     writePrefs: async (p) => void (prefs = { ...p }),
+    reset: async () => {
+      const had = (Object.keys(reg) as AppId[]).filter((id) => reg[id] === "yes" || reg[id] === "other");
+      reg = {};
+      prefs = {};
+      return had.map((id) => ({ id, backup: null, error: null }));
+    },
     setReg: (r) => void (reg = { ...reg, ...r }),
     sent,
     prefs: () => prefs,
@@ -85,5 +91,18 @@ describe("AiApps active app", () => {
     await apps.connect("gemini");
     await apps.connect("codex");
     expect(apps.activeApp()).toBe("gemini");
+  });
+
+  it("reset removes every registration and forgets the choices", async () => {
+    const b = backend({ "claude-desktop": "yes", codex: "other" });
+    const apps = new AiApps(b);
+    await apps.detect();
+    apps.setActive("claude-desktop");
+    apps.setWithoutAi(true);
+    const removed = await apps.reset();
+    expect(removed.map((r) => r.id).sort()).toEqual(["claude-desktop", "codex"]);
+    expect(apps.activeApp()).toBe(null);
+    expect(apps.get().withoutAi).toBe(false);
+    expect(apps.connectedApps()).toEqual([]);
   });
 });

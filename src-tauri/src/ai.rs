@@ -102,6 +102,39 @@ pub async fn ai_app_icon(id: String) -> Result<Option<String>, String> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Removed {
+    id: &'static str,
+    backup: Option<String>,
+    error: Option<String>,
+}
+
+/// Removes Trama from every app that has a `trama` entry, the same way Quitar
+/// does, and forgets the person's AI choices.
+pub fn reset_all(bridge: &Bridge) -> Vec<Removed> {
+    let mut out = vec![];
+    for status in apps::detect_all(bridge) {
+        if !status.has_entry() {
+            continue;
+        }
+        let app = AppId::parse(status.id()).expect("known app");
+        match apps::disconnect(app) {
+            Ok(backup) => out.push(Removed { id: app.key(), backup: backup.map(|p| p.to_string_lossy().into_owned()), error: None }),
+            Err(e) => out.push(Removed { id: app.key(), backup: None, error: Some(e) }),
+        }
+    }
+    if let Some(p) = crate::prefs::path() {
+        let _ = std::fs::remove_file(p);
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn ai_reset() -> Result<Vec<Removed>, String> {
+    blocking(|| Ok(reset_all(&bridge()?))).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Sent {
     /// true when the prompt was placed in the app; false when the person must paste it.
     prefilled: bool,

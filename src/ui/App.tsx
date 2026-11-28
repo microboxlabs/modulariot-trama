@@ -464,7 +464,15 @@ export function App() {
           </div>
         )}
       </main>
-      {settings && <Settings auth={auth} apps={apps} initial={settings} onClose={() => setSettings(null)} />}
+      {settings && <Settings
+          auth={auth}
+          apps={apps}
+          onAiReset={() => {
+            setSettings(null);
+            setPending("");
+            setOnboarding("open");
+          }}
+          initial={settings} onClose={() => setSettings(null)} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
     </div>
   );

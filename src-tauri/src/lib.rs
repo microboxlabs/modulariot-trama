@@ -27,6 +27,7 @@ pub fn run() {
             ai::ai_app_login,
             ai::ai_send,
             ai::ai_app_icon,
+            ai::ai_reset,
             prefs::ai_prefs_read,
             prefs::ai_prefs_write,
             mcp::host::mcp_ready,
