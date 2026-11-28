@@ -1,0 +1,57 @@
+export type Measure = (s: string) => number;
+
+const ELLIPSIS = "…";
+
+function breakWord(word: string, maxWidth: number, measure: Measure): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  for (const ch of word) {
+    if (cur && measure(cur + ch) > maxWidth) {
+      parts.push(cur);
+      cur = ch;
+    } else cur += ch;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+/** Word wrap with explicit newlines kept and over-long words split, like `white-space: pre-wrap; overflow-wrap: anywhere`. */
+export function wrapText(text: string, maxWidth: number, measure: Measure): string[] {
+  const lines: string[] = [];
+  for (const para of text.split("\n")) {
+    const words = para.split(/(\s+)/).filter((w) => w !== "");
+    let line = "";
+    for (const w of words) {
+      const candidate = line + w;
+      if (measure(candidate) <= maxWidth) {
+        line = candidate;
+        continue;
+      }
+      if (/^\s+$/.test(w)) {
+        lines.push(line);
+        line = "";
+        continue;
+      }
+      if (line.trim()) lines.push(line.trimEnd());
+      line = "";
+      if (measure(w) > maxWidth) {
+        const pieces = breakWord(w, maxWidth, measure);
+        lines.push(...pieces.slice(0, -1));
+        line = pieces[pieces.length - 1] ?? "";
+      } else line = w;
+    }
+    lines.push(line.trimEnd());
+  }
+  return lines;
+}
+
+/** Keeps the lines that fit in `maxLines`; when some are cut, the last kept line ends with an ellipsis. */
+export function clampLines(lines: string[], maxLines: number, maxWidth: number, measure: Measure): string[] {
+  if (maxLines <= 0) return [];
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  let last = kept[maxLines - 1].trimEnd();
+  while (last && measure(last + ELLIPSIS) > maxWidth) last = last.slice(0, -1);
+  kept[maxLines - 1] = last.trimEnd() + ELLIPSIS;
+  return kept;
+}
