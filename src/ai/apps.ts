@@ -1,6 +1,6 @@
 import { isDesktop } from "../storage/storage";
 
-export type AppId = "claude-desktop" | "claude-code" | "codex" | "gemini" | "grok" | "copilot" | "cursor";
+export type AppId = "claude-desktop" | "claude-code" | "codex" | "gemini" | "antigravity" | "grok" | "copilot" | "cursor";
 export type Registration = "yes" | "other" | "no" | "unknown";
 
 export interface AppStatus {
@@ -72,10 +72,19 @@ export const APPS: AppInfo[] = [
     provider: "google",
     name: "Gemini CLI",
     kind: "cli",
-    pitch: "Agente de Google en la terminal.",
+    pitch: "Agente de Google en la terminal, para Gemini Code Assist.",
     page: "https://github.com/google-gemini/gemini-cli",
     install: "npm install -g @google/gemini-cli",
     login: true,
+  },
+  {
+    id: "antigravity",
+    provider: "google",
+    name: "Antigravity CLI",
+    kind: "cli",
+    pitch: "Agente de Google en la terminal, con tu plan de Google AI.",
+    page: "https://www.antigravity.google/docs/mcp?tab=cli",
+    login: false,
   },
   {
     id: "grok",
@@ -317,6 +326,7 @@ const AGENT_APPS: Record<string, AppId> = {
   Claude: "claude-desktop",
   Codex: "codex",
   "Gemini CLI": "gemini",
+  "Antigravity CLI": "antigravity",
   Grok: "grok",
   "Copilot CLI": "copilot",
   Cursor: "cursor",

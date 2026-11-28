@@ -18,13 +18,14 @@ pub enum AppId {
     ClaudeCode,
     Codex,
     Gemini,
+    Antigravity,
     Grok,
     Copilot,
     Cursor,
 }
 
 impl AppId {
-    pub const ALL: [AppId; 7] = [AppId::ClaudeDesktop, AppId::ClaudeCode, AppId::Codex, AppId::Gemini, AppId::Grok, AppId::Copilot, AppId::Cursor];
+    pub const ALL: [AppId; 8] = [AppId::ClaudeDesktop, AppId::ClaudeCode, AppId::Codex, AppId::Gemini, AppId::Antigravity, AppId::Grok, AppId::Copilot, AppId::Cursor];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -33,6 +34,7 @@ impl AppId {
             AppId::Codex => "codex",
             AppId::Gemini => "gemini",
             AppId::Grok => "grok",
+            AppId::Antigravity => "antigravity",
             AppId::Copilot => "copilot",
             AppId::Cursor => "cursor",
         }
@@ -48,6 +50,7 @@ impl AppId {
             AppId::Codex => Some("codex"),
             AppId::Gemini => Some("gemini"),
             AppId::Grok => Some("grok"),
+            AppId::Antigravity => Some("agy"),
             AppId::Copilot => Some("copilot"),
             AppId::Cursor => Some("cursor"),
             AppId::ClaudeDesktop => None,
@@ -226,6 +229,7 @@ fn bundle_by_id(ids: &[&str], name: &str) -> Option<PathBuf> {
 fn icon_bundle(app: AppId) -> Option<PathBuf> {
     match app {
         AppId::Codex => bundle_by_id(&CHATGPT_IDS, "ChatGPT.app"),
+        AppId::Antigravity => bundle_by_id(&["com.google.antigravity"], "Antigravity.app"),
         _ => app_bundle(app),
     }
 }
@@ -384,7 +388,7 @@ fn cli_registration(app: AppId, bin: &Path, bridge: &Bridge) -> Registration {
             },
             _ => Registration::Unknown,
         },
-        AppId::Gemini => match run(bin, &["mcp", "list"], SLOW) {
+        AppId::Gemini | AppId::Antigravity => match run(bin, &["mcp", "list"], SLOW) {
             None => Registration::Unknown,
             Some(o) => {
                 let text = format!("{}\n{}", o.stdout, o.stderr);
@@ -468,6 +472,7 @@ pub fn add_args(app: AppId, bridge: &Bridge) -> Vec<String> {
         AppId::Gemini => ["mcp", "add", "-s", "user", SERVER].map(String::from).to_vec(),
         AppId::Grok => ["mcp", "add", "-s", "user", SERVER, "--"].map(String::from).to_vec(),
         AppId::Copilot => ["mcp", "add", SERVER, "--"].map(String::from).to_vec(),
+        AppId::Antigravity => ["mcp", "add", SERVER].map(String::from).to_vec(),
         _ => return vec![],
     };
     args.push(bridge.command.clone());
@@ -482,6 +487,7 @@ pub fn remove_args(app: AppId) -> Vec<&'static str> {
         AppId::Gemini => vec!["mcp", "remove", "-s", "user", SERVER],
         AppId::Grok => vec!["mcp", "remove", "-s", "user", SERVER],
         AppId::Copilot => vec!["mcp", "remove", SERVER],
+        AppId::Antigravity => vec!["mcp", "remove", SERVER],
         _ => vec![],
     }
 }
@@ -637,6 +643,8 @@ mod tests {
         assert_eq!(remove_args(AppId::Grok).join(" "), "mcp remove -s user trama");
         assert_eq!(add_args(AppId::Copilot, &b).join(" "), "mcp add trama -- /Apps/Trama/trama mcp");
         assert_eq!(remove_args(AppId::Copilot).join(" "), "mcp remove trama");
+        assert_eq!(add_args(AppId::Antigravity, &b).join(" "), "mcp add trama /Apps/Trama/trama mcp");
+        assert_eq!(remove_args(AppId::Antigravity).join(" "), "mcp remove trama");
     }
 
     #[test]
@@ -655,7 +663,7 @@ mod icon_tests {
     #[test]
     fn converts_an_installed_bundle_icon_to_png() {
         let cache = std::env::temp_dir().join(format!("trama-icons-test-{}", std::process::id()));
-        for app in [AppId::ClaudeDesktop, AppId::Cursor, AppId::Codex] {
+        for app in [AppId::ClaudeDesktop, AppId::Cursor, AppId::Codex, AppId::Antigravity] {
             if icon_bundle(app).is_none() {
                 continue;
             }

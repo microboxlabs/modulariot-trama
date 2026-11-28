@@ -14,10 +14,10 @@ const SET: Partial<Record<AppId, Mark>> = {
   copilot: siGithubcopilot,
 };
 
-// Neither has a mark in simple-icons nor a related app bundle on every machine.
-const MONOGRAMS: Partial<Record<AppId, string>> = { codex: "Cx", grok: "Gk" };
+// Fallbacks for apps with no mark in simple-icons and no related app bundle installed.
+const MONOGRAMS: Partial<Record<AppId, string>> = { codex: "Cx", grok: "Gk", antigravity: "Ag" };
 
-const BUNDLED: AppId[] = ["claude-desktop", "cursor", "codex"];
+const BUNDLED: AppId[] = ["claude-desktop", "cursor", "codex", "antigravity"];
 const icons = new Map<AppId, Promise<string | null>>();
 
 /** The installed app's own icon, read from its bundle by the shell; null when there is none. */
