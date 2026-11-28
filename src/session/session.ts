@@ -1,6 +1,7 @@
 import type { AppId } from "../ai/apps";
 import { parseIndex, titleFrom, upsert, type SessionRecord } from "./sessionIndex";
 import { isDesktop } from "../storage/storage";
+import { launchChoices } from "./controls";
 
 /** What a hook reports; see src-tauri/src/sessions.rs summarise_hook. */
 export interface HookEvent {
@@ -10,6 +11,19 @@ export interface HookEvent {
   notification?: "permission" | "idle" | "other" | null;
   finalText?: string | null;
   project?: string | null;
+  permissionMode?: string | null;
+  effort?: string | null;
+  /** From the "Status" event (Claude Code's status line input). */
+  contextPercent?: number | null;
+  limitPercent?: number | null;
+}
+
+/** Figures the CLI reported about the running session; empty when it reports none. */
+export interface SessionInfo {
+  permissionMode?: string;
+  effort?: string;
+  contextPercent?: number;
+  limitPercent?: number;
 }
 
 export type SessionState =
@@ -24,6 +38,7 @@ export type SessionState =
 export type SessionEvent =
   | { type: "start"; app: AppId }
   | { type: "sent" }
+  | { type: "interrupted" }
   | { type: "hook"; hook: HookEvent }
   | { type: "exit"; code: number; success: boolean }
   | { type: "stopped" };
@@ -42,6 +57,8 @@ export function reduce(state: SessionState, e: SessionEvent): SessionState {
       return app ? { status: "ended", app, code: e.code, crashed: !e.success } : state;
     case "sent":
       return app && state.status !== "ended" ? { status: "working", app, tool: null } : state;
+    case "interrupted":
+      return app && (state.status === "working" || state.status === "waiting") ? { status: "ready", app } : state;
     case "hook": {
       if (!app || state.status === "ended" || state.status === "off") return state;
       const h = e.hook;
@@ -98,6 +115,8 @@ export interface StartOptions {
   resume?: string | null;
   sessionId?: string | null;
   images?: string[];
+  effort?: string | null;
+  permission?: string | null;
 }
 
 /** CLIs that accept a session id chosen by Trama, so Trama can list and resume them. */
@@ -138,6 +157,8 @@ export const desktopSessions: SessionApi = {
         resume: opts.resume ?? null,
         sessionId: opts.sessionId ?? null,
         images: opts.images ?? [],
+        effort: opts.effort ?? null,
+        permission: opts.permission ?? null,
       })
     ).run,
   readIndex: (project) => invoke<string>("session_index_read", { project }),
@@ -151,6 +172,7 @@ export const desktopSessions: SessionApi = {
 /** The agent session of one project: state, terminal history and live output. */
 export class Session {
   private state: SessionState = { status: "off" };
+  private info: SessionInfo = {};
   private run = 0;
   private current: string | null = null;
   private index: SessionRecord[] = [];
@@ -172,6 +194,7 @@ export class Session {
   };
 
   get = () => this.state;
+  getInfo = () => this.info;
 
   /** Replays the history, then streams new output. */
   attach(fn: (data: string) => void) {
@@ -211,6 +234,8 @@ export class Session {
 
   async start(app: AppId, prompt: string | null, mode: "new" | "continue" | "login" = "new", opts: StartOptions = {}) {
     this.history = "";
+    this.setInfo({}, true);
+    if (mode !== "login") opts = { ...launchChoices(this.project, app), ...opts };
     const named = mode === "new" && !opts.resume && NAMED_SESSIONS.includes(app);
     const sessionId = named ? crypto.randomUUID() : null;
     this.dispatch({ type: "start", app });
@@ -247,6 +272,12 @@ export class Session {
     this.dispatch({ type: "sent" });
   }
 
+  /** Stops the agent's current turn without ending the session, as Esc does in the terminal. */
+  async interrupt() {
+    await this.api.write(this.project, "\x1b");
+    this.dispatch({ type: "interrupted" });
+  }
+
   input(data: string) {
     return this.api.write(this.project, data);
   }
@@ -266,7 +297,23 @@ export class Session {
     return this.api.external(this.project, app);
   }
 
+  private setInfo(patch: SessionInfo, replace = false) {
+    const next = replace ? patch : { ...this.info, ...patch };
+    if (JSON.stringify(next) === JSON.stringify(this.info)) return;
+    this.info = next;
+    for (const fn of this.listeners) fn();
+  }
+
   private dispatch(e: SessionEvent) {
+    if (e.type === "hook") {
+      const h = e.hook;
+      const patch: SessionInfo = {};
+      if (h.permissionMode) patch.permissionMode = h.permissionMode;
+      if (h.effort) patch.effort = h.effort;
+      if (typeof h.contextPercent === "number") patch.contextPercent = h.contextPercent;
+      if (typeof h.limitPercent === "number") patch.limitPercent = h.limitPercent;
+      if (Object.keys(patch).length && this.running()) this.setInfo(patch);
+    }
     if (e.type === "hook" && e.hook.event === "Stop" && this.current && "app" in this.state) {
       void this.record({ id: this.current, app: this.state.app, at: Date.now() });
     }

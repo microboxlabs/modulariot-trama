@@ -50,3 +50,12 @@ describe("session state", () => {
     expect(toolLabel("mcp__other__thing")).toBe("usando mcp__other__thing");
   });
 });
+
+describe("interrupting and live figures", () => {
+  it("returns to ready when the person stops a turn, and ignores status reports", () => {
+    const working = run([{ type: "start", app: "claude-code" }, { type: "sent" }]);
+    expect(reduce(working, { type: "interrupted" })).toEqual({ status: "ready", app: "claude-code" });
+    expect(reduce({ status: "done", app: "codex", text: null }, { type: "interrupted" }).status).toBe("done");
+    expect(reduce(working, hook("Status", { contextPercent: 40 }))).toBe(working);
+  });
+});
