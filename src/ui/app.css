@@ -20,12 +20,15 @@ body {
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 input { font: inherit; color: inherit; }
 
-.app { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; }
-.account-corner { position: absolute; top: 8px; right: 12px; width: 190px; z-index: 5; }
-.account-corner .side-foot { background: var(--card); border-radius: 12px; box-shadow: var(--float); }
-.account-corner .menu { top: 100%; bottom: auto; transform-origin: top center; }
-.board-search { display: flex; flex-direction: column; }
-.board-search .search { flex-shrink: 0; }
+.app { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; }
+.app[data-sidebar-open="true"] { grid-template-columns: min(272px, 40vw) minmax(0, 1fr); }
+.side { display: flex; flex-direction: column; min-height: 0; background: var(--panel); box-shadow: inset -1px 0 0 var(--line); }
+.side[hidden] { display: none; }
+.sidebar-header { height: 46px; flex: none; }
+.sidebar-actions { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 6px 18px; }
+.sidebar-actions h2 { margin: 0; font-size: 14px; }
+.sidebar-toggle { position: absolute; z-index: 6; top: 8px; left: 12px; background: var(--panel); }
+.desktop .sidebar-toggle { top: 0; left: 80px; }
 .icon {
   width: 30px; height: 30px; border-radius: 15px;
   display: grid; place-items: center; color: var(--muted);

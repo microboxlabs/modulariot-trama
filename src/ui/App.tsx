@@ -137,7 +137,16 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const [store, setStore] = useState<BoardStore | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => readLocal("trama:sidebar") !== "closed");
+  const searchField = useRef<HTMLInputElement>(null);
+  const changeSidebar = (open: boolean) => {
+    setSidebarOpen(open);
+    writeLocal("trama:sidebar", open ? "open" : "closed");
+    if (!open) {
+      setQuery("");
+      setConfirmId(null);
+    }
+  };
   const [naming, setNaming] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [stats, setStats] = useState<PerfStats | null>(null);
@@ -387,14 +396,80 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
 
   return (
-    <div className={desktop ? "app desktop" : "app"}>
+    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={sidebarOpen}>
+      <button
+        className="icon sidebar-toggle"
+        aria-expanded={sidebarOpen}
+        aria-controls="sidebar"
+        aria-label={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
+        title={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
+        onClick={() => changeSidebar(!sidebarOpen)}
+      >
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <rect x="2" y="3" width="14" height="12" rx="2" />
+          <path d="M7 3v12" />
+        </svg>
+      </button>
+      <aside id="sidebar" className="side" aria-label="Pizarras" hidden={!sidebarOpen}>
+        <div className="sidebar-header" data-tauri-drag-region />
+        <div className="sidebar-actions">
+          <h2>Pizarras</h2>
+          <button className="icon" aria-label="Nueva pizarra" title="Nueva pizarra" onClick={create}>+</button>
+        </div>
+        <input ref={searchField} className="search" aria-label="Buscar por título" placeholder="Buscar pizarra" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <nav className="list">
+          {shown.map((b) => {
+            const name = b.id === doc?.id ? doc.title : b.title;
+            if (confirmId === b.id) {
+              return (
+                <div
+                  key={b.id}
+                  className="item confirm"
+                  role="alertdialog"
+                  aria-label={`Eliminar ${name}`}
+                  onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
+                >
+                  <span className="item-title">¿Eliminar «{name}»?</span>
+                  <span className="item-meta">No se puede deshacer.</span>
+                  <span className="confirm-actions">
+                    <button className="danger" autoFocus onClick={() => remove(b.id)}>
+                      Eliminar
+                    </button>
+                    <button className="link" onClick={() => setConfirmId(null)}>
+                      Cancelar
+                    </button>
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div key={b.id} className={b.id === doc?.id ? "item-row on" : "item-row"}>
+                <button className="item" aria-current={b.id === doc?.id ? "page" : undefined} onClick={() => void open(b.id)}>
+                  <span className="item-title">{name}</span>
+                  <span className="item-meta">
+                    {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
+                  </span>
+                </button>
+                <button
+                  className="item-delete"
+                  title="Eliminar pizarra"
+                  aria-label={`Eliminar ${name}`}
+                  onClick={() => setConfirmId(b.id)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+                  </svg>
+                </button>
+              </div>
+            );
+          })}
+          {!shown.length && <div className="none">Sin resultados</div>}
+        </nav>
+        <Account auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+      </aside>
       <main className="stage">
         {store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
         <div className="drag" data-tauri-drag-region />
-
-        <div className="account-corner">
-          <Account auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
-        </div>
 
         <div className="title">
           <TramaMark size={22} />
@@ -499,7 +574,12 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
             projects={projects}
             desktop={projectsDesktop}
             onOpenProject={onOpenProject}
-            onSearchBoards={() => { setQuery(""); setConfirmId(null); setSearching(true); }}
+            onSearchBoards={() => {
+              setQuery("");
+              setConfirmId(null);
+              changeSidebar(true);
+              requestAnimationFrame(() => searchField.current?.focus());
+            }}
             onRevealProject={() => void onRevealProject().catch(fail)}
             onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}
             onNewProject={() => setNaming(true)}
@@ -544,60 +624,6 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
           </div>
         )}
       </main>
-      {searching && (
-        <Modal label="Buscar pizarra" className="sheet board-search" onClose={() => setSearching(false)}>
-          <h2>Buscar pizarra</h2>
-          <input className="search" data-autofocus="" aria-label="Buscar por título" placeholder="Buscar por título" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <nav className="list">
-            {shown.map((b) => {
-              const name = b.id === doc?.id ? doc.title : b.title;
-              if (confirmId === b.id) {
-                return (
-                  <div
-                    key={b.id}
-                    className="item confirm"
-                    role="alertdialog"
-                    aria-label={`Eliminar ${name}`}
-                    onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
-                  >
-                    <span className="item-title">¿Eliminar «{name}»?</span>
-                    <span className="item-meta">No se puede deshacer.</span>
-                    <span className="confirm-actions">
-                      <button className="danger" autoFocus onClick={() => remove(b.id)}>
-                        Eliminar
-                      </button>
-                      <button className="link" onClick={() => setConfirmId(null)}>
-                        Cancelar
-                      </button>
-                    </span>
-                  </div>
-                );
-              }
-              return (
-                <div key={b.id} className={b.id === doc?.id ? "item-row on" : "item-row"}>
-                  <button className="item" onClick={() => { void open(b.id); setSearching(false); }}>
-                    <span className="item-title">{name}</span>
-                    <span className="item-meta">
-                      {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
-                    </span>
-                  </button>
-                  <button
-                    className="item-delete"
-                    title="Eliminar pizarra"
-                    aria-label={`Eliminar ${name}`}
-                    onClick={() => setConfirmId(b.id)}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
-                    </svg>
-                  </button>
-                </div>
-              );
-            })}
-            {!shown.length && <div className="none">Sin resultados</div>}
-          </nav>
-        </Modal>
-      )}
       {naming && (
         <Modal label="Nuevo proyecto" className="sheet" onClose={() => setNaming(false)}>
           <h2>Nuevo proyecto</h2>
