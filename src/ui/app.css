@@ -350,7 +350,13 @@ kbd {
   box-shadow: 0 0 0 1px var(--lineStrong), 0 1px 2px var(--shadowSoft);
   transition: opacity var(--mid) var(--ease);
 }
-.app-mark svg { display: block; }
+.logo-art { display: block; width: var(--logo); height: var(--logo); }
+.logo-art svg { display: block; width: 100%; height: 100%; }
+.app-mark.plate { background: var(--plate); }
+.app-mark.dim .logo-art { opacity: 0.5; }
+.logo-night { display: none; }
+[data-theme="night"] .logo-day { display: none; }
+[data-theme="night"] .logo-night { display: block; }
 .app-mark.dim { color: var(--faint); }
 .app-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .app-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

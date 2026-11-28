@@ -14,6 +14,8 @@ const DAY = {
   dot: "#dededa",
   card: "#ffffff",
   tile: "#ffffff",
+  /** Neutral light plate behind multi-colour logos, in both themes. */
+  plate: "#ffffff",
   brandInk: "#13273d",
   accent: "#e08a28",
   accentRing: "rgba(224, 138, 40, 0.35)",
@@ -56,6 +58,7 @@ const NIGHT: Palette = {
   dot: "#1c2c42",
   card: "#13233a",
   tile: "#182b45",
+  plate: "#eef2f7",
   brandInk: "#e8eff7",
   accent: "#f5ae55",
   accentRing: "rgba(245, 174, 85, 0.4)",

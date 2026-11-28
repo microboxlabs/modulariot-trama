@@ -1,34 +1,38 @@
-import { siClaude, siCursor, siGithubcopilot, siGooglegemini } from "simple-icons";
-import antigravity from "../../../design/logos/antigravity.svg?raw";
-import grok from "../../../design/logos/grok.svg?raw";
-import openai from "../../../design/logos/openai-chatgpt.svg?raw";
+// App marks from thesvg.org (github.com/GLINCKER/thesvg at commit
+// fb8fecae6cc048ebd25a595c94e54d14316b4871, retrieved 2026-11-28), cleaned with
+// design/logos/sanitize.py; originals in design/logos/thesvg/. The marks are trademarks of
+// their owners, used only to identify the apps. See THIRD_PARTY_NOTICES.md.
+import antigravity from "./google-antigravity-default.svg?raw";
+import claudeCode from "./claude-code-color.svg?raw";
+import claude from "./claude-color.svg?raw";
+import codexDark from "./codex-dark.svg?raw";
+import codexLight from "./codex-light.svg?raw";
+import copilotDark from "./github-copilot-dark.svg?raw";
+import copilotLight from "./github-copilot-light.svg?raw";
+import cursorDark from "./cursor-dark.svg?raw";
+import cursorLight from "./cursor-light.svg?raw";
+import gemini from "./gemini-default.svg?raw";
+import grokDark from "./grok-dark.svg?raw";
+import grokLight from "./grok-light.svg?raw";
 import type { AppId } from "../apps";
 
-export interface Logo {
-  viewBox: string;
-  path: string;
-  /** Where the mark comes from. */
-  source: string;
-}
+export type Logo =
+  /** One file in brand colours that reads on both themes' tiles. */
+  | { kind: "color"; svg: string; source: string }
+  /** The site's separate files for light and dark backgrounds. */
+  | { kind: "themed"; day: string; night: string; source: string }
+  /** Multi-colour mark kept as is on a neutral light plate in both themes. */
+  | { kind: "plate"; svg: string; source: string };
 
-const SIMPLE_ICONS = "simple-icons 16.37.0 (CC0)";
+const page = (slug: string, variant: string) => `https://thesvg.org/icon/${slug} (${variant})`;
 
-function fromSvg(svg: string, source: string): Logo {
-  const viewBox = /viewBox="([^"]+)"/.exec(svg)?.[1] ?? "0 0 24 24";
-  const path = /\sd="([^"]+)"/.exec(svg)?.[1] ?? "";
-  return { viewBox, path, source };
-}
-
-const claude: Logo = { viewBox: "0 0 24 24", path: siClaude.path, source: `${SIMPLE_ICONS}: Claude` };
-
-/** One single-colour mark per app, drawn with currentColor so it follows the theme. */
 export const LOGOS: Record<AppId, Logo> = {
-  "claude-code": claude,
-  "claude-desktop": claude,
-  codex: fromSvg(openai, "design/logos/openai-chatgpt.svg, traced from the installed ChatGPT app icon"),
-  gemini: { viewBox: "0 0 24 24", path: siGooglegemini.path, source: `${SIMPLE_ICONS}: Google Gemini` },
-  antigravity: fromSvg(antigravity, "design/logos/antigravity.svg, traced from the installed Antigravity app icon"),
-  grok: fromSvg(grok, "design/logos/grok.svg, traced from the owner-supplied design/logos/grok.png"),
-  copilot: { viewBox: "0 0 24 24", path: siGithubcopilot.path, source: `${SIMPLE_ICONS}: GitHub Copilot` },
-  cursor: { viewBox: "0 0 24 24", path: siCursor.path, source: `${SIMPLE_ICONS}: Cursor` },
+  "claude-code": { kind: "color", svg: claudeCode, source: page("claude-code", "color, MIT") },
+  "claude-desktop": { kind: "color", svg: claude, source: page("claude", "color, CC0-1.0") },
+  codex: { kind: "themed", day: codexLight, night: codexDark, source: page("codex", "light/dark, brand-use") },
+  gemini: { kind: "plate", svg: gemini, source: page("gemini", "default, MIT") },
+  antigravity: { kind: "plate", svg: antigravity, source: page("google-antigravity", "default, MIT") },
+  grok: { kind: "themed", day: grokLight, night: grokDark, source: page("grok", "light/dark, MIT") },
+  copilot: { kind: "themed", day: copilotLight, night: copilotDark, source: page("github-copilot", "light/dark, MIT") },
+  cursor: { kind: "themed", day: cursorLight, night: cursorDark, source: page("cursor", "light/dark, CC0-1.0") },
 };
