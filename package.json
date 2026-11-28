@@ -10,10 +10,14 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fabianlars/tauri-plugin-oauth": "^2.1.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-fs": "^2",
+    "@tauri-apps/plugin-http": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "d3-interpolate": "3.0.1",
     "immer": "^11",
+    "jose": "^6.2.18",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

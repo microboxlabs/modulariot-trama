@@ -3,3 +3,6 @@ dist
 src-tauri/target
 src-tauri/gen
 .DS_Store
+.env
+.env.local
+.env.*.local

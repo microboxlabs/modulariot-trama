@@ -5,6 +5,7 @@ import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { createStorage, isDesktop } from "../storage/storage";
 import { BoardCanvas } from "./BoardCanvas";
+import { Account } from "./Account";
 import { LynxMark, LynxWordmark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -210,10 +211,7 @@ export function App() {
           {!shown.length && <div className="none">Sin resultados</div>}
         </nav>
 
-        <div className="side-foot">
-          <span className="dot" />
-          Sin sesión · pizarras guardadas en este equipo
-        </div>
+        <Account />
       </aside>
 
       <main className="stage">
