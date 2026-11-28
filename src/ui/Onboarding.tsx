@@ -6,6 +6,19 @@ import { AppMark } from "./AppMark";
 import { InstallHint } from "./AiSettings";
 import { promptFor } from "./Composer";
 
+const WAVE_MS = 1100;
+
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    const m = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const on = (e: MediaQueryListEvent) => setReduced(e.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return reduced;
+}
+
 export const TRY_LINE = "Crea en Trama una pizarra con los 5 pasos para lanzar un producto, conectados en orden.";
 
 interface Props {
@@ -108,6 +121,36 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
   const shownApps = cards.map((g) => g.app);
   const rows = phase === "choose" ? 3 : shownApps.length;
   const mapH = Math.max(360, rows * 96);
+  const linkPath = (i: number) => {
+    const y1 = mapH / 2;
+    const y2 = mapH / 2 + (i - (rows - 1) / 2) * 92;
+    return `M250 ${y1} C 315 ${y1}, 335 ${y2}, 400 ${y2}`;
+  };
+
+  const reduced = useReducedMotion();
+  const [wave, setWave] = useState({ index: -1, n: 0 });
+  useEffect(() => {
+    setWave({ index: -1, n: 0 });
+    if (reduced || !(phase === "connect" || phase === "choose" || phase === "scan") || rows < 1) return;
+    let n = 0;
+    const id = window.setInterval(() => {
+      setWave({ index: n % (rows + 1) < rows ? n % (rows + 1) : -1, n });
+      n++;
+    }, WAVE_MS);
+    return () => clearInterval(id);
+  }, [reduced, phase, rows]);
+
+  const linkedIds = shownApps.filter((a) => connected(status(a.id))).map((a) => a.id).join(",");
+  const seen = useRef<Set<string> | null>(null);
+  const [bursts, setBursts] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const now = new Set(linkedIds ? linkedIds.split(",") : []);
+    const before = seen.current;
+    seen.current = now;
+    if (!before || reduced) return;
+    const fresh = [...now].filter((id) => !before.has(id));
+    if (fresh.length) setBursts((b) => ({ ...b, ...Object.fromEntries(fresh.map((id) => [id, Date.now()])) }));
+  }, [linkedIds, reduced]);
 
   const say =
     phase === "scan"
@@ -145,18 +188,26 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
 
         <div className={`ob-map phase-${phase}`} style={{ minHeight: mapH }}>
           <svg className="ob-links" viewBox={`0 0 880 ${mapH}`} preserveAspectRatio="none" aria-hidden="true">
-            {Array.from({ length: rows }, (_, i) => i).map((i, _, all) => {
-              const y1 = mapH / 2;
-              const y2 = mapH / 2 + (i - (all.length - 1) / 2) * 92;
+            {Array.from({ length: rows }, (_, i) => i).map((i) => {
               const app = shownApps[i];
               const on = !!app && connected(status(app.id));
+              const d = linkPath(i);
+              const burst = app ? bursts[app.id] : undefined;
               return (
-                <path
-                  key={i}
-                  className={on ? "ob-link on" : "ob-link"}
-                  d={`M250 ${y1} C 315 ${y1}, 335 ${y2}, 400 ${y2}`}
-                  pathLength={1}
-                />
+                <g key={i}>
+                  <path className={on ? "ob-link on" : "ob-link"} d={d} pathLength={1} />
+                  {wave.index === i && !on && (
+                    <circle key={`w${wave.n}`} r="2.6" className="ob-spark">
+                      <animateMotion dur="0.9s" fill="freeze" path={d} />
+                    </circle>
+                  )}
+                  {burst && (
+                    <circle key={`b${burst}`} r="4" className="ob-spark on">
+                      <animateMotion dur="0.8s" fill="freeze" path={d} />
+                      <animate attributeName="opacity" values="1;1;0" keyTimes="0;0.75;1" dur="1s" fill="freeze" />
+                    </circle>
+                  )}
+                </g>
               );
             })}
           </svg>
@@ -171,7 +222,7 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
 
           <div className="ob-apps">
             {phase === "choose" ? (
-              <Choices apps={apps} choice={choice} setChoice={setChoice} onWithoutAi={onWithoutAi} />
+              <Choices apps={apps} choice={choice} setChoice={setChoice} onWithoutAi={onWithoutAi} wave={wave.index} />
             ) : (
               cards.map(({ app: a, apps: inGroup, id: provider }, i) => (
                 <AppCard
@@ -179,6 +230,8 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
                   alts={inGroup.filter((x) => x.id !== a.id)}
                   onSwitch={(id) => setPick((p) => ({ ...p, [provider]: id }))}
                   info={a}
+                  wave={wave.index === i}
+                  burst={!!bursts[a.id]}
                   s={status(a.id)}
                   primary={a.id === target.id}
                   busy={snap.busy[a.id]}
@@ -233,6 +286,10 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
 
 interface CardProps {
   info: AppInfo;
+  /** The travelling emphasis is on this card. */
+  wave: boolean;
+  /** Just connected: play the arrival glow. */
+  burst: boolean;
   /** Other installed apps of the same provider. */
   alts: AppInfo[];
   onSwitch: (id: AppId) => void;
@@ -246,10 +303,13 @@ interface CardProps {
   apps: AiApps;
 }
 
-function AppCard({ info, alts, onSwitch, s, primary, busy, error, index, onConnect, onPick, apps }: CardProps) {
+function AppCard({ info, wave, burst, alts, onSwitch, s, primary, busy, error, index, onConnect, onPick, apps }: CardProps) {
   const on = connected(s);
   return (
-    <div className={`ob-app${primary ? " primary" : ""}${on ? " on" : ""}`} style={{ animationDelay: `${120 + index * 90}ms` }}>
+    <div
+      className={`ob-app${primary ? " primary" : ""}${on ? " on" : ""}${busy === "connect" ? " connecting" : ""}${wave ? " wave" : ""}${burst && on ? " arrived" : ""}`}
+      style={{ animationDelay: `${120 + index * 90}ms` }}
+    >
       <AppMark id={info.id} size={36} dim={!!s && !s.installed} />
       <div className="ob-app-main">
         <div className="ob-card-title">{info.name}</div>
@@ -290,13 +350,25 @@ function AppCard({ info, alts, onSwitch, s, primary, busy, error, index, onConne
   );
 }
 
-function Choices({ apps, choice, setChoice, onWithoutAi }: { apps: AiApps; choice: Choice; setChoice: (c: Choice) => void; onWithoutAi: () => void }) {
+function Choices({
+  apps,
+  choice,
+  setChoice,
+  onWithoutAi,
+  wave,
+}: {
+  apps: AiApps;
+  choice: Choice;
+  setChoice: (c: Choice) => void;
+  onWithoutAi: () => void;
+  wave: number;
+}) {
   const desktop = appInfo("claude-desktop");
   const cli = appInfo("claude-code");
   const waitForAny = () => apps.watch((s) => !!s.status?.some((x) => x.installed));
   return (
     <>
-      <div className={`ob-app primary${choice === "cli" ? " chosen" : ""}`} style={{ animationDelay: "120ms" }}>
+      <div className={`ob-app primary${choice === "cli" ? " chosen" : ""}${wave === 0 ? " wave" : ""}`} style={{ animationDelay: "120ms" }}>
         <AppMark id="claude-code" size={36} dim />
         <div className="ob-app-main">
           <div className="ob-card-title">
@@ -323,7 +395,7 @@ function Choices({ apps, choice, setChoice, onWithoutAi }: { apps: AiApps; choic
           </button>
         )}
       </div>
-      <div className={`ob-app${choice === "chat" ? " chosen" : ""}`} style={{ animationDelay: "210ms" }}>
+      <div className={`ob-app${choice === "chat" ? " chosen" : ""}${wave === 1 ? " wave" : ""}`} style={{ animationDelay: "210ms" }}>
         <AppMark id="claude-desktop" size={36} dim />
         <div className="ob-app-main">
           <div className="ob-card-title">Claude Desktop</div>
@@ -341,7 +413,7 @@ function Choices({ apps, choice, setChoice, onWithoutAi }: { apps: AiApps; choic
           Descargar
         </button>
       </div>
-      <div className="ob-app quiet" style={{ animationDelay: "300ms" }}>
+      <div className={`ob-app quiet${wave === 2 ? " wave" : ""}`} style={{ animationDelay: "300ms" }}>
         <span className="ob-none" aria-hidden="true">–</span>
         <div className="ob-app-main">
           <div className="ob-card-title">Seguir sin IA</div>
