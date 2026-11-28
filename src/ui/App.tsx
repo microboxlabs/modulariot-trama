@@ -9,6 +9,7 @@ import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createStorage, isDesktop } from "../storage/storage";
 import { AgentStatus } from "./AgentStatus";
 import { Composer } from "./Composer";
+import { Onboarding } from "./Onboarding";
 import { BoardCanvas } from "./BoardCanvas";
 import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
@@ -17,7 +18,24 @@ import { Shortcuts } from "./Shortcuts";
 import { LynxWordmark, TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
+const NO_AI = "trama:without-ai";
 
+function readFlag(key: string) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeFlag(key: string, on: boolean) {
+  try {
+    if (on) localStorage.setItem(key, "1");
+    else localStorage.removeItem(key);
+  } catch {
+    // a remembered choice is a convenience
+  }
+}
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
 
 function ago(iso: string) {
@@ -49,6 +67,15 @@ export function App() {
   const activeApp = useMemo(() => apps.activeApp(), [apps, appsSnap]);
   const aiLabel = activeApp ? `${appInfo(activeApp).name} · conectada` : null;
   const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState("");
+  const [onboarding, setOnboarding] = useState<"auto" | "open" | "closed">(() =>
+    readFlag(NO_AI) ? "closed" : "auto",
+  );
+  const showOnboarding =
+    onboarding === "open" || (onboarding === "auto" && !!appsSnap.status && !activeApp);
+  useEffect(() => {
+    if (onboarding === "auto" && showOnboarding) setOnboarding("open");
+  }, [onboarding, showOnboarding]);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -371,7 +398,7 @@ export function App() {
           <span className={saved ? "state" : "state busy"}>{saved ? "Guardado" : "Guardando"}</span>
         </div>
 
-        {doc && nodeCount === 0 && (
+        {doc && nodeCount === 0 && !showOnboarding && (
           <div className="hint">Doble clic para crear una nota, o pídeselo a tu IA abajo</div>
         )}
 
@@ -397,7 +424,26 @@ export function App() {
           </pre>
         )}
 
-        <AgentStatus activity={activity} store={store} onUndo={undo} />
+        {showOnboarding && (
+          <Onboarding
+            apps={apps}
+            activity={activity}
+            board={doc ? { id: doc.id, title: doc.title } : null}
+            pending={pending}
+            onDismiss={() => setOnboarding("closed")}
+            onWithoutAi={() => {
+              writeFlag(NO_AI, true);
+              setOnboarding("closed");
+            }}
+            onDone={() => {
+              setOnboarding("closed");
+              if (pending) setDraft("");
+              setPending("");
+            }}
+          />
+        )}
+
+        {!showOnboarding && <AgentStatus activity={activity} store={store} onUndo={undo} />}
 
         <Composer
           apps={apps}
@@ -408,7 +454,15 @@ export function App() {
           onDraft={setDraft}
           onNewNote={() => viewRef.current?.addNoteAtCenter()}
           onNewBoard={create}
-          onConnect={() => setSettings("ia")}
+          onConnect={(prompt) => {
+            if (activeApp && !prompt) {
+              setSettings("ia");
+              return;
+            }
+            writeFlag(NO_AI, false);
+            if (prompt) setPending(prompt);
+            setOnboarding("open");
+          }}
           onToast={setToast}
         />
 

@@ -28,6 +28,14 @@ const GROUPS: { title: string; rows: [string, string[]][] }[] = [
     ],
   },
   {
+    title: "IA",
+    rows: [
+      ["Escribirle a tu IA", ["/", `${MOD} L`]],
+      ["Enviar", ["Enter"]],
+      ["Volver a la pizarra", ["Esc"]],
+    ],
+  },
+  {
     title: "Vista",
     rows: [
       ["Desplazar", ["Espacio + arrastrar", "Botón central", "Dos dedos"]],
