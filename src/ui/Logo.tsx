@@ -12,12 +12,12 @@ import {
 
 // Depth-1 rendering of design/icon/trama-icon.svg (design/icon/trama-mark-d1.svg):
 // the full mesh turns to noise below ~32 px.
-const MESH_NECKS = [
+export const MESH_NECKS = [
   "M362.73 125.93 A34.57 34.57 0 0 1 339.99 155.12 L356.88 172.01 A34.57 34.57 0 0 1 386.07 149.27 Z",
   "M396.43 110.62 A34.57 34.57 0 0 1 382.52 76.32 L359.45 82.51 A34.57 34.57 0 0 1 364.55 119.16 Z",
   "M392.84 147.45 A34.57 34.57 0 0 1 429.49 152.55 L435.68 129.48 A34.57 34.57 0 0 1 401.38 115.57 Z",
 ];
-const MESH_LEAVES: [number, number][] = [
+export const MESH_LEAVES: [number, number][] = [
   [344.45, 167.55],
   [369.52, 73.97],
   [438.03, 142.48],

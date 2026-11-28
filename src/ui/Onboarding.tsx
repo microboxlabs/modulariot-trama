@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { APPS, appInfo, byProvider, connected, type AiApps, type AppId, type AppInfo, type AppStatus, type ProviderId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
-import { TramaMark } from "./Logo";
 import { AppMark } from "./AppMark";
+import { InkBurst } from "./onboarding/InkBurst";
+import { LiveMark, type LiveMarkHandle } from "./onboarding/LiveMark";
+import { MOTION, motionVars } from "./onboarding/motion";
 import { InstallHint } from "./AiSettings";
 import { promptFor } from "./Composer";
-
-const WAVE_MS = 1100;
 
 function useReducedMotion() {
   const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -66,6 +66,54 @@ function names(list: AppInfo[]) {
   return n.length > 1 ? `${n.slice(0, -1).join(", ")} y ${n[n.length - 1]}` : n[0];
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface Geo {
+  w: number;
+  h: number;
+  trama: Point;
+  cards: Point[];
+}
+
+function offsetIn(el: HTMLElement, root: HTMLElement): Point {
+  let x = 0;
+  let y = 0;
+  let e: HTMLElement | null = el;
+  while (e && e !== root) {
+    x += e.offsetLeft;
+    y += e.offsetTop;
+    e = e.offsetParent as HTMLElement | null;
+  }
+  return { x, y };
+}
+
+function curve(a: Point, b: Point) {
+  const dx = (b.x - a.x) * 0.45;
+  return `M${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`;
+}
+
+/** Slight 3D tilt toward the pointer; written to CSS variables so React does not re-render. */
+function tilt(reduced: boolean) {
+  if (reduced) return {};
+  return {
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      const r = el.getBoundingClientRect();
+      const nx = (e.clientX - r.left) / r.width - 0.5;
+      const ny = (e.clientY - r.top) / r.height - 0.5;
+      el.style.setProperty("--rx", `${(-ny * 4).toFixed(2)}deg`);
+      el.style.setProperty("--ry", `${(nx * 5).toFixed(2)}deg`);
+    },
+    onPointerLeave: (e: React.PointerEvent<HTMLElement>) => {
+      e.currentTarget.style.setProperty("--rx", "0deg");
+      e.currentTarget.style.setProperty("--ry", "0deg");
+    },
+  };
+}
+
 export function Onboarding({ apps, activity, board, pending, onDismiss, onWithoutAi, onDone }: Props) {
   const snap = useSyncExternalStore(apps.subscribe, apps.get);
   const act = useSyncExternalStore(activity.subscribe, activity.get);
@@ -76,14 +124,23 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
   const [copied, setCopied] = useState(false);
   const [pick, setPick] = useState<Partial<Record<ProviderId, AppId>>>({});
   const root = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const tramaRef = useRef<HTMLDivElement>(null);
+  const cardEls = useRef<(HTMLDivElement | null)[]>([]);
+  const mark = useRef<LiveMarkHandle>(null);
+  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
     if (!snap.status && !snap.detecting) void apps.detect();
   }, [apps, snap.status, snap.detecting]);
 
+  const reduced = useReducedMotion();
   useEffect(() => {
-    if (act && act.at > startedAt) onDone();
-  }, [act, startedAt, onDone]);
+    if (!act || act.at <= startedAt || leaving) return;
+    setLeaving(true);
+    const id = window.setTimeout(onDone, reduced ? 0 : MOTION.foldMs + 3 * MOTION.stagger);
+    return () => clearTimeout(id);
+  }, [act, startedAt, onDone, leaving, reduced]);
 
   const status = (id: AppId) => snap.status?.find((s) => s.id === id);
   const installed = APPS.filter((a) => status(a.id)?.installed);
@@ -120,37 +177,86 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
   const cards = nothing ? [] : groups.length ? groups : byProvider(APPS.slice(0, 1)).map((g) => ({ ...g, app: g.apps[0] }));
   const shownApps = cards.map((g) => g.app);
   const rows = phase === "choose" ? 3 : shownApps.length;
-  const mapH = Math.max(360, rows * 96);
-  const linkPath = (i: number) => {
-    const y1 = mapH / 2;
-    const y2 = mapH / 2 + (i - (rows - 1) / 2) * 92;
-    return `M250 ${y1} C 315 ${y1}, 335 ${y2}, 400 ${y2}`;
-  };
-
-  const reduced = useReducedMotion();
-  const [wave, setWave] = useState({ index: -1, n: 0 });
+  const [geo, setGeo] = useState<Geo | null>(null);
+  const measure = useCallback(() => {
+    const map = mapRef.current;
+    const trama = tramaRef.current;
+    if (!map || !trama) return;
+    const t = offsetIn(trama, map);
+    const cards = cardEls.current.slice(0, rows).map((el) => {
+      if (!el) return { x: 0, y: 0 };
+      const o = offsetIn(el, map);
+      return { x: o.x, y: o.y + el.offsetHeight / 2 };
+    });
+    const next = { w: map.offsetWidth, h: map.offsetHeight, trama: { x: t.x + trama.offsetWidth, y: t.y + trama.offsetHeight / 2 }, cards };
+    setGeo((g) => (g && JSON.stringify(g) === JSON.stringify(next) ? g : next));
+  }, [rows]);
+  useLayoutEffect(measure);
   useEffect(() => {
-    setWave({ index: -1, n: 0 });
-    if (reduced || !(phase === "connect" || phase === "choose" || phase === "scan") || rows < 1) return;
-    let n = 0;
-    const id = window.setInterval(() => {
-      setWave({ index: n % (rows + 1) < rows ? n % (rows + 1) : -1, n });
-      n++;
-    }, WAVE_MS);
-    return () => clearInterval(id);
-  }, [reduced, phase, rows]);
+    const ro = new ResizeObserver(measure);
+    if (mapRef.current) ro.observe(mapRef.current);
+    for (const el of cardEls.current.slice(0, rows)) if (el) ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure, rows, phase]);
+
+  const primaryIndex = phase === "choose" ? 0 : Math.max(0, shownApps.findIndex((a) => a.id === target.id));
+  const roaming = !reduced && !leaving && (phase === "connect" || phase === "choose" || phase === "scan") && rows > 0;
+  const [hot, setHot] = useState(-1);
+  const [hover, setHover] = useState(-1);
+  useEffect(() => {
+    if (!roaming || hover >= 0) {
+      setHot(-1);
+      return;
+    }
+    let i = 0;
+    let timer = 0;
+    const step = () => {
+      setHot(i);
+      const dwell = i === primaryIndex ? MOTION.dwellPrimary : MOTION.dwell;
+      i = (i + 1) % rows;
+      timer = window.setTimeout(step, dwell);
+    };
+    timer = window.setTimeout(step, rows * MOTION.stagger + MOTION.springMs + MOTION.penMs);
+    return () => clearTimeout(timer);
+  }, [roaming, rows, primaryIndex, hover]);
+  const focus = hover >= 0 ? hover : hot;
 
   const linkedIds = shownApps.filter((a) => connected(status(a.id))).map((a) => a.id).join(",");
   const seen = useRef<Set<string> | null>(null);
   const [bursts, setBursts] = useState<Record<string, number>>({});
+  const [glance, setGlance] = useState(-1);
   useEffect(() => {
     const now = new Set(linkedIds ? linkedIds.split(",") : []);
     const before = seen.current;
     seen.current = now;
     if (!before || reduced) return;
     const fresh = [...now].filter((id) => !before.has(id));
-    if (fresh.length) setBursts((b) => ({ ...b, ...Object.fromEntries(fresh.map((id) => [id, Date.now()])) }));
+    if (!fresh.length) return;
+    const at = Date.now();
+    setBursts((b) => ({ ...b, ...Object.fromEntries(fresh.map((id) => [id, at])) }));
+    setGlance(shownApps.findIndex((a) => a.id === fresh[0]));
+    const bounce = window.setTimeout(() => mark.current?.bounce(), MOTION.sparkMs);
+    const settle = window.setTimeout(() => setGlance(-1), MOTION.glanceMs);
+    const clear = window.setTimeout(
+      () => setBursts((b) => Object.fromEntries(Object.entries(b).filter(([, t]) => t !== at))),
+      MOTION.sparkMs + MOTION.burstMs + 600,
+    );
+    return () => [bounce, settle, clear].forEach(clearTimeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedIds, reduced]);
+
+  const linkedIndex = shownApps.findIndex((a) => connected(status(a.id)) && a.id === target.id);
+  const lookIndex = glance >= 0 ? glance : focus >= 0 ? focus : phase === "listen" || phase === "try" ? linkedIndex : -1;
+  useEffect(() => {
+    const map = mapRef.current;
+    const c = lookIndex >= 0 ? geo?.cards[lookIndex] : undefined;
+    if (!map || !c) {
+      mark.current?.lookAt(null);
+      return;
+    }
+    const r = map.getBoundingClientRect();
+    mark.current?.lookAt({ x: r.left + c.x + 40, y: r.top + c.y });
+  }, [lookIndex, geo]);
 
   const say =
     phase === "scan"
@@ -180,49 +286,78 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
   };
 
   return (
-    <div className="onboarding" ref={root} role="region" aria-label="Conecta tu IA a Trama">
+    <div
+      className={leaving ? "onboarding leaving" : "onboarding"}
+      ref={root}
+      role="region"
+      aria-label="Conecta tu IA a Trama"
+      style={motionVars() as React.CSSProperties}
+    >
       <div className="ob-cluster">
         <h2 className="ob-title">
           {phase === "choose" ? "Trama dibuja con tu IA." : phase === "listen" ? "Habla con tu IA. Trama dibuja." : "Trama trabaja con la IA que ya usas."}
         </h2>
 
-        <div className={`ob-map phase-${phase}`} style={{ minHeight: mapH }}>
-          <svg className="ob-links" viewBox={`0 0 880 ${mapH}`} preserveAspectRatio="none" aria-hidden="true">
-            {Array.from({ length: rows }, (_, i) => i).map((i) => {
-              const app = shownApps[i];
-              const on = !!app && connected(status(app.id));
-              const d = linkPath(i);
-              const burst = app ? bursts[app.id] : undefined;
-              return (
-                <g key={i}>
-                  <path className={on ? "ob-link on" : "ob-link"} d={d} pathLength={1} />
-                  {wave.index === i && !on && (
-                    <circle key={`w${wave.n}`} r="2.6" className="ob-spark">
-                      <animateMotion dur="0.9s" fill="freeze" path={d} />
-                    </circle>
-                  )}
-                  {burst && (
-                    <circle key={`b${burst}`} r="4" className="ob-spark on">
-                      <animateMotion dur="0.8s" fill="freeze" path={d} />
-                      <animate attributeName="opacity" values="1;1;0" keyTimes="0;0.75;1" dur="1s" fill="freeze" />
-                    </circle>
-                  )}
-                </g>
-              );
-            })}
-          </svg>
+        <div ref={mapRef} className={`ob-map phase-${phase}`}>
+          {geo && (
+            <svg className="ob-links" width={geo.w} height={geo.h} viewBox={`0 0 ${geo.w} ${geo.h}`} aria-hidden="true">
+              {geo.cards.map((c, i) => {
+                const app = shownApps[i];
+                const on = !!app && connected(status(app.id));
+                const d = curve(geo.trama, c);
+                const burst = app ? bursts[app.id] : undefined;
+                const delay = { "--d": `${i * MOTION.stagger + MOTION.springMs * 0.4}ms` } as React.CSSProperties;
+                return (
+                  <g key={i} className={focus === i ? "ob-wire hot" : "ob-wire"}>
+                    <path className="ob-pen" d={d} pathLength={1} style={delay} />
+                    <path className="ob-link" d={d} pathLength={1} style={delay} />
+                    {on && <path key={burst ?? "on"} className={burst ? "ob-link on snap" : "ob-link on"} d={d} pathLength={1} />}
+                    {on && phase === "listen" && <path className="ob-flow" d={d} pathLength={1} />}
+                    {focus === i && !on && !reduced && (
+                      <circle key={`h${hot}-${hover}`} r="2.6" className="ob-spark">
+                        <animateMotion dur={`${MOTION.dwell * 0.7}ms`} fill="freeze" path={d} calcMode="spline" keyPoints="0;1" keyTimes="0;1" keySplines="0.3 0 0.2 1" />
+                      </circle>
+                    )}
+                    {burst && (
+                      <circle key={`b${burst}`} r="4.5" className="ob-spark on">
+                        <animateMotion dur={`${MOTION.sparkMs}ms`} fill="freeze" path={d} calcMode="spline" keyPoints="1;0" keyTimes="0;1" keySplines="0.5 0 0.2 1" />
+                        <animate attributeName="opacity" values="1;1;0" keyTimes="0;0.8;1" dur={`${MOTION.sparkMs + 120}ms`} fill="freeze" />
+                      </circle>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+          )}
 
-          <div className={phase === "listen" ? "ob-trama listening" : "ob-trama"}>
-            <TramaMark size={40} />
+          <div ref={tramaRef} className={phase === "listen" ? "ob-trama listening" : "ob-trama"}>
+            <LiveMark ref={mark} size={46} reduced={reduced} />
             <div>
               <div className="ob-card-title">Trama</div>
               <div className="ob-card-sub">{scanning ? "Buscando…" : linked.length ? "MCP conectado" : "MCP listo"}</div>
             </div>
+            {phase === "listen" && (
+              <span className="ob-live" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
           </div>
 
           <div className="ob-apps">
             {phase === "choose" ? (
-              <Choices apps={apps} choice={choice} setChoice={setChoice} onWithoutAi={onWithoutAi} wave={wave.index} />
+              <Choices
+                apps={apps}
+                choice={choice}
+                setChoice={setChoice}
+                onWithoutAi={onWithoutAi}
+                focus={focus}
+                setHover={setHover}
+                cardRef={(i) => (el) => void (cardEls.current[i] = el)}
+                reduced={reduced}
+              />
             ) : (
               cards.map(({ app: a, apps: inGroup, id: provider }, i) => (
                 <AppCard
@@ -230,8 +365,11 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
                   alts={inGroup.filter((x) => x.id !== a.id)}
                   onSwitch={(id) => setPick((p) => ({ ...p, [provider]: id }))}
                   info={a}
-                  wave={wave.index === i}
-                  burst={!!bursts[a.id]}
+                  hot={focus === i}
+                  burst={bursts[a.id]}
+                  cardRef={(el) => void (cardEls.current[i] = el)}
+                  onHover={(on) => setHover(on ? i : -1)}
+                  reduced={reduced}
                   s={status(a.id)}
                   primary={a.id === target.id}
                   busy={snap.busy[a.id]}
@@ -286,10 +424,13 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
 
 interface CardProps {
   info: AppInfo;
-  /** The travelling emphasis is on this card. */
-  wave: boolean;
-  /** Just connected: play the arrival glow. */
-  burst: boolean;
+  /** The travelling highlight or the pointer is on this card. */
+  hot: boolean;
+  /** Time the app connected, while its celebration plays. */
+  burst?: number;
+  cardRef: (el: HTMLDivElement | null) => void;
+  onHover: (on: boolean) => void;
+  reduced: boolean;
   /** Other installed apps of the same provider. */
   alts: AppInfo[];
   onSwitch: (id: AppId) => void;
@@ -303,14 +444,31 @@ interface CardProps {
   apps: AiApps;
 }
 
-function AppCard({ info, wave, burst, alts, onSwitch, s, primary, busy, error, index, onConnect, onPick, apps }: CardProps) {
+function AppCard({ info, hot, burst, cardRef, onHover, reduced, alts, onSwitch, s, primary, busy, error, index, onConnect, onPick, apps }: CardProps) {
   const on = connected(s);
+  const t = tilt(reduced);
   return (
     <div
-      className={`ob-app${primary ? " primary" : ""}${on ? " on" : ""}${busy === "connect" ? " connecting" : ""}${wave ? " wave" : ""}${burst && on ? " arrived" : ""}`}
-      style={{ animationDelay: `${120 + index * 90}ms` }}
+      ref={cardRef}
+      className={`ob-app${primary ? " primary" : ""}${on ? " on" : ""}${busy === "connect" ? " connecting" : ""}${hot ? " hot" : ""}${burst ? " arrived" : ""}`}
+      style={{ animationDelay: `${index * MOTION.stagger}ms` }}
+      onPointerEnter={() => onHover(true)}
+      onPointerMove={t.onPointerMove}
+      onPointerLeave={(e) => {
+        onHover(false);
+        t.onPointerLeave?.(e);
+      }}
+      onFocus={() => onHover(true)}
+      onBlur={() => onHover(false)}
     >
-      <AppMark id={info.id} size={36} dim={!!s && !s.installed} />
+      <span className="ob-logo" key={s?.installed ? "in" : "out"} style={{ animationDelay: `${index * MOTION.stagger + MOTION.popDelay}ms` }}>
+        {burst && (
+          <span className="ob-burst-at" key={burst}>
+            <InkBurst />
+          </span>
+        )}
+        <AppMark id={info.id} size={36} dim={!!s && !s.installed} />
+      </span>
       <div className="ob-app-main">
         <div className="ob-card-title">{info.name}</div>
         <div className="ob-card-sub">
@@ -332,12 +490,14 @@ function AppCard({ info, wave, burst, alts, onSwitch, s, primary, busy, error, i
       </div>
       {s?.installed && !on && (
         <button
-          className={primary ? "primary" : "secondary small"}
+          className={`${primary ? "primary" : "secondary small"} ob-connect${busy === "connect" ? " busy" : ""}`}
           data-primary={primary ? "" : undefined}
           disabled={!!busy}
+          aria-label={busy === "connect" ? "Conectando" : undefined}
           onClick={onConnect}
         >
-          {busy === "connect" ? "Conectando…" : "Conectar"}
+          <span className="ob-connect-label">Conectar</span>
+          <span className="ob-spinner" aria-hidden="true" />
         </button>
       )}
       {on && !primary && (
@@ -345,7 +505,12 @@ function AppCard({ info, wave, burst, alts, onSwitch, s, primary, busy, error, i
           Usar esta
         </button>
       )}
-      {on && primary && <span className="ob-check" aria-label="Conectado" />}
+      {on && primary && (
+        <svg className="ob-check" width="26" height="26" viewBox="0 0 26 26" role="img" aria-label="Conectado">
+          <circle cx="13" cy="13" r="13" />
+          <path d="M7.5 13.4 11.2 17 18.5 9.4" pathLength={1} />
+        </svg>
+      )}
     </div>
   );
 }
@@ -355,21 +520,42 @@ function Choices({
   choice,
   setChoice,
   onWithoutAi,
-  wave,
+  focus,
+  setHover,
+  cardRef,
+  reduced,
 }: {
   apps: AiApps;
   choice: Choice;
   setChoice: (c: Choice) => void;
   onWithoutAi: () => void;
-  wave: number;
+  focus: number;
+  setHover: (i: number) => void;
+  cardRef: (i: number) => (el: HTMLDivElement | null) => void;
+  reduced: boolean;
 }) {
+  const t = tilt(reduced);
+  const card = (i: number) => ({
+    ref: cardRef(i),
+    style: { animationDelay: `${i * MOTION.stagger}ms` },
+    onPointerEnter: () => setHover(i),
+    onPointerMove: t.onPointerMove,
+    onPointerLeave: (e: React.PointerEvent<HTMLElement>) => {
+      setHover(-1);
+      t.onPointerLeave?.(e);
+    },
+    onFocus: () => setHover(i),
+    onBlur: () => setHover(-1),
+  });
   const desktop = appInfo("claude-desktop");
   const cli = appInfo("claude-code");
   const waitForAny = () => apps.watch((s) => !!s.status?.some((x) => x.installed));
   return (
     <>
-      <div className={`ob-app primary${choice === "cli" ? " chosen" : ""}${wave === 0 ? " wave" : ""}`} style={{ animationDelay: "120ms" }}>
-        <AppMark id="claude-code" size={36} dim />
+      <div className={`ob-app primary${choice === "cli" ? " chosen" : ""}${focus === 0 ? " hot" : ""}`} {...card(0)}>
+        <span className="ob-logo" style={{ animationDelay: `${MOTION.popDelay}ms` }}>
+          <AppMark id="claude-code" size={36} dim />
+        </span>
         <div className="ob-app-main">
           <div className="ob-card-title">
             Claude Code <span className="ob-rec">Recomendado</span>
@@ -395,8 +581,10 @@ function Choices({
           </button>
         )}
       </div>
-      <div className={`ob-app${choice === "chat" ? " chosen" : ""}${wave === 1 ? " wave" : ""}`} style={{ animationDelay: "210ms" }}>
-        <AppMark id="claude-desktop" size={36} dim />
+      <div className={`ob-app${choice === "chat" ? " chosen" : ""}${focus === 1 ? " hot" : ""}`} {...card(1)}>
+        <span className="ob-logo" style={{ animationDelay: `${MOTION.stagger + MOTION.popDelay}ms` }}>
+          <AppMark id="claude-desktop" size={36} dim />
+        </span>
         <div className="ob-app-main">
           <div className="ob-card-title">Claude Desktop</div>
           <div className="ob-card-sub">Para quien prefiere no usar la terminal: conversas en la app de Claude.</div>
@@ -413,7 +601,7 @@ function Choices({
           Descargar
         </button>
       </div>
-      <div className={`ob-app quiet${wave === 2 ? " wave" : ""}`} style={{ animationDelay: "300ms" }}>
+      <div className={`ob-app quiet${focus === 2 ? " hot" : ""}`} {...card(2)}>
         <span className="ob-none" aria-hidden="true">–</span>
         <div className="ob-app-main">
           <div className="ob-card-title">Seguir sin IA</div>
