@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { APPS, connected, type AiApps, type AppInfo, type AppStatus } from "../ai/apps";
+import { APPS, byProvider, connected, type AiApps, type AppInfo, type AppStatus } from "../ai/apps";
 import { AppMark } from "./AppMark";
 
 export function AiSettings({ apps }: { apps: AiApps }) {
@@ -16,8 +16,13 @@ export function AiSettings({ apps }: { apps: AiApps }) {
         Trama no usa claves ni llama a modelos: tu app de IA, con tu plan, dibuja en Trama mediante su servidor MCP.
         {snap.simulated && " (Navegador: apps simuladas.)"}
       </p>
-      {APPS.map((info) => (
-        <AppRow key={info.id} info={info} apps={apps} s={snap.status?.find((x) => x.id === info.id)} active={active === info.id} />
+      {byProvider(APPS).map((g) => (
+        <section key={g.id} className="provider" aria-label={g.name}>
+          <h3 className="provider-name">{g.name}</h3>
+          {g.apps.map((info) => (
+            <AppRow key={info.id} info={info} apps={apps} s={snap.status?.find((x) => x.id === info.id)} active={active === info.id} />
+          ))}
+        </section>
       ))}
       <button className="link" onClick={() => apps.detect()} disabled={snap.detecting}>
         {snap.detecting ? "Buscando…" : "Volver a buscar"}

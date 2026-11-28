@@ -13,9 +13,21 @@ export interface AppStatus {
   needsRestart: boolean;
 }
 
+export type ProviderId = "claude" | "openai" | "google" | "xai" | "github" | "other";
+
+export const PROVIDERS: { id: ProviderId; name: string }[] = [
+  { id: "claude", name: "Claude" },
+  { id: "openai", name: "OpenAI" },
+  { id: "google", name: "Gemini" },
+  { id: "xai", name: "xAI Grok" },
+  { id: "github", name: "GitHub Copilot" },
+  { id: "other", name: "Otras apps" },
+];
+
 export interface AppInfo {
   id: AppId;
   name: string;
+  provider: ProviderId;
   /** chat: the person talks to it in its own window; cli: an agent in the terminal; editor: a code editor. */
   kind: "chat" | "cli" | "editor";
   pitch: string;
@@ -28,6 +40,7 @@ export interface AppInfo {
 export const APPS: AppInfo[] = [
   {
     id: "claude-desktop",
+    provider: "claude",
     name: "Claude Desktop",
     kind: "chat",
     pitch: "Para conversar. Le pides algo y Trama lo dibuja.",
@@ -36,6 +49,7 @@ export const APPS: AppInfo[] = [
   },
   {
     id: "claude-code",
+    provider: "claude",
     name: "Claude Code",
     kind: "cli",
     pitch: "Agente en la terminal, con tu plan de Claude.",
@@ -45,6 +59,7 @@ export const APPS: AppInfo[] = [
   },
   {
     id: "codex",
+    provider: "openai",
     name: "Codex CLI",
     kind: "cli",
     pitch: "Agente de OpenAI en la terminal. Usa tu plan de ChatGPT.",
@@ -54,6 +69,7 @@ export const APPS: AppInfo[] = [
   },
   {
     id: "gemini",
+    provider: "google",
     name: "Gemini CLI",
     kind: "cli",
     pitch: "Agente de Google en la terminal.",
@@ -63,6 +79,7 @@ export const APPS: AppInfo[] = [
   },
   {
     id: "cursor",
+    provider: "other",
     name: "Cursor",
     kind: "editor",
     pitch: "Editor de código con agente.",
@@ -285,3 +302,8 @@ const AGENT_APPS: Record<string, AppId> = {
 
 /** App for an agent display name from `agentName`, when it is one Trama knows. */
 export const appForAgent = (name: string): AppId | null => AGENT_APPS[name] ?? null;
+
+/** Apps grouped by provider in PROVIDERS order; providers without apps in `list` are left out. */
+export function byProvider(list: AppInfo[]) {
+  return PROVIDERS.map((p) => ({ ...p, apps: list.filter((a) => a.provider === p.id) })).filter((g) => g.apps.length);
+}

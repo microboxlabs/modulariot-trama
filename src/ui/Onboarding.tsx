@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { APPS, appInfo, connected, type AiApps, type AppId, type AppInfo, type AppStatus } from "../ai/apps";
+import { APPS, appInfo, byProvider, connected, type AiApps, type AppId, type AppInfo, type AppStatus, type ProviderId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
 import { TramaMark } from "./Logo";
 import { AppMark } from "./AppMark";
@@ -7,7 +7,6 @@ import { InstallHint } from "./AiSettings";
 import { promptFor } from "./Composer";
 
 export const TRY_LINE = "Crea en Trama una pizarra con los 5 pasos para lanzar un producto, conectados en orden.";
-const PREFERRED: AppId[] = ["claude-desktop", "claude-code", "codex", "gemini", "cursor"];
 
 interface Props {
   apps: AiApps;
@@ -62,6 +61,7 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
   const [listening, setListening] = useState(false);
   const [restarted, setRestarted] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [pick, setPick] = useState<Partial<Record<ProviderId, AppId>>>({});
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -75,8 +75,14 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
   const status = (id: AppId) => snap.status?.find((s) => s.id === id);
   const installed = APPS.filter((a) => status(a.id)?.installed);
   const linked = APPS.filter((a) => connected(status(a.id)));
-  const target: AppInfo | undefined =
-    appInfo(apps.activeApp() ?? PREFERRED.find((id) => connected(status(id))) ?? PREFERRED.find((id) => status(id)?.installed) ?? "claude-desktop");
+  const groups = byProvider(installed).map((g) => ({
+    ...g,
+    app: (g.apps.find((a) => a.id === pick[g.id]) ?? g.apps.find((a) => connected(status(a.id))) ?? g.apps[0]),
+  }));
+  const active = apps.activeApp();
+  const target: AppInfo = appInfo(
+    active ?? groups.find((g) => connected(status(g.app.id)))?.app.id ?? groups[0]?.app.id ?? "claude-desktop",
+  );
   const targetStatus = status(target.id);
   const isLinked = connected(targetStatus);
   const scanning = !snap.status;
@@ -98,7 +104,10 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
     return () => window.removeEventListener("keydown", onKey);
   }, [onDismiss]);
 
-  const shownApps = nothing ? [] : (installed.length ? installed : APPS.slice(0, 1)).slice(0, 4);
+  const cards = nothing ? [] : groups.length ? groups : byProvider(APPS.slice(0, 1)).map((g) => ({ ...g, app: g.apps[0] }));
+  const shownApps = cards.map((g) => g.app);
+  const rows = phase === "choose" ? 3 : shownApps.length;
+  const mapH = Math.max(360, rows * 96);
 
   const say =
     phase === "scan"
@@ -134,11 +143,11 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
           {phase === "choose" ? "Trama dibuja con tu IA." : phase === "listen" ? "Habla con tu IA. Trama dibuja." : "Trama trabaja con la IA que ya usas."}
         </h2>
 
-        <div className={`ob-map phase-${phase}`}>
-          <svg className="ob-links" viewBox="0 0 880 360" preserveAspectRatio="none" aria-hidden="true">
-            {(phase === "choose" ? [0, 1, 2] : shownApps.map((_, i) => i)).map((i, _, all) => {
-              const y1 = 180;
-              const y2 = 180 + (i - (all.length - 1) / 2) * 92;
+        <div className={`ob-map phase-${phase}`} style={{ minHeight: mapH }}>
+          <svg className="ob-links" viewBox={`0 0 880 ${mapH}`} preserveAspectRatio="none" aria-hidden="true">
+            {Array.from({ length: rows }, (_, i) => i).map((i, _, all) => {
+              const y1 = mapH / 2;
+              const y2 = mapH / 2 + (i - (all.length - 1) / 2) * 92;
               const app = shownApps[i];
               const on = !!app && connected(status(app.id));
               return (
@@ -164,9 +173,11 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
             {phase === "choose" ? (
               <Choices apps={apps} choice={choice} setChoice={setChoice} onWithoutAi={onWithoutAi} />
             ) : (
-              shownApps.map((a, i) => (
+              cards.map(({ app: a, apps: inGroup, id: provider }, i) => (
                 <AppCard
-                  key={a.id}
+                  key={provider}
+                  alts={inGroup.filter((x) => x.id !== a.id)}
+                  onSwitch={(id) => setPick((p) => ({ ...p, [provider]: id }))}
                   info={a}
                   s={status(a.id)}
                   primary={a.id === target.id}
@@ -222,6 +233,9 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
 
 interface CardProps {
   info: AppInfo;
+  /** Other installed apps of the same provider. */
+  alts: AppInfo[];
+  onSwitch: (id: AppId) => void;
   s?: AppStatus;
   primary: boolean;
   busy?: string;
@@ -232,7 +246,7 @@ interface CardProps {
   apps: AiApps;
 }
 
-function AppCard({ info, s, primary, busy, error, index, onConnect, onPick, apps }: CardProps) {
+function AppCard({ info, alts, onSwitch, s, primary, busy, error, index, onConnect, onPick, apps }: CardProps) {
   const on = connected(s);
   return (
     <div className={`ob-app${primary ? " primary" : ""}${on ? " on" : ""}`} style={{ animationDelay: `${120 + index * 90}ms` }}>
@@ -244,6 +258,16 @@ function AppCard({ info, s, primary, busy, error, index, onConnect, onPick, apps
           {s?.signedIn === false && " · sin sesión"}
         </div>
         {s && !s.installed && <InstallHint info={info} apps={apps} />}
+        {alts.length > 0 && (
+          <div className="ob-alts">
+            También:
+            {alts.map((a) => (
+              <button key={a.id} className="link" onClick={() => onSwitch(a.id)}>
+                {a.name}
+              </button>
+            ))}
+          </div>
+        )}
         {error && <div className="ai-error">{error}</div>}
       </div>
       {s?.installed && !on && (
