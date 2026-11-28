@@ -20,7 +20,7 @@ export interface ProjectsApi {
   /** Asks the person for a folder; null when they cancel. */
   addFolder(): Promise<ProjectsState | null>;
   open(id: string): Promise<ProjectsState>;
-  reveal(id: string): Promise<void>;
+  reveal(id: string, board?: string): Promise<void>;
 }
 
 const invoke = async <T>(cmd: string, args?: Record<string, unknown>) =>
@@ -31,7 +31,7 @@ class DesktopProjects implements ProjectsApi {
   state = () => invoke<ProjectsState>("projects_state");
   create = (name: string) => invoke<ProjectsState>("project_create", { name });
   open = (id: string) => invoke<ProjectsState>("project_open", { id });
-  reveal = (id: string) => invoke<void>("project_reveal", { id });
+  reveal = (id: string, board?: string) => invoke<void>("project_reveal", { id, board });
   async addFolder() {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const path = await open({ directory: true, multiple: false, title: "Abrir carpeta como proyecto de Trama" });

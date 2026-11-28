@@ -42,6 +42,10 @@ interface Props {
   desktop: boolean;
   onOpenProject: (id: string) => void;
   onRevealProject: () => void;
+  onRevealBoard: () => void;
+  onSearchBoards: () => void;
+  onNewProject: () => void;
+  onAddFolder: () => void;
   /** A session just started from the composer: show the panel the first time. */
   onSessionStarted: (app: AppId) => void;
   onShowSession: () => void;
@@ -515,7 +519,7 @@ export function Composer(props: Props) {
             className="chip project-chip"
             aria-haspopup="menu"
             aria-expanded={open === "project"}
-            aria-label={`Proyecto ${project.name}. Cambiar de proyecto`}
+            aria-label={`Pizarras y proyectos. ${project.name}`}
             title={props.desktop ? project.path : project.name}
             onClick={() => toggle("project")}
           >
@@ -525,14 +529,21 @@ export function Composer(props: Props) {
           </button>
           {open === "project" && (
             <Menu
-              label="Proyectos"
+              label="Pizarras y proyectos"
               className="row-menu"
               onClose={(r) => close(r, "project")}
               items={[
-                ...(props.desktop ? [{ label: "Abrir en Finder", run: props.onRevealProject }, "sep" as const] : []),
+                { label: "Nueva pizarra", run: props.onNewBoard },
+                { label: "Buscar pizarra…", run: props.onSearchBoards },
+                ...(props.desktop ? [
+                  { label: "Mostrar pizarra en Finder", run: props.onRevealBoard, disabled: !board },
+                  "sep" as const,
+                  { label: "Nuevo proyecto…", run: props.onNewProject },
+                  { label: "Abrir carpeta existente…", run: props.onAddFolder },
+                  { label: "Abrir proyecto en Finder", run: props.onRevealProject },
+                ] : []),
                 ...(others.length ? [{ heading: "Cambiar a" }] : []),
                 ...others.map((p) => ({ label: p.name, run: () => props.onOpenProject(p.id) })),
-                ...(others.length ? [] : [{ label: "No hay otros proyectos", disabled: true }]),
               ]}
             />
           )}

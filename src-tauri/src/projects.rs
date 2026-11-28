@@ -311,10 +311,16 @@ pub fn project_open(reg: Reg, id: String) -> Result<ProjectsState, String> {
 }
 
 #[tauri::command]
-pub fn project_reveal(reg: Reg, id: String) -> Result<(), String> {
+pub fn project_reveal(reg: Reg, id: String, board: Option<String>) -> Result<(), String> {
     let root = reg.root(&id)?;
-    std::process::Command::new("/usr/bin/open").arg(root).status().map_err(|e| e.to_string())?;
-    Ok(())
+    let mut open = std::process::Command::new("/usr/bin/open");
+    if let Some(id) = board {
+        open.arg("-R").arg(board_path(&root, &id)?);
+    } else {
+        open.arg(root);
+    }
+    let status = open.status().map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err("No se pudo abrir Finder".into()) }
 }
 
 #[tauri::command]

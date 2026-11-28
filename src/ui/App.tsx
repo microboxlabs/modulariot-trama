@@ -7,7 +7,7 @@ import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
-import { ProjectSwitcher } from "./ProjectSwitcher";
+import { Modal } from "./Modal";
 import { Session } from "../session/session";
 import { SessionBar } from "./SessionBar";
 import { SessionPanel } from "./SessionPanel";
@@ -57,18 +57,9 @@ export function App() {
       projects={state.projects}
       desktop={api.desktop}
       onOpenProject={(id) => run(api.open(id))}
-      onRevealProject={() => void api.reveal(state.current.id)}
-      switcher={
-        <ProjectSwitcher
-          current={state.current}
-          projects={state.projects}
-          desktop={api.desktop}
-          onOpen={(id) => run(api.open(id))}
-          onCreate={(name) => run(api.create(name))}
-          onAddFolder={() => run(api.addFolder())}
-          onReveal={() => void api.reveal(state.current.id)}
-        />
-      }
+      onRevealProject={(board) => api.reveal(state.current.id, board)}
+      onCreateProject={(name) => run(api.create(name))}
+      onAddFolder={() => run(api.addFolder())}
     />
   );
 }
@@ -78,8 +69,9 @@ interface WorkspaceProps {
   projects: Project[];
   desktop: boolean;
   onOpenProject: (id: string) => void;
-  onRevealProject: () => void;
-  switcher: React.ReactNode;
+  onRevealProject: (board?: string) => Promise<void>;
+  onCreateProject: (name: string) => void;
+  onAddFolder: () => void;
 }
 
 const LAST_SESSION = "trama:last-session:";
@@ -101,7 +93,7 @@ function writeLocal(key: string, value: string) {
   }
 }
 
-function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject, onRevealProject, switcher }: WorkspaceProps) {
+function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder }: WorkspaceProps) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
@@ -146,6 +138,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const [naming, setNaming] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [saved, setSaved] = useState(true);
@@ -395,96 +388,13 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
 
   return (
     <div className={desktop ? "app desktop" : "app"}>
-      <aside className="side">
-        <div className="side-top" data-tauri-drag-region>
-          <button
-            className="icon"
-            title="Buscar"
-            aria-label="Buscar pizarra"
-            onClick={() => {
-              setSearching((v) => !v);
-              setQuery("");
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-              <circle cx="7" cy="7" r="4.5" />
-              <path d="m10.5 10.5 3 3" />
-            </svg>
-          </button>
-          <button className="icon" title="Nueva pizarra" aria-label="Nueva pizarra" onClick={create}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-              <path d="M8 3v10M3 8h10" />
-            </svg>
-          </button>
-        </div>
-
-        {switcher}
-
-        {searching && (
-          <input
-            className="search"
-            autoFocus
-            placeholder="Buscar pizarra"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        )}
-
-        <nav className="list">
-          {shown.map((b) => {
-            const name = b.id === doc?.id ? doc.title : b.title;
-            if (confirmId === b.id) {
-              return (
-                <div
-                  key={b.id}
-                  className="item confirm"
-                  role="alertdialog"
-                  aria-label={`Eliminar ${name}`}
-                  onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
-                >
-                  <span className="item-title">¿Eliminar «{name}»?</span>
-                  <span className="item-meta">No se puede deshacer.</span>
-                  <span className="confirm-actions">
-                    <button className="danger" autoFocus onClick={() => remove(b.id)}>
-                      Eliminar
-                    </button>
-                    <button className="link" onClick={() => setConfirmId(null)}>
-                      Cancelar
-                    </button>
-                  </span>
-                </div>
-              );
-            }
-            return (
-              <div key={b.id} className={b.id === doc?.id ? "item-row on" : "item-row"}>
-                <button className="item" onClick={() => b.id !== doc?.id && open(b.id)}>
-                  <span className="item-title">{name}</span>
-                  <span className="item-meta">
-                    {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
-                  </span>
-                </button>
-                <button
-                  className="item-delete"
-                  title="Eliminar pizarra"
-                  aria-label={`Eliminar ${name}`}
-                  onClick={() => setConfirmId(b.id)}
-                >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
-                  </svg>
-                </button>
-              </div>
-            );
-          })}
-          {!shown.length && <div className="none">Sin resultados</div>}
-        </nav>
-
-        <Account auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
-      </aside>
-
       <main className="stage">
         {store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
         <div className="drag" data-tauri-drag-region />
+
+        <div className="account-corner">
+          <Account auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+        </div>
 
         <div className="title">
           <TramaMark size={22} />
@@ -589,7 +499,11 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
             projects={projects}
             desktop={projectsDesktop}
             onOpenProject={onOpenProject}
-            onRevealProject={onRevealProject}
+            onSearchBoards={() => { setQuery(""); setConfirmId(null); setSearching(true); }}
+            onRevealProject={() => void onRevealProject().catch(fail)}
+            onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}
+            onNewProject={() => setNaming(true)}
+            onAddFolder={onAddFolder}
             onShowSession={() => setPanel(true)}
             onNewConversation={(app) => void startSession(app, "new")}
             onResume={(app, id) => {
@@ -630,6 +544,75 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
           </div>
         )}
       </main>
+      {searching && (
+        <Modal label="Buscar pizarra" className="sheet board-search" onClose={() => setSearching(false)}>
+          <h2>Buscar pizarra</h2>
+          <input className="search" data-autofocus="" aria-label="Buscar por título" placeholder="Buscar por título" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <nav className="list">
+            {shown.map((b) => {
+              const name = b.id === doc?.id ? doc.title : b.title;
+              if (confirmId === b.id) {
+                return (
+                  <div
+                    key={b.id}
+                    className="item confirm"
+                    role="alertdialog"
+                    aria-label={`Eliminar ${name}`}
+                    onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
+                  >
+                    <span className="item-title">¿Eliminar «{name}»?</span>
+                    <span className="item-meta">No se puede deshacer.</span>
+                    <span className="confirm-actions">
+                      <button className="danger" autoFocus onClick={() => remove(b.id)}>
+                        Eliminar
+                      </button>
+                      <button className="link" onClick={() => setConfirmId(null)}>
+                        Cancelar
+                      </button>
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <div key={b.id} className={b.id === doc?.id ? "item-row on" : "item-row"}>
+                  <button className="item" onClick={() => { void open(b.id); setSearching(false); }}>
+                    <span className="item-title">{name}</span>
+                    <span className="item-meta">
+                      {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
+                    </span>
+                  </button>
+                  <button
+                    className="item-delete"
+                    title="Eliminar pizarra"
+                    aria-label={`Eliminar ${name}`}
+                    onClick={() => setConfirmId(b.id)}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+                    </svg>
+                  </button>
+                </div>
+              );
+            })}
+            {!shown.length && <div className="none">Sin resultados</div>}
+          </nav>
+        </Modal>
+      )}
+      {naming && (
+        <Modal label="Nuevo proyecto" className="sheet" onClose={() => setNaming(false)}>
+          <h2>Nuevo proyecto</h2>
+          <form className="project-new" onSubmit={(e) => {
+            e.preventDefault();
+            const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
+            if (!name) return;
+            onCreateProject(name);
+            setNaming(false);
+          }}>
+            <input name="name" aria-label="Nombre del proyecto" placeholder="Nombre del proyecto" data-autofocus="" required />
+            <button className="signin" type="submit">Crear proyecto</button>
+          </form>
+        </Modal>
+      )}
       {settings && <Settings
           auth={auth}
           apps={apps}
