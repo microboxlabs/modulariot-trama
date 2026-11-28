@@ -577,6 +577,7 @@ function Workspace({ project, projects, switcher }: WorkspaceProps) {
           onToast={setToast}
           session={session}
           onSessionStarted={sessionStarted}
+          projectId={project.id}
         />
 
         {!showOnboarding && (
@@ -597,6 +598,11 @@ function Workspace({ project, projects, switcher }: WorkspaceProps) {
             onNew={() => {
               const app = "app" in sessionState ? sessionState.app : lastApp;
               if (app) void startSession(app, "new");
+            }}
+            onResume={(app, id) => {
+              void session
+                .start(app, null, "new", { resume: id })
+                .then(() => sessionStarted(app), (e) => setToast(e instanceof Error ? e.message : String(e)));
             }}
           />
         )}

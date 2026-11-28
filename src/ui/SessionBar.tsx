@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { appInfo, type AppId } from "../ai/apps";
+import { renderAnswer } from "../session/markdown";
 import { toolLabel, type Session } from "../session/session";
+import { isDesktop } from "../storage/storage";
 import { AppMark } from "./AppMark";
 
 interface Props {
@@ -50,7 +52,18 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Pr
             ×
           </button>
         </div>
-        {s.text && <p className="session-answer">{s.text}</p>}
+        {s.text && (
+          <div
+            className="session-answer"
+            onClick={(e) => {
+              const a = (e.target as HTMLElement).closest("a");
+              if (!a) return;
+              e.preventDefault();
+              openExternal(a.href);
+            }}
+            dangerouslySetInnerHTML={{ __html: renderAnswer(s.text) }}
+          />
+        )}
       </div>
     );
   }
@@ -94,4 +107,10 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Pr
       {show}
     </div>
   );
+}
+
+function openExternal(url: string) {
+  if (!/^(https?:|mailto:)/i.test(url)) return;
+  if (isDesktop()) void import("@tauri-apps/plugin-opener").then((m) => m.openUrl(url));
+  else window.open(url, "_blank", "noopener");
 }

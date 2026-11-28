@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AppId } from "../ai/apps";
 import type { Session } from "../session/session";
+import type { SessionRecord } from "../session/sessionIndex";
 import { FONT, THEME, THEME_EVENT } from "../theme";
 import { AppMark } from "./AppMark";
 import { CloseIcon } from "./icons";
@@ -10,6 +11,7 @@ interface Props {
   app: AppId | null;
   onClose: () => void;
   onNew: () => void;
+  onResume: (app: AppId, id: string) => void;
 }
 
 function termTheme() {
@@ -23,10 +25,14 @@ function termTheme() {
 }
 
 /** The agent's real terminal UI, so the person can read everything and answer its questions. */
-export function SessionPanel({ session, app, onClose, onNew }: Props) {
+export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const state = useSyncExternalStore(session.subscribe, session.get);
   const [menu, setMenu] = useState(false);
+  const [earlier, setEarlier] = useState<SessionRecord[]>([]);
+  useEffect(() => {
+    if (menu) void session.sessions().then(setEarlier);
+  }, [menu, session]);
 
   useEffect(() => {
     let disposed = false;
@@ -108,6 +114,14 @@ export function SessionPanel({ session, app, onClose, onNew }: Props) {
                 <span className="menu-label">Detener</span>
               </button>
             )}
+            {earlier.length > 0 && <div className="menu-sep" role="separator" />}
+            {earlier.slice(0, 8).map((r) => (
+              <button key={r.id} role="menuitem" className="menu-row" title={r.title} onClick={() => (setMenu(false), onResume(r.app, r.id))}>
+                <span className="menu-label">{r.title}</span>
+                <span className="menu-aside">{shortDate(r.lastAt)}</span>
+              </button>
+            ))}
+            {earlier.length > 0 && <div className="menu-sep" role="separator" />}
             {app && (
               <button role="menuitem" className="menu-row" onClick={() => (setMenu(false), void session.external(app))}>
                 <span className="menu-label">Abrir en una terminal externa</span>
@@ -139,3 +153,6 @@ export function stateText(s: ReturnType<Session["get"]>): string {
       return s.crashed ? `Se cerró con error (${s.code})` : "Sesión cerrada";
   }
 }
+
+const dateFmt = new Intl.DateTimeFormat("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const shortDate = (ms: number) => dateFmt.format(new Date(ms));

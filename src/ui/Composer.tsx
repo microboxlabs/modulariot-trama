@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AiApps, type AppId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
 import type { Session } from "../session/session";
+import { modelSupport, readModel, writeModel } from "../session/models";
+import { attachSupport, withAttachments, type SavedAttachment } from "../session/references";
+import { isDesktop } from "../storage/storage";
 import { AppMark } from "./AppMark";
 
 const WAIT_MS = 5 * 60_000;
@@ -26,6 +29,7 @@ interface Props {
   onToast: (text: string) => void;
   /** The project's agent session; CLI agents run in it. */
   session: Session;
+  projectId: string;
   /** A session just started from the composer: show the panel the first time. */
   onSessionStarted: (app: AppId) => void;
 }
@@ -52,7 +56,70 @@ export function Composer({
   onToast,
   session,
   onSessionStarted,
+  projectId,
 }: Props) {
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [model, setModel] = useState<string | null>(null);
+  useEffect(() => setModel(activeApp ? readModel(projectId, activeApp) : null), [activeApp, projectId]);
+  const models = modelSupport(activeApp);
+  const canAttach = attachSupport(activeApp);
+
+  const addFiles = (more: Attachment[]) => {
+    setFiles((cur) => {
+      const next = [...cur, ...more];
+      const problem = attachmentProblem(next);
+      if (problem) {
+        onToast(problem);
+        return cur;
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let off = () => {};
+    let gone = false;
+    import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<Picked[]>("attachments-dropped", (e) => addFiles(e.payload.map(fromPicked))).then((u) => (gone ? u() : (off = u))),
+    );
+    return () => {
+      gone = true;
+      off();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pick = async () => {
+    if (!isDesktop()) {
+      onToast("Adjuntar archivos solo está en la app de escritorio.");
+      return;
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    addFiles((await invoke<Picked[]>("attachments_pick")).map(fromPicked));
+  };
+
+  const onPaste = async (e: React.ClipboardEvent) => {
+    const images = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+    if (!images.length) return;
+    e.preventDefault();
+    if (!canAttach.ok) {
+      onToast(canAttach.reason);
+      return;
+    }
+    addFiles(await Promise.all(images.map(fromPasted)));
+  };
+
+  const chooseModel = (value: string | null) => {
+    if (!activeApp) return;
+    setModel(value);
+    writeModel(projectId, activeApp, value);
+    const st = session.get();
+    if (!session.running() || !("app" in st) || st.app !== activeApp) return;
+    const cmd = value && models?.switchCommand ? models.switchCommand(value) : null;
+    if (cmd) void session.send(cmd);
+    else onToast("El modelo nuevo se aplica a la próxima conversación.");
+  };
   const field = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState(false);
   const [targets, setTargets] = useState(false);
@@ -101,17 +168,22 @@ export function Composer({
     }
     setSending(true);
     try {
-      const prompt = promptFor(text, board);
+      const base = promptFor(text, board);
       if (appInfo(activeApp).kind === "cli") {
         const st = session.get();
-        if (session.running() && "app" in st && st.app === activeApp) await session.send(prompt);
+        const running = session.running() && "app" in st && st.app === activeApp;
+        const saved = files.length ? await commitAttachments(projectId, files) : [];
+        const { prompt, startImages } = withAttachments(activeApp, base, saved, !running);
+        if (running) await session.send(prompt);
         else {
-          await session.start(activeApp, prompt);
+          await session.start(activeApp, prompt, "new", { model, images: startImages });
           onSessionStarted(activeApp);
         }
         onDraft("");
+        setFiles([]);
         return;
       }
+      const prompt = base;
       const { prefilled } = await apps.send(activeApp, prompt);
       if (!prefilled) await navigator.clipboard.writeText(prompt).catch(() => {});
       const kind = appInfo(activeApp).kind;
@@ -140,11 +212,12 @@ export function Composer({
         : "Escribe lo que quieres ver en la pizarra";
 
   return (
-    <div className={waiting ? "composer waiting" : "composer"}>
+    <div className={`composer${waiting ? " waiting" : ""}${files.length ? " has-files" : ""}`}>
       {menu && (
         <PlusMenu
           onClose={() => setMenu(false)}
           items={[
+            ...(activeApp && canAttach.ok ? ([["Adjuntar archivos…", () => void pick()]] as [string, () => void][]) : []),
             ["Nueva nota", onNewNote],
             ["Nueva pizarra", onNewBoard],
             [activeApp ? "Apps de IA" : "Conectar una IA", () => onConnect(draft.trim())],
@@ -167,19 +240,33 @@ export function Composer({
           <AppMark id={waiting.app} size={22} />
         </span>
       ) : activeApp ? (
-        <button
-          className={activeReady ? "composer-target" : "composer-target off"}
-          aria-haspopup="menu"
-          aria-expanded={targets}
-          title={activeReady ? `Tus mensajes van a ${name}` : `${name} no está conectada`}
-          onClick={() => setTargets((v) => !v)}
-        >
-          <AppMark id={activeApp} size={20} dim={!activeReady} />
-          <span>{name}</span>
-          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-            <path d="m4 6 4 4 4-4" />
-          </svg>
-        </button>
+        <>
+          <button
+            className={activeReady ? "composer-target" : "composer-target off"}
+            aria-haspopup="menu"
+            aria-expanded={targets}
+            aria-label={activeReady ? `Tus mensajes van a ${name}. Cambiar de app` : `${name} no está conectada. Cambiar de app`}
+            title={activeReady ? name! : `${name} no está conectada`}
+            onClick={() => setTargets((v) => !v)}
+          >
+            <AppMark id={activeApp} size={22} dim={!activeReady} />
+          </button>
+          {models && activeReady && (
+            <select
+              className="composer-model"
+              aria-label={`Modelo de ${name}`}
+              title={`Modelo de ${name}`}
+              value={model ?? ""}
+              onChange={(e) => chooseModel(e.target.value || null)}
+            >
+              {models.options.map((o) => (
+                <option key={o.label} value={o.value ?? ""}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </>
       ) : null}
       {targets && activeApp && (
         <PlusMenu
@@ -193,8 +280,26 @@ export function Composer({
           ]}
         />
       )}
+      {files.length > 0 && (
+        <ul className="composer-files" aria-label="Adjuntos">
+          {files.map((f) => (
+            <li key={f.key} className="composer-file">
+              {f.preview ? <img src={f.preview} alt="" /> : <span className="composer-file-icon" aria-hidden="true">{f.image ? "▣" : extOf(f.name)}</span>}
+              <span className="composer-file-name" title={f.name}>
+                {f.name}
+              </span>
+              <span className="composer-file-size">{formatSize(f.size)}</span>
+              <button className="composer-file-x" aria-label={`Quitar ${f.name}`} onClick={() => setFiles((c) => c.filter((x) => x.key !== f.key))}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {activeApp && !canAttach.ok && files.length > 0 && <span className="composer-note">{canAttach.reason}</span>}
       <textarea
         ref={field}
+        onPaste={(e) => void onPaste(e)}
         rows={1}
         className="composer-field"
         aria-label="Mensaje para tu IA"
@@ -276,3 +381,60 @@ function PlusMenu({ items, onClose }: { items: [string, () => void][]; onClose: 
     </div>
   );
 }
+
+interface Picked {
+  token: string;
+  name: string;
+  size: number;
+  image: boolean;
+}
+
+interface Attachment {
+  key: string;
+  name: string;
+  size: number;
+  image: boolean;
+  token?: string;
+  base64?: string;
+  preview?: string;
+}
+
+const MAX_FILES = 10;
+const MAX_FILE = 25 * 1024 * 1024;
+const MAX_TOTAL = 100 * 1024 * 1024;
+
+/** The same limits the shell enforces, checked when files are added so nothing is dropped silently. */
+export function attachmentProblem(list: { name: string; size: number }[]): string | null {
+  if (list.length > MAX_FILES) return `Puedes adjuntar hasta ${MAX_FILES} archivos por mensaje.`;
+  const big = list.find((f) => f.size > MAX_FILE);
+  if (big) return `«${big.name}» pesa ${Math.round(big.size / 1048576)} MB; el máximo por archivo es 25 MB.`;
+  if (list.reduce((t, f) => t + f.size, 0) > MAX_TOTAL) return "Los adjuntos de un mensaje no pueden sumar más de 100 MB.";
+  return null;
+}
+
+const fromPicked = (p: Picked): Attachment => ({ key: p.token, name: p.name, size: p.size, image: p.image, token: p.token });
+
+async function fromPasted(f: File): Promise<Attachment> {
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const ext = f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
+  const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, "");
+  return {
+    key: crypto.randomUUID(),
+    name: f.name && f.name !== "image.png" ? f.name : `imagen-pegada-${stamp}.${ext}`,
+    size: f.size,
+    image: true,
+    base64: btoa(bin),
+    preview: URL.createObjectURL(f),
+  };
+}
+
+async function commitAttachments(project: string, files: Attachment[]): Promise<SavedAttachment[]> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const items = files.map((f) => (f.token ? { kind: "picked", token: f.token } : { kind: "pasted", name: f.name, base64: f.base64 }));
+  return invoke<SavedAttachment[]>("attachments_commit", { project, items });
+}
+
+const extOf = (name: string) => (name.split(".").pop() ?? "").slice(0, 4).toUpperCase() || "ARCH";
+const formatSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);

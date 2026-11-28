@@ -1,4 +1,5 @@
 import type { AppId } from "../ai/apps";
+import { parseIndex, titleFrom, upsert, type SessionRecord } from "./sessionIndex";
 import { isDesktop } from "../storage/storage";
 
 /** What a hook reports; see src-tauri/src/sessions.rs summarise_hook. */
@@ -92,8 +93,28 @@ export function toolLabel(tool: string | null): string {
 
 const HISTORY = 2_000_000;
 
+export interface StartOptions {
+  model?: string | null;
+  resume?: string | null;
+  sessionId?: string | null;
+  images?: string[];
+}
+
+/** CLIs that accept a session id chosen by Trama, so Trama can list and resume them. */
+export const NAMED_SESSIONS: AppId[] = ["claude-code", "grok"];
+
 export interface SessionApi {
-  start(project: string, app: AppId, prompt: string | null, mode: "new" | "continue" | "login", cols: number, rows: number): Promise<number>;
+  start(
+    project: string,
+    app: AppId,
+    prompt: string | null,
+    mode: "new" | "continue" | "login",
+    cols: number,
+    rows: number,
+    opts: StartOptions,
+  ): Promise<number>;
+  readIndex(project: string): Promise<string>;
+  writeIndex(project: string, text: string): Promise<void>;
   write(project: string, data: string): Promise<void>;
   resize(project: string, cols: number, rows: number): Promise<void>;
   stop(project: string): Promise<void>;
@@ -104,8 +125,23 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>) =>
   (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
 
 export const desktopSessions: SessionApi = {
-  start: async (project, app, prompt, mode, cols, rows) =>
-    (await invoke<{ run: number }>("pty_start", { project, app, prompt, mode, cols, rows })).run,
+  start: async (project, app, prompt, mode, cols, rows, opts) =>
+    (
+      await invoke<{ run: number }>("pty_start", {
+        project,
+        app,
+        prompt,
+        mode,
+        cols,
+        rows,
+        model: opts.model ?? null,
+        resume: opts.resume ?? null,
+        sessionId: opts.sessionId ?? null,
+        images: opts.images ?? [],
+      })
+    ).run,
+  readIndex: (project) => invoke<string>("session_index_read", { project }),
+  writeIndex: (project, text) => invoke("session_index_write", { project, text }),
   write: (project, data) => invoke("pty_write", { project, data }),
   resize: (project, cols, rows) => invoke("pty_resize", { project, cols, rows }),
   stop: (project) => invoke("pty_stop", { project }),
@@ -116,6 +152,8 @@ export const desktopSessions: SessionApi = {
 export class Session {
   private state: SessionState = { status: "off" };
   private run = 0;
+  private current: string | null = null;
+  private index: SessionRecord[] = [];
   private history = "";
   private listeners = new Set<() => void>();
   private outputs = new Set<(data: string) => void>();
@@ -171,11 +209,34 @@ export class Session {
     return this.state.status !== "off" && this.state.status !== "ended";
   }
 
-  async start(app: AppId, prompt: string | null, mode: "new" | "continue" | "login" = "new") {
+  async start(app: AppId, prompt: string | null, mode: "new" | "continue" | "login" = "new", opts: StartOptions = {}) {
     this.history = "";
+    const named = mode === "new" && !opts.resume && NAMED_SESSIONS.includes(app);
+    const sessionId = named ? crypto.randomUUID() : null;
     this.dispatch({ type: "start", app });
-    this.run = await this.api.start(this.project, app, prompt, mode, this.cols, this.rows);
+    try {
+      this.run = await this.api.start(this.project, app, prompt, mode, this.cols, this.rows, { ...opts, sessionId });
+    } catch (e) {
+      this.dispatch({ type: "exit", code: -1, success: false });
+      throw e;
+    }
+    this.current = sessionId ?? opts.resume ?? null;
+    if (this.current) await this.record({ id: this.current, app, at: Date.now(), title: titleFrom(prompt) });
     if (prompt) this.dispatch({ type: "sent" });
+  }
+
+  /** Earlier conversations of this project that Trama started and can resume. */
+  async sessions(): Promise<SessionRecord[]> {
+    if (!isDesktop()) return [];
+    this.index = parseIndex(await this.api.readIndex(this.project).catch(() => "[]"));
+    return this.index;
+  }
+
+  private async record(rec: { id: string; app: AppId; at: number; title?: string }) {
+    if (!isDesktop()) return;
+    await this.sessions();
+    this.index = upsert(this.index, rec);
+    await this.api.writeIndex(this.project, JSON.stringify(this.index)).catch(() => {});
   }
 
   /** Types a prompt into the running agent, as a bracketed paste followed by Enter. */
@@ -206,6 +267,9 @@ export class Session {
   }
 
   private dispatch(e: SessionEvent) {
+    if (e.type === "hook" && e.hook.event === "Stop" && this.current && "app" in this.state) {
+      void this.record({ id: this.current, app: this.state.app, at: Date.now() });
+    }
     const next = reduce(this.state, e);
     if (next === this.state) return;
     this.state = next;
