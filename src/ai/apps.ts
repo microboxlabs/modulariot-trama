@@ -39,15 +39,6 @@ export interface AppInfo {
 
 export const APPS: AppInfo[] = [
   {
-    id: "claude-desktop",
-    provider: "claude",
-    name: "Claude Desktop",
-    kind: "chat",
-    pitch: "Para conversar. Le pides algo y Trama lo dibuja.",
-    page: "https://claude.ai/download",
-    login: false,
-  },
-  {
     id: "claude-code",
     provider: "claude",
     name: "Claude Code",
@@ -56,6 +47,15 @@ export const APPS: AppInfo[] = [
     page: "https://code.claude.com/docs/en/setup",
     install: "curl -fsSL https://claude.ai/install.sh | bash",
     login: true,
+  },
+  {
+    id: "claude-desktop",
+    provider: "claude",
+    name: "Claude Desktop",
+    kind: "chat",
+    pitch: "Para conversar. Le pides algo y Trama lo dibuja.",
+    page: "https://claude.ai/download",
+    login: false,
   },
   {
     id: "codex",

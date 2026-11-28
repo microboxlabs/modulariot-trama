@@ -293,41 +293,53 @@ function AppCard({ info, alts, onSwitch, s, primary, busy, error, index, onConne
 function Choices({ apps, choice, setChoice, onWithoutAi }: { apps: AiApps; choice: Choice; setChoice: (c: Choice) => void; onWithoutAi: () => void }) {
   const desktop = appInfo("claude-desktop");
   const cli = appInfo("claude-code");
+  const waitForAny = () => apps.watch((s) => !!s.status?.some((x) => x.installed));
   return (
     <>
-      <div className={`ob-app primary${choice === "chat" ? " chosen" : ""}`} style={{ animationDelay: "120ms" }}>
-        <AppMark id="claude-desktop" size={36} dim />
+      <div className={`ob-app primary${choice === "cli" ? " chosen" : ""}`} style={{ animationDelay: "120ms" }}>
+        <AppMark id="claude-code" size={36} dim />
         <div className="ob-app-main">
           <div className="ob-card-title">
-            Claude Desktop <span className="ob-rec">Recomendado</span>
+            Claude Code <span className="ob-rec">Recomendado</span>
           </div>
-          <div className="ob-card-sub">Para quien quiere conversar. Le pides algo y Trama lo dibuja.</div>
+          <div className="ob-card-sub">Agente en la terminal con tu plan de Claude. Le pides algo y Trama lo dibuja.</div>
+          {choice === "cli" && (
+            <>
+              <InstallHint info={cli} apps={apps} />
+              <p className="ob-wait">Pégalo en la terminal; sigo aquí en cuanto aparezca.</p>
+            </>
+          )}
+        </div>
+        {choice !== "cli" && (
+          <button
+            className="primary"
+            data-primary
+            onClick={() => {
+              setChoice("cli");
+              waitForAny();
+            }}
+          >
+            Instalar
+          </button>
+        )}
+      </div>
+      <div className={`ob-app${choice === "chat" ? " chosen" : ""}`} style={{ animationDelay: "210ms" }}>
+        <AppMark id="claude-desktop" size={36} dim />
+        <div className="ob-app-main">
+          <div className="ob-card-title">Claude Desktop</div>
+          <div className="ob-card-sub">Para quien prefiere no usar la terminal: conversas en la app de Claude.</div>
           {choice === "chat" && <p className="ob-wait">Instálalo; sigo aquí en cuanto aparezca.</p>}
         </div>
         <button
-          className="primary"
-          data-primary
+          className="secondary small"
           onClick={() => {
             setChoice("chat");
             void apps.openPage(desktop.page);
-            apps.watch((s) => !!s.status?.some((x) => x.installed));
+            waitForAny();
           }}
         >
           Descargar
         </button>
-      </div>
-      <div className={`ob-app${choice === "cli" ? " chosen" : ""}`} style={{ animationDelay: "210ms" }}>
-        <AppMark id="claude-code" size={36} dim />
-        <div className="ob-app-main">
-          <div className="ob-card-title">Un agente en la terminal</div>
-          <div className="ob-card-sub">Para trabajar desde Trama con Claude Code, Codex o Gemini CLI.</div>
-          {choice === "cli" && <InstallHint info={cli} apps={apps} />}
-        </div>
-        {choice !== "cli" && (
-          <button className="secondary small" onClick={() => setChoice("cli")}>
-            Ver cómo
-          </button>
-        )}
       </div>
       <div className="ob-app quiet" style={{ animationDelay: "300ms" }}>
         <span className="ob-none" aria-hidden="true">–</span>
