@@ -79,6 +79,7 @@ const FOLLOW_QUIET_S = 2.5;
 const FOLLOW_PAD = 120;
 const MARK_HOLD_S = 6;
 const MARK_FADE_S = 0.6;
+const MARK_BUSY_S = 2;
 
 let clipboard: Clip | null = null;
 let pasteCount = 0;
@@ -337,6 +338,19 @@ export class BoardView {
     return Object.values(this.store.get().nodes).filter(
       (n) => n.x < view.x + view.w && n.x + n.w > view.x && n.y < view.y + view.h && n.y + n.h > view.y,
     );
+  }
+
+  /** Adds an empty note at the centre of the view and starts editing it. */
+  addNoteAtCenter() {
+    const c = this.toWorld(this.w / 2, this.h / 2);
+    let id = "";
+    this.store.edit((d) => {
+      const n = noteNode(c.x, c.y, topZ(d) + 1);
+      id = n.id;
+      d.nodes[n.id] = n;
+    });
+    this.selectOnly([id]);
+    this.startEdit(id);
   }
 
   zoomBy(factor: number) {
@@ -1084,13 +1098,22 @@ export class BoardView {
     ctx.closePath();
     ctx.fill();
     ctx.font = `600 11.5px ${FONT}`;
-    const tw = ctx.measureText(m.label).width;
+    const busy = !this.reduced && t - m.at < MARK_BUSY_S;
+    const tw = ctx.measureText(m.label).width + (busy ? 20 : 0);
     ctx.beginPath();
     ctx.roundRect(sx + 10, sy + 12, tw + 16, 22, 11);
     ctx.fill();
     ctx.fillStyle = "#fff";
     ctx.textBaseline = "middle";
     ctx.fillText(m.label, sx + 18, sy + 23.5);
+    if (busy) {
+      for (let i = 0; i < 3; i++) {
+        ctx.globalAlpha = fade * (0.35 + 0.65 * Math.max(0, Math.sin(t * 7 - i * 0.8)));
+        ctx.beginPath();
+        ctx.arc(sx + 10 + tw - 6 + i * 5, sy + 23, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.globalAlpha = 1;
   }
 

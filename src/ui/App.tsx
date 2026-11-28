@@ -8,6 +8,7 @@ import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createStorage, isDesktop } from "../storage/storage";
 import { AgentStatus } from "./AgentStatus";
+import { Composer } from "./Composer";
 import { BoardCanvas } from "./BoardCanvas";
 import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
@@ -16,6 +17,7 @@ import { Shortcuts } from "./Shortcuts";
 import { LynxWordmark, TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
+
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
 
 function ago(iso: string) {
@@ -46,6 +48,7 @@ export function App() {
   const appsSnap = useSyncExternalStore(apps.subscribe, apps.get);
   const activeApp = useMemo(() => apps.activeApp(), [apps, appsSnap]);
   const aiLabel = activeApp ? `${appInfo(activeApp).name} · conectada` : null;
+  const [draft, setDraft] = useState("");
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -368,7 +371,9 @@ export function App() {
           <span className={saved ? "state" : "state busy"}>{saved ? "Guardado" : "Guardando"}</span>
         </div>
 
-        {doc && nodeCount === 0 && <div className="hint">Doble clic para crear una nota</div>}
+        {doc && nodeCount === 0 && (
+          <div className="hint">Doble clic para crear una nota, o pídeselo a tu IA abajo</div>
+        )}
 
         <div className="zoom">
           <button aria-label="Alejar" onClick={() => viewRef.current?.zoomBy(0.8)}>−</button>
@@ -393,6 +398,19 @@ export function App() {
         )}
 
         <AgentStatus activity={activity} store={store} onUndo={undo} />
+
+        <Composer
+          apps={apps}
+          activeApp={activeApp}
+          activity={activity}
+          board={doc ? { id: doc.id, title: doc.title } : null}
+          draft={draft}
+          onDraft={setDraft}
+          onNewNote={() => viewRef.current?.addNoteAtCenter()}
+          onNewBoard={create}
+          onConnect={() => setSettings("ia")}
+          onToast={setToast}
+        />
 
         {toast && (
           <div className="toast" role="status">
