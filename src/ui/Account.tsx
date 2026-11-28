@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppId } from "../ai/apps";
 import type { Auth } from "../auth/useAuth";
 import { AppMark } from "./AppMark";
-import { ChevronIcon, GearIcon, KeyboardIcon, SignOutIcon, SparkIcon } from "./icons";
+import { ChevronIcon, GearIcon, KeyboardIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
 import type { SettingsSection } from "./Settings";
 
 function initials(name: string) {
@@ -12,13 +12,14 @@ function initials(name: string) {
 
 interface Props {
   auth: Auth;
+  compact: boolean;
   aiLabel: string | null;
   aiApp: AppId | null;
   onSettings: (section: SettingsSection) => void;
   onShortcuts: () => void;
 }
 
-export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props) {
+export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts }: Props) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -31,9 +32,9 @@ export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props
     return (
       <div className="side-foot pending">
         <span className="dot busy" />
-        <span className="foot-text">Continúa en el navegador</span>
-        <button className="link" onClick={cancel}>
-          Cancelar
+        {!compact && <span className="foot-text">Continúa en el navegador</span>}
+        <button className="link" title="Cancelar inicio de sesión" aria-label="Cancelar inicio de sesión" onClick={cancel}>
+          {compact ? "×" : "Cancelar"}
         </button>
       </div>
     );
@@ -46,7 +47,10 @@ export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props
     <div className={signedIn ? "side-foot account" : "side-foot signed-out"}>
       {open && (
         <UserMenu
-          signedIn={signedIn}
+          identity={signedIn ? state.identity : undefined}
+          compact={compact}
+          onSignIn={configured && state.status !== "loading" ? signIn : undefined}
+          note={note}
           aiLabel={aiLabel}
           aiApp={aiApp}
           trigger={trigger}
@@ -56,7 +60,7 @@ export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props
           onSignOut={auth.signOut}
         />
       )}
-      {note && (
+      {note && !compact && (
         <div className="foot-note" role="status">
           {note}
         </div>
@@ -64,6 +68,8 @@ export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props
       <button
         ref={trigger}
         className={open ? "foot-trigger open" : "foot-trigger"}
+        aria-label={signedIn ? `Cuenta de ${state.identity.name}` : "Cuenta sin sesión"}
+        title={signedIn ? state.identity.name : "Cuenta sin sesión"}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
@@ -78,13 +84,13 @@ export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props
           </>
         ) : (
           <>
-            <span className="dot" />
+            {compact ? <UserIcon /> : <span className="dot" />}
             <span className="foot-text">Sin sesión · pizarras en este equipo</span>
           </>
         )}
         <ChevronIcon />
       </button>
-      {!signedIn && (
+      {!signedIn && !compact && (
         <button
           className="signin"
           disabled={!configured || state.status === "loading"}
@@ -99,7 +105,10 @@ export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props
 }
 
 interface MenuProps {
-  signedIn: boolean;
+  identity?: { name: string; organization?: string | null };
+  compact: boolean;
+  onSignIn?: () => void;
+  note?: string;
   aiLabel: string | null;
   aiApp: AppId | null;
   trigger: React.RefObject<HTMLButtonElement | null>;
@@ -109,9 +118,9 @@ interface MenuProps {
   onSignOut: () => void;
 }
 
-function UserMenu({ signedIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
+function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
 
   useEffect(() => {
     items()[0]?.focus();
@@ -148,6 +157,21 @@ function UserMenu({ signedIn, aiLabel, aiApp, trigger, onClose, onSettings, onSh
 
   return (
     <div ref={ref} className="menu" role="menu" aria-label="Cuenta" onKeyDown={onKeyDown}>
+      {compact && identity && (
+        <div className="menu-identity">
+          <span className="avatar">{initials(identity.name)}</span>
+          <span className="who">
+            <span className="who-name">{identity.name}</span>
+            <span className="who-org">{identity.organization ?? "ModularIoT"}</span>
+          </span>
+        </div>
+      )}
+      {compact && !identity && (
+        <>
+          {note && <div className="foot-note" role="status">{note}</div>}
+          <button role="menuitem" className="menu-row" disabled={!onSignIn} onClick={onSignIn && run(onSignIn)}>Iniciar sesión</button>
+        </>
+      )}
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("ia"))}>
         {aiApp ? <AppMark id={aiApp} size={18} /> : <SparkIcon />}
         <span className="menu-label">{aiLabel ?? "Sin IA conectada"}</span>
@@ -162,7 +186,7 @@ function UserMenu({ signedIn, aiLabel, aiApp, trigger, onClose, onSettings, onSh
         <KeyboardIcon />
         <span className="menu-label">Atajos de teclado</span>
       </button>
-      {signedIn && (
+      {identity && (
         <>
           <div className="menu-sep" role="separator" />
           <button role="menuitem" className="menu-row" onClick={run(onSignOut)}>
