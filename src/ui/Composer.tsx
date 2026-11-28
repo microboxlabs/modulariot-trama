@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AiApps, type AppId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
+import { AppMark } from "./AppMark";
 
 const WAIT_MS = 5 * 60_000;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -123,7 +124,11 @@ export function Composer({ apps, activeApp, activity, board, draft, onDraft, onN
           <path d="M8 3v10M3 8h10" />
         </svg>
       </button>
-      {waiting && <span className="composer-wait" aria-hidden="true" />}
+      {waiting && (
+        <span className="composer-wait" aria-hidden="true">
+          <AppMark id={waiting.app} size={22} />
+        </span>
+      )}
       <textarea
         ref={field}
         rows={1}

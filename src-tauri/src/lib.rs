@@ -25,6 +25,7 @@ pub fn run() {
             ai::ai_app_disconnect,
             ai::ai_app_login,
             ai::ai_send,
+            ai::ai_app_icon,
             mcp::host::mcp_ready,
             mcp::host::mcp_reply,
             mcp::host::mcp_bridge

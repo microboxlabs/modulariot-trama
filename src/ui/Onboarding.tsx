@@ -236,7 +236,7 @@ function AppCard({ info, s, primary, busy, error, index, onConnect, onPick, apps
   const on = connected(s);
   return (
     <div className={`ob-app${primary ? " primary" : ""}${on ? " on" : ""}`} style={{ animationDelay: `${120 + index * 90}ms` }}>
-      <AppMark id={info.id} size={36} />
+      <AppMark id={info.id} size={36} dim={!!s && !s.installed} />
       <div className="ob-app-main">
         <div className="ob-card-title">{info.name}</div>
         <div className="ob-card-sub">
@@ -272,7 +272,7 @@ function Choices({ apps, choice, setChoice, onWithoutAi }: { apps: AiApps; choic
   return (
     <>
       <div className={`ob-app primary${choice === "chat" ? " chosen" : ""}`} style={{ animationDelay: "120ms" }}>
-        <AppMark id="claude-desktop" size={36} />
+        <AppMark id="claude-desktop" size={36} dim />
         <div className="ob-app-main">
           <div className="ob-card-title">
             Claude Desktop <span className="ob-rec">Recomendado</span>
@@ -293,7 +293,7 @@ function Choices({ apps, choice, setChoice, onWithoutAi }: { apps: AiApps; choic
         </button>
       </div>
       <div className={`ob-app${choice === "cli" ? " chosen" : ""}`} style={{ animationDelay: "210ms" }}>
-        <AppMark id="claude-code" size={36} />
+        <AppMark id="claude-code" size={36} dim />
         <div className="ob-app-main">
           <div className="ob-card-title">Un agente en la terminal</div>
           <div className="ob-card-sub">Para trabajar desde Trama con Claude Code, Codex o Gemini CLI.</div>

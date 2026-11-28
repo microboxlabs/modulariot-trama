@@ -1,23 +1,71 @@
+import { siClaude, siCursor, siGooglegemini } from "simple-icons";
+import { useEffect, useState } from "react";
 import type { AppId } from "../ai/apps";
+import { isDesktop } from "../storage/storage";
 
-const MARKS: Record<AppId, { letter: string; bg: string; fg: string }> = {
-  "claude-desktop": { letter: "C", bg: "#f3e7dc", fg: "#b85c38" },
-  "claude-code": { letter: ">_", bg: "#f3e7dc", fg: "#b85c38" },
-  codex: { letter: "Cx", bg: "#e9ecef", fg: "#1f2328" },
-  gemini: { letter: "G", bg: "#e6eefb", fg: "#3367d6" },
-  cursor: { letter: "Cu", bg: "#ececec", fg: "#222" },
+type Mark = { path: string; hex: string; title: string };
+
+// simple-icons has no OpenAI mark, so Codex CLI uses a monogram.
+const SET: Partial<Record<AppId, Mark>> = {
+  "claude-desktop": siClaude,
+  "claude-code": siClaude,
+  gemini: siGooglegemini,
+  cursor: siCursor,
 };
 
-/** Neutral monogram for an AI app; Trama does not ship other products' logos. */
-export function AppMark({ id, size = 34 }: { id: AppId; size?: number }) {
-  const m = MARKS[id];
+const BUNDLED: AppId[] = ["claude-desktop", "cursor"];
+const icons = new Map<AppId, Promise<string | null>>();
+
+/** The installed app's own icon, read from its bundle by the shell; null when there is none. */
+function bundleIcon(id: AppId): Promise<string | null> {
+  if (!isDesktop() || !BUNDLED.includes(id)) return Promise.resolve(null);
+  let p = icons.get(id);
+  if (!p) {
+    p = import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke<string | null>("ai_app_icon", { id }))
+      .catch(() => null)
+      .then((src) => {
+        if (!src) icons.delete(id);
+        return src;
+      });
+    icons.set(id, p);
+  }
+  return p;
+}
+
+interface Props {
+  id: AppId;
+  size?: number;
+  /** Not installed: shown dimmed. */
+  dim?: boolean;
+}
+
+/** An AI app's logo in a neutral rounded tile. */
+export function AppMark({ id, size = 34, dim = false }: Props) {
+  const [icon, setIcon] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    bundleIcon(id).then((src) => live && setIcon(src));
+    return () => {
+      live = false;
+    };
+  }, [id, dim]);
+
+  const mark = SET[id];
+  const inner = Math.round(size * (icon ? 0.86 : 0.54));
   return (
-    <span
-      className="app-mark"
-      aria-hidden="true"
-      style={{ width: size, height: size, background: m.bg, color: m.fg, fontSize: size * (m.letter.length > 1 ? 0.36 : 0.46) }}
-    >
-      {m.letter}
+    <span className={dim ? "app-mark dim" : "app-mark"} aria-hidden="true" style={{ width: size, height: size, borderRadius: size * 0.28 }}>
+      {icon ? (
+        <img src={icon} width={inner} height={inner} alt="" draggable={false} />
+      ) : mark ? (
+        <svg width={inner} height={inner} viewBox="0 0 24 24" role="img">
+          <path d={mark.path} fill={`#${mark.hex}`} />
+        </svg>
+      ) : (
+        <span className="app-monogram" style={{ fontSize: size * 0.36 }}>
+          Cx
+        </span>
+      )}
     </span>
   );
 }

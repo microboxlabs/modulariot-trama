@@ -378,7 +378,7 @@ export function App() {
           {!shown.length && <div className="none">Sin resultados</div>}
         </nav>
 
-        <Account auth={auth} aiLabel={aiLabel} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+        <Account auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
 
       <main className="stage">

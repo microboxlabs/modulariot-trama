@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { AppId } from "../ai/apps";
 import type { Auth } from "../auth/useAuth";
+import { AppMark } from "./AppMark";
 import { ChevronIcon, GearIcon, KeyboardIcon, SignOutIcon, SparkIcon } from "./icons";
 import type { SettingsSection } from "./Settings";
 
@@ -11,11 +13,12 @@ function initials(name: string) {
 interface Props {
   auth: Auth;
   aiLabel: string | null;
+  aiApp: AppId | null;
   onSettings: (section: SettingsSection) => void;
   onShortcuts: () => void;
 }
 
-export function Account({ auth, aiLabel, onSettings, onShortcuts }: Props) {
+export function Account({ auth, aiLabel, aiApp, onSettings, onShortcuts }: Props) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -45,6 +48,7 @@ export function Account({ auth, aiLabel, onSettings, onShortcuts }: Props) {
         <UserMenu
           signedIn={signedIn}
           aiLabel={aiLabel}
+          aiApp={aiApp}
           trigger={trigger}
           onClose={close}
           onSettings={onSettings}
@@ -97,6 +101,7 @@ export function Account({ auth, aiLabel, onSettings, onShortcuts }: Props) {
 interface MenuProps {
   signedIn: boolean;
   aiLabel: string | null;
+  aiApp: AppId | null;
   trigger: React.RefObject<HTMLButtonElement | null>;
   onClose: (refocus: boolean) => void;
   onSettings: (section: SettingsSection) => void;
@@ -104,7 +109,7 @@ interface MenuProps {
   onSignOut: () => void;
 }
 
-function UserMenu({ signedIn, aiLabel, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
+function UserMenu({ signedIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
 
@@ -144,7 +149,7 @@ function UserMenu({ signedIn, aiLabel, trigger, onClose, onSettings, onShortcuts
   return (
     <div ref={ref} className="menu" role="menu" aria-label="Cuenta" onKeyDown={onKeyDown}>
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("ia"))}>
-        <SparkIcon />
+        {aiApp ? <AppMark id={aiApp} size={18} /> : <SparkIcon />}
         <span className="menu-label">{aiLabel ?? "Sin IA conectada"}</span>
         {!aiLabel && <span className="menu-aside">Conectar</span>}
       </button>

@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { BoardStore } from "../board/store";
+import { appForAgent } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
+import { AppMark } from "./AppMark";
 
 const LIVE_MS = 4000;
 const SHOWN_MS = 45_000;
@@ -31,6 +33,7 @@ export function AgentStatus({ activity, store, onUndo }: Props) {
   return (
     <div className={live ? "agent-status live" : "agent-status"} role="status" aria-live="polite">
       <span className="agent-dot" aria-hidden="true" />
+      {appForAgent(a.agent) && <AppMark id={appForAgent(a.agent)!} size={20} />}
       <span className="agent-name">{a.agent}</span>
       <span className="agent-text">{a.text}</span>
       {canUndo && (

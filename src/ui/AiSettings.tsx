@@ -47,7 +47,7 @@ function AppRow({ info, apps, s, active }: { info: AppInfo; apps: AiApps; s?: Ap
 
   return (
     <section className={isOn ? "app-row on" : "app-row"} aria-label={info.name}>
-      <AppMark id={info.id} />
+      <AppMark id={info.id} dim={!!s && !s.installed} />
       <div className="app-main">
         <div className="app-head">
           <span className="app-name">{info.name}</span>

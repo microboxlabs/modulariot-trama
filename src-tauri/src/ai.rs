@@ -84,6 +84,19 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
+/// The installed app's own icon as a PNG data URL, or None for apps without a bundle.
+#[tauri::command]
+pub async fn ai_app_icon(id: String) -> Result<Option<String>, String> {
+    use base64::Engine;
+    blocking(move || {
+        let app = AppId::parse(&id)?;
+        let cache = dirs::cache_dir().map(|d| d.join(IDENTIFIER).join("icons")).ok_or("Sin carpeta de caché")?;
+        Ok(apps::icon_png(app, &cache)
+            .map(|png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))))
+    })
+    .await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sent {

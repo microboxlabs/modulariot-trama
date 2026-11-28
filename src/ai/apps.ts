@@ -274,3 +274,14 @@ export class AiApps {
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
+
+const AGENT_APPS: Record<string, AppId> = {
+  "Claude Code": "claude-code",
+  Claude: "claude-desktop",
+  Codex: "codex",
+  "Gemini CLI": "gemini",
+  Cursor: "cursor",
+};
+
+/** App for an agent display name from `agentName`, when it is one Trama knows. */
+export const appForAgent = (name: string): AppId | null => AGENT_APPS[name] ?? null;

@@ -187,6 +187,43 @@ fn app_bundle(app: AppId) -> Option<PathBuf> {
     places.into_iter().find(|p| p.is_dir())
 }
 
+fn plist_value(bundle: &Path, key: &str) -> Option<String> {
+    let plist = bundle.join("Contents/Info.plist");
+    run(Path::new("/usr/bin/plutil"), &["-extract", key, "raw", &plist.to_string_lossy()], QUICK)
+        .filter(|o| o.ok && !o.stdout.is_empty())
+        .map(|o| o.stdout)
+}
+
+/// The `.icns` the bundle declares in its Info.plist.
+pub fn bundle_icon(app: AppId) -> Option<PathBuf> {
+    let bundle = app_bundle(app)?;
+    let resources = bundle.join("Contents/Resources");
+    ["CFBundleIconFile", "CFBundleIconName"]
+        .into_iter()
+        .filter_map(|k| plist_value(&bundle, k))
+        .map(|name| resources.join(if name.ends_with(".icns") { name } else { format!("{name}.icns") }))
+        .find(|p| p.is_file())
+}
+
+/// PNG bytes of the app's own icon, converted with macOS's `sips` and cached by the icon's modification time.
+pub fn icon_png(app: AppId, cache: &Path) -> Option<Vec<u8>> {
+    let icns = bundle_icon(app)?;
+    let stamp = std::fs::metadata(&icns).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let png = cache.join(format!("{}-{stamp}.png", app.key()));
+    if !png.is_file() {
+        std::fs::create_dir_all(cache).ok()?;
+        let out = run(
+            Path::new("/usr/bin/sips"),
+            &["-s", "format", "png", "--resampleHeightWidthMax", "128", &icns.to_string_lossy(), "--out", &png.to_string_lossy()],
+            QUICK,
+        )?;
+        if !out.ok {
+            return None;
+        }
+    }
+    std::fs::read(png).ok()
+}
+
 fn bundle_version(bundle: &Path) -> Option<String> {
     let plutil = Path::new("/usr/bin/plutil");
     let plist = bundle.join("Contents/Info.plist");
@@ -548,3 +585,22 @@ mod tests {
     }
 }
 
+
+#[cfg(all(test, target_os = "macos"))]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn converts_an_installed_bundle_icon_to_png() {
+        let cache = std::env::temp_dir().join(format!("trama-icons-test-{}", std::process::id()));
+        for app in [AppId::ClaudeDesktop, AppId::Cursor] {
+            if app_bundle(app).is_none() {
+                continue;
+            }
+            let png = icon_png(app, &cache).expect("icon converts");
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        }
+        assert!(icon_png(AppId::Codex, &cache).is_none());
+        let _ = std::fs::remove_dir_all(cache);
+    }
+}
