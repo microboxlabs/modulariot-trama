@@ -155,6 +155,8 @@ pub async fn pty_start<R: tauri::Runtime>(
     resume: Option<String>,
     session_id: Option<String>,
     images: Option<Vec<String>>,
+    effort: Option<String>,
+    permission: Option<String>,
 ) -> Result<Started, String> {
     use tauri::Manager;
     let id = AppId::parse(&app)?;
@@ -166,7 +168,7 @@ pub async fn pty_start<R: tauri::Runtime>(
     };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = crate::sessions::session_dir(&project)?;
-    let opts = crate::sessions::Options { model, resume, session_id, images: images.unwrap_or_default() };
+    let opts = crate::sessions::Options { model, resume, session_id, images: images.unwrap_or_default(), effort, permission };
     let launch = crate::sessions::launch_with(id, &exe, &dir, &name, prompt.as_deref(), crate::sessions::Mode::parse(&mode), &opts)?;
     let sessions = handle.state::<crate::sessions::Sessions>();
     let run = sessions.start(&handle, &project, &root, launch, id, cols.max(20), rows.max(5))?;

@@ -62,6 +62,38 @@ pub struct Options {
     pub session_id: Option<String>,
     /// Project-relative image paths to attach to the initial prompt, for CLIs with an image flag.
     pub images: Vec<String>,
+    /// Reasoning effort level, for CLIs that document one.
+    pub effort: Option<String>,
+    /// Permission or approval mode, for CLIs that document one. Modes that skip all checks are refused.
+    pub permission: Option<String>,
+}
+
+/// Start arguments for a reasoning effort level, only with the values each CLI documents:
+/// code.claude.com/docs/en/model-config, learn.chatgpt.com/docs/config-file/config-reference,
+/// antigravity.google/docs/cli/commands/effort, docs.github.com/en/copilot/reference/copilot-cli-reference.
+pub fn effort_args(app: AppId, level: &str) -> Result<Vec<String>, String> {
+    let ok = |levels: &[&str]| levels.contains(&level);
+    match app {
+        AppId::ClaudeCode if ok(&["low", "medium", "high", "xhigh", "max"]) => Ok(vec!["--effort".into(), level.into()]),
+        AppId::Codex if ok(&["low", "medium", "high", "xhigh"]) => Ok(vec!["-c".into(), format!("model_reasoning_effort=\"{level}\"")]),
+        AppId::Antigravity if ok(&["low", "medium", "high"]) => Ok(vec!["--effort".into(), level.into()]),
+        AppId::Copilot if ok(&["low", "medium", "high"]) => Ok(vec![format!("--effort={level}")]),
+        _ => Err("Nivel de razonamiento no válido.".into()),
+    }
+}
+
+/// Start arguments for a permission mode. Modes that skip every check are never accepted.
+pub fn permission_args(app: AppId, mode: &str) -> Result<Vec<String>, String> {
+    let ok = |modes: &[&str]| modes.contains(&mode);
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    match app {
+        AppId::ClaudeCode if ok(&["default", "acceptEdits", "plan", "auto"]) => Ok(v(&["--permission-mode", mode])),
+        AppId::Codex if mode == "read-only" => Ok(v(&["--sandbox", "read-only", "--ask-for-approval", "on-request"])),
+        AppId::Codex if mode == "workspace" => Ok(v(&["--sandbox", "workspace-write", "--ask-for-approval", "on-request"])),
+        AppId::Gemini if ok(&["default", "auto_edit", "plan"]) => Ok(v(&["--approval-mode", mode])),
+        AppId::Antigravity if ok(&["accept-edits", "auto", "plan"]) => Ok(vec![format!("--mode={mode}")]),
+        _ => Err("Modo de permisos no válido.".into()),
+    }
 }
 
 pub fn valid_model(m: &str) -> bool {
@@ -117,7 +149,12 @@ pub fn claude_settings(exe: &Path, log: &Path) -> Value {
         }
         hooks.insert(event.into(), json!([entry]));
     }
-    json!({ "permissions": { "allow": ["mcp__trama"] }, "hooks": hooks })
+    let status = format!("{} statusline", shell_quote(&exe.to_string_lossy()));
+    json!({
+        "permissions": { "allow": ["mcp__trama"] },
+        "hooks": hooks,
+        "statusLine": { "type": "command", "command": status },
+    })
 }
 
 pub fn mcp_config(exe: &Path) -> Value {
@@ -138,10 +175,17 @@ pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, promp
     o.check()?;
     let bin = |name: &str| apps::find_bin(name).ok_or_else(|| format!("{name} no está instalado."));
     let mut args: Vec<String> = vec![];
-    let model = |flag: &str, args: &mut Vec<String>| {
+    let model = |flag: &str, args: &mut Vec<String>| -> Result<(), String> {
         if let Some(m) = &o.model {
             args.extend([flag.to_string(), m.clone()]);
         }
+        if let Some(e) = &o.effort {
+            args.extend(effort_args(app, e)?);
+        }
+        if let Some(p) = &o.permission {
+            args.extend(permission_args(app, p)?);
+        }
+        Ok(())
     };
     let program = match app {
         AppId::ClaudeCode => {
@@ -162,7 +206,7 @@ pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, promp
                 "--mcp-config".into(),
                 mcp.to_string_lossy().into_owned(),
             ]);
-            model("--model", &mut args);
+            model("--model", &mut args)?;
             match (&o.resume, mode) {
                 (Some(id), _) => args.extend(["--resume".into(), id.clone()]),
                 (None, Mode::Continue) => args.push("--continue".into()),
@@ -185,7 +229,7 @@ pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, promp
                 "-c".into(),
                 "mcp_servers.trama.args=[\"mcp\"]".into(),
             ]);
-            model("--model", &mut args);
+            model("--model", &mut args)?;
             for img in &o.images {
                 args.extend(["--image".into(), img.clone()]);
             }
@@ -202,6 +246,9 @@ pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, promp
                 return Ok(Launch { program, args: vec!["login".into()] });
             }
             args.extend(["--additional-mcp-config".into(), mcp_config(exe).to_string()]);
+            if let Some(e) = &o.effort {
+                args.extend(effort_args(app, e)?);
+            }
             for img in &o.images {
                 args.extend(["--attachment".into(), img.clone()]);
             }
@@ -215,7 +262,7 @@ pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, promp
         }
         AppId::Gemini | AppId::Antigravity => {
             let program = bin(if app == AppId::Gemini { "gemini" } else { "agy" })?;
-            model("--model", &mut args);
+            model("--model", &mut args)?;
             if mode == Mode::Continue {
                 args.extend(if app == AppId::Antigravity { vec!["--continue".into()] } else { vec!["--resume".into(), "latest".into()] });
             }
@@ -394,6 +441,8 @@ pub fn summarise_hook(event: &str, input: &Value, final_text: Option<String>) ->
         "sessionId": s("session_id"),
         "cwd": s("cwd"),
         "tool": s("tool_name"),
+        "permissionMode": s("permission_mode"),
+        "effort": input.pointer("/effort/level").and_then(Value::as_str),
         "notification": category,
         "finalText": final_text,
     })
@@ -427,6 +476,52 @@ pub fn final_text(input: &Value) -> Option<String> {
     last_assistant_text(&std::fs::read_to_string(path).ok()?)
 }
 
+/// The figures Trama keeps from Claude Code's status line input (code.claude.com/docs/en/statusline).
+pub fn summarise_status(input: &Value) -> Value {
+    let pct = |p: &str| input.pointer(p).and_then(Value::as_f64).map(|v| v.clamp(0.0, 100.0).round());
+    json!({
+        "event": "Status",
+        "sessionId": input.get("session_id").and_then(Value::as_str),
+        "contextPercent": pct("/context_window/used_percentage"),
+        "limitPercent": pct("/rate_limits/five_hour/used_percentage"),
+        "effort": input.pointer("/effort/level").and_then(Value::as_str),
+        "model": input.pointer("/model/display_name").and_then(Value::as_str),
+    })
+}
+
+/// The line Claude Code shows under its prompt in a Trama session.
+pub fn status_line(s: &Value) -> String {
+    let mut parts = vec!["Trama".to_string()];
+    if let Some(m) = s["model"].as_str() {
+        parts.push(m.to_string());
+    }
+    if let Some(p) = s["contextPercent"].as_f64() {
+        parts.push(format!("contexto {p}%"));
+    }
+    parts.join(" · ")
+}
+
+fn forward(args: Value) {
+    let mut args = args;
+    args["project"] = json!(std::env::var("TRAMA_PROJECT").ok());
+    if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        rt.block_on(async {
+            let call = crate::mcp::channel::Call { tool: "__hook".into(), args, client: "hook".into(), cwd: None };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), crate::mcp::channel::send(crate::mcp::channel::read_endpoint(), call)).await;
+        });
+    }
+}
+
+/// `trama statusline`: reports usage figures to Trama and prints a short status line.
+pub fn run_status_line() -> i32 {
+    let mut raw = String::new();
+    let _ = std::io::stdin().read_to_string(&mut raw);
+    let summary = summarise_status(&serde_json::from_str(&raw).unwrap_or(Value::Null));
+    println!("{}", status_line(&summary));
+    forward(summary);
+    0
+}
+
 /// `trama hook <event>`: never fails and never prints, so it cannot disturb the agent.
 pub fn run_hook(event: &str) -> i32 {
     let mut raw = String::new();
@@ -438,15 +533,7 @@ pub fn run_hook(event: &str) -> i32 {
             let _ = writeln!(f, "{summary}");
         }
     }
-    let project = std::env::var("TRAMA_PROJECT").ok();
-    let mut args = summary;
-    args["project"] = json!(project);
-    if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        rt.block_on(async {
-            let call = crate::mcp::channel::Call { tool: "__hook".into(), args, client: "hook".into(), cwd: None };
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), crate::mcp::channel::send(crate::mcp::channel::read_endpoint(), call)).await;
-        });
-    }
+    forward(summary);
     0
 }
 
@@ -496,6 +583,7 @@ mod tests {
             assert!(cmd.ends_with(&format!("'/Apps/Trama/trama' hook {e}")), "{cmd}");
         }
         assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "*");
+        assert_eq!(s["statusLine"]["command"], "'/Apps/Trama/trama' statusline");
     }
 
     #[test]
@@ -521,6 +609,44 @@ mod tests {
         assert!(Options { images: vec!["adjuntos/2026-11-28/a.png".into()], ..Default::default() }.check().is_ok());
         assert!(Options { images: vec!["../secret.png".into()], ..Default::default() }.check().is_err());
         assert!(Options { images: vec!["/etc/a.png".into()], ..Default::default() }.check().is_err());
+    }
+
+    #[test]
+    fn effort_and_permission_take_only_documented_values() {
+        assert_eq!(effort_args(AppId::ClaudeCode, "xhigh").unwrap(), ["--effort", "xhigh"]);
+        assert_eq!(effort_args(AppId::Codex, "high").unwrap(), ["-c", "model_reasoning_effort=\"high\""]);
+        assert_eq!(effort_args(AppId::Copilot, "low").unwrap(), ["--effort=low"]);
+        assert!(effort_args(AppId::Codex, "max").is_err());
+        assert!(effort_args(AppId::Gemini, "high").is_err());
+        assert!(effort_args(AppId::Grok, "high").is_err());
+        assert!(effort_args(AppId::ClaudeCode, "high; rm").is_err());
+        assert_eq!(permission_args(AppId::ClaudeCode, "plan").unwrap(), ["--permission-mode", "plan"]);
+        assert_eq!(permission_args(AppId::Codex, "read-only").unwrap(), ["--sandbox", "read-only", "--ask-for-approval", "on-request"]);
+        assert_eq!(permission_args(AppId::Antigravity, "plan").unwrap(), ["--mode=plan"]);
+        for (app, mode) in [
+            (AppId::ClaudeCode, "bypassPermissions"),
+            (AppId::ClaudeCode, "dontAsk"),
+            (AppId::Codex, "danger-full-access"),
+            (AppId::Gemini, "yolo"),
+            (AppId::Copilot, "allow-all"),
+            (AppId::Grok, "always-approve"),
+        ] {
+            assert!(permission_args(app, mode).is_err(), "{mode}");
+        }
+    }
+
+    #[test]
+    fn reads_usage_from_the_status_line_input() {
+        let s = summarise_status(&json!({
+            "session_id": "s1", "model": { "display_name": "Opus" },
+            "context_window": { "used_percentage": 41.6 }, "rate_limits": { "five_hour": { "used_percentage": 12 } },
+            "effort": { "level": "high" }, "transcript_path": "/private",
+        }));
+        assert_eq!((s["contextPercent"].as_f64(), s["limitPercent"].as_f64()), (Some(42.0), Some(12.0)));
+        assert_eq!(s["effort"], "high");
+        assert!(!s.to_string().contains("/private"));
+        assert_eq!(status_line(&s), "Trama · Opus · contexto 42%");
+        assert_eq!(status_line(&summarise_status(&Value::Null)), "Trama");
     }
 
     #[test]
