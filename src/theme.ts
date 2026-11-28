@@ -1,13 +1,20 @@
+// brandInk and accent are the Lynx brand ink and amber from modulariot
+// turbo-repo apps/app/src/app/globals.css (--brand-ink-light, --brand-amber-light).
 export const THEME = {
   ink: "#141414",
-  muted: "#7a7a76",
-  faint: "#a8a8a3",
-  line: "#deded9",
-  panel: "#f3f3f1",
-  canvas: "#fbfbfa",
-  dot: "#d2d2cd",
+  muted: "#76767a",
+  faint: "#a6a6aa",
+  line: "rgba(0, 0, 0, 0.07)",
+  lineStrong: "rgba(0, 0, 0, 0.12)",
+  hover: "rgba(0, 0, 0, 0.04)",
+  active: "rgba(0, 0, 0, 0.065)",
+  panel: "#f7f7f6",
+  canvas: "#fcfcfb",
+  dot: "#dededa",
   card: "#ffffff",
-  accent: "#ff6a13",
+  brandInk: "#13273d",
+  accent: "#e08a28",
+  accentRing: "rgba(224, 138, 40, 0.35)",
 };
 
 export const FONT =

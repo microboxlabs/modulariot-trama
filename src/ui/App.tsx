@@ -5,6 +5,7 @@ import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { createStorage, isDesktop } from "../storage/storage";
 import { BoardCanvas } from "./BoardCanvas";
+import { LynxMark, LynxWordmark } from "./Logo";
 
 const noSubscribe = () => () => {};
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
@@ -15,17 +16,6 @@ function ago(iso: string) {
   if (Math.abs(s) < 3600) return relative.format(Math.round(s / 60), "minute");
   if (Math.abs(s) < 86400) return relative.format(Math.round(s / 3600), "hour");
   return relative.format(Math.round(s / 86400), "day");
-}
-
-function Mark() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="1" y="1" width="22" height="22" rx="6" fill="var(--ink)" />
-      <rect x="5.5" y="5.5" width="13" height="13" rx="3" fill="none" stroke="#8a8a8a" strokeWidth="1.3" />
-      <rect x="8.75" y="8.75" width="6.5" height="6.5" rx="1.6" fill="none" stroke="#d4d4d4" strokeWidth="1.3" />
-      <rect x="10.9" y="10.9" width="2.2" height="2.2" rx="0.6" fill="var(--accent)" />
-    </svg>
-  );
 }
 
 export function App() {
@@ -188,12 +178,10 @@ export function App() {
           </button>
         </div>
 
-        <div className="brand">
-          <Mark />
-          <span>
-            {BRAND.family}
-            <b>{BRAND.accentPart}</b> <i>{BRAND.product}</i>
-          </span>
+        <div className="brand" aria-label={BRAND.full}>
+          <LynxMark size={26} />
+          <LynxWordmark height={15} />
+          <span className="product">{BRAND.product}</span>
         </div>
 
         {searching && (
@@ -233,7 +221,7 @@ export function App() {
         <div className="drag" data-tauri-drag-region />
 
         <div className="title">
-          <Mark />
+          <LynxMark size={20} />
           <input
             aria-label="Título de la pizarra"
             value={title}
