@@ -11,9 +11,6 @@ pub fn run() {
             secrets::session_read,
             secrets::session_write,
             secrets::session_delete,
-            secrets::secret_read,
-            secrets::secret_write,
-            secrets::secret_delete,
             claude::claude_detect
         ])
         .run(tauri::generate_context!())

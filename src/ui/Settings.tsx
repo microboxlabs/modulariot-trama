@@ -1,5 +1,4 @@
 import { useState } from "react";
-import type { AiConnections } from "../ai/connections";
 import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
@@ -18,12 +17,11 @@ const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Elem
 
 interface Props {
   auth: Auth;
-  ai: AiConnections;
   initial: SettingsSection;
   onClose: () => void;
 }
 
-export function Settings({ auth, ai, initial, onClose }: Props) {
+export function Settings({ auth, initial, onClose }: Props) {
   const [section, setSection] = useState(initial);
   const title = SECTIONS.find((s) => s.id === section)!.label;
 
@@ -47,7 +45,7 @@ export function Settings({ auth, ai, initial, onClose }: Props) {
       <section className="settings-body" aria-label={title}>
         <h2>{title}</h2>
         {section === "cuenta" && <AccountSection auth={auth} />}
-        {section === "ia" && <AiSettings ai={ai} />}
+        {section === "ia" && <AiSettings />}
         {section === "acerca" && (
           <div className="about">
             <TramaMark size={56} />
