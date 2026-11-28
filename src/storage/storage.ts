@@ -9,7 +9,7 @@ export interface BoardStorage {
 
 const byRecent = (a: BoardSummary, b: BoardSummary) => b.updatedAt.localeCompare(a.updatedAt);
 
-const KEY = "miot-data:board:";
+const KEY = "trama:board:";
 
 class BrowserStorage implements BoardStorage {
   async list() {
@@ -39,7 +39,7 @@ class BrowserStorage implements BoardStorage {
 }
 
 const DIR = "boards";
-const EXT = ".miotdata";
+const EXT = ".trama";
 
 class DesktopStorage implements BoardStorage {
   private ready: Promise<typeof import("@tauri-apps/plugin-fs")> | null = null;

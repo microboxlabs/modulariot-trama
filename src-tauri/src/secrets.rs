@@ -3,7 +3,7 @@
 
 use keyring::{Entry, Error};
 
-const SERVICE: &str = "com.microboxlabs.miotdata";
+const SERVICE: &str = "com.microboxlabs.trama";
 const ACCOUNT: &str = "modulariot-session";
 
 fn entry() -> Result<Entry, String> {
