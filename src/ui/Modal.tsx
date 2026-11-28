@@ -21,6 +21,24 @@ export function Modal({ label, className = "", onClose, children }: Props) {
     return () => opener?.focus();
   }, []);
 
+  // When focus falls out of the dialog (a focused button unmounts), keys still
+  // belong to it: Esc closes and nothing reaches the board.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (ref.current?.contains(e.target as Node)) return;
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") closeRef.current();
+      else if (e.key === "Tab") {
+        e.preventDefault();
+        ref.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === "Escape") {

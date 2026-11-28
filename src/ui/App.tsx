@@ -5,6 +5,9 @@ import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { createStorage, isDesktop } from "../storage/storage";
 import { BoardCanvas } from "./BoardCanvas";
+import { AiConnections, localPrefs } from "../ai/connections";
+import { PROVIDERS } from "../ai/registry";
+import { createSecretStore } from "../ai/secrets";
 import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
@@ -37,6 +40,10 @@ export function App() {
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const discardRef = useRef<() => void>(() => {});
   const auth = useAuth();
+  const ai = useMemo(() => new AiConnections(PROVIDERS, createSecretStore(), localPrefs), []);
+  useEffect(() => void ai.load(), [ai]);
+  const aiSnap = useSyncExternalStore(ai.subscribe, ai.getSnapshot);
+  const aiLabel = useMemo(() => ai.activeLabel(), [ai, aiSnap]);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -270,7 +277,7 @@ export function App() {
           {!shown.length && <div className="none">Sin resultados</div>}
         </nav>
 
-        <Account auth={auth} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+        <Account auth={auth} aiLabel={aiLabel} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
 
       <main className="stage">
@@ -321,7 +328,7 @@ export function App() {
           </div>
         )}
       </main>
-      {settings && <Settings auth={auth} initial={settings} onClose={() => setSettings(null)} />}
+      {settings && <Settings auth={auth} ai={ai} initial={settings} onClose={() => setSettings(null)} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
     </div>
   );

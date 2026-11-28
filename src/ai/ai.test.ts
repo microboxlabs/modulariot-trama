@@ -55,10 +55,10 @@ describe("registry", () => {
     for (const p of PROVIDERS) if (p.kinds.includes("api")) expect(p.validateKey).toBeTypeOf("function");
   });
 
-  it("is not configured for OpenAI plan usage or Copilot without build configuration", () => {
+  it("enables OpenAI plan usage and Copilot only through build configuration", () => {
     const sub = (id: "openai" | "copilot") => provider(id).subscription as { configured: boolean };
-    expect(sub("openai").configured).toBe(false);
-    expect(sub("copilot").configured).toBe(false);
+    expect(sub("openai").configured).toBe(import.meta.env.TRAMA_OPENAI_PLAN_USAGE === "enabled");
+    expect(sub("copilot").configured).toBe(!!import.meta.env.TRAMA_GITHUB_CLIENT_ID);
   });
 });
 

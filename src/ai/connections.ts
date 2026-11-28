@@ -88,9 +88,15 @@ export class AiConnections {
     this.pending.set(key(id, "subscription"), ctl);
     this.set(id, "subscription", { status: "connecting" });
     try {
-      const done = await p.signIn(ctl.signal, (pr: Progress) =>
-        this.set(id, "subscription", { status: "connecting", ...pr }),
+      const aborted = new Promise<never>((_, reject) =>
+        ctl.signal.addEventListener("abort", () => reject(new Error("aborted"))),
       );
+      const done = await Promise.race([
+        p.signIn(ctl.signal, (pr: Progress) => {
+          if (!ctl.signal.aborted) this.set(id, "subscription", { status: "connecting", ...pr });
+        }),
+        aborted,
+      ]);
       await this.store(id, "subscription", done.secret, done.account, done.plan);
     } catch (e) {
       if (ctl.signal.aborted) this.set(id, "subscription", DISCONNECTED);

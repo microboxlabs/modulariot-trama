@@ -10,11 +10,12 @@ function initials(name: string) {
 
 interface Props {
   auth: Auth;
+  aiLabel: string | null;
   onSettings: (section: SettingsSection) => void;
   onShortcuts: () => void;
 }
 
-export function Account({ auth, onSettings, onShortcuts }: Props) {
+export function Account({ auth, aiLabel, onSettings, onShortcuts }: Props) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -43,6 +44,7 @@ export function Account({ auth, onSettings, onShortcuts }: Props) {
       {open && (
         <UserMenu
           signedIn={signedIn}
+          aiLabel={aiLabel}
           trigger={trigger}
           onClose={close}
           onSettings={onSettings}
@@ -94,6 +96,7 @@ export function Account({ auth, onSettings, onShortcuts }: Props) {
 
 interface MenuProps {
   signedIn: boolean;
+  aiLabel: string | null;
   trigger: React.RefObject<HTMLButtonElement | null>;
   onClose: (refocus: boolean) => void;
   onSettings: (section: SettingsSection) => void;
@@ -101,7 +104,7 @@ interface MenuProps {
   onSignOut: () => void;
 }
 
-function UserMenu({ signedIn, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
+function UserMenu({ signedIn, aiLabel, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
 
@@ -142,8 +145,8 @@ function UserMenu({ signedIn, trigger, onClose, onSettings, onShortcuts, onSignO
     <div ref={ref} className="menu" role="menu" aria-label="Cuenta" onKeyDown={onKeyDown}>
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("ia"))}>
         <SparkIcon />
-        <span className="menu-label">Sin IA conectada</span>
-        <span className="menu-aside">Conectar</span>
+        <span className="menu-label">{aiLabel ?? "Sin IA conectada"}</span>
+        {!aiLabel && <span className="menu-aside">Conectar</span>}
       </button>
       <div className="menu-sep" role="separator" />
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("cuenta"))}>
