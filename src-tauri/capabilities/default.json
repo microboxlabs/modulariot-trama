@@ -1,7 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
@@ -13,9 +15,39 @@
     {
       "identifier": "http:default",
       "allow": [
-        { "url": "https://*/app/api/cli/auth/token" },
-        { "url": "http://localhost:*/app/api/cli/auth/token" },
-        { "url": "http://127.0.0.1:*/app/api/cli/auth/token" }
+        {
+          "url": "https://*/app/api/cli/auth/token"
+        },
+        {
+          "url": "http://localhost:*/app/api/cli/auth/token"
+        },
+        {
+          "url": "http://127.0.0.1:*/app/api/cli/auth/token"
+        },
+        {
+          "url": "https://api.openai.com/v1/models"
+        },
+        {
+          "url": "https://auth.openai.com/api/accounts/oauth/token"
+        },
+        {
+          "url": "https://api.anthropic.com/v1/models"
+        },
+        {
+          "url": "https://generativelanguage.googleapis.com/v1beta/models"
+        },
+        {
+          "url": "https://api.x.ai/v1/models"
+        },
+        {
+          "url": "https://github.com/login/device/code"
+        },
+        {
+          "url": "https://github.com/login/oauth/access_token"
+        },
+        {
+          "url": "https://api.github.com/user"
+        }
       ]
     }
   ]
