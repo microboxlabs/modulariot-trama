@@ -1,6 +1,6 @@
 import { isDesktop } from "../storage/storage";
 
-export type AppId = "claude-desktop" | "claude-code" | "codex" | "gemini" | "grok" | "cursor";
+export type AppId = "claude-desktop" | "claude-code" | "codex" | "gemini" | "grok" | "copilot" | "cursor";
 export type Registration = "yes" | "other" | "no" | "unknown";
 
 export interface AppStatus {
@@ -85,6 +85,16 @@ export const APPS: AppInfo[] = [
     pitch: "Agente de xAI en la terminal, con tu cuenta de Grok.",
     page: "https://docs.x.ai/build/overview",
     install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+    login: true,
+  },
+  {
+    id: "copilot",
+    provider: "github",
+    name: "GitHub Copilot CLI",
+    kind: "cli",
+    pitch: "Agente de GitHub en la terminal, con tu plan de Copilot.",
+    page: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    install: "npm install -g @github/copilot",
     login: true,
   },
   {
@@ -308,6 +318,7 @@ const AGENT_APPS: Record<string, AppId> = {
   Codex: "codex",
   "Gemini CLI": "gemini",
   Grok: "grok",
+  "Copilot CLI": "copilot",
   Cursor: "cursor",
 };
 

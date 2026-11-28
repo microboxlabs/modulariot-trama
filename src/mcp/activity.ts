@@ -12,6 +12,7 @@ const NAMES: [RegExp, string][] = [
   [/codex/i, "Codex"],
   [/gemini/i, "Gemini CLI"],
   [/grok/i, "Grok"],
+  [/copilot/i, "Copilot CLI"],
   [/cursor/i, "Cursor"],
 ];
 

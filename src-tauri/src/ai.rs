@@ -71,6 +71,7 @@ fn app_bin(app: AppId) -> Result<PathBuf, String> {
         AppId::Codex => "codex",
         AppId::Gemini => "gemini",
         AppId::Grok => "grok",
+        AppId::Copilot => "copilot",
         _ => return Err("No es una app de terminal.".into()),
     };
     apps::find_bin(name).ok_or_else(|| "La app no está instalada.".into())
@@ -121,7 +122,7 @@ pub async fn ai_send(id: String, prompt: String) -> Result<Sent, String> {
                 Command::new("/usr/bin/open").args(["-a", "Cursor"]).status().map_err(|e| e.to_string())?;
                 Ok(Sent { prefilled: false })
             }
-            AppId::Gemini => {
+            AppId::Gemini | AppId::Copilot => {
                 apps::open_terminal(&scripts()?, &workspace()?, &app_bin(app)?, &["-i".into(), prompt])?;
                 Ok(Sent { prefilled: true })
             }

@@ -1,4 +1,4 @@
-import { siClaude, siCursor, siGooglegemini } from "simple-icons";
+import { siClaude, siCursor, siGithubcopilot, siGooglegemini } from "simple-icons";
 import { useEffect, useState } from "react";
 import type { AppId } from "../ai/apps";
 import { isDesktop } from "../storage/storage";
@@ -11,6 +11,7 @@ const SET: Partial<Record<AppId, Mark>> = {
   "claude-code": siClaude,
   gemini: siGooglegemini,
   cursor: siCursor,
+  copilot: siGithubcopilot,
 };
 
 // Neither has a mark in simple-icons nor a related app bundle on every machine.
