@@ -3,7 +3,7 @@
 ## theSVG (app logos)
 
 - Source: https://github.com/GLINCKER/thesvg, commit `fb8fecae6cc048ebd25a595c94e54d14316b4871` (retrieved 2026-11-28).
-- Files: `public/icons/<slug>/<variant>.svg` for claude (color), claude-code (color), codex (light, dark), cursor (light, dark), gemini (default), github-copilot (light, dark), google-antigravity (default) and grok (light, dark). Originals in `design/logos/thesvg/`; cleaned copies in `src/ai/logos/`.
+- Files: every non-wordmark variant in `public/icons/<slug>/` for claude, claude-code, codex, cursor, gemini, github-copilot, google-antigravity and grok. Originals in `design/logos/thesvg/`; cleaned copies in `src/ai/logos/`. The variant used per app is the table in `src/ai/logos/index.ts`.
 - Per-icon licence in the source manifest: claude and cursor CC0-1.0; claude-code, gemini, github-copilot, google-antigravity and grok MIT; codex "brand-use" (the site's trademark terms).
 - The marks are trademarks of their respective owners and are used only to identify the apps Trama connects to. Trama is not affiliated with or endorsed by them.
 
