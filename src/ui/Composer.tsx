@@ -171,10 +171,14 @@ export function Composer(props: Props) {
   // ---------- dictation ----------
   const [dict, setDict] = useState<DictationState>({ phase: "off" });
   const before = useRef("");
+  // Cleared on send, so a final transcript arriving late does not refill the field.
+  const accepting = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const canDictate = dictationAvailable();
   const dictating = dict.phase === "starting" || dict.phase === "listening";
+  const dictatingRef = useRef(false);
+  dictatingRef.current = dictating;
 
   useEffect(() => {
     if (!canDictate) return;
@@ -183,7 +187,7 @@ export function Composer(props: Props) {
     void dictation
       .listen((e) => {
         setDict((s) => reduceDictation(s, e));
-        if (e.state === "text") onDraft(joinDictated(before.current, e.text));
+        if (e.state === "text" && accepting.current) onDraft(joinDictated(before.current, e.text));
       })
       .then((u) => (gone ? u() : (off = u)));
     return () => {
@@ -199,6 +203,7 @@ export function Composer(props: Props) {
       return;
     }
     before.current = draftRef.current;
+    accepting.current = true;
     try {
       setDict({ phase: "starting" });
       await dictation.start();
@@ -227,6 +232,8 @@ export function Composer(props: Props) {
       if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") || (e.key === "/" && !inField && !e.metaKey && !e.ctrlKey && !e.altKey)) {
         e.preventDefault();
         field.current?.focus();
+      } else if (e.key === "Escape" && dictatingRef.current && !inField) {
+        void dictation.stop().catch(() => {});
       }
     };
     window.addEventListener("keydown", onKey);
@@ -252,6 +259,7 @@ export function Composer(props: Props) {
   const send = async () => {
     const text = draft.trim();
     if (!text || sending) return;
+    accepting.current = false;
     if (dictating) await dictation.stop().catch(() => {});
     if (!activeApp || !activeReady) {
       onConnect(text);
