@@ -397,21 +397,22 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
 
   return (
     <div className={desktop ? "app desktop" : "app"} data-sidebar-open={sidebarOpen}>
-      <button
-        className="icon sidebar-toggle"
-        aria-expanded={sidebarOpen}
-        aria-controls="sidebar-boards"
-        aria-label={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
-        title={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
-        onClick={() => changeSidebar(!sidebarOpen)}
-      >
-        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <rect x="2" y="3" width="14" height="12" rx="2" />
-          <path d="M7 3v12" />
-        </svg>
-      </button>
+      <header className="window-bar" data-tauri-drag-region>
+        <button
+          className="icon sidebar-toggle"
+          aria-expanded={sidebarOpen}
+          aria-controls="sidebar-boards"
+          aria-label={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
+          title={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
+          onClick={() => changeSidebar(!sidebarOpen)}
+        >
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <rect x="2" y="3" width="14" height="12" rx="2" />
+            <path d="M7 3v12" />
+          </svg>
+        </button>
+      </header>
       <aside id="sidebar" className="side" aria-label="Pizarras y cuenta">
-        <div className="sidebar-header" data-tauri-drag-region />
         <div id="sidebar-boards" className="sidebar-boards" inert={!sidebarOpen}>
           <div className="sidebar-actions">
             <h2>Pizarras</h2>
@@ -471,7 +472,6 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
       </aside>
       <main className="stage">
         {store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
-        <div className="drag" data-tauri-drag-region />
 
         <div className="title">
           <TramaMark size={22} />
