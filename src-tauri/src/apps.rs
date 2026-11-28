@@ -194,9 +194,39 @@ fn plist_value(bundle: &Path, key: &str) -> Option<String> {
         .map(|o| o.stdout)
 }
 
+const CHATGPT_IDS: [&str; 2] = ["com.openai.chat", "com.openai.codex"];
+
+/// An installed app bundle with one of these bundle ids: Spotlight first, then the usual folders.
+fn bundle_by_id(ids: &[&str], name: &str) -> Option<PathBuf> {
+    let mdfind = Path::new("/usr/bin/mdfind");
+    for id in ids {
+        let query = format!("kMDItemCFBundleIdentifier == '{id}'");
+        if let Some(o) = run(mdfind, &[&query], QUICK).filter(|o| o.ok) {
+            if let Some(p) = o.stdout.lines().map(PathBuf::from).find(|p| p.is_dir()) {
+                return Some(p);
+            }
+        }
+    }
+    let mut places = vec![PathBuf::from("/Applications").join(name)];
+    if let Some(h) = home() {
+        places.push(h.join("Applications").join(name));
+    }
+    places
+        .into_iter()
+        .find(|p| plist_value(p, "CFBundleIdentifier").is_some_and(|id| ids.contains(&id.as_str())))
+}
+
+/// The bundle whose icon represents the app: its own, or for Codex CLI the ChatGPT app's.
+fn icon_bundle(app: AppId) -> Option<PathBuf> {
+    match app {
+        AppId::Codex => bundle_by_id(&CHATGPT_IDS, "ChatGPT.app"),
+        _ => app_bundle(app),
+    }
+}
+
 /// The `.icns` the bundle declares in its Info.plist.
 pub fn bundle_icon(app: AppId) -> Option<PathBuf> {
-    let bundle = app_bundle(app)?;
+    let bundle = icon_bundle(app)?;
     let resources = bundle.join("Contents/Resources");
     ["CFBundleIconFile", "CFBundleIconName"]
         .into_iter()
@@ -593,14 +623,14 @@ mod icon_tests {
     #[test]
     fn converts_an_installed_bundle_icon_to_png() {
         let cache = std::env::temp_dir().join(format!("trama-icons-test-{}", std::process::id()));
-        for app in [AppId::ClaudeDesktop, AppId::Cursor] {
-            if app_bundle(app).is_none() {
+        for app in [AppId::ClaudeDesktop, AppId::Cursor, AppId::Codex] {
+            if icon_bundle(app).is_none() {
                 continue;
             }
             let png = icon_png(app, &cache).expect("icon converts");
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         }
-        assert!(icon_png(AppId::Codex, &cache).is_none());
+        assert!(icon_png(AppId::Gemini, &cache).is_none());
         let _ = std::fs::remove_dir_all(cache);
     }
 }

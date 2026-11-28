@@ -47,7 +47,7 @@ export const APPS: AppInfo[] = [
     id: "codex",
     name: "Codex CLI",
     kind: "cli",
-    pitch: "Agente de OpenAI en la terminal, con tu plan de ChatGPT.",
+    pitch: "Agente de OpenAI en la terminal. Usa tu plan de ChatGPT.",
     page: "https://developers.openai.com/codex/cli",
     install: "npm install -g @openai/codex",
     login: true,

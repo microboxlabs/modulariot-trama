@@ -5,7 +5,7 @@ import { isDesktop } from "../storage/storage";
 
 type Mark = { path: string; hex: string; title: string };
 
-// simple-icons has no OpenAI mark, so Codex CLI uses a monogram.
+// simple-icons has no OpenAI mark: Codex CLI uses the installed ChatGPT app's icon, else a monogram.
 const SET: Partial<Record<AppId, Mark>> = {
   "claude-desktop": siClaude,
   "claude-code": siClaude,
@@ -13,7 +13,7 @@ const SET: Partial<Record<AppId, Mark>> = {
   cursor: siCursor,
 };
 
-const BUNDLED: AppId[] = ["claude-desktop", "cursor"];
+const BUNDLED: AppId[] = ["claude-desktop", "cursor", "codex"];
 const icons = new Map<AppId, Promise<string | null>>();
 
 /** The installed app's own icon, read from its bundle by the shell; null when there is none. */
