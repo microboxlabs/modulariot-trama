@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { BRAND } from "../brand";
 import { emptyBoard, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
@@ -21,7 +20,7 @@ import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Shortcuts } from "./Shortcuts";
-import { LynxWordmark, TramaMark } from "./Logo";
+import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
@@ -417,12 +416,6 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
               <path d="M8 3v10M3 8h10" />
             </svg>
           </button>
-        </div>
-
-        <div className="brand" aria-label={BRAND.full}>
-          <TramaMark size={28} />
-          <LynxWordmark height={15} />
-          <span className="product">{BRAND.product}</span>
         </div>
 
         {switcher}
