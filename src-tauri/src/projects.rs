@@ -1,0 +1,426 @@
+//! A Trama project is an ordinary folder the person chooses (by default ~/Trama/<name>):
+//! boards in `pizarras/`, agent instructions in CLAUDE.md and AGENTS.md, and the agent's
+//! own files in `trabajo/`. The webview reaches files only through these commands, and
+//! only inside registered project roots.
+
+use crate::mcp::channel::IDENTIFIER;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const BOARDS: &str = "pizarras";
+pub const WORK: &str = "trabajo";
+const EXT: &str = "trama";
+pub const DEFAULT_NAME: &str = "Mis pizarras";
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    /// Stable identity, independent of where the folder is.
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub last_opened: u64,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Registry {
+    pub projects: Vec<Project>,
+    pub current: Option<String>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn new_id() -> String {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).expect("system randomness");
+    format!("p_{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+}
+
+pub fn app_data() -> Result<PathBuf, String> {
+    dirs::data_dir().map(|d| d.join(IDENTIFIER)).ok_or_else(|| "Sin carpeta de datos".into())
+}
+
+pub fn default_parent() -> Result<PathBuf, String> {
+    dirs::home_dir().map(|h| h.join("Trama")).ok_or_else(|| "Sin carpeta personal".into())
+}
+
+pub fn valid_board_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// A folder name from a project name: no path separators, no leading dots, trimmed.
+pub fn folder_name(name: &str) -> Result<String, String> {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '\0') || c.is_control() { '-' } else { c })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.').trim().to_string();
+    if cleaned.is_empty() || cleaned.chars().count() > 80 {
+        return Err("El nombre debe tener entre 1 y 80 caracteres.".into());
+    }
+    Ok(cleaned)
+}
+
+/// Path of a board file inside a project; refuses anything that could leave `<root>/pizarras`.
+pub fn board_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+    if !valid_board_id(id) {
+        return Err("Identificador de pizarra no válido.".into());
+    }
+    Ok(root.join(BOARDS).join(format!("{id}.{EXT}")))
+}
+
+// ---------- managed block ----------
+
+pub const BEGIN: &str = "<!-- trama:inicio · Trama mantiene este bloque; tu texto fuera de él se conserva -->";
+pub const END: &str = "<!-- trama:fin -->";
+
+/// Replaces the managed block, or appends it, keeping everything else byte for byte.
+pub fn upsert_block(existing: &str, body: &str) -> String {
+    let block = format!("{BEGIN}\n{}\n{END}", body.trim_end());
+    if let (Some(a), Some(b)) = (existing.find(BEGIN), existing.find(END)) {
+        if b > a {
+            return format!("{}{}{}", &existing[..a], block, &existing[b + END.len()..]);
+        }
+    }
+    if existing.trim().is_empty() {
+        return format!("{block}\n");
+    }
+    let sep = if existing.ends_with("\n\n") { "" } else if existing.ends_with('\n') { "\n" } else { "\n\n" };
+    format!("{existing}{sep}{block}\n")
+}
+
+pub fn instructions(name: &str) -> String {
+    format!(
+        "# Proyecto de Trama: {name}\n\n\
+         Esta carpeta es un proyecto de Trama, una app de pizarras que la persona tiene abierta mientras trabajas.\n\n\
+         - Las pizarras están en `{BOARDS}/` como archivos `.trama`. No las edites como archivos: usa solo las herramientas MCP de Trama (`board_*`), así la persona ve cada cambio y puede deshacerlo.\n\
+         - Antes de editar, llama a `board_reference` una vez para conocer el formato, las medidas y el flujo de trabajo.\n\
+         - Guarda lo que produzcas al analizar (extractos de datos, scripts, notas largas) en `{WORK}/`.\n\
+         - Si Trama responde `wrong_project`, la persona tiene abierto otro proyecto: pídele que abra este en Trama."
+    )
+}
+
+/// Creates the project layout and writes the managed block into CLAUDE.md and AGENTS.md.
+pub fn ensure_layout(root: &Path, name: &str) -> Result<(), String> {
+    for dir in [root.to_path_buf(), root.join(BOARDS), root.join(WORK)] {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let body = instructions(name);
+    for file in ["CLAUDE.md", "AGENTS.md"] {
+        let p = root.join(file);
+        let existing = std::fs::read_to_string(&p).unwrap_or_default();
+        let next = upsert_block(&existing, &body);
+        if next != existing {
+            std::fs::write(&p, next).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+    }
+    Ok(())
+}
+
+// ---------- registry ----------
+
+pub struct Projects {
+    file: PathBuf,
+    state: Mutex<Registry>,
+}
+
+impl Projects {
+    pub fn load(file: PathBuf) -> Self {
+        let state = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Registry>(&t).ok())
+            .unwrap_or_default();
+        Self { file, state: Mutex::new(state) }
+    }
+
+    fn save(&self, r: &Registry) -> Result<(), String> {
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let tmp = self.file.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(r).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        std::fs::rename(tmp, &self.file).map_err(|e| e.to_string())
+    }
+
+    pub fn snapshot(&self) -> Registry {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn root(&self, id: &str) -> Result<PathBuf, String> {
+        self.state
+            .lock()
+            .unwrap()
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.path.clone())
+            .ok_or_else(|| "Proyecto desconocido.".into())
+    }
+
+    /// Registers an existing folder (or returns it if already registered) and makes it current.
+    pub fn add(&self, path: &Path, name: Option<&str>) -> Result<Project, String> {
+        let path = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !path.is_dir() {
+            return Err("No es una carpeta.".into());
+        }
+        let mut r = self.state.lock().unwrap();
+        let project = match r.projects.iter_mut().find(|p| p.path == path) {
+            Some(p) => {
+                p.last_opened = now();
+                p.clone()
+            }
+            None => {
+                let name = name
+                    .map(str::to_string)
+                    .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Proyecto".into()));
+                ensure_layout(&path, &name)?;
+                let p = Project { id: new_id(), name, path: path.clone(), last_opened: now() };
+                r.projects.push(p.clone());
+                p
+            }
+        };
+        ensure_layout(&project.path, &project.name)?;
+        r.current = Some(project.id.clone());
+        self.save(&r)?;
+        Ok(project)
+    }
+
+    /// Creates `<parent>/<name>` (it must not exist or be empty) and registers it.
+    pub fn create(&self, parent: &Path, name: &str) -> Result<Project, String> {
+        let folder = folder_name(name)?;
+        let path = parent.join(&folder);
+        if path.exists() && std::fs::read_dir(&path).map(|mut d| d.next().is_some()).unwrap_or(true) {
+            return Err(format!("Ya existe una carpeta «{folder}» con contenido. Ábrela con «Abrir carpeta existente».", folder = folder));
+        }
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        self.add(&path, Some(name.trim()))
+    }
+
+    pub fn open(&self, id: &str) -> Result<Project, String> {
+        let mut r = self.state.lock().unwrap();
+        let p = r.projects.iter_mut().find(|p| p.id == id).ok_or("Proyecto desconocido.")?;
+        if !p.path.is_dir() {
+            return Err(format!("La carpeta {} ya no existe.", p.path.display()));
+        }
+        p.last_opened = now();
+        let p = p.clone();
+        r.current = Some(p.id.clone());
+        self.save(&r)?;
+        drop(r);
+        ensure_layout(&p.path, &p.name)?;
+        Ok(p)
+    }
+
+    /// The current project, creating the default one under `parent` when there is none.
+    pub fn current_or_default(&self, parent: &Path) -> Result<Project, String> {
+        let r = self.snapshot();
+        if let Some(p) = r.current.as_ref().and_then(|id| r.projects.iter().find(|p| &p.id == id)) {
+            if p.path.is_dir() {
+                return self.open(&p.id.clone());
+            }
+        }
+        if let Some(p) = r.projects.iter().filter(|p| p.path.is_dir()).max_by_key(|p| p.last_opened) {
+            return self.open(&p.id.clone());
+        }
+        let path = parent.join(DEFAULT_NAME);
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        self.add(&path, Some(DEFAULT_NAME))
+    }
+}
+
+// ---------- migration ----------
+
+/// Moves boards from the old hidden folder into a project: copy, verify, then delete the original.
+/// Safe to run again; a board whose name exists with different content in the project is left in place.
+pub fn migrate(old_dir: &Path, project_root: &Path) -> Result<Vec<String>, String> {
+    let mut moved = vec![];
+    let Ok(entries) = std::fs::read_dir(old_dir) else { return Ok(moved) };
+    let dest_dir = project_root.join(BOARDS);
+    std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let src = entry.path();
+        if src.extension().and_then(|e| e.to_str()) != Some(EXT) || !src.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
+        let dest = dest_dir.join(entry.file_name());
+        match std::fs::read(&dest) {
+            Ok(existing) if existing == bytes => {}
+            Ok(_) => continue,
+            Err(_) => {
+                std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+                if std::fs::read(&dest).map_err(|e| e.to_string())? != bytes {
+                    return Err(format!("La copia de {} no coincide; no se borró el original.", src.display()));
+                }
+            }
+        }
+        std::fs::remove_file(&src).map_err(|e| e.to_string())?;
+        moved.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    if std::fs::read_dir(old_dir).map(|mut d| d.next().is_none()).unwrap_or(false) {
+        let _ = std::fs::remove_dir(old_dir);
+    }
+    Ok(moved)
+}
+
+// ---------- commands ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectsState {
+    projects: Vec<Project>,
+    current: Project,
+}
+
+fn state_of(p: &Projects, current: Project) -> ProjectsState {
+    let mut projects = p.snapshot().projects;
+    projects.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
+    ProjectsState { projects, current }
+}
+
+type Reg<'a> = tauri::State<'a, Projects>;
+
+#[tauri::command]
+pub fn projects_state(reg: Reg) -> Result<ProjectsState, String> {
+    let current = reg.current_or_default(&default_parent()?)?;
+    Ok(state_of(&reg, current))
+}
+
+#[tauri::command]
+pub fn project_create(reg: Reg, name: String) -> Result<ProjectsState, String> {
+    let p = reg.create(&default_parent()?, &name)?;
+    Ok(state_of(&reg, p))
+}
+
+#[tauri::command]
+pub fn project_add_folder(reg: Reg, path: String) -> Result<ProjectsState, String> {
+    let p = reg.add(Path::new(&path), None)?;
+    Ok(state_of(&reg, p))
+}
+
+#[tauri::command]
+pub fn project_open(reg: Reg, id: String) -> Result<ProjectsState, String> {
+    let p = reg.open(&id)?;
+    Ok(state_of(&reg, p))
+}
+
+#[tauri::command]
+pub fn project_reveal(reg: Reg, id: String) -> Result<(), String> {
+    let root = reg.root(&id)?;
+    std::process::Command::new("/usr/bin/open").arg(root).status().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn boards_list(reg: Reg, project: String) -> Result<Vec<String>, String> {
+    let dir = reg.root(&project)?.join(BOARDS);
+    let mut out = vec![];
+    for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some(EXT) {
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                out.push(text);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn board_read(reg: Reg, project: String, id: String) -> Result<String, String> {
+    std::fs::read_to_string(board_path(&reg.root(&project)?, &id)?).map_err(|_| format!("No existe la pizarra {id}"))
+}
+
+#[tauri::command]
+pub fn board_write(reg: Reg, project: String, id: String, text: String) -> Result<(), String> {
+    let path = board_path(&reg.root(&project)?, &id)?;
+    let tmp = path.with_extension("trama.tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn board_delete(reg: Reg, project: String, id: String) -> Result<(), String> {
+    match std::fs::remove_file(board_path(&reg.root(&project)?, &id)?) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("trama-projects-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn board_paths_never_leave_the_project() {
+        let root = Path::new("/p");
+        assert_eq!(board_path(root, "b_1a2b").unwrap(), Path::new("/p/pizarras/b_1a2b.trama"));
+        for bad in ["../x", "a/b", "..", "", "b.trama", "x\0", &"a".repeat(65)] {
+            assert!(board_path(root, bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(folder_name("  ../Ventas/Q4  ").unwrap(), "-Ventas-Q4");
+        assert!(folder_name("   ").is_err());
+    }
+
+    #[test]
+    fn managed_block_keeps_the_persons_text() {
+        let first = upsert_block("", "uno");
+        assert_eq!(first, format!("{BEGIN}\nuno\n{END}\n"));
+        let mine = format!("# Mis notas\n\n{first}\nMás texto mío.\n");
+        let updated = upsert_block(&mine, "dos");
+        assert_eq!(updated, format!("# Mis notas\n\n{BEGIN}\ndos\n{END}\n\nMás texto mío.\n"));
+        assert_eq!(upsert_block(&updated, "dos"), updated);
+        assert_eq!(upsert_block("Hola", "x"), format!("Hola\n\n{BEGIN}\nx\n{END}\n"));
+    }
+
+    #[test]
+    fn migration_copies_verifies_and_is_idempotent() {
+        let old = temp("old");
+        let root = temp("root");
+        std::fs::write(old.join("b_1.trama"), "{\"a\":1}").unwrap();
+        std::fs::write(old.join("b_2.trama"), "{\"b\":2}").unwrap();
+        std::fs::write(old.join("notes.txt"), "keep").unwrap();
+        std::fs::create_dir_all(root.join(BOARDS)).unwrap();
+        std::fs::write(root.join(BOARDS).join("b_2.trama"), "{\"other\":true}").unwrap();
+        let mut moved = migrate(&old, &root).unwrap();
+        moved.sort();
+        assert_eq!(moved, ["b_1.trama"]);
+        assert_eq!(std::fs::read_to_string(root.join(BOARDS).join("b_1.trama")).unwrap(), "{\"a\":1}");
+        assert!(!old.join("b_1.trama").exists());
+        assert!(old.join("b_2.trama").exists(), "a conflicting board stays where it was");
+        assert!(migrate(&old, &root).unwrap().is_empty());
+        assert!(migrate(&root.join("missing"), &root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn registry_creates_opens_and_lays_out_projects() {
+        let parent = temp("parent");
+        let reg = Projects::load(parent.join("projects.json"));
+        let p = reg.current_or_default(&parent).unwrap();
+        assert_eq!(p.name, DEFAULT_NAME);
+        assert!(p.path.join(BOARDS).is_dir() && p.path.join(WORK).is_dir());
+        let claude = std::fs::read_to_string(p.path.join("CLAUDE.md")).unwrap();
+        assert!(claude.contains(BEGIN) && claude.contains("board_reference"));
+        let q = reg.create(&parent, "Ventas").unwrap();
+        assert_ne!(p.id, q.id);
+        assert_eq!(reg.snapshot().current.as_deref(), Some(q.id.as_str()));
+        assert!(reg.create(&parent, "Ventas").is_err());
+        let again = Projects::load(parent.join("projects.json"));
+        assert_eq!(again.current_or_default(&parent).unwrap().id, q.id);
+        assert_eq!(reg.add(&q.path, None).unwrap().id, q.id);
+    }
+}

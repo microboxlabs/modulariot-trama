@@ -582,3 +582,24 @@ kbd {
 .segmented button { height: 30px; padding: 0 16px; border-radius: 8px; font-size: 13px; color: var(--muted); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
 .segmented button:hover { color: var(--ink); }
 .segmented button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px var(--shadow); }
+
+.app-loading { height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+.project { position: relative; padding: 0 8px 10px; }
+.project-trigger {
+  display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center;
+  width: 100%; padding: 7px 10px; border-radius: 9px; text-align: left;
+  box-shadow: inset 0 0 0 1px var(--line); transition: background-color var(--fast) var(--ease);
+}
+.project-trigger:hover, .project-trigger.open { background: var(--hover); }
+.project-name { font-size: 13px; font-weight: 650; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-path { grid-row: 2; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-trigger > svg { grid-row: 1 / span 2; grid-column: 2; color: var(--faint); transform: rotate(180deg); transition: transform var(--mid) var(--ease); }
+.project-trigger.open > svg { transform: none; }
+.project-menu { top: calc(100% - 4px); bottom: auto; transform-origin: top center; }
+.project-new { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.project-new input {
+  height: 30px; padding: 0 10px; border: 0; border-radius: 8px; outline: 0; background: var(--card); color: var(--ink);
+  box-shadow: 0 0 0 1px var(--lineStrong); font: 13px var(--font); user-select: text; -webkit-user-select: text;
+}
+.project-new input:focus { box-shadow: 0 0 0 1px var(--lineStrong), 0 0 0 4px var(--accentRing); }
+.project-hint { font-size: 11px; color: var(--muted); padding: 0 2px; }

@@ -18,7 +18,7 @@ rmcp = { version = "=3.10.0", default-features = false, features = ["server", "b
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tauri = { version = "2", features = [] }
-tauri-plugin-fs = "2"
+tauri-plugin-dialog = "=2.8.3"
 tauri-plugin-http = "2"
 tauri-plugin-oauth = "2"
 tauri-plugin-opener = "2"

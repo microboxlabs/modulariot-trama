@@ -4,7 +4,7 @@ Trama is a desktop app with an infinite board (canvas). The person watches the b
 
 ## Workflow
 
-1. `board_list` to see the boards, or `board_create` to start a new one (it opens in the window).
+1. `board_list` to see the project open in Trama and its boards, or `board_create` to start a new one (it opens in the window).
 2. `board_open` to show an existing board in the window before you edit it.
 3. `board_get` to read the board and its `revision`.
 4. `board_patch` in small, coherent steps (for example: one column of notes and its edges). Pass the latest `revision` as `ifMatch`. Each call returns the new `revision` and the ids it created.
@@ -63,6 +63,7 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | code | Meaning | What to do |
 |---|---|---|
 | `trama_not_running` | The Trama app is not open. | Ask the person to open Trama, then retry. |
+| `wrong_project` | You run inside another Trama project than the one open in the window. `openProject` names it. | Ask the person to open your project in Trama; do not edit the other one. |
 | `not_ready` | The window is still loading. | Wait a second and retry. |
 | `board_not_found` | No board has that id. | Call `board_list`. |
 | `revision_conflict` | The board changed since your `revision`. `currentRevision` is included. | `board_get`, re-plan, retry. |

@@ -9,6 +9,11 @@ function fakeHost() {
   const edits: AgentEdit[] = [];
   let shown: BoardStore | null = null;
   const host: AgentHost = {
+    project: () => ({ id: "p1", name: "Uno", path: "/home/ana/Trama/Uno" }),
+    projectAt: (dir) =>
+      dir?.startsWith("/home/ana/Trama/Uno") ? { id: "p1", name: "Uno", path: "/home/ana/Trama/Uno" }
+      : dir?.startsWith("/home/ana/Trama/Dos") ? { id: "p2", name: "Dos", path: "/home/ana/Trama/Dos" }
+      : null,
     list: async () => [...disk.values()].map(summarize),
     current: () => shown,
     load: async (id) => {
@@ -128,5 +133,23 @@ describe("describe", () => {
     const r = planPatch(doc, [{ op: "set_title", title: "x" }, { op: "add_node", x: 0, y: 0, text: "" }]);
     if ("problems" in r) throw new Error();
     expect(describeStep(r.plan)).toBe("Añadió 1 nota y renombró la pizarra");
+  });
+});
+
+describe("projects", () => {
+  it("refuses an agent working inside another Trama project and names the open one", async () => {
+    const d = new AgentDispatcher(fakeHost().host);
+    const r = await d.handle({ tool: "board_list", args: {}, client: "x", cwd: "/home/ana/Trama/Dos/trabajo" });
+    expect(r).toEqual({
+      error: expect.objectContaining({ code: "wrong_project", openProject: { name: "Uno", path: "/home/ana/Trama/Uno" } }),
+    });
+  });
+
+  it("serves agents in the open project or outside any project, and reports the project", async () => {
+    const d = new AgentDispatcher(fakeHost().host);
+    for (const cwd of ["/home/ana/Trama/Uno", "/", undefined]) {
+      const r = ok(await d.handle({ tool: "board_list", args: {}, client: "x", cwd }));
+      expect(r.project).toEqual({ name: "Uno", path: "/home/ana/Trama/Uno" });
+    }
   });
 });

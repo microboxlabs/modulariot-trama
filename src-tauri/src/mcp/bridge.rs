@@ -85,11 +85,20 @@ impl ServerHandler for Bridge {
         if !tools::known(&name) {
             return Ok(result(&name, channel::error("unknown_tool", &format!("Trama has no tool named {name}."))).into());
         }
+        let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
         if tools::is_local(&name) {
-            return Ok(CallToolResult::success(vec![ContentBlock::text(tools::REFERENCE)]).into());
+            let info = Call { tool: "project_info".into(), args: json!({}), client: client_name(&context), cwd: cwd.clone() };
+            let mut text = tools::REFERENCE.to_string();
+            let reply = (self.forward)(info).await;
+            if let Some(p) = reply.pointer("/ok/project") {
+                let name = p.get("name").and_then(Value::as_str).unwrap_or("");
+                let path = p.get("path").and_then(Value::as_str).unwrap_or("");
+                text.push_str(&format!("\n## Open project\n\nThe Trama window has the project \"{name}\" open, in the folder `{path}`. Every tool acts on it; boards live in `pizarras/` there and your own files belong in `trabajo/`.\n"));
+            }
+            return Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into());
         }
         let args = request.arguments.map(Value::Object).unwrap_or_else(|| json!({}));
-        let call = Call { tool: name.clone(), args, client: client_name(&context) };
+        let call = Call { tool: name.clone(), args, client: client_name(&context), cwd };
         Ok(result(&name, (self.forward)(call).await).into())
     }
 

@@ -6,7 +6,9 @@ import type { BoardView, PerfStats } from "../board/view";
 import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
+import { createProjects, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
+import { ProjectSwitcher } from "./ProjectSwitcher";
 import { AgentStatus } from "./AgentStatus";
 import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
@@ -28,8 +30,51 @@ function ago(iso: string) {
   return relative.format(Math.round(s / 86400), "day");
 }
 
+/** Loads the projects and shows the current one; switching remounts the workspace. */
 export function App() {
-  const storage = useMemo(createStorage, []);
+  const api = useMemo(createProjects, []);
+  const [state, setState] = useState<ProjectsState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = useCallback(
+    (p: Promise<ProjectsState | null>) =>
+      p.then(
+        (next) => next && setState(next),
+        (e) => setError(e instanceof Error ? e.message : String(e)),
+      ),
+    [],
+  );
+  useEffect(() => void run(api.state()), [api, run]);
+  if (!state) {
+    return <div className="app-loading">{error ?? ""}</div>;
+  }
+  return (
+    <Workspace
+      key={state.current.id}
+      project={state.current}
+      projects={state.projects}
+      switcher={
+        <ProjectSwitcher
+          current={state.current}
+          projects={state.projects}
+          desktop={api.desktop}
+          onOpen={(id) => run(api.open(id))}
+          onCreate={(name) => run(api.create(name))}
+          onAddFolder={() => run(api.addFolder())}
+          onReveal={() => void api.reveal(state.current.id)}
+        />
+      }
+    />
+  );
+}
+
+interface WorkspaceProps {
+  project: Project;
+  projects: Project[];
+  switcher: React.ReactNode;
+}
+
+function Workspace({ project, projects, switcher }: WorkspaceProps) {
+  const storage = useMemo(() => createStorage(project.id), [project.id]);
   const desktop = useMemo(isDesktop, []);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [store, setStore] = useState<BoardStore | null>(null);
@@ -106,6 +151,8 @@ export function App() {
     () =>
       new AgentDispatcher({
         list: () => storage.list(),
+        project: () => ({ id: project.id, name: project.name, path: project.path }),
+        projectAt: (dir) => projectAt(projects, dir),
         current: () => storeRef.current,
         load: (id) => storage.load(id),
         save: async (doc) => {
@@ -304,6 +351,8 @@ export function App() {
           <LynxWordmark height={15} />
           <span className="product">{BRAND.product}</span>
         </div>
+
+        {switcher}
 
         {searching && (
           <input

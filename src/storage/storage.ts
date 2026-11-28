@@ -38,28 +38,18 @@ class BrowserStorage implements BoardStorage {
   }
 }
 
-const DIR = "boards";
-const EXT = ".trama";
+const invoke = async <T>(cmd: string, args?: Record<string, unknown>) =>
+  (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
 
-class DesktopStorage implements BoardStorage {
-  private ready: Promise<typeof import("@tauri-apps/plugin-fs")> | null = null;
-
-  private fs() {
-    this.ready ??= import("@tauri-apps/plugin-fs").then(async (fs) => {
-      await fs.mkdir(DIR, { baseDir: fs.BaseDirectory.AppData, recursive: true });
-      return fs;
-    });
-    return this.ready;
-  }
+/** Boards of one project folder, read and written by the shell inside that folder only. */
+class ProjectStorage implements BoardStorage {
+  constructor(private project: string) {}
 
   async list() {
-    const fs = await this.fs();
-    const baseDir = fs.BaseDirectory.AppData;
     const out: BoardSummary[] = [];
-    for (const entry of await fs.readDir(DIR, { baseDir })) {
-      if (!entry.isFile || !entry.name.endsWith(EXT)) continue;
+    for (const text of await invoke<string[]>("boards_list", { project: this.project })) {
       try {
-        out.push(summarize(parseBoard(await fs.readTextFile(`${DIR}/${entry.name}`, { baseDir }))));
+        out.push(summarize(parseBoard(text)));
       } catch {
         // same rule as the browser storage
       }
@@ -67,25 +57,18 @@ class DesktopStorage implements BoardStorage {
     return out.sort(byRecent);
   }
   async load(id: string) {
-    const fs = await this.fs();
-    return parseBoard(
-      await fs.readTextFile(`${DIR}/${id}${EXT}`, { baseDir: fs.BaseDirectory.AppData }),
-    );
+    return parseBoard(await invoke<string>("board_read", { project: this.project, id }));
   }
   async save(doc: BoardDoc) {
-    const fs = await this.fs();
-    await fs.writeTextFile(`${DIR}/${doc.id}${EXT}`, JSON.stringify(doc), {
-      baseDir: fs.BaseDirectory.AppData,
-    });
+    await invoke("board_write", { project: this.project, id: doc.id, text: JSON.stringify(doc) });
   }
   async remove(id: string) {
-    const fs = await this.fs();
-    await fs.remove(`${DIR}/${id}${EXT}`, { baseDir: fs.BaseDirectory.AppData });
+    await invoke("board_delete", { project: this.project, id });
   }
 }
 
 export const isDesktop = () => "__TAURI_INTERNALS__" in window;
 
-export function createStorage(): BoardStorage {
-  return isDesktop() ? new DesktopStorage() : new BrowserStorage();
+export function createStorage(project: string): BoardStorage {
+  return isDesktop() ? new ProjectStorage(project) : new BrowserStorage();
 }

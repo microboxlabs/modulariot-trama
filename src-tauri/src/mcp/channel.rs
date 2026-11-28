@@ -25,6 +25,9 @@ pub struct Call {
     pub tool: String,
     pub args: Value,
     pub client: String,
+    /// Working directory of the bridge, so the app can tell which project the agent is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -131,7 +134,7 @@ mod tests {
     fn request_flattens_the_call() {
         let req = Request {
             token: "x".into(),
-            call: Call { tool: "board_list".into(), args: json!({}), client: "claude-code".into() },
+            call: Call { tool: "board_list".into(), args: json!({}), client: "claude-code".into(), cwd: None },
         };
         let v = serde_json::to_value(&req).unwrap();
         assert_eq!(v, json!({ "token": "x", "tool": "board_list", "args": {}, "client": "claude-code" }));
@@ -139,10 +142,10 @@ mod tests {
 
     #[tokio::test]
     async fn missing_app_is_a_structured_error() {
-        let r = send(None, Call { tool: "board_list".into(), args: json!({}), client: "t".into() }).await;
+        let r = send(None, Call { tool: "board_list".into(), args: json!({}), client: "t".into(), cwd: None }).await;
         assert_eq!(r["error"]["code"], "trama_not_running");
         let closed = Endpoint { port: 1, token: "x".into(), pid: 0 };
-        let r = send(Some(closed), Call { tool: "board_list".into(), args: json!({}), client: "t".into() }).await;
+        let r = send(Some(closed), Call { tool: "board_list".into(), args: json!({}), client: "t".into(), cwd: None }).await;
         assert_eq!(r["error"]["code"], "trama_not_running");
     }
 }

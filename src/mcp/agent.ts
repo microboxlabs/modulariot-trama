@@ -9,6 +9,14 @@ export interface Call {
   tool: string;
   args: Record<string, unknown>;
   client: string;
+  /** Working directory of the bridge, i.e. where the agent runs. */
+  cwd?: string;
+}
+
+export interface ProjectRef {
+  id: string;
+  name: string;
+  path: string;
 }
 
 export type Reply = { ok: unknown } | { error: { code: string; message: string; [k: string]: unknown } };
@@ -22,6 +30,10 @@ export interface AgentEdit {
 
 /** What the dispatcher needs from the app. */
 export interface AgentHost {
+  /** The project open in the window; every tool acts on it. */
+  project(): ProjectRef;
+  /** The registered project whose folder contains `dir`, if any. */
+  projectAt(dir: string | undefined): ProjectRef | null;
   list(): Promise<BoardSummary[]>;
   /** The store of the board shown in the window, if any. */
   current(): BoardStore | null;
@@ -93,6 +105,15 @@ export class AgentDispatcher {
   private async run(call: Call): Promise<Reply> {
     const args = call.args && typeof call.args === "object" ? call.args : {};
     const agent = agentName(call.client);
+    const open = this.host.project();
+    const theirs = this.host.projectAt(call.cwd);
+    if (theirs && theirs.id !== open.id) {
+      return fail(
+        "wrong_project",
+        `Trama has the project "${open.name}" open, but you are working in "${theirs.name}". Ask the person to open "${theirs.name}" in Trama, or work from ${open.path}.`,
+        { openProject: { name: open.name, path: open.path }, yourProject: { name: theirs.name, path: theirs.path } },
+      );
+    }
     this.host.onCall(agent, call.tool);
     try {
       return { ok: await this.tool(call.tool, args, agent) };
@@ -114,10 +135,15 @@ export class AgentDispatcher {
 
   private async tool(name: string, args: Record<string, unknown>, agent: string): Promise<unknown> {
     switch (name) {
+      case "project_info": {
+        const { name, path } = this.host.project();
+        return { project: { name, path } };
+      }
       case "board_list": {
         const open = this.host.current()?.get();
         const boards = (await this.host.list()).map((b) => (open && b.id === open.id ? summarize(open) : b));
-        return { openBoardId: open?.id ?? null, boards };
+        const { name, path } = this.host.project();
+        return { project: { name, path }, openBoardId: open?.id ?? null, boards };
       }
       case "board_get": {
         const doc = await this.read(boardId(args));
