@@ -1,7 +1,8 @@
 import { FONT, THEME } from "../theme";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { newId, noteNode, topZ, type BoardNode, type Rect } from "./document";
-import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
+import { bounds } from "./geometry";
+import { distanceToRoute, edgeBlocked, route, routeToPoint } from "./edges";
 import {
   CORNERS,
   SIDES,
@@ -33,8 +34,20 @@ import {
   type Flight,
   type Spring1,
 } from "./motion";
+import {
+  EDGE_INK,
+  EDGE_INK_HOVER,
+  FONT_PX,
+  LINE_H,
+  NOTE_FONT,
+  PAD_BOTTOM,
+  PAD_TOP,
+  PAD_X,
+  arrowHead,
+  noteLines,
+  strokeRoute,
+} from "./paint";
 import type { BoardStore } from "./store";
-import { clampLines, wrapText } from "./text";
 
 export interface PerfStats {
   renders: number;
@@ -62,14 +75,10 @@ const NUDGE = 1;
 const NUDGE_BIG = 10;
 const PASTE_STEP = 24;
 
-const PAD_X = 14;
-const PAD_TOP = 14;
-const PAD_BOTTOM = 12;
-const FONT_PX = 14;
-const LINE_H = 20;
-const NOTE_FONT = `500 ${FONT_PX}px ${FONT}`;
-const EDGE_INK = "rgba(19, 39, 61, 0.34)";
-const EDGE_INK_HOVER = "rgba(19, 39, 61, 0.6)";
+const FOLLOW_QUIET_S = 2.5;
+const FOLLOW_PAD = 120;
+const MARK_HOLD_S = 6;
+const MARK_FADE_S = 0.6;
 
 let clipboard: Clip | null = null;
 let pasteCount = 0;
@@ -106,6 +115,15 @@ interface Ghost {
   node: BoardNode;
   anim: Anim;
   removedAt: number;
+}
+
+interface AgentMark {
+  label: string;
+  x: Spring1;
+  y: Spring1;
+  tx: number;
+  ty: number;
+  at: number;
 }
 
 interface TextLayout {
@@ -167,6 +185,8 @@ export class BoardView {
   private unsubscribe: () => void = () => {};
   private resizeObserver: ResizeObserver;
   private abort = new AbortController();
+  private lastInput = -Infinity;
+  private mark: AgentMark | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -197,6 +217,7 @@ export class BoardView {
     this.hoveredEdge = null;
     this.gesture = { kind: "none" };
     this.ghosts = [];
+    this.mark = null;
     this.anim.clear();
     this.edgeBorn.clear();
     this.text.clear();
@@ -254,6 +275,68 @@ export class BoardView {
       this.onZoom(Math.round(k * 100));
     }
     this.invalidate();
+  }
+
+  /** True while the person is using the board, so agent edits must not move the camera. */
+  private interacting() {
+    return this.gesture.kind !== "none" || !!this.editingId || this.down !== null || now() - this.lastInput < FOLLOW_QUIET_S;
+  }
+
+  /**
+   * Brings the given nodes into view after an agent edit, unless the person is
+   * using the board. Zooms out only as far as needed and never zooms in.
+   */
+  follow(ids: string[]) {
+    if (!this.w || this.interacting()) return;
+    const nodes = this.store.get().nodes;
+    const box = bounds(ids.map((id) => nodes[id]).filter((n): n is BoardNode => !!n));
+    if (!box) return;
+    const k0 = this.cam.k;
+    const view = { x: -this.cam.x / k0, y: -this.cam.y / k0, w: this.w / k0, h: this.h / k0 };
+    const m = FOLLOW_PAD / k0;
+    const inside =
+      box.x >= view.x + m && box.y >= view.y + m && box.x + box.w <= view.x + view.w - m && box.y + box.h <= view.y + view.h - m;
+    if (inside) return;
+    const all = bounds([box, ...this.visibleNodes()]) ?? box;
+    const target = all.w * k0 <= this.w - FOLLOW_PAD * 2 && all.h * k0 <= this.h - FOLLOW_PAD * 2 ? all : box;
+    const k = clamp(Math.min(k0, (this.w - FOLLOW_PAD * 2) / target.w, (this.h - FOLLOW_PAD * 2) / target.h), MIN_K, 1);
+    const cx = target.x + target.w / 2;
+    const cy = target.y + target.h / 2;
+    this.zoomTarget = null;
+    this.vel = { x: 0, y: 0 };
+    if (this.reduced) {
+      this.flight = null;
+      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
+      this.onZoom(Math.round(k * 100));
+    } else {
+      const from = this.toWorld(this.w / 2, this.h / 2);
+      this.flight = planFlight([from.x, from.y, this.w / k0], [cx, cy, this.w / k], now());
+    }
+    this.invalidate();
+  }
+
+  /** Shows a small labelled marker where the agent last worked. */
+  pointAgent(label: string, ids: string[]) {
+    const nodes = this.store.get().nodes;
+    const box = bounds(ids.map((id) => nodes[id]).filter((n): n is BoardNode => !!n));
+    if (!box) return;
+    const tx = box.x + box.w;
+    const ty = box.y + box.h;
+    const t = now();
+    if (!this.mark || this.reduced || t - this.mark.at > MARK_HOLD_S) {
+      this.mark = { label, x: { p: tx, v: 0 }, y: { p: ty, v: 0 }, tx, ty, at: t };
+    } else {
+      Object.assign(this.mark, { label, tx, ty, at: t });
+    }
+    this.invalidate();
+  }
+
+  private visibleNodes(): BoardNode[] {
+    const k = this.cam.k;
+    const view = { x: -this.cam.x / k, y: -this.cam.y / k, w: this.w / k, h: this.h / k };
+    return Object.values(this.store.get().nodes).filter(
+      (n) => n.x < view.x + view.w && n.x + n.w > view.x && n.y < view.y + view.h && n.y + n.h > view.y,
+    );
   }
 
   zoomBy(factor: number) {
@@ -483,6 +566,7 @@ export class BoardView {
       "wheel",
       (e) => {
         e.preventDefault();
+        this.lastInput = now();
         const p = this.local(e);
         const lines = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? this.h : 1;
         const trackpad =
@@ -541,6 +625,7 @@ export class BoardView {
 
   private onDown(e: PointerEvent) {
     const c = this.canvas;
+    this.lastInput = now();
     this.commitEdit();
     this.stopCamera();
     const p = this.local(e);
@@ -727,6 +812,7 @@ export class BoardView {
 
   private onKey(e: KeyboardEvent) {
     if (isField(e.target) || this.editingId) return;
+    this.lastInput = now();
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     if (e.code === "Space") {
@@ -878,6 +964,7 @@ export class BoardView {
     const t = now();
     let busy = this.stepCamera(dt, t);
     busy = this.stepNodes(dt, t) || busy;
+    busy = this.stepMark(dt, t) || busy;
     const t0 = performance.now();
     this.draw(t);
     if (this.editingId) this.placeEditor();
@@ -962,6 +1049,51 @@ export class BoardView {
     return busy || this.ghosts.length > 0;
   }
 
+  private stepMark(dt: number, t: number): boolean {
+    const m = this.mark;
+    if (!m) return false;
+    if (t - m.at > MARK_HOLD_S + MARK_FADE_S) {
+      this.mark = null;
+      return true;
+    }
+    if (this.reduced) {
+      m.x = { p: m.tx, v: 0 };
+      m.y = { p: m.ty, v: 0 };
+    } else {
+      stepSpring(m.x, m.tx, SETTLE_SPRING, dt);
+      stepSpring(m.y, m.ty, SETTLE_SPRING, dt);
+    }
+    return true;
+  }
+
+  private drawMark(t: number) {
+    const m = this.mark;
+    if (!m) return;
+    const { ctx, cam, dpr } = this;
+    const fade = clamp((MARK_HOLD_S + MARK_FADE_S - (t - m.at)) / MARK_FADE_S, 0, 1);
+    const sx = cam.x + m.x.p * cam.k;
+    const sy = cam.y + m.y.p * cam.k;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = THEME.accent;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + 4, sy + 13);
+    ctx.lineTo(sx + 7, sy + 8);
+    ctx.lineTo(sx + 13, sy + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = `600 11.5px ${FONT}`;
+    const tw = ctx.measureText(m.label).width;
+    ctx.beginPath();
+    ctx.roundRect(sx + 10, sy + 12, tw + 16, 22, 11);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.textBaseline = "middle";
+    ctx.fillText(m.label, sx + 18, sy + 23.5);
+    ctx.globalAlpha = 1;
+  }
+
   private settle(from: number, to: number, rate: number, dt: number, eps = 0.002) {
     if (this.reduced) return to;
     const next = approach(from, to, rate, dt);
@@ -1010,6 +1142,7 @@ export class BoardView {
     this.worldTransform();
     this.drawHandles();
     this.drawPending();
+    this.drawMark(t);
   }
 
   private drawAnimated(n: BoardNode, a: Anim, alpha: number, scale: number, dragging: boolean) {
@@ -1044,13 +1177,7 @@ export class BoardView {
     const key = `${text}\u0000${w}\u0000${h}`;
     const cached = this.text.get(n.id);
     if (cached?.key === key) return cached;
-    const { ctx } = this;
-    ctx.font = NOTE_FONT;
-    const measure = (s: string) => ctx.measureText(s).width;
-    const maxW = w - PAD_X * 2;
-    const maxLines = Math.floor((h - PAD_TOP - PAD_BOTTOM) / LINE_H);
-    const lines = clampLines(wrapText(text, maxW, measure), maxLines, maxW, measure);
-    const out = { key, lines, widths: lines.map(measure) };
+    const out = { key, ...noteLines(this.ctx, text, w, h) };
     this.text.set(n.id, out);
     return out;
   }
@@ -1103,33 +1230,6 @@ export class BoardView {
     lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
   }
 
-  private strokeRoute(r: Route) {
-    const { ctx } = this;
-    ctx.beginPath();
-    ctx.moveTo(r.p0.x, r.p0.y);
-    ctx.bezierCurveTo(r.c0.x, r.c0.y, r.c1.x, r.c1.y, r.p1.x, r.p1.y);
-    ctx.stroke();
-  }
-
-  private arrowHead(r: Route, size: number) {
-    const { ctx } = this;
-    let dx = r.p1.x - r.c1.x;
-    let dy = r.p1.y - r.c1.y;
-    let l = Math.hypot(dx, dy);
-    if (l < 1e-6) {
-      dx = r.p1.x - r.p0.x;
-      dy = r.p1.y - r.p0.y;
-      l = Math.hypot(dx, dy) || 1;
-    }
-    const ux = dx / l, uy = dy / l;
-    ctx.beginPath();
-    ctx.moveTo(r.p1.x, r.p1.y);
-    ctx.lineTo(r.p1.x - ux * size - uy * size * 0.55, r.p1.y - uy * size + ux * size * 0.55);
-    ctx.lineTo(r.p1.x - ux * size + uy * size * 0.55, r.p1.y - uy * size - ux * size * 0.55);
-    ctx.closePath();
-    ctx.fill();
-  }
-
   private drawEdges(t: number) {
     const { ctx } = this;
     const px = 1 / this.cam.k;
@@ -1152,8 +1252,8 @@ export class BoardView {
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = (selected ? 2 : 1.5) * px;
-      this.strokeRoute(r);
-      this.arrowHead(r, 7 * px);
+      strokeRoute(this.ctx, r);
+      arrowHead(this.ctx, r, 7 * px);
     }
     ctx.globalAlpha = 1;
   }
@@ -1213,9 +1313,9 @@ export class BoardView {
       ctx.fillStyle = THEME.accent;
       ctx.lineWidth = 1.5 * px;
       ctx.setLineDash(target ? [] : [5 * px, 5 * px]);
-      this.strokeRoute(r);
+      strokeRoute(this.ctx, r);
       ctx.setLineDash([]);
-      if (target) this.arrowHead(r, 7 * px);
+      if (target) arrowHead(this.ctx, r, 7 * px);
     } else if (g.kind === "marquee" && (g.to.x !== g.origin.x || g.to.y !== g.origin.y)) {
       const r = rectFrom(g.origin, g.to);
       ctx.fillStyle = THEME.accentRing;

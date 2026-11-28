@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { BRAND } from "../brand";
-import { emptyBoard, type BoardSummary } from "../board/document";
+import { emptyBoard, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
+import { ActivityLog } from "../mcp/activity";
+import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createStorage, isDesktop } from "../storage/storage";
+import { AgentStatus } from "./AgentStatus";
 import { BoardCanvas } from "./BoardCanvas";
 import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
@@ -41,6 +44,9 @@ export function App() {
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const storeRef = useRef<BoardStore | null>(null);
+  const activity = useMemo(() => new ActivityLog(), []);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const [title, setTitle] = useState("");
@@ -49,29 +55,95 @@ export function App() {
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const refresh = useCallback(() => storage.list().then(setBoards), [storage]);
 
-  const open = useCallback(
+  const show = useCallback((next: BoardStore) => {
+    storeRef.current = next;
+    setStore(next);
+    return next;
+  }, []);
+
+  const openBoard = useCallback(
     async (id: string) => {
-      try {
-        await flushRef.current();
-        setStore(new BoardStore(await storage.load(id)));
-      } catch (e) {
-        fail(e);
-      }
+      if (storeRef.current?.get().id === id) return storeRef.current;
+      await flushRef.current();
+      return show(new BoardStore(await storage.load(id)));
     },
-    [storage],
+    [storage, show],
   );
 
-  const create = useCallback(async () => {
-    try {
+  const showNew = useCallback(
+    async (board: BoardDoc) => {
       await flushRef.current();
-      const board = emptyBoard();
       await storage.save(board);
-      setStore(new BoardStore(board));
+      show(new BoardStore(board));
       await refresh();
-    } catch (e) {
-      fail(e);
-    }
-  }, [storage, refresh]);
+      return storeRef.current!;
+    },
+    [storage, show, refresh],
+  );
+
+  const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
+  const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
+
+  const dispatcher = useMemo(
+    () =>
+      new AgentDispatcher({
+        list: () => storage.list(),
+        current: () => storeRef.current,
+        load: (id) => storage.load(id),
+        save: async (doc) => {
+          await storage.save(doc);
+          await refresh();
+        },
+        open: openBoard,
+        show: showNew,
+        onCall: (agent, tool) => activity.call(agent, tool),
+        onEdit: ({ agent, boardId, summary, touched }) => {
+          activity.edit(agent, boardId, summary);
+          if (!touched.length) return;
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const view = viewRef.current;
+              if (!view || storeRef.current?.get().id !== boardId) return;
+              view.follow(touched);
+              view.pointAgent(activity.get()?.agent ?? agent, touched);
+            }),
+          );
+        },
+      }),
+    [storage, refresh, openBoard, showNew, activity],
+  );
+
+  useEffect(() => {
+    if (!desktop) return;
+    let off = () => {};
+    let gone = false;
+    listenForAgents(dispatcher).then(
+      (unlisten) => (gone ? unlisten() : (off = unlisten)),
+      (e) => fail(e),
+    );
+    return () => {
+      gone = true;
+      off();
+    };
+  }, [desktop, dispatcher]);
+
+  const undo = useCallback(() => {
+    const s = storeRef.current;
+    const origin = s?.peekUndo();
+    if (s?.undo() && origin) setToast(`Deshecho: ${origin.summary} · ${origin.agent}`);
+  }, []);
+
+  const redo = useCallback(() => {
+    const s = storeRef.current;
+    const origin = s?.peekRedo();
+    if (s?.redo() && origin) setToast(`Rehecho: ${origin.summary} · ${origin.agent}`);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(id);
+  }, [toast]);
 
   const remove = useCallback(
     async (id: string) => {
@@ -143,11 +215,11 @@ export function App() {
       const key = e.key.toLowerCase();
       if (mod && key === "z") {
         e.preventDefault();
-        if (e.shiftKey) store?.redo();
-        else store?.undo();
+        if (e.shiftKey) redo();
+        else undo();
       } else if (mod && key === "y") {
         e.preventDefault();
-        store?.redo();
+        redo();
       } else if (mod && key === "0") {
         e.preventDefault();
         viewRef.current?.fit();
@@ -161,7 +233,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store]);
+  }, [undo, redo]);
 
   useEffect(() => {
     if (!stats) return;
@@ -313,6 +385,14 @@ export function App() {
               `nodos   ${stats.visible}/${stats.total} visibles\n` +
               `zoom    ${stats.zoom.toFixed(2)} · dpr ${stats.dpr}`}
           </pre>
+        )}
+
+        <AgentStatus activity={activity} store={store} onUndo={undo} />
+
+        {toast && (
+          <div className="toast" role="status">
+            {toast}
+          </div>
         )}
 
         {error && (

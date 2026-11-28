@@ -3,9 +3,16 @@ import type { BoardDoc } from "./document";
 
 enablePatches();
 
+/** Who made a change, when it was not the person at the keyboard. */
+export interface Origin {
+  agent: string;
+  summary: string;
+}
+
 interface Change {
   patches: Patch[];
   inverse: Patch[];
+  origin?: Origin;
 }
 
 type Listener = () => void;
@@ -32,11 +39,11 @@ export class BoardStore {
     return () => this.listeners.delete(fn);
   };
 
-  edit(recipe: (draft: BoardDoc) => void): Patch[] {
+  edit(recipe: (draft: BoardDoc) => void, origin?: Origin): Patch[] {
     const [next, patches, inverse] = produceWithPatches(this.doc, recipe);
     if (patches.length === 0) return patches;
     this.doc = next;
-    this.undoStack.push({ patches, inverse });
+    this.undoStack.push({ patches, inverse, origin });
     this.redoStack = [];
     this.emit();
     return patches;
@@ -58,6 +65,15 @@ export class BoardStore {
     this.undoStack.push(change);
     this.emit();
     return true;
+  }
+
+  /** Origin of the change `undo` would revert; undefined for the person's own edits. */
+  peekUndo(): Origin | undefined {
+    return this.undoStack[this.undoStack.length - 1]?.origin;
+  }
+
+  peekRedo(): Origin | undefined {
+    return this.redoStack[this.redoStack.length - 1]?.origin;
   }
 
   get canUndo() {

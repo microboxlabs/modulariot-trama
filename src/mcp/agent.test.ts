@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { emptyBoard, summarize, type BoardDoc } from "../board/document";
+import { BoardStore } from "../board/store";
+import { AgentDispatcher, describe as describeStep, type AgentEdit, type AgentHost, type Reply } from "./agent";
+import { planPatch, revision } from "./patch";
+
+function fakeHost() {
+  const disk = new Map<string, BoardDoc>();
+  const edits: AgentEdit[] = [];
+  let shown: BoardStore | null = null;
+  const host: AgentHost = {
+    list: async () => [...disk.values()].map(summarize),
+    current: () => shown,
+    load: async (id) => {
+      const d = disk.get(id);
+      if (!d) throw new Error("missing");
+      return d;
+    },
+    save: async (doc) => void disk.set(doc.id, doc),
+    open: async (id) => (shown = new BoardStore(disk.get(id)!)),
+    show: async (doc) => {
+      disk.set(doc.id, doc);
+      return (shown = new BoardStore(doc));
+    },
+    onCall: () => {},
+    onEdit: (e) => void edits.push(e),
+  };
+  return { host, disk, edits, shown: () => shown };
+}
+
+const ok = (r: Reply) => {
+  if ("error" in r) throw new Error(JSON.stringify(r.error));
+  return r.ok as Record<string, unknown>;
+};
+const code = (r: Reply) => ("error" in r ? r.error.code : "ok");
+
+describe("AgentDispatcher", () => {
+  it("creates, patches and reads a board shown in the window", async () => {
+    const { host, edits, shown } = fakeHost();
+    const d = new AgentDispatcher(host);
+    const created = ok(await d.handle({ tool: "board_create", args: { title: "Ideas" }, client: "claude-code" }));
+    const res = ok(
+      await d.handle({
+        tool: "board_patch",
+        client: "claude-code",
+        args: {
+          boardId: created.boardId,
+          ifMatch: created.revision,
+          ops: [
+            { op: "add_node", ref: "a", x: 0, y: 0, text: "A" },
+            { op: "add_node", ref: "b", x: 300, y: 0, text: "B" },
+            { op: "add_edge", from: "a", to: "b" },
+          ],
+        },
+      }),
+    );
+    expect(Object.keys(res.created as object)).toEqual(["a", "b"]);
+    expect(shown()!.peekUndo()).toEqual({ agent: "Claude Code", summary: "Añadió 2 notas y conectó 1 par" });
+    expect(edits.at(-1)?.touched).toHaveLength(2);
+    const got = ok(await d.handle({ tool: "board_get", args: { boardId: created.boardId }, client: "x" }));
+    expect(got.revision).toBe(res.revision);
+    expect(Object.keys((got.board as BoardDoc).nodes)).toHaveLength(2);
+  });
+
+  it("rejects a stale revision with the current one", async () => {
+    const { host } = fakeHost();
+    const d = new AgentDispatcher(host);
+    const created = ok(await d.handle({ tool: "board_create", args: { title: "Ideas" }, client: "x" }));
+    const store = host.current()!;
+    store.edit((doc) => void (doc.title = "Cambiada por la persona"));
+    const r = await d.handle({
+      tool: "board_patch",
+      client: "x",
+      args: { boardId: created.boardId, ifMatch: created.revision, ops: [{ op: "set_title", title: "Otra" }] },
+    });
+    expect(r).toEqual({
+      error: expect.objectContaining({ code: "revision_conflict", currentRevision: revision(store.get()) }),
+    });
+    expect(store.get().title).toBe("Cambiada por la persona");
+  });
+
+  it("patches a board that is not open by saving it", async () => {
+    const { host, disk } = fakeHost();
+    const doc = emptyBoard("Guardada");
+    disk.set(doc.id, doc);
+    const d = new AgentDispatcher(host);
+    const r = ok(
+      await d.handle({
+        tool: "board_patch",
+        client: "x",
+        args: { boardId: doc.id, ifMatch: revision(doc), ops: [{ op: "add_node", x: 0, y: 0, text: "hola" }] },
+      }),
+    );
+    expect(r.open).toBe(false);
+    expect(Object.keys(disk.get(doc.id)!.nodes)).toHaveLength(1);
+  });
+
+  it("refuses ids that are not board ids and unknown boards", async () => {
+    const d = new AgentDispatcher(fakeHost().host);
+    expect(code(await d.handle({ tool: "board_get", args: { boardId: "../../etc/passwd" }, client: "x" }))).toBe("invalid_arguments");
+    expect(code(await d.handle({ tool: "board_get", args: { boardId: "b_nope" }, client: "x" }))).toBe("board_not_found");
+    expect(code(await d.handle({ tool: "board_delete", args: {}, client: "x" }))).toBe("unknown_tool");
+    expect(code(await d.handle({ tool: "board_create", args: { title: "" }, client: "x" }))).toBe("invalid_arguments");
+  });
+
+  it("returns every invalid operation and changes nothing", async () => {
+    const { host } = fakeHost();
+    const d = new AgentDispatcher(host);
+    const created = ok(await d.handle({ tool: "board_create", args: { title: "Ideas" }, client: "x" }));
+    const r = await d.handle({
+      tool: "board_patch",
+      client: "x",
+      args: {
+        boardId: created.boardId,
+        ifMatch: created.revision,
+        ops: [{ op: "add_node", x: 0, y: 0, text: "ok" }, { op: "add_edge", from: "n_x", to: "n_y" }],
+      },
+    });
+    expect(code(r)).toBe("invalid_patch");
+    expect("error" in r && (r.error.problems as unknown[]).length).toBe(2);
+    expect(host.current()!.canUndo).toBe(false);
+  });
+});
+
+describe("describe", () => {
+  it("summarises a step in Spanish", () => {
+    const doc = emptyBoard();
+    const r = planPatch(doc, [{ op: "set_title", title: "x" }, { op: "add_node", x: 0, y: 0, text: "" }]);
+    if ("problems" in r) throw new Error();
+    expect(describeStep(r.plan)).toBe("Añadió 1 nota y renombró la pizarra");
+  });
+});

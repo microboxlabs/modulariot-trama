@@ -1,0 +1,204 @@
+import { produce } from "immer";
+import { emptyBoard, summarize, type BoardDoc, type BoardSummary } from "../board/document";
+import { snapshot } from "../board/paint";
+import type { BoardStore } from "../board/store";
+import { agentName } from "./activity";
+import { MAX_TITLE, applyPlan, planPatch, revision, touchedNodes, type Plan } from "./patch";
+
+export interface Call {
+  tool: string;
+  args: Record<string, unknown>;
+  client: string;
+}
+
+export type Reply = { ok: unknown } | { error: { code: string; message: string; [k: string]: unknown } };
+
+export interface AgentEdit {
+  agent: string;
+  boardId: string;
+  summary: string;
+  touched: string[];
+}
+
+/** What the dispatcher needs from the app. */
+export interface AgentHost {
+  list(): Promise<BoardSummary[]>;
+  /** The store of the board shown in the window, if any. */
+  current(): BoardStore | null;
+  load(id: string): Promise<BoardDoc>;
+  save(doc: BoardDoc): Promise<void>;
+  /** Shows the board in the window and returns its live store. */
+  open(id: string): Promise<BoardStore>;
+  /** Saves and shows a new board. */
+  show(doc: BoardDoc): Promise<BoardStore>;
+  onCall(agent: string, tool: string): void;
+  onEdit(edit: AgentEdit): void;
+}
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+const fail = (code: string, message: string, extra: Record<string, unknown> = {}): Reply => ({
+  error: { code, message, ...extra },
+});
+
+class ToolError extends Error {
+  constructor(readonly reply: Reply) {
+    super("tool error");
+  }
+}
+
+function boardId(args: Record<string, unknown>): string {
+  const id = args.boardId;
+  if (typeof id !== "string" || !ID.test(id)) {
+    throw new ToolError(fail("invalid_arguments", "boardId must be a board id from board_list or board_create."));
+  }
+  return id;
+}
+
+function title(args: Record<string, unknown>): string {
+  const t = typeof args.title === "string" ? args.title.trim() : "";
+  if (!t || t.length > MAX_TITLE) throw new ToolError(fail("invalid_arguments", `title must be 1 to ${MAX_TITLE} characters.`));
+  return t;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Spanish one-line description of a step, used when the agent gives no summary. */
+export function describe(plan: Plan): string {
+  const count = (op: string) => plan.steps.filter((s) => s.op === op).length;
+  const parts = [
+    count("add_node") && `añadió ${plural(count("add_node"), "nota", "notas")}`,
+    count("update_node") && `cambió ${plural(count("update_node"), "nota", "notas")}`,
+    count("remove_node") && `quitó ${plural(count("remove_node"), "nota", "notas")}`,
+    count("add_edge") && `conectó ${plural(count("add_edge"), "par", "pares")}`,
+    count("remove_edge") && `quitó ${plural(count("remove_edge"), "conexión", "conexiones")}`,
+    count("set_title") && "renombró la pizarra",
+  ].filter(Boolean) as string[];
+  const text = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts[parts.length - 1]}` : (parts[0] ?? "editó la pizarra");
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+export class AgentDispatcher {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(private host: AgentHost) {}
+
+  /** Runs calls one at a time so two agents cannot interleave inside a step. */
+  handle(call: Call): Promise<Reply> {
+    const run = this.queue.then(() => this.run(call));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async run(call: Call): Promise<Reply> {
+    const args = call.args && typeof call.args === "object" ? call.args : {};
+    const agent = agentName(call.client);
+    this.host.onCall(agent, call.tool);
+    try {
+      return { ok: await this.tool(call.tool, args, agent) };
+    } catch (e) {
+      if (e instanceof ToolError) return e.reply;
+      return fail("internal", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  private async read(id: string): Promise<BoardDoc> {
+    const live = this.host.current();
+    if (live?.get().id === id) return live.get();
+    try {
+      return await this.host.load(id);
+    } catch {
+      throw new ToolError(fail("board_not_found", `No board with id ${id}. Call board_list.`));
+    }
+  }
+
+  private async tool(name: string, args: Record<string, unknown>, agent: string): Promise<unknown> {
+    switch (name) {
+      case "board_list": {
+        const open = this.host.current()?.get();
+        const boards = (await this.host.list()).map((b) => (open && b.id === open.id ? summarize(open) : b));
+        return { openBoardId: open?.id ?? null, boards };
+      }
+      case "board_get": {
+        const doc = await this.read(boardId(args));
+        const { id, title, nodes, edges, frames, updatedAt } = doc;
+        return { revision: revision(doc), open: this.host.current()?.get().id === id, board: { id, title, nodes, edges, frames, updatedAt } };
+      }
+      case "board_create": {
+        const store = await this.host.show(emptyBoard(title(args)));
+        const doc = store.get();
+        this.host.onEdit({ agent, boardId: doc.id, summary: `Creó «${doc.title}»`, touched: [] });
+        return { boardId: doc.id, title: doc.title, revision: revision(doc), open: true };
+      }
+      case "board_open": {
+        const id = boardId(args);
+        await this.read(id);
+        const store = await this.host.open(id);
+        return { boardId: id, title: store.get().title, revision: revision(store.get()), open: true };
+      }
+      case "board_patch":
+        return this.patch(args, agent);
+      case "board_snapshot": {
+        const doc = await this.read(boardId(args));
+        const r = args.region as Record<string, unknown> | undefined;
+        let region: { x: number; y: number; w: number; h: number } | undefined;
+        if (r !== undefined) {
+          const vals = [r?.x, r?.y, r?.w, r?.h];
+          if (!vals.every((v) => typeof v === "number" && Number.isFinite(v)) || (r.w as number) <= 0 || (r.h as number) <= 0) {
+            throw new ToolError(fail("invalid_arguments", "region needs finite x, y and positive w, h."));
+          }
+          region = { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
+        }
+        const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
+        return snapshot(doc, region, max);
+      }
+      default:
+        throw new ToolError(fail("unknown_tool", `Trama has no tool named ${name}.`));
+    }
+  }
+
+  private async patch(args: Record<string, unknown>, agent: string) {
+    const id = boardId(args);
+    if (typeof args.ifMatch !== "string") {
+      throw new ToolError(fail("invalid_arguments", "ifMatch is required: pass the revision from board_get."));
+    }
+    const doc = await this.read(id);
+    const current = revision(doc);
+    if (args.ifMatch !== current) {
+      throw new ToolError(
+        fail("revision_conflict", "The board changed since that revision. Call board_get and plan again.", { currentRevision: current }),
+      );
+    }
+    const planned = planPatch(doc, args.ops);
+    if ("problems" in planned) {
+      throw new ToolError(
+        fail("invalid_patch", `${planned.problems.length} invalid operation(s); nothing was applied.`, { problems: planned.problems }),
+      );
+    }
+    const { plan } = planned;
+    const given = typeof args.summary === "string" ? args.summary.trim().slice(0, 140) : "";
+    const summary = given || describe(plan);
+    const live = this.host.current();
+    let after: BoardDoc;
+    if (live?.get().id === id) {
+      live.edit((d) => applyPlan(d, plan), { agent, summary });
+      after = live.get();
+    } else {
+      after = produce(doc, (d) => applyPlan(d, plan));
+      await this.host.save({ ...after, updatedAt: new Date().toISOString() });
+    }
+    this.host.onEdit({ agent, boardId: id, summary, touched: touchedNodes(plan) });
+    return { revision: revision(after), created: plan.created, applied: plan.steps.length, open: live?.get().id === id };
+  }
+}
+
+export async function listenForAgents(dispatcher: AgentDispatcher): Promise<() => void> {
+  const [{ listen }, { invoke }] = await Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]);
+  const off = await listen<Call & { id: number }>("mcp-call", async (e) => {
+    const { id, ...call } = e.payload;
+    const reply = await dispatcher.handle(call);
+    await invoke("mcp_reply", { id, reply });
+  });
+  await invoke("mcp_ready");
+  return off;
+}
