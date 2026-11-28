@@ -472,3 +472,4 @@ kbd {
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes dash-in { from { opacity: 0; } }
 @keyframes radar { 0% { box-shadow: 0 0 0 0 rgba(224, 138, 40, 0.35); } 100% { box-shadow: 0 0 0 22px rgba(224, 138, 40, 0); } }
+@media (prefers-reduced-motion: reduce) { .ob-link.on { stroke-dashoffset: 0; } }
