@@ -6,6 +6,17 @@
     "core:default",
     "core:window:allow-start-dragging",
     "fs:allow-appdata-read-recursive",
-    "fs:allow-appdata-write-recursive"
+    "fs:allow-appdata-write-recursive",
+    "oauth:allow-start",
+    "oauth:allow-cancel",
+    "opener:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "https://*/app/api/cli/auth/token" },
+        { "url": "http://localhost:*/app/api/cli/auth/token" },
+        { "url": "http://127.0.0.1:*/app/api/cli/auth/token" }
+      ]
+    }
   ]
 }
