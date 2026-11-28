@@ -730,6 +730,7 @@ export class BoardView {
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     if (e.code === "Space") {
+      if (e.target instanceof HTMLButtonElement) return;
       e.preventDefault();
       if (!this.space) {
         this.space = true;
