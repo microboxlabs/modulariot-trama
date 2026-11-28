@@ -6,7 +6,7 @@ import type { BoardView, PerfStats } from "../board/view";
 import { createStorage, isDesktop } from "../storage/storage";
 import { BoardCanvas } from "./BoardCanvas";
 import { Account } from "./Account";
-import { LynxMark, LynxWordmark } from "./Logo";
+import { LynxWordmark, TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
@@ -200,7 +200,7 @@ export function App() {
         </div>
 
         <div className="brand" aria-label={BRAND.full}>
-          <LynxMark size={26} />
+          <TramaMark size={28} />
           <LynxWordmark height={15} />
           <span className="product">{BRAND.product}</span>
         </div>
@@ -272,7 +272,7 @@ export function App() {
         <div className="drag" data-tauri-drag-region />
 
         <div className="title">
-          <LynxMark size={20} />
+          <TramaMark size={22} />
           <input
             aria-label="Título de la pizarra"
             value={title}
