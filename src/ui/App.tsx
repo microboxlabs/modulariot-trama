@@ -32,6 +32,8 @@ export function App() {
   const [saved, setSaved] = useState(true);
   const viewRef = useRef<BoardView | null>(null);
   const flushRef = useRef<() => Promise<void>>(async () => {});
+  const discardRef = useRef<() => void>(() => {});
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const [title, setTitle] = useState("");
@@ -64,6 +66,23 @@ export function App() {
     }
   }, [storage, refresh]);
 
+  const remove = useCallback(
+    async (id: string) => {
+      setConfirmId(null);
+      try {
+        const current = id === store?.get().id;
+        if (current) discardRef.current();
+        await storage.remove(id);
+        const list = await storage.list();
+        setBoards(list);
+        if (current) await (list.length ? open(list[0].id) : create());
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [storage, store, open, create],
+  );
+
   useEffect(() => {
     storage
       .list()
@@ -92,6 +111,10 @@ export function App() {
       }
     };
     flushRef.current = flush;
+    discardRef.current = () => {
+      clearTimeout(timer);
+      timer = 0;
+    };
     const unsubscribe = store.subscribe(() => {
       setSaved(false);
       clearTimeout(timer);
@@ -193,18 +216,51 @@ export function App() {
         )}
 
         <nav className="list">
-          {shown.map((b) => (
-            <button
-              key={b.id}
-              className={b.id === doc?.id ? "item on" : "item"}
-              onClick={() => b.id !== doc?.id && open(b.id)}
-            >
-              <span className="item-title">{b.id === doc?.id ? doc.title : b.title}</span>
-              <span className="item-meta">
-                {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
-              </span>
-            </button>
-          ))}
+          {shown.map((b) => {
+            const name = b.id === doc?.id ? doc.title : b.title;
+            if (confirmId === b.id) {
+              return (
+                <div
+                  key={b.id}
+                  className="item confirm"
+                  role="alertdialog"
+                  aria-label={`Eliminar ${name}`}
+                  onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
+                >
+                  <span className="item-title">¿Eliminar «{name}»?</span>
+                  <span className="item-meta">No se puede deshacer.</span>
+                  <span className="confirm-actions">
+                    <button className="danger" autoFocus onClick={() => remove(b.id)}>
+                      Eliminar
+                    </button>
+                    <button className="link" onClick={() => setConfirmId(null)}>
+                      Cancelar
+                    </button>
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div key={b.id} className={b.id === doc?.id ? "item-row on" : "item-row"}>
+                <button className="item" onClick={() => b.id !== doc?.id && open(b.id)}>
+                  <span className="item-title">{name}</span>
+                  <span className="item-meta">
+                    {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
+                  </span>
+                </button>
+                <button
+                  className="item-delete"
+                  title="Eliminar pizarra"
+                  aria-label={`Eliminar ${name}`}
+                  onClick={() => setConfirmId(b.id)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+                  </svg>
+                </button>
+              </div>
+            );
+          })}
           {!shown.length && <div className="none">Sin resultados</div>}
         </nav>
 
