@@ -171,8 +171,8 @@ export const LiveMark = forwardRef<LiveMarkHandle, { size: number; reduced: bool
         </clipPath>
       </defs>
       <g clipPath={`url(#${clip})`}>
-        <rect width="512" height="512" fill="#f5f5f2" />
-        <g fill="var(--brandInk)" opacity="0.17">
+        <rect width="512" height="512" fill="var(--markTile)" />
+        <g fill="var(--markInk)" opacity="0.17">
           {MESH_NECKS.map((d) => (
             <path key={d} d={d} />
           ))}
@@ -183,19 +183,19 @@ export const LiveMark = forwardRef<LiveMarkHandle, { size: number; reduced: bool
         </g>
         <circle className="ob-mark-core" cx="384" cy="128" r="21.37" fill="var(--accent)" />
         <g transform="translate(160.3 351.7) rotate(45) scale(1.88562)">
-          <path d={LYNX_SOLID} fill="var(--brandInk)" />
+          <path d={LYNX_SOLID} fill="var(--markInk)" />
           {[0, 1].map((i) => (
             <g key={i}>
               <circle ref={(el) => void (iris.current[i] = el)} cx={(i ? A : -A) + 0} cy={-GAZE_PHI[0]} r={LYNX_IRIS_R} fill="var(--accent)" />
-              <circle ref={(el) => void (pupil.current[i] = el)} cx={(i ? A : -A) + 0} cy={-GAZE_PHI[1]} r={LYNX_PUPIL_R} fill="var(--brandInk)" />
+              <circle ref={(el) => void (pupil.current[i] = el)} cx={(i ? A : -A) + 0} cy={-GAZE_PHI[1]} r={LYNX_PUPIL_R} fill="var(--markInk)" />
             </g>
           ))}
           <g clipPath={`url(#${lids})`}>
             {[0, 1].map((i) => (
-              <ellipse key={i} ref={(el) => void (lid.current[i] = el)} cx={i ? A : -A} cy={-RING} rx={RING + 1} ry={0} fill="var(--brandInk)" />
+              <ellipse key={i} ref={(el) => void (lid.current[i] = el)} cx={i ? A : -A} cy={-RING} rx={RING + 1} ry={0} fill="var(--markInk)" />
             ))}
           </g>
-          <path d={LYNX_BEAK_LINE} fill="var(--brandInk)" />
+          <path d={LYNX_BEAK_LINE} fill="var(--markInk)" />
         </g>
       </g>
     </svg>

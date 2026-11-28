@@ -34,8 +34,8 @@ export function TramaMark({ size = 24 }: { size?: number }) {
         </clipPath>
       </defs>
       <g clipPath={`url(#${clip})`}>
-        <rect width="512" height="512" fill="#f5f5f2" />
-        <g fill="var(--brandInk)" opacity="0.17">
+        <rect width="512" height="512" fill="var(--markTile)" />
+        <g fill="var(--markInk)" opacity="0.17">
           {MESH_NECKS.map((d) => (
             <path key={d} d={d} />
           ))}
@@ -46,14 +46,14 @@ export function TramaMark({ size = 24 }: { size?: number }) {
         </g>
         <circle cx="384" cy="128" r="21.37" fill="var(--accent)" />
         <g transform="translate(160.3 351.7) rotate(45) scale(1.88562)">
-          <path d={LYNX_SOLID} fill="var(--brandInk)" />
+          <path d={LYNX_SOLID} fill="var(--markInk)" />
           {[-LYNX_EYE_X, LYNX_EYE_X].map((cx) => (
             <g key={cx}>
               <circle cx={cx} cy={LYNX_GAZE.iris} r={LYNX_IRIS_R} fill="var(--accent)" />
-              <circle cx={cx} cy={LYNX_GAZE.pupil} r={LYNX_PUPIL_R} fill="var(--brandInk)" />
+              <circle cx={cx} cy={LYNX_GAZE.pupil} r={LYNX_PUPIL_R} fill="var(--markInk)" />
             </g>
           ))}
-          <path d={LYNX_BEAK_LINE} fill="var(--brandInk)" />
+          <path d={LYNX_BEAK_LINE} fill="var(--markInk)" />
         </g>
       </g>
     </svg>
@@ -63,7 +63,7 @@ export function TramaMark({ size = 24 }: { size?: number }) {
 export function LynxWordmark({ height = 14 }: { height?: number }) {
   return (
     <svg height={height} viewBox={WORDMARK_VIEWBOX} role="img" aria-label="ModularIoT">
-      <path d={WORDMARK_MODULAR} fill="var(--brandInk)" />
+      <path d={WORDMARK_MODULAR} fill="var(--markInk)" />
       <path d={WORDMARK_IOT} fill="var(--accent)" />
     </svg>
   );

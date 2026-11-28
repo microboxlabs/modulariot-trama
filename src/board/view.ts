@@ -1,4 +1,4 @@
-import { FONT, THEME } from "../theme";
+import { FONT, THEME, THEME_EVENT } from "../theme";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { newId, noteNode, topZ, type BoardNode, type Rect } from "./document";
 import { bounds } from "./geometry";
@@ -35,8 +35,8 @@ import {
   type Spring1,
 } from "./motion";
 import {
-  EDGE_INK,
-  EDGE_INK_HOVER,
+  edgeInk,
+  edgeInkHover,
   FONT_PX,
   LINE_H,
   NOTE_FONT,
@@ -206,6 +206,7 @@ export class BoardView {
     motion.addEventListener("change", (e) => (this.reduced = e.matches), {
       signal: this.abort.signal,
     });
+    window.addEventListener(THEME_EVENT, () => this.invalidate(), { signal: this.abort.signal });
     this.editor = this.createEditor();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -1173,7 +1174,7 @@ export class BoardView {
     ctx.beginPath();
     ctx.roundRect(sx + 10, sy + 12, tw + 16, 22, 11);
     ctx.fill();
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = THEME.onAccent;
     ctx.textBaseline = "middle";
     ctx.fillText(m.label, sx + 18, sy + 23.5);
     if (busy) {
@@ -1291,7 +1292,7 @@ export class BoardView {
     const z = dpr * Math.min(1.2, cam.k);
     ctx.save();
     if (cam.k > 0.3) {
-      ctx.shadowColor = `rgba(0,0,0,${0.06 + 0.08 * lift})`;
+      ctx.shadowColor = `rgba(${THEME.shadowRgb},${Math.min(0.6, (0.06 + 0.08 * lift) * Number(THEME.shadowK))})`;
       ctx.shadowBlur = (10 + 22 * lift) * z;
       ctx.shadowOffsetY = (2 + 10 * lift) * z;
     }
@@ -1302,7 +1303,7 @@ export class BoardView {
     ctx.restore();
 
     ctx.lineWidth = px;
-    ctx.strokeStyle = `rgba(0,0,0,${0.07 + 0.05 * Math.max(lift, sel)})`;
+    ctx.strokeStyle = `rgba(${THEME.strokeRgb},${0.08 + 0.06 * Math.max(lift, sel)})`;
     ctx.stroke();
 
     if (sel > 0.01) {
@@ -1322,14 +1323,14 @@ export class BoardView {
     const empty = raw.trim() === "";
     const { lines, widths } = this.layout(n, empty ? "Nota vacía" : raw, w, h);
     if (cam.k * FONT_PX < 5) {
-      ctx.fillStyle = "rgba(0,0,0,0.07)";
+      ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
       lines.forEach((_, i) => {
         if (widths[i] > 0) ctx.fillRect(PAD_X, PAD_TOP + i * LINE_H + 5, widths[i], 10);
       });
       return;
     }
     ctx.font = NOTE_FONT;
-    ctx.fillStyle = empty ? THEME.faint : THEME.ink;
+    ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;
     ctx.textBaseline = "top";
     lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
   }
@@ -1351,7 +1352,7 @@ export class BoardView {
       if (enter <= 0) continue;
       const r = route(animRect(a), animRect(b));
       const selected = this.selectedEdges.has(e.id);
-      const color = selected ? THEME.accent : this.hoveredEdge === e.id ? EDGE_INK_HOVER : EDGE_INK;
+      const color = selected ? THEME.accent : this.hoveredEdge === e.id ? edgeInkHover() : edgeInk();
       ctx.globalAlpha = easeOutCubic(enter);
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
@@ -1397,7 +1398,7 @@ export class BoardView {
         ctx.arc(q.x + n.x * PORT_OFFSET * px, q.y + n.y * PORT_OFFSET * px, (on ? 5 : 3.5) * px, 0, Math.PI * 2);
         ctx.fillStyle = on ? THEME.accent : THEME.card;
         ctx.fill();
-        ctx.strokeStyle = on ? THEME.accent : EDGE_INK;
+        ctx.strokeStyle = on ? THEME.accent : edgeInk();
         ctx.stroke();
       }
       ctx.globalAlpha = 1;

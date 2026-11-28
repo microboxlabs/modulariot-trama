@@ -61,3 +61,10 @@ export const CloseIcon = () => (
     <path d="m4 4 8 8M12 4l-8 8" />
   </svg>
 );
+
+export const ContrastIcon = () => (
+  <svg {...line}>
+    <circle cx="8" cy="8" r="5.8" />
+    <path d="M8 2.2v11.6a5.8 5.8 0 0 0 0-11.6z" fill="currentColor" stroke="none" />
+  </svg>
+);

@@ -4,15 +4,17 @@ import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
 import { AiSettings } from "./AiSettings";
-import { InfoIcon, SparkIcon, UserIcon } from "./icons";
+import { ContrastIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
+import { readAppearance, setAppearance, type Appearance } from "../theme";
 import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
 
-export type SettingsSection = "cuenta" | "ia" | "acerca";
+export type SettingsSection = "cuenta" | "ia" | "apariencia" | "acerca";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Element }[] = [
   { id: "cuenta", label: "Cuenta", icon: UserIcon },
   { id: "ia", label: "IA", icon: SparkIcon },
+  { id: "apariencia", label: "Apariencia", icon: ContrastIcon },
   { id: "acerca", label: "Acerca de", icon: InfoIcon },
 ];
 
@@ -49,6 +51,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
         <h2>{title}</h2>
         {section === "cuenta" && <AccountSection auth={auth} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
+        {section === "apariencia" && <AppearancePicker />}
         {section === "acerca" && (
           <div className="about">
             <TramaMark size={56} />
@@ -125,5 +128,33 @@ function SessionStoreRow() {
       <dt>Sesión</dt>
       <dd>{kind === "file" ? "Compilación de desarrollo: sesión guardada en archivo local" : "Llavero del sistema"}</dd>
     </>
+  );
+}
+
+const APPEARANCES: [Appearance, string][] = [
+  ["system", "Sistema"],
+  ["day", "Día"],
+  ["night", "Noche"],
+];
+
+function AppearancePicker() {
+  const [value, setValue] = useState<Appearance>(readAppearance);
+  return (
+    <div className="segmented" role="radiogroup" aria-label="Tema">
+      {APPEARANCES.map(([id, label]) => (
+        <button
+          key={id}
+          role="radio"
+          aria-checked={value === id}
+          className={value === id ? "on" : ""}
+          onClick={() => {
+            setValue(id);
+            setAppearance(document.documentElement, id);
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }

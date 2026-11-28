@@ -10,8 +10,8 @@ export const PAD_BOTTOM = 12;
 export const FONT_PX = 14;
 export const LINE_H = 20;
 export const NOTE_FONT = `500 ${FONT_PX}px ${FONT}`;
-export const EDGE_INK = "rgba(19, 39, 61, 0.34)";
-export const EDGE_INK_HOVER = "rgba(19, 39, 61, 0.6)";
+export const edgeInk = () => `rgba(${THEME.edgeRgb}, 0.34)`;
+export const edgeInkHover = () => `rgba(${THEME.edgeRgb}, 0.6)`;
 
 export function noteLines(ctx: CanvasRenderingContext2D, text: string, w: number, h: number) {
   ctx.font = NOTE_FONT;
@@ -74,8 +74,8 @@ export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1
   const px = 1 / scale;
 
   ctx.lineCap = "round";
-  ctx.strokeStyle = EDGE_INK;
-  ctx.fillStyle = EDGE_INK;
+  ctx.strokeStyle = edgeInk();
+  ctx.fillStyle = edgeInk();
   ctx.lineWidth = 1.5 * px;
   for (const e of Object.values(doc.edges)) {
     const a = doc.nodes[e.from];
@@ -88,7 +88,7 @@ export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1
 
   for (const n of nodes) {
     ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.06)";
+    ctx.shadowColor = `rgba(${THEME.shadowRgb},${0.06 * Number(THEME.shadowK)})`;
     ctx.shadowBlur = 10 * scale;
     ctx.shadowOffsetY = 2 * scale;
     ctx.beginPath();
@@ -97,12 +97,12 @@ export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1
     ctx.fill();
     ctx.restore();
     ctx.lineWidth = px;
-    ctx.strokeStyle = "rgba(0,0,0,0.07)";
+    ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.08)`;
     ctx.stroke();
     const raw = typeof n.spec.text === "string" ? n.spec.text : "";
     const empty = raw.trim() === "";
     const { lines } = noteLines(ctx, empty ? "Nota vacía" : raw, n.w, n.h);
-    ctx.fillStyle = empty ? THEME.faint : THEME.ink;
+    ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;
     ctx.textBaseline = "top";
     lines.forEach((line, i) => ctx.fillText(line, n.x + PAD_X, n.y + PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
   }
