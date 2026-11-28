@@ -3,7 +3,6 @@ import { emptyBoard, type BoardDoc, type BoardSummary } from "../board/document"
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
-import { revision } from "../mcp/patch";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, projectAt, type Project, type ProjectsState } from "../projects/projects";
@@ -16,7 +15,6 @@ import type { AppId } from "../ai/apps";
 import { AgentStatus } from "./AgentStatus";
 import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
-import { BoardHome } from "./BoardHome";
 import { BoardCanvas } from "./BoardCanvas";
 import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
@@ -136,7 +134,6 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   );
   const desktop = useMemo(isDesktop, []);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
-  const [home, setHome] = useState(false);
   const historyKey = "trama:board-history:" + project.id;
   const [history, setHistory] = useState<{ recent: string[]; seen: Record<string, string> } | null>(() => {
     try {
@@ -150,8 +147,11 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(() => readLocal("trama:sidebar") !== "closed");
+  const [peeking, setPeeking] = useState(false);
+  const expanded = sidebarOpen || peeking;
   const searchField = useRef<HTMLInputElement>(null);
   const changeSidebar = (open: boolean) => {
+    setPeeking(false);
     setSidebarOpen(open);
     writeLocal("trama:sidebar", open ? "open" : "closed");
     if (!open) {
@@ -198,7 +198,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const activity = useMemo(() => new ActivityLog(), []);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
-  const visibleBoard = home ? undefined : doc?.id;
+  const visibleBoard = doc?.id;
   useEffect(() => {
     if (!boards.length) return;
     setHistory((previous) => {
@@ -224,7 +224,6 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const refresh = useCallback(() => storage.list().then(setBoards), [storage]);
 
   useEffect(() => {
-    if (!home) return;
     const reload = () => void refresh().catch(fail);
     const onStorage = (event: StorageEvent) => {
       if (event.key?.startsWith("trama:board:")) reload();
@@ -235,7 +234,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
       window.removeEventListener("focus", reload);
       window.removeEventListener("storage", onStorage);
     };
-  }, [home, refresh]);
+  }, [refresh]);
 
   const show = useCallback((next: BoardStore) => {
     storeRef.current = next;
@@ -244,13 +243,10 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   }, []);
 
   const openBoard = useCallback(
-    async (id: string, reload = false) => {
-      const current = storeRef.current;
-      if (!reload && current?.get().id === id) return current;
+    async (id: string) => {
+      if (storeRef.current?.get().id === id) return storeRef.current;
       await flushRef.current();
-      const next = await storage.load(id);
-      if (current?.get().id === id && revision(current.get()) === revision(next)) return current;
-      return show(new BoardStore(next));
+      return show(new BoardStore(await storage.load(id)));
     },
     [storage, show],
   );
@@ -266,8 +262,8 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
     [storage, show, refresh],
   );
 
-  const open = useCallback((id: string) => openBoard(id, home).then(() => setHome(false), fail), [openBoard, home]);
-  const create = useCallback(() => showNew(emptyBoard()).then(() => setHome(false), fail), [showNew]);
+  const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
+  const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
 
   const dispatcher = useMemo(
     () =>
@@ -281,16 +277,8 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
           await storage.save(doc);
           await refresh();
         },
-        open: async (id) => {
-          const next = await openBoard(id);
-          setHome(false);
-          return next;
-        },
-        show: async (board) => {
-          const next = await showNew(board);
-          setHome(false);
-          return next;
-        },
+        open: openBoard,
+        show: showNew,
         onCall: (agent, tool) => activity.call(agent, tool),
         onEdit: ({ agent, boardId, summary, touched }) => {
           activity.edit(agent, boardId, summary);
@@ -407,7 +395,6 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   }, [store, storage, refresh]);
 
   useEffect(() => {
-    if (home) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
@@ -433,7 +420,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, home]);
+  }, [undo, redo]);
 
   useEffect(() => {
     if (!stats) return;
@@ -451,14 +438,15 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
 
   const q = query.trim().toLowerCase();
   const shown = q ? boards.filter((b) => b.title.toLowerCase().includes(q)) : boards;
+  const recentBoards = (history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id) ?? []).slice(0, 4);
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
 
   return (
-    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={sidebarOpen}>
+    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-pinned={sidebarOpen}>
       <header className="window-bar" data-tauri-drag-region>
         <button
           className="icon sidebar-toggle"
-          aria-expanded={sidebarOpen}
+          aria-expanded={expanded}
           aria-controls="sidebar-boards"
           aria-label={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
           title={sidebarOpen ? "Ocultar barra lateral" : "Mostrar barra lateral"}
@@ -470,31 +458,33 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
           </svg>
         </button>
       </header>
-      <aside id="sidebar" className="side" aria-label="Pizarras y cuenta">
-        <button
-          className="home-link"
-          aria-label={changed.size ? `Inicio, ${changed.size} con cambios` : "Inicio"}
-          aria-current={home ? "page" : undefined}
-          title="Inicio"
-          onClick={async () => {
-            await flushRef.current();
-            setHome(true);
-            void refresh().catch(fail);
-          }}
-        >
-          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="m2 9 8-7 8 7M4 8v9h4v-5h4v5h4V8" strokeLinejoin="round" />
-          </svg>
-          {sidebarOpen && "Inicio"}
-          {changed.size > 0 && <span className="change-badge">{changed.size}</span>}
-        </button>
-        <div id="sidebar-boards" className="sidebar-boards" inert={!sidebarOpen}>
-          <div className="sidebar-actions">
-            <h2>Pizarras</h2>
-            <button className="icon" aria-label="Nueva pizarra" title="Nueva pizarra" onClick={create}>+</button>
-          </div>
+      <aside
+        id="sidebar" className="side" aria-label="Pizarras y cuenta"
+        onPointerEnter={(event) => {
+          if (!sidebarOpen && event.pointerType === "mouse") setPeeking(true);
+        }}
+        onPointerLeave={() => setPeeking(false)}
+      >
+        <h2 className="sidebar-heading" aria-label="Inicio">
+          {expanded && "Inicio"}
+          {changed.size > 0 && <span className="change-badge" title={`${changed.size} pizarras con cambios`}>{changed.size}</span>}
+        </h2>
+        <div id="sidebar-boards" className="sidebar-boards" inert={!expanded}>
+          <button className="sidebar-create" aria-label="Nueva pizarra" onClick={create}><span aria-hidden="true">＋</span> Crear pizarra</button>
           <input ref={searchField} className="search" aria-label="Buscar por título" placeholder="Buscar pizarra" value={query} onChange={(e) => setQuery(e.target.value)} />
           <nav className="list">
+            {!q && recentBoards.length > 0 && (
+              <>
+                <h3 className="sidebar-label">Recientes</h3>
+                {recentBoards.map((board) => (
+                  <button key={board.id} className="recent-board" onClick={() => void open(board.id)}>
+                    <span className="item-title">{board.title}</span>
+                    {changed.has(board.id) && <span className="change-badge">Cambios</span>}
+                  </button>
+                ))}
+              </>
+            )}
+            <h3 className="sidebar-label">Pizarras</h3>
             {shown.map((b) => {
               const name = b.id === doc?.id ? doc.title : b.title;
               if (confirmId === b.id) {
@@ -520,8 +510,8 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
                 );
               }
               return (
-                <div key={b.id} className={!home && b.id === doc?.id ? "item-row on" : "item-row"}>
-                  <button className="item" aria-current={!home && b.id === doc?.id ? "page" : undefined} onClick={() => void open(b.id)}>
+                <div key={b.id} className={b.id === doc?.id ? "item-row on" : "item-row"}>
+                  <button className="item" aria-current={b.id === doc?.id ? "page" : undefined} onClick={() => void open(b.id)}>
                     <span className="item-title">{name} {changed.has(b.id) && <span className="change-badge">Cambios</span>}</span>
                     <span className="item-meta">
                       {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
@@ -543,12 +533,10 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
             {!shown.length && <div className="none">Sin resultados</div>}
           </nav>
         </div>
-        <Account compact={!sidebarOpen} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+        <Account compact={!expanded} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {home && <BoardHome boards={boards} recent={history?.recent ?? []} changed={changed} onOpen={open} onCreate={create} />}
-        <div hidden={home}>
-        {!home && store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
+        {store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -671,8 +659,6 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
                 .then(() => (sessionStarted(app), setPanel(true)), (e) => setToast(e instanceof Error ? e.message : String(e)));
             }}
           />
-        </div>
-
         </div>
 
         {panel && (

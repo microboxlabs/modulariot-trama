@@ -231,7 +231,6 @@ export function Composer(props: Props) {
   // ---------- focus and size ----------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (field.current?.closest("[hidden]")) return;
       const t = e.target as HTMLElement;
       const inField = t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable;
       if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") || (e.key === "/" && !inField && !e.metaKey && !e.ctrlKey && !e.altKey)) {
