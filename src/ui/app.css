@@ -28,7 +28,7 @@ input { font: inherit; color: inherit; }
 .sidebar-actions { display: flex; align-items: center; justify-content: space-between; padding: 0 12px 6px 18px; }
 .sidebar-actions h2 { margin: 0; font-size: 14px; }
 .sidebar-toggle { position: absolute; z-index: 6; top: 8px; left: 12px; background: var(--panel); }
-.desktop .sidebar-toggle { top: 0; left: 80px; }
+.desktop .sidebar-toggle { top: 1px; left: 80px; }
 .icon {
   width: 30px; height: 30px; border-radius: 15px;
   display: grid; place-items: center; color: var(--muted);
