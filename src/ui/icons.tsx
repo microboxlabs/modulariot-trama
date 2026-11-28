@@ -68,3 +68,40 @@ export const ContrastIcon = () => (
     <path d="M8 2.2v11.6a5.8 5.8 0 0 0 0-11.6z" fill="currentColor" stroke="none" />
   </svg>
 );
+
+export const PlusIcon = () => (
+  <svg {...line} width={18} height={18} strokeWidth={1.6}>
+    <path d="M8 3v10M3 8h10" />
+  </svg>
+);
+
+export const MicIcon = () => (
+  <svg {...line} width={18} height={18} strokeWidth={1.5}>
+    <rect x="5.6" y="1.8" width="4.8" height="8" rx="2.4" />
+    <path d="M3.2 7.6a4.8 4.8 0 0 0 9.6 0M8 12.4v2" />
+  </svg>
+);
+
+export const ArrowUpIcon = () => (
+  <svg {...line} width={18} height={18} strokeWidth={1.9}>
+    <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+  </svg>
+);
+
+export const StopIcon = () => (
+  <svg width={14} height={14} viewBox="0 0 14 14" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="9" height="9" rx="2" fill="currentColor" />
+  </svg>
+);
+
+export const FolderIcon = () => (
+  <svg {...line} width={14} height={14}>
+    <path d="M2 4.6c0-.8.6-1.4 1.4-1.4h2.7l1.4 1.5h5.1c.8 0 1.4.6 1.4 1.4v5.5c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4z" />
+  </svg>
+);
+
+export const CaretIcon = () => (
+  <svg {...line} width={10} height={10} strokeWidth={1.6}>
+    <path d="m4 6 4 4 4-4" />
+  </svg>
+);

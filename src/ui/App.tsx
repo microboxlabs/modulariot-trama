@@ -56,6 +56,9 @@ export function App() {
       key={state.current.id}
       project={state.current}
       projects={state.projects}
+      desktop={api.desktop}
+      onOpenProject={(id) => run(api.open(id))}
+      onRevealProject={() => void api.reveal(state.current.id)}
       switcher={
         <ProjectSwitcher
           current={state.current}
@@ -74,6 +77,9 @@ export function App() {
 interface WorkspaceProps {
   project: Project;
   projects: Project[];
+  desktop: boolean;
+  onOpenProject: (id: string) => void;
+  onRevealProject: () => void;
   switcher: React.ReactNode;
 }
 
@@ -96,7 +102,7 @@ function writeLocal(key: string, value: string) {
   }
 }
 
-function Workspace({ project, projects, switcher }: WorkspaceProps) {
+function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject, onRevealProject, switcher }: WorkspaceProps) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
@@ -551,44 +557,55 @@ function Workspace({ project, projects, switcher }: WorkspaceProps) {
           />
         )}
 
-        {!showOnboarding && sessionState.status === "off" && <AgentStatus activity={activity} store={store} onUndo={undo} />}
-
-        <Composer
-          apps={apps}
-          activeApp={activeApp}
-          activeReady={activeReady}
-          connectedApps={apps.connectedApps()}
-          onPick={(id) => apps.setActive(id)}
-          activity={activity}
-          board={doc ? { id: doc.id, title: doc.title } : null}
-          draft={draft}
-          onDraft={setDraft}
-          onNewNote={() => viewRef.current?.addNoteAtCenter()}
-          onNewBoard={create}
-          onConnect={(prompt) => {
-            if (anyConnected && !prompt) {
-              setSettings("ia");
-              return;
-            }
-            apps.setWithoutAi(false);
-            if (prompt) setPending(prompt);
-            setOnboarding("open");
-          }}
-          onToast={setToast}
-          session={session}
-          onSessionStarted={sessionStarted}
-          projectId={project.id}
-        />
-
-        {!showOnboarding && (
-          <SessionBar
+        <div className="dock">
+          {!showOnboarding && sessionState.status === "off" && <AgentStatus activity={activity} store={store} onUndo={undo} />}
+          {!showOnboarding && (
+            <SessionBar
+              session={session}
+              lastApp={lastApp}
+              onShow={() => setPanel(true)}
+              onContinue={(app) => void startSession(app, "continue")}
+              onRetry={(app) => void startSession(app, "new")}
+            />
+          )}
+          <Composer
+            apps={apps}
+            activeApp={activeApp}
+            activeReady={activeReady}
+            connectedApps={apps.connectedApps()}
+            onPick={(id) => apps.setActive(id)}
+            activity={activity}
+            board={doc ? { id: doc.id, title: doc.title } : null}
+            draft={draft}
+            onDraft={setDraft}
+            onNewNote={() => viewRef.current?.addNoteAtCenter()}
+            onNewBoard={create}
+            onConnect={(prompt) => {
+              if (anyConnected && !prompt) {
+                setSettings("ia");
+                return;
+              }
+              apps.setWithoutAi(false);
+              if (prompt) setPending(prompt);
+              setOnboarding("open");
+            }}
+            onToast={setToast}
             session={session}
-            lastApp={lastApp}
-            onShow={() => setPanel(true)}
-            onContinue={(app) => void startSession(app, "continue")}
-            onRetry={(app) => void startSession(app, "new")}
+            onSessionStarted={sessionStarted}
+            project={project}
+            projects={projects}
+            desktop={projectsDesktop}
+            onOpenProject={onOpenProject}
+            onRevealProject={onRevealProject}
+            onShowSession={() => setPanel(true)}
+            onNewConversation={(app) => void startSession(app, "new")}
+            onResume={(app, id) => {
+              void session
+                .start(app, null, "new", { resume: id })
+                .then(() => (sessionStarted(app), setPanel(true)), (e) => setToast(e instanceof Error ? e.message : String(e)));
+            }}
           />
-        )}
+        </div>
 
         {panel && (
           <SessionPanel
