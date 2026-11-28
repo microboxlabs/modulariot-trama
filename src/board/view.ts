@@ -80,6 +80,10 @@ const FOLLOW_PAD = 120;
 const MARK_HOLD_S = 6;
 const MARK_FADE_S = 0.6;
 const MARK_BUSY_S = 2;
+const DROP_FROM = 80;
+const DROP_S = 0.9;
+const SPLASH_S = 0.55;
+const SPLASH_BLOTS = 7;
 
 let clipboard: Clip | null = null;
 let pasteCount = 0;
@@ -188,6 +192,8 @@ export class BoardView {
   private abort = new AbortController();
   private lastInput = -Infinity;
   private mark: AgentMark | null = null;
+  private drops = new Map<string, { at: number; landed: boolean }>();
+  private splashes: { x: number; y: number; at: number }[] = [];
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -219,6 +225,8 @@ export class BoardView {
     this.gesture = { kind: "none" };
     this.ghosts = [];
     this.mark = null;
+    this.drops.clear();
+    this.splashes = [];
     this.anim.clear();
     this.edgeBorn.clear();
     this.text.clear();
@@ -313,6 +321,31 @@ export class BoardView {
       const from = this.toWorld(this.w / 2, this.h / 2);
       this.flight = planFlight([from.x, from.y, this.w / k0], [cx, cy, this.w / k], now());
     }
+    this.invalidate();
+  }
+
+  /**
+   * The agent's first note: it drops in from above with squash and stretch, splashes a little
+   * ink where it lands, and the camera settles on it. Plain follow under reduced motion.
+   */
+  celebrate(id: string) {
+    const n = this.store.get().nodes[id];
+    const a = this.anim.get(id);
+    if (!n || !a) return;
+    if (this.reduced) {
+      this.follow([id]);
+      return;
+    }
+    const t = now();
+    a.y.p = n.y - DROP_FROM;
+    a.y.v = 0;
+    a.born = t;
+    this.drops.set(id, { at: t, landed: false });
+    const k = this.cam.k;
+    const from = this.toWorld(this.w / 2, this.h / 2);
+    this.zoomTarget = null;
+    this.vel = { x: 0, y: 0 };
+    this.flight = planFlight([from.x, from.y, this.w / k], [n.x + n.w / 2, n.y + n.h / 2, this.w / Math.min(k, 1)], t);
     this.invalidate();
   }
 
@@ -979,6 +1012,7 @@ export class BoardView {
     let busy = this.stepCamera(dt, t);
     busy = this.stepNodes(dt, t) || busy;
     busy = this.stepMark(dt, t) || busy;
+    busy = this.stepDrops(t) || busy;
     const t0 = performance.now();
     this.draw(t);
     if (this.editingId) this.placeEditor();
@@ -1061,6 +1095,42 @@ export class BoardView {
     for (const born of this.edgeBorn.values()) if (t - born < ENTER_S) busy = true;
     this.ghosts = this.ghosts.filter((gh) => t - gh.removedAt < EXIT_S);
     return busy || this.ghosts.length > 0;
+  }
+
+  private stepDrops(t: number): boolean {
+    const nodes = this.store.get().nodes;
+    for (const [id, d] of this.drops) {
+      const n = nodes[id];
+      const a = this.anim.get(id);
+      if (!n || !a || t - d.at > DROP_S) {
+        this.drops.delete(id);
+        continue;
+      }
+      if (!d.landed && a.y.p >= n.y) {
+        d.landed = true;
+        this.splashes.push({ x: n.x + n.w / 2, y: n.y + n.h, at: t });
+      }
+    }
+    this.splashes = this.splashes.filter((sp) => t - sp.at < SPLASH_S);
+    return this.drops.size > 0 || this.splashes.length > 0;
+  }
+
+  private drawSplashes(t: number) {
+    const { ctx } = this;
+    for (const sp of this.splashes) {
+      const p = clamp((t - sp.at) / SPLASH_S, 0, 1);
+      const e = easeOutCubic(p);
+      for (let i = 0; i < SPLASH_BLOTS; i++) {
+        const ang = Math.PI + (i / (SPLASH_BLOTS - 1)) * Math.PI;
+        const dist = 10 + 34 * e * (0.7 + 0.3 * ((i * 7) % 3) / 2);
+        ctx.globalAlpha = (1 - p) * (i === 3 ? 0.9 : 0.28);
+        ctx.fillStyle = i === 3 ? THEME.accent : THEME.brandInk;
+        ctx.beginPath();
+        ctx.arc(sp.x + Math.cos(ang) * dist, sp.y + 4 + Math.sin(ang) * dist * 0.45, (i === 3 ? 5 : 3.5) * (1 - 0.5 * p), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   private stepMark(dt: number, t: number): boolean {
@@ -1165,6 +1235,8 @@ export class BoardView {
     this.worldTransform();
     this.drawHandles();
     this.drawPending();
+    this.worldTransform();
+    this.drawSplashes(t);
     this.drawMark(t);
   }
 
@@ -1173,10 +1245,19 @@ export class BoardView {
     const s = scale * (1 + 0.012 * a.hover + (dragging ? 0.025 : 0));
     const cw = a.w.p;
     const ch = a.h.p;
+    let sx = 1;
+    let sy = 1;
+    if (this.drops.has(n.id)) {
+      // stretch while falling fast, squash while overshooting the landing point
+      const stretch = clamp(a.y.v * 0.0004, 0, 0.12);
+      const squash = clamp((a.y.p - n.y) * 0.02, 0, 0.14);
+      sy = 1 + stretch - squash;
+      sx = 1 - stretch * 0.6 + squash;
+    }
     this.worldTransform();
     ctx.translate(a.x.p + cw / 2, a.y.p + ch / 2);
     if (a.rot) ctx.rotate(a.rot);
-    ctx.scale(s, s);
+    ctx.scale(s * sx, s * sy);
     ctx.translate(-cw / 2, -ch / 2);
     ctx.globalAlpha = alpha;
     this.drawNode(n, cw, ch, 1 / (this.cam.k * s), a.hover, a.sel);

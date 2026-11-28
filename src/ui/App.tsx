@@ -63,6 +63,7 @@ export function App() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const storeRef = useRef<BoardStore | null>(null);
+  const celebrateNext = useRef(false);
   const activity = useMemo(() => new ActivityLog(), []);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
@@ -121,7 +122,10 @@ export function App() {
             requestAnimationFrame(() => {
               const view = viewRef.current;
               if (!view || storeRef.current?.get().id !== boardId) return;
-              view.follow(touched);
+              if (celebrateNext.current) {
+                celebrateNext.current = false;
+                view.celebrate(touched[0]);
+              } else view.follow(touched);
               view.pointAgent(activity.get()?.agent ?? agent, touched);
             }),
           );
@@ -418,6 +422,7 @@ export function App() {
               setOnboarding("closed");
             }}
             onDone={() => {
+              celebrateNext.current = true;
               setOnboarding("closed");
               if (pending) setDraft("");
               setPending("");
