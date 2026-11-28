@@ -18,11 +18,12 @@ pub enum AppId {
     ClaudeCode,
     Codex,
     Gemini,
+    Grok,
     Cursor,
 }
 
 impl AppId {
-    pub const ALL: [AppId; 5] = [AppId::ClaudeDesktop, AppId::ClaudeCode, AppId::Codex, AppId::Gemini, AppId::Cursor];
+    pub const ALL: [AppId; 6] = [AppId::ClaudeDesktop, AppId::ClaudeCode, AppId::Codex, AppId::Gemini, AppId::Grok, AppId::Cursor];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -30,6 +31,7 @@ impl AppId {
             AppId::ClaudeCode => "claude-code",
             AppId::Codex => "codex",
             AppId::Gemini => "gemini",
+            AppId::Grok => "grok",
             AppId::Cursor => "cursor",
         }
     }
@@ -43,6 +45,7 @@ impl AppId {
             AppId::ClaudeCode => Some("claude"),
             AppId::Codex => Some("codex"),
             AppId::Gemini => Some("gemini"),
+            AppId::Grok => Some("grok"),
             AppId::Cursor => Some("cursor"),
             AppId::ClaudeDesktop => None,
         }
@@ -362,6 +365,16 @@ fn cli_registration(app: AppId, bin: &Path, bridge: &Bridge) -> Registration {
                 Err(_) => Registration::Unknown,
             },
         },
+        AppId::Grok => match run(bin, &["mcp", "list", "--json"], QUICK) {
+            Some(o) if o.ok => match serde_json::from_str::<Vec<Value>>(&o.stdout) {
+                Ok(list) => match list.iter().find(|e| e.get("name").and_then(Value::as_str) == Some(SERVER)) {
+                    None => Registration::No,
+                    Some(e) => entry_registration(Some(e), bridge),
+                },
+                Err(_) => Registration::Unknown,
+            },
+            _ => Registration::Unknown,
+        },
         AppId::Gemini => match run(bin, &["mcp", "list"], SLOW) {
             None => Registration::Unknown,
             Some(o) => {
@@ -444,6 +457,7 @@ pub fn add_args(app: AppId, bridge: &Bridge) -> Vec<String> {
         AppId::ClaudeCode => ["mcp", "add", "--transport", "stdio", "--scope", "user", SERVER, "--"].map(String::from).to_vec(),
         AppId::Codex => ["mcp", "add", SERVER, "--"].map(String::from).to_vec(),
         AppId::Gemini => ["mcp", "add", "-s", "user", SERVER].map(String::from).to_vec(),
+        AppId::Grok => ["mcp", "add", "-s", "user", SERVER, "--"].map(String::from).to_vec(),
         _ => return vec![],
     };
     args.push(bridge.command.clone());
@@ -456,6 +470,7 @@ pub fn remove_args(app: AppId) -> Vec<&'static str> {
         AppId::ClaudeCode => vec!["mcp", "remove", SERVER, "--scope", "user"],
         AppId::Codex => vec!["mcp", "remove", SERVER],
         AppId::Gemini => vec!["mcp", "remove", "-s", "user", SERVER],
+        AppId::Grok => vec!["mcp", "remove", "-s", "user", SERVER],
         _ => vec![],
     }
 }
@@ -532,6 +547,7 @@ pub fn login_args(app: AppId) -> Option<Vec<String>> {
         AppId::ClaudeCode => Some(vec!["auth".into(), "login".into()]),
         AppId::Codex => Some(vec!["login".into()]),
         AppId::Gemini => Some(vec![]),
+        AppId::Grok => Some(vec!["login".into()]),
         _ => None,
     }
 }
@@ -605,6 +621,8 @@ mod tests {
         assert_eq!(add_args(AppId::Gemini, &b).join(" "), "mcp add -s user trama /Apps/Trama/trama mcp");
         assert_eq!(remove_args(AppId::ClaudeCode).join(" "), "mcp remove trama --scope user");
         assert_eq!(remove_args(AppId::Gemini).join(" "), "mcp remove -s user trama");
+        assert_eq!(add_args(AppId::Grok, &b).join(" "), "mcp add -s user trama -- /Apps/Trama/trama mcp");
+        assert_eq!(remove_args(AppId::Grok).join(" "), "mcp remove -s user trama");
     }
 
     #[test]

@@ -13,6 +13,9 @@ const SET: Partial<Record<AppId, Mark>> = {
   cursor: siCursor,
 };
 
+// Neither has a mark in simple-icons nor a related app bundle on every machine.
+const MONOGRAMS: Partial<Record<AppId, string>> = { codex: "Cx", grok: "Gk" };
+
 const BUNDLED: AppId[] = ["claude-desktop", "cursor", "codex"];
 const icons = new Map<AppId, Promise<string | null>>();
 
@@ -63,7 +66,7 @@ export function AppMark({ id, size = 34, dim = false }: Props) {
         </svg>
       ) : (
         <span className="app-monogram" style={{ fontSize: size * 0.36 }}>
-          Cx
+          {MONOGRAMS[id] ?? "·"}
         </span>
       )}
     </span>

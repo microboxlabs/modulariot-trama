@@ -70,6 +70,7 @@ fn app_bin(app: AppId) -> Result<PathBuf, String> {
         AppId::ClaudeCode => "claude",
         AppId::Codex => "codex",
         AppId::Gemini => "gemini",
+        AppId::Grok => "grok",
         _ => return Err("No es una app de terminal.".into()),
     };
     apps::find_bin(name).ok_or_else(|| "La app no está instalada.".into())

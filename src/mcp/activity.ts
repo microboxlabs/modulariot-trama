@@ -11,6 +11,7 @@ const NAMES: [RegExp, string][] = [
   [/^claude[- ]?(ai|desktop)?$/i, "Claude"],
   [/codex/i, "Codex"],
   [/gemini/i, "Gemini CLI"],
+  [/grok/i, "Grok"],
   [/cursor/i, "Cursor"],
 ];
 

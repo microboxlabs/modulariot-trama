@@ -1,6 +1,6 @@
 import { isDesktop } from "../storage/storage";
 
-export type AppId = "claude-desktop" | "claude-code" | "codex" | "gemini" | "cursor";
+export type AppId = "claude-desktop" | "claude-code" | "codex" | "gemini" | "grok" | "cursor";
 export type Registration = "yes" | "other" | "no" | "unknown";
 
 export interface AppStatus {
@@ -75,6 +75,16 @@ export const APPS: AppInfo[] = [
     pitch: "Agente de Google en la terminal.",
     page: "https://github.com/google-gemini/gemini-cli",
     install: "npm install -g @google/gemini-cli",
+    login: true,
+  },
+  {
+    id: "grok",
+    provider: "xai",
+    name: "Grok Build",
+    kind: "cli",
+    pitch: "Agente de xAI en la terminal, con tu cuenta de Grok.",
+    page: "https://docs.x.ai/build/overview",
+    install: "curl -fsSL https://x.ai/cli/install.sh | bash",
     login: true,
   },
   {
@@ -297,6 +307,7 @@ const AGENT_APPS: Record<string, AppId> = {
   Claude: "claude-desktop",
   Codex: "codex",
   "Gemini CLI": "gemini",
+  Grok: "grok",
   Cursor: "cursor",
 };
 
