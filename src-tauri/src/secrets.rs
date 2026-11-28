@@ -1,45 +1,156 @@
-//! Secrets live in the OS credential store (macOS Keychain, Windows Credential
-//! Manager, Secret Service on Linux), never on disk.
+//! Release builds keep secrets in the OS credential store (macOS Keychain,
+//! Windows Credential Manager, Secret Service on Linux). Debug builds use a
+//! 0600 file in the app data directory instead: each rebuild changes the
+//! binary's ad-hoc signature, so the Keychain would prompt on every restart.
 
-use keyring::{Entry, Error};
+use std::sync::Mutex;
+
+#[cfg(debug_assertions)]
+use keyring as _; // release-only dependency
 
 const SERVICE: &str = "com.microboxlabs.trama";
 const SESSION: &str = "modulariot-session";
 
-fn entry(account: &str) -> Result<Entry, String> {
-    Entry::new(SERVICE, account).map_err(|e| e.to_string())
-}
+#[cfg(not(debug_assertions))]
+mod store {
+    use keyring::{Entry, Error};
 
-fn read(account: &str) -> Result<Option<String>, String> {
-    match entry(account)?.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
+    pub const KIND: &str = "keychain";
+
+    fn entry(account: &str) -> Result<Entry, String> {
+        Entry::new(super::SERVICE, account).map_err(|e| e.to_string())
+    }
+
+    pub fn read(account: &str) -> Result<Option<String>, String> {
+        match entry(account)?.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn write(account: &str, value: &str) -> Result<(), String> {
+        entry(account)?.set_password(value).map_err(|e| e.to_string())
+    }
+
+    pub fn delete(account: &str) -> Result<(), String> {
+        match entry(account)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 }
 
-fn write(account: &str, value: &str) -> Result<(), String> {
-    entry(account)?.set_password(value).map_err(|e| e.to_string())
-}
+#[cfg(debug_assertions)]
+mod store {
+    use std::path::{Path, PathBuf};
 
-fn delete(account: &str) -> Result<(), String> {
-    match entry(account)?.delete_credential() {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.to_string()),
+    pub const KIND: &str = "file";
+
+    fn dir() -> Result<PathBuf, String> {
+        dirs::data_dir().map(|d| d.join(super::SERVICE).join("dev-secrets")).ok_or_else(|| "no data directory".into())
+    }
+
+    pub fn read(account: &str) -> Result<Option<String>, String> {
+        read_in(&dir()?, account)
+    }
+
+    pub fn write(account: &str, value: &str) -> Result<(), String> {
+        write_in(&dir()?, account, value)
+    }
+
+    pub fn delete(account: &str) -> Result<(), String> {
+        delete_in(&dir()?, account)
+    }
+
+    pub fn read_in(dir: &Path, account: &str) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(dir.join(account)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    pub fn write_in(dir: &Path, account: &str, value: &str) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+            opts.mode(0o600);
+        }
+        let tmp = dir.join(format!("{account}.tmp"));
+        std::io::Write::write_all(&mut opts.open(&tmp).map_err(|e| e.to_string())?, value.as_bytes()).map_err(|e| e.to_string())?;
+        std::fs::rename(tmp, dir.join(account)).map_err(|e| e.to_string())
+    }
+
+    pub fn delete_in(dir: &Path, account: &str) -> Result<(), String> {
+        match std::fs::remove_file(dir.join(account)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 }
+
+/// The session as last read or written in this process; the store is read at most once.
+static SESSION_CACHE: Mutex<Option<Option<String>>> = Mutex::new(None);
 
 #[tauri::command]
 pub fn session_read() -> Result<Option<String>, String> {
-    read(SESSION)
+    let mut cache = SESSION_CACHE.lock().unwrap();
+    if let Some(v) = cache.as_ref() {
+        return Ok(v.clone());
+    }
+    let v = store::read(SESSION)?;
+    *cache = Some(v.clone());
+    Ok(v)
 }
 
 #[tauri::command]
 pub fn session_write(value: String) -> Result<(), String> {
-    write(SESSION, &value)
+    store::write(SESSION, &value)?;
+    *SESSION_CACHE.lock().unwrap() = Some(Some(value));
+    Ok(())
 }
 
 #[tauri::command]
 pub fn session_delete() -> Result<(), String> {
-    delete(SESSION)
+    store::delete(SESSION)?;
+    *SESSION_CACHE.lock().unwrap() = Some(None);
+    Ok(())
+}
+
+/// "keychain" or "file", for Configuración › Acerca de.
+#[tauri::command]
+pub fn secret_store_kind() -> &'static str {
+    store::KIND
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::store::{delete_in, read_in, write_in};
+
+    #[test]
+    fn file_store_writes_reads_and_deletes_privately() {
+        let dir = std::env::temp_dir().join(format!("trama-secrets-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read_in(&dir, "s").unwrap(), None);
+        write_in(&dir, "s", "uno").unwrap();
+        write_in(&dir, "s", "dos").unwrap();
+        assert_eq!(read_in(&dir, "s").unwrap().as_deref(), Some("dos"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir.join("s")), 0o600);
+            assert_eq!(mode(&dir), 0o700);
+        }
+        delete_in(&dir, "s").unwrap();
+        delete_in(&dir, "s").unwrap();
+        assert_eq!(read_in(&dir, "s").unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

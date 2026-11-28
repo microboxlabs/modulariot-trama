@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AiApps } from "../ai/apps";
 import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
@@ -60,6 +60,7 @@ export function Settings({ auth, apps, initial, onClose }: Props) {
                 <dd>{__APP_VERSION__}</dd>
                 <dt>Entorno</dt>
                 <dd>{isDesktop() ? "Aplicación de escritorio" : "Navegador (desarrollo)"}</dd>
+                <SessionStoreRow />
               </dl>
             </div>
           </div>
@@ -105,6 +106,23 @@ function AccountSection({ auth }: { auth: Auth }) {
       <button className="secondary" onClick={auth.signOut}>
         Cerrar sesión
       </button>
+    </>
+  );
+}
+
+function SessionStoreRow() {
+  const [kind, setKind] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isDesktop()) return;
+    import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke<string>("secret_store_kind"))
+      .then(setKind, () => {});
+  }, []);
+  if (!kind) return null;
+  return (
+    <>
+      <dt>Sesión</dt>
+      <dd>{kind === "file" ? "Compilación de desarrollo: sesión guardada en archivo local" : "Llavero del sistema"}</dd>
     </>
   );
 }

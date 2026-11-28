@@ -19,6 +19,7 @@ pub fn run() {
             secrets::session_read,
             secrets::session_write,
             secrets::session_delete,
+            secrets::secret_store_kind,
             ai::ai_apps_detect,
             ai::ai_app_connect,
             ai::ai_app_disconnect,
