@@ -28,6 +28,10 @@ struct CallEvent<'a> {
 
 impl Host {
     async fn dispatch<R: Runtime>(&self, app: &AppHandle<R>, call: Call) -> Reply {
+        if call.tool == "__hook" {
+            let _ = app.emit_to("main", "agent-hook", &call.args);
+            return serde_json::json!({ "ok": true });
+        }
         if !self.ready.load(Ordering::SeqCst) {
             return channel::error("not_ready", "The Trama window is still loading. Wait a second and retry.");
         }

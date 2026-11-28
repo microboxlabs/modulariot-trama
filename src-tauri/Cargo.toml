@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 dirs = "7"
 getrandom = "0.3"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+portable-pty = "=0.9.0"
 rmcp = { version = "=3.10.0", default-features = false, features = ["server", "base64", "transport-io"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

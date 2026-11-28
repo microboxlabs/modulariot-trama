@@ -129,6 +129,10 @@ pub fn find_bin(name: &str) -> Option<PathBuf> {
     search_dirs().into_iter().map(|d| d.join(&exe)).find(|p| p.is_file())
 }
 
+pub fn child_path_for(bin: &Path) -> std::ffi::OsString {
+    child_path(bin)
+}
+
 /// PATH for child processes: the tool's own directory first, so `#!/usr/bin/env node` scripts find their node.
 fn child_path(bin: &Path) -> std::ffi::OsString {
     let mut dirs = vec![bin.parent().map(Path::to_path_buf).unwrap_or_default()];
@@ -501,17 +505,6 @@ pub fn open_terminal(dir: &Path, cwd: &Path, program: &Path, args: &[String]) ->
     Ok(())
 }
 
-/// The CLI's own documented sign-in command.
-pub fn login_args(app: AppId) -> Option<Vec<String>> {
-    match app {
-        AppId::ClaudeCode => Some(vec!["auth".into(), "login".into()]),
-        AppId::Codex => Some(vec!["login".into()]),
-        AppId::Gemini => Some(vec![]),
-        AppId::Grok => Some(vec!["login".into()]),
-        AppId::Copilot => Some(vec!["login".into()]),
-        _ => None,
-    }
-}
 
 #[cfg(test)]
 mod tests {

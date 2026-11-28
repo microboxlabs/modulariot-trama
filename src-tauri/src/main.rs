@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("mcp") {
-        std::process::exit(trama_lib::mcp::bridge::run());
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("mcp") => std::process::exit(trama_lib::mcp::bridge::run()),
+        Some("hook") => std::process::exit(trama_lib::sessions::run_hook(args.get(2).map(String::as_str).unwrap_or(""))),
+        _ => {}
     }
     trama_lib::run()
 }

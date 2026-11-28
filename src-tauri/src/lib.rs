@@ -1,9 +1,10 @@
 use tauri::Manager;
 mod ai;
-mod apps;
+pub mod apps;
 pub mod mcp;
 mod prefs;
 mod projects;
+pub mod sessions;
 mod secrets;
 
 pub fn run() {
@@ -24,6 +25,7 @@ pub fn run() {
                 }
             }
             app.manage(reg);
+            app.manage(sessions::Sessions::default());
             if let Err(e) = mcp::host::start(app.handle()) {
                 eprintln!("Trama MCP host did not start: {e}");
             }
@@ -37,8 +39,12 @@ pub fn run() {
             ai::ai_apps_detect,
             ai::ai_app_connect,
             ai::ai_app_disconnect,
-            ai::ai_app_login,
             ai::ai_send,
+            ai::pty_start,
+            ai::pty_write,
+            ai::pty_resize,
+            ai::pty_stop,
+            ai::pty_external,
             ai::ai_reset,
             prefs::ai_prefs_read,
             projects::projects_state,
@@ -57,8 +63,9 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");
-    app.run(|_, event| {
+    app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
+            app.state::<sessions::Sessions>().stop_all();
             mcp::host::stop();
         }
     });

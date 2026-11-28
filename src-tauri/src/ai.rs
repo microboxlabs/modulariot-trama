@@ -9,10 +9,6 @@ fn bridge() -> Result<Bridge, String> {
     Ok(Bridge { command: exe.to_string_lossy().into_owned(), args: vec!["mcp".into()] })
 }
 
-fn workspace() -> Result<PathBuf, String> {
-    dirs::data_dir().map(|d| d.join(IDENTIFIER).join("workspace")).ok_or_else(|| "Sin carpeta de datos".into())
-}
-
 fn scripts() -> Result<PathBuf, String> {
     dirs::cache_dir().map(|d| d.join(IDENTIFIER).join("terminal")).ok_or_else(|| "Sin carpeta de caché".into())
 }
@@ -50,17 +46,6 @@ pub async fn ai_app_disconnect(id: String) -> Result<Changed, String> {
         let app = AppId::parse(&id)?;
         let backup = apps::disconnect(app)?;
         Ok(Changed { status: apps::detect(app, &bridge()?), backup: backup.map(|p| p.to_string_lossy().into_owned()) })
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn ai_app_login(id: String) -> Result<(), String> {
-    blocking(move || {
-        let app = AppId::parse(&id)?;
-        let args = apps::login_args(app).ok_or("Esta app inicia sesión desde su propia ventana.")?;
-        let bin = app_bin(app)?;
-        apps::open_terminal(&scripts()?, &workspace()?, &bin, &args)
     })
     .await
 }
@@ -127,7 +112,8 @@ pub struct Sent {
     prefilled: bool,
 }
 
-/// Hands a prompt to the AI app. The conversation then runs in that app.
+/// Hands a prompt to an app that does not run inside Trama: Claude Desktop through its
+/// documented link, Cursor by opening it (the composer copies the prompt).
 #[tauri::command]
 pub async fn ai_send(id: String, prompt: String) -> Result<Sent, String> {
     blocking(move || {
@@ -143,17 +129,67 @@ pub async fn ai_send(id: String, prompt: String) -> Result<Sent, String> {
                 Command::new("/usr/bin/open").args(["-a", "Cursor"]).status().map_err(|e| e.to_string())?;
                 Ok(Sent { prefilled: false })
             }
-            AppId::Gemini | AppId::Copilot | AppId::Antigravity => {
-                apps::open_terminal(&scripts()?, &workspace()?, &app_bin(app)?, &["-i".into(), prompt])?;
-                Ok(Sent { prefilled: true })
-            }
-            _ => {
-                apps::open_terminal(&scripts()?, &workspace()?, &app_bin(app)?, &[prompt])?;
-                Ok(Sent { prefilled: true })
-            }
+            _ => Err("Esta app se ejecuta dentro de Trama: usa la sesión del proyecto.".into()),
         }
     })
     .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Started {
+    run: u64,
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn pty_start<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
+    project: String,
+    app: String,
+    prompt: Option<String>,
+    mode: String,
+    cols: u16,
+    rows: u16,
+) -> Result<Started, String> {
+    use tauri::Manager;
+    let id = AppId::parse(&app)?;
+    let (root, name) = {
+        let reg = handle.state::<crate::projects::Projects>();
+        let root = reg.root(&project)?;
+        let name = reg.snapshot().projects.into_iter().find(|p| p.id == project).map(|p| p.name).unwrap_or_default();
+        (root, name)
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = crate::sessions::session_dir(&project)?;
+    let launch = crate::sessions::launch(id, &exe, &dir, &name, prompt.as_deref(), crate::sessions::Mode::parse(&mode))?;
+    let sessions = handle.state::<crate::sessions::Sessions>();
+    let run = sessions.start(&handle, &project, &root, launch, id, cols.max(20), rows.max(5))?;
+    Ok(Started { run })
+}
+
+#[tauri::command]
+pub fn pty_write(sessions: tauri::State<'_, crate::sessions::Sessions>, project: String, data: String) -> Result<(), String> {
+    sessions.write(&project, &data)
+}
+
+#[tauri::command]
+pub fn pty_resize(sessions: tauri::State<'_, crate::sessions::Sessions>, project: String, cols: u16, rows: u16) {
+    sessions.resize(&project, cols.max(20), rows.max(5));
+}
+
+#[tauri::command]
+pub fn pty_stop(sessions: tauri::State<'_, crate::sessions::Sessions>, project: String) {
+    sessions.stop(&project);
+}
+
+/// Opens the person's own terminal in the project folder with the app's CLI.
+#[tauri::command]
+pub async fn pty_external<R: tauri::Runtime>(handle: tauri::AppHandle<R>, project: String, app: String) -> Result<(), String> {
+    use tauri::Manager;
+    let id = AppId::parse(&app)?;
+    let root = handle.state::<crate::projects::Projects>().root(&project)?;
+    blocking(move || apps::open_terminal(&scripts()?, &root, &app_bin(id)?, &[])).await
 }
 
 #[cfg(test)]
