@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AiApps, type AppId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
+import type { Session } from "../session/session";
 import { AppMark } from "./AppMark";
 
 const WAIT_MS = 5 * 60_000;
@@ -23,6 +24,10 @@ interface Props {
   /** Nothing is connected: start the onboarding, keeping the prompt. */
   onConnect: (prompt: string) => void;
   onToast: (text: string) => void;
+  /** The project's agent session; CLI agents run in it. */
+  session: Session;
+  /** A session just started from the composer: show the panel the first time. */
+  onSessionStarted: (app: AppId) => void;
 }
 
 /** What the agent receives: the person's words plus which board they are looking at. */
@@ -31,7 +36,23 @@ export function promptFor(text: string, board: { id: string; title: string } | n
   return `${text}\n\n(Trama: trabaja en la pizarra «${board.title}», id ${board.id}, que tengo abierta. Usa las herramientas de Trama.)`;
 }
 
-export function Composer({ apps, activeApp, activeReady, connectedApps, onPick, activity, board, draft, onDraft, onNewNote, onNewBoard, onConnect, onToast }: Props) {
+export function Composer({
+  apps,
+  activeApp,
+  activeReady,
+  connectedApps,
+  onPick,
+  activity,
+  board,
+  draft,
+  onDraft,
+  onNewNote,
+  onNewBoard,
+  onConnect,
+  onToast,
+  session,
+  onSessionStarted,
+}: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [menu, setMenu] = useState(false);
   const [targets, setTargets] = useState(false);
@@ -81,6 +102,16 @@ export function Composer({ apps, activeApp, activeReady, connectedApps, onPick, 
     setSending(true);
     try {
       const prompt = promptFor(text, board);
+      if (appInfo(activeApp).kind === "cli") {
+        const st = session.get();
+        if (session.running() && "app" in st && st.app === activeApp) await session.send(prompt);
+        else {
+          await session.start(activeApp, prompt);
+          onSessionStarted(activeApp);
+        }
+        onDraft("");
+        return;
+      }
       const { prefilled } = await apps.send(activeApp, prompt);
       if (!prefilled) await navigator.clipboard.writeText(prompt).catch(() => {});
       const kind = appInfo(activeApp).kind;
@@ -89,7 +120,7 @@ export function Composer({ apps, activeApp, activeReady, connectedApps, onPick, 
           ? `Copié tu mensaje. Pégalo en ${name}.`
           : kind === "chat"
             ? `Abrí ${name} con tu mensaje. Envíalo allí y mira la pizarra.`
-            : `Abrí la terminal con ${name}. La conversación sigue allí.`,
+            : `Abrí ${name}.`,
       );
       setWaiting({ app: activeApp, since: Date.now() });
       onDraft("");

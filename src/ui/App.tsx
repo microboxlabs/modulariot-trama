@@ -9,6 +9,10 @@ import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+import { Session } from "../session/session";
+import { SessionBar } from "./SessionBar";
+import { SessionPanel } from "./SessionPanel";
+import type { AppId } from "../ai/apps";
 import { AgentStatus } from "./AgentStatus";
 import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
@@ -73,8 +77,64 @@ interface WorkspaceProps {
   switcher: React.ReactNode;
 }
 
+const LAST_SESSION = "trama:last-session:";
+const PEEKED = "trama:session-peeked";
+
+function readLocal(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // a remembered convenience
+  }
+}
+
 function Workspace({ project, projects, switcher }: WorkspaceProps) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
+  const session = useMemo(() => new Session(project.id), [project.id]);
+  const [panel, setPanel] = useState(false);
+  const [lastApp, setLastApp] = useState<AppId | null>(() => readLocal(LAST_SESSION + project.id) as AppId | null);
+  const sessionState = useSyncExternalStore(session.subscribe, session.get);
+  useEffect(() => {
+    void session.listen();
+    return () => {
+      if (session.running()) void session.stop().catch(() => {});
+      session.dispose();
+    };
+  }, [session]);
+  useEffect(() => {
+    if (sessionState.status === "waiting" && sessionState.reason === "permission") setPanel(true);
+  }, [sessionState]);
+  const sessionStarted = useCallback(
+    (app: AppId) => {
+      writeLocal(LAST_SESSION + project.id, app);
+      setLastApp(app);
+      if (!readLocal(PEEKED)) {
+        writeLocal(PEEKED, "1");
+        setPanel(true);
+      }
+    },
+    [project.id],
+  );
+  const startSession = useCallback(
+    async (app: AppId, mode: "new" | "continue") => {
+      try {
+        await session.start(app, null, mode);
+        sessionStarted(app);
+        setPanel(true);
+      } catch (e) {
+        setToast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [session, sessionStarted],
+  );
   const desktop = useMemo(isDesktop, []);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [store, setStore] = useState<BoardStore | null>(null);
@@ -89,6 +149,13 @@ function Workspace({ project, projects, switcher }: WorkspaceProps) {
   const discardRef = useRef<() => void>(() => {});
   const auth = useAuth();
   const apps = useMemo(() => new AiApps(createAppsBackend()), []);
+  useEffect(() => {
+    apps.setLoginRunner(async (id) => {
+      await session.start(id, null, "login");
+      setPanel(true);
+    });
+    return () => apps.setLoginRunner(null);
+  }, [apps, session]);
   useEffect(() => void apps.detect(), [apps]);
   const appsSnap = useSyncExternalStore(apps.subscribe, apps.get);
   const activeApp = useMemo(() => apps.activeApp(), [apps, appsSnap]);
@@ -465,6 +532,11 @@ function Workspace({ project, projects, switcher }: WorkspaceProps) {
             activity={activity}
             board={doc ? { id: doc.id, title: doc.title } : null}
             pending={pending}
+            onRunInTrama={async (app, prompt) => {
+              await session.start(app, prompt);
+              sessionStarted(app);
+              setPanel(true);
+            }}
             onDismiss={() => setOnboarding("closed")}
             onWithoutAi={() => {
               apps.setWithoutAi(true);
@@ -479,7 +551,7 @@ function Workspace({ project, projects, switcher }: WorkspaceProps) {
           />
         )}
 
-        {!showOnboarding && <AgentStatus activity={activity} store={store} onUndo={undo} />}
+        {!showOnboarding && sessionState.status === "off" && <AgentStatus activity={activity} store={store} onUndo={undo} />}
 
         <Composer
           apps={apps}
@@ -503,7 +575,31 @@ function Workspace({ project, projects, switcher }: WorkspaceProps) {
             setOnboarding("open");
           }}
           onToast={setToast}
+          session={session}
+          onSessionStarted={sessionStarted}
         />
+
+        {!showOnboarding && (
+          <SessionBar
+            session={session}
+            lastApp={lastApp}
+            onShow={() => setPanel(true)}
+            onContinue={(app) => void startSession(app, "continue")}
+            onRetry={(app) => void startSession(app, "new")}
+          />
+        )}
+
+        {panel && (
+          <SessionPanel
+            session={session}
+            app={"app" in sessionState ? sessionState.app : lastApp}
+            onClose={() => setPanel(false)}
+            onNew={() => {
+              const app = "app" in sessionState ? sessionState.app : lastApp;
+              if (app) void startSession(app, "new");
+            }}
+          />
+        )}
 
         {toast && (
           <div className="toast" role="status">

@@ -137,7 +137,6 @@ export interface AppsBackend {
   detect(): Promise<AppStatus[]>;
   connect(id: AppId): Promise<Changed>;
   disconnect(id: AppId): Promise<Changed>;
-  login(id: AppId): Promise<void>;
   /** Hands the prompt to the app; `prefilled` is false when the person must paste it. */
   send(id: AppId, prompt: string): Promise<{ prefilled: boolean }>;
   openPage(url: string): Promise<void>;
@@ -161,7 +160,6 @@ class DesktopBackend implements AppsBackend {
   detect = () => invoke<AppStatus[]>("ai_apps_detect");
   connect = (id: AppId) => invoke<Changed>("ai_app_connect", { id });
   disconnect = (id: AppId) => invoke<Changed>("ai_app_disconnect", { id });
-  login = (id: AppId) => invoke<void>("ai_app_login", { id });
   send = (id: AppId, prompt: string) => invoke<{ prefilled: boolean }>("ai_send", { id, prompt });
   openPage = async (url: string) => (await import("@tauri-apps/plugin-opener")).openUrl(url);
   readPrefs = () => invoke<Prefs>("ai_prefs_read");
@@ -193,7 +191,6 @@ class SimulatedBackend implements AppsBackend {
   };
   connect = async (id: AppId) => this.set(id, { registration: "yes" });
   disconnect = async (id: AppId) => this.set(id, { registration: "no" });
-  login = async (id: AppId) => void this.set(id, { signedIn: true });
   send = async () => ({ prefilled: false });
   openPage = async (url: string) => void window.open(url, "_blank", "noopener");
   readPrefs = async (): Promise<Prefs> => {
@@ -315,10 +312,18 @@ export class AiApps {
     if (this.snap.active === id && !connected(this.status(id))) this.setActive(null);
   }
 
+  private loginRunner: ((id: AppId) => Promise<void>) | null = null;
+
+  /** Where sign-in runs: the project's session panel, which shows the CLI's own login. */
+  setLoginRunner(run: ((id: AppId) => Promise<void>) | null) {
+    this.loginRunner = run;
+  }
+
   async login(id: AppId) {
     this.patch({ busy: { ...this.snap.busy, [id]: "login" }, error: null });
     try {
-      await this.backend.login(id);
+      if (!this.loginRunner) throw new Error("Abre un proyecto para iniciar sesión.");
+      await this.loginRunner(id);
       this.watch((s) => s.status?.find((x) => x.id === id)?.signedIn === true);
     } catch (e) {
       this.patch({ error: { id, message: message(e) } });

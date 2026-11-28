@@ -603,3 +603,39 @@ kbd {
 }
 .project-new input:focus { box-shadow: 0 0 0 1px var(--lineStrong), 0 0 0 4px var(--accentRing); }
 .project-hint { font-size: 11px; color: var(--muted); padding: 0 2px; }
+
+.session-panel {
+  position: absolute; top: 56px; right: 14px; bottom: 84px; z-index: 6; width: min(640px, 52%);
+  display: flex; flex-direction: column; border-radius: 14px; overflow: hidden;
+  background: var(--panel); box-shadow: 0 0 0 1px var(--lineStrong), 0 18px 48px var(--shadow);
+  animation: session-in var(--slow) cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.session-head { position: relative; display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 8px 0 12px; box-shadow: inset 0 -1px 0 var(--line); }
+.session-title { font-size: 13px; font-weight: 650; color: var(--ink); }
+.session-state { font-size: 12px; color: var(--muted); }
+.session-state.working::before, .session-state.starting::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; animation: pulse 1s ease-in-out infinite; }
+.session-state.waiting { color: var(--accentText); font-weight: 600; }
+.session-state.ended { color: var(--danger); }
+.session-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.session-menu { top: 40px; right: 8px; left: auto; bottom: auto; width: 240px; transform-origin: top right; }
+.session-term { flex: 1; min-height: 0; padding: 8px 4px 4px 10px; }
+.session-term .xterm { height: 100%; }
+.session-term .xterm-viewport { background: transparent !important; }
+@keyframes session-in { from { opacity: 0; translate: 40px 0; } }
+
+.session-bar {
+  position: absolute; left: 50%; bottom: 80px; transform: translateX(-50%); z-index: 5;
+  display: flex; align-items: center; gap: 8px; max-width: min(620px, calc(100% - 32px));
+  min-height: 34px; padding: 4px 8px 4px 12px; border-radius: 17px;
+  background: var(--card); box-shadow: var(--float); font-size: 12.5px; color: var(--muted);
+  animation: rise-in var(--mid) var(--ease-out);
+}
+.session-bar.live .agent-dot { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.session-bar-name { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.session-bar-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-bar.waiting { box-shadow: 0 0 0 1.5px var(--accent), var(--float); color: var(--ink); }
+.session-bar.ended { color: var(--ink); }
+.session-bar.answer { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px; border-radius: 14px; width: min(620px, calc(100% - 32px)); }
+.session-answer-head { display: flex; align-items: center; gap: 8px; }
+.session-answer-head .icon { margin-left: auto; width: 24px; height: 24px; }
+.session-answer { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; color: var(--ink); font-size: 13px; line-height: 1.5; user-select: text; -webkit-user-select: text; }

@@ -1,0 +1,97 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { appInfo, type AppId } from "../ai/apps";
+import { toolLabel, type Session } from "../session/session";
+import { AppMark } from "./AppMark";
+
+interface Props {
+  session: Session;
+  /** App of the project's last session, offered for "continue" when nothing runs. */
+  lastApp: AppId | null;
+  onShow: () => void;
+  onContinue: (app: AppId) => void;
+  onRetry: (app: AppId) => void;
+}
+
+/** What the project's agent is doing, above the composer. Driven by hooks and process events. */
+export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Props) {
+  const s = useSyncExternalStore(session.subscribe, session.get);
+  const [dismissed, setDismissed] = useState<typeof s | null>(null);
+  useEffect(() => setDismissed(null), [s.status]);
+  if (dismissed === s) return null;
+
+  if (s.status === "off") {
+    if (!lastApp) return null;
+    return (
+      <div className="session-bar quiet">
+        <AppMark id={lastApp} size={18} />
+        <button className="link" onClick={() => onContinue(lastApp)}>
+          Continuar la última conversación con {appInfo(lastApp).name}
+        </button>
+      </div>
+    );
+  }
+
+  const name = appInfo(s.app).name;
+  const show = (
+    <button className="link" onClick={onShow}>
+      Ver sesión
+    </button>
+  );
+
+  if (s.status === "done") {
+    return (
+      <div className="session-bar answer" role="status">
+        <div className="session-answer-head">
+          <AppMark id={s.app} size={18} />
+          <span className="session-bar-name">{name}</span>
+          <span className="session-bar-text">terminó</span>
+          {show}
+          <button className="icon" aria-label="Cerrar respuesta" onClick={() => setDismissed(s)}>
+            ×
+          </button>
+        </div>
+        {s.text && <p className="session-answer">{s.text}</p>}
+      </div>
+    );
+  }
+
+  if (s.status === "ended") {
+    return (
+      <div className="session-bar ended" role="alert">
+        <AppMark id={s.app} size={18} />
+        <span className="session-bar-text">
+          {s.crashed ? `${name} se cerró con un error (código ${s.code}).` : `La sesión de ${name} terminó.`}
+        </span>
+        <button className="secondary small" onClick={() => onRetry(s.app)}>
+          {s.crashed ? "Reintentar" : "Nueva conversación"}
+        </button>
+        {show}
+      </div>
+    );
+  }
+
+  if (s.status === "waiting") {
+    return (
+      <div className="session-bar waiting" role="alert">
+        <AppMark id={s.app} size={18} />
+        <span className="session-bar-text">
+          {name} {s.reason === "permission" ? "necesita tu permiso para seguir" : "espera tu respuesta"}
+        </span>
+        <button className="primary small" onClick={onShow}>
+          Responder
+        </button>
+      </div>
+    );
+  }
+
+  const text = s.status === "working" ? toolLabel(s.tool) : s.status === "starting" ? "iniciando…" : "lista";
+  return (
+    <div className="session-bar live" role="status" aria-live="polite">
+      <span className="agent-dot" aria-hidden="true" />
+      <AppMark id={s.app} size={18} />
+      <span className="session-bar-name">{name}</span>
+      <span className="session-bar-text">{text}</span>
+      {show}
+    </div>
+  );
+}

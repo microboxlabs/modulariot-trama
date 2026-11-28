@@ -26,7 +26,6 @@ function backend(registered: Partial<Record<AppId, Registration>>) {
       reg = { ...reg, [id]: "no" };
       return { status: status().find((s) => s.id === id)!, backup: null };
     },
-    login: async () => {},
     send: async (id) => {
       sent.push(id);
       return { prefilled: true };

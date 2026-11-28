@@ -29,6 +29,8 @@ interface Props {
   pending: string;
   onDismiss: () => void;
   onWithoutAi: () => void;
+  /** Starts a CLI agent inside Trama, in the project folder, with this prompt. */
+  onRunInTrama: (app: AppId, prompt: string) => Promise<void>;
   /** The first MCP call arrived: onboarding is over. */
   onDone: () => void;
 }
@@ -114,7 +116,7 @@ function tilt(reduced: boolean) {
   };
 }
 
-export function Onboarding({ apps, activity, board, pending, onDismiss, onWithoutAi, onDone }: Props) {
+export function Onboarding({ apps, activity, board, pending, onDismiss, onWithoutAi, onDone, onRunInTrama }: Props) {
   const snap = useSyncExternalStore(apps.subscribe, apps.get);
   const act = useSyncExternalStore(activity.subscribe, activity.get);
   const startedAt = useMemo(() => Date.now(), []);
@@ -273,6 +275,14 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
 
   const tryIt = async () => {
     setListening(true);
+    if (appInfo(target.id).kind === "cli") {
+      try {
+        await onRunInTrama(target.id, promptFor(line, board));
+      } catch {
+        setListening(false);
+      }
+      return;
+    }
     try {
       const { prefilled } = await apps.send(target.id, promptFor(line, board));
       if (!prefilled) {
@@ -398,7 +408,11 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
               <blockquote className="ob-quote">{line}</blockquote>
               <div className="ob-try-buttons">
                 <button className="primary" data-primary onClick={tryIt}>
-                  {appInfo(target.id).kind === "chat" ? `Abrir ${target.name} con este mensaje` : `Abrir ${target.name} en la terminal`}
+                  {appInfo(target.id).kind === "chat"
+                    ? `Abrir ${target.name} con este mensaje`
+                    : appInfo(target.id).kind === "cli"
+                      ? `Enviárselo a ${target.name} aquí`
+                      : `Copiar para ${target.name}`}
                 </button>
                 <button
                   className="link"
