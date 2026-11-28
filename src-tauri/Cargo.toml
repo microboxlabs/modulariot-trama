@@ -28,3 +28,10 @@ tokio = { version = "1", features = ["net", "io-util", "io-std", "time", "sync",
 
 [dev-dependencies]
 rmcp = { version = "=3.10.0", default-features = false, features = ["client", "server", "base64", "transport-io"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSLocale", "NSError", "NSArray", "NSSet", "NSBundle", "NSDictionary", "NSObject", "block2"] }
+objc2-speech = { version = "=0.3.2", default-features = false, features = ["std", "block2", "SFSpeechRecognizer", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFTranscription", "objc2-avf-audio"] }
+objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "block2", "AVAudioEngine", "AVAudioNode", "AVAudioIONode", "AVAudioMixerNode", "AVAudioBuffer", "AVAudioFormat", "AVAudioTime", "AVAudioTypes", "AVAudioApplication"] }

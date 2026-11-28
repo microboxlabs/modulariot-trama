@@ -2,6 +2,7 @@ use tauri::Manager;
 mod ai;
 pub mod apps;
 mod attachments;
+pub mod dictation;
 pub mod mcp;
 mod prefs;
 mod projects;
@@ -68,6 +69,9 @@ pub fn run() {
             projects::board_write,
             projects::board_delete,
             prefs::ai_prefs_write,
+            dictation::dictation_start,
+            dictation::dictation_stop,
+            dictation::dictation_settings,
             mcp::host::mcp_ready,
             mcp::host::mcp_reply,
             mcp::host::mcp_bridge
