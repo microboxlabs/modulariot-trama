@@ -171,7 +171,10 @@ pub fn router(app: Arc<App>) -> Router {
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
         .max_age(Duration::from_secs(600));
-    let origins: Vec<HeaderValue> = config.cors_origins.iter().filter(|o| !o.is_empty()).filter_map(|o| HeaderValue::from_str(o.trim()).ok()).collect();
+    let mut origins: Vec<HeaderValue> = config.cors_origins.iter().filter(|o| !o.is_empty()).filter_map(|o| HeaderValue::from_str(o.trim()).ok()).collect();
+    if origins.is_empty() && config.dev_auth {
+        origins = ["http://localhost:1420", "tauri://localhost"].into_iter().map(HeaderValue::from_static).collect();
+    }
     if !origins.is_empty() {
         cors = cors.allow_origin(AllowOrigin::list(origins));
     }
