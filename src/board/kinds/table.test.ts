@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Reading } from "../../live/data";
-import { kind as table, MAX_ROWS, type TableModel, type TableSpec } from "./table";
+import { actionUrl, fillTemplate, kind as table, MAX_ROWS, type TableModel, type TableSpec } from "./table";
 import type { Frame } from "./types";
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -44,7 +44,7 @@ const units = (temps: Record<string, string>) => reading(Object.entries(temps).m
 
 describe("table spec", () => {
   it("fills defaults and refuses unknown fields", () => {
-    expect(parseSpec("table", {})).toEqual({ spec: { key: null, value: null, columns: null, sort: null, desc: true, label: "", unit: "", decimals: null, rules: [] } });
+    expect(parseSpec("table", {})).toEqual({ spec: { key: null, value: null, columns: null, sort: null, desc: true, label: "", unit: "", decimals: null, rules: [], formats: [], actions: [] } });
     expect(parseSpec("table", { color: "red" })).toHaveProperty("problem");
     expect(parseSpec("table", { columns: [] })).toHaveProperty("problem");
   });
@@ -179,5 +179,83 @@ describe("table scroll", () => {
     table.update(m, units({ a: "1", b: "2" }), spec(), 1);
     table.draw(fakeCtx(), m, spec(), frame({ t: 30, reduced: true }));
     expect(m.top).toBe(0);
+  });
+});
+
+describe("table formats", () => {
+  const rules = [{ min: 8, max: null, state: "critico" as const }, { min: 6, max: 8, state: "aviso" as const }];
+
+  it("gives each formatted cell its state and counts them in the summary", () => {
+    const sp = spec({ formats: [{ column: "temp", rules, display: "bar", tone: false }] });
+    const m = table.update(null, units({ a: "9", b: "7", c: "1" }), sp, 0);
+    const ti = m.cols.findIndex((c) => c.name === "temp");
+    expect(["a", "b", "c"].map((k) => m.rows.get(k)!.cellStates[ti])).toEqual(["critico", "aviso", null]);
+    expect(m.extents.get("temp")).toEqual([0, 9]);
+    expect(table.summary(m, sp)).toContain("temp: 1 en crítico, 1 en aviso");
+    expect(() => table.draw(fakeCtx(), m, sp, frame({ t: 10 }))).not.toThrow();
+  });
+
+  it("keeps one tone per distinct value across readings", () => {
+    const sp = spec({ formats: [{ column: "zona", rules: [], display: "text", tone: true }] });
+    const rows = (zonas: string[]) => reading(zonas.map((zona, i) => ({ unidad: `U${i}`, zona, temp: "1" })));
+    const m = table.update(null, rows(["Sur", "Norte"]), sp, 0);
+    const tones = m.tones.get("zona")!;
+    const norte = tones.color("Norte");
+    table.update(m, rows(["Centro", "Norte", "Sur"]), sp, 1);
+    expect(tones.color("Norte")).toBe(norte);
+    expect(tones.slot("Norte")).toBe(0);
+    expect(tones.slot("Centro")).toBe(2);
+  });
+
+  it("refuses non-http links, more than four actions and unknown format fields", () => {
+    const open = (url: string) => ({ label: "Abrir", kind: "open_url", url });
+    expect(parseSpec("table", { actions: [open("javascript:alert(1)")] })).toHaveProperty("problem");
+    expect(parseSpec("table", { actions: [open("https://example.com/{unidad}")] })).toHaveProperty("spec");
+    expect(parseSpec("table", { actions: Array.from({ length: 5 }, () => open("https://example.com/")) })).toHaveProperty("problem");
+    expect(parseSpec("table", { formats: [{ column: "temp", color: "#f00" }] })).toHaveProperty("problem");
+  });
+});
+
+describe("table row actions", () => {
+  it("fills templates, encoding URL values and refusing unknown columns", () => {
+    const row = { unidad: "U 10/b", zona: "Sur" };
+    expect(fillTemplate("{unidad} en {zona}", row, false)).toBe("U 10/b en Sur");
+    expect(actionUrl("https://example.com/u/{unidad}?z={zona}", row)).toBe("https://example.com/u/U%2010%2Fb?z=Sur");
+    expect(actionUrl("https://example.com/{falta}", row)).toBeNull();
+    expect(actionUrl("http{unidad}", { unidad: "javascript:1" })).toBeNull();
+  });
+
+  const actSpec = (actions: TableSpec["actions"]) => spec({ actions });
+  const actAt = (m: TableModel) => ({ x: 520 - 20, y: 32 + 24 + 22 * 0.5 + 22 * m.order.indexOf("b") });
+
+  it("shows the button on the hovered row and runs the only action", () => {
+    const sp = actSpec([{ label: "Abrir", kind: "open_url", url: "https://example.com/u/{unidad}" }]);
+    const m = table.update(null, units({ a: "1", b: "2" }), sp, 0);
+    const f = frame({ t: 10, edit: false });
+    expect(table.hit(m, sp, f, actAt(m))).toBe("act:b");
+    expect(table.hit(m, sp, f, { x: 30, y: actAt(m).y })).toBe("row:b");
+    expect(table.click!(m, sp, f, actAt(m))).toEqual({ kind: "open_url", url: "https://example.com/u/b" });
+    expect(() => table.draw(fakeCtx(), m, sp, frame({ t: 10, hover: actAt(m) }))).not.toThrow();
+  });
+
+  it("offers a menu with the row attach while editing, naming only the key", () => {
+    const sp = actSpec([{ label: "Copiar", kind: "copy", text: "{unidad}: {temp}" }]);
+    const m = table.update(null, units({ a: "1", b: "2" }), sp, 0);
+    const r = table.click!(m, sp, frame({ t: 10, edit: true }), actAt(m));
+    expect(r).toEqual({
+      kind: "menu",
+      items: [
+        { label: "Copiar", action: { kind: "copy", text: "b: 2" }, hint: undefined },
+        { label: "Agregar fila a la conversación", action: { kind: "attach_row", column: "unidad", key: "b" } },
+      ],
+    });
+  });
+
+  it("has no button without actions in view mode, and only the attach while editing", () => {
+    const sp = spec();
+    const m = table.update(null, units({ a: "1", b: "2" }), sp, 0);
+    expect(table.hit(m, sp, frame({ t: 10 }), actAt(m))).toBe("row:b");
+    expect(table.click!(m, sp, frame({ t: 10, edit: true }), actAt(m))).toEqual({ kind: "attach_row", column: "unidad", key: "b" });
+    expect(table.click!(m, spec({ key: null }), frame({ t: 10, edit: true }), actAt(m))).toBe(false);
   });
 });

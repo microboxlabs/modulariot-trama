@@ -132,6 +132,9 @@
 .live-form .rule-remove:hover { background: var(--hover); color: var(--ink); }
 .live-form .rule-add { align-self: flex-start; padding: 4px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--accentText); }
 .live-form .rule-add:hover { background: var(--hover); }
+.live-form .column-format { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+.live-form .column-format .rules { padding-left: 12px; }
+.live-form .rule.row-action { grid-template-columns: 1fr 1fr 2fr 28px; }
 
 .agent-flash { animation: agent-flash 520ms var(--ease-out); }
 @keyframes agent-flash {

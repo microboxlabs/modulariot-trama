@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { allowedEntries, type BoardAction, type BoardMode } from "../../board/access";
 import type { NodeRef } from "../../board/attach";
@@ -10,6 +10,8 @@ import { metaLine } from "../../board/querynode";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
 import { shownStatus, type LiveClient } from "../../live/client";
+import type { NodeAction } from "../../board/kinds/types";
+import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
 import { compatible } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
@@ -79,11 +81,20 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   useSyncExternalStore(live.subscribe, () => live.version);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
+  const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
+
+  const runAction = useCallback((id: string, a: NodeAction, x: number, y: number) => {
+    if (a.kind === "open_url") openExternal(a.url);
+    else if (a.kind === "copy") navigator.clipboard.writeText(a.text).then(() => onToast("Copiado"), () => onToast("No se pudo copiar."));
+    else if (a.kind === "attach_row") onAttach([{ nodeId: id, row: { column: a.column, key: a.key } }]);
+    else setActionMenu({ id, x, y, items: a.items });
+  }, [onAttach, onToast]);
 
   useEffect(() => {
     view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
     view.onBoardMenu = (at, x, y) => setBoardMenu({ at, x, y });
     view.onNodeOpen = onEdit;
+    view.onNodeAction = runAction;
     view.connectionOf = (id) => {
       const list = live.connections;
       if (!list) return undefined;
@@ -101,9 +112,10 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
       view.onNodeMenu = null;
       view.onBoardMenu = null;
       view.onNodeOpen = null;
+      view.onNodeAction = null;
       view.queryStale = () => false;
     };
-  }, [view, live, store, onEdit]);
+  }, [view, live, store, onEdit, runAction]);
   useLayoutEffect(() => view.refreshOverlays());
 
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
@@ -181,6 +193,20 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
               { label: "Nueva nota", run: () => view.addNoteAt(boardMenu.at) },
             ]}
             onClose={() => setBoardMenu(null)}
+          />
+        </div>
+      )}
+      {actionMenu && (
+        <div className="node-menu" style={{ left: Math.min(actionMenu.x, window.innerWidth - 248), top: Math.min(actionMenu.y, window.innerHeight - 200) }}>
+          <Menu
+            label="Acciones de la fila"
+            items={actionMenu.items.map((it) => ({
+              label: it.label,
+              hint: it.hint,
+              disabled: !it.action,
+              run: () => it.action && runAction(actionMenu.id, it.action, actionMenu.x, actionMenu.y),
+            }))}
+            onClose={() => setActionMenu(null)}
           />
         </div>
       )}

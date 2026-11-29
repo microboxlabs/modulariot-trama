@@ -36,7 +36,16 @@ export interface Frame {
   reduced: boolean;
   /** Pointer in node-local units while it is over the node in near view. */
   hover: { x: number; y: number } | null;
+  /** The board takes edits; actions that change the board or the composer need it. */
+  edit?: boolean;
 }
+
+/** Something a click on a view asks the app to do outside the canvas. */
+export type NodeAction =
+  | { kind: "open_url"; url: string }
+  | { kind: "copy"; text: string }
+  | { kind: "attach_row"; column: string; key: string }
+  | { kind: "menu"; items: { label: string; action: NodeAction | null; hint?: string }[] };
 
 /**
  * What the registry knows of a kind before its drawing code loads: enough to
@@ -76,8 +85,8 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   draw(ctx: CanvasRenderingContext2D, model: M, spec: S, frame: Frame): boolean;
   /** Key of what is under the pointer (a point, a value), or null; the view redraws when it changes. */
   hit(model: M, spec: S, frame: Frame, p: { x: number; y: number }): string | null;
-  /** Handles a click on the node in near view; returns true when the drawing changed. */
-  click?(model: M, spec: S, frame: Frame, p: { x: number; y: number }): boolean;
+  /** Handles a click on the node in near view; true when the drawing changed, or an action for the app to run. */
+  click?(model: M, spec: S, frame: Frame, p: { x: number; y: number }): boolean | NodeAction;
   /** Scrolls the content by `dy` world units in near view; returns false when it cannot scroll that way, so the board pans. */
   scroll?(model: M, spec: S, frame: Frame, dy: number): boolean;
   /** One line of text describing what the node shows, for the agent and assistive tech. */

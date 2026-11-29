@@ -1,12 +1,30 @@
+import { scaleLinear } from "d3-scale";
 import { z } from "zod";
 import { cellText, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
-import { rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
+import { categorical, KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
+import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
-import type { Frame, LiveKind } from "./types";
+import type { Frame, LiveKind, NodeAction } from "./types";
+
+const formatSchema = z.strictObject({
+  column: z.string().min(1),
+  rules: rulesSchema,
+  display: z.enum(["text", "bar"]).default("text"),
+  tone: z.boolean().default(false),
+});
+
+const label = z.string().trim().min(1).max(40);
+const template = z.string().trim().min(1).max(500);
+const actionSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ label, kind: z.literal("open_url"), url: template.regex(/^https?:\/\/[^\s]/i, "url must start with http:// or https://") }),
+  z.strictObject({ label, kind: z.literal("copy"), text: template }),
+]);
+
+export type ColumnFormat = z.output<typeof formatSchema>;
+export type RowAction = z.output<typeof actionSchema>;
 
 const spec = z.strictObject({
   key: z.string().min(1).nullable().default(null),
@@ -18,6 +36,8 @@ const spec = z.strictObject({
   unit: z.string().max(16).default(""),
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   rules: rulesSchema,
+  formats: z.array(formatSchema).max(12).default([]),
+  actions: z.array(actionSchema).max(4).default([]),
 });
 
 export type TableSpec = z.output<typeof spec>;
@@ -38,6 +58,10 @@ interface TRow {
   sortable: SortValue[];
   value: number | null;
   state: State | null;
+  /** State of each cell whose column has rules. */
+  cellStates: (State | null)[];
+  /** The row as read, for action templates. */
+  row: Row;
   /** Seconds when each cell last changed. */
   changedAt: number[];
   bornAt: number;
@@ -65,6 +89,10 @@ export interface TableModel {
   top: number;
   topNow: number;
   missing: string | null;
+  /** Colour per distinct value of each toned column, kept across readings. */
+  tones: Map<string, KeyColors>;
+  /** Smallest and largest number of each bar column. */
+  extents: Map<string, [number, number]>;
 }
 
 /** Rows read from a reading; more are counted but not shown. */
@@ -89,6 +117,8 @@ function emptyModel(missing: string | null): TableModel {
     top: 0,
     topNow: 0,
     missing,
+    tones: new Map(),
+    extents: new Map(),
   };
 }
 
@@ -120,6 +150,8 @@ function keysOf(rows: readonly Row[], s: TableSpec, cols: Col[]): string[] {
   });
 }
 
+const formatOf = (s: TableSpec, column: string) => s.formats.find((f) => f.column === column);
+
 function buildRow(key: string, row: Row, cols: Col[], s: TableSpec, old: TRow | undefined, t: number, animate: boolean): TRow {
   const raw = cols.map((c) => cellText(row[c.name]));
   const changedAt = raw.map((text, i) => {
@@ -133,6 +165,11 @@ function buildRow(key: string, row: Row, cols: Col[], s: TableSpec, old: TRow | 
     sortable: cols.map((c) => sortableOf(row[c.name], c.type)),
     value,
     state: stateOfValue(value, s.rules),
+    cellStates: cols.map((c) => {
+      const f = formatOf(s, c.name);
+      return f?.rules.length ? stateOfValue(toNumber(row[c.name]), f.rules) : null;
+    }),
+    row,
     changedAt,
     bornAt: !old && animate ? t : (old?.bornAt ?? -Infinity),
   };
@@ -181,6 +218,72 @@ function timeSpans(r: Reading, cols: Col[]): Set<string> {
   return out;
 }
 
+function extentsOf(rows: readonly Row[], s: TableSpec, cols: Col[]): Map<string, [number, number]> {
+  const out = new Map<string, [number, number]>();
+  for (const f of s.formats) {
+    if (f.display !== "bar" || !cols.some((c) => c.name === f.column)) continue;
+    let lo = 0;
+    let hi = 0;
+    for (const row of rows) {
+      const v = toNumber(row[f.column]);
+      if (v === null) continue;
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+    out.set(f.column, [lo, hi]);
+  }
+  return out;
+}
+
+/** `tpl` with each `{column}` replaced by that cell; null when a column is not in the row. */
+export function fillTemplate(tpl: string, row: Row, encode: boolean): string | null {
+  let missing = false;
+  const out = tpl.replace(/\{([^{}]+)\}/g, (_, name: string) => {
+    if (!(name in row)) {
+      missing = true;
+      return "";
+    }
+    const text = cellText(row[name]);
+    return encode ? encodeURIComponent(text) : text;
+  });
+  return missing ? null : out;
+}
+
+/** The URL an open_url action opens for `row`, or null when it is not an http(s) URL. */
+export function actionUrl(tpl: string, row: Row): string | null {
+  const filled = fillTemplate(tpl, row, true);
+  if (!filled) return null;
+  try {
+    const url = new URL(filled);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function actionOf(a: RowAction, row: Row): NodeAction | null {
+  if (a.kind === "open_url") {
+    const url = actionUrl(a.url, row);
+    return url ? { kind: "open_url", url } : null;
+  }
+  const text = fillTemplate(a.text, row, false);
+  return text === null ? null : { kind: "copy", text };
+}
+
+const ATTACH_ROW = "Agregar fila a la conversación";
+
+/** The actions of a row: the declared ones, then attaching the row while the board takes edits and has a key column. */
+export function rowActions(s: TableSpec, row: TRow, f: Frame): { label: string; action: NodeAction | null; hint?: string }[] {
+  const out: { label: string; action: NodeAction | null; hint?: string }[] = s.actions.map((a) => {
+    const action = actionOf(a, row.row);
+    return { label: a.label, action, hint: action ? undefined : "Falta una columna o el enlace no es válido" };
+  });
+  if (f.edit && s.key) out.push({ label: ATTACH_ROW, action: { kind: "attach_row", column: s.key, key: keyText(row.row[s.key]) } });
+  return out;
+}
+
+const actionCount = (s: TableSpec, f: Frame) => s.actions.length + (f.edit && s.key ? 1 : 0);
+
 function update(prev: TableModel | null, r: Reading, s: TableSpec, t: number): TableModel {
   const missing = missingColumn(r, [s.key, s.value, s.sort, ...(s.columns ?? [])]);
   if (missing) return emptyModel(missing);
@@ -202,6 +305,13 @@ function update(prev: TableModel | null, r: Reading, s: TableSpec, t: number): T
   m.rows = next;
   m.total = r.rows.length;
   m.longTimes = timeSpans(r, cols);
+  m.extents = extentsOf(rows, s, cols);
+  for (const f of s.formats) {
+    if (!f.tone) continue;
+    let tones = m.tones.get(f.column);
+    if (!tones) m.tones.set(f.column, (tones = new KeyColors()));
+    for (const v of [...new Set(rows.map((row) => cellText(row[f.column])))].sort((a, b) => a.localeCompare(b, "es"))) tones.slot(v);
+  }
   m.lastChange = lastChange;
   if (!m.userSort) {
     m.sortBy = s.sort ?? s.value;
@@ -237,9 +347,12 @@ interface Layout {
   bottom: number;
   /** Height of the row area below the header. */
   areaH: number;
+  /** Left edge of the row actions button; Infinity without actions. */
+  actX: number;
 }
 
 const COL_PAD = 10;
+const ACT = 18;
 const MAX_COL_W = 220;
 const MIN_COL_W = 44;
 
@@ -295,7 +408,8 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   const bottom = f.body.y + f.body.h - 18;
   const areaH = Math.max(0, bottom - top - headH);
   const fits = Math.floor(areaH / rowH);
-  return { x, top, headH, rowH, size, cols, dot, fits, bottom, areaH };
+  const actX = actionCount(s, f) ? f.body.x + f.body.w - ACT - 12 : Infinity;
+  return { x, top, headH, rowH, size, cols, dot, fits, bottom, areaH, actX };
 }
 
 /** Index in the sort order of the row under `p`, taking the scroll into account. */
@@ -341,7 +455,8 @@ function hovered(m: TableModel, L: Layout, p: { x: number; y: number } | null): 
   }
   const i = rowIndexAt(m, L, p);
   if (i === null) return null;
-  for (const mk of m.marks.all()) if (mk.phase !== "exit" && Math.round(mk.v.y) === i) return `row:${mk.key}`;
+  const onAct = p.x >= L.actX - 2;
+  for (const mk of m.marks.all()) if (mk.phase !== "exit" && Math.round(mk.v.y) === i) return `${onAct ? "act" : "row"}:${mk.key}`;
   return null;
 }
 
@@ -385,6 +500,48 @@ function rowBackground(ctx: CanvasRenderingContext2D, row: TRow, y: number, L: L
   ctx.fillRect(x, y + L.rowH - f.px, w, f.px);
 }
 
+/** Bar, state tint and dot, or tone pill of a formatted cell; returns how far the text moves right. */
+function cellFormat(ctx: CanvasRenderingContext2D, m: TableModel, row: TRow, c: { i: number; x: number; w: number }, fmt: ColumnFormat, y: number, L: Layout, f: Frame): number {
+  const col = m.cols[c.i];
+  const state = row.cellStates[c.i];
+  const inner = { x: c.x + 3, y: y + 3, w: c.w - 6, h: L.rowH - 6 };
+  const extent = m.extents.get(col.name);
+  const v = toNumber(row.row[col.name]);
+  if (fmt.display === "bar" && extent && v !== null && extent[1] > extent[0]) {
+    const x = scaleLinear().domain(extent).range([inner.x, inner.x + inner.w]);
+    const x0 = x(0);
+    const x1 = x(v);
+    ctx.fillStyle = withAlpha(state ? stateColor(state) : categorical(0), 0.22);
+    ctx.fillRect(Math.min(x0, x1), inner.y + 1, Math.max(f.px, Math.abs(x1 - x0)), inner.h - 2);
+  } else if (state && state !== "ok") {
+    ctx.fillStyle = withAlpha(stateColor(state), 0.12);
+    ctx.fillRect(inner.x, inner.y, inner.w, inner.h);
+  }
+  let shift = 0;
+  if (state) {
+    ctx.fillStyle = stateColor(state);
+    ctx.beginPath();
+    ctx.arc(c.x + 7, y + L.rowH / 2, 3, 0, Math.PI * 2);
+    ctx.fill();
+    shift = 5;
+  }
+  const tones = fmt.tone ? m.tones.get(col.name) : undefined;
+  if (tones && row.raw[c.i]) {
+    const color = tones.color(row.raw[c.i]);
+    const w = Math.min(c.w - COL_PAD * 2 - shift + 4, ctx.measureText(row.raw[c.i]).width + 18);
+    ctx.fillStyle = withAlpha(color, 0.16);
+    ctx.beginPath();
+    ctx.roundRect(c.x + COL_PAD + shift - 4, y + 4, w, L.rowH - 8, (L.rowH - 8) / 2);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(c.x + COL_PAD + shift + 3, y + L.rowH / 2, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    shift += 10;
+  }
+  return shift;
+}
+
 function drawCells(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, row: TRow, y: number, L: Layout, f: Frame) {
   ctx.font = font(L.size, 500);
   for (const c of L.cols) {
@@ -394,10 +551,12 @@ function drawCells(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, r
       ctx.fillRect(c.x + 2, y + 2, c.w - 4, L.rowH - 4);
     }
     const col = m.cols[c.i];
+    const fmt = formatOf(s, col.name);
+    const shift = fmt ? cellFormat(ctx, m, row, c, fmt, y, L, f) : 0;
     const right = col.type === "number";
-    ctx.fillStyle = col.name === s.value || col.name === s.key ? THEME.ink : THEME.muted;
+    ctx.fillStyle = col.name === s.value || col.name === s.key || fmt?.tone ? THEME.ink : THEME.muted;
     ctx.textAlign = right ? "right" : "left";
-    ctx.fillText(fit(ctx, cellLabel(m, s, row, c.i), c.w - COL_PAD * 2), right ? c.x + c.w - COL_PAD : c.x + COL_PAD, y + L.rowH / 2);
+    ctx.fillText(fit(ctx, cellLabel(m, s, row, c.i), c.w - COL_PAD * 2 - shift), right ? c.x + c.w - COL_PAD : c.x + COL_PAD + shift, y + L.rowH / 2);
   }
   ctx.textAlign = "left";
   if (L.dot && row.state) {
@@ -421,7 +580,7 @@ function drawRows(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, L:
     if (y > L.top + L.headH + L.areaH || y + L.rowH < L.top + L.headH) continue;
     const row = m.rows.get(mk.key);
     if (!row) continue;
-    const hot = hover === `row:${mk.key}`;
+    const hot = hover === `row:${mk.key}` || hover === `act:${mk.key}`;
     if (hot) hoverY = y;
     ctx.save();
     ctx.globalAlpha *= mk.alpha;
@@ -448,9 +607,12 @@ function rowTip(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, L: L
   const row = m.rows.get(key);
   if (!row) return null;
   ctx.font = font(L.size, 500);
-  const cut = L.cols.length < m.cols.length || L.cols.some((c) => ctx.measureText(cellLabel(m, s, row, c.i)).width > c.w - COL_PAD * 2);
+  const cut = L.cols.length < m.cols.length || L.cols.some((c) => ctx.measureText(cellLabel(m, s, row, c.i)).width > c.w - COL_PAD * 2 - (row.cellStates[c.i] ? 5 : 0));
   if (!cut) return null;
-  const lines = m.cols.map((c, i) => ({ label: c.name, value: cellLabel(m, s, row, i) || "—" })).slice(0, 12);
+  const lines: TipLine[] = m.cols.map((c, i) => {
+    const st = row.cellStates[i];
+    return { label: c.name, value: (cellLabel(m, s, row, i) || "—") + (st ? ` · ${STATE_LABEL[st]}` : ""), color: st ? stateColor(st) : undefined };
+  }).slice(0, 12);
   if (row.state) lines.push({ label: "Estado", value: STATE_LABEL[row.state] });
   return { title: s.key ? row.key : "Fila", lines };
 }
@@ -468,6 +630,61 @@ function scrollBar(ctx: CanvasRenderingContext2D, m: TableModel, L: Layout, f: F
   ctx.fill();
 }
 
+/** The row actions button at the right of the hovered row: the single action's icon, or "⋯" for a menu. */
+function drawActButton(ctx: CanvasRenderingContext2D, s: TableSpec, L: Layout, f: Frame, y: number, hot: boolean) {
+  if (y + L.rowH / 2 < L.top + L.headH || y + L.rowH / 2 > L.top + L.headH + L.areaH) return;
+  const x = L.actX;
+  const size = Math.min(ACT, L.rowH - 4);
+  const top = y + (L.rowH - size) / 2;
+  ctx.save();
+  ctx.fillStyle = THEME.card;
+  ctx.beginPath();
+  ctx.roundRect(x, top, size, size, 5);
+  ctx.fill();
+  if (hot) {
+    ctx.fillStyle = THEME.active;
+    ctx.fill();
+  }
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},${hot ? 0.22 : 0.12})`;
+  ctx.lineWidth = f.px;
+  ctx.stroke();
+  const cx = x + size / 2;
+  const cy = top + size / 2;
+  ctx.strokeStyle = ctx.fillStyle = hot ? THEME.ink : THEME.muted;
+  ctx.lineWidth = 1.3;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const only = actionCount(s, f) === 1 ? (s.actions[0]?.kind ?? "attach_row") : "menu";
+  ctx.beginPath();
+  if (only === "menu") {
+    for (const dx of [-4, 0, 4]) {
+      ctx.moveTo(cx + dx + 1, cy);
+      ctx.arc(cx + dx, cy, 1, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  } else if (only === "open_url") {
+    ctx.moveTo(cx - 3.5, cy + 3.5);
+    ctx.lineTo(cx + 3.5, cy - 3.5);
+    ctx.moveTo(cx - 1, cy - 3.5);
+    ctx.lineTo(cx + 3.5, cy - 3.5);
+    ctx.lineTo(cx + 3.5, cy + 1);
+    ctx.stroke();
+  } else if (only === "copy") {
+    ctx.roundRect(cx - 4, cy - 2, 6, 6, 1.2);
+    ctx.moveTo(cx - 2, cy - 4);
+    ctx.lineTo(cx + 4, cy - 4);
+    ctx.lineTo(cx + 4, cy + 2);
+    ctx.stroke();
+  } else {
+    ctx.moveTo(cx - 4, cy);
+    ctx.lineTo(cx + 4, cy);
+    ctx.moveTo(cx, cy - 4);
+    ctx.lineTo(cx, cy + 4);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawNear(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): boolean {
   const L = layoutOf(ctx, m, s, f);
   const scrolling = stepScroll(m, L, f);
@@ -477,6 +694,7 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   scrollBar(ctx, m, L, f);
   const foot = footText(m, L);
   if (foot) cornerNote(ctx, foot, f);
+  if (hover && hoverY !== null && Number.isFinite(L.actX)) drawActButton(ctx, s, L, f, hoverY, hover.startsWith("act:"));
   if (hover?.startsWith("row:") && hoverY !== null) {
     const tip = rowTip(ctx, m, s, L, hover.slice(4));
     const last = L.cols.at(-1);
@@ -578,10 +796,16 @@ export const kind: LiveKind<TableSpec, TableModel> = {
   id: "table",
   label: "Tabla viva",
   category: "Tablas",
-  description: "Filas que se reordenan y destacan lo que cambió en cada lectura",
+  description: "Filas que se reordenan y destacan lo que cambió; colores por columna y acciones por fila",
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
-    spec: { key: "unidad", value: "temperatura", columns: null, sort: null, desc: true, label: "Unidades refrigeradas", unit: "°C", decimals: null, rules: [{ min: 8, max: null, state: "critico" }, { min: 6, max: 8, state: "aviso" }] },
+    spec: { key: "unidad", value: "temperatura", columns: null, sort: null, desc: true, label: "Unidades refrigeradas", unit: "°C", decimals: null, rules: [],
+      formats: [
+        { column: "temperatura", rules: [{ min: 8, max: null, state: "critico" }, { min: 6, max: 8, state: "aviso" }], display: "bar", tone: false },
+        { column: "zona", rules: [], display: "text", tone: true },
+      ],
+      actions: [{ label: "Abrir ficha", kind: "open_url", url: "https://example.com/unidades/{unidad}" }, { label: "Copiar unidad", kind: "copy", text: "{unidad}" }],
+    },
   }),
   icon: "M2 3h12v10H2zM2 6.5h12M2 9.75h12M6.5 6.5V13",
   roles: [
@@ -604,6 +828,13 @@ export const kind: LiveKind<TableSpec, TableModel> = {
     const ctx = measureCtx();
     if (!ctx || m.missing || detail(f) === "far") return false;
     const h = hovered(m, layoutOf(ctx, m, s, f), p);
+    if (h?.startsWith("act:")) {
+      const row = m.rows.get(h.slice(4));
+      if (!row) return false;
+      const items = rowActions(s, row, f);
+      if (items.length === 1) return items[0].action ?? false;
+      return items.length ? { kind: "menu", items } : false;
+    }
     if (!h?.startsWith("col:")) return false;
     const name = h.slice(4);
     m.desc = m.sortBy === name ? !m.desc : true;
@@ -636,6 +867,17 @@ export const kind: LiveKind<TableSpec, TableModel> = {
       .map(([st, n]) => `${n} en ${STATE_LABEL[st].toLowerCase()}`);
     const capped = m.total > m.rows.size ? ` (de ${num(m.total)} leídas)` : "";
     const tail = states.length ? `; ${states.join(", ")}` : "";
-    return `${name}: ${num(m.rows.size)} filas${capped}${by}; primeras: ${first.join(", ")}${tail}.`;
+    const cells = s.formats.flatMap((fmt) => {
+      const i = m.cols.findIndex((c) => c.name === fmt.column);
+      if (i < 0 || !fmt.rules.length) return [];
+      const counts = (["critico", "aviso"] as const)
+        .map((st) => [st, [...m.rows.values()].filter((r) => r.cellStates[i] === st).length] as const)
+        .filter(([, n]) => n > 0)
+        .map(([st, n]) => `${n} en ${STATE_LABEL[st].toLowerCase()}`);
+      return counts.length ? [`${fmt.column}: ${counts.join(", ")}`] : [];
+    });
+    const cellTail = cells.length ? `; ${cells.join("; ")}` : "";
+    const acts = s.actions.length ? `; acciones por fila: ${s.actions.map((a) => a.label).join(", ")}` : "";
+    return `${name}: ${num(m.rows.size)} filas${capped}${by}; primeras: ${first.join(", ")}${tail}${cellTail}${acts}.`;
   },
 };
