@@ -901,6 +901,39 @@ function moving(m: MapModel, f: Frame): boolean {
   return false;
 }
 
+type FootAt = { level: Detail; box: Box; geo: GeoProjection | null };
+
+function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project }): boolean {
+  const { level, box, geo, p } = at;
+  let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
+  const marks = marksOf(m, s, p, f);
+  m.bubbles = [];
+  if (level === "far") {
+    m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
+    drawClusters(ctx, marks, f);
+    return busy;
+  }
+  drawTrails(ctx, marks, s, p, f);
+  const fold = foldOverlaps(m, marks, markRadius(level, f), f);
+  const alone = fold.dots.filter((k) => !k.e.clustered);
+  m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
+  m.bubbles = fold.bubbles;
+  const out = drawMarks(ctx, fold.dots, level, f, m.sel);
+  drawBubbles(ctx, fold.bubbles, f);
+  busy ||= out.busy || fold.busy;
+  if (level === "near") drawLabels(ctx, alone, out.r, box);
+  return busy;
+}
+
+function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame, at: FootAt & { tiles: Tiles | null }) {
+  const { level, box, geo, tiles } = at;
+  if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
+  else if (geo) {
+    scaleBar(ctx, geo, box, f);
+    cornerNote(ctx, footNote(m, false), f);
+  } else tileNote(ctx, footNote(m, true), box);
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame): boolean {
   if (m.missing) {
     missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
@@ -920,30 +953,10 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
-  let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
-  const marks = marksOf(m, s, p, f);
-  m.bubbles = [];
-  if (level === "far") {
-    m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
-    drawClusters(ctx, marks, f);
-  } else {
-    drawTrails(ctx, marks, s, p, f);
-    const fold = foldOverlaps(m, marks, markRadius(level, f), f);
-    const alone = fold.dots.filter((k) => !k.e.clustered);
-    m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
-    m.bubbles = fold.bubbles;
-    const out = drawMarks(ctx, fold.dots, level, f, m.sel);
-    drawBubbles(ctx, fold.bubbles, f);
-    busy ||= out.busy || fold.busy;
-    if (level === "near") drawLabels(ctx, alone, out.r, box);
-  }
+  const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p });
   ctx.restore();
   ctx.globalAlpha = 1;
-  if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
-  else if (geo) {
-    scaleBar(ctx, geo, box, f);
-    cornerNote(ctx, footNote(m, false), f);
-  } else tileNote(ctx, footNote(m, true), box);
+  drawFoot(ctx, m, f, { level, box, geo, tiles });
   m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
   const bubble = level === "far" ? null : bubbleAt(m, f.hover);
   const hover = level === "far" || bubble ? null : hoverKey(m, f.hover, f);

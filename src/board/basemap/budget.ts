@@ -21,7 +21,7 @@ export interface Seen {
  */
 export function plan(alive: ReadonlySet<string>, seen: ReadonlyMap<string, Seen>, t: number, max = MAX_LIVE): Set<string> {
   const wanted = [...seen].filter(([, s]) => s.wanted).map(([id]) => id);
-  const order = [...wanted.filter((id) => alive.has(id)), ...wanted.filter((id) => !alive.has(id)).sort()];
+  const order = [...wanted.filter((id) => alive.has(id)), ...wanted.filter((id) => !alive.has(id)).sort((a, b) => a.localeCompare(b))];
   const lingering = [...alive]
     .filter((id) => {
       const s = seen.get(id);
