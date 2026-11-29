@@ -3,7 +3,7 @@ import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
 import { detail, Marks } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -256,7 +256,7 @@ const ends = (key: string): [string, string] => {
 
 function nodeColor(m: SankeyModel, name: string): string {
   const n = m.nodes.get(name);
-  return n?.root ? m.colors.color(name) : THEME.brandInk;
+  return n?.root ? m.colors.color(name) : THEME.muted;
 }
 
 /** Whether a link or node is part of what the pointer is on. */
@@ -326,11 +326,11 @@ function drawLabels(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec
     ctx.font = font(11, 600);
     ctx.fillStyle = THEME.ink;
     const showValue = near && h >= 6;
-    ctx.fillText(fit(ctx, n.key, Math.min(room, box.w * 0.3)), x, showValue ? cy - 6 : cy);
+    haloText(ctx, fit(ctx, n.key, Math.min(room, box.w * 0.3)), x, showValue ? cy - 6 : cy);
     if (showValue) {
       ctx.font = font(10, 500);
       ctx.fillStyle = THEME.muted;
-      ctx.fillText(withUnit(num(n.v.v, m.decimals), s.unit), x, cy + 7);
+      haloText(ctx, withUnit(num(n.v.v, m.decimals), s.unit), x, cy + 7);
     }
   }
   ctx.globalAlpha = 1;

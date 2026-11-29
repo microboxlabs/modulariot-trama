@@ -330,10 +330,13 @@ function drawTicks(ctx: CanvasRenderingContext2D, m: HeatmapModel, L: Layout) {
   ctx.fillStyle = THEME.faint;
   ctx.textBaseline = "top";
   ctx.textAlign = "center";
+  let right = -Infinity;
   for (const tk of scale.ticks(Math.max(2, Math.floor(L.w / 90)))) {
     const text = bucketLabel(tk.getTime(), m.step);
     const half = ctx.measureText(text).width / 2;
     const x = Math.max(L.x + half, Math.min(L.x + L.w - half, scale(tk)));
+    if (x - half < right + 8) continue;
+    right = x + half;
     ctx.fillText(text, x, L.y + L.h + 6);
   }
   ctx.textAlign = "left";

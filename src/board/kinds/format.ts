@@ -52,6 +52,6 @@ export const full = TIME.format("%e %b, %H:%M:%S");
 export function bucketLabel(ms: number, stepMs: number): string {
   const d = new Date(ms);
   if (stepMs >= 86_400_000) return dayMonth(d);
-  if (stepMs >= 60_000) return hm(d);
+  if (stepMs >= 60_000 || d.getSeconds() === 0) return hm(d);
   return hms(d);
 }

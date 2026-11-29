@@ -3,7 +3,7 @@ import { z } from "zod";
 import { cellText, toNumber, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { compact, num, withUnit } from "./format";
 import { detail, Glide, progress } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -239,6 +239,9 @@ function syncLinks(m: GraphModel, edges: readonly Edge[], t: number) {
   m.maxLink = Math.max(1e-9, ...edges.map((e) => Math.abs(e.value)));
 }
 
+/** Ticks run at once on the first reading: fewer for big graphs, so the first frame stays short. */
+const warmTicks = (n: number) => Math.min(80, Math.max(15, Math.round(12_000 / Math.max(1, n))));
+
 function update(prev: GraphModel | null, r: Reading, s: GraphSpec, t: number): GraphModel {
   const missing = missingColumn(r, [s.source, s.target, s.value, s.category]);
   if (missing) return empty(missing);
@@ -252,7 +255,7 @@ function update(prev: GraphModel | null, r: Reading, s: GraphSpec, t: number): G
   const first = !prev || !!prev.missing;
   if (Number.isFinite(t)) {
     m.sim.alpha(first ? 1 : Math.max(m.sim.alpha(), REHEAT));
-    if (first) m.sim.tick(80);
+    if (first) m.sim.tick(warmTicks(m.nodes.size));
   } else {
     m.sim.alpha(1);
     m.sim.tick(300);
@@ -462,7 +465,7 @@ function drawLabels(ctx: CanvasRenderingContext2D, m: GraphModel, v: View, f: Fr
     taken.push(box);
     ctx.globalAlpha = presence(n, f);
     ctx.fillStyle = THEME.ink;
-    ctx.fillText(text, x, y);
+    haloText(ctx, text, x, y, 3 * f.px);
     drawn++;
   }
   ctx.globalAlpha = 1;

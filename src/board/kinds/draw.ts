@@ -194,3 +194,14 @@ export function measureCtx(): CanvasRenderingContext2D | null {
   if (scratch === undefined) scratch = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
   return scratch;
 }
+
+/** Text with a card-coloured outline, so it reads over marks. */
+export function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, width = 3) {
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = width;
+  ctx.strokeStyle = THEME.card;
+  ctx.strokeText(text, x, y);
+  ctx.restore();
+  ctx.fillText(text, x, y);
+}
