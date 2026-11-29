@@ -5,7 +5,7 @@ import { THEME } from "../../theme";
 import { KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
 import { farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { compact, full, num, withUnit } from "./format";
-import { detail, Glide, Marks, progress } from "./marks";
+import { detail, Glide, Marks, progress, type Mark } from "./marks";
 import { decimalsIn, latestByKey, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
 
@@ -151,39 +151,50 @@ function drawRankNote(ctx: CanvasRenderingContext2D, e: Entry, f: Frame, x: numb
   ctx.restore();
 }
 
+interface BarGeom {
+  barX: number;
+  zero: number;
+  thick: number;
+  sx: (v: number) => number;
+}
+
+function drawBar(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame, L: Layout, g: BarGeom, b: Mark<BarV>, dim: boolean) {
+  const far = f.lod === "far";
+  const y = L.y + b.v.y * L.row + L.row / 2;
+  const e = m.entries.get(b.key);
+  const x1 = g.sx(b.v.v);
+  const color = colorOf(m, s, e);
+  ctx.save();
+  ctx.globalAlpha *= b.alpha * (dim ? 0.4 : 1);
+  ctx.fillStyle = withAlpha(color, color === THEME.brandInk ? 0.78 : 0.9);
+  ctx.beginPath();
+  ctx.roundRect(Math.min(g.zero, x1), y - g.thick / 2, Math.max(1, Math.abs(x1 - g.zero)), g.thick, Math.min(4, g.thick / 2));
+  ctx.fill();
+  ctx.font = font(L.size, 500);
+  ctx.fillStyle = THEME.ink;
+  ctx.fillText(fit(ctx, b.key, L.labelW - L.size * 1.6), L.x, y);
+  if (e && !far) drawRankNote(ctx, e, f, g.barX - 6, y, L.size);
+  ctx.font = font(L.size, 600);
+  ctx.fillStyle = far ? THEME.ink : THEME.muted;
+  const text = far ? compact(b.v.v, m.decimals) : withUnit(num(b.v.v, m.decimals), s.unit);
+  ctx.fillText(text, Math.max(x1, g.zero) + 6, y);
+  ctx.restore();
+}
+
 /** Draws the bars; returns where the hovered bar ends, for its tooltip. */
 function drawBars(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame, L: Layout, hover: string | null): { x: number; y: number } | null {
-  let anchor: { x: number; y: number } | null = null;
-  const far = f.lod === "far";
   const span = m.x.hi - m.x.lo || 1;
   const barX = L.x + L.labelW;
   const barW = Math.max(10, L.w - L.labelW - L.valueW);
   const sx = (v: number) => barX + ((v - m.x.lo) / span) * barW;
-  const thick = Math.max(2, Math.min(L.row * 0.66, 22));
-  const zero = sx(0);
+  const g: BarGeom = { barX, zero: sx(0), thick: Math.max(2, Math.min(L.row * 0.66, 22)), sx };
+  let anchor: { x: number; y: number } | null = null;
   ctx.textBaseline = "middle";
   for (const b of m.bars.all()) {
     const y = L.y + b.v.y * L.row + L.row / 2;
-    if (y - thick / 2 > L.y + L.h + 2) continue;
-    const e = m.entries.get(b.key);
-    const x1 = sx(b.v.v);
-    const color = colorOf(m, s, e);
-    if (b.key === hover) anchor = { x: Math.max(x1, zero), y };
-    ctx.save();
-    ctx.globalAlpha *= b.alpha * (hover && hover !== b.key ? 0.4 : 1);
-    ctx.fillStyle = withAlpha(color, color === THEME.brandInk ? 0.78 : 0.9);
-    ctx.beginPath();
-    ctx.roundRect(Math.min(zero, x1), y - thick / 2, Math.max(1, Math.abs(x1 - zero)), thick, Math.min(4, thick / 2));
-    ctx.fill();
-    ctx.font = font(L.size, 550);
-    ctx.fillStyle = THEME.ink;
-    ctx.fillText(fit(ctx, b.key, L.labelW - L.size * 1.6), L.x, y);
-    if (e && !far) drawRankNote(ctx, e, f, barX - 6, y, L.size);
-    ctx.font = font(L.size, 600);
-    ctx.fillStyle = far ? THEME.ink : THEME.muted;
-    const text = far ? compact(b.v.v, m.decimals) : num(b.v.v, m.decimals);
-    ctx.fillText(withUnit(text, far ? "" : s.unit), Math.max(x1, zero) + 6, y);
-    ctx.restore();
+    if (y - g.thick / 2 > L.y + L.h + 2) continue;
+    if (b.key === hover) anchor = { x: Math.max(sx(b.v.v), g.zero), y };
+    drawBar(ctx, m, s, f, L, g, b, !!hover && hover !== b.key);
   }
   return anchor;
 }

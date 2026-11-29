@@ -186,7 +186,8 @@ function groupOf(id: string, groups: Map<string, string>, edges: readonly Edge[]
 function placeNew(n: GNode, edges: readonly Edge[], known: (id: string) => GNode | undefined, i: number) {
   const placed = (id: string) => known(id)?.x !== undefined;
   const link = edges.find((e) => (e.source === n.id && placed(e.target)) || (e.target === n.id && placed(e.source)));
-  const other = link ? known(link.source === n.id ? link.target : link.source) : undefined;
+  let other: GNode | undefined;
+  if (link) other = known(link.source === n.id ? link.target : link.source);
   const angle = (noise(i + n.id.length) + 1) * Math.PI;
   const d = other ? other.r + LINK_DISTANCE * 0.6 : 20 * Math.sqrt(i + 1);
   n.x = (other?.x ?? 0) + Math.cos(angle) * d;
@@ -607,6 +608,7 @@ export const kind: LiveKind<GraphSpec, GraphModel> = {
       .map((n) => `${n.id} (${n.links} ${n.links === 1 ? "enlace" : "enlaces"}, ${withUnit(compact(n.weight, m.decimals), s.value ? s.unit : "filas")})`);
     const total = s.value ? `, peso total ${withUnit(num(m.total, m.decimals), s.unit)}` : "";
     const cap = capNote(m);
-    return `${name}: ${num(m.nodes.size)} nodos, ${num(m.links.size)} enlaces${total}; más conectados: ${top.join(", ")}${cap ? ` (se muestran ${cap})` : ""}.`;
+    const shown = cap ? ` (se muestran ${cap})` : "";
+    return `${name}: ${num(m.nodes.size)} nodos, ${num(m.links.size)} enlaces${total}; más conectados: ${top.join(", ")}${shown}.`;
   },
 };

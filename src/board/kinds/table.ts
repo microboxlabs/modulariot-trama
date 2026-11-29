@@ -22,6 +22,8 @@ const spec = z.strictObject({
 
 export type TableSpec = z.output<typeof spec>;
 
+type SortValue = number | string | null;
+
 interface Col {
   name: string;
   type: ColumnType;
@@ -33,7 +35,7 @@ interface TRow {
   /** Raw cells as text, for change detection. */
   raw: string[];
   /** Number or epoch ms per column, for sorting. */
-  sortable: (number | string | null)[];
+  sortable: SortValue[];
   value: number | null;
   state: State | null;
   /** Seconds when each cell last changed. */
@@ -519,7 +521,8 @@ export const kind: LiveKind<TableSpec, TableModel> = {
     const name = `Tabla «${kind.title(s)}»`;
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!m.rows.size) return `${name}: sin datos.`;
-    const by = m.sortBy ? `, ordenadas por ${m.sortBy} ${m.desc ? "↓" : "↑"}` : "";
+    const arrow = m.desc ? "↓" : "↑";
+    const by = m.sortBy ? `, ordenadas por ${m.sortBy} ${arrow}` : "";
     const vi = s.value ? m.cols.findIndex((c) => c.name === s.value) : -1;
     const ki = s.key ? m.cols.findIndex((c) => c.name === s.key) : 0;
     const first = m.order.slice(0, 3).map((k) => {

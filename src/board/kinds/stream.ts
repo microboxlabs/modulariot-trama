@@ -376,7 +376,7 @@ function tipOf(m: StreamModel, s: StreamSpec, g: Geometry, h: Hover): Tip {
   const values = g.layers.map((layer) => ({ key: keyOf(layer), v: layer[h.index].data[layer.key] ?? 0 }));
   const total = values.reduce((a, x) => a + x.v, 0);
   const share = (v: number) => (s.offset === "expand" && total ? ` · ${pct(v / total)}` : "");
-  const lines: TipLine[] = values.reverse().map((x) => ({ label: x.key, value: withUnit(num(x.v, m.decimals), s.unit) + share(x.v), color: colorOf(m, x.key) }));
+  const lines: TipLine[] = values.toReversed().map((x) => ({ label: x.key, value: withUnit(num(x.v, m.decimals), s.unit) + share(x.v), color: colorOf(m, x.key) }));
   lines.push({ label: "Total", value: withUnit(num(total, m.decimals), s.unit) });
   return { title: h.key ?? full(new Date(h.t)), lines, foot: h.key ? full(new Date(h.t)) : undefined };
 }
@@ -497,7 +497,10 @@ export const kind: LiveKind<StreamSpec, StreamModel> = {
     const top = [...m.last.values]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 3)
-      .map(([k, v]) => `${k} ${withUnit(num(v, m.decimals), s.unit)}${total ? ` (${pct(v / total)})` : ""}`);
+      .map(([k, v]) => {
+        const share = total ? ` (${pct(v / total)})` : "";
+        return `${k} ${withUnit(num(v, m.decimals), s.unit)}${share}`;
+      });
     const first = Number(m.points.all().reduce((a, p) => (Number(p.key) < Number(a) ? p.key : a), String(m.last.t)));
     const range = first === m.last.t ? `a las ${full(new Date(first))}` : `de ${full(new Date(first))} a ${full(new Date(m.last.t))}`;
     return `${name}: ${m.seriesCount} series ${range}; último total ${withUnit(num(total, m.decimals), s.unit)}: ${top.join(", ")}.`;

@@ -22,7 +22,7 @@ export function categorical(i: number): string {
 
 /** Slots given to keys in the order they first appear, so a colour follows its entity across readings and re-sorts. */
 export class KeyColors {
-  private slots = new Map<string, number>();
+  private readonly slots = new Map<string, number>();
 
   slot(key: string): number {
     let s = this.slots.get(key);
@@ -112,7 +112,8 @@ const rgbCache = new Map<string, string>();
 export function withAlpha(color: string, a: number): string {
   let rgb = rgbCache.get(color);
   if (!rgb) {
-    rgb = interpolateRgb(color, color)(0).replace(/^rgba?\((\d+), (\d+), (\d+).*$/, "$1, $2, $3");
+    const css = interpolateRgb(color, color)(0);
+    rgb = css.slice(css.indexOf("(") + 1, css.indexOf(")"));
     if (rgbCache.size > 256) rgbCache.clear();
     rgbCache.set(color, rgb);
   }

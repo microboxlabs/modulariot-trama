@@ -514,7 +514,8 @@ export const kind: LiveKind<TreemapSpec, TreemapModel> = {
     const leaves = m.root.leaves().sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
     const biggest = leaves[0] ? `; elemento mayor ${leaves[0].data.path.split(SEP).join(" › ")} ${num(leaves[0].value ?? 0, m.decimals)}` : "";
     const states = (["critico", "aviso"] as const).map((st) => [st, leaves.filter((l) => l.data.state === st).length] as const).filter(([, c]) => c > 0);
-    const stateText = states.length ? `; ${states.map(([st, c]) => `${c} en ${STATE_LABEL[st].toLowerCase()}`).join(", ")}` : "";
+    const counts = states.map(([st, c]) => `${c} en ${STATE_LABEL[st].toLowerCase()}`).join(", ");
+    const stateText = states.length ? `; ${counts}` : "";
     const zoom = m.zoom ? `; acercada a ${m.zoom.split(SEP).join(" › ")}` : "";
     return `${name}: total ${withUnit(num(m.total, m.decimals), s.unit)} en ${groups.length} grupos y ${m.leaves} elementos; mayores ${top.join(", ")}${biggest}${stateText}${zoom}.`;
   },

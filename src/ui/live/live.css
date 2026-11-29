@@ -69,7 +69,7 @@
 }
 .live-form input:focus, .live-form select:focus { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
 .live-form input:disabled, .live-form select:disabled { opacity: 0.6; }
-.kind-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.kind-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 8px; }
 .kind-tile {
   display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; text-align: left;
   box-shadow: inset 0 0 0 1px var(--lineStrong); font-size: 13px; font-weight: 600;
@@ -125,4 +125,3 @@
 .live-form .rule-remove:hover { background: var(--hover); color: var(--ink); }
 .live-form .rule-add { align-self: flex-start; padding: 4px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--accentText); }
 .live-form .rule-add:hover { background: var(--hover); }
-.kind-pick { grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); }

@@ -131,8 +131,7 @@ export function tooltip(ctx: CanvasRenderingContext2D, tip: Tip, at: { x: number
 }
 
 function clampTo(v: number, lo: number, hi: number) {
-  if (v < lo) return lo;
-  return v > hi ? hi : v;
+  return Math.max(lo, Math.min(hi, v));
 }
 
 /** The view's title in far view, sized to the node; returns the y below it. */

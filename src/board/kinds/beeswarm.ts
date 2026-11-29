@@ -467,7 +467,7 @@ function summary(m: BeeswarmModel, s: BeeswarmSpec): string {
     const counts = [m.counts.critico ? `${m.counts.critico} en crítico` : "", m.counts.aviso ? `${m.counts.aviso} en aviso` : ""].filter(Boolean).join(", ");
     tail = `${counts} (${worst.slice(0, 3).map(text).join(", ")})`;
   } else {
-    tail = `mayores: ${dots.sort((a, b) => b.value - a.value).slice(0, 3).map(text).join(", ")}`;
+    tail = `mayores: ${dots.toSorted((a, b) => b.value - a.value).slice(0, 3).map(text).join(", ")}`;
   }
   const shown = m.total > m.dots.size ? ` (se muestran ${num(m.dots.size)})` : "";
   return `${name}: ${num(m.total)} elementos${shown} ${range}; ${tail}.`;

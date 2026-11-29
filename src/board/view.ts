@@ -1059,6 +1059,25 @@ export class BoardView {
     this.invalidate();
   }
 
+  private endMove(g: Extract<Gesture, { kind: "move" }>) {
+    if (g.moved) {
+      this.store.edit((d) => {
+        let z = topZ(d);
+        const order = g.ids.filter((id) => d.nodes[id]).sort((a, b) => d.nodes[a].z - d.nodes[b].z);
+        for (const id of order) {
+          const n = d.nodes[id];
+          const s = g.start.get(id)!;
+          n.x = Math.round(s.x + g.dx);
+          n.y = Math.round(s.y + g.dy);
+          n.z = ++z;
+        }
+      });
+    } else if (g.clickId) {
+      if (this.selected.size > 1) this.selectOnly([g.clickId]);
+      this.clickLive(g.clickId);
+    }
+  }
+
   private onUp() {
     const g = this.gesture;
     this.gesture = { kind: "none" };
@@ -1070,22 +1089,7 @@ export class BoardView {
         if (this.reduced || performance.now() - g.t > 70) this.vel = { x: 0, y: 0 };
         break;
       case "move":
-        if (g.moved) {
-          this.store.edit((d) => {
-            let z = topZ(d);
-            const order = g.ids.filter((id) => d.nodes[id]).sort((a, b) => d.nodes[a].z - d.nodes[b].z);
-            for (const id of order) {
-              const n = d.nodes[id];
-              const s = g.start.get(id)!;
-              n.x = Math.round(s.x + g.dx);
-              n.y = Math.round(s.y + g.dy);
-              n.z = ++z;
-            }
-          });
-        } else if (g.clickId) {
-          if (this.selected.size > 1) this.selectOnly([g.clickId]);
-          this.clickLive(g.clickId);
-        }
+        this.endMove(g);
         break;
       case "resize": {
         const r = g.rect;

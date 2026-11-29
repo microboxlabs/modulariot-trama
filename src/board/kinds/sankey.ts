@@ -5,7 +5,7 @@ import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
 import { cornerNote, farTitle, fit, font, haloText, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
-import { detail, Marks } from "./marks";
+import { detail, Marks, type Mark } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
 
@@ -177,7 +177,7 @@ function update(prev: SankeyModel | null, r: Reading, s: SankeySpec, t: number):
     }
   }
   const byOrder = new Map(order.map((n, i) => [n, i]));
-  const flows = kept.sort((a, b) => byOrder.get(a.source)! - byOrder.get(b.source)! || byOrder.get(a.target)! - byOrder.get(b.target)!);
+  const flows = kept.toSorted((a, b) => byOrder.get(a.source)! - byOrder.get(b.source)! || byOrder.get(a.target)! - byOrder.get(b.target)!);
   const signature = flows.map((f) => `${linkKey(f)}=${f.value}`).join("|");
   if (signature !== m.signature) {
     m.version++;
@@ -311,27 +311,30 @@ function drawNodes(ctx: CanvasRenderingContext2D, m: SankeyModel, hover: string 
   ctx.globalAlpha = 1;
 }
 
+function drawLabel(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, n: Mark<NodeV>) {
+  const h = n.v.y1 - n.v.y0;
+  const left = !!m.nodes.get(n.key)?.last && n.v.x0 > box.x + box.w / 2;
+  const x = left ? n.v.x0 - 6 : n.v.x1 + 6;
+  const cy = (n.v.y0 + n.v.y1) / 2;
+  const room = left ? x - box.x : box.x + box.w - x;
+  const showValue = near && h >= 6;
+  ctx.textAlign = left ? "right" : "left";
+  ctx.font = font(11, 600);
+  ctx.fillStyle = THEME.ink;
+  haloText(ctx, fit(ctx, n.key, Math.min(room, box.w * 0.3)), x, showValue ? cy - 6 : cy);
+  if (showValue) {
+    ctx.font = font(10, 500);
+    ctx.fillStyle = THEME.muted;
+    haloText(ctx, withUnit(num(n.v.v, m.decimals), s.unit), x, cy + 7);
+  }
+}
+
 function drawLabels(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, hover: string | null) {
   ctx.textBaseline = "middle";
   for (const n of m.nodeMarks.all()) {
-    const h = n.v.y1 - n.v.y0;
-    if (!near && h < 12) continue;
-    const info = m.nodes.get(n.key);
-    const left = !!info?.last && n.v.x0 > box.x + box.w / 2;
-    const x = left ? n.v.x0 - 6 : n.v.x1 + 6;
-    const cy = (n.v.y0 + n.v.y1) / 2;
-    const room = left ? x - box.x : box.x + box.w - x;
+    if (!near && n.v.y1 - n.v.y0 < 12) continue;
     ctx.globalAlpha = n.alpha * (lit(hover, { node: n.key }) ? 1 : 0.35);
-    ctx.textAlign = left ? "right" : "left";
-    ctx.font = font(11, 600);
-    ctx.fillStyle = THEME.ink;
-    const showValue = near && h >= 6;
-    haloText(ctx, fit(ctx, n.key, Math.min(room, box.w * 0.3)), x, showValue ? cy - 6 : cy);
-    if (showValue) {
-      ctx.font = font(10, 500);
-      ctx.fillStyle = THEME.muted;
-      haloText(ctx, withUnit(num(n.v.v, m.decimals), s.unit), x, cy + 7);
-    }
+    drawLabel(ctx, m, s, box, near, n);
   }
   ctx.globalAlpha = 1;
   ctx.textAlign = "left";
@@ -349,7 +352,7 @@ function bezierAt(v: LinkV, u: number): [number, number] {
 /** Opacity of the particles: they fade in after a change, run a few seconds and fade out; 0 when idle. */
 function particleLevel(m: SankeyModel, f: Frame): number {
   const age = f.t - m.changedAt;
-  if (f.reduced || !(age >= 0) || age > PARTICLE_S) return 0;
+  if (f.reduced || Number.isNaN(age) || age < 0 || age > PARTICLE_S) return 0;
   return Math.min(1, age / PARTICLE_FADE_S, (PARTICLE_S - age) / PARTICLE_FADE_S);
 }
 
@@ -529,6 +532,7 @@ export const kind: LiveKind<SankeySpec, SankeyModel> = {
     const top = [...m.flows].sort((a, b) => b.value - a.value).slice(0, 3).map((f) => `${f.source} → ${f.target} ${compact(f.value, m.decimals)}`);
     const note = omittedNote(m);
     const total = withUnit(num(m.total, m.decimals), s.unit);
-    return `${name}: ${m.nodes.size} nodos, ${m.flows.length} enlaces, total ${total}; mayores: ${top.join(", ")}${note ? ` (${note})` : ""}.`;
+    const omitted = note ? ` (${note})` : "";
+    return `${name}: ${m.nodes.size} nodos, ${m.flows.length} enlaces, total ${total}; mayores: ${top.join(", ")}${omitted}.`;
   },
 };

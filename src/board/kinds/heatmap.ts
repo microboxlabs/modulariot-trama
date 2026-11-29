@@ -83,8 +83,8 @@ export function stepFor(times: number[], bucket: HeatmapSpec["bucket"]): number 
   if (!times.length) return MINUTE;
   const sorted = [...new Set(times)].sort((a, b) => a - b);
   const own = medianStep(sorted);
-  const span = sorted[sorted.length - 1] - sorted[0];
-  return STEPS.find((s) => s >= own && span / s <= MAX_COLUMNS) ?? STEPS[STEPS.length - 1];
+  const span = sorted.at(-1)! - sorted[0];
+  return STEPS.find((s) => s >= own && span / s <= MAX_COLUMNS) ?? STEPS.at(-1)!;
 }
 
 interface Acc {
@@ -246,7 +246,8 @@ interface Layout {
 function layoutOf(ctx: CanvasRenderingContext2D | null, m: HeatmapModel, s: HeatmapSpec, f: Frame): Layout {
   const d = detail(f);
   const far = d === "far";
-  const top = far && ctx ? farTitle(ctx, kind.title(s), f) : f.body.y + (d === "near" ? 24 : 8);
+  const inset = d === "near" ? 24 : 8;
+  const top = far && ctx ? farTitle(ctx, kind.title(s), f) : f.body.y + inset;
   const pad = far ? Math.max(10, f.h * 0.06) : 12;
   const bottom = far ? pad : 22;
   const h = Math.max(10, f.body.y + f.body.h - top - bottom);

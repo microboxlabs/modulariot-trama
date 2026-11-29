@@ -46,7 +46,7 @@ export const MOVE_S = 0.75;
  * when their exit ends.
  */
 export class Marks<V extends MarkValues> {
-  private items = new Map<string, Item<V>>();
+  private readonly items = new Map<string, Item<V>>();
   private list: Item<V>[] = [];
   private readonly o: Required<Pick<MarksOptions<V>, "duration" | "stagger">> & MarksOptions<V>;
 
@@ -58,31 +58,37 @@ export class Marks<V extends MarkValues> {
   set(targets: Iterable<readonly [string, V]>, t: number): void {
     const seen = new Set<string>();
     let order = 0;
-    const animate = Number.isFinite(t);
     for (const [key, to] of targets) {
       seen.add(key);
-      const delay = this.o.stagger * order;
-      const old = this.items.get(key);
-      if (old) {
-        const from = { ...old.v };
-        Object.assign(old, { to, at: interpolate(from, to) as (k: number) => V, t0: t + delay, since: t, a0: old.alpha, a1: 1, order: order++ });
-        old.phase = "update";
-        if (!animate) this.finish(old);
-        continue;
-      }
-      const from = animate ? (this.o.enter?.(to) ?? to) : to;
-      const item: Item<V> = { key, v: { ...from }, to, alpha: animate ? 0 : 1, phase: "enter", since: t, at: interpolate({ ...from }, to) as (k: number) => V, a0: 0, a1: 1, t0: t + delay, order: order++ };
-      if (!animate) this.finish(item);
-      this.items.set(key, item);
+      this.target(key, to, t, order++);
     }
     for (const item of this.items.values()) {
-      if (seen.has(item.key) || item.phase === "exit") continue;
-      const to = this.o.exit?.(item.v) ?? { ...item.v };
-      Object.assign(item, { to, at: interpolate({ ...item.v }, to) as (k: number) => V, t0: t, since: t, a0: item.alpha, a1: 0, order: order++ });
-      item.phase = "exit";
-      if (!animate) this.items.delete(item.key);
+      if (!seen.has(item.key) && item.phase !== "exit") this.leave(item, t, order++);
     }
     this.list = [...this.items.values()].sort((a, b) => a.order - b.order);
+  }
+
+  private target(key: string, to: V, t: number, order: number) {
+    const animate = Number.isFinite(t);
+    const t0 = t + this.o.stagger * order;
+    const old = this.items.get(key);
+    if (old) {
+      Object.assign(old, { to, at: interpolate({ ...old.v }, to) as (k: number) => V, t0, since: t, a0: old.alpha, a1: 1, order });
+      old.phase = "update";
+      if (!animate) this.finish(old);
+      return;
+    }
+    const from = animate ? (this.o.enter?.(to) ?? to) : to;
+    const item: Item<V> = { key, v: { ...from }, to, alpha: animate ? 0 : 1, phase: "enter", since: t, at: interpolate({ ...from }, to) as (k: number) => V, a0: 0, a1: 1, t0, order };
+    if (!animate) this.finish(item);
+    this.items.set(key, item);
+  }
+
+  private leave(item: Item<V>, t: number, order: number) {
+    const to = this.o.exit?.(item.v) ?? { ...item.v };
+    Object.assign(item, { to, at: interpolate({ ...item.v }, to) as (k: number) => V, t0: t, since: t, a0: item.alpha, a1: 0, order });
+    item.phase = "exit";
+    if (!Number.isFinite(t)) this.items.delete(item.key);
   }
 
   private finish(item: Item<V>) {
