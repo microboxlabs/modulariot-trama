@@ -117,6 +117,29 @@ States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or c
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value.
 
+## Attached nodes
+
+The person can attach board nodes to a message. The message then starts with one block:
+
+```
+<trama-nodes board="b_1a2b3c4d5e6f">
+<node id="n_…" kind="live" view="table" query="q_…" title="Unidades refrigeradas" row-column="unidad" row-key="U-104"/>
+<node id="n_…" kind="note" title="Revisar la carga de la sala 3"/>
+</trama-nodes>
+```
+
+| Attribute | Value |
+| --- | --- |
+| `board` | The board the nodes belong to. |
+| `id` | The node id. |
+| `kind` | `note`, `query` or `live`. |
+| `view` | Live nodes: the view kind. |
+| `query` | Query nodes: the query they hold. Live nodes: the query that feeds them; absent when none does. |
+| `title` | The note's first line, the query title or the view label, as the person sees it. |
+| `row-column`, `row-key` | Present when the person attached one row of a table: the key column and that row's value. |
+
+The block holds no rows. Read the nodes with `board_get` and the data with `live_node_read` on the node id; for a row, find it by `row-column` = `row-key` in the rows. The person's words follow the block; they usually ask about these nodes.
+
 ## Connections
 
 Trama keeps the person's data connections and credentials on this computer (`origin: local`). `connection_types` lists the types, their fields and the credential kinds each accepts.

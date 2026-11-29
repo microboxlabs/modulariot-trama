@@ -32,6 +32,7 @@ const GROUPS: { title: string; rows: [string, string[]][] }[] = [
     title: "IA",
     rows: [
       ["Escribirle a tu IA", ["/", `${MOD} L`]],
+      ["Agregar la selección a la conversación", [`${SHIFT} ${MOD} L`, "Clic derecho en el nodo"]],
       ["Enviar", ["Enter"]],
       ["Volver a la pizarra", ["Esc"]],
     ],

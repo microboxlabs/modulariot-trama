@@ -98,6 +98,8 @@ const SPLASH_BLOTS = 7;
 const FLOW_MIN_K = 0.15;
 const DASH = [4, 4];
 const NO_DASH: number[] = [];
+/** Thumbnails draw at least at this zoom's detail, so a small one shows the far view and not blocks. */
+const THUMB_MIN_K = 0.36;
 
 interface Feed {
   queryId: string;
@@ -243,7 +245,7 @@ export class BoardView {
   private mode: BoardMode = "edit";
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
-  /** A query or view node asked for its menu (right click) at client coordinates. */
+  /** A node asked for its menu (right click) at client coordinates; it stays in the selection. */
   onNodeMenu: ((id: string, x: number, y: number) => void) | null = null;
   /** The empty board asked for its menu (right click) at a world point and client coordinates. */
   onBoardMenu: ((at: Point, x: number, y: number) => void) | null = null;
@@ -741,6 +743,35 @@ export class BoardView {
     return this.entries.get(id);
   }
 
+  selectedIds(): string[] {
+    return [...this.selected].filter((id) => this.store.get().nodes[id]);
+  }
+
+  /** Draws node `id` fitted and centred in a `w` × `h` box of `target`'s current transform, at the detail that size gives. */
+  drawThumb(target: CanvasRenderingContext2D, id: string, w: number, h: number, dpr: number): boolean {
+    const n = this.store.get().nodes[id];
+    if (!n) return false;
+    const s = Math.min(w / n.w, h / n.h);
+    const saved = { ctx: this.ctx, k: this.cam.k, dpr: this.dpr, hovered: this.hovered };
+    this.ctx = target;
+    this.cam.k = Math.max(s, THUMB_MIN_K);
+    this.dpr = dpr;
+    this.hovered = null;
+    try {
+      target.save();
+      target.translate((w - n.w * s) / 2, (h - n.h * s) / 2);
+      target.scale(s, s);
+      this.drawNode(n, n.w, n.h, 1 / s, 0, 0);
+      target.restore();
+    } finally {
+      this.ctx = saved.ctx;
+      this.cam.k = saved.k;
+      this.dpr = saved.dpr;
+      this.hovered = saved.hovered;
+    }
+    return true;
+  }
+
   select(id: string) {
     if (!this.store.get().nodes[id]) return;
     this.selectOnly([id]);
@@ -1012,8 +1043,7 @@ export class BoardView {
           if (this.can("add")) this.onBoardMenu?.(at, e.clientX, e.clientY);
           return;
         }
-        if (!(isLive(hit) || isQueryNode(hit))) return;
-        this.selectOnly([hit.id]);
+        if (!this.selected.has(hit.id)) this.selectOnly([hit.id]);
         this.invalidate();
         this.onNodeMenu?.(hit.id, e.clientX, e.clientY);
       },

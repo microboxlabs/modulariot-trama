@@ -9,10 +9,12 @@ import { attachSupport, withAttachments, type SavedAttachment } from "../session
 import type { Session, SessionInfo } from "../session/session";
 import type { SessionRecord } from "../session/sessionIndex";
 import { isDesktop } from "../storage/storage";
+import { withNodeRefs, type NodeRef, type RefInfo } from "../board/attach";
 import { AppMark } from "./AppMark";
 import { agentWorking, fieldHeight, primaryAction, rowControls, statusLight } from "./composerState";
 import { ArrowUpIcon, AttachmentIcon, CaretIcon, FolderIcon, GearIcon, HistoryIcon, LeftIcon, ListIcon, MicIcon, NoteIcon, PlusIcon, SparkIcon, StopIcon } from "./icons";
 import { Menu, menuNumber, type MenuEntry } from "./Menu";
+import { AttachedCards, type AttachedNode, type DrawNode } from "./NodeAttachments";
 
 const WAIT_MS = 5 * 60_000;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -56,6 +58,13 @@ interface Props {
   onShowSession: () => void;
   onNewSession: (app: AppId) => void;
   onResume: (app: AppId, id: string) => void;
+  /** Board nodes attached to the next message. */
+  nodes: AttachedNode[];
+  drawNode: DrawNode;
+  onRemoveNode: (ref: NodeRef) => void;
+  onFocusNode: (id: string) => void;
+  /** The message went out with these nodes. */
+  onNodesSent: (sent: RefInfo[]) => void;
 }
 
 /** What the agent receives: the person's words plus which board they are looking at. */
@@ -238,7 +247,7 @@ export function Composer(props: Props) {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       const inField = t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable;
-      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") || (e.key === "/" && !inField && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+      if (((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "l") || (e.key === "/" && !inField && !e.metaKey && !e.ctrlKey && !e.altKey)) {
         e.preventDefault();
         field.current?.focus();
       } else if (e.key === "Escape" && dictatingRef.current && !inField) {
@@ -276,7 +285,8 @@ export function Composer(props: Props) {
     }
     setSending(true);
     try {
-      const base = promptFor(text, board);
+      const sent = props.nodes.flatMap((n) => (n.info ? [n.info] : []));
+      const base = withNodeRefs(promptFor(text, board), board?.id ?? null, sent);
       if (cli) {
         const saved = files.length ? await commitAttachments(projectId, files) : [];
         const { prompt, startImages } = withAttachments(activeApp, base, saved, !live);
@@ -287,6 +297,7 @@ export function Composer(props: Props) {
         }
         onDraft("");
         setFiles([]);
+        props.onNodesSent(sent);
         return;
       }
       const { prefilled } = await apps.send(activeApp, base);
@@ -297,6 +308,7 @@ export function Composer(props: Props) {
       );
       setWaiting({ app: activeApp, since: Date.now() });
       onDraft("");
+      props.onNodesSent(sent);
     } catch (e) {
       onToast(e instanceof Error ? e.message : String(e));
     } finally {
@@ -410,7 +422,7 @@ export function Composer(props: Props) {
   return (
     <div className="composer-dock">
       <div
-        className={`composer${dictating ? " dictating" : ""}${files.length ? " has-files" : ""}`}
+        className={`composer${dictating ? " dictating" : ""}${files.length ? " has-files" : ""}${props.nodes.length ? " has-nodes" : ""}`}
         onPointerDown={(e) => {
           if (e.target !== e.currentTarget || e.button !== 0) return;
           e.preventDefault();
@@ -430,6 +442,7 @@ export function Composer(props: Props) {
             </button>
           </div>
         )}
+        {props.nodes.length > 0 && <AttachedCards items={props.nodes} draw={props.drawNode} onRemove={props.onRemoveNode} onFocus={props.onFocusNode} />}
         {files.length > 0 && (
           <ul className="composer-files" aria-label="Adjuntos">
             {files.map((f) => (

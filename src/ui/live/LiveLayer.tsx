@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { allowedEntries, type BoardAction, type BoardMode } from "../../board/access";
+import type { NodeRef } from "../../board/attach";
 import { dropUnusedQueries, isLive, isQueryNode, type BoardDoc, type LiveNode, type QueryNode } from "../../board/document";
 import { kindOf, KINDS, mapSpec } from "../../board/kinds";
 import { describeLive } from "../../board/live";
@@ -14,7 +15,7 @@ import { compatible } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
 import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
-import { PALETTE_KEYS } from "./keys";
+import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
 import "./live.css";
 
 interface Props {
@@ -25,6 +26,7 @@ interface Props {
   mode: BoardMode;
   onEdit: (nodeId: string) => void;
   onToast: (message: string) => void;
+  onAttach: (refs: NodeRef[]) => void;
 }
 
 const FoldIcon = () => (
@@ -72,7 +74,7 @@ function QueryOverlay({ n, doc, store, view, live, mode }: Readonly<{ n: QueryNo
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -143,9 +145,20 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast }:
     ];
   };
 
+  const menuIds = menu ? (view.selectedIds().includes(menu.id) ? view.selectedIds() : [menu.id]) : [];
+  const attachItem: Entry = {
+    label: menuIds.length > 1 ? `Agregar ${menuIds.length} a la conversación` : "Agregar a la conversación",
+    aside: ATTACH_KEYS,
+    run: () => onAttach(menuIds.map((nodeId) => ({ nodeId }))),
+    needs: "attach",
+  };
+  const noteItems = (n: { id: string }): Entry[] => [{ label: "Eliminar nota", run: () => removeNode(store, n.id), needs: "delete" }];
+
   let items: MenuEntry[] | null = null;
-  if (isQueryNode(menuNode)) items = allowedEntries(mode, queryItems(menuNode));
-  else if (isLive(menuNode)) items = allowedEntries(mode, viewItems(menuNode));
+  if (menuNode && menuIds.length > 1) items = allowedEntries(mode, [attachItem]);
+  else if (isQueryNode(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...queryItems(menuNode)]);
+  else if (isLive(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...viewItems(menuNode)]);
+  else if (menuNode) items = allowedEntries(mode, [attachItem, "sep", ...noteItems(menuNode)]);
   if (items?.length === 0) items = null;
 
   return (
@@ -156,7 +169,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast }:
       )}
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 320) }}>
-          <Menu label={isQueryNode(menuNode) ? "Consulta" : "Vista"} items={items} onClose={() => setMenu(null)} />
+          <Menu label={menuIds.length > 1 ? "Selección" : isQueryNode(menuNode) ? "Consulta" : isLive(menuNode) ? "Vista" : "Nota"} items={items} onClose={() => setMenu(null)} />
         </div>
       )}
       {boardMenu && (

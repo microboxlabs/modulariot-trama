@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AppId } from "../ai/apps";
 import { renderAnswer } from "../session/markdown";
 import { toolLabel, type Session } from "../session/session";
-import { isDesktop } from "../storage/storage";
+import type { RefInfo } from "../board/attach";
 import { AppMark } from "./AppMark";
+import { openExternal } from "./external";
+import { SentChips } from "./NodeAttachments";
 
 interface Props {
   session: Session;
@@ -13,10 +15,14 @@ interface Props {
   onContinue: (app: AppId) => void;
   onRetry: (app: AppId) => void;
   onNew: (app: AppId) => void;
+  /** Nodes the last message carried. */
+  sent: RefInfo[];
+  nodeExists: (id: string) => boolean;
+  onFocusNode: (id: string) => void;
 }
 
 /** What the project's agent is doing, above the composer. Driven by hooks and process events. */
-export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNew }: Readonly<Props>) {
+export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNew, sent, nodeExists, onFocusNode }: Readonly<Props>) {
   const s = useSyncExternalStore(session.subscribe, session.get);
   const [dismissed, setDismissed] = useState<typeof s | null>(null);
   const answer = useRef<HTMLDivElement>(null);
@@ -44,6 +50,7 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNe
   }
 
   const name = appInfo(s.app).name;
+  const chips = sent.length > 0 && <SentChips items={sent} exists={nodeExists} onFocus={onFocusNode} />;
   const show = (
     <button className="link" onClick={onShow}>
       Ver sesión
@@ -62,6 +69,7 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNe
             ×
           </button>
         </div>
+        {chips}
         {s.text && (
           <div
             className="session-answer"
@@ -110,6 +118,7 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNe
       <AppMark id={s.app} size={18} />
       <span className="session-bar-name">{name}</span>
       <span className="session-bar-text">{text}</span>
+      {chips}
       {show}
     </div>
   );
@@ -119,10 +128,4 @@ function followAnswerLink(event: MouseEvent) {
   if (!(event.currentTarget instanceof HTMLAnchorElement)) return;
   event.preventDefault();
   openExternal(event.currentTarget.href);
-}
-
-function openExternal(url: string) {
-  if (!/^(https?:|mailto:)/i.test(url)) return;
-  if (isDesktop()) void import("@tauri-apps/plugin-opener").then((m) => m.openUrl(url));
-  else window.open(url, "_blank", "noopener");
 }

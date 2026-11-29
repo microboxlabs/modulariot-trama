@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BoardMode } from "../board/access";
+import type { NodeRef } from "../board/attach";
 import type { BoardStore } from "../board/store";
 import { BoardView } from "../board/view";
 import type { LiveClient } from "../live/client";
@@ -19,9 +20,10 @@ interface Props {
   onEditLive: (nodeId: string) => void;
   onToast: (message: string) => void;
   onPalette: (request: PaletteState) => void;
+  onAttach: (refs: NodeRef[]) => void;
 }
 
-export function BoardCanvas({ store, live, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette }: Readonly<Props>) {
+export function BoardCanvas({ store, live, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<BoardView | null>(null);
@@ -72,7 +74,7 @@ export function BoardCanvas({ store, live, presence, mode, following, onFollowCh
       <canvas ref={canvasRef} className="board" />
       <div ref={overlayRef} className="live-overlay" />
       {view && overlayRef.current && (
-        <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} />
+        <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} />
       )}
     </>
   );

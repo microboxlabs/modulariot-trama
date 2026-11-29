@@ -17,6 +17,7 @@ export type BoardAction =
   | "editText"
   | "editQuery"
   | "editView"
+  | "attach"
   | "undo";
 
 const IN_VIEW: ReadonlySet<BoardAction> = new Set(["select", "navigate", "interact", "expand", "refresh", "copy"]);
@@ -27,6 +28,7 @@ export interface KeyPress {
   key: string;
   code?: string;
   mod: boolean;
+  shift?: boolean;
 }
 
 /** The action a board key stands for, or null when the board does not handle it. */
@@ -37,6 +39,7 @@ export function keyAction(e: KeyPress): BoardAction | null {
   if (key === "backspace" || key === "delete") return "delete";
   if (key.startsWith("arrow")) return "move";
   if (!e.mod) return null;
+  if (key === "l" && e.shift) return "attach";
   if (key === "a") return "select";
   if (key === "c") return "copy";
   if (key === "v") return "paste";
