@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { detectRoles, type Reading } from "../../live/data";
 import { info as beeswarm } from "./beeswarm.info";
 import { info as graph } from "./graph.info";
+import { info as map } from "./map.info";
 import { kind as heatmap } from "./heatmap";
 import { kind as indicator } from "./indicator";
 import { kind as ranking } from "./ranking";
@@ -39,6 +40,7 @@ const SLOTS: Slot[] = [
   lazy(sankey, () => import("./sankey")),
   lazy(graph, () => import("./graph")),
   eager(table),
+  lazy(map, () => import("./map")),
 ];
 const byId = new Map(SLOTS.map((s) => [s.info.id, s]));
 const listeners = new Set<() => void>();
@@ -78,6 +80,11 @@ export function implOf(id: string): AnyKind | undefined {
 
 /** True when the drawing code of a kind could not load. */
 export const kindFailed = (id: string) => !!byId.get(id)?.failed;
+
+/** Tells the board and the palette to redraw, for a kind that loaded more data of its own. */
+export function notifyKindsChanged() {
+  for (const fn of listeners) fn();
+}
 
 /** Calls `fn` each time a kind finishes loading; returns the unsubscribe. */
 export function onKindLoaded(fn: () => void): () => void {

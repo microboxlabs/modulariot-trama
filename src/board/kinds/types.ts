@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { Reading } from "../../live/data";
 
-export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state";
+export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "lat" | "lon" | "heading";
 
 export interface RoleDef {
   id: RoleId;

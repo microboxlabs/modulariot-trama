@@ -159,12 +159,16 @@ export function installSimulatedAgent(deps: Deps): () => void {
     current = s;
     return run(deps, s, opts.many ?? true).catch((e) => console.warn("simulated agent:", e));
   };
-  const w = window as unknown as { __tramaSimular?: typeof start };
+  const w = window as unknown as { __tramaSimular?: typeof start; __tramaLlamar?: (tool: string, args: Record<string, unknown>) => unknown; __tramaVista?: () => BoardView | null };
   w.__tramaSimular = start;
+  w.__tramaLlamar = (tool, args) => deps.dispatcher.handle({ tool, args, client: CLIENT });
+  w.__tramaVista = deps.view;
   const timer = new URLSearchParams(location.search).has("simular-agente") ? window.setTimeout(() => start(), 1500) : 0;
   return () => {
     clearTimeout(timer);
     if (current) current.stopped = true;
     delete w.__tramaSimular;
+    delete w.__tramaLlamar;
+    delete w.__tramaVista;
   };
 }
