@@ -56,7 +56,8 @@ function stateTail(status: LiveStatus, state: QueryState | undefined): string {
   const run = runText(state);
   if (status === "vivo") return run ? ` ${run}` : "";
   const when = state?.readingAt ? ", lectura " + ago(Date.parse(state.readingAt)) : "";
-  return ` Estado: ${STATUS_LABEL[status].toLowerCase()}${when}.${run ? ` ${run}` : ""}`;
+  const tail = run ? ` ${run}` : "";
+  return ` Estado: ${STATUS_LABEL[status].toLowerCase()}${when}.${tail}`;
 }
 
 /** Text for the agent and assistive tech: the kind's summary plus the state when it is not live. */
@@ -278,21 +279,11 @@ function drawScaled(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
 function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw, f: Frame): boolean {
   if (e.loading && e.spec) return placeholder(ctx, o, f);
   if (!e.kind || !e.spec) {
-    let text = "Vista desconocida";
-    if (e.info && e.spec) text = "La vista no se pudo cargar";
-    else if (e.info) text = state?.reading ? "Elige las columnas en el menú del nodo" : "Ejecuta la consulta para elegir columnas";
-    message(ctx, text, f.body.x, f.body.y, f.body.w, f.body.h);
+    message(ctx, unknownText(e, state), f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!e.reading) {
-    const size = f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12;
-    const [main, sub] = waitingLines(status, state);
-    const { x, y, w, h } = f.body;
-    if (!sub) message(ctx, main, x, y, w, h, size);
-    else {
-      message(ctx, main, x, y - size * 0.75, w, h, size);
-      message(ctx, sub, x, y + size * 0.75, w, h, size * 0.9);
-    }
+    drawWaiting(ctx, status, state, o, f);
     return false;
   }
   const dim = status === "atrasado" || status === "sin_conexion" || status === "error";
@@ -305,6 +296,24 @@ function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatu
   const busy = e.kind.draw(ctx, e.model, e.spec, f);
   ctx.restore();
   return busy;
+}
+
+function unknownText(e: LiveEntry, state: QueryState | undefined): string {
+  if (!e.info) return "Vista desconocida";
+  if (e.spec) return "La vista no se pudo cargar";
+  return state?.reading ? "Elige las columnas en el menú del nodo" : "Ejecuta la consulta para elegir columnas";
+}
+
+function drawWaiting(ctx: CanvasRenderingContext2D, status: LiveStatus, state: QueryState | undefined, o: LiveDraw, f: Frame) {
+  const size = f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12;
+  const [main, sub] = waitingLines(status, state);
+  const { x, y, w, h } = f.body;
+  if (!sub) {
+    message(ctx, main, x, y, w, h, size);
+    return;
+  }
+  message(ctx, main, x, y - size * 0.75, w, h, size);
+  message(ctx, sub, x, y + size * 0.75, w, h, size * 0.9);
 }
 
 /** Clears the body to transparent so the tiled map under the canvas shows through. */

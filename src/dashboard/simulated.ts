@@ -459,7 +459,7 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       if (typeOf(conn.type).operation !== "SQL") throw Object.assign(new Error("Only SQL connections have a schema"), { kind: "unsupported" });
       return SIM_SCHEMA;
     },
-    async runQuery(connectionId, query, parameters, limit = 50, options) {
+    async runQuery(connectionId, query, parameters, limit, options) {
       const conn = rows.get(connectionId);
       if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
       if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);
@@ -475,7 +475,8 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       const op = { name: query.title ?? "Consulta de pizarra", ...query };
       const all = run(connectionId, op, parameters, 5000);
       if (options?.liveKey) seed(options.liveKey, all);
-      return { ...all, rows: all.rows.slice(0, limit), truncated: all.rowCount > limit };
+      const max = limit ?? 50;
+      return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
     },
   };
 }
