@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { emptyBoard, isActiveBoard, type BoardDoc, type BoardSummary } from "../board/document";
+import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
-import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
+import { AiApps, APPS, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
@@ -25,6 +25,17 @@ import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
 import { FolderIcon, HomeIcon, PlusIcon, SearchIcon } from "./icons";
+import { createTransport, LiveClient } from "../live/client";
+import { localServer } from "../dashboard/server";
+import { emptyQuery, resolveLegacy } from "../board/query";
+import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
+import { RemapDialog } from "./live/RemapDialog";
+import { ViewDialog } from "./live/ViewDialog";
+import { ComponentPalette, type PaletteState } from "./live/ComponentPalette";
+import { NOTE_ID, type PaletteEntry } from "./live/palette";
+import { isPaletteKey } from "./live/keys";
+import { newView } from "../board/kinds/fit";
+import type { Point } from "../board/geometry";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -190,6 +201,11 @@ function writeLocal(key: string, value: string) {
   }
 }
 
+/** The id of an app Trama knows, taken from its own list; anything else, such as a tampered stored value, is null. */
+function knownApp(value: string | null): AppId | null {
+  return APPS.find((a) => a.id === value)?.id ?? null;
+}
+
 function Workspace({
   project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
   desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject,
@@ -198,7 +214,7 @@ function Workspace({
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
   const [newSession, setNewSession] = useState<AppId | null>(null);
-  const [lastApp, setLastApp] = useState<AppId | null>(() => readLocal(LAST_SESSION + project.id) as AppId | null);
+  const [lastApp, setLastApp] = useState<AppId | null>(() => knownApp(readLocal(LAST_SESSION + project.id)));
   const sessionState = useSyncExternalStore(session.subscribe, session.get);
   useEffect(() => {
     void session.listen();
@@ -211,7 +227,9 @@ function Workspace({
     if (sessionState.status === "waiting" && sessionState.reason === "permission") setPanel(true);
   }, [sessionState]);
   const sessionStarted = useCallback(
-    (app: AppId) => {
+    (picked: AppId) => {
+      const app = knownApp(picked);
+      if (!app) return;
       writeLocal(LAST_SESSION + project.id, app);
       setLastApp(app);
       if (!readLocal(PEEKED)) {
@@ -351,6 +369,50 @@ function Workspace({
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const visibleBoard = doc?.id;
+  const live = useMemo(() => LiveClient.create(createTransport(desktop), () => localServer().listConnections()), [desktop]);
+  useEffect(() => () => live.dispose(), [live]);
+  useEffect(() => live.setDoc(doc), [live, doc]);
+  const [viewDialog, setViewDialog] = useState<string | null>(null);
+  const [remapping, setRemapping] = useState(false);
+  const migrate = useCallback(
+    (board: BoardDoc) =>
+      resolveLegacy(board, {
+        connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
+        operations: (id) => operationsOf(localServer(), id),
+      }),
+    [],
+  );
+  const [palette, setPalette] = useState<PaletteState | null>(null);
+  /** A query node on the first usable connection, alone or with a view of `kind`, at `at` or the centre. */
+  const newLive = useCallback(async (kind: string | null, at?: Point) => {
+    const view = viewRef.current;
+    if (!view) return;
+    await live.reloadConnections();
+    const start = startConnection(live.connections);
+    if (!start) {
+      setToast("Primero crea una conexión en Ajustes › Conexiones.");
+      setSettings("conexiones");
+      return;
+    }
+    rememberConnection(start.id, live.connections);
+    const query = emptyQuery(start.id, kindOfConnection(start)!);
+    if (kind) view.addQueryWithView(newId("q"), query, { kind, spec: {} }, at);
+    else view.addQuery(newId("q"), query, at);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".qnode.open [data-query-text]")?.focus());
+  }, [live]);
+  const placeComponent = useCallback((request: PaletteState, entry: PaletteEntry) => {
+    const view = viewRef.current;
+    setPalette(null);
+    if (!view) return;
+    if (entry.id === NOTE_ID) {
+      view.addNoteAt(request.at ?? view.center());
+      return;
+    }
+    const source = request.queryNodeId ?? (request.at ? null : view.selectedQueryNode());
+    const node = source && entry.view ? storeRef.current?.get().nodes[source] : undefined;
+    if (node && isQueryNode(node)) view.addView(node.id, newView(entry.id, live.state(node.queryId)?.reading));
+    else newLive(entry.view ? entry.id : null, request.at).catch((e: unknown) => console.error("palette", e));
+  }, [live, newLive]);
   useEffect(() => {
     if (!boards.length) return;
     setHistory((previous) => {
@@ -433,9 +495,12 @@ function Workspace({
       if (storeRef.current?.get().id === id) return storeRef.current;
       if (deletingBoards.current.has(id)) throw new Error("La pizarra se está eliminando.");
       await flushRef.current();
-      return show(new BoardStore(await storage.load(id)));
+      const loaded = await storage.load(id);
+      const board = await migrate(loaded);
+      if (board !== loaded) await storage.save(board);
+      return show(new BoardStore(board));
     },
-    [storage, show],
+    [storage, show, migrate],
   );
 
   const showNew = useCallback(
@@ -516,7 +581,7 @@ function Workspace({
         project: () => ({ id: project.id, name: project.name, path: project.path }),
         projectAt: (dir) => projectAt(projects, dir),
         current: () => storeRef.current,
-        load: (id) => storage.load(id),
+        load: async (id) => migrate(await storage.load(id)),
         remove: removeBoard,
         save: async (doc) => {
           await storage.save(doc);
@@ -525,6 +590,8 @@ function Workspace({
         open: openBoard,
         show: showNew,
         onCall: (agent, tool) => activity.call(agent, tool),
+        connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
+        liveRead: (query) => live.read(query),
         onEdit: ({ agent, boardId, summary, touched }) => {
           activity.edit(agent, boardId, summary);
           if (!touched.length) return;
@@ -541,7 +608,7 @@ function Workspace({
           );
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate],
   );
 
   const removeProject = async (folder: Project) => {
@@ -659,10 +726,13 @@ function Workspace({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+      if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
-      if (mod && key === "z") {
+      if (isPaletteKey(e)) {
+        e.preventDefault();
+        setPalette({});
+      } else if (mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
@@ -878,7 +948,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
+        {store && <BoardCanvas store={store} live={live} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -968,6 +1038,8 @@ function Workspace({
             draft={draft}
             onDraft={setDraft}
             onNewNote={() => viewRef.current?.addNoteAtCenter()}
+            onAddComponent={() => setPalette({})}
+            onRemap={doc && Object.keys(doc.queries).length ? () => setRemapping(true) : undefined}
             onNewBoard={create}
             onConnect={(prompt) => {
               if (anyConnected && !prompt) {
@@ -1064,8 +1136,14 @@ function Workspace({
             setPending("");
             setOnboarding("open");
           }}
-          initial={settings} onClose={() => setSettings(null)} />}
+          initial={settings} onClose={() => {
+            setSettings(null);
+            void live.reloadConnections();
+          }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
+      {palette && <ComponentPalette request={palette} onPick={(e) => placeComponent(palette, e)} onClose={() => setPalette(null)} />}
+      {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
+      {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
     </div>
   );
 }

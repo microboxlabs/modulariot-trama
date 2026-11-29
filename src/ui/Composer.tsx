@@ -11,7 +11,7 @@ import type { SessionRecord } from "../session/sessionIndex";
 import { isDesktop } from "../storage/storage";
 import { AppMark } from "./AppMark";
 import { agentWorking, fieldHeight, primaryAction, rowControls, statusLight } from "./composerState";
-import { ArrowUpIcon, AttachmentIcon, CaretIcon, FolderIcon, HistoryIcon, LeftIcon, MicIcon, NoteIcon, PlusIcon, SparkIcon, StopIcon } from "./icons";
+import { ArrowUpIcon, AttachmentIcon, CaretIcon, FolderIcon, GearIcon, HistoryIcon, LeftIcon, ListIcon, MicIcon, NoteIcon, PlusIcon, SparkIcon, StopIcon } from "./icons";
 import { Menu, menuNumber, type MenuEntry } from "./Menu";
 
 const WAIT_MS = 5 * 60_000;
@@ -31,6 +31,9 @@ interface Props {
   draft: string;
   onDraft: (text: string) => void;
   onNewNote: () => void;
+  onAddComponent: () => void;
+  /** Present when the board has queries. */
+  onRemap?: () => void;
   onNewBoard: () => void;
   /** Starts the onboarding (nothing connected) or the AI settings, keeping the prompt. */
   onConnect: (prompt: string) => void;
@@ -351,6 +354,11 @@ export function Composer(props: Props) {
           },
           "sep",
           { label: "Nueva nota", icon: <NoteIcon />, shortcut: "T", run: props.onNewNote },
+          { label: "Agregar componente…", icon: <ListIcon />, shortcut: "I", run: props.onAddComponent },
+          ...(props.onRemap ? [{
+            label: "Cambiar conexión…", icon: <GearIcon />, shortcut: "R",
+            hint: "Para todas las consultas de la pizarra", run: props.onRemap,
+          }] : []),
           { label: "Nueva pizarra", icon: <FolderIcon />, shortcut: "P", run: props.onNewBoard },
           "sep",
           {

@@ -138,11 +138,52 @@ fn path_segments(path: &str) -> Result<Vec<&str>> {
     }
 }
 
+/// A query a board keeps with its own text: an operation that is not stored.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryInput {
+    pub kind: OperationKind,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub statement: Option<String>,
+    #[serde(default)]
+    pub parameters: Vec<Parameter>,
+}
+
+/// Name a query without a title runs under in the activity log.
+pub const QUERY_NAME: &str = "Consulta de pizarra";
+
 pub fn parse_input(body: &Value) -> Result<OperationInput> {
     if !body.is_object() {
         return Err(Error::invalid("Body must be a JSON object"));
     }
-    let mut op: OperationInput = serde_json::from_value(body.clone()).map_err(|e| Error::invalid(format!("Invalid operation: {e}")))?;
+    let op: OperationInput = serde_json::from_value(body.clone()).map_err(|e| Error::invalid(format!("Invalid operation: {e}")))?;
+    check(op)
+}
+
+/// The query body as the operation it runs as, with the same rules.
+pub fn parse_query(body: &Value) -> Result<OperationInput> {
+    if !body.is_object() {
+        return Err(Error::invalid("Query must be a JSON object"));
+    }
+    let q: QueryInput = serde_json::from_value(body.clone()).map_err(|e| Error::invalid(format!("Invalid query: {e}")))?;
+    let name = q.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| QUERY_NAME.into());
+    check(OperationInput {
+        name,
+        kind: q.kind,
+        description: None,
+        is_active: true,
+        path: q.path,
+        statement: q.statement,
+        parameters: q.parameters,
+        isolation: Isolation::default(),
+    })
+}
+
+fn check(mut op: OperationInput) -> Result<OperationInput> {
     op.name = op.name.trim().to_string();
     if op.name.is_empty() || op.name.chars().count() > 200 {
         return Err(Error::invalid("\"name\" must be a non-empty string of at most 200 characters"));
@@ -340,6 +381,24 @@ mod tests {
         let values = resolve_values(&ok, &json!({})).unwrap();
         assert_eq!(values.len(), 1);
         assert_eq!(values[0].1, None);
+    }
+
+    #[test]
+    fn queries_follow_the_operation_rules() {
+        let q = parse_query(&json!({ "kind": "SQL", "statement": " select $1 ", "parameters": [{ "name": "a", "type": "number", "required": true }] })).unwrap();
+        assert_eq!((q.name.as_str(), q.statement.as_deref(), q.is_active), (QUERY_NAME, Some("select $1"), true));
+        assert_eq!(parse_query(&json!({ "kind": "HTTP_GET", "path": "/rpc/f", "title": "Viajes" })).unwrap().name, "Viajes");
+        for bad in [
+            json!({ "kind": "SQL", "statement": "select 1", "operationId": "x" }),
+            json!({ "kind": "SQL", "statement": " " }),
+            json!({ "kind": "SQL", "path": "a" }),
+            json!({ "kind": "HTTP_GET", "path": "../a" }),
+            json!({ "kind": "SQL", "statement": "select 1", "parameters": [{ "name": "a", "type": "string" }, { "name": "a", "type": "string" }] }),
+            json!({ "kind": "SQL", "statement": "select 1", "title": "x".repeat(201) }),
+            json!("select 1"),
+        ] {
+            assert!(parse_query(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

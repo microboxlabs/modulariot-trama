@@ -1,0 +1,180 @@
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { dropUnusedQueries, isLive, isQueryNode, type BoardDoc, type LiveNode, type QueryNode } from "../../board/document";
+import { kindOf, KINDS, mapSpec } from "../../board/kinds";
+import { describeLive } from "../../board/live";
+import { isExpanded, queryTitle, sourceOf } from "../../board/query";
+import { metaLine } from "../../board/querynode";
+import type { BoardStore } from "../../board/store";
+import type { BoardView } from "../../board/view";
+import { shownStatus, type LiveClient } from "../../live/client";
+import { Menu, type MenuEntry } from "../Menu";
+import { compatible } from "./catalog";
+import { ConnectionPicker } from "./ConnectionPicker";
+import { draftOf, drafts, sameDraft } from "./draft";
+import { QueryEditor, togglePause } from "./QueryEditor";
+import { PALETTE_KEYS } from "./keys";
+import "./live.css";
+
+interface Props {
+  view: BoardView;
+  store: BoardStore;
+  live: LiveClient;
+  overlay: HTMLElement;
+  onEdit: (nodeId: string) => void;
+  onToast: (message: string) => void;
+}
+
+const FoldIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 10l4-4l4 4" />
+  </svg>
+);
+
+function removeNode(store: BoardStore, id: string) {
+  store.edit((d) => {
+    delete d.nodes[id];
+    for (const [eid, e] of Object.entries(d.edges)) if (e.from === id || e.to === id) delete d.edges[eid];
+    dropUnusedQueries(d);
+  });
+}
+
+function QueryOverlay({ n, doc, store, view, live }: Readonly<{ n: QueryNode; doc: BoardDoc; store: BoardStore; view: BoardView; live: LiveClient }>) {
+  const q = doc.queries[n.queryId];
+  if (!q) return null;
+  const open = isExpanded(n);
+  const missing = !!live.connections && !live.connections.some((c) => c.id === q.connectionId);
+  if (!open && !missing) return null;
+  return (
+    <div className={open ? "qnode open" : "qnode"} data-node={n.id}>
+      {open ? (
+        <>
+          <button className="qn-fold" onClick={() => view.toggleQuery(n.id, false)} aria-label="Plegar la consulta" title="Plegar">
+            <FoldIcon />
+          </button>
+          <QueryEditor store={store} view={view} live={live} nodeId={n.id} queryId={n.queryId} query={q} state={live.state(n.queryId)} />
+        </>
+      ) : (
+        <div className="qn-pill-pick">
+          <ConnectionPicker store={store} live={live} queryId={n.queryId} query={q} options={compatible(live.connections, q.kind)} compact />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
+export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Readonly<Props>) {
+  const doc = useSyncExternalStore(store.subscribe, store.get);
+  useSyncExternalStore(live.subscribe, () => live.version);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
+    view.onBoardMenu = (at, x, y) => setBoardMenu({ at, x, y });
+    view.onNodeOpen = onEdit;
+    view.connectionOf = (id) => {
+      const list = live.connections;
+      if (!list) return undefined;
+      const c = list.find((x) => x.id === id);
+      return c ? { name: c.name, type: c.type } : null;
+    };
+    view.queryStale = (id) => {
+      const d = store.get();
+      const n = d.nodes[id];
+      const q = isQueryNode(n) ? d.queries[n.queryId] : undefined;
+      const draft = drafts.get(id);
+      return !!q && !!draft && !sameDraft(draft, draftOf(q));
+    };
+    return () => {
+      view.onNodeMenu = null;
+      view.onBoardMenu = null;
+      view.onNodeOpen = null;
+      view.queryStale = () => false;
+    };
+  }, [view, live, store, onEdit]);
+  useLayoutEffect(() => view.refreshOverlays());
+
+  const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
+  const views = Object.values(doc.nodes).filter(isLive);
+  const menuNode = menu ? doc.nodes[menu.id] : undefined;
+
+  const changeKind = (n: LiveNode, kindId: string) => {
+    const state = live.state(sourceOf(doc, n.id)?.queryId);
+    const from = view.liveEntry(n.id)?.spec ?? n.view.spec;
+    const r = mapSpec(from, kindId, state?.reading);
+    if ("problem" in r) {
+      onToast(`«${kindOf(kindId)?.label}» necesita columnas que esta consulta no tiene.`);
+      return;
+    }
+    store.edit((d) => {
+      const node = d.nodes[n.id];
+      if (node) node.view = { kind: kindId, spec: r.spec };
+    });
+  };
+
+  const viewItems = (n: LiveNode): MenuEntry[] => [
+    { heading: "Ver como" },
+    ...KINDS.map((k) => ({ label: k.label, aside: n.view.kind === k.id ? "Actual" : undefined, run: () => changeKind(n, k.id), disabled: n.view.kind === k.id })),
+    "sep",
+    { label: "Columnas y etiqueta…", run: () => onEdit(n.id) },
+    "sep",
+    { label: "Eliminar vista", run: () => removeNode(store, n.id) },
+  ];
+
+  const queryItems = (n: QueryNode): MenuEntry[] => {
+    const q = doc.queries[n.queryId];
+    return [
+      { label: isExpanded(n) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(n.id) },
+      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: shownStatus(live.state(n.queryId)) === "sin_definir" },
+      { label: q?.paused ? "Reanudar" : "Pausar", run: () => togglePause(store, n.queryId) },
+      { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }) },
+      "sep",
+      { label: "Eliminar consulta", hint: "Sus vistas quedan sin consulta", run: () => removeNode(store, n.id) },
+    ];
+  };
+
+  let items: MenuEntry[] | null = null;
+  if (isQueryNode(menuNode)) items = queryItems(menuNode);
+  else if (isLive(menuNode)) items = viewItems(menuNode);
+
+  return (
+    <>
+      {createPortal(
+        queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} />),
+        overlay,
+      )}
+      {menu && items && (
+        <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 320) }}>
+          <Menu label={isQueryNode(menuNode) ? "Consulta" : "Vista"} items={items} onClose={() => setMenu(null)} />
+        </div>
+      )}
+      {boardMenu && (
+        <div className="board-menu" style={{ left: Math.min(boardMenu.x, window.innerWidth - 248), top: Math.min(boardMenu.y, window.innerHeight - 120) }}>
+          <Menu
+            label="Pizarra"
+            items={[
+              { label: "Agregar componente…", aside: PALETTE_KEYS, run: () => view.onPalette?.({ at: boardMenu.at }) },
+              { label: "Nueva nota", run: () => view.addNoteAt(boardMenu.at) },
+            ]}
+            onClose={() => setBoardMenu(null)}
+          />
+        </div>
+      )}
+      <ul className="sr-only" aria-label="Consultas y vistas">
+        {queryNodes.map((n) => {
+          const q = doc.queries[n.queryId];
+          const state = live.state(n.queryId);
+          const connection = live.connections?.find((c) => c.id === q?.connectionId);
+          const meta = metaLine({ connection: connection && { name: connection.name, type: connection.type }, status: shownStatus(state), state, now: Date.now(), query: q });
+          return <li key={n.id}>Consulta «{queryTitle(q)}»: {meta}</li>;
+        })}
+        {views.map((n) => {
+          const source = sourceOf(doc, n.id);
+          return <li key={n.id}>{describeLive(n, live.state(source?.queryId), view.liveEntry(n.id), !source)}</li>;
+        })}
+      </ul>
+    </>
+  );
+}

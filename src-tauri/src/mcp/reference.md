@@ -23,21 +23,23 @@ A board is a JSON document:
   "title": "Plan de ventas",
   "nodes": { "n_…": { "id": "n_…", "kind": "note", "x": 0, "y": 0, "w": 220, "h": 140, "z": 1, "spec": { "text": "…" } } },
   "edges": { "e_…": { "id": "e_…", "from": "n_…", "to": "n_…" } },
-  "frames": {}
+  "frames": {},
+  "queries": { "q_…": { "connectionId": "…", "kind": "SQL", "statement": "select ts, valor from lecturas order by ts", "parameters": [], "refresh": { "everySeconds": 30 } } }
 }
 ```
 
 - `nodes` and `edges` are maps keyed by id. Ids are assigned by Trama; inside one patch, use `ref` names to point at nodes you are adding.
 - `z` is the paint order (higher is on top). Trama assigns it; new nodes go on top.
 - `frames` is reserved; leave it empty.
+- `queries` are held by query nodes; see Live nodes.
 
 ## Node kinds
 
-Only one kind exists today:
-
-| kind | spec | Notes |
+| kind | Fields | Notes |
 |---|---|---|
-| `note` | `{ "text": string }` | A white card with plain text. Newlines are kept. No Markdown rendering. |
+| `note` | `spec: { "text": string }` | A card with plain text. Newlines are kept. No Markdown rendering. |
+| `query` | `queryId`, `spec: { "expanded": boolean }` | Holds one query of the board. Folded 280 × 56, open 480 × 540 by default. See Live nodes. |
+| `live` | `view: { kind, spec }` | Shows the rows of the query node an edge connects it to. See Live nodes. |
 
 ## Edges
 
@@ -58,6 +60,43 @@ An edge is a directed arrow `from` → `to` between two nodes. Trama routes it a
 - Avoid overlaps and crossing edges. Check with `board_snapshot`.
 - Prefer many short notes (one idea each) over one long note.
 
+## Live nodes
+
+A query (`queries` in the board) keeps its own text on one connection of this computer:
+
+| Field | Value |
+| --- | --- |
+| `connectionId` | From `connection_list`. The text does not depend on it; change it with `update_query` to move a board from one database to another. |
+| `kind` | `SQL` or `HTTP_GET`, the connection type's query kind. |
+| `statement` | SQL: one read-only statement. |
+| `path` | HTTP_GET: path relative to the connection URL. |
+| `parameters` | List of `{name, type, required?, value?}` in binding order: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB, SQLite), query parameters (HTTP_GET). |
+| `refresh.everySeconds` | 10 to 86400, default 30. |
+| `title`, `paused` | Optional. |
+
+A query never holds a URL with credentials or a secret.
+
+Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`) show its rows: an edge between the query node and a live node, in either direction, feeds that live node. One query node can feed several live nodes; a live node has one source, and a new edge from another query node replaces the old one. Removing a query node removes its query; its live nodes show "sin consulta".
+
+Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once.
+
+| view.kind | spec | Default size | Shows |
+|---|---|---|---|
+| `timeseries` | `time` (column, required), `value` (numeric column, required), `series` (column that splits lines, or null), `label`, `unit` | 420 × 240 | Lines over time; far away a sparkline and the last value. |
+| `indicator` | `value` (numeric column, required), `time` (column to order rows, or null), `label`, `unit`, `sparkline` (default true), `decimals` (0 to 6 or null) | 260 × 180 | The latest value, its change from the previous reading, a sparkline when `time` is set. |
+
+Column roles name columns of the query's rows; numbers that arrive as text ("12.50") and ISO dates are read as such. Unknown spec fields are refused. Changing `view.kind` with `update_node` keeps the fields both kinds have.
+
+Steps:
+
+1. `connection_list`, then `query_run` with the statement or path to see the columns.
+2. One `board_patch`: `add_query` (with a `ref`), `add_node` with `kind: "query"` and that `queryId`, `add_node` with `kind: "live"` and a `view`, and `add_edge` from the query node to the live node.
+3. `live_node_read` on the query node or a live node: the query, a one-line `summary`, `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
+
+States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
+
+`add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value.
+
 ## Connections
 
 Trama keeps the person's data connections and credentials on this computer (`origin: local`). `connection_types` lists the types, their fields and the credential kinds each accepts.
@@ -76,10 +115,12 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 
 ## Operations
 
-An operation is a stored read-only request under a connection. A saved query names it with `{connectionId, operationId, parameters}`.
+An operation is a stored read-only request under a connection. Boards do not use operations directly: copy an operation's statement or path and parameters into `add_query`.
 
 - `operation_list` lists the operations of a connection.
 - `operation_save` creates or replaces one: `name` and `parameters`, each with `name`, `type` (`string`, `number`, `boolean`), optional `required` and optional `const` (a fixed value no run can change). `HTTP_GET` takes `path` relative to the connection URL (for example `rpc/trips_by_day`). `SQL` takes one `statement`; parameters bind in declaration order as `$1, $2…` (PostgreSQL) or `?` (MySQL, MariaDB, SQLite). Cast in PostgreSQL when needed (`$1::date`).
+- `connection_schema` lists the schemas, tables, views and columns with their types of a SQL connection. Call it before you write SQL, and use the names it returns (quote mixed-case names: `"MiotSymptoms"."Treatment"`). Filter with `schema` and `table` (substrings). It answers at most 300 tables and 3,000 columns; `truncated` says some were left out. The catalog is cached for 10 minutes; pass `refresh: true` after the person changed the database.
+- `query_run` runs a statement or path that is not stored, with the same rules. Parameters are board parameters with their `value`.
 - `operation_run` runs one with parameter values. It returns `columns`, up to `limit` `rows` (default 50), `rowCount` and `truncated`. Pass `boardId` so the person sees which board used it.
 
 SQL runs inside a read-only transaction (SQLite: a read-only file); the database refuses writes, DDL and a second statement. Numbers and booleans come as JSON numbers and booleans, decimals and dates as text, bytes are refused (cast them). Runs stop at 20 seconds, 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
@@ -100,7 +141,8 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `not_ready` | The window is still loading. | Wait a second and retry. |
 | `board_not_found` | No board has that id. | Call `board_list`. |
 | `revision_conflict` | The board changed since your `revision`. `currentRevision` is included. | `board_get`, re-plan, retry. |
-| `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index. | Fix those operations and resend the whole patch. |
+| `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index (for example `unknown_connection`, `kind_mismatch`, `multiple_statements`, `missing_parameter`, `invalid_spec`, `query_in_use`, `query_without_node`). | Fix those operations and resend the whole patch. |
+| `node_not_found` | `live_node_read` got an id that is not a query or live node of that board. | Call `board_get`. |
 | `invalid_arguments` | The arguments do not match the tool schema. | Fix the arguments. |
 | `timeout` | The window did not answer in time. | Retry once. |
 | `connection_not_found` | No connection has that id. | Call `connection_list`. |
@@ -110,6 +152,6 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `inactive` | The connection or operation is switched off. | Tell the person. |
 | `not_supported` | The connection type cannot run this operation kind here (BigQuery, or `SQL` on PostgREST). | Use the type's operation kind. |
 | `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Ask the person to fix it in Trama › Conexiones. |
-| `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
+| `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text, `position` (PostgreSQL) the 1-based character in the statement where it failed. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
 | `limit_exceeded` | The answer passed a time, row, size or column limit. | Narrow the operation with parameters or a `select` const. |
 | `busy` | 8 operations are already running. | Retry in a moment. |

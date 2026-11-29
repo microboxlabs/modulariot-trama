@@ -149,7 +149,7 @@ The last 50 per datasource or credential, newest first.
 
 # Operations
 
-An operation is a read-only request stored under a datasource. A saved query names it with `{connectionId, operationId, parameters}`.
+An operation is a read-only request stored under a datasource. A board's query keeps its own text instead (Query body).
 
 ## Operation body
 
@@ -233,6 +233,20 @@ Datasources of type `BIGQUERY` cannot hold or run operations.
 | Bytes and other types | refused; cast in the statement, such as `col::text` |
 
 Two columns with the same name are refused; alias them.
+
+## Query body
+
+A query is an operation that is not stored: a board keeps its text and runs it with `Store::run_query`. Unknown fields are refused.
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `kind` | `"HTTP_GET"` or `"SQL"` | Required. Must be the datasource type's operation kind. |
+| `title` | string | Optional. The name in activity events; default `Consulta de pizarra`. 1 to 200 characters after trimming. |
+| `path` | string | As in the operation body. |
+| `statement` | string | As in the operation body. |
+| `parameters` | array of parameter | As in the operation body. |
+
+A query is active and has the default isolation. Its run takes the same run input and has the same request, limits, errors and records as a stored operation's run.
 
 ## Run input
 

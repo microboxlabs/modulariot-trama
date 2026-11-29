@@ -10,6 +10,7 @@ const GROUPS: { title: string; rows: [string, string[]][] }[] = [
     title: "Notas",
     rows: [
       ["Crear una nota", ["Doble clic en el lienzo"]],
+      ["Agregar componente", [`${MOD} I`, "Clic derecho en el lienzo"]],
       ["Editar el texto", ["Doble clic en la nota", "Enter"]],
       ["Terminar de editar", ["Esc", `${MOD} Enter`]],
       ["Duplicar", [`${MOD} D`]],

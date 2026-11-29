@@ -35,6 +35,11 @@ function fakeHost() {
     },
     onCall: () => {},
     onEdit: (e) => void edits.push(e),
+    connections: async () => [{ id: "c1", kind: "SQL" }],
+    liveRead: async () => ({
+      key: "k", status: "vivo", paused: false, everySeconds: 10, origin: "live", readingAt: new Date().toISOString(),
+      reading: { columns: ["ts", "v"], rows: Array.from({ length: 80 }, (_, i) => ({ ts: new Date(Date.UTC(2026, 10, 29, 10, i)).toISOString(), v: String(i) })), at: "", rowCount: 80, truncated: false },
+    }),
   };
   return { host, disk, edits, shown: () => shown };
 }
@@ -208,5 +213,39 @@ describe("projects", () => {
       const r = ok(await d.handle({ tool: "board_list", args: {}, client: "x", cwd }));
       expect(r.project).toEqual({ name: "Uno", path: "/home/ana/Trama/Uno" });
     }
+  });
+});
+
+describe("queries and live nodes through the dispatcher", () => {
+  it("checks the query, creates its node and a view, and reads a bounded sample from either", async () => {
+    const { host } = fakeHost();
+    const d = new AgentDispatcher(host);
+    const call = (tool: string, args: Record<string, unknown>) => d.handle({ tool, args, client: "claude-code" });
+    const created = ok(await call("board_create", { title: "Planta" }));
+    const boardId = created.boardId as string;
+    const bad = await call("board_patch", { boardId, ifMatch: created.revision, ops: [{ op: "add_query", connectionId: "otra", statement: "select 1" }] });
+    expect(code(bad)).toBe("invalid_patch");
+    const patched = ok(await call("board_patch", {
+      boardId,
+      ifMatch: created.revision,
+      ops: [
+        { op: "add_query", ref: "q", connectionId: "c1", statement: "select ts, v from t" },
+        { op: "add_node", ref: "qn", kind: "query", x: 0, y: 0, queryId: "q" },
+        { op: "add_node", ref: "n", kind: "live", x: 400, y: 0, view: { kind: "indicator", spec: { value: "v", time: "ts" } } },
+        { op: "add_edge", from: "qn", to: "n" },
+      ],
+    }));
+    const { n: nodeId, qn } = patched.created as Record<string, string>;
+    const read = ok(await call("live_node_read", { boardId, nodeId }));
+    expect(read).toMatchObject({ kind: "live", queryNodeId: qn, status: "vivo", columns: ["ts", "v"], rowCount: 80, truncated: true, query: { statement: "select ts, v from t" } });
+    expect(read.rows as unknown[]).toHaveLength(50);
+    expect(read.summary).toMatch(/^Indicador «v»: 79/);
+    const source = ok(await call("live_node_read", { boardId, nodeId: qn, limit: 500 }));
+    expect(source).toMatchObject({ kind: "query", views: [nodeId], rowCount: 80 });
+    expect(source.rows as unknown[]).toHaveLength(80);
+    expect(code(await call("live_node_read", { boardId, nodeId, secret: 1 }))).toBe("invalid_arguments");
+    expect(code(await call("live_node_read", { boardId, nodeId: "n_nope" }))).toBe("node_not_found");
+    const got = ok(await call("board_get", { boardId }));
+    expect(Object.keys((got.board as { queries: object }).queries)).toHaveLength(1);
   });
 });

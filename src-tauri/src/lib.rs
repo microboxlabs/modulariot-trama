@@ -4,6 +4,7 @@ pub mod apps;
 mod attachments;
 mod dashboard;
 pub mod dictation;
+mod live;
 pub mod mcp;
 mod prefs;
 mod project_bundle;
@@ -39,6 +40,7 @@ pub fn run() {
             app.manage(sessions::Sessions::default());
             app.manage(attachments::Attachments::default());
             app.manage(dashboard::Dashboard::default());
+            app.manage(live::Live::start(app.handle())?);
             if let Err(e) = mcp::host::start(app.handle()) {
                 eprintln!("Trama MCP host did not start: {e}");
             }
@@ -104,7 +106,12 @@ pub fn run() {
             dashboard::dashboard_operations,
             dashboard::dashboard_operation_save,
             dashboard::dashboard_operation_delete,
-            dashboard::dashboard_operation_run
+            dashboard::dashboard_operation_run,
+            dashboard::dashboard_query_run,
+            dashboard::dashboard_connection_schema,
+            live::live_watch,
+            live::live_refresh,
+            live::live_read
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");

@@ -2,6 +2,7 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { emptyBoard, noteNode, type BoardDoc } from "../board/document";
 import { BoardStore } from "../board/store";
+import { sourceOf, viewsOf } from "../board/query";
 import { applyPlan, planPatch, revision, touchedNodes, type Plan } from "./patch";
 
 function seq() {
@@ -138,5 +139,109 @@ describe("agent steps in the store", () => {
     expect(revision(store.get())).toBe(revision(doc));
     expect(store.peekRedo()?.agent).toBe("Claude Code");
     expect(store.canUndo).toBe(false);
+  });
+});
+
+describe("queries, query nodes and live nodes in a patch", () => {
+  const catalog = new Map<string, "SQL" | "HTTP_GET" | undefined>([["c1", "SQL"], ["c2", "SQL"], ["api", "HTTP_GET"], ["bq", undefined]]);
+  const run = (doc: BoardDoc, ops: unknown) => planPatch(doc, ops, seq(), catalog);
+  const codes = (doc: BoardDoc, ops: unknown) => {
+    const r = run(doc, ops);
+    return "problems" in r ? r.problems.map((p) => p.code) : [];
+  };
+  const temp = { op: "add_query", ref: "q", connectionId: "c1", statement: "select ts, v from t where sala = $1", parameters: [{ name: "sala", type: "string", required: true, value: "A" }], everySeconds: 15 };
+
+  it("adds a query, its node and two views connected to it, by ref", () => {
+    const doc = emptyBoard();
+    const r = run(doc, [
+      temp,
+      { op: "add_node", ref: "qn", kind: "query", x: 0, y: 0, queryId: "q" },
+      { op: "add_node", ref: "a", kind: "live", x: 400, y: 0, view: { kind: "timeseries", spec: { time: "ts", value: "v" } } },
+      { op: "add_node", ref: "b", kind: "live", x: 400, y: 300, view: { kind: "indicator", spec: { value: "v" } } },
+      { op: "add_edge", from: "qn", to: "a" },
+      { op: "add_edge", from: "b", to: "qn" },
+    ]);
+    if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+    const next = produce(doc, (d) => applyPlan(d, r.plan));
+    expect(next.queries.q_1).toEqual({ connectionId: "c1", kind: "SQL", statement: temp.statement, parameters: temp.parameters, refresh: { everySeconds: 15 } });
+    expect(next.nodes.n_2).toMatchObject({ kind: "query", w: 280, h: 56, queryId: "q_1", spec: { expanded: false } });
+    expect(next.nodes.n_3).toMatchObject({ kind: "live", w: 420, h: 240, view: { kind: "timeseries", spec: { series: null } } });
+    expect(next.nodes.n_3).not.toHaveProperty("queryId");
+    expect(viewsOf(next, "n_2").map((v) => v.id).sort()).toEqual(["n_3", "n_4"]);
+  });
+
+  it("refuses bad connections, kinds, texts, parameters, intervals, specs and fields", () => {
+    const doc = emptyBoard();
+    const node = { op: "add_node", kind: "query", x: 0, y: 0, queryId: "q" };
+    expect(codes(doc, [{ ...temp, connectionId: "nope" }, node])).toEqual(["unknown_connection", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, connectionId: "bq" }, node])).toEqual(["not_supported", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, kind: "HTTP_GET" }, node])).toEqual(["kind_mismatch", "unknown_query"]);
+    expect(codes(doc, [{ op: "add_query", ref: "q", connectionId: "api", statement: "select 1" }, node])).toEqual(["kind_mismatch", "unknown_query"]);
+    expect(codes(doc, [{ op: "add_query", ref: "q", connectionId: "api", path: "../admin" }, node])).toEqual(["invalid_path", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, statement: "select 1; delete from t" }, node])).toEqual(["multiple_statements", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, statement: "select ';' as a -- x; y\n;" }, node])).toEqual([]);
+    expect(codes(doc, [{ ...temp, parameters: [{ name: "sala", type: "string", required: true }] }, node])).toEqual(["missing_parameter", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, parameters: [{ name: "n", type: "number", value: "1" }, { name: "n", type: "string" }, { name: "1x", type: "string" }, { name: "s", type: "string", pattern: "." }] }, node])).toEqual([
+      "invalid_parameter", "invalid_parameter", "invalid_parameter", "unknown_query",
+    ]);
+    expect(codes(doc, [{ ...temp, everySeconds: 5 }, node])).toEqual(["invalid_interval", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, operationId: "x", url: "x" }, node])).toEqual(["unknown_field"]);
+    expect(codes(doc, [temp])).toEqual(["query_without_node"]);
+    expect(codes(doc, [temp, node, node])).toEqual(["query_in_use"]);
+    expect(codes(doc, [temp, { ...node, w: 600 }])).toEqual(["unknown_field", "query_without_node"]);
+    expect(codes(doc, [
+      temp,
+      node,
+      { op: "add_node", kind: "live", x: 0, y: 0, view: { kind: "timeseries", spec: { value: "v", color: "red" } } },
+      { op: "add_node", kind: "live", x: 0, y: 0, queryId: "q", view: { kind: "pie", spec: {} } },
+    ])).toEqual(["invalid_spec", "unknown_field", "invalid_kind"]);
+  });
+
+  it("moves a query to another connection keeping its text, and re-points a view by edge", () => {
+    const first = run(emptyBoard(), [
+      temp,
+      { op: "add_node", ref: "qn", kind: "query", x: 0, y: 0, queryId: "q" },
+      { op: "add_query", ref: "q2", connectionId: "c1", statement: "select 2 as v" },
+      { op: "add_node", ref: "qn2", kind: "query", x: 0, y: 200, queryId: "q2" },
+      { op: "add_node", ref: "v", kind: "live", x: 400, y: 0, view: { kind: "indicator", spec: { value: "v" } } },
+      { op: "add_edge", from: "qn", to: "v" },
+    ]);
+    if ("problems" in first) throw new Error(JSON.stringify(first.problems));
+    const doc = produce(emptyBoard(), (d) => applyPlan(d, first.plan));
+    const { q, qn2, v } = first.plan.created;
+    expect(codes(doc, [{ op: "update_query", id: q, connectionId: "api" }])).toEqual(["kind_mismatch"]);
+    expect(codes(doc, [{ op: "update_query", id: q }])).toEqual(["nothing_to_update"]);
+    const r = run(doc, [{ op: "update_query", id: q, connectionId: "c2", paused: true }, { op: "add_edge", from: qn2, to: v }]);
+    if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+    const next = produce(doc, (d) => applyPlan(d, r.plan));
+    expect(next.queries[q]).toMatchObject({ connectionId: "c2", statement: temp.statement, paused: true });
+    expect(sourceOf(next, v)?.id).toBe(qn2);
+    expect(Object.keys(next.edges)).toHaveLength(1);
+    expect(touchedNodes(r.plan, next)).toEqual([first.plan.created.qn, qn2, v]);
+    expect(codes(next, [{ op: "remove_query", id: q }])).toEqual(["query_in_use"]);
+    const removal = run(next, [{ op: "remove_node", id: first.plan.created.qn }]);
+    if ("problems" in removal) throw new Error(JSON.stringify(removal.problems));
+    expect(Object.keys(produce(next, (d) => applyPlan(d, removal.plan)).queries)).toEqual([first.plan.created.q2]);
+  });
+
+  it("changes a view kind keeping shared fields and folds a query node", () => {
+    const doc = emptyBoard();
+    doc.queries.q1 = { connectionId: "c1", kind: "SQL", statement: "select 1", parameters: [], refresh: { everySeconds: 30 } };
+    doc.nodes.nq = { id: "nq", kind: "query", x: 0, y: 0, w: 480, h: 460, z: 1, spec: { expanded: true }, queryId: "q1" };
+    doc.nodes.n1 = { id: "n1", kind: "live", x: 0, y: 0, w: 420, h: 240, z: 1, spec: {}, view: { kind: "timeseries", spec: { time: "ts", value: "v", series: null, label: "T", unit: "°C" } } };
+    const r = run(doc, [{ op: "update_node", id: "n1", view: { kind: "indicator" } }, { op: "update_node", id: "nq", expanded: false }]);
+    if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+    const next = produce(doc, (d) => applyPlan(d, r.plan));
+    expect(next.nodes.n1.view).toEqual({ kind: "indicator", spec: { value: "v", time: "ts", label: "T", unit: "°C", sparkline: true, decimals: null } });
+    expect(next.nodes.nq).toMatchObject({ w: 280, h: 56, spec: { expanded: false } });
+    expect(codes(next, [{ op: "update_node", id: "nq", w: 600 }])).toEqual(["unknown_field"]);
+    expect(codes(next, [{ op: "update_node", id: "n1", expanded: true }])).toEqual(["unknown_field"]);
+  });
+
+  it("counts queries in the revision", () => {
+    const doc = emptyBoard();
+    const before = revision(doc);
+    doc.queries.q = { connectionId: "c", kind: "SQL", statement: "select 1", parameters: [], refresh: { everySeconds: 10 } };
+    expect(revision(doc)).not.toBe(before);
   });
 });

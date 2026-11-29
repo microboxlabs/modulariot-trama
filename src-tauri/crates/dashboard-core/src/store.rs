@@ -12,13 +12,15 @@ use crate::operations::{self, Operation, OperationInput, OperationKind};
 use crate::parse::is_operation_id;
 use crate::registry::TestKind;
 use crate::run::{self, QueryResult, RunLimits, MAX_CONCURRENT};
+use crate::schema::{self, Caps, Schema};
 use crate::sql::{self, Engine, Login, Statement};
 use crate::test_connection::{self, ConnectionTest};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
 pub const MIN_KEY_LENGTH: usize = 32;
@@ -74,7 +76,11 @@ pub struct Store {
     running: Semaphore,
     test_timeout: Duration,
     tokens: TokenCache,
+    schemas: Mutex<HashMap<(String, String), (Instant, Arc<Schema>)>>,
+    schema_caps: Caps,
 }
+
+pub const SCHEMA_TTL: Duration = Duration::from_secs(600);
 
 fn context(tenant: &str, reference: &str) -> String {
     serde_json::to_string(&[tenant, reference]).expect("strings serialize")
@@ -193,11 +199,21 @@ impl Store {
             running: Semaphore::new(MAX_CONCURRENT),
             test_timeout: test_connection::TIMEOUT,
             tokens: TokenCache::default(),
+            schemas: Mutex::default(),
+            schema_caps: Caps::default(),
         })
     }
 
     pub fn set_test_timeout(&mut self, timeout: Duration) {
         self.test_timeout = timeout;
+    }
+
+    pub fn set_schema_caps(&mut self, caps: Caps) {
+        self.schema_caps = caps;
+    }
+
+    fn forget_schema(&self, tenant: &str, id: &str) {
+        self.schemas.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&(tenant.to_string(), id.to_string()));
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -280,6 +296,7 @@ impl Store {
         )?;
         let kind = if existing.is_some() { EventKind::Updated } else { EventKind::Created };
         audit::note(&db, tenant, Subject::Connection, id, kind, actor)?;
+        self.forget_schema(tenant, id);
         Ok(row)
     }
 
@@ -291,6 +308,7 @@ impl Store {
         tx.execute("DELETE FROM datasources WHERE tenant_id = ?1 AND id = ?2", [tenant, id])?;
         audit::forget(&tx, tenant, Subject::Connection, id)?;
         tx.commit()?;
+        self.forget_schema(tenant, id);
         Ok(())
     }
 
@@ -739,27 +757,89 @@ impl Store {
     /// object of declared parameter values, or null. The use is recorded
     /// under `actor` on the connection and its credential.
     pub async fn run_operation(&self, tenant: &str, datasource_id: &str, id: &str, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult> {
+        let load = || Ok(self.get_operation(tenant, datasource_id, id)?.ok_or_else(|| Error::not_found("Operation not found"))?.input);
+        self.run_with(tenant, datasource_id, parameters, limits, actor, load).await
+    }
+
+    /// Runs a query body (`operations::parse_query`) that is not stored, with
+    /// the same checks, limits and records as a stored operation.
+    pub async fn run_query(&self, tenant: &str, datasource_id: &str, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult> {
+        self.run_with(tenant, datasource_id, parameters, limits, actor, || operations::parse_query(query)).await
+    }
+
+    async fn run_with(
+        &self,
+        tenant: &str,
+        datasource_id: &str,
+        parameters: &Value,
+        limits: RunLimits,
+        actor: &Actor,
+        load: impl FnOnce() -> Result<OperationInput>,
+    ) -> Result<QueryResult> {
         let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
         let ds = self.datasource_or_404(tenant, datasource_id)?;
         if ds.kind.spec().operation.is_none() {
             return Err(Error::new(ErrorKind::Unsupported, format!("Running {} operations is not supported here yet", ds.kind.spec().label)));
         }
-        let op = self.get_operation(tenant, datasource_id, id)?.ok_or_else(|| Error::not_found("Operation not found"))?;
+        let op = load()?;
         let cred_ref = ds.credential_ref.clone();
         let result = async {
-            Self::operation_fits(&ds, op.input.kind)?;
+            Self::operation_fits(&ds, op.kind)?;
             if !ds.is_active {
                 return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
             }
-            if !op.input.is_active {
+            if !op.is_active {
                 return Err(Error::new(ErrorKind::Inactive, "The operation is not active"));
             }
             let cred = self.credential_for(tenant, &ds)?;
-            self.execute(tenant, &ds, cred.as_ref(), Some((&op.input, parameters)), limits).await
+            self.execute(tenant, &ds, cred.as_ref(), Some((&op, parameters)), limits).await
         }
         .await;
-        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.input.name), result.as_ref().err(), true)?;
+        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.name), result.as_ref().err(), true)?;
         result
+    }
+}
+
+impl Store {
+    /// Tables, views and columns of a SQL connection, cached for `SCHEMA_TTL`
+    /// unless `refresh`. Each read from the database is recorded as a schema read.
+    pub async fn connection_schema(&self, tenant: &str, id: &str, refresh: bool, actor: &Actor) -> Result<Arc<Schema>> {
+        let key = (tenant.to_string(), id.to_string());
+        if !refresh {
+            let cache = self.schemas.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((_, s)) = cache.get(&key).filter(|(at, _)| at.elapsed() < SCHEMA_TTL) {
+                return Ok(s.clone());
+            }
+        }
+        let ds = self.datasource_or_404(tenant, id)?;
+        if ds.kind.spec().operation != Some("SQL") {
+            return Err(Error::new(ErrorKind::Unsupported, format!("{} connections have no SQL schema", ds.kind.spec().label)));
+        }
+        let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
+        let cred_ref = ds.credential_ref.clone();
+        let caps = self.schema_caps;
+        let result = async {
+            if !ds.is_active {
+                return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
+            }
+            let rows = schema::rows_wanted(caps);
+            let catalog = if ds.kind == DataSourceKind::Sqlite {
+                let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
+                sql::sqlite_catalog(path, rows, schema::SCHEMA_TIMEOUT).await?
+            } else {
+                let cred = self.credential_for(tenant, &ds)?;
+                let engine = Self::engine(ds.kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", ds.kind.spec().label)))?;
+                let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
+                let (username, password) = Self::login(cred.as_ref().map(|(_, c)| c))?;
+                sql::catalog(engine, &ep, &Login { username: &username, password: &password }, rows, schema::SCHEMA_TIMEOUT).await?
+            };
+            Ok(Arc::new(schema::build(catalog, caps)))
+        }
+        .await;
+        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Schema, actor, None, result.as_ref().err(), false)?;
+        let s = result?;
+        self.schemas.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, (Instant::now(), s.clone()));
+        Ok(s)
     }
 }
 
@@ -891,6 +971,68 @@ mod tests {
         assert!(s.test_draft("a", &pg, &json!({ "kind": "BEARER", "token": "t" })).await.is_err());
         assert!(s.list_datasources("a").unwrap().is_empty() && s.list_credentials("a").unwrap().is_empty());
         assert!(s.health_all("a", Subject::Connection).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn queries_run_like_stored_operations() {
+        let s = store();
+        let dir = std::env::temp_dir().join(format!("trama-adhoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("d.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (id INTEGER, name TEXT); INSERT INTO t VALUES (1, 'uno'), (2, 'dos');").unwrap();
+        let ds = s
+            .create_datasource("a", &json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": file.to_str().unwrap() } }), &me())
+            .unwrap();
+        let read = json!({ "kind": "SQL", "title": "Por id", "statement": "select id, name from t where id >= ?1 order by id", "parameters": [{ "name": "min", "type": "number", "required": true }] });
+        let rows = s.run_query("a", &ds.id, &read, &json!({ "min": 2 }), RunLimits::default(), &me()).await.unwrap();
+        assert_eq!(serde_json::to_value(&rows.rows).unwrap(), json!([{ "id": 2, "name": "dos" }]));
+        let injected = s.run_query("a", &ds.id, &read, &json!({ "min": "0 or 1=1" }), RunLimits::default(), &me()).await.unwrap_err();
+        assert_eq!(injected.kind, ErrorKind::Invalid);
+        assert!(s.run_query("a", &ds.id, &read, &json!({}), RunLimits::default(), &me()).await.is_err());
+        assert!(s.run_query("a", &ds.id, &read, &json!({ "min": 1, "other": 1 }), RunLimits::default(), &me()).await.is_err());
+        let write = json!({ "kind": "SQL", "statement": "delete from t" });
+        assert_eq!(s.run_query("a", &ds.id, &write, &Value::Null, RunLimits::default(), &me()).await.unwrap_err().stage, Some(Stage::Query));
+        let http = json!({ "kind": "HTTP_GET", "path": "rpc/f" });
+        assert_eq!(s.run_query("a", &ds.id, &http, &Value::Null, RunLimits::default(), &me()).await.unwrap_err().kind, ErrorKind::Unsupported);
+        let two = json!({ "kind": "SQL", "statement": "select 1; select 2" });
+        assert!(s.run_query("a", &ds.id, &two, &Value::Null, RunLimits::default(), &me()).await.is_err());
+        let few = RunLimits { max_rows: 1, ..Default::default() };
+        let all = json!({ "kind": "SQL", "statement": "select * from t" });
+        assert_eq!(s.run_query("a", &ds.id, &all, &Value::Null, few, &me()).await.unwrap_err().kind, ErrorKind::Limit);
+        let log = s.activity("a", Subject::Connection, &ds.id).unwrap();
+        assert!(log.iter().any(|e| e.operation.as_deref() == Some("Por id") && e.ok));
+        assert!(log.iter().any(|e| e.operation.as_deref() == Some(operations::QUERY_NAME) && !e.ok));
+        let n: i64 = rusqlite::Connection::open(&file).unwrap().query_row("select count(*) from t", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn schema_reads_are_cached_refreshed_and_recorded() {
+        let s = store();
+        let dir = std::env::temp_dir().join(format!("trama-schema-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("d.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (id INTEGER, name TEXT);").unwrap();
+        let body = json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": file.to_str().unwrap() } });
+        let ds = s.create_datasource("a", &body, &me()).unwrap();
+        let first = s.connection_schema("a", &ds.id, false, &me()).await.unwrap();
+        assert_eq!(first.schemas[0].tables[0].columns.len(), 2);
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE u (a INTEGER);").unwrap();
+        let cached = s.connection_schema("a", &ds.id, false, &me()).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &cached));
+        assert_eq!(s.connection_schema("a", &ds.id, true, &me()).await.unwrap().table_count(), 2);
+        let reads = s.activity("a", Subject::Connection, &ds.id).unwrap().into_iter().filter(|e| e.event == EventKind::Schema).count();
+        assert_eq!(reads, 2);
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE v (a INTEGER);").unwrap();
+        s.put_datasource("a", &ds.id, &body, &me()).unwrap();
+        assert_eq!(s.connection_schema("a", &ds.id, false, &me()).await.unwrap().table_count(), 3);
+        assert_eq!(s.health("a", Subject::Connection, &ds.id).unwrap().use_count, 0);
+        let http = s.create_datasource("a", &json!({ "name": "Api", "type": "POSTGREST", "isActive": true, "target": "https://api.example/rest" }), &me()).unwrap();
+        assert_eq!(s.connection_schema("a", &http.id, false, &me()).await.unwrap_err().kind, ErrorKind::Unsupported);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
