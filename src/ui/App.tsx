@@ -50,8 +50,14 @@ import { newView } from "../board/kinds/fit";
 import type { Point } from "../board/geometry";
 import { TramaMark } from "./Logo";
 import { openExternal } from "./external";
+import { ReleaseNotes } from "./ReleaseNotes";
+import { UpdatePrompt } from "./Updates";
+import { desktopBackend, Updater } from "../update/updater";
+import { SEEN_VERSION, shouldShowAfterUpdate } from "../releases/notes";
 
 const noSubscribe = () => () => {};
+const updater = new Updater(desktopBackend());
+let checkedAtStart = false;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const SHORTCUT_MODE = MAC ? "⇧⌘E" : "Ctrl+Mayús+E";
 const SHORTCUT_FULLSCREEN = MAC ? "⇧⌘F" : "Ctrl+Mayús+F";
@@ -418,6 +424,31 @@ function Workspace({
   }, [onboarding, showOnboarding]);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
+  const [releaseNotes, setReleaseNotes] = useState(false);
+  useEffect(() => {
+    if (shouldShowAfterUpdate(__APP_VERSION__, readLocal(SEEN_VERSION))) setReleaseNotes(true);
+    writeLocal(SEEN_VERSION, __APP_VERSION__);
+    if (checkedAtStart || import.meta.env.DEV) return;
+    checkedAtStart = true;
+    const timer = window.setTimeout(() => void updater.check(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void import("@tauri-apps/api/event").then(({ listen }) => listen<string>("app-menu", (e) => {
+      if (e.payload === "release-notes") setReleaseNotes(true);
+      else if (e.payload === "check-updates") void updater.check(true);
+    })).then((u) => {
+      if (gone) u();
+      else unlisten = u;
+    });
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
   const [toast, setToast] = useState<string | null>(null);
   const storeRef = useRef<BoardStore | null>(null);
   const celebrateNext = useRef(false);
@@ -997,6 +1028,11 @@ function Workspace({
   const archivedBoards = allFolders.flatMap(({ folder, list }) => (list ?? []).filter((b) => !isActiveBoard(b)).map((board) => ({ folder, board })));
   const recentBoards = (recentOrder ?? history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id && isActiveBoard(b)) ?? []).slice(0, 4);
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
+  const updateBlocker = () => {
+    if (session.running()) return "Hay una sesión de IA en curso. Termínala antes de actualizar.";
+    if (presence.list().some((p) => p.state !== "idle")) return "Una IA está trabajando en la pizarra. Espera a que termine antes de actualizar.";
+    return null;
+  };
 
   return (
     <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
@@ -1104,7 +1140,8 @@ function Workspace({
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
         <Account compact={!showLabels} auth={auth} organizations={organizations}
-          onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+          onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
+          onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
       <main className="stage">
         {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} />}
@@ -1382,6 +1419,9 @@ function Workspace({
             openConnections();
           }} />
       )}
+      {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
+      <UpdatePrompt updater={updater} save={() => flushRef.current()}
+        blocker={updateBlocker} />
       {palette && !viewing && <ComponentPalette request={palette} onPick={(e) => placeComponent(palette, e)} onClose={() => setPalette(null)} />}
       {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
