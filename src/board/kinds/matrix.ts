@@ -99,7 +99,7 @@ function foldGroups(list: Entity[]): void {
 
 function colorOf(m: MatrixModel, c: Pick<Cell, "state" | "value">): string {
   if (m.stateful) {
-    if (c.state === "ok") return withAlpha(stateColor("ok"), 0.5);
+    if (c.state === "ok") return withAlpha(stateColor("ok"), 0.3);
     if (c.state) return stateColor(c.state);
     return `rgba(${THEME.strokeRgb},0.14)`;
   }
@@ -195,21 +195,7 @@ function refresh(m: MatrixModel, c: Cell, e: Entity, t: number, animate: boolean
   }
 }
 
-function update(prev: MatrixModel | null, r: Reading, s: MatrixSpec, t: number): MatrixModel {
-  const missing = missingColumn(r, [s.key, s.value, s.state, s.category, s.time]);
-  if (missing) return empty(missing);
-  const m = prev && !prev.missing ? prev : empty(null);
-  const animate = Number.isFinite(t) && m.cells.size > 0;
-  prune(m, t);
-  const all = [...entitiesOf(r, s).values()];
-  m.total = all.length;
-  const list = all.slice(0, MAX_CELLS);
-  foldGroups(list);
-  list.sort((a, b) => byName(a.key, b.key));
-  m.stateful = s.rules.length > 0 || !!s.state;
-  const values = list.map((e) => e.value).filter((v): v is number => v !== null);
-  m.lo = values.length ? Math.min(...values) : 0;
-  m.hi = values.length ? Math.max(...values) : 1;
+function place(m: MatrixModel, list: readonly Entity[], t: number, animate: boolean) {
   const seen = new Set<string>();
   for (const e of list) {
     seen.add(e.key);
@@ -226,6 +212,24 @@ function update(prev: MatrixModel | null, r: Reading, s: MatrixSpec, t: number):
     }
   }
   if (!animate) prune(m, t);
+}
+
+function update(prev: MatrixModel | null, r: Reading, s: MatrixSpec, t: number): MatrixModel {
+  const missing = missingColumn(r, [s.key, s.value, s.state, s.category, s.time]);
+  if (missing) return empty(missing);
+  const m = prev && !prev.missing ? prev : empty(null);
+  const animate = Number.isFinite(t) && m.cells.size > 0;
+  prune(m, t);
+  const all = [...entitiesOf(r, s).values()];
+  m.total = all.length;
+  const list = all.slice(0, MAX_CELLS);
+  foldGroups(list);
+  list.sort((a, b) => byName(a.key, b.key));
+  m.stateful = s.rules.length > 0 || !!s.state;
+  const values = list.map((e) => e.value).filter((v): v is number => v !== null);
+  m.lo = values.length ? Math.min(...values) : 0;
+  m.hi = values.length ? Math.max(...values) : 1;
+  place(m, list, t, animate);
   for (const g of m.groups) repack(m, g, t);
   m.decimals = s.decimals ?? (s.value ? decimalsIn(r.rows, s.value) : 0);
   if (animate) m.lastChange = t;
@@ -234,6 +238,7 @@ function update(prev: MatrixModel | null, r: Reading, s: MatrixSpec, t: number):
 
 interface Band {
   group: Group;
+  x: number;
   y: number;
   rows: number;
 }
@@ -243,6 +248,8 @@ interface Layout {
   top: number;
   w: number;
   h: number;
+  /** Width of a group's block, for its label. */
+  bw: number;
   cols: number;
   c: number;
   labelH: number;
@@ -251,18 +258,44 @@ interface Layout {
 
 const labelSize = (labelH: number) => labelH * 0.68;
 
-/** Largest square cell for which every group's band fits the box: one shared column count, bands stacked. */
-function gridOf(groups: readonly Group[], w: number, h: number, labelH: number): { cols: number; c: number } {
-  const n = groups.reduce((a, g) => a + g.slots.length, 0);
-  const gap = groups.length > 1 ? labelH * 0.4 : 0;
-  const fixed = groups.length * labelH + gap * (groups.length - 1);
-  for (let cols = 1; cols <= Math.max(1, n); cols++) {
-    const c = w / cols;
-    const rows = groups.reduce((a, g) => a + Math.ceil(g.slots.length / cols), 0);
-    if (fixed + rows * c <= h) return { cols, c };
+interface Grid {
+  /** Groups per row of blocks, cell columns per block, cell size. */
+  gc: number;
+  cols: number;
+  c: number;
+}
+
+/** Cell rows of each row of blocks when groups fill `gc` blocks per row. */
+function blockRows(groups: readonly Group[], gc: number, cols: number): number[] {
+  const out: number[] = [];
+  groups.forEach((g, i) => {
+    const r = Math.floor(i / gc);
+    out[r] = Math.max(out[r] ?? 0, Math.ceil(g.slots.length / cols));
+  });
+  return out;
+}
+
+const MIN_BLOCK_W = 90;
+
+/** Largest square cell for which every group's block fits the box, trying one to G blocks per row. */
+function gridOf(groups: readonly Group[], w: number, h: number, labelH: number): Grid {
+  const longest = Math.max(1, ...groups.map((g) => g.slots.length));
+  const gap = Math.max(labelH, 12);
+  let best: Grid = { gc: 1, cols: longest, c: w / longest };
+  for (let gc = 1; gc <= Math.max(1, groups.length); gc++) {
+    const bw = (w - gap * (gc - 1)) / gc;
+    if (gc > 1 && bw < MIN_BLOCK_W) break;
+    const lines = Math.ceil(groups.length / gc);
+    const room = h - lines * labelH - labelH * 0.5 * (lines - 1);
+    if (room <= 0) continue;
+    for (let cols = 1; cols <= longest; cols++) {
+      if (bw / cols <= best.c) break;
+      const rows = blockRows(groups, gc, cols).reduce((x, y) => x + y, 0);
+      const c = Math.min(bw / cols, room / rows);
+      if (c > best.c) best = { gc, cols, c };
+    }
   }
-  const cols = Math.max(1, n);
-  return { cols, c: w / cols };
+  return best;
 }
 
 function headerHeight(f: Frame): number {
@@ -284,21 +317,24 @@ function layoutOf(m: MatrixModel, f: Frame): Layout {
   const grouped = m.groups.length > 1 || (m.groups[0] && m.groups[0].name !== NO_GROUP);
   let labelH = 0;
   if (grouped) labelH = far ? Math.max(12, Math.min(30, f.h * 0.075)) : 18;
-  const { cols, c } = gridOf(m.groups, w, h, labelH);
+  const { gc, cols, c } = gridOf(m.groups, w, h, labelH);
+  const gap = Math.max(labelH, 12);
+  const bw = gc > 1 ? (w - gap * (gc - 1)) / gc : w;
   const bands = new Map<string, Band>();
   let y = top;
-  for (const g of m.groups) {
-    const rows = Math.ceil(g.slots.length / cols);
-    bands.set(g.name, { group: g, y: y + labelH, rows });
-    y += labelH + rows * c + labelH * 0.4;
-  }
-  return { x, top, w, h, cols, c, labelH, bands };
+  blockRows(m.groups, gc, cols).forEach((rows, line) => {
+    m.groups.slice(line * gc, line * gc + gc).forEach((g, i) => {
+      bands.set(g.name, { group: g, x: x + i * (bw + gap), y: y + labelH, rows: Math.ceil(g.slots.length / cols) });
+    });
+    y += labelH + rows * c + labelH * 0.5;
+  });
+  return { x, top, w, h, bw, cols, c, labelH, bands };
 }
 
 function slotXY(L: Layout, group: string, slot: number): { x: number; y: number } | null {
   const b = L.bands.get(group);
   if (!b) return null;
-  return { x: L.x + (slot % L.cols) * L.c, y: b.y + Math.floor(slot / L.cols) * L.c };
+  return { x: b.x + (slot % L.cols) * L.c, y: b.y + Math.floor(slot / L.cols) * L.c };
 }
 
 function cellXY(L: Layout, c: Cell, f: Frame): { x: number; y: number } | null {
@@ -396,15 +432,30 @@ function countsOf(cells: Iterable<Cell>): Counts {
   return n;
 }
 
-function groupLabel(m: MatrixModel, g: Group, far: boolean): string {
-  const name = g.name === NO_GROUP ? "Sin grupo" : g.name;
-  if (far) return name;
-  const live = g.slots.filter((k): k is string => k !== null).map((k) => m.cells.get(k)).filter((c): c is Cell => !!c && c.goneAt === null);
-  const n = countsOf(live);
-  const parts = [name, num(live.length)];
-  if (n.critico) parts.push(`${num(n.critico)} ${n.critico === 1 ? "crítico" : "críticos"}`);
-  if (n.aviso) parts.push(`${num(n.aviso)} en aviso`);
-  return parts.join(" · ");
+function liveIn(m: MatrixModel, g: Group): Cell[] {
+  const out: Cell[] = [];
+  for (const k of g.slots) {
+    const c = k === null ? undefined : m.cells.get(k);
+    if (c && c.goneAt === null) out.push(c);
+  }
+  return out;
+}
+
+/** Counts of crítico and aviso, right-aligned in their colours. */
+function drawGroupCounts(ctx: CanvasRenderingContext2D, n: Counts, right: number, y: number) {
+  ctx.textAlign = "right";
+  let x = right;
+  for (const st of ["aviso", "critico"] as const) {
+    if (!n[st]) continue;
+    const text = num(n[st]);
+    ctx.fillStyle = stateColor(st);
+    ctx.fillText(text, x, y);
+    x -= ctx.measureText(text).width + 6;
+    ctx.fillRect(x - 6, y - 7, 6, 6);
+    x -= 12;
+  }
+  ctx.textAlign = "left";
+  return right - x;
 }
 
 function drawLabels(ctx: CanvasRenderingContext2D, m: MatrixModel, L: Layout, f: Frame) {
@@ -412,15 +463,25 @@ function drawLabels(ctx: CanvasRenderingContext2D, m: MatrixModel, L: Layout, f:
   const far = detail(f) === "far";
   ctx.font = font(labelSize(L.labelH), far ? 600 : 550);
   ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = THEME.muted;
+  const right = L.cols * L.c;
   for (const b of L.bands.values()) {
-    haloText(ctx, fit(ctx, groupLabel(m, b.group, far), L.w), L.x, b.y - L.labelH * 0.28, 3 * f.px);
+    const y = b.y - L.labelH * 0.28;
+    const name = b.group.name === NO_GROUP ? "Sin grupo" : b.group.name;
+    if (far) {
+      ctx.fillStyle = THEME.muted;
+      haloText(ctx, fit(ctx, name, L.bw), b.x, y, 3 * f.px);
+      continue;
+    }
+    const live = liveIn(m, b.group);
+    const used = m.stateful ? drawGroupCounts(ctx, countsOf(live), b.x + right, y) : 0;
+    ctx.fillStyle = THEME.muted;
+    ctx.fillText(fit(ctx, `${name} · ${num(live.length)}`, right - used - 4), b.x, y);
   }
 }
 
 function stateItems(m: MatrixModel) {
   const n = countsOf(m.cells.values());
-  return (["critico", "aviso", "ok"] as const).filter((s) => n[s] > 0).map((s) => ({ label: `${STATE_LABEL[s]} ${num(n[s])}`, color: stateColor(s) }));
+  return (["critico", "aviso", "ok"] as const).filter((s) => n[s] > 0).map((s) => ({ label: `${STATE_LABEL[s]} ${num(n[s])}`, color: colorOf(m, { state: s, value: null }) }));
 }
 
 function drawHead(ctx: CanvasRenderingContext2D, m: MatrixModel, s: MatrixSpec, f: Frame) {
@@ -453,7 +514,15 @@ function rangeNote(ctx: CanvasRenderingContext2D, m: MatrixModel, s: MatrixSpec,
   ctx.font = font(size, 550);
   ctx.textBaseline = "middle";
   ctx.fillStyle = THEME.muted;
-  ctx.fillText(`${withUnit(num(m.lo, m.decimals), s.unit)} – ${withUnit(num(m.hi, m.decimals), s.unit)}`, x, y);
+  const lo = withUnit(num(m.lo, m.decimals), s.unit);
+  ctx.fillText(lo, x, y);
+  const rx = x + ctx.measureText(lo).width + 6;
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = sequential(0.12 + (0.88 * i) / 11);
+    ctx.fillRect(rx + i * 5, y - 4, 5, 8);
+  }
+  ctx.fillStyle = THEME.muted;
+  ctx.fillText(withUnit(num(m.hi, m.decimals), s.unit), rx + 66, y);
 }
 
 /** Key and value inside cells large enough to read them. */
@@ -480,10 +549,9 @@ function drawCellText(ctx: CanvasRenderingContext2D, m: MatrixModel, s: MatrixSp
 }
 
 function cellAt(m: MatrixModel, L: Layout, p: { x: number; y: number }): Cell | null {
-  if (p.x < L.x || p.x >= L.x + L.cols * L.c) return null;
-  const col = Math.floor((p.x - L.x) / L.c);
   for (const b of L.bands.values()) {
-    if (p.y < b.y || p.y >= b.y + b.rows * L.c) continue;
+    if (p.y < b.y || p.y >= b.y + b.rows * L.c || p.x < b.x || p.x >= b.x + L.cols * L.c) continue;
+    const col = Math.floor((p.x - b.x) / L.c);
     const key = b.group.slots[Math.floor((p.y - b.y) / L.c) * L.cols + col];
     const c = key ? m.cells.get(key) : undefined;
     return c && c.goneAt === null ? c : null;
@@ -531,6 +599,13 @@ function draw(ctx: CanvasRenderingContext2D, m: MatrixModel, s: MatrixSpec, f: F
   return !f.reduced && f.t - m.lastChange < Math.max(PULSE_S, MOVE_S);
 }
 
+function valueParts(m: MatrixModel, s: MatrixSpec, live: Cell[], label: (c: Cell) => string): string[] {
+  const top = live.filter((c) => c.value !== null).sort((x, y) => y.value! - x.value!).slice(0, 3);
+  const out = [`de ${withUnit(num(m.lo, m.decimals), s.unit)} a ${withUnit(num(m.hi, m.decimals), s.unit)}`];
+  if (top.length) out.push(`mayores: ${top.map(label).join(", ")}`);
+  return out;
+}
+
 function summary(m: MatrixModel, s: MatrixSpec): string {
   const name = `Matriz «${kind.title(s)}»`;
   if (m.missing) return `${name}: falta la columna «${m.missing}».`;
@@ -546,6 +621,7 @@ function summary(m: MatrixModel, s: MatrixSpec): string {
   const worst = live.filter((c) => c.state === "critico" || c.state === "aviso").sort((a, b) => rank(b) - rank(a) || (b.value ?? 0) - (a.value ?? 0)).slice(0, 3);
   const label = (c: Cell) => (c.value === null ? c.key : `${c.key} (${withUnit(num(c.value, m.decimals), s.unit)})`);
   if (worst.length) parts.push(`peores: ${worst.map(label).join(", ")}`);
+  else if (!m.stateful && s.value) parts.push(...valueParts(m, s, live, label));
   if (m.total > MAX_CELLS) parts.push(`se muestran ${num(MAX_CELLS)} de ${num(m.total)}`);
   return `${name}: ${parts.join("; ")}.`;
 }
