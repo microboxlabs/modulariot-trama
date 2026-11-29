@@ -138,7 +138,21 @@ async fn connections_round_trip_without_leaking_the_secret() {
     assert_eq!((one["ok"]["rows"].as_array().unwrap().len(), &one["ok"]["truncated"]), (1, &json!(true)));
     let over = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "limit": 501 }), "Claude Code").await;
     assert_eq!(over["error"]["code"], "invalid_arguments");
-    for answer in [&refused, &op, &listed_ops, &missing, &run, &one] {
+    let adhoc = mcp::call(
+        &state,
+        "query_run",
+        &json!({ "connectionId": conn, "path": "rpc/trips", "parameters": [{ "name": "day", "type": "string", "required": true, "value": "2026-01-01" }], "limit": 1 }),
+        "Claude Code",
+    )
+    .await;
+    assert_eq!((&adhoc["ok"]["columns"], &adhoc["ok"]["rowCount"]), (&json!(["id"]), &json!(2)), "{adhoc}");
+    let adhoc_sql = mcp::call(&state, "query_run", &json!({ "connectionId": conn, "kind": "SQL", "statement": "select 1" }), "Claude Code").await;
+    assert_eq!(adhoc_sql["error"]["code"], "not_supported", "{adhoc_sql}");
+    let adhoc_extra = mcp::call(&state, "query_run", &json!({ "connectionId": conn, "path": "a", "token": SECRET }), "Claude Code").await;
+    assert_eq!(adhoc_extra["error"]["code"], "invalid_arguments", "{adhoc_extra}");
+    let adhoc_missing = mcp::call(&state, "query_run", &json!({ "connectionId": conn, "path": "rpc/trips", "parameters": [{ "name": "day", "type": "string", "required": true }] }), "Claude Code").await;
+    assert_eq!(adhoc_missing["error"]["code"], "invalid_arguments", "{adhoc_missing}");
+    for answer in [&refused, &op, &listed_ops, &missing, &run, &one, &adhoc, &adhoc_sql, &adhoc_extra] {
         assert!(!contains_secret(answer), "{answer}");
     }
 

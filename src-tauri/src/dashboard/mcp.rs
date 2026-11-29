@@ -1,4 +1,4 @@
-//! Connection, credential and operation tools for AI apps. No argument
+//! Connection, credential, operation and query tools for AI apps. No argument
 //! carries a secret and no answer contains one: credentials are typed by the
 //! person in Trama. Runs are recorded under the AI app's name.
 
@@ -10,7 +10,7 @@ use dashboard_core::{DataSourceKind, Problem};
 use serde_json::{json, Map, Value};
 use tauri_plugin_http::reqwest::Url;
 
-pub const TOOLS: [&str; 8] = [
+pub const TOOLS: [&str; 9] = [
     "connection_types",
     "credential_list",
     "connection_list",
@@ -19,6 +19,7 @@ pub const TOOLS: [&str; 8] = [
     "operation_list",
     "operation_save",
     "operation_run",
+    "query_run",
 ];
 
 pub const RUN_ROWS: usize = 50;
@@ -153,6 +154,7 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
         "operation_list" => &["connectionId"],
         "operation_save" => &["connectionId", "id", "name", "kind", "description", "isActive", "path", "statement", "parameters", "isolation"],
         "operation_run" => &["connectionId", "operationId", "parameters", "limit", "boardId"],
+        "query_run" => &["connectionId", "kind", "statement", "path", "parameters", "limit", "boardId"],
         _ => &[],
     };
     if let Err(reply) = only(args, allowed) {
@@ -274,12 +276,9 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
             let (Ok(Some(connection)), Ok(Some(id)), Ok(board)) = (string_arg(args, "connectionId"), string_arg(args, "operationId"), string_arg(args, "boardId")) else {
                 return invalid("connectionId and operationId are required strings; boardId is a string");
             };
-            let limit = match args.get("limit") {
-                None | Some(Value::Null) => RUN_ROWS,
-                Some(v) => match v.as_u64() {
-                    Some(n) if (1..=MAX_RUN_ROWS as u64).contains(&n) => n as usize,
-                    _ => return invalid(&format!("limit must be an integer from 1 to {MAX_RUN_ROWS}")),
-                },
+            let limit = match limit_arg(args) {
+                Ok(l) => l,
+                Err(r) => return r,
             };
             let parameters = args.get("parameters").cloned().unwrap_or(Value::Null);
             let actor = Actor::agent(client_name, board);
@@ -288,7 +287,76 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
                 Err(e) => operation_error(e),
             }
         }
+        "query_run" => run_query(&client, args, client_name).await,
         _ => error("unknown_tool", tool),
+    }
+}
+
+fn limit_arg(args: &Map<String, Value>) -> Result<usize, Reply> {
+    match args.get("limit") {
+        None | Some(Value::Null) => Ok(RUN_ROWS),
+        Some(v) => match v.as_u64() {
+            Some(n) if (1..=MAX_RUN_ROWS as u64).contains(&n) => Ok(n as usize),
+            _ => Err(invalid(&format!("limit must be an integer from 1 to {MAX_RUN_ROWS}"))),
+        },
+    }
+}
+
+/// Splits board parameters (`{name, type, required, value}`) into the declarations and the values to bind.
+fn split_parameters(list: Option<&Value>) -> Result<(Vec<Value>, Map<String, Value>), Reply> {
+    let items = match list {
+        None | Some(Value::Null) => return Ok((vec![], Map::new())),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(invalid("parameters must be a list of {name, type, required?, value?}")),
+    };
+    let mut declared = Vec::with_capacity(items.len());
+    let mut values = Map::new();
+    for item in items {
+        let Some(p) = item.as_object() else { return Err(invalid("each parameter is an object")) };
+        if let Some(k) = p.keys().find(|k| !["name", "type", "required", "value"].contains(&k.as_str())) {
+            return Err(invalid(&format!("Unknown parameter field {k}")));
+        }
+        let mut decl = p.clone();
+        if let (Some(Value::String(name)), Some(value)) = (p.get("name"), decl.remove("value")) {
+            values.insert(name.clone(), value);
+        }
+        declared.push(Value::Object(decl));
+    }
+    Ok((declared, values))
+}
+
+async fn run_query(client: &super::client::DashboardClient, args: &Map<String, Value>, client_name: &str) -> Reply {
+    let (Ok(Some(connection)), Ok(board), Ok(kind)) = (string_arg(args, "connectionId"), string_arg(args, "boardId"), string_arg(args, "kind")) else {
+        return invalid("connectionId is a required string; kind and boardId are strings");
+    };
+    let limit = match limit_arg(args) {
+        Ok(l) => l,
+        Err(r) => return r,
+    };
+    let kind = match kind {
+        Some(k) => k,
+        None => match client.datasource(&connection) {
+            Ok(Some(ds)) => ds.kind.spec().operation.unwrap_or("HTTP_GET").to_string(),
+            Ok(None) => return operation_error(Error::not_found("Datasource not found")),
+            Err(e) => return operation_error(e),
+        },
+    };
+    let (declared, values) = match split_parameters(args.get("parameters")) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let mut body = Map::new();
+    body.insert("kind".into(), kind.into());
+    for key in ["statement", "path"] {
+        if let Some(v) = args.get(key) {
+            body.insert(key.into(), v.clone());
+        }
+    }
+    body.insert("parameters".into(), declared.into());
+    let actor = Actor::agent(client_name, board);
+    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), &actor).await {
+        Ok(result) => json!({ "ok": super::preview(result, limit) }),
+        Err(e) => operation_error(e),
     }
 }
 

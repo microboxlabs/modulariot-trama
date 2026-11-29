@@ -36,8 +36,29 @@ fn view_schema() -> Value {
     })
 }
 
+fn params_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": 100,
+        "description": "Declared parameters in binding order ($1, $2… for PostgreSQL; ? for MySQL, MariaDB and SQLite; query parameters for HTTP_GET), each with the value the board binds.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "description": "[A-Za-z_][A-Za-z0-9_]*" },
+                "type": { "enum": ["string", "number", "boolean"] },
+                "required": { "type": "boolean", "description": "The query does not run without a value." },
+                "value": { "description": "Value of the given type." }
+            },
+            "required": ["name", "type"],
+            "additionalProperties": false
+        }
+    })
+}
+
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
+    let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters." });
+    let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"." });
     json!({
         "oneOf": [
             {
@@ -58,7 +79,24 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Add a live node that shows a query of this board through a view kind. Omitted w/h use the kind's default size.",
+                "description": "Add a query node: it holds one query of this board (add_query) and feeds the live nodes an edge connects it to. Folded it is 280 x 56; open it shows the editor (default 480 x 540).",
+                "properties": {
+                    "op": { "const": "add_node" },
+                    "ref": { "type": "string", "description": "Optional name for this new node." },
+                    "kind": { "const": "query" },
+                    "x": num("Left edge in world units."),
+                    "y": num("Top edge in world units."),
+                    "queryId": { "type": "string", "description": "Query id, or the ref of an add_query earlier in this patch. One query node per query." },
+                    "expanded": { "type": "boolean", "description": "Open with its editor. Default false." },
+                    "w": num("Open nodes only: width, 96 to 4000."),
+                    "h": num("Open nodes only: height, 64 to 4000.")
+                },
+                "required": ["op", "kind", "x", "y", "queryId"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Add a live node: a view of the rows of the query node an edge connects it to (add_edge from the query node). Omitted w/h use the kind's default size.",
                 "properties": {
                     "op": { "const": "add_node" },
                     "ref": { "type": "string", "description": "Optional name for this new node." },
@@ -67,15 +105,14 @@ fn op_schema() -> Value {
                     "y": num("Top edge in world units."),
                     "w": num("Width, 96 to 4000."),
                     "h": num("Height, 64 to 4000."),
-                    "queryId": { "type": "string", "description": "Query id, or the ref of an add_query earlier in this patch." },
                     "view": view_schema()
                 },
-                "required": ["op", "kind", "x", "y", "queryId", "view"],
+                "required": ["op", "kind", "x", "y", "view"],
                 "additionalProperties": false
             },
             {
                 "type": "object",
-                "description": "Change position, size or text of an existing node; for a live node also its query or view. Only the given fields change. A view with another kind keeps the fields both kinds share.",
+                "description": "Change an existing node: position and size; text for notes; view for live nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
                 "properties": {
                     "op": { "const": "update_node" },
                     "id": { "type": "string", "description": "Node id or a ref added earlier in this patch." },
@@ -84,15 +121,15 @@ fn op_schema() -> Value {
                     "w": num("New width, 96 to 4000."),
                     "h": num("New height, 64 to 4000."),
                     "text": { "type": "string", "description": "New text (notes only)." },
-                    "queryId": { "type": "string", "description": "Live nodes: another query id or ref." },
-                    "view": view_schema()
+                    "view": view_schema(),
+                    "expanded": { "type": "boolean", "description": "Query nodes: open or fold." }
                 },
                 "required": ["op", "id"],
                 "additionalProperties": false
             },
             {
                 "type": "object",
-                "description": "Remove a node and every edge attached to it.",
+                "description": "Remove a node and every edge attached to it. Removing a query node removes its query; its live nodes stay without a query.",
                 "properties": {
                     "op": { "const": "remove_node" },
                     "id": { "type": "string", "description": "Node id." }
@@ -102,7 +139,7 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Draw a directed arrow from one node to another.",
+                "description": "Draw a directed arrow from one node to another. An edge between a query node and a live node makes that query node the live node's only source.",
                 "properties": {
                     "op": { "const": "add_edge" },
                     "ref": { "type": "string", "description": "Optional name for the new edge; its id is returned under this name." },
@@ -124,33 +161,42 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Add a query: a stored operation by reference, run on a schedule while a node showing it is on screen. Several live nodes can share one query.",
+                "description": "Add a query with its own text on a connection of this computer. Add a query node for it in the same patch. Trama runs it while its node or one of its views is on screen.",
                 "properties": {
                     "op": { "const": "add_query" },
                     "ref": { "type": "string", "description": "Optional name, usable as queryId by later operations in this patch." },
                     "connectionId": { "type": "string", "description": "From connection_list." },
-                    "operationId": { "type": "string", "description": "From operation_list." },
-                    "parameters": { "type": "object", "description": "Values of the operation's declared parameters by name; const parameters may not be given." },
-                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." }
+                    "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind; must match it." },
+                    "statement": statement,
+                    "path": path,
+                    "parameters": params_schema(),
+                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." },
+                    "title": { "type": "string", "description": "Name shown on the query node, at most 200 characters." },
+                    "paused": { "type": "boolean", "description": "Default false." }
                 },
-                "required": ["op", "connectionId", "operationId"],
+                "required": ["op", "connectionId"],
                 "additionalProperties": false
             },
             {
                 "type": "object",
-                "description": "Change a query's parameters (replaced as a whole) or interval. Every node showing it changes.",
+                "description": "Change a query: its connection (same query kind; the text stays), text, parameters (replaced as a whole), interval, title or pause. Every view of its query node changes.",
                 "properties": {
                     "op": { "const": "update_query" },
                     "id": { "type": "string", "description": "Query id or ref." },
-                    "parameters": { "type": "object" },
-                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 }
+                    "connectionId": { "type": "string" },
+                    "statement": statement,
+                    "path": path,
+                    "parameters": params_schema(),
+                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 },
+                    "title": { "type": "string" },
+                    "paused": { "type": "boolean" }
                 },
                 "required": ["op", "id"],
                 "additionalProperties": false
             },
             {
                 "type": "object",
-                "description": "Remove a query no node shows. Removing a node removes its query when no other node shows it.",
+                "description": "Remove a query no query node holds. Removing a query node removes its query.",
                 "properties": {
                     "op": { "const": "remove_query" },
                     "id": { "type": "string", "description": "Query id." }
@@ -250,12 +296,12 @@ pub fn all() -> Vec<Tool> {
         ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
         tool(
             "live_node_read",
-            "Read what a live node shows now: a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
+            "Read what a query node or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
             json!({
                 "type": "object",
                 "properties": {
                     "boardId": { "type": "string", "description": BOARD_ID },
-                    "nodeId": { "type": "string", "description": "Id of a live node from board_get." },
+                    "nodeId": { "type": "string", "description": "Id of a query node or live node from board_get." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Rows to return, the latest ones. Default 50." }
                 },
                 "required": ["boardId", "nodeId"],
@@ -348,7 +394,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "operation_list",
-            "List the stored operations of a connection: id, name, kind (HTTP_GET or SQL), path or statement, declared parameters (name, type, required, const), isolation and isActive. A saved query names one with {connectionId, operationId, parameters}.",
+            "List the stored operations of a connection: id, name, kind (HTTP_GET or SQL), path or statement, declared parameters (name, type, required, const), isolation and isActive. Board queries keep their own text; copy an operation's statement or path into add_query to use it on a board.",
             json!({
                 "type": "object",
                 "properties": { "connectionId": { "type": "string", "description": "Connection id from connection_list." } },
@@ -411,6 +457,25 @@ pub fn all() -> Vec<Tool> {
                     "boardId": { "type": "string", "description": "The board the result is for, recorded in the connection's activity." }
                 },
                 "required": ["connectionId", "operationId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "query_run",
+            "Run a query with its own text on a connection, without storing it, and return {columns, rows, rowCount, truncated}. Same read-only rules and limits as operation_run. Use it to see the columns before you add the query to a board.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "connectionId": { "type": "string" },
+                    "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind." },
+                    "statement": { "type": "string", "description": "SQL: one read-only statement." },
+                    "path": { "type": "string", "description": "HTTP_GET: path relative to the connection URL." },
+                    "parameters": params_schema(),
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "boardId": { "type": "string", "description": "The board the result is for, recorded in the connection's activity." }
+                },
+                "required": ["connectionId"],
                 "additionalProperties": false
             }),
             true,

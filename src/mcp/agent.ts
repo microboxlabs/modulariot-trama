@@ -1,5 +1,6 @@
 import { produce } from "immer";
-import { emptyBoard, isLive, summarize, type BoardDoc, type BoardQuery, type BoardSummary } from "../board/document";
+import { emptyBoard, isLive, isQueryNode, summarize, type BoardDoc, type BoardNode, type BoardQuery, type BoardSummary, type QueryKind } from "../board/document";
+import { queryTitle, sourceOf, viewsOf } from "../board/query";
 import { describeLive } from "../board/live";
 import { shownStatus, type QueryState } from "../live/client";
 import { snapshot } from "../board/paint";
@@ -48,8 +49,8 @@ export interface AgentHost {
   show(doc: BoardDoc): Promise<BoardStore>;
   onCall(agent: string, tool: string): void;
   onEdit(edit: AgentEdit): void;
-  /** Declared parameters of a connection's operations; throws when the connection does not exist. */
-  operations(connectionId: string): Promise<{ id: string; parameters: { name: string; type: string; required?: boolean; const?: unknown }[] }[]>;
+  /** Connections of this computer, with the query kind their type runs. */
+  connections(): Promise<{ id: string; kind?: QueryKind }[]>;
   /** Latest state and rows of a query, live or cached. */
   liveRead(query: BoardQuery): Promise<QueryState | null>;
 }
@@ -106,10 +107,13 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** Spanish one-line description of a step, used when the agent gives no summary. */
 export function describe(plan: Plan): string {
   const count = (op: string) => plan.steps.filter((s) => s.op === op).length;
+  const added = count("add_node");
+  const notes = plan.steps.filter((s) => s.op === "add_node" && s.node.kind === "note").length;
   const parts = [
-    count("add_node") && `añadió ${plural(count("add_node"), "nota", "notas")}`,
-    count("update_node") && `cambió ${plural(count("update_node"), "nota", "notas")}`,
-    count("remove_node") && `quitó ${plural(count("remove_node"), "nota", "notas")}`,
+    notes && `añadió ${plural(notes, "nota", "notas")}`,
+    added - notes && `añadió ${plural(added - notes, "nodo", "nodos")}`,
+    count("update_node") && `cambió ${plural(count("update_node"), "nodo", "nodos")}`,
+    count("remove_node") && `quitó ${plural(count("remove_node"), "nodo", "nodos")}`,
     count("add_edge") && `conectó ${plural(count("add_edge"), "par", "pares")}`,
     count("remove_edge") && `quitó ${plural(count("remove_edge"), "conexión", "conexiones")}`,
     count("set_title") && "renombró la pizarra",
@@ -223,10 +227,23 @@ export class AgentDispatcher {
       region = { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
     }
     const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
-    const live = Object.values(doc.nodes).filter(isLive);
-    const states = await Promise.all(live.map((n) => (doc.queries[n.queryId] ? this.host.liveRead(doc.queries[n.queryId]) : Promise.resolve(null))));
-    const labels = Object.fromEntries(live.map((n, i) => [n.id, describeLive(n, states[i] ?? undefined)]));
+    const shown = Object.values(doc.nodes).filter((n) => isLive(n) || isQueryNode(n));
+    const labels = Object.fromEntries(await Promise.all(shown.map(async (n) => [n.id, (await this.describeNode(doc, n)).summary] as const)));
     return snapshot(doc, region, max, labels);
+  }
+
+  /** The query a query or live node shows, its latest state and a one-line summary. */
+  private async describeNode(doc: BoardDoc, node: BoardNode) {
+    const source = isQueryNode(node) ? node : sourceOf(doc, node.id);
+    const query = source ? doc.queries[source.queryId] : undefined;
+    const state = query ? await this.host.liveRead(query) : null;
+    let summary: string;
+    if (isLive(node)) summary = describeLive(node, state ?? undefined, undefined, !source);
+    else {
+      const n = state?.reading?.rowCount;
+      summary = `Consulta «${queryTitle(query)}»: ${shownStatus(state ?? undefined)}${n === undefined ? "" : `, ${n} filas`}.`;
+    }
+    return { source, query, state, summary };
   }
 
   private async liveNode(args: Record<string, unknown>) {
@@ -234,22 +251,24 @@ export class AgentDispatcher {
     if (extra.length) throw new ToolError(fail("invalid_arguments", `Unknown argument(s): ${extra.join(", ")}.`));
     const doc = await this.read(boardId(args));
     const node = typeof args.nodeId === "string" ? doc.nodes[args.nodeId] : undefined;
-    if (!isLive(node)) throw new ToolError(fail("node_not_found", "nodeId must be a live node of this board. Call board_get."));
+    if (!node || !(isLive(node) || isQueryNode(node))) throw new ToolError(fail("node_not_found", "nodeId must be a query or live node of this board. Call board_get."));
     const limit = args.limit ?? SAMPLE_ROWS;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_SAMPLE_ROWS) {
       throw new ToolError(fail("invalid_arguments", `limit must be an integer from 1 to ${MAX_SAMPLE_ROWS}.`));
     }
-    const query = doc.queries[node.queryId];
-    const state = query ? await this.host.liveRead(query) : null;
+    const { source, query, state, summary } = await this.describeNode(doc, node);
     const rows = state?.reading?.rows ?? [];
     const sample = rows.slice(-limit);
     return {
       nodeId: node.id,
-      queryId: node.queryId,
-      view: node.view,
-      summary: describeLive(node, state ?? undefined),
+      kind: node.kind,
+      queryNodeId: source?.id ?? null,
+      queryId: source?.queryId ?? null,
+      ...(isLive(node) ? { view: node.view } : { views: viewsOf(doc, node.id).map((v) => v.id) }),
+      query: query ?? null,
+      summary,
       status: shownStatus(state ?? undefined),
-      paused: state?.paused ?? false,
+      paused: !!query?.paused,
       readingAt: state?.readingAt ?? null,
       fromCache: state?.origin === "cache",
       error: state?.error ?? null,
@@ -260,18 +279,10 @@ export class AgentDispatcher {
     };
   }
 
-  /** Declared parameters of every operation the patch names, so planning can check them. */
-  private async catalog(doc: BoardDoc, ops: unknown): Promise<Catalog> {
-    const out: Catalog = new Map();
-    if (!Array.isArray(ops)) return out;
-    const connections = new Set<string>();
-    for (const op of ops) {
-      if (op?.op === "add_query" && typeof op.connectionId === "string") connections.add(op.connectionId);
-      if (op?.op === "update_query" && typeof op.id === "string" && doc.queries[op.id]) connections.add(doc.queries[op.id].connectionId);
-    }
-    const lists = await Promise.all([...connections].map(async (c) => [c, await this.host.operations(c).catch(() => [])] as const));
-    for (const [c, list] of lists) for (const o of list) out.set(`${c}/${o.id}`, o.parameters);
-    return out;
+  /** Connections of this computer and their query kinds, so planning can check queries. */
+  private async catalog(): Promise<Catalog> {
+    const list = await this.host.connections().catch(() => []);
+    return new Map(list.map((c) => [c.id, c.kind]));
   }
 
   private async deleteBoard(args: Record<string, unknown>, agent: string) {
@@ -293,7 +304,7 @@ export class AgentDispatcher {
     const expected = expectedRevision(args);
     const doc = await this.read(id);
     checkRevision(doc, expected);
-    const planned = planPatch(doc, args.ops, undefined, await this.catalog(doc, args.ops));
+    const planned = planPatch(doc, args.ops, undefined, await this.catalog());
     if ("problems" in planned) {
       throw new ToolError(
         fail("invalid_patch", `${planned.problems.length} invalid operation(s); nothing was applied.`, { problems: planned.problems }),
