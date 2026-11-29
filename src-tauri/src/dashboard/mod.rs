@@ -3,7 +3,11 @@
 
 pub mod client;
 pub mod connections;
+pub mod mcp;
 pub mod sidecar;
+
+#[cfg(test)]
+mod tests;
 
 use connections::{Connection, SaveInput, Tests};
 use serde_json::Value;

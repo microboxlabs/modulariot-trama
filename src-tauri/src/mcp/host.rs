@@ -32,6 +32,12 @@ impl Host {
             let _ = app.emit_to("main", "agent-hook", &call.args);
             return serde_json::json!({ "ok": true });
         }
+        if crate::dashboard::mcp::handles(&call.tool) {
+            return match app.try_state::<crate::dashboard::Dashboard>() {
+                Some(state) => crate::dashboard::mcp::call(&state, &call.tool, &call.args).await,
+                None => channel::error("not_ready", "Trama is still starting. Wait a second and retry."),
+            };
+        }
         if !self.ready.load(Ordering::SeqCst) {
             return channel::error("not_ready", "The Trama window is still loading. Wait a second and retry.");
         }

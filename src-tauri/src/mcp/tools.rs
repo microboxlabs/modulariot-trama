@@ -192,6 +192,40 @@ pub fn all() -> Vec<Tool> {
             }),
             true,
         ),
+        tool(
+            "connection_list",
+            "List the person's data connections kept by Trama's local dashboard server: id, name, type, target (without query string), status (ok, missing_credential, test_failed) and credential kind. Never includes secrets.",
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            true,
+        ),
+        tool(
+            "connection_create",
+            "Create a data connection without its secret. If it needs a credential it stays missing_credential until the person enters the secret in Trama › Configuración › Conexiones. Never ask the person for a secret in chat; no tool accepts one.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Display name, for example \"Flota\"." },
+                    "type": { "enum": ["POSTGREST", "BIGQUERY"], "description": "POSTGREST: target is the https base URL of the PostgREST API. BIGQUERY: target is project.dataset." },
+                    "target": { "type": "string", "description": "Base URL without user:password@ or query string, or project.dataset." },
+                    "description": { "type": "string" },
+                    "needsCredential": { "type": "boolean", "description": "False only for a public target. Default true." }
+                },
+                "required": ["name", "type", "target"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "connection_test",
+            "Send one request to the connection's target with its stored credential and report whether it answered (success, HTTP status, short message). The target's response body is never returned.",
+            json!({
+                "type": "object",
+                "properties": { "id": { "type": "string", "description": "Connection id from connection_list." } },
+                "required": ["id"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
     ]
 }
 

@@ -30,7 +30,18 @@ async fn lists_the_board_tools_and_the_reference_resource() {
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     assert_eq!(
         names,
-        ["board_reference", "board_list", "board_get", "board_create", "board_open", "board_patch", "board_snapshot"]
+        [
+            "board_reference",
+            "board_list",
+            "board_get",
+            "board_create",
+            "board_open",
+            "board_patch",
+            "board_snapshot",
+            "connection_list",
+            "connection_create",
+            "connection_test"
+        ]
     );
     let res = client
         .read_resource(ReadResourceRequestParams::new("trama://reference"))

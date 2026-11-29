@@ -56,6 +56,16 @@ An edge is a directed arrow `from` → `to` between two nodes. Trama routes it a
 - Avoid overlaps and crossing edges. Check with `board_snapshot`.
 - Prefer many short notes (one idea each) over one long note.
 
+## Connections
+
+Trama keeps the person's data connections in a local dashboard server on this computer. A connection is a datasource: `name`, `type` (`POSTGREST` or `BIGQUERY`) and `target` (the https base URL of a PostgREST API, or `project.dataset`).
+
+- `connection_list` lists them with `status`: `ok`, `missing_credential` (the person has not entered the secret yet) or `test_failed` (the last test did not pass).
+- `connection_create` creates one without a secret. If it needs a credential, tell the person to open Trama › Configuración › Conexiones and enter it there.
+- `connection_test` checks that the target answers with the stored credential.
+
+No tool accepts or returns a secret. Never ask the person to paste a token, password or key in the chat. Saved operations and running queries are not available through these tools yet.
+
 ## Errors
 
 Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
@@ -70,3 +80,6 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index. | Fix those operations and resend the whole patch. |
 | `invalid_arguments` | The arguments do not match the tool schema. | Fix the arguments. |
 | `timeout` | The window did not answer in time. | Retry once. |
+| `connection_not_found` | No connection has that id. | Call `connection_list`. |
+| `invalid_connection` | The server refused the connection; `message` says why (for example a target that is not https). | Fix the arguments. |
+| `connections_unavailable` | The local connections server could not start or answer. | Retry once; if it persists, tell the person. |
