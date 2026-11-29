@@ -320,7 +320,7 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
     if (missing) throw new Error(`"${missing.name}" is required`);
     const unknown = op.kind === "SQL" ? /\bnope\b/i.exec(op.statement ?? "") : null;
     if (unknown) {
-      throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream", engineCode: "42703", detail: 'column "nope" does not exist', position: [...(op.statement ?? "").slice(0, unknown.index)].length + 1 });
+      throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream", engineCode: "42703", detail: 'column "nope" does not exist', position: Array.from((op.statement ?? "").slice(0, unknown.index)).length + 1 });
     }
     if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
       throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream" });

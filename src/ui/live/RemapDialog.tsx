@@ -36,7 +36,7 @@ export function RemapDialog({ store, live, onClose, onDone }: Readonly<Props>) {
     store.edit((d) => {
       n = remapConnection(d, from, to);
     });
-    rememberConnection(to);
+    rememberConnection(to, known);
     onDone(`${plural(n)} ahora ${n === 1 ? "usa" : "usan"} «${known.find((c) => c.id === to)?.name ?? to}»`);
     onClose();
   };

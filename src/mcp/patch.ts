@@ -74,8 +74,8 @@ const FIELDS: Record<string, string[]> = {
   set_title: ["op", "title"],
 };
 
-const NODE_KINDS = ["note", "query", "live"];
-const PARAM_TYPES = ["string", "number", "boolean"];
+const NODE_KINDS = new Set(["note", "query", "live"]);
+const PARAM_TYPES = new Set(["string", "number", "boolean"]);
 const PARAM_NAME = /^[A-Za-z_]\w{0,127}$/;
 const PATH_SEGMENT = /^[\w.~-]+$/;
 
@@ -84,16 +84,16 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 /** True when SQL text holds more than one statement: a `;` outside quotes and comments, other than a trailing one. */
 export function severalStatements(sql: string): boolean {
   let quote: string | null = null;
-  for (let i = 0; i < sql.length; i++) {
+  let i = 0;
+  while (i < sql.length) {
     const c = sql[i];
     if (quote) {
       if (c === quote) quote = null;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`") quote = c;
+    } else if (c === "'" || c === '"' || c === "`") quote = c;
     else if (c === "-" && sql[i + 1] === "-") i = skipTo(sql, i, "\n");
     else if (c === "/" && sql[i + 1] === "*") i = skipTo(sql, i, "*/");
     else if (c === ";" && sql.slice(i + 1).trim() !== "") return true;
+    i += 1;
   }
   return false;
 }
@@ -303,7 +303,7 @@ class Planner {
     const { name, type, required, value } = p;
     if (typeof name !== "string" || !PARAM_NAME.test(name)) this.fail("invalid_parameter", "Parameter names match [A-Za-z_][A-Za-z0-9_]*.");
     else if (seen.has(name)) this.fail("duplicate_parameter", `"${name}" is declared twice.`);
-    else if (typeof type !== "string" || !PARAM_TYPES.includes(type)) this.fail("invalid_parameter", `"${name}" needs type string, number or boolean.`);
+    else if (typeof type !== "string" || !PARAM_TYPES.has(type)) this.fail("invalid_parameter", `"${name}" needs type string, number or boolean.`);
     else if (required !== undefined && typeof required !== "boolean") this.fail("invalid_parameter", `"${name}": required is true or false.`);
     else if (value !== undefined && typeof value !== type) this.fail("invalid_parameter", `The value of "${name}" must be a ${type}.`);
     else if (required && value === undefined) this.fail("missing_parameter", `"${name}" is required; give it a value.`);
@@ -371,7 +371,7 @@ class Planner {
 
   private addNode(before: number) {
     const kind = this.raw.kind ?? "note";
-    if (typeof kind !== "string" || !NODE_KINDS.includes(kind)) {
+    if (typeof kind !== "string" || !NODE_KINDS.has(kind)) {
       this.fail("invalid_kind", 'kind must be "note", "query" or "live".');
       return;
     }
@@ -419,19 +419,8 @@ class Planner {
   private updateNode(before: number) {
     const id = this.node("id");
     const n = id ? this.nodes.get(id) : undefined;
-    const fields: NodeFields = {};
-    for (const k of ["x", "y"] as const) {
-      const v = this.coord(k, false);
-      if (v !== undefined) fields[k] = v;
-    }
-    for (const k of ["w", "h"] as const) {
-      const v = this.size(k);
-      if (v !== undefined) fields[k] = v;
-    }
-    if (n && !isLive(n)) this.refuse(["view"], "only live nodes have a view.");
-    else if (n && this.raw.view !== undefined) fields.view = this.view(n.view);
-    if (n && n.kind !== "query") this.refuse(["expanded"], "only query nodes fold.");
-    if (n && n.kind !== "note") this.refuse(["text"], "only notes have text.");
+    const fields = this.placement();
+    if (n) this.refuseFieldsOf(n, fields);
     const expanded = this.bool("expanded");
     if (n?.kind === "query" && !(expanded ?? isExpanded(n))) this.refuse(["w", "h"], "a folded query node has a fixed size.");
     const t = this.text(false);
@@ -442,6 +431,28 @@ class Planner {
     }
     this.nodes.set(n.id, { ...n, ...fields });
     this.steps.push({ op: "update_node", id: n.id, fields, text: t, expanded });
+  }
+
+  /** x, y, w and h given in the operation. */
+  private placement(): NodeFields {
+    const fields: NodeFields = {};
+    for (const k of ["x", "y"] as const) {
+      const v = this.coord(k, false);
+      if (v !== undefined) fields[k] = v;
+    }
+    for (const k of ["w", "h"] as const) {
+      const v = this.size(k);
+      if (v !== undefined) fields[k] = v;
+    }
+    return fields;
+  }
+
+  /** Refuses the fields this kind of node does not have, and reads the view of a live node into `fields`. */
+  private refuseFieldsOf(n: BoardNode, fields: NodeFields) {
+    if (!isLive(n)) this.refuse(["view"], "only live nodes have a view.");
+    else if (this.raw.view !== undefined) fields.view = this.view(n.view);
+    if (n.kind !== "query") this.refuse(["expanded"], "only query nodes fold.");
+    if (n.kind !== "note") this.refuse(["text"], "only notes have text.");
   }
 
   private removeNode() {

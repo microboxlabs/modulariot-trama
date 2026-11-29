@@ -208,23 +208,27 @@ export async function resolveLegacy(doc: BoardDoc, catalog: Catalog): Promise<Bo
   } catch {
     return doc;
   }
-  const queries = { ...doc.queries };
   const lists = new Map<string, Promise<StoredOperation[] | null>>();
-  for (const [id, q] of pending) {
-    const { legacy, ...rest } = q;
-    if (!known.has(q.connectionId)) {
-      queries[id] = rest;
-      continue;
-    }
-    let list = lists.get(q.connectionId);
+  const opsOf = (connectionId: string) => {
+    let list = lists.get(connectionId);
     if (!list) {
-      list = catalog.operations(q.connectionId).catch(() => null);
-      lists.set(q.connectionId, list);
+      list = catalog.operations(connectionId).catch(() => null);
+      lists.set(connectionId, list);
     }
-    const ops = await list;
-    if (!ops) continue;
-    const op = ops.find((o) => o.id === legacy!.operationId);
-    queries[id] = op ? { ...rest, ...fromOperation(op, valuesOf(q)) } : withKind(rest, known.get(q.connectionId) ?? rest.kind);
-  }
+    return list;
+  };
+  // Each query reads only its own connection's list, so the reads run together.
+  const resolved = await Promise.all(
+    pending.map(async ([id, q]): Promise<[string, BoardQuery | null]> => {
+      const { legacy, ...rest } = q;
+      if (!known.has(q.connectionId)) return [id, rest];
+      const ops = await opsOf(q.connectionId);
+      if (!ops) return [id, null];
+      const op = ops.find((o) => o.id === legacy!.operationId);
+      return [id, op ? { ...rest, ...fromOperation(op, valuesOf(q)) } : withKind(rest, known.get(q.connectionId) ?? rest.kind)];
+    }),
+  );
+  const queries = { ...doc.queries };
+  for (const [id, q] of resolved) if (q) queries[id] = q;
   return { ...doc, queries };
 }

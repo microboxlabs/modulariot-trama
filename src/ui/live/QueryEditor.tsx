@@ -75,7 +75,7 @@ function ParamEditor({ draft, onDraft }: Readonly<{ draft: Draft; onDraft: (d: D
           <input className="mono" placeholder={p.type === "boolean" ? "sí o no" : "valor"} aria-label={`Valor de ${p.name || "parámetro"}`} value={p.value} onChange={(e) => set(p.key, { value: e.target.value })} spellCheck={false} autoCapitalize="off" />
           <label className="qn-check" title="La consulta no corre sin valor">
             <input type="checkbox" checked={p.required} onChange={(e) => set(p.key, { required: e.target.checked })} />
-            Oblig.
+            <span>Oblig.</span>
           </label>
           <button type="button" className="link qn-danger" aria-label={`Quitar ${p.name || "parámetro"}`} onClick={() => onDraft({ ...draft, params: draft.params.filter((x) => x.key !== p.key) })}>Quitar</button>
         </div>
@@ -192,7 +192,7 @@ function shownReading(probe: Probe, state: QueryState | undefined): { reading: R
 /** The open query node: connection, text, parameters, interval, actions, a few rows and the error. Editing does not run; Ejecutar does. */
 export function QueryEditor({ store, view, live, nodeId, queryId, query, state }: Readonly<Props>) {
   const now = useNow();
-  const [draft, setDraftState] = useState<Draft>(() => drafts.get(nodeId) ?? draftOf(query));
+  const [draft, setDraft] = useState<Draft>(() => drafts.get(nodeId) ?? draftOf(query));
   const [probe, setProbe] = useState<Probe>({ busy: false });
   const [picking, setPicking] = useState(false);
   const [every, setEvery] = useState(String(query.refresh.everySeconds));
@@ -208,13 +208,13 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
     const mine = drafts.get(nodeId);
     if (!mine || sameDraft(mine, draftOf(before))) {
       drafts.delete(nodeId);
-      setDraftState(draftOf(query));
+      setDraft(draftOf(query));
     }
   }, [query, nodeId]);
 
-  const setDraft = (d: Draft) => {
+  const editDraft = (d: Draft) => {
     drafts.set(nodeId, d);
-    setDraftState(d);
+    setDraft(d);
     view.redraw();
   };
   const parts = partsOf(query.kind, draft);
@@ -267,7 +267,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
 
   const pick = (op: StoredOperation) => {
     const from = fromOperation(op);
-    setDraft({ ...draftOf({ ...query, ...from }), title: draft.title || op.name });
+    editDraft({ ...draftOf({ ...query, ...from }), title: draft.title || op.name });
     setPicking(false);
   };
 
@@ -285,14 +285,14 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
       </div>
       <label className="qn-field">
         <span>Nombre</span>
-        <input value={draft.title} maxLength={200} placeholder="Opcional, por ejemplo Temperatura por sala" onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+        <input value={draft.title} maxLength={200} placeholder="Opcional, por ejemplo Temperatura por sala" onChange={(e) => editDraft({ ...draft, title: e.target.value })} />
       </label>
-      <TextField query={query} connection={connection} draft={draft} onDraft={setDraft} onRun={run} failure={failedText === draft.text ? failure : undefined} />
+      <TextField query={query} connection={connection} draft={draft} onDraft={editDraft} onRun={run} failure={failedText === draft.text ? failure : undefined} />
       <div className="qn-links">
         <button type="button" className="link" disabled={!connection} onClick={() => setPicking(!picking)}>{picking ? "Cerrar operaciones" : "Copiar desde operación guardada…"}</button>
       </div>
       {picking && connection && <OperationPicker connectionId={connection.id} onPick={pick} />}
-      <ParamEditor draft={draft} onDraft={setDraft} />
+      <ParamEditor draft={draft} onDraft={editDraft} />
       <div className="qn-row qn-every">
         <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
         <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />

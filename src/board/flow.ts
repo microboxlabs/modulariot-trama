@@ -32,8 +32,8 @@ export const moreUrgent = (a: FlowNeed, b: FlowNeed): FlowNeed => (NEED_RANK[a] 
 
 /** Readings seen per query and when the last ones arrived, to send bursts of dots. */
 export class FlowClock {
-  private seen = new Map<string, string>();
-  private bursts = new Map<string, Float64Array>();
+  private readonly seen = new Map<string, string>();
+  private readonly bursts = new Map<string, Float64Array>();
 
   /** Records the reading time of a query; a new one after the first starts a burst at `t`. */
   note(queryId: string, readingAt: string | undefined, t: number) {
@@ -91,7 +91,7 @@ function dot(ctx: CanvasRenderingContext2D, r: Route, t: number, reversed: boole
 /** Stable offset in [0, 1) so idle dots of different edges do not move in step. */
 export function phaseOf(id: string): number {
   let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + (id.codePointAt(i) ?? 0)) >>> 0;
   return (h % 997) / 997;
 }
 
@@ -112,8 +112,7 @@ export function highlight(bursts: Float64Array | undefined, t: number): number {
 /** Dots of the bursts that are still on the edge; true while one of them has not arrived. */
 function burstDots(ctx: CanvasRenderingContext2D, r: Route, reversed: boolean, bursts: Float64Array, f: FlowFrame): boolean {
   let moving = false;
-  for (let b = 0; b < bursts.length; b++) {
-    const start = bursts[b];
+  for (const start of bursts) {
     for (let i = 0; i < BURST_DOTS; i++) {
       const k = (f.t - start - i * BURST_GAP_S) / BURST_S;
       if (k >= 1 || k < -1) continue;

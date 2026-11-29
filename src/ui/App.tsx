@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
-import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
+import { AiApps, APPS, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
@@ -134,6 +134,11 @@ function writeLocal(key: string, value: string) {
   }
 }
 
+/** The id of an app Trama knows, taken from its own list; anything else, such as a tampered stored value, is null. */
+function knownApp(value: string | null): AppId | null {
+  return APPS.find((a) => a.id === value)?.id ?? null;
+}
+
 function Workspace({
   project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
   desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject,
@@ -141,7 +146,7 @@ function Workspace({
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
-  const [lastApp, setLastApp] = useState<AppId | null>(() => readLocal(LAST_SESSION + project.id) as AppId | null);
+  const [lastApp, setLastApp] = useState<AppId | null>(() => knownApp(readLocal(LAST_SESSION + project.id)));
   const sessionState = useSyncExternalStore(session.subscribe, session.get);
   useEffect(() => {
     void session.listen();
@@ -154,7 +159,9 @@ function Workspace({
     if (sessionState.status === "waiting" && sessionState.reason === "permission") setPanel(true);
   }, [sessionState]);
   const sessionStarted = useCallback(
-    (app: AppId) => {
+    (picked: AppId) => {
+      const app = knownApp(picked);
+      if (!app) return;
       writeLocal(LAST_SESSION + project.id, app);
       setLastApp(app);
       if (!readLocal(PEEKED)) {
@@ -330,7 +337,7 @@ function Workspace({
       setSettings("conexiones");
       return;
     }
-    rememberConnection(start.id);
+    rememberConnection(start.id, live.connections);
     const query = emptyQuery(start.id, kindOfConnection(start)!);
     if (kind) view.addQueryWithView(newId("q"), query, { kind, spec: {} }, at);
     else view.addQuery(newId("q"), query, at);
