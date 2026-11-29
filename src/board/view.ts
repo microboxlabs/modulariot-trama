@@ -1696,7 +1696,12 @@ export class BoardView {
       if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
       return;
     }
-    if (n.id === this.editingId) return;
+    if (n.id !== this.editingId) this.drawNote(n, w, h);
+  }
+
+  /** A note's text, or grey bars in its place when it is too small to read. */
+  private drawNote(n: BoardNode, w: number, h: number) {
+    const { ctx, cam } = this;
     const raw = typeof n.spec.text === "string" ? n.spec.text : "";
     const empty = raw.trim() === "";
     const { lines, widths } = this.layout(n, empty ? "Nota vacía" : raw, w, h);
