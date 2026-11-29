@@ -10,7 +10,7 @@ use dashboard_core::{DataSourceKind, Problem};
 use serde_json::{json, Map, Value};
 use tauri_plugin_http::reqwest::Url;
 
-pub const TOOLS: [&str; 9] = [
+pub const TOOLS: [&str; 10] = [
     "connection_types",
     "credential_list",
     "connection_list",
@@ -20,6 +20,7 @@ pub const TOOLS: [&str; 9] = [
     "operation_save",
     "operation_run",
     "query_run",
+    "connection_schema",
 ];
 
 pub const RUN_ROWS: usize = 50;
@@ -125,6 +126,9 @@ fn operation_error(e: Error) -> Reply {
     if let Some(d) = &e.detail {
         reply["error"]["detail"] = d.clone().into();
     }
+    if let Some(p) = e.position {
+        reply["error"]["position"] = p.into();
+    }
     reply
 }
 
@@ -155,6 +159,7 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
         "operation_save" => &["connectionId", "id", "name", "kind", "description", "isActive", "path", "statement", "parameters", "isolation"],
         "operation_run" => &["connectionId", "operationId", "parameters", "limit", "boardId"],
         "query_run" => &["connectionId", "kind", "statement", "path", "parameters", "limit", "boardId"],
+        "connection_schema" => &["connectionId", "schema", "table", "refresh"],
         _ => &[],
     };
     if let Err(reply) = only(args, allowed) {
@@ -288,8 +293,61 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
             }
         }
         "query_run" => run_query(&client, args, client_name).await,
+        "connection_schema" => {
+            let (Ok(Some(connection)), Ok(schema), Ok(table)) = (string_arg(args, "connectionId"), string_arg(args, "schema"), string_arg(args, "table")) else {
+                return invalid("connectionId is a required string; schema and table are strings");
+            };
+            let refresh = match args.get("refresh") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return invalid("refresh must be a boolean"),
+            };
+            match client.schema(&connection, refresh, &actor).await {
+                Ok(s) => json!({ "ok": schema_view(&s, schema.as_deref(), table.as_deref()) }),
+                Err(e) => operation_error(e),
+            }
+        }
         _ => error("unknown_tool", tool),
     }
+}
+
+pub const SCHEMA_TABLES: usize = 300;
+pub const SCHEMA_COLUMNS: usize = 3_000;
+
+/// The schema filtered by case-insensitive substrings of schema and table names, within the answer caps.
+pub fn schema_view(s: &dashboard_core::Schema, schema: Option<&str>, table: Option<&str>) -> Value {
+    let low = |f: Option<&str>| f.map(str::to_lowercase).filter(|f| !f.is_empty());
+    let (schema, table) = (low(schema), low(table));
+    let fits = |name: &str, f: &Option<String>| f.as_ref().is_none_or(|f| name.to_lowercase().contains(f.as_str()));
+    let (mut tables, mut columns, mut cut) = (0usize, 0usize, false);
+    let mut out = Vec::new();
+    for ns in s.schemas.iter().filter(|ns| fits(&ns.name, &schema)) {
+        let mut shown = Vec::new();
+        for t in ns.tables.iter().filter(|t| fits(&t.name, &table)) {
+            if tables >= SCHEMA_TABLES || columns + t.columns.len() > SCHEMA_COLUMNS {
+                cut = true;
+                break;
+            }
+            tables += 1;
+            columns += t.columns.len();
+            shown.push(json!({ "name": t.name, "kind": t.kind, "columns": t.columns }));
+        }
+        if !shown.is_empty() {
+            out.push(json!({ "name": ns.name, "tables": shown }));
+        }
+        if cut {
+            break;
+        }
+    }
+    json!({
+        "readAt": s.read_at,
+        "defaultSchema": s.default_schema,
+        "truncated": s.truncated || cut,
+        "totalTables": s.table_count(),
+        "totalColumns": s.column_count(),
+        "shownTables": tables,
+        "schemas": out,
+    })
 }
 
 fn limit_arg(args: &Map<String, Value>) -> Result<usize, Reply> {
@@ -363,6 +421,34 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_answers_filter_and_stay_bounded() {
+        use dashboard_core::schema::{Column, Namespace, Schema, Table};
+        let table = |name: &str, n: usize| Table {
+            name: name.into(),
+            kind: "table".into(),
+            columns: (0..n).map(|i| Column { name: format!("c{i}"), ty: "integer".into() }).collect(),
+        };
+        let s = Schema {
+            read_at: "2026-01-01T00:00:00Z".into(),
+            truncated: false,
+            default_schema: Some("public".into()),
+            schemas: vec![
+                Namespace { name: "public".into(), tables: (0..400).map(|i| table(&format!("t{i}"), 2)).collect() },
+                Namespace { name: "Miot".into(), tables: vec![table("Symptoms", 3)] },
+            ],
+        };
+        let all = schema_view(&s, None, None);
+        assert_eq!(all["shownTables"], SCHEMA_TABLES);
+        assert_eq!(all["truncated"], true);
+        assert_eq!(all["totalTables"], 401);
+        let one = schema_view(&s, Some("miot"), Some("SYMP"));
+        assert_eq!(one["truncated"], false);
+        assert_eq!(one["schemas"][0]["tables"][0]["columns"][2], json!({ "name": "c2", "type": "integer" }));
+        let wide = Schema { schemas: vec![Namespace { name: "w".into(), tables: vec![table("a", 2_000), table("b", 2_000)] }], ..s.clone() };
+        assert_eq!(schema_view(&wide, None, None)["shownTables"], 1);
+    }
 
     #[test]
     fn targets_lose_query_and_userinfo() {

@@ -134,11 +134,13 @@ pub struct Failure {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
 }
 
 impl Failure {
     pub fn from_error(e: &Error) -> Self {
-        Self { at: now(), kind: e.code(), stage: e.stage, status: e.status, engine_code: e.code.clone(), message: e.message.clone(), detail: e.detail.clone() }
+        Self { at: now(), kind: e.code(), stage: e.stage, status: e.status, engine_code: e.code.clone(), message: e.message.clone(), detail: e.detail.clone(), position: e.position }
     }
 }
 

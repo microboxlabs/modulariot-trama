@@ -249,3 +249,15 @@ pub async fn dashboard_query_run(
     let result = client.run_query(&connection_id, &query, &parameters, &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }
+
+#[tauri::command]
+pub async fn dashboard_connection_schema(
+    state: State<'_>,
+    server: String,
+    connection_id: String,
+    refresh: Option<bool>,
+) -> Result<dashboard_core::Schema, crate::live::Failure> {
+    let client = state.client(&server).map_err(|e| crate::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let schema = client.schema(&connection_id, refresh.unwrap_or(false), &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
+    Ok((*schema).clone())
+}

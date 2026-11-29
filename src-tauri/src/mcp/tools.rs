@@ -480,6 +480,22 @@ pub fn all() -> Vec<Tool> {
             }),
             true,
         ),
+        tool(
+            "connection_schema",
+            "List the schemas, tables, views and columns (with types) of a SQL connection, read-only. Call it before writing SQL for a connection. Filter with schema and table (case-insensitive substrings). Answers hold at most 300 tables and 3,000 columns; truncated says when some were left out. Cached for 10 minutes; refresh reads it again.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "connectionId": { "type": "string" },
+                    "schema": { "type": "string", "description": "Only schemas whose name contains this text." },
+                    "table": { "type": "string", "description": "Only tables and views whose name contains this text." },
+                    "refresh": { "type": "boolean", "description": "Read the catalog again instead of the cached copy." }
+                },
+                "required": ["connectionId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
     ]
 }
 

@@ -12,13 +12,15 @@ use crate::operations::{self, Operation, OperationInput, OperationKind};
 use crate::parse::is_operation_id;
 use crate::registry::TestKind;
 use crate::run::{self, QueryResult, RunLimits, MAX_CONCURRENT};
+use crate::schema::{self, Caps, Schema};
 use crate::sql::{self, Engine, Login, Statement};
 use crate::test_connection::{self, ConnectionTest};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
 pub const MIN_KEY_LENGTH: usize = 32;
@@ -74,7 +76,11 @@ pub struct Store {
     running: Semaphore,
     test_timeout: Duration,
     tokens: TokenCache,
+    schemas: Mutex<HashMap<(String, String), (Instant, Arc<Schema>)>>,
+    schema_caps: Caps,
 }
+
+pub const SCHEMA_TTL: Duration = Duration::from_secs(600);
 
 fn context(tenant: &str, reference: &str) -> String {
     serde_json::to_string(&[tenant, reference]).expect("strings serialize")
@@ -193,11 +199,21 @@ impl Store {
             running: Semaphore::new(MAX_CONCURRENT),
             test_timeout: test_connection::TIMEOUT,
             tokens: TokenCache::default(),
+            schemas: Mutex::default(),
+            schema_caps: Caps::default(),
         })
     }
 
     pub fn set_test_timeout(&mut self, timeout: Duration) {
         self.test_timeout = timeout;
+    }
+
+    pub fn set_schema_caps(&mut self, caps: Caps) {
+        self.schema_caps = caps;
+    }
+
+    fn forget_schema(&self, tenant: &str, id: &str) {
+        self.schemas.lock().unwrap_or_else(|p| p.into_inner()).remove(&(tenant.to_string(), id.to_string()));
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -280,6 +296,7 @@ impl Store {
         )?;
         let kind = if existing.is_some() { EventKind::Updated } else { EventKind::Created };
         audit::note(&db, tenant, Subject::Connection, id, kind, actor)?;
+        self.forget_schema(tenant, id);
         Ok(row)
     }
 
@@ -291,6 +308,7 @@ impl Store {
         tx.execute("DELETE FROM datasources WHERE tenant_id = ?1 AND id = ?2", [tenant, id])?;
         audit::forget(&tx, tenant, Subject::Connection, id)?;
         tx.commit()?;
+        self.forget_schema(tenant, id);
         Ok(())
     }
 
@@ -782,6 +800,49 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Tables, views and columns of a SQL connection, cached for `SCHEMA_TTL`
+    /// unless `refresh`. Each read from the database is recorded as a schema read.
+    pub async fn connection_schema(&self, tenant: &str, id: &str, refresh: bool, actor: &Actor) -> Result<Arc<Schema>> {
+        let key = (tenant.to_string(), id.to_string());
+        if !refresh {
+            let cache = self.schemas.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((_, s)) = cache.get(&key).filter(|(at, _)| at.elapsed() < SCHEMA_TTL) {
+                return Ok(s.clone());
+            }
+        }
+        let ds = self.datasource_or_404(tenant, id)?;
+        if ds.kind.spec().operation != Some("SQL") {
+            return Err(Error::new(ErrorKind::Unsupported, format!("{} connections have no SQL schema", ds.kind.spec().label)));
+        }
+        let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
+        let cred_ref = ds.credential_ref.clone();
+        let caps = self.schema_caps;
+        let result = async {
+            if !ds.is_active {
+                return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
+            }
+            let rows = schema::rows_wanted(caps);
+            let catalog = if ds.kind == DataSourceKind::Sqlite {
+                let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
+                sql::sqlite_catalog(path, rows, schema::SCHEMA_TIMEOUT).await?
+            } else {
+                let cred = self.credential_for(tenant, &ds)?;
+                let engine = Self::engine(ds.kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", ds.kind.spec().label)))?;
+                let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
+                let (username, password) = Self::login(cred.as_ref().map(|(_, c)| c))?;
+                sql::catalog(engine, &ep, &Login { username: &username, password: &password }, rows, schema::SCHEMA_TIMEOUT).await?
+            };
+            Ok(Arc::new(schema::build(catalog, caps)))
+        }
+        .await;
+        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Schema, actor, None, result.as_ref().err(), false)?;
+        let s = result?;
+        self.schemas.lock().unwrap_or_else(|p| p.into_inner()).insert(key, (Instant::now(), s.clone()));
+        Ok(s)
+    }
+}
+
 fn values(op: &OperationInput, parameters: &Value) -> Result<Vec<Option<Value>>> {
     Ok(operations::resolve_values(op, parameters)?.into_iter().map(|(_, v)| v).collect())
 }
@@ -945,6 +1006,33 @@ mod tests {
         assert!(log.iter().any(|e| e.operation.as_deref() == Some(operations::QUERY_NAME) && !e.ok));
         let n: i64 = rusqlite::Connection::open(&file).unwrap().query_row("select count(*) from t", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn schema_reads_are_cached_refreshed_and_recorded() {
+        let s = store();
+        let dir = std::env::temp_dir().join(format!("trama-schema-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("d.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (id INTEGER, name TEXT);").unwrap();
+        let body = json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": file.to_str().unwrap() } });
+        let ds = s.create_datasource("a", &body, &me()).unwrap();
+        let first = s.connection_schema("a", &ds.id, false, &me()).await.unwrap();
+        assert_eq!(first.schemas[0].tables[0].columns.len(), 2);
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE u (a INTEGER);").unwrap();
+        let cached = s.connection_schema("a", &ds.id, false, &me()).await.unwrap();
+        assert!(Arc::ptr_eq(&first, &cached));
+        assert_eq!(s.connection_schema("a", &ds.id, true, &me()).await.unwrap().table_count(), 2);
+        let reads = s.activity("a", Subject::Connection, &ds.id).unwrap().into_iter().filter(|e| e.event == EventKind::Schema).count();
+        assert_eq!(reads, 2);
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE v (a INTEGER);").unwrap();
+        s.put_datasource("a", &ds.id, &body, &me()).unwrap();
+        assert_eq!(s.connection_schema("a", &ds.id, false, &me()).await.unwrap().table_count(), 3);
+        assert_eq!(s.health("a", Subject::Connection, &ds.id).unwrap().use_count, 0);
+        let http = s.create_datasource("a", &json!({ "name": "Api", "type": "POSTGREST", "isActive": true, "target": "https://api.example/rest" }), &me()).unwrap();
+        assert_eq!(s.connection_schema("a", &http.id, false, &me()).await.unwrap_err().kind, ErrorKind::Unsupported);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
