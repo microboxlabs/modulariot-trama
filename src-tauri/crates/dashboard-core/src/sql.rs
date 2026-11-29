@@ -67,7 +67,15 @@ fn classify(e: sqlx::Error, secrets: &[&str], connecting: bool) -> Error {
             Error::new(ErrorKind::Upstream, message).at(stage).with_code(code).with_detail(Some(redact(db.message())))
         }
         sqlx::Error::Tls(t) => Error::new(ErrorKind::Upstream, "The TLS handshake failed").at(Stage::Tls).with_detail(Some(redact(&t.to_string()))),
+        sqlx::Error::Io(io) if io.to_string().contains("peer certificate") => {
+            Error::new(ErrorKind::Upstream, "The server certificate was not accepted").at(Stage::Tls).with_detail(Some(redact(&io.to_string())))
+        }
         sqlx::Error::Io(io) => Error::new(ErrorKind::Upstream, "Could not reach the database").at(Stage::Tcp).with_detail(Some(redact(&io.to_string()))),
+        sqlx::Error::Configuration(c) if c.to_string().contains("RSA auth backend disabled") => Error::new(
+            ErrorKind::Upstream,
+            "Without TLS, MySQL 8 sends the password with RSA, which Trama does not support. Use a TLS mode (required or a verify mode), or a user with mysql_native_password.",
+        )
+        .at(Stage::Config),
         sqlx::Error::Configuration(c) => Error::new(ErrorKind::Upstream, "The connection settings were refused").at(Stage::Config).with_detail(Some(redact(&c.to_string()))),
         sqlx::Error::ColumnDecode { index, source } => query_error(format!("Column {index} could not be read")).with_detail(Some(redact(&source.to_string()))),
         other => {
@@ -82,9 +90,12 @@ fn pg_options(ep: &Endpoint, login: &Login) -> Result<PgConnectOptions> {
         return Err(Error::invalid("PGHOSTADDR is set in Trama's environment and would change the host; unset it").at(Stage::Config));
     }
     let mode = match ep.tls {
-        Tls::Verify => PgSslMode::VerifyFull,
-        Tls::Require => PgSslMode::Require,
         Tls::Disable => PgSslMode::Disable,
+        Tls::Allow => PgSslMode::Allow,
+        Tls::Prefer => PgSslMode::Prefer,
+        Tls::Require => PgSslMode::Require,
+        Tls::VerifyCa => PgSslMode::VerifyCa,
+        Tls::VerifyFull => PgSslMode::VerifyFull,
     };
     let mut o = PgConnectOptions::new_without_pgpass()
         .host(ep.host.trim_start_matches('[').trim_end_matches(']'))
@@ -96,14 +107,19 @@ fn pg_options(ep: &Endpoint, login: &Login) -> Result<PgConnectOptions> {
     if let Some(db) = &ep.database {
         o = o.database(db);
     }
+    if let Some(ca) = &ep.ca_cert {
+        o = o.ssl_root_cert(ca);
+    }
     Ok(o.disable_statement_logging())
 }
 
 fn mysql_options(ep: &Endpoint, login: &Login) -> MySqlConnectOptions {
     let mode = match ep.tls {
-        Tls::Verify => MySqlSslMode::VerifyIdentity,
-        Tls::Require => MySqlSslMode::Required,
         Tls::Disable => MySqlSslMode::Disabled,
+        Tls::Allow | Tls::Prefer => MySqlSslMode::Preferred,
+        Tls::Require => MySqlSslMode::Required,
+        Tls::VerifyCa => MySqlSslMode::VerifyCa,
+        Tls::VerifyFull => MySqlSslMode::VerifyIdentity,
     };
     let mut o = MySqlConnectOptions::new()
         .host(ep.host.trim_start_matches('[').trim_end_matches(']'))
@@ -113,6 +129,9 @@ fn mysql_options(ep: &Endpoint, login: &Login) -> MySqlConnectOptions {
         .ssl_mode(mode);
     if let Some(db) = &ep.database {
         o = o.database(db);
+    }
+    if let Some(ca) = &ep.ca_cert {
+        o = o.ssl_ca(ca);
     }
     o.disable_statement_logging()
 }

@@ -60,23 +60,25 @@ pub struct TypeSpec {
     pub operation: Option<&'static str>,
 }
 
-const TLS: &[&str] = &["verify", "require", "disable"];
+const PG_TLS: &[&str] = &["disable", "allow", "prefer", "require", "verify-ca", "verify-full"];
+const MYSQL_TLS: &[&str] = &["disabled", "preferred", "required", "verify-ca", "verify-identity"];
 
 const fn f(key: &'static str, kind: FieldType, required: bool) -> Field {
     Field { key, kind, required, default: None, choices: &[] }
 }
 
-const fn sql_fields(port: u16, database_required: bool) -> [Field; 4] {
+const fn sql_fields(port: u16, database_required: bool, tls: &'static [&'static str]) -> [Field; 5] {
     [
         f("host", FieldType::Host, true),
         Field { key: "port", kind: FieldType::Port, required: false, default: Some(FieldDefault::Port(port)), choices: &[] },
         f("database", FieldType::Text, database_required),
-        Field { key: "tls", kind: FieldType::Choice, required: false, default: Some(FieldDefault::Text("verify")), choices: TLS },
+        Field { key: "tls", kind: FieldType::Choice, required: false, default: Some(FieldDefault::Text(tls[tls.len() - 1])), choices: tls },
+        f("caCert", FieldType::Path, false),
     ]
 }
 
-const PG_FIELDS: [Field; 4] = sql_fields(5432, true);
-const MYSQL_FIELDS: [Field; 4] = sql_fields(3306, false);
+const PG_FIELDS: [Field; 5] = sql_fields(5432, true, PG_TLS);
+const MYSQL_FIELDS: [Field; 5] = sql_fields(3306, false, MYSQL_TLS);
 const LOGIN: &[CredentialKind] = &[CredentialKind::UsernamePassword];
 const HTTP: &[CredentialKind] = &[
     CredentialKind::None,

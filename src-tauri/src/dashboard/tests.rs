@@ -85,6 +85,8 @@ async fn connections_round_trip_without_leaking_the_secret() {
     assert!(creds["ok"]["credentials"][0].get("preview").is_none());
     let types = mcp::call(&state, "connection_types", &json!({}), "Claude Code").await;
     assert_eq!(types["ok"]["types"][1]["id"], "POSTGRESQL");
+    assert_eq!(types["ok"]["types"][1]["fields"][3]["choices"], json!(["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]));
+    assert_eq!(types["ok"]["types"][2]["fields"][3]["default"], "verify-identity");
     for answer in [&listed, &creds, &types] {
         assert!(!contains_secret(answer));
     }
