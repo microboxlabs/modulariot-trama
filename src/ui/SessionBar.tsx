@@ -12,10 +12,11 @@ interface Props {
   onShow: () => void;
   onContinue: (app: AppId) => void;
   onRetry: (app: AppId) => void;
+  onNew: (app: AppId) => void;
 }
 
 /** What the project's agent is doing, above the composer. Driven by hooks and process events. */
-export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Props) {
+export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNew }: Readonly<Props>) {
   const s = useSyncExternalStore(session.subscribe, session.get);
   const [dismissed, setDismissed] = useState<typeof s | null>(null);
   const answer = useRef<HTMLDivElement>(null);
@@ -79,8 +80,8 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Pr
         <span className="session-bar-text">
           {s.crashed ? `${name} se cerró con un error (código ${s.code}).` : `La sesión de ${name} terminó.`}
         </span>
-        <button className="secondary small" onClick={() => onRetry(s.app)}>
-          {s.crashed ? "Reintentar" : "Nueva conversación"}
+        <button className="secondary small" onClick={() => (s.crashed ? onRetry : onNew)(s.app)}>
+          {s.crashed ? "Reintentar" : "Crear sesión…"}
         </button>
         {show}
       </div>

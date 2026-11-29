@@ -94,6 +94,55 @@ export const MoreIcon = () => (
   </svg>
 );
 
+export const PinIcon = ({ filled = false }: { filled?: boolean }) => (
+  <svg {...line}>
+    <path d="m9.8 2 4.2 4.2-2.6 1.1-1.7 1.8-.2 2.4-1.2 1.2-5-5 1.2-1.2 2.4-.2 1.8-1.7L9.8 2ZM5.8 10.2 2 14" fill={filled ? "currentColor" : "none"} />
+  </svg>
+);
+
+export const ListIcon = () => (
+  <svg {...line}>
+    <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" />
+  </svg>
+);
+
+export const LeftIcon = () => (
+  <svg {...line}>
+    <path d="M13 8H3m4-4L3 8l4 4" />
+  </svg>
+);
+
+export const ExportIcon = () => (
+  <svg {...line}>
+    <path d="M4 8H2.8v5h10.4V8H12M8 10V2m-3 3 3-3 3 3" />
+  </svg>
+);
+
+export const TerminalIcon = () => (
+  <svg {...line}>
+    <rect x="1.7" y="2.6" width="12.6" height="10.8" rx="1.7" />
+    <path d="m4.2 5.8 2 2.2-2 2.2M8.3 10h3.2" />
+  </svg>
+);
+
+export const HistoryIcon = () => (
+  <svg {...line}>
+    <path d="M2 7a6 6 0 1 1 1.3 4.8M2 3.5V7h3.4M8 4.7V8l2.4 1.5" />
+  </svg>
+);
+
+export const NoteIcon = () => (
+  <svg {...line}>
+    <path d="M11 2.2H3.5v11.6h9V4.7L11 2.2ZM6 6.2h3.8m-3.8 3h3.8" />
+  </svg>
+);
+
+export const AttachmentIcon = () => (
+  <svg {...line}>
+    <path d="m6.2 8.8 4.1-4.2a1.7 1.7 0 0 1 2.4 2.4l-5.2 5.3a3 3 0 0 1-4.3-4.3l5.2-5.3" />
+  </svg>
+);
+
 export const StarIcon = ({ filled = false }: { filled?: boolean }) => (
   <svg {...line} fill={filled ? "currentColor" : "none"}>
     <path d="m8 1.8 1.9 3.9 4.3.6-3.1 3  .7 4.2L8 11.5l-3.8 2 .7-4.2-3.1-3 4.3-.6L8 1.8Z" />

@@ -8,6 +8,7 @@ import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
 import { NameDialog } from "./NameDialog";
+import { Modal } from "./Modal";
 import { ProjectFolders } from "./ProjectFolders";
 import { Session } from "../session/session";
 import { SessionBar } from "./SessionBar";
@@ -196,6 +197,7 @@ function Workspace({
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
+  const [newSession, setNewSession] = useState<AppId | null>(null);
   const [lastApp, setLastApp] = useState<AppId | null>(() => readLocal(LAST_SESSION + project.id) as AppId | null);
   const sessionState = useSyncExternalStore(session.subscribe, session.get);
   useEffect(() => {
@@ -221,16 +223,13 @@ function Workspace({
   );
   const startSession = useCallback(
     async (app: AppId, mode: "new" | "continue") => {
-      try {
-        await session.start(app, null, mode);
-        sessionStarted(app);
-        setPanel(true);
-      } catch (e) {
-        setToast(e instanceof Error ? e.message : String(e));
-      }
+      await session.start(app, null, mode);
+      sessionStarted(app);
+      setPanel(true);
     },
     [session, sessionStarted],
   );
+  const reportSessionError = (e: unknown) => setToast(e instanceof Error ? e.message : String(e));
   const desktop = useMemo(isDesktop, []);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [boardPreview, setBoardPreview] = useState<BoardPreviewTarget | null>(null);
@@ -948,8 +947,9 @@ function Workspace({
               session={session}
               lastApp={lastApp}
               onShow={() => setPanel(true)}
-              onContinue={(app) => void startSession(app, "continue")}
-              onRetry={(app) => void startSession(app, "new")}
+              onContinue={(app) => void startSession(app, "continue").catch(reportSessionError)}
+              onRetry={(app) => void startSession(app, "new").catch(reportSessionError)}
+              onNew={setNewSession}
             />
           )}
           <Composer
@@ -988,7 +988,7 @@ function Workspace({
             onImportProject={() => void importProject()}
             onExportProject={() => void exportProject(project)}
             onShowSession={() => setPanel(true)}
-            onNewConversation={(app) => void startSession(app, "new")}
+            onNewSession={setNewSession}
             onResume={(app, id) => {
               void session
                 .start(app, null, "new", { resume: id })
@@ -1004,7 +1004,7 @@ function Workspace({
             onClose={() => setPanel(false)}
             onNew={() => {
               const app = "app" in sessionState ? sessionState.app : lastApp;
-              if (app) void startSession(app, "new");
+              if (app) setNewSession(app);
             }}
             onResume={(app, id) => {
               void session
@@ -1047,6 +1047,10 @@ function Workspace({
         if (!await flushRef.current()) return false;
         await onCreateProject(name);
       }} />}
+      {newSession && <Modal label="Nueva sesión" onClose={() => setNewSession(null)}
+        description={session.running() ? `La sesión actual se cerrará al abrir una nueva con ${appInfo(newSession).name}.`
+          : `Inicia una sesión con ${appInfo(newSession).name}.`}
+        action={{ label: "Crear sesión", run: () => startSession(newSession, "new") }} />}
       {settings && <Settings
           auth={auth}
           apps={apps}

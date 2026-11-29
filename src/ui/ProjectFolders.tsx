@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { autoUpdate, flip, FloatingPortal, hide, offset, shift, useFloating } from "@floating-ui/react";
 import type { Project } from "../projects/projects";
-import { CloseIcon, FolderIcon, MoreIcon, PlusIcon, StarIcon } from "./icons";
-import { Menu, type MenuEntry } from "./Menu";
+import { CloseIcon, ExportIcon, FolderIcon, LeftIcon, ListIcon, MoreIcon, PinIcon, PlusIcon } from "./icons";
+import { Menu, menuNumber, type MenuEntry } from "./Menu";
 import { Modal } from "./Modal";
 import { NameDialog } from "./NameDialog";
 
@@ -181,39 +181,58 @@ function FolderMenu({
   onExport: () => void;
   onRemove: () => void;
 }>) {
-  const [choosingSection, setChoosingSection] = useState(false);
+  const [sectionAnchor, setSectionAnchor] = useState<HTMLButtonElement | null>(null);
+  const closeSection = () => {
+    sectionAnchor?.focus();
+    setSectionAnchor(null);
+  };
   const { refs, floatingStyles, isPositioned, middlewareData } = useFloating({
     open: true, strategy: "fixed", placement: "right-start", elements: { reference: anchor },
+    middleware: placement, whileElementsMounted: autoUpdate, transform: false,
+  });
+  const submenu = useFloating({
+    open: !!sectionAnchor, strategy: "fixed", placement: "right-start", elements: { reference: sectionAnchor },
     middleware: placement, whileElementsMounted: autoUpdate,
   });
   useEffect(() => {
     if (middlewareData.hide?.referenceHidden) onClose(false);
   }, [middlewareData.hide?.referenceHidden, onClose]);
 
-  const items: MenuEntry[] = choosingSection ? [
-    { label: "Volver", run: () => setChoosingSection(false), stay: true },
+  const sectionItems: MenuEntry[] = [
+    { label: "Volver", icon: <LeftIcon />, shortcut: "ArrowLeft", run: closeSection, stay: true },
     "sep",
-    { label: "Sin sección", checked: !section, run: () => onMove("") },
-    ...sections.map((item) => ({ label: item.name, checked: item.id === section, run: () => onMove(item.id) })),
+    { label: "Sin sección", icon: <FolderIcon />, shortcut: "0", checked: !section, run: () => onMove("") },
+    ...sections.map((item, index) => ({
+      label: item.name, icon: <ListIcon />, shortcut: menuNumber(index), checked: item.id === section, run: () => onMove(item.id),
+    })),
     "sep",
-    { label: "Nueva sección…", icon: <PlusIcon />, run: onNewSection },
-  ] : [
-    { label: pinned ? "Desfijar" : "Fijar", icon: <StarIcon filled={pinned} />, run: onPin },
-    { label: "Sección", aside: "›", run: () => setChoosingSection(true), stay: true },
+    { label: "Nueva sección…", icon: <PlusIcon />, shortcut: "N", run: onNewSection },
+  ];
+  const items: MenuEntry[] = [
+    { label: pinned ? "Desfijar" : "Fijar", icon: <PinIcon filled={pinned} />, shortcut: "P", run: onPin },
+    { label: "Sección", icon: <ListIcon />, shortcut: "S", expanded: !!sectionAnchor,
+      run: (button) => sectionAnchor ? closeSection() : setSectionAnchor(button), stay: true },
     ...(desktop ? [
       "sep" as const,
-      { label: "Mostrar en Finder", icon: <FolderIcon open />, run: onReveal },
-      { label: "Exportar…", run: onExport },
+      { label: "Mostrar en Finder", icon: <FolderIcon open />, shortcut: "O", run: onReveal },
+      { label: "Exportar…", icon: <ExportIcon />, shortcut: "E", run: onExport },
       "sep" as const,
-      { label: "Quitar…", icon: <CloseIcon />, run: onRemove },
+      { label: "Quitar…", icon: <CloseIcon />, shortcut: "Q", run: onRemove },
     ] : []),
   ];
   return (
     <FloatingPortal>
       <div ref={refs.setFloating} className="folder-popover"
         style={{ ...floatingStyles, opacity: isPositioned ? undefined : 0 }}>
-        <Menu label={choosingSection ? "Sección de la carpeta" : `Acciones de ${name}`}
-          items={items} onClose={onClose} className="folder-menu" anchor={anchor} />
+        <Menu label={`Acciones de ${name}`} items={items} onClose={onClose}
+          className="folder-menu" anchor={anchor} focusOnOpen={!sectionAnchor} />
+        {sectionAnchor && (
+          <div ref={submenu.refs.setFloating} className="folder-popover"
+            style={{ ...submenu.floatingStyles, opacity: submenu.isPositioned ? undefined : 0 }}>
+            <Menu label="Sección de la carpeta" items={sectionItems} className="folder-menu"
+              onClose={onClose} onEscape={closeSection} dismissOutside={false} />
+          </div>
+        )}
       </div>
     </FloatingPortal>
   );
@@ -224,29 +243,11 @@ function RemoveFolder({ name, onRemove, onClose }: Readonly<{
   onRemove: () => Promise<boolean>;
   onClose: () => void;
 }>) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const close = () => { if (!busy) onClose(); };
   return (
-    <Modal label="Quitar carpeta" className="sheet" onClose={close}>
-      <h2>Quitar «{name}»</h2>
-      <p>Tus archivos seguirán en su carpeta. Puedes abrirla de nuevo desde Trama.</p>
-      {error && <p role="alert">{error}</p>}
-      <div className="confirm-actions">
-        <button type="button" className="link" data-autofocus="" disabled={busy} onClick={close}>Cancelar</button>
-        <button type="button" className="danger" disabled={busy} onClick={async () => {
-          setBusy(true);
-          setError("");
-          try {
-            if (await onRemove()) onClose();
-            else setError("Guarda los cambios de la pizarra antes de quitar la carpeta.");
-          } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-          } finally {
-            setBusy(false);
-          }
-        }}>Quitar</button>
-      </div>
-    </Modal>
+    <Modal label={`Quitar «${name}»`} onClose={onClose}
+      description="Tus archivos seguirán en su carpeta. Puedes abrirla de nuevo desde Trama."
+      action={{ label: "Quitar", run: async () => {
+        if (!await onRemove()) throw new Error("Guarda los cambios de la pizarra antes de quitar la carpeta.");
+      } }} />
   );
 }

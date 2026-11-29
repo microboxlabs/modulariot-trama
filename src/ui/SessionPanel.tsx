@@ -4,7 +4,8 @@ import type { Session } from "../session/session";
 import type { SessionRecord } from "../session/sessionIndex";
 import { FONT, THEME, THEME_EVENT } from "../theme";
 import { AppMark } from "./AppMark";
-import { CloseIcon } from "./icons";
+import { CloseIcon, MoreIcon, PlusIcon, StopIcon, TerminalIcon } from "./icons";
+import { Menu, menuNumber, type MenuEntry } from "./Menu";
 
 interface Props {
   session: Session;
@@ -25,8 +26,9 @@ function termTheme() {
 }
 
 /** The agent's real terminal UI, so the person can read everything and answer its questions. */
-export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) {
+export function SessionPanel({ session, app, onClose, onNew, onResume }: Readonly<Props>) {
   const host = useRef<HTMLDivElement>(null);
+  const options = useRef<HTMLButtonElement>(null);
   const state = useSyncExternalStore(session.subscribe, session.get);
   const [menu, setMenu] = useState(false);
   const [earlier, setEarlier] = useState<SessionRecord[]>([]);
@@ -86,6 +88,23 @@ export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) 
 
   const name = app ? appInfo(app).name : "Agente";
   const ended = state.status === "ended";
+  const items: MenuEntry[] = [
+    { label: "Nueva sesión…", icon: <PlusIcon />, shortcut: "N", disabled: !app, run: onNew },
+    ...(session.running() ? [
+      { label: "Detener", icon: <StopIcon />, shortcut: "D", run: () => void session.stop() },
+    ] : []),
+    ...(earlier.length ? [
+      "sep" as const,
+      ...earlier.slice(0, 8).map((record, index) => ({
+        label: record.title, icon: <AppMark id={record.app} size={16} />, shortcut: menuNumber(index),
+        hint: shortDate(record.lastAt), run: () => onResume(record.app, record.id),
+      })),
+    ] : []),
+    ...(app ? [
+      "sep" as const,
+      { label: "Abrir en una terminal externa", icon: <TerminalIcon />, shortcut: "T", run: () => void session.external(app) },
+    ] : []),
+  ];
 
   return (
     <aside className="session-panel" aria-label={`Sesión de ${name}`} style={{ fontFamily: FONT }}>
@@ -95,42 +114,23 @@ export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) 
         <span className={`session-state ${state.status}`}>{stateText(state)}</span>
         <span className="session-actions">
           {ended && (
-            <button className="secondary small" onClick={onNew}>
-              Reintentar
+            <button type="button" className="secondary small" onClick={onNew} disabled={!app}>
+              Crear sesión…
             </button>
           )}
-          <button className="icon" aria-label="Más opciones" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
-            ⋯
+          <button ref={options} type="button" className="icon" aria-label="Opciones de sesión" aria-haspopup="menu"
+            aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+            <MoreIcon />
           </button>
           <button className="icon" aria-label="Cerrar el panel" onClick={onClose}>
             <CloseIcon />
           </button>
         </span>
-        {menu && (
-          <div className="menu session-menu" role="menu" onKeyDown={(e) => e.key === "Escape" && setMenu(false)}>
-            <button role="menuitem" className="menu-row" onClick={() => (setMenu(false), onNew())}>
-              <span className="menu-label">Nueva conversación</span>
-            </button>
-            {session.running() && (
-              <button role="menuitem" className="menu-row" onClick={() => (setMenu(false), void session.stop())}>
-                <span className="menu-label">Detener</span>
-              </button>
-            )}
-            {earlier.length > 0 && <div className="menu-sep" role="separator" />}
-            {earlier.slice(0, 8).map((r) => (
-              <button key={r.id} role="menuitem" className="menu-row" title={r.title} onClick={() => (setMenu(false), onResume(r.app, r.id))}>
-                <span className="menu-label">{r.title}</span>
-                <span className="menu-aside">{shortDate(r.lastAt)}</span>
-              </button>
-            ))}
-            {earlier.length > 0 && <div className="menu-sep" role="separator" />}
-            {app && (
-              <button role="menuitem" className="menu-row" onClick={() => (setMenu(false), void session.external(app))}>
-                <span className="menu-label">Abrir en una terminal externa</span>
-              </button>
-            )}
-          </div>
-        )}
+        {menu && <Menu label="Opciones de sesión" className="session-menu" items={items}
+          onClose={(refocus) => {
+            setMenu(false);
+            if (refocus) options.current?.focus();
+          }} />}
       </header>
       <div className="session-term" ref={host}>
         {terminalError && <p role="alert">No se pudo abrir la terminal.</p>}
