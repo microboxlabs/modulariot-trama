@@ -161,7 +161,7 @@ export function drawQueryNode(ctx: CanvasRenderingContext2D, d: QueryLook): bool
   mark(ctx, d, 14, 12, 20);
   const right = d.expanded && near ? d.w - 76 : d.w - 30;
   ctx.font = font(12.5, 600);
-  ctx.fillStyle = d.query && !d.query.legacy && queryText(d.query).trim() ? THEME.ink : THEME.muted;
+  ctx.fillStyle = d.query && !d.query.legacy && (queryText(d.query).trim() || d.query.title?.trim()) ? THEME.ink : THEME.muted;
   ctx.fillText(fit(ctx, queryTitle(d.query), right - 44), 44, 22);
   ctx.font = font(11, 500);
   ctx.fillStyle = metaColor(d);

@@ -16,6 +16,8 @@ export interface Session {
 }
 
 export interface Identity {
+  /** The token's `sub`. */
+  subject?: string;
   name: string;
   email?: string;
   organization?: string;
@@ -99,7 +101,9 @@ export function identityOf(session: Session): Identity {
   }
   const str = (k: string) => (typeof claims[k] === "string" ? (claims[k] as string) : undefined);
   const email = str("email");
+  const subject = str("sub");
   return {
+    ...(subject && { subject }),
     name: str("name") ?? str("nickname") ?? email ?? "Sesión de ModularIoT",
     ...(email && { email }),
     ...(session.organizationId && { organization: session.organizationId }),

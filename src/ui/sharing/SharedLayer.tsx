@@ -1,0 +1,110 @@
+import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { isLive, isQueryNode, type QueryNode } from "../../board/document";
+import type { NodeAction } from "../../board/kinds/types";
+import { describeLive } from "../../board/live";
+import { isExpanded, queryTitle, sourceOf } from "../../board/query";
+import { metaLine } from "../../board/querynode";
+import type { BoardStore } from "../../board/store";
+import type { BoardView } from "../../board/view";
+import { shownStatus, STATUS_LABEL, type LiveClient } from "../../live/client";
+import { openExternal } from "../external";
+import { Menu, type MenuEntry } from "../Menu";
+import "../live/live.css";
+
+interface Props {
+  view: BoardView;
+  store: BoardStore;
+  live: LiveClient;
+  overlay: HTMLElement;
+  onToast: (message: string) => void;
+}
+
+const FoldIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 10l4-4l4 4" />
+  </svg>
+);
+
+/** An open query node of a shared board: its title and state, never its statement. */
+function SharedQuery({ n, store, view, live }: Readonly<{ n: QueryNode; store: BoardStore; view: BoardView; live: LiveClient }>) {
+  const q = store.get().queries[n.queryId];
+  if (!q || !isExpanded(n)) return null;
+  const state = live.state(n.queryId);
+  const status = shownStatus(state);
+  const meta = metaLine({ connection: undefined, status, state, now: Date.now(), query: q, expanded: true });
+  return (
+    <div className="qnode open" data-node={n.id}>
+      <button className="qn-fold" onClick={() => view.toggleQuery(n.id, false)} aria-label="Plegar la consulta" title="Plegar">
+        <FoldIcon />
+      </button>
+      <div className="qn-body shared-query">
+        <p className="qn-read-title">{queryTitle(q)}</p>
+        <p className="qn-status">{STATUS_LABEL[status]}{meta ? ` · ${meta}` : ""}</p>
+        <p className="qn-hint">Cada {q.refresh.everySeconds} s. La consulta corre en el servidor de quien compartió la pizarra.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Overlays and menus of a shared board in view mode: query state, folding, row links and copy. Nothing is stored. */
+export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Props>) {
+  const doc = useSyncExternalStore(store.subscribe, store.get);
+  useSyncExternalStore(live.subscribe, () => live.version);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
+
+  const runAction = useCallback((id: string, a: NodeAction, x: number, y: number) => {
+    if (a.kind === "open_url") openExternal(a.url);
+    else if (a.kind === "copy") navigator.clipboard.writeText(a.text).then(() => onToast("Copiado"), () => onToast("No se pudo copiar."));
+    else if (a.kind === "menu") setActionMenu({ id, x, y, items: a.items.filter((it) => !it.action || it.action.kind === "open_url" || it.action.kind === "copy") });
+  }, [onToast]);
+
+  useEffect(() => {
+    view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
+    view.onNodeAction = runAction;
+    view.onOpenLink = openExternal;
+    view.connectionOf = () => undefined;
+    return () => {
+      view.onNodeMenu = null;
+      view.onNodeAction = null;
+      view.onOpenLink = null;
+    };
+  }, [view, runAction]);
+  useLayoutEffect(() => view.refreshOverlays());
+
+  const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
+  const views = Object.values(doc.nodes).filter(isLive);
+  const menuNode = menu ? doc.nodes[menu.id] : undefined;
+  const items: MenuEntry[] | null = isQueryNode(menuNode) ? [{ label: isExpanded(menuNode) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(menuNode.id) }] : null;
+
+  return (
+    <>
+      {createPortal(queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />), overlay)}
+      {menu && items && (
+        <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 120) }}>
+          <Menu label="Consulta" items={items} onClose={() => setMenu(null)} />
+        </div>
+      )}
+      {actionMenu && (
+        <div className="node-menu" style={{ left: Math.min(actionMenu.x, window.innerWidth - 248), top: Math.min(actionMenu.y, window.innerHeight - 200) }}>
+          <Menu
+            label="Acciones de la fila"
+            items={actionMenu.items.map((it) => ({ label: it.label, hint: it.hint, disabled: !it.action, run: () => it.action && runAction(actionMenu.id, it.action, actionMenu.x, actionMenu.y) }))}
+            onClose={() => setActionMenu(null)}
+          />
+        </div>
+      )}
+      <ul className="sr-only" aria-label="Consultas y vistas">
+        {queryNodes.map((n) => {
+          const q = doc.queries[n.queryId];
+          return <li key={n.id}>Consulta «{queryTitle(q)}»: {STATUS_LABEL[shownStatus(live.state(n.queryId))]}</li>;
+        })}
+        {views.map((n) => {
+          const source = sourceOf(doc, n.id);
+          return <li key={n.id}>{describeLive(n, live.state(source?.queryId), view.liveEntry(n.id), !source)}</li>;
+        })}
+      </ul>
+    </>
+  );
+}

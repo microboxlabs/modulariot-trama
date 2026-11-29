@@ -29,9 +29,15 @@ import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
-import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon } from "./icons";
+import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
+import { Sharing } from "../sharing/session";
+import { ShareDialog } from "./sharing/ShareDialog";
+import { SharedExplorer, SharedSidebar } from "./sharing/SharedExplorer";
+import { SharedView } from "./sharing/SharedView";
+import type { ListScope, ShareListItem } from "../sharing/contract";
 import { FullscreenControl, useFullscreen } from "./Fullscreen";
-import { createTransport, LiveClient } from "../live/client";
+import { LiveClient } from "../live/client";
+import { createTransport } from "../live/transport";
 import { localServer } from "../dashboard/server";
 import { emptyQuery, resolveLegacy } from "../board/query";
 import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
@@ -43,6 +49,7 @@ import { isAttachKey, isPaletteKey } from "./live/keys";
 import { newView } from "../board/kinds/fit";
 import type { Point } from "../board/geometry";
 import { TramaMark } from "./Logo";
+import { openExternal } from "./external";
 import { ReleaseNotes } from "./ReleaseNotes";
 import { UpdatePrompt } from "./Updates";
 import { desktopBackend, Updater } from "../update/updater";
@@ -81,6 +88,8 @@ function boardShortcut(e: KeyboardEvent, key: string, mod: boolean, t: ShortcutT
   };
   return commands[key];
 }
+
+const sessionExpired = () => <p className="shared-muted">Tu sesión venció. Inicia sesión de nuevo desde la barra lateral.</p>;
 
 export function App() {
   const api = useMemo(createProjects, []);
@@ -371,6 +380,26 @@ function Workspace({
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
+  const sharing = useMemo(() => Sharing.fromEnv(auth.accessToken), [auth.accessToken]);
+  const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
+  const account = signedIn ? `${auth.baseUrl ?? ""}|${signedIn.subject ?? signedIn.email ?? signedIn.name}` : null;
+  const organizationHint = signedIn?.organization ?? null;
+  useEffect(() => {
+    if (auth.state.status === "loading" || auth.state.status === "pending") return;
+    sharing.organizations.setAccount(account, organizationHint);
+    void sharing.load();
+  }, [sharing, auth.state.status, account, organizationHint]);
+  useEffect(() => {
+    const onFocus = () => void sharing.syncOrganizations();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [sharing]);
+  const organizations = useSyncExternalStore(sharing.organizations.subscribe, sharing.organizations.get);
+  const shareButton = useRef<HTMLButtonElement>(null);
+  const [sharingOpen, setSharingOpen] = useState(false);
+  const sharingState = useSyncExternalStore(sharing.subscribe, sharing.get);
+
+  const [sharedPane, setSharedPane] = useState<{ kind: "list"; scope: ListScope } | { kind: "board"; item: ShareListItem; from: ListScope } | null>(null);
   const apps = useMemo(() => new AiApps(createAppsBackend()), []);
   useEffect(() => {
     apps.setLoginRunner(async (id) => {
@@ -439,6 +468,7 @@ function Workspace({
   }, [viewing]);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
+  useEffect(() => setSharedPane(null), [doc?.id]);
   const [attached, setAttached] = useState<NodeRef[]>([]);
   const attachedRef = useRef(attached);
   attachedRef.current = attached;
@@ -690,6 +720,11 @@ function Workspace({
         onCall: (agent, tool) => activity.call(agent, tool),
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         liveRead: (query) => live.read(query),
+        shareStatus: async (boardId) => {
+          if (sharing.get().status !== "ready" || !sharing.api) return null;
+          const s = await sharing.api.shareOf(boardId);
+          return s && { shareId: s.id, url: s.url, access: s.access.general, invites: s.access.invites, version: s.version, updatedAt: s.updatedAt };
+        },
         onEdit: ({ agent, boardId, summary, touched, playback }) => {
           activity.edit(agent, boardId, summary);
           const view = viewRef.current;
@@ -705,7 +740,7 @@ function Workspace({
           presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing],
   );
 
   const removeProject = async (folder: Project) => {
@@ -968,6 +1003,24 @@ function Workspace({
     return () => cancelAnimationFrame(frame);
   }, [noteTarget, store]);
 
+  const openShared = async (item: ShareListItem, scope: ListScope) => {
+    if (scope === "mine" && item.boardId) {
+      if (boards.some((b) => b.id === item.boardId)) {
+        setSharedPane(null);
+        await open(item.boardId);
+        return;
+      }
+      const other = projects.find((p) => otherBoards[p.id]?.some((b) => b.id === item.boardId));
+      if (other) {
+        await flushRef.current();
+        onOpenProject(other.id, item.boardId);
+        return;
+      }
+    }
+    setSharedPane({ kind: "board", item, from: scope });
+  };
+  const sharedInfo = sharingState.status === "ready" || sharingState.status === "signedOut" ? sharingState.info : null;
+
   const allFolders = projects.map((folder) => ({ folder, list: folder.id === project.id ? boards : otherBoards[folder.id] }));
   const folders = allFolders.map(({ folder, list }) => ({ folder, list: list?.filter(isActiveBoard) ?? list }));
   const favoriteBoards = folders.flatMap(({ folder, list }) => (list ?? [])
@@ -1082,10 +1135,12 @@ function Workspace({
                 </div>
               </section>
             )}
+            <SharedSidebar sharing={sharing} onOpen={(item, scope) => void openShared(item, scope)} onAll={(scope) => setSharedPane({ kind: "list", scope })} />
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
-        <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
+        <Account compact={!showLabels} auth={auth} organizations={organizations}
+          onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
       <main className="stage">
@@ -1106,6 +1161,10 @@ function Workspace({
           {doc?.archivedAt && <span className="state">Archivada</span>}
           {viewing && <span className="state">Modo vista</span>}
           <span className="title-actions">
+            <button ref={shareButton} className="icon" onClick={() => setSharingOpen((o) => !o)} aria-haspopup="dialog" aria-expanded={sharingOpen}
+              aria-label="Compartir" title="Compartir">
+              <ShareIcon />
+            </button>
             <button className="icon" onClick={toggleMode} aria-pressed={viewing} aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
               aria-label={viewing ? "Editar" : "Modo vista"} title={viewing ? `Editar (${SHORTCUT_MODE})` : `Modo vista (${SHORTCUT_MODE})`}>
               {viewing ? <PencilIcon /> : <EyeIcon />}
@@ -1282,6 +1341,24 @@ function Workspace({
           />
         )}
 
+        {sharedPane?.kind === "list" && (
+          <SharedExplorer sharing={sharing} initial={sharedPane.scope} onOpen={(item, scope) => void openShared(item, scope)}
+            onSignIn={() => void auth.signIn()} onClose={() => setSharedPane(null)} />
+        )}
+        {sharedPane?.kind === "board" && sharing.api && (
+          <div className="shared-pane">
+            <SharedView api={sharing.api} shareId={sharedPane.item.id} info={sharedInfo} session={0}
+              signIn={sessionExpired}
+              actions={
+                <>
+                  <button type="button" className="text-button" onClick={() => navigator.clipboard.writeText(sharedPane.item.url).then(() => setToast("Enlace copiado"), () => setToast("No se pudo copiar el enlace."))}>Copiar enlace</button>
+                  <button type="button" className="text-button" onClick={() => openExternal(sharedPane.item.url)}>Abrir en el navegador</button>
+                  <button type="button" className="text-button" onClick={() => setSharedPane({ kind: "list", scope: sharedPane.from })}>Volver</button>
+                </>
+              } />
+          </div>
+        )}
+
         {toast && (
           <div className="toast" role="status">
             {toast}
@@ -1332,6 +1409,16 @@ function Workspace({
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
+      {sharingOpen && doc && shareButton.current && (
+        <ShareDialog key={organizations.active ?? ""} anchor={shareButton.current} sharing={sharing} auth={auth} doc={doc} assets={assets} live={live} view={viewRef.current}
+          onClose={() => setSharingOpen(false)} onToast={setToast} onRename={(name) => {
+            setTitle(name);
+            store?.edit((d) => { d.title = name; });
+          }} onOpenConnections={() => {
+            setSharingOpen(false);
+            openConnections();
+          }} />
+      )}
       {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
       <UpdatePrompt updater={updater} save={() => flushRef.current()}
         blocker={updateBlocker} />

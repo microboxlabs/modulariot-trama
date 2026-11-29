@@ -13,6 +13,7 @@ mod project_bundle;
 mod projects;
 pub mod sessions;
 mod secrets;
+mod sharing;
 
 pub fn run() {
     let app = tauri::Builder::default()
@@ -84,6 +85,7 @@ pub fn run() {
             projects::project_remove,
             projects::project_reveal,
             projects::project_export,
+            projects::board_export_write,
             projects::project_import,
             projects::project_opened_files,
             projects::boards_list,
@@ -121,6 +123,7 @@ pub fn run() {
             dashboard::dashboard_query_run,
             dashboard::dashboard_connection_schema,
             dashboard::mapbox_public_token,
+            sharing::share_publish,
             live::live_watch,
             live::live_refresh,
             live::live_read

@@ -34,25 +34,65 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_DATA_DIR` | required | Databases and files. |
 | `TRAMA_SECRET_KEY_FILE`, `TRAMA_SECRET_KEY` | required | Key (32+ characters) that encrypts uploaded credentials. Prefer the file. |
 | `TRAMA_PUBLIC_BASE_URL` | `http://127.0.0.1:8787` | Base of share links. |
-| `TRAMA_OIDC_ISSUER`, `TRAMA_OIDC_AUDIENCE` | required without `--dev-auth` | Accepted token issuer and audience. |
+| `TRAMA_OIDC_ISSUER` | required without `--dev-auth` | Accepted token issuer. |
+| `TRAMA_OIDC_AUDIENCE` | required without `--dev-auth` | Accepted `aud` values, comma separated: the client ids whose ID tokens sign in. Must list `TRAMA_OIDC_VIEWER_CLIENT_ID`. |
+| `TRAMA_OIDC_AUTHORIZED_PARTIES` | none | Accepted `azp` values, comma separated. Empty: `azp` is not checked. |
 | `TRAMA_OIDC_JWKS_URL` | from discovery | Signing keys. |
 | `TRAMA_OIDC_TENANT_CLAIM` | `org_id` | Claim with the tenant. |
 | `TRAMA_OIDC_EMAIL_CLAIM`, `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` | `email`, `email_verified` | Email used for invitations, only when verified. Empty verified claim: trust the email. |
 | `TRAMA_OIDC_NAME_CLAIM` | `name` | Display name. |
+| `TRAMA_OIDC_TENANT_NAME_CLAIM` | `org_name` | Organization name shown in the share dialog. Empty: none. |
+| `TRAMA_OIDC_TEAMS_CLAIM` | `teams` | Claim with the user's team ids, for team invitations. Empty: no teams. |
+| `TRAMA_IDENTITY` | `claims` | Where organisations and teams come from: `claims` (the token claims above) or `platform` (the ModularIoT platform API). See SHARING.md, Organisations. |
+| `TRAMA_DIRECTORY` | `local` with `claims`, `platform` with `platform` | Invite suggestions. See SHARING.md, `GET /api/directory`. |
+| `TRAMA_PLATFORM_URL` | required with `platform` | Base URL of the platform API. https, http on loopback, or http to a host in `TRAMA_PLATFORM_ALLOW_HTTP_HOSTS`. |
+| `TRAMA_PLATFORM_ALLOW_HTTP_HOSTS` | none | Cluster-internal hosts or `.svc` / `.svc.cluster.local` suffixes the platform URL may reach over plain http. Tokens cross that hop unencrypted. See SHARING.md, Organisations. |
+| `TRAMA_PLATFORM_CACHE_SECONDS` | `300` | How long a membership, member list or team list is kept. A member who leaves loses access within this time. |
+| `TRAMA_PLATFORM_CACHE_ENTRIES` | `10000` | Memberships kept at most. Member and team lists: one sixteenth, at least 16. |
+| `TRAMA_PLATFORM_TIMEOUT_SECONDS` | `5` | Timeout of each platform request. |
+| `TRAMA_PLATFORM_TEAM_URL` | none | Platform page where members are invited. The share dialog links to it when an invitee is not a member. |
+| `TRAMA_MAPBOX_PUBLIC_TOKEN` | none | Public Mapbox token (`pk.`) for viewers of boards with maps. `sk.` tokens stop the server at start. Without it maps show no tiles. |
 | `TRAMA_OIDC_LEEWAY_SECONDS` | `60` | Clock skew. |
 | `TRAMA_DEV_AUTH` | `false` | Same as `--dev-auth`. Loopback only. |
 | `TRAMA_CORS_ORIGINS` | none | Allowed browser origins, comma separated. |
 | `TRAMA_ALLOW_NETWORKS` | none | CIDR ranges uploaded connections may reach although private. |
 | `TRAMA_STATIC_DIR` | none | Web viewer bundle; `/<shareId>` serves its `index.html`. |
-| `TRAMA_VIEWER_CSP` | strict default | Content-Security-Policy of viewer pages. |
+| `TRAMA_OIDC_VIEWER_CLIENT_ID`, `TRAMA_OIDC_VIEWER_SCOPE` | none, `openid profile email` | Public client the web viewer signs in with (Authorization Code with PKCE; sends its ID token). See SHARING.md, Web viewer sign-in. |
+| `TRAMA_VIEWER_CSP` | computed per page | Replaces the viewer pages' Content-Security-Policy. |
 | `TRAMA_KEEP_VERSIONS` | `5` | Versions kept per share. |
 | `TRAMA_VIEWER_GRACE_SECONDS` | `30` | Queries keep running this long after the last viewer leaves. |
 | `TRAMA_MAX_RUNNING` | `32` | Query runs at once. |
-| `TRAMA_TRUST_PROXY` | `false` | Read the client address from `X-Forwarded-For`. |
+| `TRAMA_TRUSTED_PROXIES` | none | Proxy CIDR ranges whose `X-Forwarded-For` is read for the client address. Empty: the header is ignored. |
+| `TRAMA_TRUSTED_PROXY_HOPS` | `1` | Proxies in front of the server, counting the one that connects. See SHARING.md, Client address. |
+| `TRAMA_TRUST_PROXY` | removed | Any value other than `false` stops the server. Use `TRAMA_TRUSTED_PROXIES`. |
+| `TRAMA_SSE_HEARTBEAT_SECONDS` | `20` | Comment line interval on event streams. Keep it below the proxies' idle timeout. |
 | `TRAMA_RATE_PER_IP`, `TRAMA_WRITES_PER_MINUTE` | `20`, `60` | Rate limits. |
 | `TRAMA_LOG_FORMAT` | `text` | `json` for structured logs. `RUST_LOG` sets the level. |
 
 Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `TRAMA_TEST_LIVE_PG=1` with `initdb`, `pg_ctl` and `psql` on `PATH` to run the tests that read rows from a temporary PostgreSQL.
+
+**Sharing from the app, locally.** Build the web viewer, run the server with it, and point the app at the server:
+
+```sh
+pnpm exec vite build --config vite.viewer.config.ts
+TRAMA_SECRET_KEY_FILE=/tmp/trama-key TRAMA_ALLOW_NETWORKS=127.0.0.0/8,::1/128 \
+  TRAMA_STATIC_DIR=dist-viewer cargo run --manifest-path src-tauri/Cargo.toml -p trama-server -- --dev-auth --data-dir /tmp/trama-server
+TRAMA_PUBLIC_SHARING_URL=http://127.0.0.1:8787 pnpm tauri dev
+```
+
+| Piece | What it does |
+| --- | --- |
+| `TRAMA_PUBLIC_SHARING_URL` | Sharing server of the app build. Without it the Compartir dialog says none is configured. |
+| `--dev-auth` with a development build | The dialog offers "Entrar en desarrollo", a token from the server's `/dev/token`. |
+| `TRAMA_ALLOW_NETWORKS` | Lets a connection to a database on this computer be published. |
+| `pnpm dev:viewer` | The viewer on port 1430, forwarding `/api` to the server on 8787. |
+| `pnpm dev` (browser build) | Publishes through a dev-only path over the simulated connections; the app publishes from Rust. |
+
+**Mapbox token.** Viewers' browsers receive `TRAMA_MAPBOX_PUBLIC_TOKEN`. In the Mapbox account:
+
+- Restrict the token's URLs to the viewer origin (`TRAMA_PUBLIC_BASE_URL`).
+- Give it only the public styles and tiles scopes.
+- Set usage alerts or a quota on the account, and rotate the token by changing the variable and restarting.
 
 Not ready for production:
 

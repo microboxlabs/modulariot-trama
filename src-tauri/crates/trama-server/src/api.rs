@@ -18,7 +18,6 @@ use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use dashboard_core::Actor;
-use futures_util::Stream;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -35,10 +34,10 @@ pub type S = State<Arc<App>>;
 pub const ROLE: &str = "lector";
 pub const MAX_INVITES: usize = 100;
 pub const MAX_EMAILS: usize = 50;
+pub const DIRECTORY_MAX: usize = 20;
 pub const PAGE_DEFAULT: usize = 20;
 pub const PAGE_MAX: usize = 100;
 const ASSET_GRACE: Duration = Duration::from_secs(3600);
-const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -55,8 +54,31 @@ fn body<T: DeserializeOwned>(bytes: Result<Bytes, BytesRejection>) -> ApiResult<
     serde_json::from_slice(&bytes).map_err(|e| ApiError::invalid(format!("JSON no válido: {e}")))
 }
 
-async fn signed_in(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
+async fn verified(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
     app.verifier.from_headers(headers).await?.ok_or_else(ApiError::unauthenticated)
+}
+
+/// The organisation the request names in `X-Trama-Organization`.
+fn organization(headers: &HeaderMap) -> ApiResult<Option<String>> {
+    let Some(v) = headers.get(crate::tenancy::ORGANIZATION_HEADER) else { return Ok(None) };
+    let text = v.to_str().map_err(|_| ApiError::invalid("La organización no es válida."))?.trim();
+    Ok((!text.is_empty()).then(|| text.to_string()))
+}
+
+/// The caller in the organisation the request names. In platform mode the organisation is required
+/// and the caller must be a member of it.
+async fn signed_in(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
+    let org = organization(headers)?;
+    let who = app.tenancy.place(verified(app, headers).await?, org.as_deref()).await?;
+    if app.tenancy.members_only() {
+        if org.is_none() {
+            return Err(ApiError::new("organization_required", "Tu sesión no indica la organización. Inicia sesión de nuevo en ModularIoT."));
+        }
+        if who.tenant.is_none() {
+            return Err(crate::tenancy::not_member());
+        }
+    }
+    Ok(who)
 }
 
 fn writes(app: &App, who: &Identity) -> ApiResult<()> {
@@ -70,12 +92,15 @@ fn share_or_404(app: &App, id: &str) -> ApiResult<Share> {
     app.db.share(id)?.ok_or_else(ApiError::not_found)
 }
 
-fn owned(app: &App, id: &str, who: &Identity) -> ApiResult<Share> {
+/// The caller placed in the share's organisation, when they own it.
+async fn owned(app: &App, headers: &HeaderMap, id: &str) -> ApiResult<(Identity, Share)> {
+    let who = verified(app, headers).await?;
     let share = share_or_404(app, id)?;
+    let who = app.tenancy.place(who, share.owner_tenant.as_deref()).await?;
     if share.owner_scope != who.scope() {
         return Err(ApiError::forbidden());
     }
-    Ok(share)
+    Ok((who, share))
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,12 +117,17 @@ pub fn role(app: &App, share: &Share, who: Option<&Identity>) -> ApiResult<Role>
         if w.scope() == share.owner_scope {
             return Ok(Role::Propietario);
         }
+        let same_tenant = w.tenant == share.owner_tenant;
+        let member = same_tenant && w.tenant.is_some();
         if let Some(e) = &w.email {
-            if app.db.is_invited(&share.id, e)? {
+            if (member || !app.tenancy.members_only()) && app.db.is_invited(&share.id, e)? {
                 return Ok(Role::Lector);
             }
         }
-        if share.access != Access::SoloYo && w.tenant.is_some() && w.tenant == share.owner_tenant {
+        if !w.teams.is_empty() && same_tenant && app.db.is_team_invited(&share.id, &w.teams)? {
+            return Ok(Role::Lector);
+        }
+        if share.access != Access::SoloYo && w.tenant.is_some() && same_tenant {
             return Ok(Role::Lector);
         }
     }
@@ -114,6 +144,14 @@ async fn viewer(app: &App, headers: &HeaderMap, share: &Share) -> ApiResult<(Opt
         Ok(w) => w,
         Err(_) if share.access == Access::Enlace => None,
         Err(e) => return Err(e),
+    };
+    let who = match who {
+        Some(w) => match app.tenancy.place(w, share.owner_tenant.as_deref()).await {
+            Ok(placed) => Some(placed),
+            Err(_) if share.access == Access::Enlace => None,
+            Err(e) => return Err(e),
+        },
+        None => None,
     };
     let role = role(app, share, who.as_ref())?;
     Ok((who, role))
@@ -167,13 +205,24 @@ struct ConnectionSummary {
     shares: Vec<String>,
 }
 
+/// `None` for a missing connection and for a Mapbox one, which earlier versions uploaded.
 fn connection_summary(app: &App, scope: &str, id: &str, shares: Vec<String>) -> ApiResult<Option<ConnectionSummary>> {
     let Some(ds) = app.store.get_datasource(scope, id).map_err(|e| ApiError::internal(e.message))? else { return Ok(None) };
+    if ds.kind == dashboard_core::DataSourceKind::Mapbox {
+        return Ok(None);
+    }
     let credential = match &ds.credential_ref {
         Some(r) => app.store.describe_credential(scope, r).map_err(|e| ApiError::internal(e.message))?.map(|c| CredentialRef { reference: c.reference, name: c.name, kind: c.kind }),
         None => None,
     };
     Ok(Some(ConnectionSummary { id: ds.id, name: ds.name, kind: ds.kind, target: ds.target, updated_at: ds.updated_at, credential, shares }))
+}
+
+/// Invited people, then teams, each with its `type`.
+fn invites(app: &App, share: &str) -> ApiResult<Vec<Value>> {
+    let mut out: Vec<Value> = app.db.invites(share)?.into_iter().map(|i| json!({ "type": "email", "email": i.email, "role": i.role, "invitedAt": i.invited_at })).collect();
+    out.extend(app.db.team_invites(share)?.into_iter().map(|t| json!({ "type": "team", "team": t.team, "name": t.name, "role": t.role, "invitedAt": t.invited_at })));
+    Ok(out)
 }
 
 fn detail(app: &App, s: &Share) -> ApiResult<Value> {
@@ -193,7 +242,7 @@ fn detail(app: &App, s: &Share) -> ApiResult<Value> {
         "updatedAt": s.updated_at,
         "owner": owner(s),
         "access": s.access,
-        "invites": app.db.invites(&s.id)?,
+        "invites": invites(app, &s.id)?,
         "thumbnailUrl": thumbnail_url(s, &v),
         "connections": connections,
         "versions": versions,
@@ -207,17 +256,49 @@ pub async fn health() -> Json<Value> {
 }
 
 pub async fn info(State(app): S) -> Json<Value> {
+    let c = &app.config;
+    let login = match (&c.oidc_issuer, &c.viewer_client_id) {
+        (Some(issuer), Some(client_id)) if app.dev.is_none() => json!({ "issuer": issuer, "clientId": client_id, "scope": c.viewer_scope }),
+        _ => Value::Null,
+    };
     Json(json!({
         "publicBaseUrl": app.config.public_base_url,
         "devAuth": app.dev.is_some(),
+        "identity": app.tenancy.kind(),
+        "teamUrl": c.platform_team_url.as_deref().filter(|u| !u.trim().is_empty()),
+        "login": login,
+        "allowNetworks": c.allow_networks.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "generalAccess": crate::db::ACCESS,
         "roles": [ROLE],
         "limits": crate::contract::limits(&app.config),
     }))
 }
 
+/// Keeps `who` for invite suggestions within their tenant.
+fn seen(app: &App, who: &Identity) {
+    let (Some(tenant), Some(email)) = (&who.tenant, &who.email) else { return };
+    let person = crate::db::SeenPerson { email: email.clone(), name: who.name.clone(), teams: who.teams.clone() };
+    if let Err(e) = app.db.see_person(tenant, &person, &now()) {
+        tracing::warn!(error = %e, "directory write failed");
+    }
+}
+
 pub async fn me(State(app): S, headers: HeaderMap) -> ApiResult<Json<Identity>> {
-    Ok(Json(signed_in(&app, &headers).await?))
+    let org = organization(&headers)?;
+    let mut who = app.tenancy.place(verified(&app, &headers).await?, org.as_deref()).await?;
+    if org.is_some() && app.tenancy.members_only() && who.tenant.is_none() {
+        return Err(crate::tenancy::not_member());
+    }
+    who.tenant_name = app.tenancy.tenant_name(&who).await;
+    seen(&app, &who);
+    Ok(Json(who))
+}
+
+/// The organisations the caller may name in `X-Trama-Organization`.
+pub async fn organizations(State(app): S, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let who = verified(&app, &headers).await?;
+    let items = app.tenancy.organizations(&who).await?;
+    Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]
@@ -230,6 +311,8 @@ pub struct DevTokenRequest {
     name: Option<String>,
     #[serde(default)]
     tenant: Option<String>,
+    #[serde(default)]
+    teams: Option<Vec<String>>,
 }
 
 pub async fn dev_token(State(app): S, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
@@ -244,6 +327,9 @@ pub async fn dev_token(State(app): S, raw: Result<Bytes, BytesRejection>) -> Api
     }
     if let Some(t) = req.tenant {
         claims[&app.config.tenant_claim] = t.into();
+    }
+    if let (Some(t), false) = (req.teams, app.config.teams_claim.is_empty()) {
+        claims[&app.config.teams_claim] = t.into();
     }
     let ttl = Duration::from_secs(3600);
     Ok(Json(json!({ "accessToken": issuer.mint(&claims, ttl), "expiresIn": ttl.as_secs() })))
@@ -330,7 +416,7 @@ fn collect_garbage(app: &App, scope: &str) -> ApiResult<()> {
     let in_use: BTreeSet<String> = app.db.connections_in_use(scope)?.into_iter().map(|(c, _)| c).collect();
     let internal = |e: dashboard_core::Error| ApiError::internal(e.message);
     for ds in app.store.list_datasources(scope).map_err(internal)? {
-        if !in_use.contains(&ds.id) {
+        if !in_use.contains(&ds.id) || ds.kind == dashboard_core::DataSourceKind::Mapbox {
             app.store.remove_datasource(scope, &ds.id).map_err(internal)?;
         }
     }
@@ -355,6 +441,11 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
     if let Some(existing) = app.db.share_of_board(&scope, &plan.board.id)? {
         return Err(ApiError::new("already_shared", "Esta pizarra ya está compartida; publica una versión nueva.").with("shareId", existing.id));
     }
+    if app.tenancy.members_only() {
+        if let Some(other) = app.db.share_of_board_elsewhere(&who.sub, &plan.board.id, &scope)? {
+            return Err(ApiError::new("already_shared", "Esta pizarra ya está publicada en otra organización.").with("shareId", other.id).with("organization", other.owner_tenant));
+        }
+    }
     missing_assets(&app, &scope, &plan)?;
     apply(&app, &scope, &plan.board.title, &plan)?;
     let id = random_id();
@@ -373,16 +464,23 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         created_at: at.clone(),
         updated_at: at,
     };
+    let invited = match &plan.invites {
+        Some(i) => principals(&app, &who, &id, &i.emails, &i.teams).await?,
+        None => Principals::default(),
+    };
     let version = version_of(&app, &id, 1, &plan)?;
     app.db.create(&share, &version)?;
     audit(&app, &id, Some(&who), "publish", Some(json!({ "version": 1, "connections": version.connections, "access": share.access })));
+    if !invited.is_empty() {
+        store_invites(&app, &id, &invited)?;
+        audit(&app, &id, Some(&who), "invite", Some(invited.audit()));
+    }
     Ok((StatusCode::CREATED, Json(detail(&app, &share)?)).into_response())
 }
 
 pub async fn publish_version(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Response> {
-    let who = signed_in(&app, &headers).await?;
+    let (who, share) = owned(&app, &headers, &id).await?;
     writes(&app, &who)?;
-    let share = owned(&app, &id, &who)?;
     let req: PublishRequest = body(raw)?;
     if req.access.is_some() {
         return Err(ApiError::invalid("El acceso de una pizarra ya compartida se cambia en /access."));
@@ -402,14 +500,12 @@ pub async fn publish_version(State(app): S, Path(id): Path<String>, headers: Hea
     collect_garbage(&app, &share.owner_scope)?;
     app.hub.publish(&id, live_plan(&share.owner_scope, &plan.board.title, number, &plan.board));
     audit(&app, &id, Some(&who), "republish", Some(json!({ "version": number, "connections": version.connections })));
-    let share = owned(&app, &id, &who)?;
-    Ok((StatusCode::CREATED, Json(detail(&app, &share)?)).into_response())
+    Ok((StatusCode::CREATED, Json(detail(&app, &share_or_404(&app, &id)?)?)).into_response())
 }
 
 pub async fn unpublish(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<StatusCode> {
-    let who = signed_in(&app, &headers).await?;
+    let (who, share) = owned(&app, &headers, &id).await?;
     writes(&app, &who)?;
-    let share = owned(&app, &id, &who)?;
     app.hub.revoke(&id, "unpublished");
     let removed = app.db.delete(&id)?;
     for key in removed.thumbnails {
@@ -422,9 +518,15 @@ pub async fn unpublish(State(app): S, Path(id): Path<String>, headers: HeaderMap
 
 // ---- owner
 
+/// The current version's document as published, for the owner to compare with the local board.
+pub async fn share_board(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let (_, share) = owned(&app, &headers, &id).await?;
+    let (_, _, doc) = current(&app, &share)?;
+    Ok(Json(doc))
+}
+
 pub async fn share_detail(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let who = signed_in(&app, &headers).await?;
-    let share = owned(&app, &id, &who)?;
+    let (_, share) = owned(&app, &headers, &id).await?;
     Ok(Json(detail(&app, &share)?))
 }
 
@@ -435,20 +537,22 @@ pub struct AccessRequest {
 }
 
 pub async fn set_access(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
-    let who = signed_in(&app, &headers).await?;
+    let (who, share) = owned(&app, &headers, &id).await?;
     writes(&app, &who)?;
-    let share = owned(&app, &id, &who)?;
     let req: AccessRequest = body(raw)?;
     app.db.set_access(&id, req.access, &now())?;
     audit(&app, &id, Some(&who), "access", Some(json!({ "from": share.access, "to": req.access })));
     app.hub.recheck(&id);
-    Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+    Ok(Json(detail(&app, &share_or_404(&app, &id)?)?))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InviteRequest {
+    #[serde(default)]
     emails: Vec<String>,
+    #[serde(default)]
+    teams: Vec<String>,
     role: String,
 }
 
@@ -459,48 +563,137 @@ fn email(raw: &str) -> Option<String> {
     ok.then_some(e)
 }
 
+/// Checked people and teams of one invitation request.
+#[derive(Default)]
+struct Principals {
+    emails: Vec<String>,
+    teams: Vec<(String, Option<String>)>,
+}
+
+impl Principals {
+    fn is_empty(&self) -> bool {
+        self.emails.is_empty() && self.teams.is_empty()
+    }
+
+    fn audit(&self) -> Value {
+        json!({ "emails": self.emails, "teams": self.teams.iter().map(|(t, _)| t).collect::<Vec<_>>(), "role": ROLE })
+    }
+}
+
+/// Validates emails and team ids for `share` and resolves team names from the directory.
+async fn principals(app: &App, who: &Identity, share: &str, emails: &[String], teams: &[String]) -> ApiResult<Principals> {
+    let count = emails.len() + teams.len();
+    if count == 0 || count > MAX_EMAILS {
+        return Err(ApiError::invalid(format!("Invita de 1 a {MAX_EMAILS} personas o equipos a la vez.")));
+    }
+    if !teams.is_empty() && app.config.teams_claim.is_empty() && !app.tenancy.members_only() {
+        return Err(ApiError::invalid("Este servidor no tiene equipos configurados."));
+    }
+    let mut out = Principals::default();
+    for raw in emails {
+        let e = email(raw).ok_or_else(|| ApiError::invalid(format!("«{raw}» no es un correo válido.")).with("email", raw))?;
+        if !out.emails.contains(&e) {
+            out.emails.push(e);
+        }
+    }
+    let mut ids: Vec<String> = Vec::new();
+    for raw in teams {
+        let id = crate::auth::team_id(raw).ok_or_else(|| ApiError::invalid("Identificador de equipo no válido.").with("team", raw))?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let known = app.tenancy.check_invitees(who, &out.emails, &ids).await?;
+    for id in ids {
+        let name = match known.get(&id) {
+            Some(n) => Some(n.clone()),
+            None => match app.directory.team(who, &id).await {
+                Ok(Some(crate::directory::Entry::Team { name, .. })) => Some(name),
+                _ => None,
+            },
+        };
+        let name = name.filter(|n| *n != id);
+        out.teams.push((id, name));
+    }
+    let people: BTreeSet<String> = app.db.invites(share)?.into_iter().map(|i| i.email).chain(out.emails.iter().cloned()).collect();
+    let groups: BTreeSet<String> = app.db.team_invites(share)?.into_iter().map(|t| t.team).chain(out.teams.iter().map(|(t, _)| t.clone())).collect();
+    if people.len() + groups.len() > MAX_INVITES {
+        return Err(ApiError::new("too_many_invites", format!("Una pizarra admite a lo más {MAX_INVITES} personas y equipos invitados.")));
+    }
+    Ok(out)
+}
+
+fn store_invites(app: &App, share: &str, p: &Principals) -> ApiResult<()> {
+    let at = now();
+    if !p.emails.is_empty() {
+        app.db.add_invites(share, &p.emails, ROLE, &at)?;
+    }
+    if !p.teams.is_empty() {
+        app.db.add_team_invites(share, &p.teams, ROLE, &at)?;
+    }
+    Ok(())
+}
+
 pub async fn add_invites(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
-    let who = signed_in(&app, &headers).await?;
+    let (who, _) = owned(&app, &headers, &id).await?;
     writes(&app, &who)?;
-    owned(&app, &id, &who)?;
     let req: InviteRequest = body(raw)?;
     if req.role != ROLE {
         return Err(ApiError::invalid("El único rol es «lector»."));
     }
-    if req.emails.is_empty() || req.emails.len() > MAX_EMAILS {
-        return Err(ApiError::invalid(format!("Envía de 1 a {MAX_EMAILS} correos.")));
+    let p = principals(&app, &who, &id, &req.emails, &req.teams).await?;
+    store_invites(&app, &id, &p)?;
+    audit(&app, &id, Some(&who), "invite", Some(p.audit()));
+    Ok(Json(detail(&app, &share_or_404(&app, &id)?)?))
+}
+
+pub async fn remove_team_invite(State(app): S, Path((id, raw_team)): Path<(String, String)>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let (who, _) = owned(&app, &headers, &id).await?;
+    writes(&app, &who)?;
+    let team = crate::auth::team_id(&raw_team).ok_or_else(ApiError::not_found)?;
+    if !app.db.remove_team_invite(&id, &team)? {
+        return Err(ApiError::not_found());
     }
-    let mut emails = Vec::new();
-    for raw in &req.emails {
-        emails.push(email(raw).ok_or_else(|| ApiError::invalid(format!("«{raw}» no es un correo válido.")).with("email", raw))?);
-    }
-    let existing: BTreeSet<String> = app.db.invites(&id)?.into_iter().map(|i| i.email).collect();
-    let total = existing.union(&emails.iter().cloned().collect()).count();
-    if total > MAX_INVITES {
-        return Err(ApiError::new("too_many_invites", format!("Una pizarra admite a lo más {MAX_INVITES} invitados.")));
-    }
-    app.db.add_invites(&id, &emails, ROLE, &now())?;
-    audit(&app, &id, Some(&who), "invite", Some(json!({ "emails": emails, "role": ROLE })));
-    Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+    audit(&app, &id, Some(&who), "uninvite", Some(json!({ "team": team })));
+    app.hub.recheck(&id);
+    Ok(Json(detail(&app, &share_or_404(&app, &id)?)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+pub async fn directory(State(app): S, headers: HeaderMap, Query(q): Query<DirectoryQuery>) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    let limit = q.limit.unwrap_or(8).clamp(1, DIRECTORY_MAX);
+    let query: String = q.q.trim().chars().take(100).collect();
+    let items = app.directory.search(&who, &query, limit).await?;
+    Ok(Json(json!({ "items": items })))
 }
 
 pub async fn remove_invite(State(app): S, Path((id, raw_email)): Path<(String, String)>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let who = signed_in(&app, &headers).await?;
+    let (who, _) = owned(&app, &headers, &id).await?;
     writes(&app, &who)?;
-    owned(&app, &id, &who)?;
     let e = email(&raw_email).ok_or_else(ApiError::not_found)?;
     if !app.db.remove_invite(&id, &e)? {
         return Err(ApiError::not_found());
     }
     audit(&app, &id, Some(&who), "uninvite", Some(json!({ "email": e })));
     app.hub.recheck(&id);
-    Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+    Ok(Json(detail(&app, &share_or_404(&app, &id)?)?))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListQuery {
     scope: String,
+    #[serde(default)]
+    board_id: Option<String>,
     #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
@@ -524,8 +717,16 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
     let cursor = q.cursor.as_deref().map(decode_cursor).transpose()?;
     let scope = who.scope();
     let mut rows = match q.scope.as_str() {
+        "mine" if q.board_id.is_some() => {
+            let board = q.board_id.as_deref().unwrap_or_default();
+            match app.db.share_of_board(&scope, board)? {
+                Some(s) => vec![s],
+                None if app.tenancy.members_only() => app.db.share_of_board_elsewhere(&who.sub, board, &scope)?.into_iter().collect(),
+                None => Vec::new(),
+            }
+        }
         "mine" => app.db.mine(&scope, cursor.as_ref(), limit)?,
-        "withMe" => app.db.with_me(&scope, who.email.as_deref(), who.tenant.as_deref(), cursor.as_ref(), limit)?,
+        "withMe" => app.db.with_me(&scope, who.email.as_deref(), who.tenant.as_deref(), &who.teams, app.tenancy.members_only(), cursor.as_ref(), limit)?,
         _ => return Err(ApiError::invalid("scope es «mine» o «withMe».")),
     };
     let next = (rows.len() > limit).then(|| {
@@ -535,8 +736,8 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
     let mut items = Vec::new();
     for s in &rows {
         let v = app.db.version(&s.id, s.version)?.ok_or_else(|| ApiError::internal("current version missing"))?;
-        let role = if s.owner_scope == scope { Role::Propietario } else { Role::Lector };
-        items.push(json!({
+        let role = if s.owner_scope == scope || (q.board_id.is_some() && s.owner_sub == who.sub) { Role::Propietario } else { Role::Lector };
+        let mut item = json!({
             "id": s.id,
             "url": app.config.share_url(&s.id),
             "title": s.title,
@@ -546,7 +747,12 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
             "thumbnailUrl": thumbnail_url(s, &v),
             "access": { "general": s.access, "invites": app.db.invite_count(&s.id)? },
             "role": role,
-        }));
+            "organization": s.owner_tenant,
+        });
+        if role == Role::Propietario {
+            item["boardId"] = s.board_id.clone().into();
+        }
+        items.push(item);
     }
     Ok(Json(json!({ "items": items, "nextCursor": next.flatten() })))
 }
@@ -572,11 +778,32 @@ fn current(app: &App, share: &Share) -> ApiResult<(Version, document::Board, Val
     Ok((v, board, doc))
 }
 
+const VIEWER_QUERY_FIELDS: [&str; 4] = ["kind", "title", "refresh", "paused"];
+
+/// The document without what only the server needs to run it: statements, paths,
+/// parameter values and connection ids. `connectionId` is empty and `parameters` an empty list.
+pub fn viewer_board(doc: &Value) -> Value {
+    let mut out = doc.clone();
+    if let Some(queries) = out.get_mut("queries").and_then(Value::as_object_mut) {
+        for q in queries.values_mut() {
+            let Some(fields) = q.as_object() else { continue };
+            let mut kept: serde_json::Map<String, Value> = fields.iter().filter(|(k, _)| VIEWER_QUERY_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+            kept.insert("connectionId".into(), "".into());
+            kept.insert("parameters".into(), json!([]));
+            *q = Value::Object(kept);
+        }
+    }
+    out
+}
+
 pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let share = share_or_404(&app, &id)?;
     let (who, role) = viewer(&app, &headers, &share).await?;
     let (v, board, doc) = current(&app, &share)?;
-    let mapbox = if board.has_map { app.store.mapbox_token(&share.owner_scope).map_err(|e| ApiError::internal(e.message))? } else { None };
+    if let Some(w) = &who {
+        seen(&app, w);
+    }
+    let mapbox = if board.has_map { app.config.mapbox_token().ok().flatten() } else { None };
     audit(&app, &id, who.as_ref(), "view", Some(json!({ "version": v.version, "role": role })));
     Ok(Json(json!({
         "id": share.id,
@@ -586,10 +813,35 @@ pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> 
         "updatedAt": share.updated_at,
         "access": share.access,
         "role": role,
-        "board": doc,
+        "board": viewer_board(&doc),
         "mapboxToken": mapbox,
         "thumbnailUrl": thumbnail_url(&share, &v),
     })))
+}
+
+/// `/<shareId>` of the web viewer: its `index.html` with Mapbox in the policy only when the board shows Mapbox tiles.
+/// Other single-segment paths are files of the bundle.
+pub async fn viewer_page(State(app): S, Path(id): Path<String>, req: axum::extract::Request) -> Response {
+    use tower::ServiceExt;
+    let Some(dir) = app.config.static_dir.clone() else { return ApiError::not_found().into_response() };
+    if !is_share_id(&id) {
+        let spa = tower_http::services::ServeDir::new(&dir).fallback(tower_http::services::ServeFile::new(dir.join("index.html")));
+        let mut res = spa.oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
+        if let Ok(v) = HeaderValue::from_str(&app.config.viewer_policy(false)) {
+            res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
+        }
+        return res;
+    }
+    let mapbox = app.config.mapbox_token().ok().flatten().is_some() && share_or_404(&app, &id).ok().and_then(|s| current(&app, &s).ok()).is_some_and(|(_, board, _)| board.has_map);
+    let Ok(html) = tokio::fs::read(dir.join("index.html")).await else { return ApiError::not_found().into_response() };
+    let mut res = html.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Ok(v) = HeaderValue::from_str(&app.config.viewer_policy(mapbox)) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    res
 }
 
 fn image(bytes: Vec<u8>, ext: &str, cache: &'static str) -> Response {
@@ -657,12 +909,50 @@ struct Feed {
     viewer: crate::hub::Viewer,
     pending: VecDeque<SseEvent>,
     deadline: Option<tokio::time::Instant>,
+    recheck: Option<tokio::time::Interval>,
+    /// The viewer's last membership answer from the platform.
+    checked: std::time::Instant,
     shutdown: tokio::sync::watch::Receiver<bool>,
     done: bool,
 }
 
+enum Check {
+    Allowed,
+    Denied,
+    Unverified,
+}
+
+async fn tick(every: &mut Option<tokio::time::Interval>) {
+    match every {
+        Some(i) => {
+            i.tick().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// A failed run as viewers see it: when, the stage and a fixed text. The engine's message and detail
+/// can name tables, hosts or parts of the statement, so they stay on the server.
+pub fn viewer_update(u: &Update) -> Update {
+    let mut u = u.clone();
+    if let Some(f) = u.error.as_mut() {
+        let stage = serde_json::to_value(f.stage).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+        f.message = match (f.kind, stage.as_str()) {
+            (_, "timeout") => "La consulta no terminó a tiempo.",
+            (_, "dns" | "tcp" | "tls") => "El servidor no alcanza la base de datos.",
+            ("credential", _) | (_, "auth" | "credential") => "La base de datos rechazó la credencial.",
+            _ => "La consulta falló en el servidor.",
+        }
+        .into();
+        f.detail = None;
+        f.position = None;
+        f.engine_code = None;
+    }
+    u
+}
+
 fn updates(list: Vec<Update>) -> impl Iterator<Item = SseEvent> {
-    list.into_iter().map(|u| sse("update", &u))
+    list.into_iter().map(|u| sse("update", &viewer_update(&u)))
 }
 
 impl Feed {
@@ -671,10 +961,36 @@ impl Feed {
         self.done = true;
     }
 
-    fn still_allowed(&self) -> bool {
-        match self.app.db.share(&self.share) {
-            Ok(Some(s)) => role(&self.app, &s, self.who.as_ref()).is_ok(),
-            _ => false,
+    /// Places the viewer again (platform mode) and checks the share still lets them in. While the
+    /// platform cannot be reached the stream keeps its last answer for the offline grace.
+    async fn still_allowed(&mut self) -> Check {
+        let Ok(Some(s)) = self.app.db.share(&self.share) else { return Check::Denied };
+        if let (Some(w), true) = (self.who.clone(), self.app.tenancy.members_only()) {
+            match self.app.tenancy.place(w, s.owner_tenant.as_deref()).await {
+                Ok(fresh) => {
+                    self.checked = self.app.tenancy.checked_at(&fresh).unwrap_or_else(std::time::Instant::now);
+                    self.who = Some(fresh);
+                }
+                Err(e) if e.code == "directory_unavailable" => {
+                    if self.app.tenancy.offline_grace().is_some_and(|g| self.checked.elapsed() >= g) {
+                        return Check::Unverified;
+                    }
+                }
+                Err(_) => return Check::Denied,
+            }
+        }
+        if role(&self.app, &s, self.who.as_ref()).is_ok() {
+            Check::Allowed
+        } else {
+            Check::Denied
+        }
+    }
+
+    async fn recheck_now(&mut self) {
+        match self.still_allowed().await {
+            Check::Allowed => {}
+            Check::Denied => self.finish("revoked", json!({ "reason": "access" })),
+            Check::Unverified => self.finish("expired", json!({ "reason": "unverified" })),
         }
     }
 
@@ -696,18 +1012,15 @@ impl Feed {
             tokio::select! {
                 _ = self.shutdown.changed() => self.finish("revoked", json!({ "reason": "shutdown" })),
                 () = expiry => self.finish("expired", json!({})),
+                () = tick(&mut self.recheck) => self.recheck_now().await,
                 got = self.viewer.rx.recv() => match got {
-                    Ok(Event::Update(u)) => return Some(sse("update", &*u)),
+                    Ok(Event::Update(u)) => return Some(sse("update", &viewer_update(&u))),
                     Ok(Event::Version(v)) => {
                         self.viewer.version = v;
                         self.pending.push_back(sse("version", &json!({ "version": v })));
                         self.pending.extend(updates(self.app.hub.resync(&self.share)));
                     }
-                    Ok(Event::Recheck) => {
-                        if !self.still_allowed() {
-                            self.finish("revoked", json!({ "reason": "access" }));
-                        }
-                    }
+                    Ok(Event::Recheck) => self.recheck_now().await,
                     Ok(Event::Revoked(reason)) => self.finish("revoked", json!({ "reason": reason })),
                     Err(RecvError::Lagged(_)) => self.pending.extend(updates(self.app.hub.resync(&self.share))),
                     Err(RecvError::Closed) => self.done = true,
@@ -717,7 +1030,7 @@ impl Feed {
     }
 }
 
-pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> ApiResult<Response> {
     let share = share_or_404(&app, &id)?;
     let (who, role) = match &q.ticket {
         Some(t) => {
@@ -733,7 +1046,26 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
     let mut pending = VecDeque::new();
     pending.push_back(sse("ready", &json!({ "id": id, "version": viewer.version, "role": role, "queries": viewer.keys })));
     pending.extend(updates(viewer.snapshot.clone()));
-    let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, done: false };
-    let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok(e), st)) });
-    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
+    let recheck = match (app.tenancy.recheck_every(), &who) {
+        (Some(every), Some(_)) => {
+            let mut i = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            i.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            Some(i)
+        }
+        _ => None,
+    };
+    let checked = who.as_ref().and_then(|w| app.tenancy.checked_at(w)).unwrap_or_else(std::time::Instant::now);
+    let heartbeat = app.config.heartbeat();
+    let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, recheck, checked, done: false };
+    let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok::<_, Infallible>(e), st)) });
+    Ok(unbuffered(Sse::new(stream).keep_alive(KeepAlive::new().interval(heartbeat))))
+}
+
+/// An event stream that proxies pass through as it is written: no buffering, caching or compression.
+fn unbuffered(sse: impl IntoResponse) -> Response {
+    let mut res = sse.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
+    h.insert(header::HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
+    res
 }

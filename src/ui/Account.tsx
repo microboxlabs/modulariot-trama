@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppId } from "../ai/apps";
 import type { Auth } from "../auth/useAuth";
+import type { Organization } from "../sharing/contract";
+import type { OrganizationsState } from "../sharing/organizations";
 import { AppMark } from "./AppMark";
 import { PlugIcon } from "./Connections";
-import { ChevronIcon, DownloadIcon, GearIcon, KeyboardIcon, NewsIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
+import { ChevronIcon, DownloadIcon, GearIcon, KeyboardIcon, NewsIcon, SearchIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
 import type { SettingsSection } from "./Settings";
 
 function initials(name: string) {
@@ -11,8 +13,23 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
+/** Above this many organisations the menu offers a search field. */
+export const SEARCH_FROM = 8;
+
+export function organizationName(orgs: OrganizationsState, fallback?: string): string {
+  return orgs.list.find((o) => o.slug === orgs.active)?.name ?? orgs.active ?? fallback ?? "ModularIoT";
+}
+
+export function filterOrganizations(list: readonly Organization[], query: string): Organization[] {
+  const q = query.trim().toLowerCase();
+  return q ? list.filter((o) => o.name.toLowerCase().includes(q) || o.slug.includes(q)) : [...list];
+}
+
 interface Props {
   auth: Auth;
+  organizations: OrganizationsState;
+  onRefreshOrganizations: () => void;
+  onSwitchOrganization: (slug: string) => void;
   compact: boolean;
   aiLabel: string | null;
   aiApp: AppId | null;
@@ -22,7 +39,7 @@ interface Props {
   onCheckUpdates?: () => void;
 }
 
-export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
+export function Account({ auth, organizations, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -31,26 +48,19 @@ export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts
     if (refocus) trigger.current?.focus();
   }, []);
 
-  if (state.status === "pending") {
-    return (
-      <div className="side-foot pending">
-        <span className="dot busy" />
-        {!compact && <span className="foot-text">Continúa en el navegador</span>}
-        <button className="link" title="Cancelar inicio de sesión" aria-label="Cancelar inicio de sesión" onClick={cancel}>
-          {compact ? "×" : "Cancelar"}
-        </button>
-      </div>
-    );
-  }
+  if (state.status === "pending") return <PendingFoot compact={compact} onCancel={cancel} />;
 
   const signedIn = state.status === "signedIn";
   const note = state.status === "signedOut" ? state.note : undefined;
+  const orgName = signedIn ? organizationName(organizations, state.identity.organization) : "";
 
   return (
     <div className={signedIn ? "side-foot account" : "side-foot signed-out"}>
       {open && (
         <UserMenu
-          identity={signedIn ? state.identity : undefined}
+          identity={signedIn ? { name: state.identity.name, organization: orgName } : undefined}
+          organizations={signedIn ? organizations : null}
+          onSwitchOrganization={onSwitchOrganization}
           compact={compact}
           onSignIn={configured && state.status !== "loading" ? signIn : undefined}
           note={note}
@@ -77,22 +87,12 @@ export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts
         title={signedIn ? state.identity.name : "Cuenta sin sesión"}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open && signedIn) onRefreshOrganizations();
+          setOpen((v) => !v);
+        }}
       >
-        {signedIn ? (
-          <>
-            <span className="avatar">{initials(state.identity.name)}</span>
-            <span className="who" title={state.identity.email}>
-              <span className="who-name">{state.identity.name}</span>
-              <span className="who-org">{state.identity.organization ?? "ModularIoT"}</span>
-            </span>
-          </>
-        ) : (
-          <>
-            {compact ? <UserIcon /> : <span className="dot" />}
-            <span className="foot-text">Sin sesión · pizarras en este equipo</span>
-          </>
-        )}
+        <TriggerContent identity={signedIn ? state.identity : null} organization={orgName} compact={compact} />
         <ChevronIcon />
       </button>
       {!signedIn && !compact && (
@@ -109,8 +109,42 @@ export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts
   );
 }
 
+function PendingFoot({ compact, onCancel }: Readonly<{ compact: boolean; onCancel: () => void }>) {
+  return (
+    <div className="side-foot pending">
+      <span className="dot busy" />
+      {!compact && <span className="foot-text">Continúa en el navegador</span>}
+      <button className="link" title="Cancelar inicio de sesión" aria-label="Cancelar inicio de sesión" onClick={onCancel}>
+        {compact ? "×" : "Cancelar"}
+      </button>
+    </div>
+  );
+}
+
+function TriggerContent({ identity, organization, compact }: Readonly<{ identity: { name: string; email?: string } | null; organization: string; compact: boolean }>) {
+  if (identity) {
+    return (
+      <>
+        <span className="avatar">{initials(identity.name)}</span>
+        <span className="who" title={identity.email}>
+          <span className="who-name">{identity.name}</span>
+          <span className="who-org">{organization}</span>
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      {compact ? <UserIcon /> : <span className="dot" />}
+      <span className="foot-text">Sin sesión · pizarras en este equipo</span>
+    </>
+  );
+}
+
 interface MenuProps {
   identity?: { name: string; organization?: string | null };
+  organizations: OrganizationsState | null;
+  onSwitchOrganization: (slug: string) => void;
   compact: boolean;
   onSignIn?: () => void;
   note?: string;
@@ -125,9 +159,34 @@ interface MenuProps {
   onSignOut: () => void;
 }
 
-function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
+function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: OrganizationsState; onPick: (slug: string) => void }>) {
+  const [query, setQuery] = useState("");
+  const shown = filterOrganizations(organizations.list, query);
+  return (
+    <fieldset className="menu-orgs" aria-label="Organización">
+      <div className="menu-heading">Organización</div>
+      {organizations.list.length > SEARCH_FROM && (
+        <label className="menu-search">
+          <SearchIcon />
+          <input className="menu-search-input" aria-label="Buscar organización" placeholder="Buscar organización" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+      )}
+      <div className="menu-orgs-list">
+        {shown.map((o) => (
+          <button key={o.slug} role="menuitemradio" aria-checked={o.slug === organizations.active} className="menu-row" title={o.name} onClick={() => onPick(o.slug)}>
+            <span className="menu-check" aria-hidden="true">{o.slug === organizations.active ? "✓" : ""}</span>
+            <span className="menu-label">{o.name}</span>
+          </button>
+        ))}
+        {!shown.length && <div className="menu-heading">Ninguna coincide.</div>}
+      </div>
+    </fieldset>
+  );
+}
+
+function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
   const ref = useRef<HTMLDivElement>(null);
-  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"], .menu-search-input') ?? [])];
 
   useEffect(() => {
     items()[0]?.focus();
@@ -148,14 +207,15 @@ function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, 
     e.stopPropagation();
     const list = items();
     const i = list.indexOf(document.activeElement as HTMLElement);
+    const typing = (e.target as HTMLElement).tagName === "INPUT";
     const move = (to: number) => {
       e.preventDefault();
       list[(to + list.length) % list.length]?.focus();
     };
     if (e.key === "ArrowDown") move(i + 1);
     else if (e.key === "ArrowUp") move(i - 1);
-    else if (e.key === "Home") move(0);
-    else if (e.key === "End") move(list.length - 1);
+    else if (e.key === "Home" && !typing) move(0);
+    else if (e.key === "End" && !typing) move(list.length - 1);
     else if (e.key === "Escape") {
       e.preventDefault();
       onClose(true);
@@ -173,6 +233,15 @@ function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, 
           </span>
         </div>
       )}
+      {organizations && organizations.list.length > 1 && (
+        <>
+          <OrganizationRows organizations={organizations} onPick={(slug) => {
+            onClose(true);
+            if (slug !== organizations.active) onSwitchOrganization(slug);
+          }} />
+          <hr className="menu-sep" />
+        </>
+      )}
       {compact && !identity && (
         <>
           {note && <div className="foot-note" role="status">{note}</div>}
@@ -188,7 +257,7 @@ function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, 
         <PlugIcon />
         <span className="menu-label">Conexiones</span>
       </button>
-      <div className="menu-sep" role="separator" />
+      <hr className="menu-sep" />
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("cuenta"))}>
         <GearIcon />
         <span className="menu-label">Configuración</span>
@@ -209,7 +278,7 @@ function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, 
       )}
       {identity && (
         <>
-          <div className="menu-sep" role="separator" />
+          <hr className="menu-sep" />
           <button role="menuitem" className="menu-row" onClick={run(onSignOut)}>
             <SignOutIcon />
             <span className="menu-label">Cerrar sesión</span>

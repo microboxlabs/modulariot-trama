@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build --config vite.viewer.config.ts",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "dev:viewer": "vite --config vite.viewer.config.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -51,6 +52,7 @@
     "jose": "^6.2.18",
     "mapbox-gl": "3.36.0",
     "markdown-it": "15.0.3",
+    "oauth4webapi": "3.8.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "topojson-client": "3.1.0",

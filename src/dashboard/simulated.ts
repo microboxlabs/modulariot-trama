@@ -140,7 +140,10 @@ function executableSql(sql: string): string {
   return sql.replaceAll(/--[^\n]*|\/\*[\s\S]*?\*\/|'[^']*'/g, " ");
 }
 
-export function simulatedServer({ fixtures = false } = {}): DashboardServer {
+/** The browser build's stand-in; `exportCredential` exists for the dev-only publish path. */
+export type SimulatedServer = DashboardServer & { exportCredential(ref: string): Record<string, string> | null };
+
+export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
   const rows = new Map<string, Connection>();
   const creds = new Map<string, Credential & { secret: Record<string, string> }>();
   const ops = new Map<string, Operation>();
@@ -349,6 +352,12 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
   };
 
   return {
+    exportCredential(ref) {
+      const c = creds.get(ref);
+      if (!c) return null;
+      const { name: _name, ...secret } = c.secret;
+      return { ...secret, kind: c.kind };
+    },
     async listConnections() {
       return [...rows.values()].map(refresh).sort((a, b) => a.name.localeCompare(b.name));
     },

@@ -27,9 +27,11 @@ export const ERRORS = {
   invalid_board: 400,
   invalid_asset: 400,
   invalid_thumbnail: 400,
+  organization_required: 400,
   unauthenticated: 401,
   ticket_invalid: 401,
   forbidden: 403,
+  not_member: 403,
   not_found: 404,
   already_shared: 409,
   body_too_large: 413,
@@ -44,11 +46,12 @@ export const ERRORS = {
   ca_cert_not_publishable: 422,
   private_address: 422,
   host_unresolvable: 422,
-  mapbox_secret_token: 422,
   asset_missing: 422,
   too_many_invites: 422,
+  invitee_not_member: 422,
   rate_limited: 429,
   internal: 500,
+  directory_unavailable: 503,
 } as const;
 export type ErrorCode = keyof typeof ERRORS;
 
@@ -62,6 +65,7 @@ export const LIMITS = {
   maxQueries: 200,
   maxInvites: 100,
   maxEmailsPerRequest: 50,
+  directoryMax: 20,
   pageDefault: 20,
   pageMax: 100,
   ticketSeconds: 60,
@@ -78,16 +82,20 @@ export const ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/healthz", auth: "none" },
   { method: "GET", path: "/api/info", auth: "none" },
   { method: "GET", path: "/api/me", auth: "session" },
+  { method: "GET", path: "/api/organizations", auth: "session" },
   { method: "PUT", path: "/api/assets/{name}", auth: "session" },
   { method: "POST", path: "/api/shares", auth: "session" },
   { method: "GET", path: "/api/shares", auth: "session" },
   { method: "GET", path: "/api/shares/{id}", auth: "owner" },
+  { method: "GET", path: "/api/shares/{id}/board", auth: "owner" },
   { method: "POST", path: "/api/shares/{id}/versions", auth: "owner" },
   { method: "PATCH", path: "/api/shares/{id}/access", auth: "owner" },
   { method: "POST", path: "/api/shares/{id}/invites", auth: "owner" },
   { method: "DELETE", path: "/api/shares/{id}/invites/{email}", auth: "owner" },
+  { method: "DELETE", path: "/api/shares/{id}/teams/{team}", auth: "owner" },
   { method: "DELETE", path: "/api/shares/{id}", auth: "owner" },
   { method: "GET", path: "/api/connections", auth: "session" },
+  { method: "GET", path: "/api/directory", auth: "session" },
   { method: "GET", path: "/api/view/{id}", auth: "viewer" },
   { method: "GET", path: "/api/view/{id}/thumbnail", auth: "viewer" },
   { method: "GET", path: "/api/view/{id}/assets/{name}", auth: "viewer" },
@@ -97,20 +105,42 @@ export const ENDPOINTS: Endpoint[] = [
 ];
 
 export interface ApiError {
-  error: { code: ErrorCode; message: string; details?: { field?: string; connectionId?: string; credentialRef?: string; host?: string; shareId?: string; assets?: string[]; email?: string } };
+  error: {
+    code: ErrorCode;
+    message: string;
+    details?: { field?: string; connectionId?: string; credentialRef?: string; host?: string; shareId?: string; assets?: string[]; email?: string; team?: string; organization?: string; teamUrl?: string };
+  };
 }
 
 export interface Identity {
   sub: string;
+  /** The organisation: the token's tenant claim, or in platform mode the one the request named when the caller is a member. */
   tenant: string | null;
+  tenantName: string | null;
+  /** Team ids: the token's teams claim, or the platform's teams of the caller. */
+  teams: string[];
   /** Lower case, present only when the token marks it verified. */
   email: string | null;
   name: string;
 }
 
+/** Where the web viewer signs in: Authorization Code with PKCE at `issuer`; the ID token is the session. */
+export interface LoginConfig {
+  issuer: string;
+  clientId: string;
+  scope: string;
+}
+
 export interface Info {
   publicBaseUrl: string;
   devAuth: boolean;
+  /** `platform`: organisations and teams come from ModularIoT; requests name the organisation in `X-Trama-Organization`. */
+  identity: "claims" | "platform";
+  /** The platform page where members are invited, when configured. */
+  teamUrl: string | null;
+  login: LoginConfig | null;
+  /** CIDR ranges uploaded connections may reach although private. */
+  allowNetworks: string[];
   generalAccess: GeneralAccess[];
   roles: InviteRole[];
   limits: typeof LIMITS & { keepVersions: number; viewerGraceSeconds: number; writesPerMinute: number; requestsPerSecondPerIp: number };
@@ -118,7 +148,7 @@ export interface Info {
 
 // ---- publish
 
-/** A connection as the desktop stores it, under its local id. `SQLITE` and a `caCert` path are refused. */
+/** A connection as the desktop stores it, under its local id. `SQLITE`, `MAPBOX` and a `caCert` path are refused. */
 export interface UploadConnection {
   id: string;
   connection: {
@@ -148,6 +178,13 @@ export interface PublishRequest {
   thumbnail?: { contentType: "image/png" | "image/jpeg" | "image/webp"; data: string } | null;
   /** `POST /api/shares` only. Default `solo_yo`. */
   access?: GeneralAccess;
+  /** `POST /api/shares` only. */
+  invites?: Invitees;
+}
+
+export interface Invitees {
+  emails: string[];
+  teams: string[];
 }
 
 // ---- shares
@@ -157,11 +194,10 @@ export interface Person {
   email: string | null;
 }
 
-export interface Invite {
-  email: string;
-  role: InviteRole;
-  invitedAt: string;
-}
+export type Invite =
+  | { type: "email"; email: string; role: InviteRole; invitedAt: string }
+  /** `name` is the directory's name for the team when it was invited. */
+  | { type: "team"; team: string; name: string | null; role: InviteRole; invitedAt: string };
 
 export interface SharedConnection {
   id: string;
@@ -195,14 +231,25 @@ export type ListScope = "mine" | "withMe";
 
 export interface ShareListItem {
   id: string;
+  /** Only on the owner's items (`scope=mine`). */
+  boardId?: string;
   url: string;
   title: string;
   owner: Person;
   updatedAt: string;
   version: number;
   thumbnailUrl: string | null;
+  /** `invites` counts people and teams. */
   access: { general: GeneralAccess; invites: number };
   role: Extract<ViewerRole, "propietario" | "lector">;
+  /** The organisation the share was published in (platform slug); null without one. */
+  organization?: string | null;
+}
+
+/** An organisation the caller may name in `X-Trama-Organization` (`GET /api/organizations`). */
+export interface Organization {
+  slug: string;
+  name: string;
 }
 
 export interface SharePage {
@@ -214,10 +261,13 @@ export interface AccessRequest {
   access: GeneralAccess;
 }
 
-export interface InviteRequest {
-  emails: string[];
+export interface InviteRequest extends Partial<Invitees> {
   role: InviteRole;
 }
+
+export type DirectoryEntry =
+  | { type: "person"; email: string; name: string }
+  | { type: "team"; id: string; name: string; members: number | null };
 
 export interface AssetUploaded {
   name: string;
@@ -234,8 +284,9 @@ export interface View {
   updatedAt: string;
   access: GeneralAccess;
   role: ViewerRole;
+  /** Queries without `statement`, `path`, parameter values or connection: `connectionId` is "" and `parameters` []. */
   board: BoardDoc;
-  /** Public Mapbox token of the owner when the board has a map view; restrict it to the viewer origin. */
+  /** The server's public Mapbox token when the board has a map view; null draws maps without tiles. */
   mapboxToken: string | null;
   thumbnailUrl: string | null;
 }
@@ -253,4 +304,5 @@ export type ShareEvent =
   | { event: "update"; data: ShareUpdate }
   | { event: "version"; data: { version: number } }
   | { event: "revoked"; data: { reason: RevokedReason } }
-  | { event: "expired"; data: Record<string, never> };
+  /** `unverified`: the platform could not confirm access within the offline grace. */
+  | { event: "expired"; data: { reason?: "unverified" } };

@@ -10,9 +10,11 @@ pub const CODES: &[(&str, u16)] = &[
     ("invalid_board", 400),
     ("invalid_asset", 400),
     ("invalid_thumbnail", 400),
+    ("organization_required", 400),
     ("unauthenticated", 401),
     ("ticket_invalid", 401),
     ("forbidden", 403),
+    ("not_member", 403),
     ("not_found", 404),
     ("already_shared", 409),
     ("body_too_large", 413),
@@ -27,11 +29,12 @@ pub const CODES: &[(&str, u16)] = &[
     ("ca_cert_not_publishable", 422),
     ("private_address", 422),
     ("host_unresolvable", 422),
-    ("mapbox_secret_token", 422),
     ("asset_missing", 422),
     ("too_many_invites", 422),
+    ("invitee_not_member", 422),
     ("rate_limited", 429),
     ("internal", 500),
+    ("directory_unavailable", 503),
 ];
 
 #[derive(Debug)]

@@ -123,10 +123,10 @@ describe("identityOf", () => {
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const id = identityOf({
       baseUrl: BASE,
-      accessToken: token({ name: "Ana Pérez", email: "ana@example.test" }, exp),
+      accessToken: token({ sub: "auth0|ana", name: "Ana Pérez", email: "ana@example.test" }, exp),
       organizationId: "acme",
     });
-    expect(id).toEqual({ name: "Ana Pérez", email: "ana@example.test", organization: "acme", expiresAt: exp * 1000 });
+    expect(id).toEqual({ subject: "auth0|ana", name: "Ana Pérez", email: "ana@example.test", organization: "acme", expiresAt: exp * 1000 });
     expect(isExpired(id)).toBe(false);
     expect(isExpired(id, exp * 1000)).toBe(true);
   });

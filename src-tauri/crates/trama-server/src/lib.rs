@@ -5,19 +5,26 @@
 pub mod api;
 pub mod auth;
 pub mod blobs;
+pub mod client_ip;
 pub mod config;
 pub mod contract;
 pub mod db;
+pub mod directory;
 pub mod error;
 pub mod hub;
 pub mod ids;
+pub mod platform;
 pub mod publish;
+pub mod tenancy;
 
 use crate::auth::{DevIssuer, Tickets, Verifier};
 use crate::blobs::{Blobs, DiskBlobs};
 use crate::config::Config;
 use crate::db::Db;
+use crate::directory::{Directory, LocalDirectory, PlatformDirectory};
 use crate::hub::Hub;
+use crate::platform::Platform;
+use crate::tenancy::{ClaimsTenancy, PlatformTenancy, Tenancy};
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderName, HeaderValue, Method, Request};
 use axum::routing::{any, delete, get, patch, post, put};
@@ -31,7 +38,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 use tower_governor::governor::GovernorConfigBuilder;
-use tower_governor::key_extractor::{KeyExtractor, PeerIpKeyExtractor, SmartIpKeyExtractor};
 use tower_governor::{GovernorError, GovernorLayer};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
@@ -40,7 +46,10 @@ use tower_http::trace::{DefaultOnResponse, TraceLayer};
 
 pub struct App {
     pub config: Config,
-    pub db: Db,
+    pub db: Arc<Db>,
+    pub directory: Box<dyn Directory>,
+    pub tenancy: Box<dyn Tenancy>,
+    pub platform: Option<Arc<Platform>>,
     pub store: Arc<Store>,
     pub blobs: Box<dyn Blobs>,
     pub verifier: Verifier,
@@ -73,13 +82,41 @@ impl App {
         if config.dev_auth && !config.bind.ip().is_loopback() {
             return Err("--dev-auth listens on loopback addresses only".into());
         }
+        config.mapbox_token()?;
+        config.retired()?;
         private_dir(&config.data_dir)?;
         let policy = policy(&config);
         let mut store = Store::open(&config.data_dir.join("connections.db"), &config.secret()?).map_err(|e| e.message)?;
         store.restrict(policy.clone()).map_err(|e| e.message)?;
         store.set_max_running(config.max_running);
         let store = Arc::new(store);
-        let db = Db::open(&config.data_dir.join("sharing.db")).map_err(|e| e.to_string())?;
+        let db = Arc::new(Db::open(&config.data_dir.join("sharing.db")).map_err(|e| e.to_string())?);
+        let platform = match config.identity.as_str() {
+            "claims" => None,
+            "platform" => {
+                let url = config.platform_url.as_deref().filter(|u| !u.trim().is_empty()).ok_or("TRAMA_IDENTITY=platform needs TRAMA_PLATFORM_URL")?;
+                let ttl = Duration::from_secs(config.platform_cache_seconds.max(1));
+                Some(Arc::new(Platform::new(url.trim(), &config.platform_allow_http_hosts, ttl, config.platform_cache_entries, Duration::from_secs(config.platform_timeout_seconds.max(1)))?))
+            }
+            other => return Err(format!("TRAMA_IDENTITY is claims or platform, not {other}")),
+        };
+        let tenancy: Box<dyn Tenancy> = match &platform {
+            Some(p) => Box::new(PlatformTenancy {
+                platform: p.clone(),
+                team_url: config.platform_team_url.clone().filter(|u| !u.trim().is_empty()),
+                offline_grace: Duration::from_secs(config.platform_offline_grace_seconds),
+            }),
+            None => Box::new(ClaimsTenancy),
+        };
+        let directory: Box<dyn Directory> = match (config.directory.as_deref(), &platform) {
+            (Some("platform") | None, Some(p)) => Box::new(PlatformDirectory::new(p.clone(), db.clone())),
+            (Some("platform"), None) => return Err("TRAMA_DIRECTORY=platform needs TRAMA_IDENTITY=platform".into()),
+            (Some("local") | None, _) => {
+                let teams = if config.dev_auth { directory::DEV_TEAMS.iter().map(|(id, name)| ((*id).to_string(), (*name).to_string())).collect() } else { Vec::new() };
+                Box::new(LocalDirectory::new(db.clone(), teams))
+            }
+            (Some(other), _) => return Err(format!("TRAMA_DIRECTORY is local or platform, not {other}")),
+        };
         let blobs = DiskBlobs::new(config.data_dir.join("files")).map_err(|e| e.to_string())?;
         let (verifier, dev) = match verifier {
             Some(v) => (v, None),
@@ -96,6 +133,9 @@ impl App {
             hub,
             store,
             db,
+            directory,
+            tenancy,
+            platform,
             blobs: Box::new(blobs),
             verifier,
             dev,
@@ -104,22 +144,6 @@ impl App {
             shutdown,
             config,
         }))
-    }
-}
-
-/// The client address: the peer, or `X-Forwarded-For` behind a trusted proxy.
-#[derive(Clone, Copy)]
-struct ClientIp(bool);
-
-impl KeyExtractor for ClientIp {
-    type Key = IpAddr;
-
-    fn extract<T>(&self, req: &Request<T>) -> Result<IpAddr, GovernorError> {
-        if self.0 {
-            SmartIpKeyExtractor.extract(req)
-        } else {
-            PeerIpKeyExtractor.extract(req)
-        }
     }
 }
 
@@ -135,13 +159,17 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/healthz", get(api::health))
         .route("/api/info", get(api::info))
         .route("/api/me", get(api::me))
+        .route("/api/organizations", get(api::organizations))
         .route("/api/assets/{name}", put(api::put_asset).layer(asset_limit))
         .route("/api/shares", post(api::create_share).layer(publish_limit).get(api::list_shares))
         .route("/api/shares/{id}", get(api::share_detail).delete(api::unpublish))
+        .route("/api/shares/{id}/board", get(api::share_board))
         .route("/api/shares/{id}/versions", post(api::publish_version).layer(publish_limit))
         .route("/api/shares/{id}/access", patch(api::set_access))
         .route("/api/shares/{id}/invites", post(api::add_invites))
         .route("/api/shares/{id}/invites/{email}", delete(api::remove_invite))
+        .route("/api/shares/{id}/teams/{team}", delete(api::remove_team_invite))
+        .route("/api/directory", get(api::directory))
         .route("/api/connections", get(api::my_connections))
         .route("/api/view/{id}", get(api::view))
         .route("/api/view/{id}/thumbnail", get(api::view_thumbnail))
@@ -159,17 +187,21 @@ pub fn router(app: Arc<App>) -> Router {
     let api = match &config.static_dir {
         Some(dir) => {
             let spa = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
-            let csp = HeaderValue::from_str(&config.viewer_csp).unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
-            api.fallback_service(tower::ServiceBuilder::new().layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp)).service(spa))
+            let csp = HeaderValue::from_str(&config.viewer_policy(false)).unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
+            api.route("/{id}", get(api::viewer_page))
+                .fallback_service(tower::ServiceBuilder::new().layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp)).service(spa))
         }
         None => api.fallback(|| async { error::ApiError::not_found() }),
     };
 
     let mut cors = CorsLayer::new()
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, HeaderName::from_static(tenancy::ORGANIZATION_HEADER)])
         .max_age(Duration::from_secs(600));
-    let origins: Vec<HeaderValue> = config.cors_origins.iter().filter(|o| !o.is_empty()).filter_map(|o| HeaderValue::from_str(o.trim()).ok()).collect();
+    let mut origins: Vec<HeaderValue> = config.cors_origins.iter().filter(|o| !o.is_empty()).filter_map(|o| HeaderValue::from_str(o.trim()).ok()).collect();
+    if origins.is_empty() && config.dev_auth {
+        origins = ["http://localhost:1420", "tauri://localhost"].into_iter().map(HeaderValue::from_static).collect();
+    }
     if !origins.is_empty() {
         cors = cors.allow_origin(AllowOrigin::list(origins));
     }
@@ -177,7 +209,7 @@ pub fn router(app: Arc<App>) -> Router {
     let per_ip = GovernorConfigBuilder::default()
         .per_millisecond((1000 / config.rate_per_ip.max(1)).max(1))
         .burst_size(u32::try_from(config.rate_per_ip.saturating_mul(3)).unwrap_or(u32::MAX).max(1))
-        .key_extractor(ClientIp(config.trust_proxy))
+        .key_extractor(client_ip::Proxies::new(config.trusted_proxies.clone(), config.trusted_proxy_hops))
         .finish()
         .expect("non-zero rate");
     let per_ip = Arc::new(per_ip);

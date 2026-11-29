@@ -1,7 +1,6 @@
 import { isQueryNode, MAX_TIMEOUT_S, queryKey, timeoutOf, type BoardDoc, type BoardQuery } from "../board/document";
 import { isDefined } from "../board/query";
 import type { Connection } from "../dashboard/server";
-import { browserTransport } from "./browser";
 import type { Reading } from "./data";
 
 export type LiveStatus = "cargando" | "vivo" | "atrasado" | "sin_conexion" | "error" | "falta_credencial" | "falta_conexion" | "sin_definir";
@@ -167,11 +166,15 @@ export class LiveClient {
   private constructor(
     private readonly transport: LiveTransport,
     private readonly loadConnections: () => Promise<Connection[]>,
+    private readonly remote: boolean,
   ) {}
 
-  /** A client listening to the transport's updates, page visibility, and window focus to reload the connections. */
-  static create(transport: LiveTransport, loadConnections: () => Promise<Connection[]>): LiveClient {
-    const client = new LiveClient(transport, loadConnections);
+  /**
+   * A client listening to the transport's updates, page visibility, and window focus to reload the connections.
+   * `remote`: a shared board whose queries run on the sharing server, keyed by query id, with no statement here.
+   */
+  static create(transport: LiveTransport, loadConnections: () => Promise<Connection[]>, { remote = false } = {}): LiveClient {
+    const client = new LiveClient(transport, loadConnections, remote);
     void transport.listen((u) => client.apply(u)).then((off) => (client.off = off));
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", client.onPage);
     if (typeof window !== "undefined") window.addEventListener("focus", client.onFocus);
@@ -229,6 +232,7 @@ export class LiveClient {
   state(queryId: string | undefined): QueryState | undefined {
     const q = queryId ? this.doc?.queries[queryId] : undefined;
     if (!q) return undefined;
+    if (this.remote) return this.states.get(queryId!);
     const key = queryKey(q);
     const idle = (status: LiveStatus): QueryState => ({ key, status, paused: !!q.paused, everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), origin: "none" });
     if (!isDefined(q)) return idle("sin_definir");
@@ -239,11 +243,12 @@ export class LiveClient {
 
   refresh(queryId: string) {
     const q = this.doc?.queries[queryId];
-    if (q) void this.transport.refresh(queryKey(q));
+    if (q) void this.transport.refresh(this.remote ? queryId : queryKey(q));
   }
 
   /** Latest state of a query of any board: this board's memory first, then the runtime and its cache. */
   async read(q: BoardQuery): Promise<QueryState | null> {
+    if (this.remote) return null;
     const key = queryKey(q);
     const mine = this.states.get(key);
     if (mine?.reading) return mine;
@@ -273,10 +278,26 @@ export class LiveClient {
 
   /** Defined queries of query nodes on a connection of this computer. */
   private wanted(): Map<string, WatchedQuery> {
-    const out = new Map<string, WatchedQuery>();
     const doc = this.doc;
     const known = this.known;
-    if (!doc || !known) return out;
+    if (doc && this.remote) return this.wantedRemote(doc);
+    if (!doc || !known) return new Map();
+    return this.wantedLocal(doc, known);
+  }
+
+  private wantedRemote(doc: BoardDoc): Map<string, WatchedQuery> {
+    const out = new Map<string, WatchedQuery>();
+    for (const n of Object.values(doc.nodes)) {
+      const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
+      if (!q || !isQueryNode(n)) continue;
+      const old = out.get(n.queryId);
+      out.set(n.queryId, { key: n.queryId, connectionId: "", kind: q.kind, parameters: [], everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), visible: this.visible.has(n.queryId) || !!old?.visible, paused: !!q.paused });
+    }
+    return out;
+  }
+
+  private wantedLocal(doc: BoardDoc, known: readonly Connection[]): Map<string, WatchedQuery> {
+    const out = new Map<string, WatchedQuery>();
     for (const n of Object.values(doc.nodes)) {
       const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
       if (!isDefined(q) || !known.some((c) => c.id === q.connectionId)) continue;
@@ -328,18 +349,3 @@ export class LiveClient {
     if (pruned) this.changed();
   }
 }
-
-function nativeTransport(): LiveTransport {
-  const call = async <T>(cmd: string, args: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
-  return {
-    watch: (request) => call("live_watch", { request }),
-    refresh: (key) => call("live_refresh", { key }),
-    read: (key) => call("live_read", { key }),
-    async listen(fn) {
-      const { listen } = await import("@tauri-apps/api/event");
-      return listen<LiveUpdate>("live-update", (e) => fn(e.payload));
-    },
-  };
-}
-
-export const createTransport = (desktop: boolean): LiveTransport => (desktop ? nativeTransport() : browserTransport());

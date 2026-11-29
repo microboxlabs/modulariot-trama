@@ -502,6 +502,12 @@ impl Store {
         Ok(())
     }
 
+    /// The credential body with every secret field, for an upload the person confirmed. Never log it.
+    pub fn export_credential(&self, tenant: &str, reference: &str) -> Result<Option<Value>> {
+        let Some(input) = self.resolve(tenant, reference)? else { return Ok(None) };
+        serde_json::to_value(&input).map(Some).map_err(Error::storage)
+    }
+
     fn resolve(&self, tenant: &str, reference: &str) -> Result<Option<CredentialInput>> {
         let row: Option<Option<String>> = self
             .db()

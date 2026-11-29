@@ -61,6 +61,11 @@ impl DashboardClient {
     }
 
     /// `input` is a credential body, secret included. Only the summary comes back.
+    /// The credential with its secret fields, only for a publish the person confirmed.
+    pub fn export_credential(&self, reference: &str) -> Result<Option<Value>, Error> {
+        self.store.export_credential(&self.tenant, reference)
+    }
+
     pub fn put_credential(&self, reference: &str, input: &Value, actor: &Actor) -> Result<CredentialSummary, Error> {
         self.store.put_credential(&self.tenant, reference, input, actor)
     }
