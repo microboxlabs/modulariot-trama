@@ -52,11 +52,13 @@ pub struct Error {
     /// The engine's error code, such as a SQLSTATE or a MySQL error number.
     pub code: Option<String>,
     pub detail: Option<String>,
+    /// 1-based character offset into the statement where the engine found the problem.
+    pub position: Option<u32>,
 }
 
 impl Error {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), status: None, stage: None, code: None, detail: None }
+        Self { kind, message: message.into(), status: None, stage: None, code: None, detail: None, position: None }
     }
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Invalid, message)
@@ -81,6 +83,10 @@ impl Error {
     }
     pub(crate) fn with_detail(mut self, detail: Option<String>) -> Self {
         self.detail = detail;
+        self
+    }
+    pub(crate) fn with_position(mut self, position: Option<u32>) -> Self {
+        self.position = position;
         self
     }
 

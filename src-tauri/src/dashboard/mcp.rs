@@ -125,6 +125,9 @@ fn operation_error(e: Error) -> Reply {
     if let Some(d) = &e.detail {
         reply["error"]["detail"] = d.clone().into();
     }
+    if let Some(p) = e.position {
+        reply["error"]["position"] = p.into();
+    }
     reply
 }
 

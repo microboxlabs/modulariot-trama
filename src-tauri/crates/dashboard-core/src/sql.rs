@@ -64,7 +64,11 @@ fn classify(e: sqlx::Error, secrets: &[&str], connecting: bool) -> Error {
                 Stage::Config => "The database refused the connection",
                 _ => "The database refused the statement",
             };
-            Error::new(ErrorKind::Upstream, message).at(stage).with_code(code).with_detail(Some(redact(db.message())))
+            let position = db.try_downcast_ref::<sqlx::postgres::PgDatabaseError>().and_then(|pg| match pg.position() {
+                Some(sqlx::postgres::PgErrorPosition::Original(n)) => u32::try_from(n).ok(),
+                _ => None,
+            });
+            Error::new(ErrorKind::Upstream, message).at(stage).with_code(code).with_detail(Some(redact(db.message()))).with_position(position)
         }
         sqlx::Error::Tls(t) => Error::new(ErrorKind::Upstream, "The TLS handshake failed").at(Stage::Tls).with_detail(Some(redact(&t.to_string()))),
         sqlx::Error::Io(io) if io.to_string().contains("peer certificate") => {
