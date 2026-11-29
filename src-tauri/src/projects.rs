@@ -324,6 +324,47 @@ pub fn project_reveal(reg: Reg, id: String, board: Option<String>) -> Result<(),
 }
 
 #[tauri::command]
+pub async fn project_export(reg: Reg<'_>, id: String, destination: PathBuf) -> Result<(), String> {
+    let project = reg.snapshot().projects.into_iter().find(|project| project.id == id)
+        .ok_or("Proyecto desconocido.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::project_bundle::export(&project.path, &project.name, &destination)
+            .map_err(|error| format!("No se pudo exportar el proyecto. {error}"))
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_import(reg: Reg<'_>, source: PathBuf, parent: PathBuf) -> Result<ProjectsState, String> {
+    let imported = tauri::async_runtime::spawn_blocking(move || {
+        crate::project_bundle::import(&source, &parent)
+            .map_err(|error| format!("No se pudo importar el proyecto. {error}"))
+    }).await.map_err(|error| error.to_string())??;
+    let project = reg.add(&imported.path, Some(&imported.name)).map_err(|error| {
+        format!("El proyecto quedó en «{}». No se pudo abrir en Trama. {error}", imported.path.display())
+    })?;
+    Ok(state_of(&reg, project))
+}
+
+#[derive(Default)]
+pub struct OpenedProjectFiles(Mutex<Vec<PathBuf>>);
+
+#[tauri::command]
+pub fn project_opened_files(files: tauri::State<'_, OpenedProjectFiles>) -> Vec<PathBuf> {
+    std::mem::take(&mut *files.0.lock().unwrap())
+}
+
+#[cfg(target_os = "macos")]
+pub fn queue_opened_files(app: &tauri::AppHandle, urls: Vec<tauri::Url>) {
+    use tauri::{Emitter, Manager};
+    let files: Vec<_> = urls.into_iter().filter_map(|url| url.to_file_path().ok())
+        .filter(|path| crate::project_bundle::is_project_file(path)).collect();
+    if !files.is_empty() {
+        app.state::<OpenedProjectFiles>().0.lock().unwrap().extend(files);
+        let _ = app.emit("project-files-opened", ());
+    }
+}
+
+#[tauri::command]
 pub fn boards_list(reg: Reg, project: String) -> Result<Vec<String>, String> {
     let dir = reg.root(&project)?.join(BOARDS);
     let mut out = vec![];

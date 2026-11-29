@@ -6,6 +6,7 @@ export interface BoardStorage {
   load(id: string): Promise<BoardDoc>;
   save(doc: BoardDoc): Promise<void>;
   remove(id: string): Promise<void>;
+  setArchived(id: string, archived: boolean): Promise<void>;
 }
 
 const byRecent = (a: BoardSummary, b: BoardSummary) => b.updatedAt.localeCompare(a.updatedAt);
@@ -14,8 +15,17 @@ const KEY = "trama:board:";
 
 abstract class BoardCollection {
   abstract documents(): Promise<BoardDoc[]>;
+  abstract load(id: string): Promise<BoardDoc>;
+  abstract save(doc: BoardDoc): Promise<void>;
   async list() {
     return (await this.documents()).map(summarize).sort(byRecent);
+  }
+
+  async setArchived(id: string, archived: boolean) {
+    const doc = { ...await this.load(id), updatedAt: new Date().toISOString() };
+    if (archived) doc.archivedAt ??= doc.updatedAt;
+    else delete doc.archivedAt;
+    await this.save(doc);
   }
 }
 

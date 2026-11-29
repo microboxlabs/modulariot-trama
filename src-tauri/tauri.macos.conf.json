@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["tramaz"],
+        "name": "Proyecto de Trama",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "com.microboxlabs.trama.project",
+          "conformsTo": ["public.data"]
+        }
+      }
+    ]
+  }
+}

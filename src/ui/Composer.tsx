@@ -46,6 +46,8 @@ interface Props {
   onSearchBoards: () => void;
   onNewProject: () => void;
   onAddFolder: () => void;
+  onImportProject: () => void;
+  onExportProject: () => void;
   /** A session just started from the composer: show the panel the first time. */
   onSessionStarted: (app: AppId) => void;
   onShowSession: () => void;
@@ -540,6 +542,8 @@ export function Composer(props: Props) {
                   "sep" as const,
                   { label: "Nuevo proyecto…", run: props.onNewProject },
                   { label: "Abrir carpeta existente…", run: props.onAddFolder },
+                  { label: "Importar proyecto…", run: props.onImportProject },
+                  { label: "Exportar proyecto…", run: props.onExportProject },
                   { label: "Abrir proyecto en Finder", run: props.onRevealProject },
                 ] : []),
                 ...(others.length ? [{ heading: "Cambiar a" }] : []),

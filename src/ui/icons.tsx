@@ -88,6 +88,25 @@ export const PlusIcon = () => (
   </svg>
 );
 
+export const StarIcon = ({ filled = false }: { filled?: boolean }) => (
+  <svg {...line} fill={filled ? "currentColor" : "none"}>
+    <path d="m8 1.8 1.9 3.9 4.3.6-3.1 3  .7 4.2L8 11.5l-3.8 2 .7-4.2-3.1-3 4.3-.6L8 1.8Z" />
+  </svg>
+);
+
+export const ArchiveIcon = () => (
+  <svg {...line}>
+    <rect x="1.6" y="2.4" width="12.8" height="3.3" rx=".8" />
+    <path d="M3 5.7v6.5c0 .8.5 1.4 1.3 1.4h7.4c.8 0 1.3-.6 1.3-1.4V5.7M6.2 8.6h3.6" />
+  </svg>
+);
+
+export const RestoreIcon = () => (
+  <svg {...line}>
+    <path d="M3 6a5.2 5.2 0 1 1 0 4M2.2 2.5v4.2h4.2" />
+  </svg>
+);
+
 export const MicIcon = () => (
   <svg {...line} width={18} height={18} strokeWidth={1.5}>
     <rect x="5.6" y="1.8" width="4.8" height="8" rx="2.4" />
