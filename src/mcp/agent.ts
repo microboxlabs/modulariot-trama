@@ -224,7 +224,7 @@ export class AgentDispatcher {
     }
     const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
     const live = Object.values(doc.nodes).filter(isLive);
-    const states = await Promise.all(live.map((n) => (doc.queries[n.queryId] ? this.host.liveRead(doc.queries[n.queryId]) : null)));
+    const states = await Promise.all(live.map((n) => (doc.queries[n.queryId] ? this.host.liveRead(doc.queries[n.queryId]) : Promise.resolve(null))));
     const labels = Object.fromEntries(live.map((n, i) => [n.id, describeLive(n, states[i] ?? undefined)]));
     return snapshot(doc, region, max, labels);
   }

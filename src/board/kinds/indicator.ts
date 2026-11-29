@@ -107,6 +107,27 @@ function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec
   }
 }
 
+/** The value counting from the previous one after a change; `k` is the progress, 1 when done. */
+function tween(m: IndicatorModel, value: number, f: Frame): { k: number; shown: number } {
+  if (m.from === null) return { k: 1, shown: value };
+  const k = f.reduced ? 1 : clamp((f.t - m.changedAt) / TWEEN_S, 0, 1);
+  return { k, shown: m.from + (value - m.from) * easeOutCubic(k) };
+}
+
+function drawChange(ctx: CanvasRenderingContext2D, m: IndicatorModel, far: boolean, at: { x: number; y: number; size: number; max: number }) {
+  const c = change(m);
+  if (!c) return;
+  ctx.font = font(far ? clamp(at.size * 0.28, 10, 48) : 11.5, 600);
+  ctx.fillStyle = changeColor(c.sign);
+  ctx.fillText(fit(ctx, far ? c.text : c.text + " vs. lectura anterior", at.max), at.x, at.y);
+}
+
+function drawSpark(ctx: CanvasRenderingContext2D, m: IndicatorModel, f: Frame, pad: number) {
+  const b = f.body;
+  const box = { x: b.x + pad, y: b.y + b.h - b.h * 0.24 - (f.lod === "far" ? pad * 0.5 : 6), w: b.w - pad * 2, h: b.h * 0.22 };
+  sparkline(ctx, m.spark, box, THEME.brandInk, Math.max(1.25, 1.5 * f.px));
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec, f: Frame): boolean {
   const b = f.body;
   if (m.missing) {
@@ -121,24 +142,15 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
     message(ctx, "Sin datos", b.x, y, b.w, b.y + b.h - y, far ? clamp(f.h * 0.12, 12, 40) : 12);
     return false;
   }
-  const k = f.reduced || m.from === null ? 1 : clamp((f.t - m.changedAt) / TWEEN_S, 0, 1);
-  const shown = m.from === null ? m.value : m.from + (m.value - m.from) * easeOutCubic(k);
+  const { k, shown } = tween(m, m.value, f);
   const spark = m.spark.length > 1;
   const room = b.y + b.h - y - (spark ? b.h * 0.26 : 0) - (far ? pad : 22);
   const size = clamp(Math.min(room * 0.8, (b.w - pad * 2) * 0.22), 12, 200);
   const flash = f.reduced ? 0 : clamp(1 - (f.t - m.changedAt) / FLASH_S, 0, 1);
   drawValue(ctx, formatNumber(shown, m.decimals), s, { x: b.x + pad, y, size, max: b.w - pad * 2 }, flash);
   y += size * 1.12;
-  const c = change(m);
-  if (c) {
-    ctx.font = font(far ? clamp(size * 0.28, 10, 48) : 11.5, 600);
-    ctx.fillStyle = changeColor(c.sign);
-    ctx.fillText(fit(ctx, far ? c.text : c.text + " vs. lectura anterior", b.w - pad * 2), b.x + pad, y);
-  }
-  if (spark) {
-    const box = { x: b.x + pad, y: b.y + b.h - b.h * 0.24 - (far ? pad * 0.5 : 6), w: b.w - pad * 2, h: b.h * 0.22 };
-    sparkline(ctx, m.spark, box, THEME.brandInk, Math.max(1.25, 1.5 * f.px));
-  }
+  drawChange(ctx, m, far, { x: b.x + pad, y, size, max: b.w - pad * 2 });
+  if (spark) drawSpark(ctx, m, f, pad);
   return k < 1 || flash > 0;
 }
 

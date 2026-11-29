@@ -386,25 +386,31 @@ export function planPatch(
   return { plan: { steps, created: Object.fromEntries(refs) } };
 }
 
+function updateNode(draft: BoardDoc, s: Extract<Resolved, { op: "update_node" }>, released: Set<string>) {
+  const n = draft.nodes[s.id];
+  if (s.fields.queryId && n.queryId) released.add(n.queryId);
+  Object.assign(n, s.fields);
+  if (s.text !== undefined) n.spec.text = s.text;
+}
+
+function removeNode(draft: BoardDoc, id: string, released: Set<string>) {
+  const q = draft.nodes[id].queryId;
+  if (q) released.add(q);
+  delete draft.nodes[id];
+  for (const [edgeId, e] of Object.entries(draft.edges)) if (e.from === id || e.to === id) delete draft.edges[edgeId];
+}
+
 function applyStep(draft: BoardDoc, s: Resolved, nextZ: () => number, released: Set<string>) {
   switch (s.op) {
     case "add_node":
       draft.nodes[s.node.id] = { ...s.node, z: nextZ() };
       break;
-    case "update_node": {
-      const n = draft.nodes[s.id];
-      if (s.fields.queryId && n.queryId) released.add(n.queryId);
-      Object.assign(n, s.fields);
-      if (s.text !== undefined) n.spec.text = s.text;
+    case "update_node":
+      updateNode(draft, s, released);
       break;
-    }
-    case "remove_node": {
-      const q = draft.nodes[s.id].queryId;
-      if (q) released.add(q);
-      delete draft.nodes[s.id];
-      for (const [id, e] of Object.entries(draft.edges)) if (e.from === s.id || e.to === s.id) delete draft.edges[id];
+    case "remove_node":
+      removeNode(draft, s.id, released);
       break;
-    }
     case "add_edge":
       draft.edges[s.edge.id] = s.edge;
       break;
