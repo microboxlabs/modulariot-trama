@@ -1,3 +1,4 @@
+import { timer, type Timer } from "d3-timer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { THEME, THEME_EVENT } from "../../theme";
 import { Gallery, shownItems, type GalleryItem } from "../connections/Gallery";
@@ -6,6 +7,8 @@ import { grouped, PALETTE, type PaletteEntry } from "./palette";
 import "../connections.css";
 
 const PREVIEW = { w: 168, h: 92 };
+/** Seconds between sample readings while a preview plays. */
+const PREVIEW_STEP_S = 1.6;
 
 let observer: IntersectionObserver | null = null;
 const pending = new WeakMap<Element, () => void>();
@@ -32,15 +35,23 @@ function whenVisible(el: Element, draw: () => void): () => void {
   };
 }
 
-/** The entry drawn by its own code on a small canvas, when it becomes visible and again after a theme change. */
+const reducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * The entry drawn by its own code on a small canvas, when it becomes visible and
+ * again after a theme change. A view plays its sample readings while its card
+ * is hovered or focused.
+ */
 function Preview({ entry }: Readonly<{ entry: PaletteEntry }>) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current!;
-    const paint = () => {
+    const paint = (t?: { t: number; dt: number }) => {
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = PREVIEW.w * dpr;
-      canvas.height = PREVIEW.h * dpr;
+      if (canvas.width !== PREVIEW.w * dpr) {
+        canvas.width = PREVIEW.w * dpr;
+        canvas.height = PREVIEW.h * dpr;
+      }
       const ctx = canvas.getContext("2d")!;
       const scale = Math.min((PREVIEW.w - 16) / entry.size.w, (PREVIEW.h - 12) / entry.size.h);
       const ox = (PREVIEW.w - entry.size.w * scale) / 2;
@@ -58,18 +69,47 @@ function Preview({ entry }: Readonly<{ entry: PaletteEntry }>) {
       ctx.stroke();
       ctx.save();
       ctx.clip();
-      entry.draw(ctx, scale);
+      entry.draw(ctx, scale, t);
       ctx.restore();
     };
     let drawn = false;
+    let playing: Timer | null = null;
     const stop = whenVisible(canvas, () => {
       drawn = true;
       paint();
     });
     const again = () => drawn && paint();
+    const play = () => {
+      if (playing || !entry.advance || reducedMotion()) return;
+      let last = 0;
+      let next = 0;
+      playing = timer((elapsed) => {
+        const t = performance.now() / 1000;
+        if (elapsed / 1000 >= next) {
+          entry.advance!(t);
+          next += PREVIEW_STEP_S;
+        }
+        paint({ t, dt: Math.min(0.05, (elapsed - last) / 1000) });
+        last = elapsed;
+      });
+    };
+    const pause = () => {
+      playing?.stop();
+      playing = null;
+    };
+    const cell = canvas.closest(".gallery-cell") ?? canvas;
+    cell.addEventListener("pointerenter", play);
+    cell.addEventListener("pointerleave", pause);
+    cell.addEventListener("focus", play);
+    cell.addEventListener("blur", pause);
     window.addEventListener(THEME_EVENT, again);
     return () => {
       stop();
+      pause();
+      cell.removeEventListener("pointerenter", play);
+      cell.removeEventListener("pointerleave", pause);
+      cell.removeEventListener("focus", play);
+      cell.removeEventListener("blur", pause);
       window.removeEventListener(THEME_EVENT, again);
     };
   }, [entry]);
