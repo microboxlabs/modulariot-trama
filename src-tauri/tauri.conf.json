@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.microboxlabs.trama",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "node sidecar/build.mjs && pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "node sidecar/build.mjs && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -28,6 +28,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "externalBin": ["binaries/miot-dashboard-server"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

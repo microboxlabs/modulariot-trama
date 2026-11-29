@@ -6,3 +6,5 @@ src-tauri/gen
 .env
 .env.local
 .env.*.local
+src-tauri/binaries
+sidecar/.cache
