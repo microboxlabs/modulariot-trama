@@ -88,7 +88,6 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             app.state::<sessions::Sessions>().stop_all();
             mcp::host::stop();
-            app.state::<dashboard::Dashboard>().local.stop();
         }
     });
 }

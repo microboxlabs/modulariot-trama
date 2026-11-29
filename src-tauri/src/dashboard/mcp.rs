@@ -1,11 +1,12 @@
 //! Connection tools for AI apps. No argument carries a secret and no answer
 //! contains one: credentials are typed by the person in Trama.
 
-use super::client::Error;
+use super::client::{Error, ErrorKind};
 use super::connections::{self, Connection, CredentialChange, SaveInput};
 use super::{Dashboard, LOCAL};
 use crate::mcp::channel::{error, Reply};
 use serde_json::{json, Map, Value};
+use dashboard_core::{ConnectionTest, DataSourceKind};
 use tauri_plugin_http::reqwest::Url;
 
 pub const TOOLS: [&str; 3] = ["connection_list", "connection_create", "connection_test"];
@@ -17,8 +18,8 @@ pub fn handles(tool: &str) -> bool {
 }
 
 /// Scheme, host and path only: a query string or userinfo can hold a key.
-pub fn safe_target(kind: &str, target: &str) -> String {
-    if kind != "POSTGREST" {
+pub fn safe_target(kind: DataSourceKind, target: &str) -> String {
+    if kind != DataSourceKind::Postgrest {
         return target.to_string();
     }
     match Url::parse(target) {
@@ -39,13 +40,13 @@ pub fn view(c: &Connection) -> Value {
         "id": d.id,
         "name": d.name,
         "type": d.kind,
-        "target": safe_target(&d.kind, &d.target),
+        "target": safe_target(d.kind, &d.target),
         "isActive": d.is_active,
         "status": c.status,
         "credential": match (&d.credential_ref, &c.credential) {
             (None, _) => Value::from("none needed"),
             (Some(_), None) => Value::from("missing"),
-            (Some(_), Some(s)) => Value::from(s.kind.clone()),
+            (Some(_), Some(s)) => Value::from(s.kind.as_str()),
         },
     });
     if let Some(desc) = &d.description {
@@ -57,7 +58,8 @@ pub fn view(c: &Connection) -> Value {
     v
 }
 
-fn test_view(t: &Value) -> Value {
+fn test_view(t: &ConnectionTest) -> Value {
+    let t = serde_json::to_value(t).unwrap_or_default();
     let mut out = Map::new();
     for key in ["success", "status", "message", "testedAt"] {
         if let Some(v) = t.get(key) {
@@ -72,9 +74,9 @@ fn invalid(message: &str) -> Reply {
 }
 
 fn server_error(e: Error) -> Reply {
-    match e.status {
-        Some(404) => error("connection_not_found", "No connection has that id. Call connection_list."),
-        Some(400) => error("invalid_connection", &e.message),
+    match e.kind {
+        ErrorKind::NotFound => error("connection_not_found", "No connection has that id. Call connection_list."),
+        ErrorKind::Invalid => error("invalid_connection", &e.message),
         _ => error("connections_unavailable", &e.message),
     }
 }
@@ -90,12 +92,12 @@ fn string_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, Re
 pub async fn call(state: &Dashboard, tool: &str, args: &Value) -> Reply {
     let empty = Map::new();
     let args = args.as_object().unwrap_or(&empty);
-    let client = match state.client(LOCAL).await {
+    let client = match state.client(LOCAL) {
         Ok(c) => c,
         Err(e) => return error("connections_unavailable", &e),
     };
     match tool {
-        "connection_list" => match connections::list(&client, &state.tests).await {
+        "connection_list" => match connections::list(&client, &state.tests) {
             Ok(list) => json!({ "ok": { "connections": list.iter().map(view).collect::<Vec<_>>() } }),
             Err(e) => server_error(e),
         },
@@ -127,7 +129,7 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value) -> Reply {
                 target,
                 credential: if needs { CredentialChange::Keep } else { CredentialChange::None },
             };
-            match connections::save(&client, &state.tests, input).await {
+            match connections::save(&client, &state.tests, input) {
                 Ok(c) => {
                     let mut ok = json!({ "connection": view(&c) });
                     if c.status == "missing_credential" {
@@ -156,10 +158,10 @@ mod tests {
     #[test]
     fn targets_lose_query_and_userinfo() {
         assert_eq!(
-            safe_target("POSTGREST", "https://u:p@data.example/rest/v1?apikey=abc#x"),
+            safe_target(DataSourceKind::Postgrest, "https://u:p@data.example/rest/v1?apikey=abc#x"),
             "https://data.example/rest/v1"
         );
-        assert_eq!(safe_target("BIGQUERY", "project.dataset"), "project.dataset");
-        assert_eq!(safe_target("POSTGREST", "not a url"), "(not a valid URL)");
+        assert_eq!(safe_target(DataSourceKind::Bigquery, "project.dataset"), "project.dataset");
+        assert_eq!(safe_target(DataSourceKind::Postgrest, "not a url"), "(not a valid URL)");
     }
 }

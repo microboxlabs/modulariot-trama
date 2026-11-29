@@ -1,21 +1,11 @@
-//! End to end against the built sidecar (`node sidecar/build.mjs`) and a fake
-//! PostgREST on loopback. Skipped when the sidecar has not been built.
+//! The local store end to end, against a fake PostgREST on loopback.
 
 use super::connections::{self, CredentialChange, SaveInput};
-use super::sidecar::Sidecar;
-use super::{mcp, Dashboard};
+use super::{mcp, Dashboard, Local};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const SECRET: &str = "tok-0123456789-abcdef-SECRETVALUE";
-
-fn built_sidecar() -> Option<PathBuf> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
-    std::fs::read_dir(dir).ok()?.filter_map(Result::ok).map(|e| e.path()).find(|p| {
-        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("miot-dashboard-server-"))
-    })
-}
 
 /// Answers 200 with two rows to `Authorization: Bearer SECRET`, 401 otherwise.
 async fn fake_postgrest() -> u16 {
@@ -58,22 +48,17 @@ fn contains_secret(v: &Value) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn connections_round_trip_through_the_sidecar_without_leaking_the_secret() {
-    let Some(bin) = built_sidecar() else {
-        eprintln!("skipped: run node sidecar/build.mjs first");
-        return;
-    };
-    std::env::set_var("TRAMA_DASHBOARD_SERVER_BIN", &bin);
+async fn connections_round_trip_without_leaking_the_secret() {
     let dir = std::env::temp_dir().join(format!("trama-dashboard-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let state = Dashboard {
-        local: Sidecar::for_test(dir.clone(), "k".repeat(44)),
+        local: Local::for_test(dir.clone(), "k".repeat(44)),
         tests: Default::default(),
     };
     let port = fake_postgrest().await;
     let target = format!("http://127.0.0.1:{port}/rest/v1");
-    let client = state.client("local").await.unwrap();
+    let client = state.client("local").unwrap();
 
     let saved = connections::save(&client, &state.tests, SaveInput {
         id: None,
@@ -84,7 +69,6 @@ async fn connections_round_trip_through_the_sidecar_without_leaking_the_secret()
         target: target.clone(),
         credential: CredentialChange::Set { value: json!({ "kind": "BEARER", "token": SECRET }) },
     })
-    .await
     .unwrap();
     assert_eq!(saved.status, "ok");
     let summary = serde_json::to_value(&saved).unwrap();
@@ -92,7 +76,7 @@ async fn connections_round_trip_through_the_sidecar_without_leaking_the_secret()
     assert!(!contains_secret(&summary), "{summary}");
 
     let test = connections::test(&client, &state.tests, &saved.datasource.id).await.unwrap();
-    assert_eq!(test["success"], true, "{test}");
+    assert!(test.success, "{test:?}");
     files_without_secret(&dir);
 
     let listed = mcp::call(&state, "connection_list", &json!({})).await;
@@ -116,21 +100,21 @@ async fn connections_round_trip_through_the_sidecar_without_leaking_the_secret()
         target: target.clone(),
         credential: CredentialChange::Set { value: json!({ "kind": "BEARER", "token": "a-wrong-token-value" }) },
     })
-    .await
     .unwrap();
     assert_eq!(wrong.credential.as_ref().unwrap().reference, saved.credential.as_ref().unwrap().reference);
     let failed = mcp::call(&state, "connection_test", &json!({ "id": saved.datasource.id })).await;
     assert_eq!(failed["ok"]["success"], false, "{failed}");
     assert_eq!(failed["ok"]["status"], 401);
-    let after = connections::list(&client, &state.tests).await.unwrap();
+    let after = connections::list(&client, &state.tests).unwrap();
     assert_eq!(after.iter().find(|c| c.datasource.id == saved.datasource.id).unwrap().status, "test_failed");
 
-    connections::delete(&client, &state.tests, &saved.datasource.id).await.unwrap();
-    connections::delete(&client, &state.tests, &pending_id).await.unwrap();
-    assert!(connections::list(&client, &state.tests).await.unwrap().is_empty());
-    assert!(client.credentials().await.unwrap().is_empty());
+    connections::delete(&client, &state.tests, &saved.datasource.id).unwrap();
+    connections::delete(&client, &state.tests, &pending_id).unwrap();
+    assert!(connections::list(&client, &state.tests).unwrap().is_empty());
+    assert!(client.credentials().unwrap().is_empty());
 
-    state.local.stop();
+    drop(client);
+    drop(state);
     files_without_secret(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
