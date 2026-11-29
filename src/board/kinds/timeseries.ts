@@ -1,0 +1,390 @@
+import { bisector, extent } from "d3-array";
+import { scaleLinear, scaleTime } from "d3-scale";
+import { line } from "d3-shape";
+import { timeFormatDefaultLocale, type TimeLocaleDefinition } from "d3-time-format";
+import esES from "d3-time-format/locale/es-ES";
+import { z } from "zod";
+import { decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
+import { approach, clamp, easeOutCubic } from "../motion";
+import { THEME } from "../../theme";
+import { fit, font, message, seriesColor, sparkline } from "./draw";
+import type { Frame, LiveKind } from "./types";
+
+timeFormatDefaultLocale(esES as unknown as TimeLocaleDefinition);
+
+const spec = z.strictObject({
+  time: z.string().min(1),
+  value: z.string().min(1),
+  series: z.string().min(1).nullable().default(null),
+  label: z.string().max(80).default(""),
+  unit: z.string().max(16).default(""),
+});
+
+export type TimeSeriesSpec = z.output<typeof spec>;
+
+interface Point {
+  t: number;
+  v: number | null;
+  /** Seconds when the point arrived; -Infinity for points of the first reading. */
+  born: number;
+  /** Value the point grows from while it enters. */
+  from: number;
+}
+
+interface Series {
+  key: string;
+  points: Point[];
+  /** Time step above which the line breaks. */
+  gap: number;
+}
+
+interface Domain {
+  lo: number;
+  hi: number;
+  tlo: number;
+  thi: number;
+}
+
+export interface TimeSeriesModel {
+  series: Series[];
+  x: Domain;
+  y: Domain;
+  decimals: number;
+  missing: string | null;
+  rows: number;
+}
+
+const ENTER_S = 0.5;
+const PAD = { left: 40, right: 12, top: 6, bottom: 20 };
+const byTime = bisector((p: Point) => p.t).left;
+
+function median(xs: number[]): number {
+  if (!xs.length) return Infinity;
+  const s = xs.slice().sort((a, b) => a - b);
+  return s[s.length >> 1];
+}
+
+function groups(r: Reading, s: TimeSeriesSpec): Map<string, { t: number; v: number | null }[]> {
+  const out = new Map<string, Map<number, number | null>>();
+  for (const row of r.rows) {
+    const t = toTime(row[s.time]);
+    if (t === null) continue;
+    const key = s.series ? String(row[s.series] ?? "—") : "";
+    let g = out.get(key);
+    if (!g) out.set(key, (g = new Map()));
+    g.set(t, toNumber(row[s.value]));
+  }
+  return new Map([...out].map(([k, g]) => [k, [...g].map(([t, v]) => ({ t, v })).sort((a, b) => a.t - b.t)]));
+}
+
+function domain(prev: Domain | undefined, lo: number, hi: number): Domain {
+  return prev ? { ...prev, tlo: lo, thi: hi } : { lo, hi, tlo: lo, thi: hi };
+}
+
+function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now: number): TimeSeriesModel {
+  const missing = [s.time, s.value, s.series].find((c) => c && !r.columns.includes(c));
+  if (missing) {
+    return { series: [], x: domain(undefined, 0, 1), y: domain(undefined, 0, 1), decimals: 0, missing, rows: r.rows.length };
+  }
+  const old = new Map(prev?.series.map((x) => [x.key, x]) ?? []);
+  let decimals = 0;
+  for (const row of r.rows.slice(-50)) decimals = Math.max(decimals, decimalsOf(row[s.value]));
+  const series: Series[] = [];
+  for (const [key, raw] of groups(r, s)) {
+    const before = old.get(key);
+    const known = new Map(before?.points.map((p) => [p.t, p]) ?? []);
+    const lastT = before?.points.at(-1)?.t ?? Infinity;
+    let carry = raw.find((p) => p.v !== null)?.v ?? 0;
+    const points = raw.map((p) => {
+      const seen = known.get(p.t);
+      const entering = !seen && !!prev && p.t > lastT;
+      const point: Point = { t: p.t, v: p.v, born: seen ? seen.born : entering ? now : -Infinity, from: seen ? seen.from : carry };
+      if (p.v !== null) carry = p.v;
+      return point;
+    });
+    const steps = points.slice(1).map((p, i) => p.t - points[i].t);
+    series.push({ key, points, gap: 3 * median(steps) });
+  }
+  series.sort((a, b) => a.key.localeCompare(b.key, "es"));
+  const all = series.flatMap((x) => x.points);
+  let [tlo, thi] = extent(all, (p) => p.t) as [number | undefined, number | undefined];
+  if (tlo === undefined || thi === undefined) tlo = thi = Date.now();
+  if (tlo === thi) { tlo -= 30_000; thi += 30_000; }
+  let [vlo, vhi] = extent(all, (p) => p.v ?? undefined) as [number | undefined, number | undefined];
+  if (vlo === undefined || vhi === undefined) { vlo = 0; vhi = 1; }
+  if (vlo === vhi) { vlo -= 1; vhi += 1; }
+  const [ylo, yhi] = scaleLinear().domain([vlo, vhi]).nice(4).domain();
+  return { series, x: domain(prev?.x, tlo, thi), y: domain(prev?.y, ylo, yhi), decimals, missing: null, rows: r.rows.length };
+}
+
+function stepDomain(d: Domain, f: Frame): boolean {
+  if (f.reduced) {
+    d.lo = d.tlo;
+    d.hi = d.thi;
+    return false;
+  }
+  d.lo = approach(d.lo, d.tlo, 7, f.dt);
+  d.hi = approach(d.hi, d.thi, 7, f.dt);
+  const eps = (d.thi - d.tlo) * 0.0005;
+  if (Math.abs(d.lo - d.tlo) < eps && Math.abs(d.hi - d.thi) < eps) {
+    d.lo = d.tlo;
+    d.hi = d.thi;
+    return false;
+  }
+  return true;
+}
+
+const shown = (p: Point, f: Frame) => {
+  if (p.v === null) return null;
+  const k = f.reduced ? 1 : clamp((f.t - p.born) / ENTER_S, 0, 1);
+  return k >= 1 ? p.v : p.from + (p.v - p.from) * easeOutCubic(k);
+};
+
+/** Points to draw in [lo, hi] plus one on each side, reduced to a min and a max per pixel column when dense. */
+function visible(points: Point[], lo: number, hi: number, columns: number): Point[] {
+  const a = Math.max(0, byTime(points, lo) - 1);
+  const b = Math.min(points.length, byTime(points, hi) + 1);
+  const slice = points.slice(a, b);
+  if (slice.length <= columns * 2) return slice;
+  const out: Point[] = [];
+  const span = (hi - lo) / columns || 1;
+  let i = 0;
+  while (i < slice.length) {
+    const bucket = Math.floor((slice[i].t - lo) / span);
+    let min = slice[i], max = slice[i], j = i;
+    for (; j < slice.length && Math.floor((slice[j].t - lo) / span) === bucket; j++) {
+      const v = slice[j].v;
+      if (v === null) continue;
+      if (min.v === null || v < min.v) min = slice[j];
+      if (max.v === null || v > max.v) max = slice[j];
+    }
+    if (min === max) out.push(min);
+    else out.push(...(min.t < max.t ? [min, max] : [max, min]));
+    i = j;
+  }
+  return out;
+}
+
+const valueText = (v: number, m: TimeSeriesModel, s: TimeSeriesSpec) => `${formatNumber(v, m.decimals)}${s.unit ? ` ${s.unit}` : ""}`;
+
+function lastValue(m: TimeSeriesModel): { v: number; t: number; key: string } | null {
+  for (const x of m.series) {
+    for (let i = x.points.length - 1; i >= 0; i--) {
+      const p = x.points[i];
+      if (p.v !== null) return { v: p.v, t: p.t, key: x.key };
+    }
+  }
+  return null;
+}
+
+function plotBox(f: Frame, legend: boolean) {
+  const b = f.body;
+  const top = b.y + PAD.top + (legend ? 16 : 0);
+  return { x: b.x + PAD.left, y: top, w: Math.max(10, b.w - PAD.left - PAD.right), h: Math.max(10, b.y + b.h - PAD.bottom - top) };
+}
+
+function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
+  const pad = Math.max(10, f.h * 0.08);
+  const last = lastValue(m);
+  const labelSize = clamp(f.h * 0.11, 10, 40);
+  ctx.font = font(labelSize, 600);
+  ctx.fillStyle = THEME.muted;
+  ctx.textBaseline = "top";
+  ctx.fillText(fit(ctx, kind.title(s), f.w - pad * 2 - labelSize), pad, pad);
+  const size = clamp(Math.min(f.h * 0.3, f.w * 0.15), 12, 160);
+  ctx.font = font(size, 650);
+  ctx.fillStyle = THEME.ink;
+  ctx.fillText(fit(ctx, last ? valueText(last.v, m, s) : "—", f.w - pad * 2), pad, pad + labelSize * 1.3);
+  const box = { x: pad, y: f.h * 0.62, w: f.w - pad * 2, h: f.h * 0.38 - pad };
+  m.series.forEach((x, i) => {
+    const pts = visible(x.points, m.x.tlo, m.x.thi, 60);
+    sparkline(ctx, pts.map((p) => shown(p, f)), box, seriesColor(i), Math.max(1.5, 2 * f.px));
+  });
+}
+
+function hovered(m: TimeSeriesModel, f: Frame) {
+  if (!f.hover || f.lod !== "near") return null;
+  const box = plotBox(f, m.series.length > 1);
+  const { x: hx, y: hy } = f.hover;
+  if (hx < box.x || hx > box.x + box.w || hy < box.y || hy > box.y + box.h) return null;
+  const x = scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]);
+  const at = x.invert(hx).getTime();
+  let best: Point | null = null;
+  for (const sr of m.series) {
+    const i = byTime(sr.points, at);
+    for (const p of [sr.points[i - 1], sr.points[i]]) {
+      if (p && (!best || Math.abs(p.t - at) < Math.abs(best.t - at))) best = p;
+    }
+  }
+  if (!best) return null;
+  const t = best.t;
+  const values = m.series.map((sr, i) => ({ key: sr.key, color: seriesColor(i), p: sr.points.find((p) => p.t === t) ?? null }));
+  return { t, values, box, x };
+}
+
+function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
+  const legend = m.series.length > 1;
+  const box = plotBox(f, legend);
+  const x = scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]);
+  const y = scaleLinear().domain([m.y.lo, m.y.hi]).range([box.y + box.h, box.y]);
+  const line1 = f.px;
+
+  ctx.font = font(10.5);
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "right";
+  ctx.lineWidth = line1;
+  for (const v of y.ticks(4)) {
+    const yy = Math.round(y(v) / line1) * line1;
+    ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.06)`;
+    ctx.beginPath();
+    ctx.moveTo(box.x, yy);
+    ctx.lineTo(box.x + box.w, yy);
+    ctx.stroke();
+    ctx.fillStyle = THEME.faint;
+    ctx.fillText(Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2)), box.x - 6, yy);
+  }
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  const ticks = x.ticks(Math.max(2, Math.floor(box.w / 90)));
+  const label = x.tickFormat();
+  for (const tk of ticks) ctx.fillText(label(tk), x(tk), box.y + box.h + 6);
+  ctx.textAlign = "left";
+
+  if (legend) {
+    let lx = box.x;
+    ctx.font = font(10.5, 600);
+    ctx.textBaseline = "middle";
+    m.series.forEach((sr, i) => {
+      if (lx > box.x + box.w - 30) return;
+      ctx.fillStyle = seriesColor(i);
+      ctx.fillRect(lx, f.body.y + PAD.top + 4, 8, 3);
+      ctx.fillStyle = THEME.muted;
+      const text = fit(ctx, sr.key, 110);
+      ctx.fillText(text, lx + 12, f.body.y + PAD.top + 5);
+      lx += 22 + ctx.measureText(text).width;
+    });
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y - 4, box.w + 4, box.h + 8);
+  ctx.clip();
+  const columns = Math.max(16, Math.floor(box.w / f.px));
+  m.series.forEach((sr, i) => {
+    const pts = visible(sr.points, m.x.lo, m.x.hi, columns);
+    const color = seriesColor(i);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.75 * Math.min(1.5, Math.max(0.75, f.px));
+    ctx.lineJoin = "round";
+    if (pts.length === 1 && pts[0].v !== null) {
+      ctx.beginPath();
+      ctx.arc(x(pts[0].t), y(shown(pts[0], f)!), 3, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    const withBreaks: (Point | null)[] = [];
+    pts.forEach((p, j) => {
+      if (j > 0 && p.t - pts[j - 1].t > sr.gap) withBreaks.push(null);
+      withBreaks.push(p);
+    });
+    ctx.beginPath();
+    line<Point | null>()
+      .defined((p) => p !== null && p.v !== null)
+      .x((p) => x(p!.t))
+      .y((p) => y(shown(p!, f)!))
+      .context(ctx)(withBreaks);
+    ctx.stroke();
+    const end = [...pts].reverse().find((p) => p.v !== null);
+    if (end) {
+      ctx.beginPath();
+      ctx.arc(x(end.t), y(shown(end, f)!), 2.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  ctx.restore();
+
+  const h = hovered(m, f);
+  if (h) {
+    const cx = h.x(h.t);
+    ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.3)`;
+    ctx.lineWidth = line1;
+    ctx.beginPath();
+    ctx.moveTo(cx, box.y);
+    ctx.lineTo(cx, box.y + box.h);
+    ctx.stroke();
+    const lines = [formatTime(h.t)];
+    for (const v of h.values) {
+      if (!v.p || v.p.v === null) continue;
+      ctx.fillStyle = v.color;
+      ctx.beginPath();
+      ctx.arc(cx, y(v.p.v), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      lines.push(`${v.key ? `${v.key}: ` : ""}${valueText(v.p.v, m, s)}`);
+    }
+    ctx.font = font(11, 600);
+    const tw = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
+    const th = lines.length * 16 + 8;
+    const tx = cx + 10 + tw > box.x + box.w ? cx - 10 - tw : cx + 10;
+    const ty = clamp(f.hover!.y - th / 2, box.y, box.y + box.h - th);
+    ctx.fillStyle = THEME.inverse;
+    ctx.beginPath();
+    ctx.roundRect(tx, ty, tw, th, 6);
+    ctx.fill();
+    ctx.fillStyle = THEME.onInverse;
+    ctx.textBaseline = "top";
+    lines.forEach((l, i) => ctx.fillText(l, tx + 8, ty + 6 + i * 16));
+  }
+}
+
+function draw(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): boolean {
+  if (m.missing) {
+    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    return false;
+  }
+  if (!m.series.length) {
+    message(ctx, "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(f.h * 0.12, 12, 40) : 12);
+    return false;
+  }
+  const movingX = stepDomain(m.x, f);
+  const moving = stepDomain(m.y, f) || movingX;
+  const entering = !f.reduced && m.series.some((sr) => sr.points.length && f.t - sr.points[sr.points.length - 1].born < ENTER_S);
+  if (f.lod === "far") drawFar(ctx, m, s, f);
+  else drawNear(ctx, m, s, f);
+  return moving || entering;
+}
+
+export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
+  id: "timeseries",
+  label: "Serie de tiempo",
+  icon: "M2 12.5 5.5 8l3 2.5L14 3.5M2 14.5h12",
+  roles: [
+    { id: "time", label: "Tiempo", type: "time", required: true },
+    { id: "value", label: "Valor", type: "number", required: true },
+    { id: "series", label: "Series", type: "text", required: false },
+  ],
+  schema: spec,
+  migrate: (raw) => raw,
+  size: { w: 420, h: 240 },
+  title: (s) => s.label || s.value,
+  update,
+  draw,
+  hit(m, _s, f, p) {
+    const h = hovered(m, { ...f, hover: p });
+    return h ? String(h.t) : null;
+  },
+  summary(m, s) {
+    const name = `Serie de tiempo «${kind.title(s)}»`;
+    if (m.missing) return `${name}: falta la columna «${m.missing}».`;
+    const points = m.series.reduce((n, sr) => n + sr.points.length, 0);
+    if (!points) return `${name}: sin datos.`;
+    const range = `de ${formatTime(m.x.tlo)} a ${formatTime(m.x.thi)}`;
+    const lasts = m.series.slice(0, 3).flatMap((sr) => {
+      const p = [...sr.points].reverse().find((q) => q.v !== null);
+      return p ? [`${sr.key ? `${sr.key} ` : ""}${valueText(p.v!, m, s)}`] : [];
+    });
+    const more = m.series.length > 3 ? ` y ${m.series.length - 3} series más` : "";
+    const count = m.series.length > 1 ? `${m.series.length} series, ` : "";
+    return `${name}: ${count}${points} puntos ${range}; último ${lasts.join(", ")}${more}.`;
+  },
+};

@@ -1,0 +1,58 @@
+import type { z } from "zod";
+import type { Reading } from "../../live/data";
+
+export type RoleId = "time" | "value" | "series";
+
+export interface RoleDef {
+  id: RoleId;
+  label: string;
+  /** Column type the role takes; "text" accepts any column. */
+  type: "time" | "number" | "text";
+  required: boolean;
+}
+
+export type Lod = "far" | "near";
+
+/** What a kind draws into: node-local world units, (0, 0) at the node's top-left. */
+export interface Frame {
+  w: number;
+  h: number;
+  /** Area below the header in near view; the whole node in far view. */
+  body: { x: number; y: number; w: number; h: number };
+  /** One screen pixel in world units. */
+  px: number;
+  lod: Lod;
+  /** Seconds, from performance.now. */
+  t: number;
+  dt: number;
+  reduced: boolean;
+  /** Pointer in node-local units while it is over the node in near view. */
+  hover: { x: number; y: number } | null;
+}
+
+/**
+ * One way to show a query's rows on the board. A kind is a module in this
+ * folder plus one line in the registry (index.ts).
+ */
+export interface LiveKind<S extends Record<string, unknown> = Record<string, unknown>, M = unknown> {
+  id: string;
+  label: string;
+  /** SVG path in a 16 x 16 box, for menus. */
+  icon: string;
+  roles: RoleDef[];
+  /** Spec with defaults; unknown fields are refused. */
+  schema: z.ZodType<S>;
+  /** Upgrades a stored spec of an older shape; returns it unchanged when current. */
+  migrate(spec: Record<string, unknown>): Record<string, unknown>;
+  /** Default size of a new node. */
+  size: { w: number; h: number };
+  title(spec: S): string;
+  /** Builds the drawing model from the next reading, keeping what it can of `prev` so changes animate. */
+  update(prev: M | null, next: Reading, spec: S, t: number): M;
+  /** Draws the model; returns true while it is still animating. */
+  draw(ctx: CanvasRenderingContext2D, model: M, spec: S, frame: Frame): boolean;
+  /** Key of what is under the pointer (a point, a value), or null; the view redraws when it changes. */
+  hit(model: M, spec: S, frame: Frame, p: { x: number; y: number }): string | null;
+  /** One line of text describing what the node shows, for the agent and assistive tech. */
+  summary(model: M, spec: S): string;
+}

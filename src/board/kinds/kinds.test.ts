@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import { detectRoles, profile, toNumber, toTime, type Reading } from "../../live/data";
+import { KINDS, kindOf, mapSpec, parseSpec } from ".";
+import { kind as indicator, type IndicatorSpec } from "./indicator";
+import { kind as timeseries, type TimeSeriesSpec } from "./timeseries";
+
+const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({
+  columns,
+  rows,
+  at: "2026-11-29T10:00:00Z",
+  rowCount: rows.length,
+  truncated: false,
+});
+
+const minute = (i: number) => new Date(Date.UTC(2026, 10, 29, 10, i)).toISOString();
+
+describe("cell values", () => {
+  it("reads numeric text and ISO dates", () => {
+    expect(toNumber("12.50")).toBe(12.5);
+    expect(toNumber(" -3 ")).toBe(-3);
+    expect(toNumber("12,50")).toBeNull();
+    expect(toNumber("")).toBeNull();
+    expect(toTime("2026-11-29T10:00:00Z")).toBe(Date.UTC(2026, 10, 29, 10));
+    expect(toTime("2026-11-29 10:00:00+00")).toBe(Date.UTC(2026, 10, 29, 10));
+    expect(toTime("2026-11-29")).not.toBeNull();
+    expect(toTime("12")).toBeNull();
+    expect(toTime(1_700_000_000_000)).toBeNull();
+  });
+
+  it("profiles columns and picks the first time, the first number and a series when times repeat", () => {
+    const r = reading([
+      { id: 1, sala: "A", ts: minute(0), temp: "12.50" },
+      { id: 2, sala: "B", ts: minute(0), temp: "13.00" },
+      { id: 3, sala: "A", ts: minute(1), temp: "12.75" },
+    ]);
+    expect(profile(r).map((c) => c.type)).toEqual(["number", "text", "time", "number"]);
+    expect(detectRoles(r)).toEqual({ time: "ts", value: "id", series: "sala" });
+  });
+});
+
+describe("kind registry", () => {
+  it("has unique ids and specs with defaults", () => {
+    expect(new Set(KINDS.map((k) => k.id)).size).toBe(KINDS.length);
+    expect(parseSpec("timeseries", { time: "ts", value: "v" })).toEqual({ spec: { time: "ts", value: "v", series: null, label: "", unit: "" } });
+    expect(parseSpec("indicator", { value: "v" })).toMatchObject({ spec: { value: "v", time: null, sparkline: true, decimals: null } });
+  });
+
+  it("refuses unknown fields, missing roles and unknown kinds", () => {
+    expect(parseSpec("timeseries", { time: "ts", value: "v", color: "red" })).toHaveProperty("problem");
+    expect(parseSpec("timeseries", { value: "v" })).toHaveProperty("problem");
+    expect(parseSpec("pie", {})).toHaveProperty("problem");
+  });
+
+  it("maps a spec between kinds by shared fields and fills required roles from the columns", () => {
+    const ts = { time: "ts", value: "temp", series: "sala", label: "Temperatura", unit: "°C" };
+    expect(mapSpec(ts, "indicator")).toEqual({ spec: { value: "temp", time: "ts", label: "Temperatura", unit: "°C", sparkline: true, decimals: null } });
+    const ind = { value: "temp", time: null, label: "", unit: "", sparkline: true, decimals: null };
+    const r = reading([{ ts: minute(0), temp: "1" }]);
+    expect(mapSpec(ind, "timeseries", r)).toMatchObject({ spec: { time: "ts", value: "temp" } });
+    expect(mapSpec(ind, "timeseries")).toHaveProperty("problem");
+  });
+});
+
+const tsSpec = (over: Partial<TimeSeriesSpec> = {}): TimeSeriesSpec => ({ time: "ts", value: "v", series: null, label: "", unit: "", ...over });
+
+describe("time series", () => {
+  it("handles empty results, a single point and a missing column", () => {
+    expect(timeseries.summary(timeseries.update(null, reading([], ["ts", "v"]), tsSpec(), 0), tsSpec())).toMatch(/sin datos/);
+    const one = timeseries.update(null, reading([{ ts: minute(0), v: "4.25" }]), tsSpec(), 0);
+    expect(one.series[0].points).toHaveLength(1);
+    expect(one.x.thi - one.x.tlo).toBe(60_000);
+    expect(timeseries.update(null, reading([{ ts: minute(0) }]), tsSpec(), 0).missing).toBe("v");
+  });
+
+  it("keeps nulls as gaps and reads decimals from text", () => {
+    const m = timeseries.update(null, reading([{ ts: minute(0), v: "1.50" }, { ts: minute(1), v: null }, { ts: minute(2), v: "2.00" }]), tsSpec(), 0);
+    expect(m.series[0].points.map((p) => p.v)).toEqual([1.5, null, 2]);
+    expect(m.decimals).toBe(2);
+    expect(timeseries.summary(m, tsSpec({ unit: "°C" }))).toContain("último 2,00 °C");
+  });
+
+  it("animates only points newer than the previous reading", () => {
+    const first = timeseries.update(null, reading([{ ts: minute(0), v: 1 }, { ts: minute(1), v: 2 }]), tsSpec(), 5);
+    expect(first.series[0].points.every((p) => p.born === -Infinity)).toBe(true);
+    const next = timeseries.update(first, reading([{ ts: minute(1), v: 2 }, { ts: minute(2), v: 3 }]), tsSpec(), 9);
+    expect(next.series[0].points.map((p) => p.born)).toEqual([-Infinity, 9]);
+    expect(next.series[0].points[1].from).toBe(2);
+    expect(next.x.lo).toBe(first.x.lo);
+    expect(next.x.thi).toBe(Date.parse(minute(2)));
+  });
+
+  it("splits rows by the series column", () => {
+    const r = reading([{ ts: minute(0), s: "b", v: 1 }, { ts: minute(0), s: "a", v: 2 }, { ts: minute(1), s: "a", v: 3 }]);
+    const m = timeseries.update(null, r, tsSpec({ series: "s" }), 0);
+    expect(m.series.map((x) => [x.key, x.points.length])).toEqual([["a", 2], ["b", 1]]);
+  });
+
+  it("builds a model of 5,000 rows quickly", () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => ({ ts: new Date(Date.UTC(2026, 0, 1) + i * 10_000).toISOString(), v: (Math.sin(i / 50) * 10).toFixed(2) }));
+    const t0 = performance.now();
+    const m = timeseries.update(null, reading(rows), tsSpec(), 0);
+    timeseries.update(m, reading(rows), tsSpec(), 1);
+    expect(performance.now() - t0).toBeLessThan(250);
+    expect(m.series[0].points).toHaveLength(5000);
+  });
+});
+
+const indSpec = (over: Partial<IndicatorSpec> = {}): IndicatorSpec => ({ value: "v", time: null, label: "Pedidos", unit: "", sparkline: true, decimals: null, ...over });
+
+describe("indicator", () => {
+  it("compares with the previous reading and counts from the old value", () => {
+    const a = indicator.update(null, reading([{ v: "10" }]), indSpec(), 1);
+    expect(a).toMatchObject({ value: 10, previous: null, from: null });
+    const b = indicator.update(a, reading([{ v: "12" }]), indSpec(), 2);
+    expect(b).toMatchObject({ value: 12, previous: 10, from: 10, changedAt: 2 });
+    expect(indicator.summary(b, indSpec())).toBe("Indicador «Pedidos»: 12, ▲ +2 (20,0 %) frente a la lectura anterior.");
+  });
+
+  it("uses the latest row by time and the row before it", () => {
+    const r = reading([{ ts: minute(2), v: "3.5" }, { ts: minute(0), v: "1.0" }, { ts: minute(1), v: "2.0" }]);
+    const m = indicator.update(null, r, indSpec({ time: "ts" }), 0);
+    expect(m).toMatchObject({ value: 3.5, previous: 2, decimals: 1 });
+    expect(m.spark).toEqual([1, 2, 3.5]);
+  });
+
+  it("is registered", () => {
+    expect(kindOf("indicator")).toBe(indicator);
+  });
+});
