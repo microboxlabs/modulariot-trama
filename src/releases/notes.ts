@@ -18,7 +18,7 @@ export function compareVersions(a: string, b: string): number {
 }
 
 export function parseNote(version: string, text: string): ReleaseNote {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const lines = text.replaceAll("\r\n", "\n").split("\n");
   if (lines[0]?.startsWith("# ")) lines.shift();
   const date = lines.find((l) => l.startsWith("### Fecha:"))?.slice("### Fecha:".length).trim() ?? null;
   const body = lines.filter((l) => !l.startsWith("### Fecha:")).join("\n").trim();
@@ -28,7 +28,7 @@ export function parseNote(version: string, text: string): ReleaseNote {
 /** Notes bundled with the app, newest first. */
 export function bundledNotes(source: Record<string, string> = files): ReleaseNote[] {
   return Object.entries(source)
-    .map(([path, text]) => [path.match(/v(\d+\.\d+\.\d+)\.md$/)?.[1], text] as const)
+    .map(([path, text]) => [/v(\d+\.\d+\.\d+)\.md$/.exec(path)?.[1], text] as const)
     .filter((entry): entry is readonly [string, string] => !!entry[0])
     .map(([version, text]) => parseNote(version, text))
     .sort((a, b) => compareVersions(b.version, a.version));

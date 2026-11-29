@@ -22,7 +22,7 @@ interface Props {
   onCheckUpdates?: () => void;
 }
 
-export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Props) {
+export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -125,7 +125,7 @@ interface MenuProps {
   onSignOut: () => void;
 }
 
-function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: MenuProps) {
+function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
 

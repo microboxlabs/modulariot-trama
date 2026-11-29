@@ -20,7 +20,7 @@ export async function withRetry(call, { attempts = 5, delay = 2000, sleep = wait
     } catch (e) {
       if (i >= attempts) throw e;
     }
-    await sleep(delay * 2 ** (i - 1));
+    await sleep(delay * 2 ** (i - 1)); // NOSONAR: retries are sequential by design
   }
 }
 
@@ -30,7 +30,7 @@ async function failure(res, what) {
 }
 
 export async function publishToServer({ server, token, version, dir, fetch = globalThis.fetch, sleep = wait, log = console.log }) {
-  if (!/^https:\/\//.test(server) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(server)) throw new Error(`Server must be https: ${server}`);
+  if (!server.startsWith("https://") && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(server)) throw new Error(`Server must be https: ${server}`);
   if (!token) throw new Error("TRAMA_RELEASE_TOKEN is empty");
   const base = server.replace(/\/$/, "");
   const names = readdirSync(dir).filter((n) => !n.startsWith(".")).sort((a, b) => (a === "latest.json") - (b === "latest.json") || a.localeCompare(b));
@@ -49,7 +49,7 @@ export async function publishToServer({ server, token, version, dir, fetch = glo
       log(`${version} is already published; checking it`);
       return verify({ base, version, dir, dmg, fetch, sleep });
     }
-    if (res.status !== 201) throw await failure(res, `upload ${name}`);
+    if (res.status !== 201) throw await failure(res, `upload ${name}`); // NOSONAR: uploads run in order, latest.json last
     log(`uploaded ${name} (${bytes.length} bytes)`);
   }
 
@@ -75,10 +75,11 @@ export async function verify({ base, version, dir, dmg, fetch = globalThis.fetch
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
-  publishToServer({ server: args.server, token: process.env.TRAMA_RELEASE_TOKEN, version: args.version, dir: args.dir })
-    .then((r) => console.log(`ok: ${args.server}/downloads/latest.json is ${r.version}; ${r.dmg} answers range requests`))
-    .catch((e) => {
-      console.error(e instanceof Error ? e.message : String(e));
-      process.exit(1);
-    });
+  try {
+    const r = await publishToServer({ server: args.server, token: process.env.TRAMA_RELEASE_TOKEN, version: args.version, dir: args.dir });
+    console.log(`ok: ${args.server}/downloads/latest.json is ${r.version}; ${r.dmg} answers range requests`);
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
 }

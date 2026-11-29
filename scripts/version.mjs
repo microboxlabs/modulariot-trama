@@ -23,8 +23,8 @@ function packageVersion(toml) {
 }
 
 function lockVersion(lock, name) {
-  const escaped = name.replace(/[-]/g, "\\-");
-  return lock.match(new RegExp(`\\[\\[package\\]\\]\\nname = "${escaped}"\\nversion = "([^"]+)"`))?.[1];
+  const escaped = name.replaceAll("-", String.raw`\-`);
+  return new RegExp(String.raw`\[\[package\]\]\nname = "${escaped}"\nversion = "([^"]+)"`).exec(lock)?.[1];
 }
 
 /** Every place that holds the version, and what it holds now. */
@@ -61,7 +61,7 @@ export function set(root, version) {
   if (!SEMVER.test(version)) throw new Error(`"${version}" is not X.Y.Z`);
   const pkgPath = join(root, "package.json");
   const pkg = read(root, "package.json");
-  writeFileSync(pkgPath, pkg.replace(/^(\s*"version":\s*")[^"]+(")/m, `$1${version}$2`));
+  writeFileSync(pkgPath, pkg.replace(/^([^\S\n\r\u2028\u2029]*"version":\s*")[^"]+(")/m, `$1${version}$2`));
   for (const { manifest } of crates) {
     const toml = read(root, manifest);
     const next = toml.replace(/^(\[package\]\n[\s\S]*?^version = ")[^"]+(")/m, `$1${version}$2`);
@@ -69,7 +69,7 @@ export function set(root, version) {
   }
   let lock = read(root, "src-tauri/Cargo.lock");
   for (const { name } of crates) {
-    lock = lock.replace(new RegExp(`(\\[\\[package\\]\\]\\nname = "${name}"\\nversion = ")[^"]+(")`), `$1${version}$2`);
+    lock = lock.replace(new RegExp(String.raw`(\[\[package\]\]\nname = "${name}"\nversion = ")[^"]+(")`), `$1${version}$2`);
   }
   writeFileSync(join(root, "src-tauri/Cargo.lock"), lock);
 }

@@ -26,8 +26,8 @@ const LABELS = {
   mejoras: ["ui/ux", "ui", "ux", "performance", "accessibility", "localization", "compatibility"],
 };
 const PREFIXES = { correcciones: ["fix", "bug"], novedades: ["feat"], mejoras: ["perf", "refactor", "style"] };
-const INTERNAL_PREFIXES = ["chore", "test", "ci", "build", "docs"];
-const SKIP_LABELS = ["duplicate", "invalid", "wontfix"];
+const INTERNAL_PREFIXES = new Set(["chore", "test", "ci", "build", "docs"]);
+const SKIP_LABELS = new Set(["duplicate", "invalid", "wontfix"]);
 
 const prefixOf = (title) => title.match(/^\s*(?:\[[^\]]*\]\s*)*([a-z]+)(?:\([^)]*\))?!?:/i)?.[1]?.toLowerCase() ?? null;
 
@@ -43,7 +43,7 @@ export function cleanTitle(title) {
 /** Section key for an issue, or null when it does not belong in user-facing notes. */
 export function classify(issue) {
   const labels = issue.labels.map((l) => l.toLowerCase());
-  if (labels.some((l) => SKIP_LABELS.includes(l))) return null;
+  if (labels.some((l) => SKIP_LABELS.has(l))) return null;
   const prefix = prefixOf(issue.title);
   for (const key of ["correcciones", "novedades", "mejoras"]) {
     if (labels.some((l) => LABELS[key].includes(l))) return key;
@@ -51,18 +51,18 @@ export function classify(issue) {
   for (const key of ["correcciones", "novedades", "mejoras"]) {
     if (prefix && PREFIXES[key].includes(prefix)) return key;
   }
-  if (prefix && INTERNAL_PREFIXES.includes(prefix)) return null;
+  if (prefix && INTERNAL_PREFIXES.has(prefix)) return null;
   return "otros";
 }
 
 /** First paragraph of the issue body (the bot puts the PR summary there), without links or numbers. */
 export function summary(body, max = 320) {
-  const intro = (body ?? "").replace(/\r\n/g, "\n").split(/\n#{1,6}\s/)[0];
+  const intro = (body ?? "").replaceAll("\r\n", "\n").split(/\n#{1,6}\s/)[0];
   const paragraph = intro.split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !p.startsWith("<!--")) ?? "";
   let text = paragraph
     .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/\s*\((?:[\w.-]+\/[\w.-]+)?#\d+\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)|\[[^\]]*/g, (m, label) => label ?? m)
+    .replace(/(?<!\s)\s*\((?:[\w.-]+\/[\w.-]+)?#\d+\)/g, "")
     .replace(/https?:\/\/\S+/g, "")
     .replace(/(^|\s)(?:[\w.-]+\/[\w.-]+)?#\d+\b/g, "$1")
     .replace(/^[-*]\s+/gm, "")
@@ -77,9 +77,9 @@ export function summary(body, max = 320) {
 }
 
 export function versionOf(milestone) {
-  const version = milestone.match(/(\d+\.\d+\.\d+)\s*$/)?.[1];
-  if (!version) throw new Error(`Milestone "${milestone}" does not end in X.Y.Z`);
-  return version;
+  const parts = milestone.trimEnd().split(/[^\d.]/).at(-1).split(".").slice(-3);
+  if (parts.length < 3 || !parts.every(Boolean)) throw new Error(`Milestone "${milestone}" does not end in X.Y.Z`);
+  return parts.join(".");
 }
 
 /** Splits milestone issues into note sections and the lists the owner should look at. */
@@ -152,7 +152,7 @@ export function body(root, version) {
 }
 
 function gh(args) {
-  return JSON.parse(execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+  return JSON.parse(execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })); // NOSONAR: dev script runs the gh CLI from the user's PATH
 }
 
 /** Issues and merged PRs of the milestone, read with `gh` (read-only). */

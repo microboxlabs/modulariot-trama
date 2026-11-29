@@ -29,7 +29,7 @@ export function UpdatePrompt({ updater, blocker, save }: Readonly<Props>) {
   const blocked = confirming ? blocker() : null;
   return (
     <>
-      <div className="update-card" role="status">
+      <output className="update-card">
         {state.status === "checking" && <span>Buscando actualizaciones…</span>}
         {state.status === "current" && <span>Tienes la versión más reciente ({__APP_VERSION__}).</span>}
         {state.status === "error" && (
@@ -48,7 +48,7 @@ export function UpdatePrompt({ updater, blocker, save }: Readonly<Props>) {
         {state.status === "installing" && (
           <span>Descargando Trama {state.update.version}…{percent(state.received, state.total)}</span>
         )}
-      </div>
+      </output>
       {confirming && state.status === "available" && (
         <Modal
           label={`Actualizar a Trama ${state.update.version}`}

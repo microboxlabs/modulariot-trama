@@ -26,13 +26,15 @@ function message(error: unknown) {
 
 export class Updater {
   private state: UpdateState = { status: "idle" };
-  private listeners = new Set<() => void>();
+  private readonly listeners = new Set<() => void>();
   constructor(private readonly backend: UpdateBackend | null) {}
 
   get = () => this.state;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   };
   private set(state: UpdateState) {
     this.state = state;

@@ -20,7 +20,7 @@ const find = (dir, suffix) => {
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 export function collect({ version, bundle, baseUrl, out, notes, now = new Date() }) {
-  if (!/^https:\/\//.test(baseUrl ?? "")) throw new Error(`Download base URL must be https: ${baseUrl}`);
+  if (!(baseUrl ?? "").startsWith("https://")) throw new Error(`Download base URL must be https: ${baseUrl}`);
   const dmg = find(join(bundle, "dmg"), ".dmg");
   if (!dmg) throw new Error(`No .dmg under ${bundle}/dmg`);
   const archive = find(join(bundle, "macos"), ".app.tar.gz");
