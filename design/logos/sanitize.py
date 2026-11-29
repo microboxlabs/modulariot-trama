@@ -1,12 +1,13 @@
 # Cleans a third-party SVG for bundling: keeps only shape, mask, filter and gradient elements with
 # whitelisted attributes, allows only local url(#id) references, prefixes ids, and with --mono
-# draws every shape with currentColor. Geometry is not changed.
+# draws every shape with currentColor. Simple class rules in a <style> block become attributes.
+# Geometry is not changed.
 # Usage: python3 -I sanitize.py <in.svg> <out.svg> <id-prefix> [--mono]
 import re, sys
 import xml.etree.ElementTree as ET
 
 SVG = "http://www.w3.org/2000/svg"
-ELEMENTS = {"svg", "g", "path", "circle", "ellipse", "rect", "polygon", "defs", "mask", "clipPath", "filter",
+ELEMENTS = {"svg", "g", "path", "circle", "ellipse", "rect", "polygon", "line", "defs", "mask", "clipPath", "filter",
             "feFlood", "feBlend", "feGaussianBlur", "feOffset", "feColorMatrix", "feComposite",
             "linearGradient", "radialGradient", "stop"}
 ATTRS = {"d", "fill", "fill-rule", "clip-rule", "fill-opacity", "viewBox", "cx", "cy", "r", "rx", "ry", "x", "y",
@@ -22,17 +23,26 @@ src, out, prefix = sys.argv[1], sys.argv[2], sys.argv[3]
 mono = "--mono" in sys.argv
 root = ET.parse(src).getroot()
 
+CLASSES = {}
+for style in root.iter(f"{{{SVG}}}style"):
+    for selectors, body in re.findall(r"([^{}]+)\{([^}]*)\}", style.text or ""):
+        for sel in selectors.split(","):
+            sel = sel.strip()
+            if re.fullmatch(r"\.[A-Za-z0-9_-]+", sel):
+                CLASSES.setdefault(sel[1:], []).append(body)
+
 def clean(el):
     tag = el.tag.split("}")[-1]
     if tag not in ELEMENTS:
         return None
     attrs = {}
-    style = el.get("style", "")
+    style = ";".join(b for c in el.get("class", "").split() for b in CLASSES.get(c, [])) + ";" + el.get("style", "")
     m = re.search(r"mask-type:\s*(alpha|luminance)", style)
     if m:
         attrs["mask-type"] = m.group(1)
-    for prop, value in re.findall(r"(fill|stroke|fill-opacity|stroke-opacity|opacity|stop-color|stop-opacity)\s*:\s*([^;]+)", style):
+    for prop, value in re.findall(r"(?<![\w-])(fill|stroke|fill-opacity|stroke-opacity|opacity|stop-color|stop-opacity|stroke-width|stroke-linecap|stroke-linejoin)\s*:\s*([^;]+)", style):
         value = value.strip()
+        value = value.removesuffix("px")
         if COLOR.match(value):
             attrs[prop] = value
     for k, v in el.attrib.items():
