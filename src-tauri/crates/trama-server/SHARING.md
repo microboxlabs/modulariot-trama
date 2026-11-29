@@ -339,6 +339,54 @@ Mapbox connections uploaded by earlier versions stay out of every listing and ar
 
 SQLite on one volume allows one server replica. The tables use only TEXT, INTEGER and ISO-8601 text, so they move to PostgreSQL unchanged except `AUTOINCREMENT`. Files go through the `Blobs` trait, which a bucket can implement.
 
+## Downloads
+
+Desktop installers and updater files, at `<TRAMA_PUBLIC_BASE_URL>/downloads/`. Off unless `TRAMA_DOWNLOADS_ENABLED=true`. The release API exists only when `TRAMA_RELEASE_TOKEN_FILE` is also set. These endpoints are not part of the sharing contract snapshot.
+
+| Method and path | Auth | Success |
+| --- | --- | --- |
+| `GET\|HEAD /downloads/latest.json` | none | `200` the current version's `latest.json`. `Cache-Control: no-cache`, `ETag`, no `Last-Modified`. |
+| `GET /downloads/Trama-latest.dmg` | none | `302` to the current version's DMG. `Cache-Control: no-cache`. |
+| `GET\|HEAD /downloads/{version}/{file}` | none | `200` or `206` a file of a published version. `Cache-Control: public, max-age=31536000, immutable`, `ETag` (its SHA-256), `Last-Modified`, `Accept-Ranges: bytes`. |
+| `PUT /api/admin/downloads/{version}/{file}` | release | `201 {"name","size","sha256"}`. Raw bytes, streamed to disk. Uploading the same file again replaces it until the version is published. |
+| `POST /api/admin/downloads/{version}/publish` | release | `200 {"version","publishedAt","files":[{"name","size","sha256"}],"removed":[version]}`. Body `{"files": {name: sha256}}`. |
+| `POST /api/admin/downloads/{version}/promote` | release | `200 {"current","previous"}`. Makes a published version current again (rollback). |
+| `GET /api/admin/downloads` | release | `200 {"current","versions":[…],"staged":[version]}` |
+
+`release` is `Authorization: Bearer <token>`, the content of `TRAMA_RELEASE_TOKEN_FILE` (32+ characters), compared in constant time. It is separate from user sign-in. Restart the server to change it.
+
+| Rule | Value |
+| --- | --- |
+| Version | `X.Y.Z` or `X.Y.Z-pre.release` |
+| File names | Start with a letter or digit; `A-Za-z0-9._+-`; no `..`; at most 128 characters |
+| File kinds | `latest.json`, `SHA256SUMS.txt`, `.dmg`, `.tar.gz`, `.zip` (sent as `attachment`), `.tar.gz.sig`, `.zip.sig`, `.md` |
+| Served | Only files listed in a published version's manifest. Staged files, dotfiles and other names answer `404`. |
+| Paths | `/downloads`, `/downloads/` and everything below are always routed here, never to the web viewer. A share id (22 characters) cannot be `downloads`. |
+| Size | `TRAMA_DOWNLOADS_MAX_FILE_MB` per file, `TRAMA_DOWNLOADS_MAX_VERSION_MB` per version: `413 body_too_large` |
+| Rate | `TRAMA_DOWNLOADS_PER_MINUTE` per client address for `/downloads`; `TRAMA_RELEASE_REQUESTS_PER_MINUTE` for the release API, counted before the token check |
+| CORS | None |
+
+**Publish** runs under one lock, in this order:
+
+1. Refuse a version that is already published (`409 version_published`).
+2. The staged files must be exactly the names in `files`, and `files` must include `latest.json` (`422 release_incomplete`, `details.missing`, `details.extra`).
+3. Each file's SHA-256 must match (`422 checksum_mismatch`, `details.file`).
+4. `latest.json` must declare this version, and each platform must have a signature and a `url` whose last segment is a file of this version (`422 release_incomplete`).
+5. Write `manifest.json`, rename `staging/<version>` to `versions/<version>`, then replace `current.json` by rename. Before this step nothing public changes.
+6. Delete published versions past the newest `TRAMA_DOWNLOADS_KEEP_VERSIONS`, never the current one, and staging folders older than a day.
+
+A publish retried after a lost answer gets `409`. Check `GET /downloads/latest.json` for the version.
+
+| Path in the downloads folder | Content |
+| --- | --- |
+| `versions/<version>/` | Published files and `manifest.json` (names, sizes, SHA-256, `publishedAt`) |
+| `staging/<version>/` | Uploaded, not yet published |
+| `incoming/` | Uploads in progress; emptied at start |
+| `current.json` | `{"version","installer"}` of the current version |
+| `audit.jsonl` | One JSON line per `upload`, `publish`, `promote` and refused token (`denied`), with the client address |
+
+**Trust.** The server does not hold the updater key. Installed apps install an update only when the archive's minisign signature (`.sig`, in `latest.json`) verifies against the public key built into the app. A leaked release token can publish files and change `latest.json`, but installed apps refuse an unsigned or wrongly signed update. A first download of the DMG is protected only by Apple's Developer ID signature and notarization, which macOS checks when the app opens. Rotate a leaked token by replacing the file and restarting; check `audit.jsonl` and `GET /api/admin/downloads` for what it published.
+
 ## Platform changes required
 
 The platform API covers membership, teams and members for a regular member. These changes remove calls or close gaps. None exists today.

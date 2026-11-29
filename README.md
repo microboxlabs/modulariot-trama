@@ -67,6 +67,12 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_TRUST_PROXY` | removed | Any value other than `false` stops the server. Use `TRAMA_TRUSTED_PROXIES`. |
 | `TRAMA_SSE_HEARTBEAT_SECONDS` | `20` | Comment line interval on event streams. Keep it below the proxies' idle timeout. |
 | `TRAMA_RATE_PER_IP`, `TRAMA_WRITES_PER_MINUTE` | `20`, `60` | Rate limits. |
+| `TRAMA_DOWNLOADS_ENABLED` | `false` | Serve desktop installers and updates at `/downloads/`. See SHARING.md, Downloads. |
+| `TRAMA_DOWNLOADS_DIR` | `<TRAMA_DATA_DIR>/downloads` | Folder of the downloads. |
+| `TRAMA_RELEASE_TOKEN_FILE` | none | Bearer token (32+ characters) for the release API. Without it uploads are off. Needs `TRAMA_DOWNLOADS_ENABLED`. |
+| `TRAMA_DOWNLOADS_MAX_FILE_MB`, `TRAMA_DOWNLOADS_MAX_VERSION_MB` | `100`, `300` | Upload size caps. |
+| `TRAMA_DOWNLOADS_KEEP_VERSIONS` | `5` | Published versions kept. Size the volume for this many versions. |
+| `TRAMA_DOWNLOADS_PER_MINUTE`, `TRAMA_RELEASE_REQUESTS_PER_MINUTE` | `60`, `20` | Rate limits per client address for downloads and for the release API. |
 | `TRAMA_LOG_FORMAT` | `text` | `json` for structured logs. `RUST_LOG` sets the level. |
 
 Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `TRAMA_TEST_LIVE_PG=1` with `initdb`, `pg_ctl` and `psql` on `PATH` to run the tests that read rows from a temporary PostgreSQL.
@@ -100,6 +106,9 @@ Not ready for production:
 - SQL connections are checked against private addresses before each run, but the driver resolves the name again.
 - No key rotation for the credentials key.
 - No TLS in the server; run it behind a proxy that terminates TLS.
+- Downloads are served by this one replica: a deploy or restart cuts downloads in progress. The updater and browsers can resume with range requests.
+
+**Downloads trust.** Installed apps check the updater signature with the public key built into the app, so a leaked release token cannot install code on them. First-time DMG downloads rely on Apple notarization. See SHARING.md, Downloads.
 
 ## License
 

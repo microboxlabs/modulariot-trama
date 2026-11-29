@@ -10,6 +10,7 @@ pub mod config;
 pub mod contract;
 pub mod db;
 pub mod directory;
+pub mod downloads;
 pub mod error;
 pub mod hub;
 pub mod ids;
@@ -22,6 +23,7 @@ use crate::blobs::{Blobs, DiskBlobs};
 use crate::config::Config;
 use crate::db::Db;
 use crate::directory::{Directory, LocalDirectory, PlatformDirectory};
+use crate::downloads::Downloads;
 use crate::hub::Hub;
 use crate::platform::Platform;
 use crate::tenancy::{ClaimsTenancy, PlatformTenancy, Tenancy};
@@ -58,6 +60,7 @@ pub struct App {
     pub tickets: Tickets,
     pub policy: AddressPolicy,
     pub writes: DefaultKeyedRateLimiter<String>,
+    pub downloads: Option<Arc<Downloads>>,
     pub shutdown: watch::Receiver<bool>,
 }
 
@@ -117,6 +120,7 @@ impl App {
             }
             (Some(other), _) => return Err(format!("TRAMA_DIRECTORY is local or platform, not {other}")),
         };
+        let downloads = Downloads::open(&config)?;
         let blobs = DiskBlobs::new(config.data_dir.join("files")).map_err(|e| e.to_string())?;
         let (verifier, dev) = match verifier {
             Some(v) => (v, None),
@@ -131,6 +135,7 @@ impl App {
         Ok(Arc::new(Self {
             writes: RateLimiter::keyed(Quota::per_minute(per_minute)),
             hub,
+            downloads,
             store,
             db,
             directory,
@@ -149,6 +154,51 @@ impl App {
 
 fn rate_limited(_: GovernorError) -> axum::response::Response {
     axum::response::IntoResponse::into_response(error::ApiError::new("rate_limited", "Demasiadas solicitudes; espera un momento."))
+}
+
+type PerIp = GovernorLayer<client_ip::Proxies, governor::middleware::NoOpMiddleware<governor::clock::QuantaInstant>, axum::body::Body>;
+
+/// A limit per client address: one request every `period_ms`, bursts of `burst`.
+fn per_ip_layer(period_ms: u64, burst: u32, config: &Config) -> PerIp {
+    let per_ip = GovernorConfigBuilder::default()
+        .per_millisecond(period_ms.max(1))
+        .burst_size(burst.max(1))
+        .key_extractor(client_ip::Proxies::new(config.trusted_proxies.clone(), config.trusted_proxy_hops))
+        .finish()
+        .expect("non-zero rate");
+    let per_ip = Arc::new(per_ip);
+    let limiter = per_ip.limiter().clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            limiter.retain_recent();
+        }
+    });
+    GovernorLayer::new(per_ip).error_handler(rate_limited)
+}
+
+/// `/downloads` is always routed, so neither the viewer's fallback nor `/{id}` answers it.
+fn downloads_router(app: &Arc<App>) -> Router<Arc<App>> {
+    let config = &app.config;
+    let per_minute = |n: u32| (60_000 / u64::from(n.max(1))).max(1);
+    let public = Router::new()
+        .route("/downloads", get(downloads::reserved))
+        .route("/downloads/", get(downloads::reserved))
+        .route("/downloads/{*path}", get(downloads::download))
+        .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox")))
+        .layer(per_ip_layer(per_minute(config.downloads_per_minute), config.downloads_per_minute, config));
+    if !app.downloads.as_ref().is_some_and(|d| d.uploads_enabled()) {
+        return public;
+    }
+    let release = Router::new()
+        .route("/api/admin/downloads", get(downloads::list))
+        .route("/api/admin/downloads/{version}/publish", post(downloads::publish))
+        .route("/api/admin/downloads/{version}/promote", post(downloads::promote))
+        .route("/api/admin/downloads/{version}/{file}", put(downloads::upload))
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .layer(per_ip_layer(per_minute(config.release_requests_per_minute), config.release_requests_per_minute, config));
+    public.merge(release)
 }
 
 pub fn router(app: Arc<App>) -> Router {
@@ -206,24 +256,10 @@ pub fn router(app: Arc<App>) -> Router {
         cors = cors.allow_origin(AllowOrigin::list(origins));
     }
 
-    let per_ip = GovernorConfigBuilder::default()
-        .per_millisecond((1000 / config.rate_per_ip.max(1)).max(1))
-        .burst_size(u32::try_from(config.rate_per_ip.saturating_mul(3)).unwrap_or(u32::MAX).max(1))
-        .key_extractor(client_ip::Proxies::new(config.trusted_proxies.clone(), config.trusted_proxy_hops))
-        .finish()
-        .expect("non-zero rate");
-    let per_ip = Arc::new(per_ip);
-    let limiter = per_ip.limiter().clone();
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(60));
-        loop {
-            tick.tick().await;
-            limiter.retain_recent();
-        }
-    });
-
+    let per_ip = per_ip_layer((1000 / config.rate_per_ip.max(1)).max(1), u32::try_from(config.rate_per_ip.saturating_mul(3)).unwrap_or(u32::MAX), config);
     let mut router = api
-        .layer(GovernorLayer::new(per_ip).error_handler(rate_limited))
+        .layer(per_ip)
+        .merge(downloads_router(&app))
         .layer(cors)
         .layer(SetResponseHeaderLayer::if_not_present(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
         .layer(SetResponseHeaderLayer::if_not_present(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")))

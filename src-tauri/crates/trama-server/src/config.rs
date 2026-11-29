@@ -174,6 +174,36 @@ pub struct Config {
     /// `text` or `json`.
     #[arg(long, env = "TRAMA_LOG_FORMAT", default_value = "text")]
     pub log_format: String,
+
+    /// Serve desktop installers and updates at `/downloads/`.
+    #[arg(long, env = "TRAMA_DOWNLOADS_ENABLED", default_value_t = false)]
+    pub downloads_enabled: bool,
+
+    /// Folder of the downloads. Default `<TRAMA_DATA_DIR>/downloads`.
+    #[arg(long, env = "TRAMA_DOWNLOADS_DIR")]
+    pub downloads_dir: Option<PathBuf>,
+
+    /// File holding the bearer token CI publishes releases with (at least 32 characters). Without it uploads are off.
+    #[arg(long, env = "TRAMA_RELEASE_TOKEN_FILE")]
+    pub release_token_file: Option<PathBuf>,
+
+    #[arg(long, env = "TRAMA_DOWNLOADS_MAX_FILE_MB", default_value_t = 100)]
+    pub downloads_max_file_mb: u64,
+
+    #[arg(long, env = "TRAMA_DOWNLOADS_MAX_VERSION_MB", default_value_t = 300)]
+    pub downloads_max_version_mb: u64,
+
+    /// Published versions kept; older ones are deleted at the next publish. The current one is always kept.
+    #[arg(long, env = "TRAMA_DOWNLOADS_KEEP_VERSIONS", default_value_t = 5)]
+    pub downloads_keep_versions: usize,
+
+    /// Download requests per minute per client address, and the burst.
+    #[arg(long, env = "TRAMA_DOWNLOADS_PER_MINUTE", default_value_t = 60)]
+    pub downloads_per_minute: u32,
+
+    /// Release API requests per minute per client address, and the burst.
+    #[arg(long, env = "TRAMA_RELEASE_REQUESTS_PER_MINUTE", default_value_t = 20)]
+    pub release_requests_per_minute: u32,
 }
 
 const MAPBOX_CONNECT: [&str; 3] = ["https://api.mapbox.com", "https://*.tiles.mapbox.com", "https://events.mapbox.com"];
