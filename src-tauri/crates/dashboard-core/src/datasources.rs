@@ -83,11 +83,58 @@ pub struct DataSourceInput {
     pub settings: Option<Map<String, Value>>,
 }
 
+/// The libpq `sslmode` set; MySQL and MariaDB name the same modes
+/// `disabled`, `preferred`, `required`, `verify-ca` and `verify-identity`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tls {
-    Verify,
-    Require,
     Disable,
+    Allow,
+    Prefer,
+    Require,
+    VerifyCa,
+    VerifyFull,
+}
+
+impl Tls {
+    /// The mode named `name` for `kind`. `verify`, `require` and `disable`,
+    /// stored before the full sets, are read as aliases.
+    pub fn parse(kind: DataSourceKind, name: &str) -> Option<Self> {
+        let mysql = matches!(kind, DataSourceKind::Mysql | DataSourceKind::Mariadb);
+        Some(match (name, mysql) {
+            ("disable", _) | ("disabled", true) => Tls::Disable,
+            ("allow", false) => Tls::Allow,
+            ("prefer", false) | ("preferred", true) => Tls::Prefer,
+            ("require", _) | ("required", true) => Tls::Require,
+            ("verify-ca", _) => Tls::VerifyCa,
+            ("verify", _) | ("verify-full", false) | ("verify-identity", true) => Tls::VerifyFull,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self, kind: DataSourceKind) -> &'static str {
+        let mysql = matches!(kind, DataSourceKind::Mysql | DataSourceKind::Mariadb);
+        match (self, mysql) {
+            (Tls::Disable, false) => "disable",
+            (Tls::Disable, true) => "disabled",
+            (Tls::Allow, false) => "allow",
+            (Tls::Prefer, false) => "prefer",
+            (Tls::Allow | Tls::Prefer, true) => "preferred",
+            (Tls::Require, false) => "require",
+            (Tls::Require, true) => "required",
+            (Tls::VerifyCa, _) => "verify-ca",
+            (Tls::VerifyFull, false) => "verify-full",
+            (Tls::VerifyFull, true) => "verify-identity",
+        }
+    }
+}
+
+/// Rewrites an alias in `settings.tls` to the engine's mode name.
+pub fn normalize_settings(kind: DataSourceKind, settings: &mut Map<String, Value>) {
+    if let Some(Value::String(name)) = settings.get_mut("tls") {
+        if let Some(mode) = Tls::parse(kind, name) {
+            *name = mode.name(kind).to_string();
+        }
+    }
 }
 
 /// Where a network database is, read from stored settings.
@@ -97,6 +144,8 @@ pub struct Endpoint {
     pub port: u16,
     pub database: Option<String>,
     pub tls: Tls,
+    /// A PEM file of CA certificates, read when connecting.
+    pub ca_cert: Option<String>,
 }
 
 impl DataSource {
@@ -106,11 +155,8 @@ impl DataSource {
             host: s.get("host")?.as_str()?.to_string(),
             port: s.get("port")?.as_u64().and_then(|p| u16::try_from(p).ok())?,
             database: s.get("database").and_then(Value::as_str).map(str::to_string),
-            tls: match s.get("tls").and_then(Value::as_str) {
-                Some("disable") => Tls::Disable,
-                Some("require") => Tls::Require,
-                _ => Tls::Verify,
-            },
+            tls: s.get("tls").and_then(Value::as_str).and_then(|t| Tls::parse(self.kind, t)).unwrap_or(Tls::VerifyFull),
+            ca_cert: s.get("caCert").and_then(Value::as_str).map(str::to_string),
         })
     }
 
@@ -136,11 +182,6 @@ pub fn parse_bigquery_target(target: &str) -> Option<(Option<&str>, &str)> {
     (dataset_ok && project_ok).then_some((project, dataset))
 }
 
-/// `localhost` or a literal loopback address.
-pub fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost") || host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
 fn host_ok(host: &str) -> bool {
     if host.len() > 253 || host.is_empty() {
         return false;
@@ -164,11 +205,12 @@ fn display_host(host: &str) -> String {
 /// Checks the type's fields, applies defaults and derives `target`.
 fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, Map<String, Value>)> {
     let spec = kind.spec();
-    let given = match raw {
+    let mut given = match raw {
         Some(Value::Object(m)) => m.clone(),
         None | Some(Value::Null) => Map::new(),
         Some(_) => return Err(Error::invalid("\"settings\" must be an object")),
     };
+    normalize_settings(kind, &mut given);
     let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
     if let Some(k) = given.keys().find(|k| !keys.contains(&k.as_str())) {
         return Err(Error::invalid(format!("Unknown setting \"{k}\" for {}", spec.label)));
@@ -191,13 +233,13 @@ fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, 
         };
         if !ok {
             let what = match field.kind {
-                FieldType::Port => "a port from 1 to 65535",
-                FieldType::Host => "a host name or IP address, without scheme, user or path",
-                FieldType::Choice => "one of the listed values",
-                FieldType::Path => "an absolute file path",
-                _ => "a non-empty string of at most 128 characters",
+                FieldType::Port => "a port from 1 to 65535".to_string(),
+                FieldType::Host => "a host name or IP address, without scheme, user or path".to_string(),
+                FieldType::Choice => format!("one of {}", field.choices.join(", ")),
+                FieldType::Path => "an absolute file path".to_string(),
+                _ => "a non-empty string of at most 128 characters".to_string(),
             };
-            return Err(Error::invalid(format!("\"{}\" must be {what}", field.key)));
+            return Err(Error::invalid(format!("\"{}\" for {} must be {what}", field.key, spec.label)));
         }
         out.insert(field.key.into(), value);
     }
@@ -205,11 +247,6 @@ fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, 
         DataSourceKind::Sqlite => out["path"].as_str().unwrap_or_default().to_string(),
         _ => {
             let host = out["host"].as_str().unwrap_or_default();
-            if out.get("tls").and_then(Value::as_str) == Some("disable") && !is_loopback_host(host) {
-                return Err(Error::invalid(
-                    "TLS can be turned off only for a database on this computer (localhost). Use verify, or require for a server with a certificate no CA signed.",
-                ));
-            }
             let base = format!("{}:{}", display_host(host), out["port"]);
             match out.get("database").and_then(Value::as_str) {
                 Some(db) => format!("{base}/{db}"),
@@ -300,15 +337,49 @@ mod tests {
     }
 
     #[test]
+    fn tls_modes_are_the_engine_names_and_old_values_are_aliases() {
+        let tls = |kind: &str, mode: &str| db(kind, json!({ "host": "db.example.com", "database": "v", "tls": mode })).map(|d| d.settings.unwrap()["tls"].clone());
+        for mode in ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] {
+            assert_eq!(tls("POSTGRESQL", mode).unwrap(), mode);
+        }
+        for mode in ["disabled", "preferred", "required", "verify-ca", "verify-identity"] {
+            assert_eq!(tls("MYSQL", mode).unwrap(), mode);
+            assert_eq!(tls("MARIADB", mode).unwrap(), mode);
+        }
+        for (old, pg, my) in [("verify", "verify-full", "verify-identity"), ("require", "require", "required"), ("disable", "disable", "disabled")] {
+            assert_eq!((tls("POSTGRESQL", old).unwrap(), tls("MYSQL", old).unwrap()), (pg.into(), my.into()));
+        }
+        let wrong = tls("MYSQL", "verify-full").unwrap_err().message;
+        assert!(wrong.contains("disabled, preferred, required, verify-ca, verify-identity"), "{wrong}");
+        assert!(tls("POSTGRESQL", "preferred").is_err());
+
+        let stored = |kind: DataSourceKind, mode: &str| DataSource {
+            id: "d".into(),
+            name: "n".into(),
+            kind,
+            description: None,
+            is_active: true,
+            target: String::new(),
+            credential_ref: None,
+            settings: json!({ "host": "h", "port": 5432, "tls": mode }).as_object().cloned(),
+            updated_at: String::new(),
+        };
+        assert_eq!(stored(DataSourceKind::Postgresql, "verify").endpoint().unwrap().tls, Tls::VerifyFull);
+        assert_eq!(stored(DataSourceKind::Mysql, "require").endpoint().unwrap().tls, Tls::Require);
+        assert_eq!(stored(DataSourceKind::Mariadb, "disable").endpoint().unwrap().tls, Tls::Disable);
+        assert_eq!(stored(DataSourceKind::Postgresql, "prefer").endpoint().unwrap().tls, Tls::Prefer);
+    }
+
+    #[test]
     fn database_settings_get_defaults_and_a_target() {
         let pg = db("POSTGRESQL", json!({ "host": "db.example.com", "database": "ventas" })).unwrap();
         assert_eq!(pg.target, "db.example.com:5432/ventas");
-        assert_eq!(pg.settings.unwrap(), json!({ "host": "db.example.com", "port": 5432, "database": "ventas", "tls": "verify" }).as_object().unwrap().clone());
-        let my = db("MYSQL", json!({ "host": "::1", "tls": "disable" })).unwrap();
+        assert_eq!(pg.settings.unwrap(), json!({ "host": "db.example.com", "port": 5432, "database": "ventas", "tls": "verify-full" }).as_object().unwrap().clone());
+        assert_eq!(db("MYSQL", json!({ "host": "h" })).unwrap().settings.unwrap()["tls"], "verify-identity");
+        let my = db("MYSQL", json!({ "host": "::1", "tls": "disabled" })).unwrap();
         assert_eq!(my.target, "[::1]:3306");
         assert!(db("POSTGRESQL", json!({ "host": "db.example.com" })).unwrap_err().message.contains("database"));
-        assert!(db("POSTGRESQL", json!({ "host": "db.example.com", "database": "v", "tls": "disable" })).unwrap_err().message.contains("TLS"));
-        assert!(db("POSTGRESQL", json!({ "host": "localhost", "database": "v", "tls": "disable" })).is_ok());
+        assert!(db("POSTGRESQL", json!({ "host": "db.example.com", "database": "v", "tls": "disable" })).is_ok());
         for host in ["postgres://db.example.com", "u@db.example.com", "db.example.com/x", "a b", ""] {
             assert!(db("MARIADB", json!({ "host": host })).is_err(), "{host}");
         }
@@ -316,6 +387,9 @@ mod tests {
         assert!(db("MYSQL", json!({ "host": "h", "password": "x" })).unwrap_err().message.contains("Unknown setting"));
         assert_eq!(db("SQLITE", json!({ "path": "/tmp/a.db" })).unwrap().target, "/tmp/a.db");
         assert!(db("SQLITE", json!({ "path": "a.db" })).is_err());
+        let ca = db("POSTGRESQL", json!({ "host": "h", "database": "v", "tls": "verify-ca", "caCert": "/etc/ssl/ca.pem" })).unwrap();
+        assert_eq!(ca.settings.unwrap()["caCert"], "/etc/ssl/ca.pem");
+        assert!(db("POSTGRESQL", json!({ "host": "h", "database": "v", "caCert": "ca.pem" })).is_err());
         let mut b = json!({ "name": "x", "type": "SQLITE", "isActive": true, "settings": { "path": "/tmp/a.db" }, "credentialRef": "r" });
         assert!(parse_input(&b).is_err());
         b["type"] = "POSTGREST".into();

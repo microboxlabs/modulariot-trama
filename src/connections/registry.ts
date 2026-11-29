@@ -34,18 +34,45 @@ export interface ConnectionType {
   keywords: string;
 }
 
-const TLS_CHOICES = ["verify", "require", "disable"];
-export const TLS_LABEL: Record<string, string> = {
-  verify: "Verificar certificado",
-  require: "Cifrar sin verificar",
-  disable: "Sin TLS (solo este equipo)",
+const PG_TLS = ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"];
+const MYSQL_TLS = ["disabled", "preferred", "required", "verify-ca", "verify-identity"];
+
+/** One line under the TLS select for each mode. */
+export const TLS_HINT: Record<string, string> = {
+  disable: "Sin cifrado. La contraseña y los datos viajan en claro.",
+  disabled: "Sin cifrado. La contraseña y los datos viajan en claro.",
+  allow: "Intenta sin cifrado y usa TLS solo si el servidor lo exige.",
+  prefer: "Usa TLS si el servidor lo ofrece; si no, sigue sin cifrar.",
+  preferred: "Usa TLS si el servidor lo ofrece; si no, sigue sin cifrar.",
+  require: "Siempre cifra, pero no revisa el certificado del servidor.",
+  required: "Siempre cifra, pero no revisa el certificado del servidor.",
+  "verify-ca": "Cifra y revisa que una CA de confianza firmó el certificado.",
+  "verify-full": "Cifra, revisa la CA y que el certificado sea de este servidor.",
+  "verify-identity": "Cifra, revisa la CA y que el certificado sea de este servidor.",
 };
 
-const sqlFields = (port: number, databaseRequired: boolean, dbPlaceholder: string): TypeField[] => [
+const PLAINTEXT_TLS = new Set(["disable", "allow", "prefer", "disabled", "preferred"]);
+
+export const verifiesCertificate = (mode: string | undefined) => !!mode?.startsWith("verify");
+
+/** `localhost` or a literal loopback address. */
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+/** Whether these settings can send the password unencrypted over the network. */
+export function sendsPlaintext(settings: Record<string, string | number> | undefined): boolean {
+  const host = settings?.host;
+  return typeof host === "string" && host.trim() !== "" && PLAINTEXT_TLS.has(String(settings?.tls)) && !isLoopbackHost(host);
+}
+
+const sqlFields = (port: number, databaseRequired: boolean, dbPlaceholder: string, tls: string[]): TypeField[] => [
   { key: "host", type: "host", required: true, label: "Servidor", placeholder: "db.ejemplo.com" },
   { key: "port", type: "port", required: false, default: port, label: "Puerto" },
   { key: "database", type: "text", required: databaseRequired, label: "Base de datos", placeholder: dbPlaceholder },
-  { key: "tls", type: "choice", required: false, default: "verify", choices: TLS_CHOICES, label: "TLS" },
+  { key: "tls", type: "choice", required: false, default: tls.at(-1), choices: tls, label: "Modo TLS" },
+  { key: "caCert", type: "path", required: false, label: "Certificado de la CA", placeholder: "/ruta/ca.pem" },
 ];
 
 const LOGIN: CredentialKind[] = ["USERNAME_PASSWORD"];
@@ -67,7 +94,7 @@ export const TYPES: ConnectionType[] = [
     label: "PostgreSQL",
     available: true,
     blurb: "Base de datos",
-    fields: sqlFields(5432, true, "ventas"),
+    fields: sqlFields(5432, true, "ventas", PG_TLS),
     credentials: LOGIN,
     credentialRequired: true,
     operation: "SQL",
@@ -78,7 +105,7 @@ export const TYPES: ConnectionType[] = [
     label: "MySQL",
     available: true,
     blurb: "Base de datos",
-    fields: sqlFields(3306, false, "opcional"),
+    fields: sqlFields(3306, false, "opcional", MYSQL_TLS),
     credentials: LOGIN,
     credentialRequired: true,
     operation: "SQL",
@@ -89,7 +116,7 @@ export const TYPES: ConnectionType[] = [
     label: "MariaDB",
     available: true,
     blurb: "Base de datos",
-    fields: sqlFields(3306, false, "opcional"),
+    fields: sqlFields(3306, false, "opcional", MYSQL_TLS),
     credentials: LOGIN,
     credentialRequired: true,
     operation: "SQL",

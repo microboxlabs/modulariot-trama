@@ -23,9 +23,9 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `id` | Fields | Credential kinds | Test | Operations |
 | --- | --- | --- | --- | --- |
 | `POSTGREST` | `target` | `NONE`, `BEARER`, `API_KEY_HEADER`, `API_KEY_QUERY`, `BASIC`, `CUSTOM_HEADER`, `OAUTH2_CLIENT_CREDENTIALS` | `GET target` | `HTTP_GET` |
-| `POSTGRESQL` | `host`, `port` (5432), `database` (required), `tls` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
-| `MYSQL` | `host`, `port` (3306), `database`, `tls` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
-| `MARIADB` | `host`, `port` (3306), `database`, `tls` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `POSTGRESQL` | `host`, `port` (5432), `database` (required), `tls`, `caCert` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `MYSQL` | `host`, `port` (3306), `database`, `tls`, `caCert` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `MARIADB` | `host`, `port` (3306), `database`, `tls`, `caCert` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
 | `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
 | `BIGQUERY` | `target` | `SERVICE_ACCOUNT`, `BEARER` (required) | none | none |
 | `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
@@ -39,10 +39,26 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `host` | Host name or IP address. No scheme, userinfo, path or spaces. |
 | `port` | 1 to 65535. |
 | `database` | 1 to 128 characters. |
-| `tls` | `verify` (default: certificate and host name checked), `require` (encrypted, certificate not checked) or `disable` (only for `localhost` and loopback addresses). |
+| `tls` | The engine's TLS mode, table below. Default: full verification. |
+| `caCert` | Optional. Absolute path of a PEM file of CA certificates, read at connect time. Used to check the server certificate instead of the system roots. |
 | `path` | Absolute path of an existing SQLite file. |
 
 Derived `target`: `host:port/database`, `host:port`, or the path.
+
+## TLS modes
+
+| PostgreSQL | MySQL, MariaDB | Behaviour |
+| --- | --- | --- |
+| `disable` | `disabled` | No TLS. |
+| `allow` | — | Tries without TLS, then with TLS. |
+| `prefer` | `preferred` | Tries TLS, falls back to no TLS. |
+| `require` | `required` | TLS; certificate not checked. |
+| `verify-ca` | `verify-ca` | TLS; certificate signed by a trusted CA. |
+| `verify-full` (default) | `verify-identity` (default) | TLS; trusted CA and host name. |
+
+Any mode is accepted for any host. `disable`, `allow`, `prefer`, `disabled` and `preferred` can send the password unencrypted; the app warns when the host is not loopback. Values stored before these sets are read as aliases: `verify` is full verification, `require` is `require`/`required`, `disable` is `disable`/`disabled`; reads and writes return the engine's name.
+
+MySQL 8 with `caching_sha2_password` needs TLS or RSA to send the password; Trama has no RSA support, so such a user fails without TLS (stage `config`). Use a TLS mode or a `mysql_native_password` user.
 
 # Credentials
 

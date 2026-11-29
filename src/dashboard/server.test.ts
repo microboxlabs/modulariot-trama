@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { credentialFrom } from "../ui/connections/CredentialForm";
 import { locationFrom } from "../ui/connections/ConnectionForm";
-import { typeOf } from "../connections/registry";
+import { sendsPlaintext, typeOf } from "../connections/registry";
 import { datasourceBody, serviceAccountFromJson } from "./server";
 import { simulatedServer } from "./simulated";
 
@@ -36,11 +36,21 @@ describe("credentialFrom", () => {
   });
 });
 
+describe("sendsPlaintext", () => {
+  it("flags modes that can skip TLS on a host that is not this computer", () => {
+    for (const tls of ["disable", "allow", "prefer", "disabled", "preferred"]) expect(sendsPlaintext({ host: "db.example.com", tls })).toBe(true);
+    for (const tls of ["require", "required", "verify-ca", "verify-full", "verify-identity"]) expect(sendsPlaintext({ host: "db.example.com", tls })).toBe(false);
+    for (const host of ["localhost", "127.0.0.1", "::1", "[::1]"]) expect(sendsPlaintext({ host, tls: "disable" })).toBe(false);
+    expect(sendsPlaintext({ host: "", tls: "disable" })).toBe(false);
+  });
+});
+
 describe("locationFrom", () => {
   it("builds settings for databases and a target for URLs", () => {
-    expect(locationFrom(typeOf("POSTGRESQL"), { host: " db.example.com ", port: "5433", database: "v", tls: "verify" })).toEqual({
-      settings: { host: "db.example.com", port: 5433, database: "v", tls: "verify" },
+    expect(locationFrom(typeOf("POSTGRESQL"), { host: " db.example.com ", port: "5433", database: "v", tls: "verify-full", caCert: "/ca.pem" })).toEqual({
+      settings: { host: "db.example.com", port: 5433, database: "v", tls: "verify-full", caCert: "/ca.pem" },
     });
+    expect(locationFrom(typeOf("POSTGRESQL"), { host: "h", database: "v", tls: "require", caCert: "/ca.pem" })).toEqual({ settings: { host: "h", database: "v", tls: "require" } });
     expect(locationFrom(typeOf("POSTGRESQL"), { host: "h", port: "99999", database: "v" })).toMatch("puerto");
     expect(locationFrom(typeOf("MYSQL"), { host: "h", port: "3306" })).toEqual({ settings: { host: "h", port: 3306 } });
     expect(locationFrom(typeOf("POSTGREST"), { target: "https://d.example/rest" })).toEqual({ target: "https://d.example/rest" });

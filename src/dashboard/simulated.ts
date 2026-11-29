@@ -148,7 +148,7 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       name: "Ventas",
       type: "POSTGRESQL",
       target: "db.example.com:5432/ventas",
-      settings: { host: "db.example.com", port: 5432, database: "ventas", tls: "verify" },
+      settings: { host: "db.example.com", port: 5432, database: "ventas", tls: "verify-full" },
       credentialRef: "sim-lector",
       origin: "local",
       health: {
@@ -170,7 +170,7 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       origin: "remote",
       health: { state: "active", lastTestAt: ago(240), lastTestOk: true, lastUsedAt: ago(180), lastUsedBy: "Cursor", useCount: 3 },
     });
-    add({ id: "sim-bodega", name: "Bodega", type: "MYSQL", target: "bodega.example.com:3306", settings: { host: "bodega.example.com", port: 3306, tls: "verify" }, credentialRef: "sim-pendiente", origin: "local", health: fresh() });
+    add({ id: "sim-bodega", name: "Bodega", type: "MYSQL", target: "bodega.example.com:3306", settings: { host: "bodega.example.com", port: 3306, tls: "verify-identity" }, credentialRef: "sim-pendiente", origin: "local", health: fresh() });
     creds.get("sim-oauth")!.health = { state: "active", lastUsedAt: ago(180), lastUsedBy: "Cursor", useCount: 3 };
     creds.get("sim-oauth")!.status = "active";
     creds.get("sim-lector")!.health = { state: "failing", useCount: 7, lastError: rows.get("sim-ventas")!.health.lastError };

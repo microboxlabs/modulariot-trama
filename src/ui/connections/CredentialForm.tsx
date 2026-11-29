@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { localServer, serviceAccountFromJson, type Credential, type CredentialInput, type CredentialKind } from "../../dashboard/server";
-import { CREATABLE, kindOf } from "../../connections/registry";
+import { kindOf } from "../../connections/registry";
 import { KindMark } from "./marks";
 
 export type Fields = Record<string, string>;
@@ -24,26 +24,13 @@ export function credentialFrom(kind: CredentialKind, f: Fields, keeping = false)
   return out as unknown as CredentialInput;
 }
 
-export function KindPicker({ kinds, value, onChange }: { kinds: CredentialKind[]; value: CredentialKind; onChange: (k: CredentialKind) => void }) {
-  return (
-    <div className="kind-picker" role="radiogroup" aria-label="Tipo de credencial">
-      {kinds.map((k) => (
-        <button key={k} type="button" role="radio" aria-checked={value === k} className={value === k ? "kind-option on" : "kind-option"} onClick={() => onChange(k)}>
-          <KindMark kind={k} size={18} />
-          <span>{kindOf(k).label}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export function CredentialFields({ kind, fields, onChange, saved }: { kind: CredentialKind; fields: Fields; onChange: (f: Fields) => void; saved?: boolean }) {
+export function CredentialFields({ kind, fields, onChange, saved, plain }: { kind: CredentialKind; fields: Fields; onChange: (f: Fields) => void; saved?: boolean; plain?: boolean }) {
   const info = kindOf(kind);
   const [json, setJson] = useState("");
   const set = (key: string, v: string) => onChange({ ...fields, [key]: v });
   if (kind === "NONE") return null;
   return (
-    <div className="conn-secret">
+    <div className={plain ? "conn-secret plain" : "conn-secret"}>
       {kind === "SERVICE_ACCOUNT" && (
         <label className="conn-field">
           <span>Archivo JSON de la clave (opcional, completa los campos)</span>
@@ -107,18 +94,19 @@ export function CredentialFields({ kind, fields, onChange, saved }: { kind: Cred
 
 interface Props {
   existing?: Credential;
-  /** Kinds offered; all creatable kinds by default. */
-  kinds?: CredentialKind[];
+  /** The kind of a new credential. */
+  kind?: CredentialKind;
   onDone: (saved?: Credential) => void;
+  onChangeKind?: () => void;
 }
 
-export function CredentialForm({ existing, kinds = CREATABLE, onDone }: Props) {
+export function CredentialForm({ existing, kind: newKind, onDone, onChangeKind }: Readonly<Props>) {
+  const kind = existing?.kind ?? newKind ?? "USERNAME_PASSWORD";
   const [name, setName] = useState(existing?.name ?? "");
-  const [kind, setKind] = useState<CredentialKind>(existing?.kind ?? kinds[0]);
   const [fields, setFields] = useState<Fields>(existing?.fields ?? {});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const keeping = !!existing && existing.kind === kind;
+  const keeping = !!existing;
 
   const save = () => {
     const value = credentialFrom(kind, fields, keeping);
@@ -141,11 +129,23 @@ export function CredentialForm({ existing, kinds = CREATABLE, onDone }: Props) {
       }}
     >
       <div className="editor-head">
-        <KindMark kind={kind} size={30} />
-        <input className="conn-name" placeholder="Nombre, por ejemplo Lector de ventas" value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
+        <KindMark kind={kind} size={34} />
+        <div className="editor-title">
+          <input className="conn-name" placeholder="Nombre, por ejemplo Lector de ventas" value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
+          <span className="app-sub">
+            {kindOf(kind).label}
+            {onChangeKind && !existing && (
+              <>
+                {" · "}
+                <button type="button" className="link" onClick={onChangeKind}>
+                  Cambiar tipo
+                </button>
+              </>
+            )}
+          </span>
+        </div>
       </div>
-      {!existing && <KindPicker kinds={kinds} value={kind} onChange={(k) => (setKind(k), setFields({}))} />}
-      <CredentialFields kind={kind} fields={fields} onChange={setFields} saved={keeping} />
+      <CredentialFields kind={kind} fields={fields} onChange={setFields} saved={keeping} plain />
       {existing && existing.usedBy.length > 0 && <p className="conn-hint">La usan {existing.usedBy.map((u) => u.name).join(", ")}. Un cambio vale para todas.</p>}
       {error && (
         <p className="ai-error" role="alert">

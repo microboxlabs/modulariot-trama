@@ -234,12 +234,13 @@ pub fn all() -> Vec<Tool> {
                     "target": { "type": "string", "description": "POSTGREST: https base URL without user:password@ or query string. BIGQUERY: project.dataset. Not used by database types." },
                     "settings": {
                         "type": "object",
-                        "description": "Database types: host, port (default 5432 or 3306), database (required for POSTGRESQL), tls (verify, require, or disable only for localhost).",
+                        "description": "Database types: host, port (default 5432 or 3306), database (required for POSTGRESQL), tls and caCert. tls is the engine's mode: POSTGRESQL disable, allow, prefer, require, verify-ca or verify-full (default); MYSQL and MARIADB disabled, preferred, required, verify-ca or verify-identity (default). disable, allow, prefer, disabled and preferred can send the password unencrypted to a remote host. caCert is an absolute path to a PEM file of CA certificates for the verify modes.",
                         "properties": {
                             "host": { "type": "string" },
                             "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
                             "database": { "type": "string" },
-                            "tls": { "enum": ["verify", "require", "disable"] }
+                            "tls": { "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full", "disabled", "preferred", "required", "verify-identity"] },
+                            "caCert": { "type": "string" }
                         },
                         "additionalProperties": false
                     },
