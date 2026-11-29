@@ -34,7 +34,7 @@ interface Item {
   camera: Camera | null;
   body: Box;
   wanted: boolean;
-  away?: Seen["away"];
+  away?: NonNullable<Seen["away"]>;
 }
 
 interface Live {
@@ -75,9 +75,9 @@ const night = () => document.documentElement.dataset.theme === "night";
  */
 export class BasemapLayer {
   private token: string | null = null;
-  private alive = new Map<string, Live>();
-  private seen = new Map<string, Seen>();
-  private frame = new Map<string, Item>();
+  private readonly alive = new Map<string, Live>();
+  private readonly seen = new Map<string, Seen>();
+  private readonly frame = new Map<string, Item>();
   private k = 1;
   private resizeTimer = 0;
   private expiryTimer = 0;
@@ -90,10 +90,10 @@ export class BasemapLayer {
    * the same frame; `false` for a redraw on the next frame.
    */
   constructor(
-    private host: HTMLElement,
-    private canvas: HTMLElement,
-    private onChange: (now: boolean) => void,
-    private onPointer: (client: { x: number; y: number } | null) => void,
+    private readonly host: HTMLElement,
+    private readonly canvas: HTMLElement,
+    private readonly onChange: (now: boolean) => void,
+    private readonly onPointer: (client: { x: number; y: number } | null) => void,
   ) {}
 
   setToken(token: string | null) {
@@ -142,6 +142,20 @@ export class BasemapLayer {
   /** After the board drew a frame: keeps the maps within budget and places them under their nodes. */
   commit(v: CommitView, t: number) {
     this.k = v.k;
+    this.markSeen(t);
+    const keep = plan(new Set(this.alive.keys()), this.seen, t);
+    for (const id of this.alive.keys()) if (!keep.has(id)) this.drop(id);
+    for (const id of keep) {
+      const item = this.frame.get(id);
+      if (!this.alive.has(id) && item?.wanted) this.create(id, item, v);
+    }
+    for (const live of this.alive.values()) this.place(live, this.frame.get(live.id), v);
+    this.frame.clear();
+    this.scheduleExpiry(t);
+  }
+
+  /** Records which maps this frame wanted, and since when the others are not wanted. */
+  private markSeen(t: number) {
     for (const [id, item] of this.frame) {
       const prev = this.seen.get(id);
       this.seen.set(id, item.wanted ? { wanted: true, wantedAt: t } : { wanted: false, wantedAt: prev?.wantedAt ?? -Infinity, away: item.away ?? "off_screen" });
@@ -151,15 +165,6 @@ export class BasemapLayer {
       if (this.alive.has(id)) this.seen.set(id, { wanted: false, wantedAt: s.wantedAt, away: "off_screen" });
       else this.seen.delete(id);
     }
-    const keep = plan(new Set(this.alive.keys()), this.seen, t);
-    for (const id of [...this.alive.keys()]) if (!keep.has(id)) this.drop(id);
-    for (const id of keep) {
-      const item = this.frame.get(id);
-      if (!this.alive.has(id) && item?.wanted) this.create(id, item, v);
-    }
-    for (const live of this.alive.values()) this.place(live, this.frame.get(live.id), v);
-    this.frame.clear();
-    this.scheduleExpiry(t);
   }
 
   activate(id: string) {
@@ -211,7 +216,7 @@ export class BasemapLayer {
 
   clear() {
     this.release();
-    for (const id of [...this.alive.keys()]) this.drop(id);
+    for (const id of this.alive.keys()) this.drop(id);
     this.seen.clear();
     this.frame.clear();
   }
@@ -335,21 +340,10 @@ export class BasemapLayer {
   private place(live: Live, item: Item | undefined, v: CommitView) {
     const r = item?.wanted ? v.rectOf(live.id) : null;
     if (!item || !r) {
-      if (live.shown) {
-        live.shown = false;
-        live.el.style.visibility = "hidden";
-      }
+      this.hide(live);
       return;
     }
-    if (item.style && item.style !== live.style) {
-      live.style = item.style;
-      live.styled = false;
-      live.map.setStyle(item.style);
-    }
-    if (item.traffic !== live.traffic) {
-      live.traffic = item.traffic;
-      this.applyTraffic(live);
-    }
+    this.syncLayers(live, item);
     live.body = item.body;
     const w = item.body.w * v.k;
     const h = item.body.h * v.k;
@@ -367,11 +361,32 @@ export class BasemapLayer {
       live.el.style.visibility = "visible";
       this.onChange(false);
     }
-    if (live.ready && live.follow && item.camera && key(item.camera) !== live.fitted) {
-      const first = live.fitted === "";
-      live.fitted = key(item.camera);
-      live.map.fitBounds(bounds(item.camera), { padding: pad(live.cw, live.ch), maxZoom: 16, duration: first || v.reduced ? 0 : FOLLOW_S * 1000 });
+    if (live.ready && live.follow && item.camera) this.follow(live, item.camera, v.reduced);
+  }
+
+  private hide(live: Live) {
+    if (!live.shown) return;
+    live.shown = false;
+    live.el.style.visibility = "hidden";
+  }
+
+  private syncLayers(live: Live, item: Item) {
+    if (item.style && item.style !== live.style) {
+      live.style = item.style;
+      live.styled = false;
+      live.map.setStyle(item.style);
     }
+    if (item.traffic !== live.traffic) {
+      live.traffic = item.traffic;
+      this.applyTraffic(live);
+    }
+  }
+
+  private follow(live: Live, camera: Camera, reduced: boolean) {
+    if (key(camera) === live.fitted) return;
+    const first = live.fitted === "";
+    live.fitted = key(camera);
+    live.map.fitBounds(bounds(camera), { padding: pad(live.cw, live.ch), maxZoom: 16, duration: first || reduced ? 0 : FOLLOW_S * 1000 });
   }
 
   private scheduleResize() {

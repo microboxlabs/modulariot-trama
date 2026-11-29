@@ -150,6 +150,6 @@
 .map-layers-button {
   position: absolute; top: 40px; right: 8px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px;
   background: var(--card); color: var(--muted); box-shadow: 0 1px 4px var(--shadow), inset 0 0 0 1px var(--line); pointer-events: auto;
+  transform: scale(calc(1 / var(--k, 1))); transform-origin: 100% 0;
 }
-.map-layers-button { transform: scale(calc(1 / var(--k, 1))); transform-origin: 100% 0; }
 .map-layers-button:hover { color: var(--ink); }
