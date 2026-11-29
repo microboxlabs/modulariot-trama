@@ -334,6 +334,31 @@ pub fn all() -> Vec<Tool> {
             true,
         ),
         tool(
+            "board_focus",
+            "Optional. Show the person where you are looking or what you are about to change: Trama moves your cursor to the given nodes or region with your short note. Changes nothing on the board.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID },
+                    "nodeIds": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "type": "string" }, "description": "Nodes of this board you are looking at." },
+                    "region": {
+                        "type": "object",
+                        "description": "World rectangle you are looking at, when it is not a set of nodes.",
+                        "properties": {
+                            "x": { "type": "number" }, "y": { "type": "number" },
+                            "w": { "type": "number" }, "h": { "type": "number" }
+                        },
+                        "required": ["x", "y", "w", "h"],
+                        "additionalProperties": false
+                    },
+                    "note": { "type": "string", "description": "What you are doing, in the person's language, at most 140 characters (for example \"Reviso la serie de viajes\")." }
+                },
+                "required": ["boardId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
             "connection_types",
             "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested and its operation kind (HTTP_GET or SQL). Also lists credential kinds and their fields, secret fields marked.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),

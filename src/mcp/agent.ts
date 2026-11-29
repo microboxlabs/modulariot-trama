@@ -6,7 +6,7 @@ import { shownStatus, type QueryState } from "../live/client";
 import { snapshot } from "../board/paint";
 import type { BoardStore } from "../board/store";
 import { agentName } from "./activity";
-import { MAX_TITLE, applyPlan, planPatch, revision, touchedNodes, type Catalog, type Plan } from "./patch";
+import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan } from "./patch";
 
 export interface Call {
   tool: string;
@@ -29,6 +29,8 @@ export interface AgentEdit {
   boardId: string;
   summary: string;
   touched: string[];
+  /** board_patch on the board shown in the window: the board before the patch and the ids it names, in operation order. */
+  playback?: { before: BoardDoc; order: string[] };
 }
 
 /** What the dispatcher needs from the app. */
@@ -83,6 +85,18 @@ function expectedRevision(args: Record<string, unknown>): string {
     throw new ToolError(fail("invalid_arguments", "ifMatch is required: pass the revision from board_get."));
   }
   return args.ifMatch;
+}
+
+const MAX_FOCUS = 50;
+const MAX_NOTE = 140;
+
+function regionOf(raw: unknown): { x: number; y: number; w: number; h: number } {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const ok = typeof raw === "object" && [r.x, r.y, r.w, r.h].every((v) => typeof v === "number" && Number.isFinite(v)) && (r.w as number) > 0 && (r.h as number) > 0;
+  if (!ok || Object.keys(r).some((k) => !["x", "y", "w", "h"].includes(k))) {
+    throw new ToolError(fail("invalid_arguments", "region needs finite x, y and positive w, h."));
+  }
+  return { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
 }
 
 const missingBoard = (id: string) => new ToolError(fail("board_not_found", `No board with id ${id}. Call board_list.`));
@@ -210,6 +224,8 @@ export class AgentDispatcher {
         return this.liveNode(args);
       case "board_snapshot":
         return this.snapshot(args);
+      case "board_focus":
+        return this.focus(args);
       default:
         throw new ToolError(fail("unknown_tool", `Trama has no tool named ${name}.`));
     }
@@ -217,19 +233,27 @@ export class AgentDispatcher {
 
   private async snapshot(args: Record<string, unknown>) {
     const doc = await this.read(boardId(args));
-    const r = args.region as Record<string, unknown> | undefined;
-    let region: { x: number; y: number; w: number; h: number } | undefined;
-    if (r !== undefined) {
-      const vals = [r?.x, r?.y, r?.w, r?.h];
-      if (!vals.every((v) => typeof v === "number" && Number.isFinite(v)) || (r.w as number) <= 0 || (r.h as number) <= 0) {
-        throw new ToolError(fail("invalid_arguments", "region needs finite x, y and positive w, h."));
-      }
-      region = { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
-    }
+    const region = args.region === undefined ? undefined : regionOf(args.region);
     const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
     const shown = Object.values(doc.nodes).filter((n) => isLive(n) || isQueryNode(n));
     const labels = Object.fromEntries(await Promise.all(shown.map(async (n) => [n.id, (await this.describeNode(doc, n)).summary] as const)));
     return snapshot(doc, region, max, labels);
+  }
+
+  private async focus(args: Record<string, unknown>) {
+    const extra = Object.keys(args).filter((k) => !["boardId", "nodeIds", "region", "note"].includes(k));
+    if (extra.length) throw new ToolError(fail("invalid_arguments", `Unknown argument(s): ${extra.join(", ")}.`));
+    const doc = await this.read(boardId(args));
+    const ids = args.nodeIds;
+    if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.length > MAX_FOCUS || ids.some((id) => typeof id !== "string" || !doc.nodes[id]))) {
+      throw new ToolError(fail("node_not_found", `nodeIds must be 1 to ${MAX_FOCUS} node ids of this board. Call board_get.`));
+    }
+    if (args.region !== undefined) regionOf(args.region);
+    if (args.note !== undefined && (typeof args.note !== "string" || args.note.length > MAX_NOTE)) {
+      throw new ToolError(fail("invalid_arguments", `note must be a string of at most ${MAX_NOTE} characters.`));
+    }
+    if (ids === undefined && args.region === undefined) throw new ToolError(fail("invalid_arguments", "Give nodeIds or region."));
+    return { boardId: doc.id, focused: true };
   }
 
   /** The query a query or live node shows, its latest state and a one-line summary. */
@@ -315,14 +339,16 @@ export class AgentDispatcher {
     const summary = given || describe(plan);
     const live = this.host.current();
     let after: BoardDoc;
-    if (live?.get().id === id) {
-      live.edit((d) => applyPlan(d, plan), { agent, summary });
-      after = live.get();
+    const shown = live?.get().id === id;
+    if (shown) {
+      live!.edit((d) => applyPlan(d, plan), { agent, summary });
+      after = live!.get();
     } else {
       after = produce(doc, (d) => applyPlan(d, plan));
       await this.host.save({ ...after, updatedAt: new Date().toISOString() });
     }
-    this.host.onEdit({ agent, boardId: id, summary, touched: touchedNodes(plan, after) });
+    const playback = shown ? { before: doc, order: planOrder(plan, after) } : undefined;
+    this.host.onEdit({ agent, boardId: id, summary, touched: touchedNodes(plan, after), playback });
     return { revision: revision(after), created: plan.created, applied: plan.steps.length, open: live?.get().id === id };
   }
 }

@@ -658,6 +658,21 @@ export function touchedNodes(plan: Plan, doc?: BoardDoc): string[] {
   return [...new Set(out)].filter((id) => !doc || !!doc.nodes[id]);
 }
 
+/** Node and edge ids in the order the plan's operations name them; a query counts as the node that holds it. */
+export function planOrder(plan: Plan, doc: BoardDoc): string[] {
+  const out: string[] = [];
+  for (const s of plan.steps) {
+    if (s.op === "add_node") out.push(s.node.id);
+    else if (s.op === "update_node" || s.op === "remove_node" || s.op === "remove_edge") out.push(s.id);
+    else if (s.op === "add_edge") out.push(s.edge.id);
+    else if (s.op === "add_query" || s.op === "update_query") {
+      const holder = queryNodeOf(doc, s.id);
+      if (holder) out.push(holder.id);
+    }
+  }
+  return [...new Set(out)];
+}
+
 function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
   if (isObj(v)) {

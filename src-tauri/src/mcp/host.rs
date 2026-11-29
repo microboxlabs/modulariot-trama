@@ -2,9 +2,11 @@
 //! the webview, which applies them to the board and answers through `mcp_reply`.
 
 use super::channel::{self, Call, Endpoint, Reply, Request};
+use super::presence::{self, Presence};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -26,8 +28,28 @@ struct CallEvent<'a> {
     call: &'a Call,
 }
 
+/// Runs one call between its start and end presence events.
+pub(crate) async fn traced<Fut: Future<Output = Reply>>(start: Option<Presence>, notify: impl Fn(&Presence), run: Fut) -> Reply {
+    if let Some(p) = &start {
+        notify(p);
+    }
+    let reply = run.await;
+    if let Some(p) = &start {
+        notify(&presence::end(p, &reply));
+    }
+    reply
+}
+
 impl Host {
     async fn dispatch<R: Runtime>(&self, app: &AppHandle<R>, call: Call) -> Reply {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        let notify = |p: &Presence| {
+            let _ = app.emit_to("main", presence::EVENT, p);
+        };
+        traced(presence::start(id, &call), notify, self.route(app, id, call)).await
+    }
+
+    async fn route<R: Runtime>(&self, app: &AppHandle<R>, id: u64, call: Call) -> Reply {
         if call.tool == "__hook" {
             let _ = app.emit_to("main", "agent-hook", &call.args);
             return serde_json::json!({ "ok": true });
@@ -41,7 +63,6 @@ impl Host {
         if !self.ready.load(Ordering::SeqCst) {
             return channel::error("not_ready", "The Trama window is still loading. Wait a second and retry.");
         }
-        let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
         if app.emit_to("main", "mcp-call", CallEvent { id, call: &call }).is_err() {

@@ -11,6 +11,8 @@ Trama is a desktop app with an infinite board (canvas). The person watches the b
 5. `board_snapshot` to look at the result and fix overlaps or unreadable notes.
 6. If `board_patch` fails with `revision_conflict`, the person changed the board: call `board_get` again, re-plan with the current content, and retry. Do not undo their changes.
 
+The person sees your cursor on the board: it moves to each node you read or change, and Trama plays each `board_patch` back as a short sequence. Work in small steps so they can follow. Before a larger change you may call `board_focus` with the nodes (or a region) and a short `note` in their language, for example "Reviso la serie de viajes"; it changes nothing.
+
 Use `board_delete` only when the person asks to delete a whole board. Pass its ID and the `revision` from `board_get` as `ifMatch`. Deletion is permanent and updates the sidebar. Use `board_patch` to remove individual notes.
 
 ## Document
