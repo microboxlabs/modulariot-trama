@@ -5,6 +5,7 @@ import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/d
 import { THEME } from "../../theme";
 import type { Atlas } from "./atlas";
 import { notifyKindsChanged } from "./index";
+import { actionItems } from "./actions";
 import { cellCols, cellRow, type CellCol } from "./cells";
 import { KeyColors, STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
@@ -818,7 +819,7 @@ export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolea
     state: stateLabel ? { label: stateLabel, color: colorOf(m, s, e) } : null,
     rows: detailColumns(m, s).map((c) => detailRow(m, s, e, c, o.now)),
     gone: e.goneAt !== null,
-    actions: [],
+    actions: actionItems(s.actions, e.row, s.key, o.edit, "Agregar a la conversación"),
     lookup: s.detail.lookup,
   };
 }
@@ -863,7 +864,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
-    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, name: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], detail: { columns: null, lookup: null } },
+    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, name: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;

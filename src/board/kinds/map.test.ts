@@ -15,7 +15,7 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
   name: null,
-  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], detail: { columns: null, lookup: null }, ...over,
+  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null }, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -179,5 +179,15 @@ describe("map", () => {
     map.update(m, reading([at("A", -33, -70)]), spec(), 10);
     expect(map.detail!(m, spec(), "B", { edit: false, now: 0 })!.gone).toBe(true);
     expect(map.detail!(m, spec(), "Z", { edit: false, now: 0 })).toBeNull();
+  });
+
+  it("offers the spec's actions on the card and attaching the unit while editing", () => {
+    const s = spec({ actions: [{ label: "Abrir ficha", kind: "open_url", url: "https://example.com/u/{u}" }, { label: "Copiar", kind: "copy", text: "{u} {falta}" }] });
+    const m = map.update(null, reading([at("U 1", -33, -70)]), s, 0);
+    const view = map.detail!(m, s, "U 1", { edit: false, now: 0 })!;
+    expect(view.actions.map((a) => a.action)).toEqual([{ kind: "open_url", url: "https://example.com/u/U%201" }, null]);
+    const edit = map.detail!(m, s, "U 1", { edit: true, now: 0 })!;
+    expect(edit.actions.at(-1)).toEqual({ label: "Agregar a la conversación", action: { kind: "attach_row", column: "u", key: "U 1" } });
+    expect("problem" in parseSpec("map", { key: "u", lat: "lat", lon: "lon", actions: [{ label: "x", kind: "open_url", url: "javascript:alert(1)" }] })).toBe(true);
   });
 });

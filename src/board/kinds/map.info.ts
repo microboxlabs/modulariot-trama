@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formatsSchema } from "./actions";
+import { actionsSchema, formatsSchema } from "./actions";
 import { rulesSchema } from "./color";
 import type { KindInfo } from "./types";
 
@@ -48,6 +48,7 @@ const spec = z.strictObject({
   basemap: z.enum(BASEMAP_IDS).default("esquematico"),
   traffic: z.boolean().default(false),
   formats: formatsSchema,
+  actions: actionsSchema,
   detail: detailSchema,
 });
 
