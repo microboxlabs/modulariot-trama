@@ -121,6 +121,8 @@ export interface Info {
   publicBaseUrl: string;
   devAuth: boolean;
   login: LoginConfig | null;
+  /** CIDR ranges uploaded connections may reach although private. */
+  allowNetworks: string[];
   generalAccess: GeneralAccess[];
   roles: InviteRole[];
   limits: typeof LIMITS & { keepVersions: number; viewerGraceSeconds: number; writesPerMinute: number; requestsPerSecondPerIp: number };

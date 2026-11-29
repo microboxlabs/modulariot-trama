@@ -52,7 +52,7 @@ On an `enlace` share a missing, expired or invalid token reads as no session. On
 | Method and path | Auth | Success |
 | --- | --- | --- |
 | `GET /healthz` | none | `200 {"status":"ok"}` |
-| `GET /api/info` | none | `200 Info`. `login` is `{issuer, clientId, audience, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. |
+| `GET /api/info` | none | `200 Info`. `login` is `{issuer, clientId, audience, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
 | `GET /api/me` | session | `200 Identity` |
 | `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |
 | `POST /api/shares` | session | `201 ShareDetail` |
@@ -148,7 +148,7 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | Event | Data |
 | --- | --- |
 | `ready` | `{"id", "version", "role", "queries": [queryId]}`. First event. |
-| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
+| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
 | `version` | `{"version"}`. A new version replaced the current one: fetch `/api/view/{id}` again. Fresh `update` events follow. |
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`. The stream ends; reconnect with a new token. |

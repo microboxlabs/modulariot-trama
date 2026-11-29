@@ -731,8 +731,14 @@ async fn viewers_get_the_board_without_statements_or_connections() {
     assert!(with_map.contains("https://api.mapbox.com") && with_map.contains("worker-src blob:"), "{with_map}");
     let plain = csp("/0123456789abcdefABCDEF".into()).await;
     assert!(!plain.contains("mapbox") && plain.contains("connect-src 'self';"), "{plain}");
+    let mut events = c.events(&format!("/api/view/{id}/events"), Some(&guest)).await;
+    let failed = events.until("a failed run", |n, d| n == "update" && d.get("error").is_some()).await;
+    assert_eq!(failed["error"]["message"], "El servidor no alcanza la base de datos.", "{failed}");
+    assert!(failed["error"].get("detail").is_none() && !failed.to_string().contains("127.0.0.1"), "{failed}");
+    drop(events);
     let (_, info) = c.get("/api/info", None).await;
     assert!(info["login"].is_null());
+    assert_eq!(info["allowNetworks"], json!(["127.0.0.0/8"]), "the desktop checks hosts against the same ranges");
     running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }

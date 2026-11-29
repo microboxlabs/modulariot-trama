@@ -216,6 +216,7 @@ pub async fn info(State(app): S) -> Json<Value> {
         "publicBaseUrl": app.config.public_base_url,
         "devAuth": app.dev.is_some(),
         "login": login,
+        "allowNetworks": c.allow_networks.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "generalAccess": crate::db::ACCESS,
         "roles": [ROLE],
         "limits": crate::contract::limits(&app.config),
@@ -728,8 +729,28 @@ struct Feed {
     done: bool,
 }
 
+/// A failed run as viewers see it: when, the stage and a fixed text. The engine's message and detail
+/// can name tables, hosts or parts of the statement, so they stay on the server.
+pub fn viewer_update(u: &Update) -> Update {
+    let mut u = u.clone();
+    if let Some(f) = u.error.as_mut() {
+        let stage = serde_json::to_value(f.stage).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+        f.message = match (f.kind, stage.as_str()) {
+            (_, "timeout") => "La consulta no terminó a tiempo.",
+            (_, "dns" | "tcp" | "tls") => "El servidor no alcanza la base de datos.",
+            ("credential", _) | (_, "auth" | "credential") => "La base de datos rechazó la credencial.",
+            _ => "La consulta falló en el servidor.",
+        }
+        .into();
+        f.detail = None;
+        f.position = None;
+        f.engine_code = None;
+    }
+    u
+}
+
 fn updates(list: Vec<Update>) -> impl Iterator<Item = SseEvent> {
-    list.into_iter().map(|u| sse("update", &u))
+    list.into_iter().map(|u| sse("update", &viewer_update(&u)))
 }
 
 impl Feed {
@@ -764,7 +785,7 @@ impl Feed {
                 _ = self.shutdown.changed() => self.finish("revoked", json!({ "reason": "shutdown" })),
                 () = expiry => self.finish("expired", json!({})),
                 got = self.viewer.rx.recv() => match got {
-                    Ok(Event::Update(u)) => return Some(sse("update", &*u)),
+                    Ok(Event::Update(u)) => return Some(sse("update", &viewer_update(&u))),
                     Ok(Event::Version(v)) => {
                         self.viewer.version = v;
                         self.pending.push_back(sse("version", &json!({ "version": v })));
