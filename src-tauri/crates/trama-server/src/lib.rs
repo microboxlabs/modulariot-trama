@@ -5,6 +5,7 @@
 pub mod api;
 pub mod auth;
 pub mod blobs;
+pub mod client_ip;
 pub mod config;
 pub mod contract;
 pub mod db;
@@ -37,7 +38,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 use tower_governor::governor::GovernorConfigBuilder;
-use tower_governor::key_extractor::{KeyExtractor, PeerIpKeyExtractor, SmartIpKeyExtractor};
 use tower_governor::{GovernorError, GovernorLayer};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
@@ -83,6 +83,7 @@ impl App {
             return Err("--dev-auth listens on loopback addresses only".into());
         }
         config.mapbox_token()?;
+        config.retired()?;
         private_dir(&config.data_dir)?;
         let policy = policy(&config);
         let mut store = Store::open(&config.data_dir.join("connections.db"), &config.secret()?).map_err(|e| e.message)?;
@@ -95,7 +96,7 @@ impl App {
             "platform" => {
                 let url = config.platform_url.as_deref().filter(|u| !u.trim().is_empty()).ok_or("TRAMA_IDENTITY=platform needs TRAMA_PLATFORM_URL")?;
                 let ttl = Duration::from_secs(config.platform_cache_seconds.max(1));
-                Some(Arc::new(Platform::new(url.trim(), ttl, config.platform_cache_entries, Duration::from_secs(config.platform_timeout_seconds.max(1)))?))
+                Some(Arc::new(Platform::new(url.trim(), &config.platform_allow_http_hosts, ttl, config.platform_cache_entries, Duration::from_secs(config.platform_timeout_seconds.max(1)))?))
             }
             other => return Err(format!("TRAMA_IDENTITY is claims or platform, not {other}")),
         };
@@ -143,22 +144,6 @@ impl App {
             shutdown,
             config,
         }))
-    }
-}
-
-/// The client address: the peer, or `X-Forwarded-For` behind a trusted proxy.
-#[derive(Clone, Copy)]
-struct ClientIp(bool);
-
-impl KeyExtractor for ClientIp {
-    type Key = IpAddr;
-
-    fn extract<T>(&self, req: &Request<T>) -> Result<IpAddr, GovernorError> {
-        if self.0 {
-            SmartIpKeyExtractor.extract(req)
-        } else {
-            PeerIpKeyExtractor.extract(req)
-        }
     }
 }
 
@@ -224,7 +209,7 @@ pub fn router(app: Arc<App>) -> Router {
     let per_ip = GovernorConfigBuilder::default()
         .per_millisecond((1000 / config.rate_per_ip.max(1)).max(1))
         .burst_size(u32::try_from(config.rate_per_ip.saturating_mul(3)).unwrap_or(u32::MAX).max(1))
-        .key_extractor(ClientIp(config.trust_proxy))
+        .key_extractor(client_ip::Proxies::new(config.trusted_proxies.clone(), config.trusted_proxy_hops))
         .finish()
         .expect("non-zero rate");
     let per_ip = Arc::new(per_ip);

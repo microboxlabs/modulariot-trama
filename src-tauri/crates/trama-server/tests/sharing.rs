@@ -115,7 +115,7 @@ async fn server_with(dir: &Path, allow_loopback: bool, edit: impl FnOnce(&mut Co
     let mut config = Config::defaults(dir.join("data"));
     config.bind = "127.0.0.1:0".parse().unwrap();
     config.oidc_issuer = Some(issuer.url.clone());
-    config.oidc_audience = Some(AUDIENCE.into());
+    config.oidc_audience = vec![AUDIENCE.into()];
     config.secret_key = Some("k".repeat(40));
     config.viewer_grace_seconds = 1;
     config.public_base_url = "https://trama.example.com".into();
@@ -1220,5 +1220,146 @@ async fn open_streams_close_after_the_offline_grace() {
     assert_eq!(end["reason"], "unverified", "{end}");
     assert!(down_at.elapsed() >= Duration::from_secs(2), "the stream stayed open during the grace: {:?}", down_at.elapsed());
     running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn id_tokens_of_every_configured_client_are_accepted() {
+    let dir = temp("audiences");
+    let iss = issuer().await;
+    let token = |extra: Value| iss.token_with("aud-1", Some("aud1@example.com"), Some("org-a"), extra);
+    let running = server_with(&dir, false, |c| {
+        c.oidc_audience = vec![AUDIENCE.into(), " visor-web ".into()];
+        c.viewer_client_id = Some("visor-web".into());
+    })
+    .await;
+    let c = Client::new(&running);
+    for (aud, want) in [
+        (json!(AUDIENCE), StatusCode::OK),
+        (json!("visor-web"), StatusCode::OK),
+        (json!(["otra-api", "visor-web"]), StatusCode::OK),
+        (json!("otra-api"), StatusCode::UNAUTHORIZED),
+        (json!([]), StatusCode::UNAUTHORIZED),
+    ] {
+        assert_eq!(c.get("/api/me", Some(&token(json!({ "aud": aud.clone() })))).await.0, want, "{aud}");
+    }
+    let (_, info) = c.get("/api/info", None).await;
+    assert_eq!(info["login"], json!({ "issuer": iss.url, "clientId": "visor-web", "scope": "openid profile email" }));
+    running.stop().await;
+
+    let strict = server_with(&dir, false, |c| {
+        c.oidc_audience = vec![AUDIENCE.into(), "visor-web".into()];
+        c.oidc_authorized_parties = vec!["visor-web".into(), AUDIENCE.into()];
+    })
+    .await;
+    let c = Client::new(&strict);
+    assert_eq!(c.get("/api/me", Some(&token(json!({ "aud": "visor-web", "azp": "visor-web" })))).await.0, StatusCode::OK);
+    assert_eq!(c.get("/api/me", Some(&token(json!({ "aud": "visor-web" })))).await.0, StatusCode::OK, "without azp the only audience counts");
+    assert_eq!(c.get("/api/me", Some(&token(json!({ "aud": "visor-web", "azp": "intruso" })))).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.get("/api/me", Some(&token(json!({ "aud": ["visor-web", AUDIENCE] })))).await.0, StatusCode::UNAUTHORIZED, "several audiences need azp");
+    strict.stop().await;
+
+    let mut config = Config::defaults(dir.join("data"));
+    config.bind = "127.0.0.1:0".parse().unwrap();
+    config.secret_key = Some("k".repeat(40));
+    config.oidc_issuer = Some(iss.url.clone());
+    config.oidc_audience = vec![AUDIENCE.into()];
+    config.viewer_client_id = Some("visor-web".into());
+    let refused = trama_server::start(config, None).await.err().expect("the viewer client must be an accepted audience");
+    assert!(refused.contains("TRAMA_OIDC_VIEWER_CLIENT_ID"), "{refused}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_session_ends_the_stream_and_a_new_token_opens_it_again() {
+    let dir = temp("renew");
+    let running = server_with(&dir, true, |c| c.leeway_seconds = 0).await;
+    let c = Client::new(&running);
+    let iss = issuer().await;
+    let owner = iss.token("renew-1", Some("renew1@example.com"), Some("org-a"));
+    let (status, share) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    let short = iss.keys.mint(&json!({ "sub": "renew-1", "org_id": "org-a", "email": "renew1@example.com", "email_verified": true }), Duration::from_secs(2));
+    let mut events = c.events(&format!("/api/view/{id}/events"), Some(&short)).await;
+    events.until("ready", |n, _| n == "ready").await;
+    events.until("expired", |n, _| n == "expired").await;
+    assert!(events.next().await.is_none(), "the stream ends at the token's exp");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(c.get(&format!("/api/view/{id}"), Some(&short)).await.0, StatusCode::UNAUTHORIZED);
+    let renewed = iss.token("renew-1", Some("renew1@example.com"), Some("org-a"));
+    let mut again = c.events(&format!("/api/view/{id}/events"), Some(&renewed)).await;
+    assert_eq!(again.until("ready", |n, _| n == "ready").await["role"], "propietario");
+    drop(again);
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn event_streams_pass_through_buffering_proxies() {
+    let dir = temp("sse-proxy");
+    let running = server_with(&dir, true, |c| c.sse_heartbeat_seconds = 1).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("sse-1", None, Some("org-a"));
+    let (status, share) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap();
+    let res = c.http.get(format!("{}/api/view/{id}/events", c.base)).bearer_auth(&owner).header("accept-encoding", "gzip, br").send().await.unwrap();
+    let h = res.headers();
+    assert_eq!((h["content-type"].to_str().unwrap(), h["cache-control"].to_str().unwrap(), h["x-accel-buffering"].to_str().unwrap()), ("text/event-stream", "no-cache, no-transform", "no"));
+    assert!(h.get("content-encoding").is_none(), "the event stream is never compressed");
+    let mut stream = res.bytes_stream();
+    let mut text = String::new();
+    let found = tokio::time::timeout(Duration::from_secs(8), async {
+        while let Some(Ok(chunk)) = stream.next().await {
+            text.push_str(&String::from_utf8_lossy(&chunk));
+            if text.contains("event: ready") && text.split("\n\n").any(|block| block.starts_with(':')) {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(found, Ok(true), "a comment heartbeat follows the events: {text}");
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rate_limits_key_on_the_client_behind_trusted_proxies_only() {
+    let dir = temp("proxies");
+    let hit = |c: &Client, forwarded: String| {
+        let req = c.http.get(format!("{}/healthz", c.base)).header("x-forwarded-for", forwarded);
+        async move { req.send().await.unwrap().status() }
+    };
+
+    let behind = server_with(&dir, false, |c| {
+        c.rate_per_ip = 1;
+        c.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    })
+    .await;
+    let c = Client::new(&behind);
+    for n in 0..3 {
+        assert_eq!(hit(&c, format!("198.51.100.{n}, 203.0.113.5")).await, StatusCode::OK);
+    }
+    assert_eq!(hit(&c, "198.51.100.99, 203.0.113.5".into()).await, StatusCode::TOO_MANY_REQUESTS, "forged left entries do not make a new client");
+    assert_eq!(hit(&c, "203.0.113.6".into()).await, StatusCode::OK, "another client has its own limit");
+    behind.stop().await;
+
+    let direct = server_with(&dir, false, |c| c.rate_per_ip = 1).await;
+    let c = Client::new(&direct);
+    for n in 0..3 {
+        assert_eq!(hit(&c, format!("203.0.113.{n}")).await, StatusCode::OK);
+    }
+    assert_eq!(hit(&c, "203.0.113.50".into()).await, StatusCode::TOO_MANY_REQUESTS, "without trusted proxies the header is ignored");
+    direct.stop().await;
+
+    let mut config = Config::defaults(dir.join("data"));
+    config.bind = "127.0.0.1:0".parse().unwrap();
+    config.secret_key = Some("k".repeat(40));
+    config.dev_auth = true;
+    config.trust_proxy = Some("true".into());
+    let refused = trama_server::start(config, None).await.err().expect("the retired setting stops the server");
+    assert!(refused.contains("TRAMA_TRUSTED_PROXIES"), "{refused}");
     let _ = std::fs::remove_dir_all(&dir);
 }

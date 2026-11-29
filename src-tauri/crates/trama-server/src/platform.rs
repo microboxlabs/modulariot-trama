@@ -164,10 +164,54 @@ fn key(who: &Identity, org: &str) -> Key {
     (who.sub.clone(), org.to_string())
 }
 
+const INTERNAL_SUFFIXES: [&str; 2] = [".svc", ".svc.cluster.local"];
+
+/// A Kubernetes service name: one label (same namespace) or a name under `.svc` / `.svc.cluster.local`.
+fn cluster_internal(host: &str) -> bool {
+    let label = |l: &str| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let named = host.split('.').all(label);
+    named && (!host.contains('.') || INTERNAL_SUFFIXES.iter().any(|s| host.ends_with(s) && host.len() > s.len()))
+}
+
+/// An entry of `TRAMA_PLATFORM_ALLOW_HTTP_HOSTS`: an exact internal host, or a suffix starting with `.`.
+fn allow_entry(raw: &str) -> Result<String, String> {
+    let e = raw.trim().to_ascii_lowercase();
+    let ok = match e.strip_prefix('.') {
+        Some(rest) => INTERNAL_SUFFIXES.iter().any(|s| e.ends_with(s)) && rest.split('.').all(|l| !l.is_empty()),
+        None => cluster_internal(&e),
+    };
+    if ok {
+        Ok(e)
+    } else {
+        Err(format!("TRAMA_PLATFORM_ALLOW_HTTP_HOSTS: \"{raw}\" is not a cluster-internal name (one label, or ending in .svc or .svc.cluster.local)"))
+    }
+}
+
+/// `TRAMA_PLATFORM_URL`: https, http on loopback, or http to a cluster-internal host listed in `allow_http`.
+pub fn check_url(base: &str, allow_http: &[String]) -> Result<(), String> {
+    const WHAT: &str = "TRAMA_PLATFORM_URL";
+    let allow = allow_http.iter().filter(|e| !e.trim().is_empty()).map(|e| allow_entry(e)).collect::<Result<Vec<_>, _>>()?;
+    let url = reqwest::Url::parse(base).map_err(|_| format!("\"{base}\" is not a URL"))?;
+    let internal_http = url.scheme() == "http"
+        && url.domain().is_some_and(|host| cluster_internal(host) && allow.iter().any(|e| if e.starts_with('.') { host.ends_with(e.as_str()) } else { host == e }));
+    if internal_http {
+        if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+            return Err(format!("{WHAT} must not carry credentials or a fragment"));
+        }
+        return Ok(());
+    }
+    match dashboard_core::net::secure_url_problem(base, WHAT) {
+        Some(p) if url.scheme() == "http" => Err(format!("{p} Plain http is allowed only to a cluster-internal host listed in TRAMA_PLATFORM_ALLOW_HTTP_HOSTS.")),
+        Some(p) => Err(p),
+        None => Ok(()),
+    }
+}
+
 impl Platform {
-    pub fn new(base: &str, ttl: Duration, entries: usize, timeout: Duration) -> Result<Self, String> {
-        if let Some(p) = dashboard_core::net::secure_url_problem(base, "TRAMA_PLATFORM_URL") {
-            return Err(p);
+    pub fn new(base: &str, allow_http: &[String], ttl: Duration, entries: usize, timeout: Duration) -> Result<Self, String> {
+        check_url(base, allow_http)?;
+        if base.starts_with("http://") {
+            tracing::warn!("platform calls use plain http inside the cluster; callers' tokens cross that hop unencrypted");
         }
         let http = reqwest::Client::builder().timeout(timeout).connect_timeout(timeout).redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
         let small = (entries / 16).max(16);
@@ -305,6 +349,35 @@ mod tests {
         assert_eq!(slug("planta-norte"), Some("planta-norte"));
         for bad in ["_platform", "ab", "-abc", "abc-", "Planta", "a/b/c", "a b c", &"a".repeat(101)] {
             assert_eq!(slug(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn platform_urls() {
+        let allow = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let svc = allow(&[".svc.cluster.local", "platform-api"]);
+        for ok in [
+            ("https://platform.example.com", allow(&[])),
+            ("http://127.0.0.1:8080", allow(&[])),
+            ("http://api.platform.svc.cluster.local:8080", svc.clone()),
+            ("http://platform-api", svc.clone()),
+            ("http://api.platform.svc", allow(&["api.platform.svc"])),
+        ] {
+            assert_eq!(check_url(ok.0, &ok.1), Ok(()), "{}", ok.0);
+        }
+        for bad in [
+            ("http://api.platform.svc.cluster.local", allow(&[])),
+            ("http://platform.example.com", svc.clone()),
+            ("http://10.0.0.12:8080", svc.clone()),
+            ("http://other.platform.svc", allow(&["api.platform.svc"])),
+            ("http://svc.cluster.local", svc.clone()),
+            ("http://u:p@platform-api", svc.clone()),
+            ("ftp://platform-api", svc.clone()),
+        ] {
+            assert!(check_url(bad.0, &bad.1).is_err(), "{}", bad.0);
+        }
+        for entry in ["*", ".example.com", "platform.example.com", ".com", "10.0.0.1", "."] {
+            assert!(check_url("https://platform.example.com", &allow(&[entry])).is_err(), "{entry}");
         }
     }
 

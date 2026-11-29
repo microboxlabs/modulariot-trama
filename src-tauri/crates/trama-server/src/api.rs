@@ -18,7 +18,6 @@ use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use dashboard_core::Actor;
-use futures_util::Stream;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,7 +38,6 @@ pub const DIRECTORY_MAX: usize = 20;
 pub const PAGE_DEFAULT: usize = 20;
 pub const PAGE_MAX: usize = 100;
 const ASSET_GRACE: Duration = Duration::from_secs(3600);
-const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -260,7 +258,7 @@ pub async fn health() -> Json<Value> {
 pub async fn info(State(app): S) -> Json<Value> {
     let c = &app.config;
     let login = match (&c.oidc_issuer, &c.viewer_client_id) {
-        (Some(issuer), Some(client_id)) if app.dev.is_none() => json!({ "issuer": issuer, "clientId": client_id, "audience": c.oidc_audience, "scope": c.viewer_scope }),
+        (Some(issuer), Some(client_id)) if app.dev.is_none() => json!({ "issuer": issuer, "clientId": client_id, "scope": c.viewer_scope }),
         _ => Value::Null,
     };
     Json(json!({
@@ -1032,7 +1030,7 @@ impl Feed {
     }
 }
 
-pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> ApiResult<Response> {
     let share = share_or_404(&app, &id)?;
     let (who, role) = match &q.ticket {
         Some(t) => {
@@ -1057,7 +1055,17 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
         _ => None,
     };
     let checked = who.as_ref().and_then(|w| app.tenancy.checked_at(w)).unwrap_or_else(std::time::Instant::now);
+    let heartbeat = app.config.heartbeat();
     let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, recheck, checked, done: false };
-    let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok(e), st)) });
-    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
+    let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok::<_, Infallible>(e), st)) });
+    Ok(unbuffered(Sse::new(stream).keep_alive(KeepAlive::new().interval(heartbeat))))
+}
+
+/// An event stream that proxies pass through as it is written: no buffering, caching or compression.
+fn unbuffered(sse: impl IntoResponse) -> Response {
+    let mut res = sse.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
+    h.insert(header::HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
+    res
 }

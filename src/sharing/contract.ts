@@ -124,11 +124,10 @@ export interface Identity {
   name: string;
 }
 
-/** Where the web viewer signs in: Authorization Code with PKCE at `issuer`. */
+/** Where the web viewer signs in: Authorization Code with PKCE at `issuer`; the ID token is the session. */
 export interface LoginConfig {
   issuer: string;
   clientId: string;
-  audience: string | null;
   scope: string;
 }
 

@@ -7,7 +7,7 @@
 | Item | Rule |
 | --- | --- |
 | Bodies | JSON (`content-type: application/json`), except `PUT /api/assets/{name}` (raw image bytes). Unknown fields are refused. |
-| Session | `Authorization: Bearer <access token>`. |
+| Session | `Authorization: Bearer <ID token>`. The desktop app and the web viewer send the ID token of their sign-in. |
 | Organisation | `X-Trama-Organization: <platform slug>` with `TRAMA_IDENTITY=platform`. See Organisations. |
 | Share id | 22 characters of `0-9A-Za-z`, 128 random bits. The id is not access control. |
 | Share URL | `<TRAMA_PUBLIC_BASE_URL>/<shareId>`. |
@@ -44,7 +44,8 @@ On an `enlace` share a missing, expired or invalid token reads as no session. On
 | --- | --- |
 | Algorithm | RS256 only. `none`, HS*, ES* are refused. The header must carry `kid`. |
 | Keys | JWKS from `TRAMA_OIDC_JWKS_URL`, or `jwks_uri` of `<issuer>/.well-known/openid-configuration`. Cached 1 hour, read again on an unknown `kid` at most every 30 s. https only, http on loopback. |
-| Claims | `iss` = `TRAMA_OIDC_ISSUER`, `aud` contains `TRAMA_OIDC_AUDIENCE`, `exp`, `sub` required, `nbf` checked, leeway `TRAMA_OIDC_LEEWAY_SECONDS`. |
+| Claims | `iss` = `TRAMA_OIDC_ISSUER`, `aud` contains one of `TRAMA_OIDC_AUDIENCE` (comma separated client ids), `exp`, `sub` required, `nbf` checked, leeway `TRAMA_OIDC_LEEWAY_SECONDS`. |
+| Authorized party | With `TRAMA_OIDC_AUTHORIZED_PARTIES` set: `azp` is one of its values; a token without `azp` must have a single `aud` among them. Unset: `azp` is not checked. |
 | Identity | `sub`; with `TRAMA_IDENTITY=claims`, tenant from `TRAMA_OIDC_TENANT_CLAIM` (default `org_id`); email from `TRAMA_OIDC_EMAIL_CLAIM`, lower-cased, used only when `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` (default `email_verified`) is `true`; name from `TRAMA_OIDC_NAME_CLAIM`; tenant name from `TRAMA_OIDC_TENANT_NAME_CLAIM` (default `org_name`); teams from `TRAMA_OIDC_TEAMS_CLAIM` (default `teams`). |
 | Teams claim | `claims` only. A list of team ids, or one id. Each id is trimmed, 1 to 128 characters, no control characters; at most 200 are read. The values must be the ids the directory returns for teams. An empty claim name turns team invitations off. |
 | Owner scope | `t:<tenant>:u:<sub>`, or `u:<sub>` without tenant. Uploaded connections, credentials and images belong to this scope. |
@@ -58,7 +59,17 @@ On an `enlace` share a missing, expired or invalid token reads as no session. On
 | `claims` | Default. The tenant claim. `X-Trama-Organization` is ignored. | The teams claim. |
 | `platform` | The organisation the request names, when the platform says the caller is a member. | The platform's teams of the caller in that organisation. |
 
-With `platform` the server calls the platform at `TRAMA_PLATFORM_URL` with the caller's own access token. It holds no platform credential of its own.
+With `platform` the server calls the platform at `TRAMA_PLATFORM_URL` with the caller's own token. It holds no platform credential of its own. The platform must accept the ID tokens of every client in `TRAMA_OIDC_AUDIENCE`.
+
+`TRAMA_PLATFORM_URL` is https, or http on loopback. Plain http to any other host needs `TRAMA_PLATFORM_ALLOW_HTTP_HOSTS`:
+
+| Rule | Value |
+| --- | --- |
+| Entry | A host (`platform-api`, `api.platform.svc`, `api.platform.svc.cluster.local`) or a suffix starting with `.` that ends in `.svc` or `.svc.cluster.local` (`.platform.svc.cluster.local`). Other entries stop the server at start. |
+| URL host | A name, not an IP address: one label, or ending in `.svc` or `.svc.cluster.local`, and matched by an entry. |
+| Default | Empty: no plain http. |
+
+Trust assumption: callers' tokens cross that hop unencrypted. Use it only when nobody outside the server and the platform can read traffic between their pods: a NetworkPolicy that limits who reaches the platform service, and no shared node network with untrusted workloads. The server logs a warning at start when it uses plain http.
 
 | Request | Organisation |
 | --- | --- |
@@ -106,7 +117,7 @@ People outside the organisation are invited to it in the platform. Without that,
 | Method and path | Auth | Success |
 | --- | --- | --- |
 | `GET /healthz` | none | `200 {"status":"ok"}` |
-| `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`. `login` is `{issuer, clientId, audience, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
+| `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`. `login` is `{issuer, clientId, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. See Web viewer sign-in. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
 | `GET /api/me` | session | `200 Identity`. With `platform`, `tenantName` is the platform's display name of the organisation. |
 | `GET /api/organizations` | session | `200 {"items": [{"slug", "name"}]}`, by name. `platform`: the caller's organisations from the platform, cached like memberships; `X-Trama-Organization` is not needed. `claims`: the token's tenant, or none. |
 | `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |
@@ -229,7 +240,7 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
 
-A comment line is sent every 15 s. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them.
+A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS` (default 20, below the usual 60 s proxy idle timeout). The response carries `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and is never compressed. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them.
 
 One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings stay in memory only.
 
@@ -261,8 +272,42 @@ Publish errors about one connection or credential carry `details.connectionId` o
 | Request body | 64 KiB; publish 16 MiB; image 10 MiB |
 | Board document | 4 MiB, 200 queries, 5 000 nodes |
 | Thumbnail | 1 MiB |
-| Requests per client address | `TRAMA_RATE_PER_IP` per second, bursts of 3× |
+| Requests per client address | `TRAMA_RATE_PER_IP` per second, bursts of 3×. See Client address. |
 | Writes per user | `TRAMA_WRITES_PER_MINUTE` (publish, images, access, invites, unpublish) |
+
+### Client address
+
+| Peer | Client address |
+| --- | --- |
+| Not in `TRAMA_TRUSTED_PROXIES`, or the list is empty | The peer. `X-Forwarded-For` is ignored. |
+| In `TRAMA_TRUSTED_PROXIES` | Read `X-Forwarded-For` (every header, in order) from the right. Skip entries inside `TRAMA_TRUSTED_PROXIES`, and the first `TRAMA_TRUSTED_PROXY_HOPS - 1` entries whatever their address. The first entry left is the client. An unreadable entry: the peer. Only proxies: the left-most of them. |
+
+With one ingress in front, set `TRAMA_TRUSTED_PROXIES` to the ingress pods' range and keep `TRAMA_TRUSTED_PROXY_HOPS=1`. With a load balancer in front of the ingress that appends its own address outside that range, set `2`. Entries a client sends are to the left of the ones the proxies append, so they are never read. Writes are limited per signed-in user (owner scope), not per address.
+
+## Web viewer sign-in
+
+The viewer runs Authorization Code with PKCE, `state` and `nonce`, scope `TRAMA_OIDC_VIEWER_SCOPE`, as the public client `TRAMA_OIDC_VIEWER_CLIENT_ID`, with no `audience` parameter. It checks the ID token's issuer, audience, expiry and `nonce`, keeps it in memory only, and sends it as the session. The server checks its signature.
+
+| Moment | Viewer |
+| --- | --- |
+| A board answers `401`, or the session expires (`expired` event) | Redirects to the issuer with `prompt=none`. With a session at the issuer it comes back signed in. |
+| The issuer answers `login_required` or similar, or a silent try ran less than a minute ago | Shows "Iniciar sesión", a redirect without `prompt`. |
+| Page reload | The token is gone; the first `401` signs in again through the issuer's session. |
+| "Cerrar sesión" | Forgets the token and redirects to the issuer's `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`. Without that endpoint it goes to `/auth/signed-out` directly. No silent sign-in until the person signs in again. |
+
+Register at the identity provider (this server creates nothing there). `<base>` is `TRAMA_PUBLIC_BASE_URL`:
+
+| Setting | Value |
+| --- | --- |
+| Client | The public (single-page, no secret, token endpoint auth `none`) client of the platform app, the one whose ID tokens the desktop app sends. Then `TRAMA_OIDC_VIEWER_CLIENT_ID` and `TRAMA_OIDC_AUDIENCE` are that one client id, and the platform accepts the viewer's token. A separate viewer client works only if the platform accepts its ID tokens; add its id to `TRAMA_OIDC_AUDIENCE`. |
+| Grant | Authorization Code with PKCE. No refresh tokens. |
+| Allowed callback URL | `<base>/auth/callback` |
+| Allowed logout URL | `<base>/auth/signed-out` |
+| Allowed web origin and allowed CORS origin | The viewer origin, `<base>` without a path. The token request is a cross-origin `fetch`. |
+| Tenant | OIDC RP-initiated logout with `end_session_endpoint` in discovery turned on, so "Cerrar sesión" ends the issuer's session. |
+| ID token lifetime | The viewer's session length. |
+
+`TRAMA_OIDC_ISSUER` is the issuer exactly as discovery prints it (with Auth0, `https://<tenant domain>/` with the slash). The viewer page's `connect-src` adds the issuer origin; its discovery, token and logout endpoints must be on that origin.
 
 ## Running connections
 
@@ -273,9 +318,9 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 | Header | Value |
 | --- | --- |
 | `Content-Security-Policy` | API: `default-src 'none'; frame-ancestors 'none'; sandbox`. Images: `default-src 'none'; style-src 'unsafe-inline'; sandbox`. Viewer pages: `TRAMA_VIEWER_CSP` when set; otherwise `'self'` for scripts, styles (plus inline), fonts and requests, `blob:` and `data:` images, no workers; the issuer origin in `connect-src` when the viewer signs in; Mapbox hosts and `blob:` workers only on `/<shareId>` pages whose board has a map view, when `TRAMA_MAPBOX_PUBLIC_TOKEN` is set. |
-| `Cache-Control` | API `no-store`; images `private, max-age=3600`; thumbnails `private, no-cache`. |
+| `Cache-Control` | API `no-store`; event stream `no-cache, no-transform`; images `private, max-age=3600`; thumbnails `private, no-cache`. |
 | CORS | Only origins in `TRAMA_CORS_ORIGINS`; methods GET, POST, PUT, PATCH, DELETE; headers `authorization`, `content-type`, `x-trama-organization`; no cookies. |
-| Others | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, HSTS when the public URL is https. |
+| Others | Event stream `X-Accel-Buffering: no`. `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, HSTS when the public URL is https. |
 
 ## Audit
 

@@ -30,8 +30,13 @@ pub struct Config {
     #[arg(long, env = "TRAMA_OIDC_ISSUER")]
     pub oidc_issuer: Option<String>,
 
-    #[arg(long, env = "TRAMA_OIDC_AUDIENCE")]
-    pub oidc_audience: Option<String>,
+    /// Accepted `aud` values, comma separated: the client ids whose ID tokens sign in (desktop app and web viewer).
+    #[arg(long, env = "TRAMA_OIDC_AUDIENCE", value_delimiter = ',')]
+    pub oidc_audience: Vec<String>,
+
+    /// Accepted `azp` values, comma separated. Empty: `azp` is not checked.
+    #[arg(long, env = "TRAMA_OIDC_AUTHORIZED_PARTIES", value_delimiter = ',')]
+    pub oidc_authorized_parties: Vec<String>,
 
     /// JWKS URL; read from the issuer's discovery document when absent.
     #[arg(long, env = "TRAMA_OIDC_JWKS_URL")]
@@ -70,6 +75,11 @@ pub struct Config {
     /// Base URL of the ModularIoT platform API, for `TRAMA_IDENTITY=platform`.
     #[arg(long, env = "TRAMA_PLATFORM_URL")]
     pub platform_url: Option<String>,
+
+    /// Cluster-internal hosts (`name`, `name.namespace.svc`, `.svc.cluster.local` suffixes) that
+    /// `TRAMA_PLATFORM_URL` may reach over plain http. Empty: https only.
+    #[arg(long, env = "TRAMA_PLATFORM_ALLOW_HTTP_HOSTS", value_delimiter = ',')]
+    pub platform_allow_http_hosts: Vec<String>,
 
     /// Seconds a membership, team or member list read from the platform is kept.
     #[arg(long, env = "TRAMA_PLATFORM_CACHE_SECONDS", default_value_t = 300)]
@@ -136,9 +146,22 @@ pub struct Config {
     #[arg(long, env = "TRAMA_MAX_RUNNING", default_value_t = 32)]
     pub max_running: usize,
 
-    /// Take the client address from `X-Forwarded-For` (behind a proxy that sets it).
-    #[arg(long, env = "TRAMA_TRUST_PROXY", default_value_t = false)]
-    pub trust_proxy: bool,
+    /// Replaced by `TRAMA_TRUSTED_PROXIES`; any value other than `false` stops the server at start.
+    #[arg(long, env = "TRAMA_TRUST_PROXY", hide = true)]
+    pub trust_proxy: Option<String>,
+
+    /// Proxies (CIDR, comma separated) whose `X-Forwarded-For` is read. Empty: the header is ignored.
+    #[arg(long, env = "TRAMA_TRUSTED_PROXIES", value_delimiter = ',')]
+    pub trusted_proxies: Vec<IpNet>,
+
+    /// Proxies in front of the server, counting the one that connects. Each one past the first skips
+    /// one more right-most `X-Forwarded-For` entry, whatever its address.
+    #[arg(long, env = "TRAMA_TRUSTED_PROXY_HOPS", default_value_t = 1)]
+    pub trusted_proxy_hops: u8,
+
+    /// Seconds between comment lines on an open event stream, below the proxies' idle timeout.
+    #[arg(long, env = "TRAMA_SSE_HEARTBEAT_SECONDS", default_value_t = 20)]
+    pub sse_heartbeat_seconds: u64,
 
     /// Requests per second per client address, and the burst above it.
     #[arg(long, env = "TRAMA_RATE_PER_IP", default_value_t = 20)]
@@ -155,6 +178,10 @@ pub struct Config {
 
 const MAPBOX_CONNECT: [&str; 3] = ["https://api.mapbox.com", "https://*.tiles.mapbox.com", "https://events.mapbox.com"];
 
+fn listed(items: &[String]) -> Vec<String> {
+    items.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+}
+
 fn origin_of(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let host = rest.split('/').next().filter(|h| !h.is_empty())?;
@@ -162,6 +189,26 @@ fn origin_of(url: &str) -> Option<String> {
 }
 
 impl Config {
+    pub fn heartbeat(&self) -> Duration {
+        Duration::from_secs(self.sse_heartbeat_seconds.max(1))
+    }
+
+    pub fn audiences(&self) -> Vec<String> {
+        listed(&self.oidc_audience)
+    }
+
+    pub fn authorized_parties(&self) -> Vec<String> {
+        listed(&self.oidc_authorized_parties)
+    }
+
+    /// Settings that were renamed and would otherwise be ignored silently.
+    pub fn retired(&self) -> Result<(), String> {
+        match self.trust_proxy.as_deref().map(str::trim) {
+            None | Some("" | "false") => Ok(()),
+            Some(_) => Err("TRAMA_TRUST_PROXY was replaced: set TRAMA_TRUSTED_PROXIES to the proxies' CIDR ranges (and TRAMA_TRUSTED_PROXY_HOPS when more than one proxy is in front)".into()),
+        }
+    }
+
     pub fn grace(&self) -> Duration {
         Duration::from_secs(self.viewer_grace_seconds)
     }

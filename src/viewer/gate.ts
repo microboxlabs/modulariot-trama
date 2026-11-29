@@ -30,6 +30,9 @@ export function gateOf(error: unknown, info: Pick<Info, "devAuth" | "login"> | n
   return { kind: "error", message: error.message };
 }
 
+/** How a sign-in gate proceeds: through the issuer's session without the person, or with a button. */
+export const signInStep = (gate: Extract<Gate, { kind: "signIn" }>, silentAllowed: boolean): "silent" | "prompt" => (gate.method === "oidc" && silentAllowed ? "silent" : "prompt");
+
 /** A live feed that ended turns into a gate; an expired session asks to sign in again. */
 export function gateOfEnd(reason: EndReason, info: Pick<Info, "devAuth" | "login"> | null): Gate {
   if (reason === "expired" || reason === "unauthenticated") return { kind: "signIn", method: signInMethod(info), expired: true };

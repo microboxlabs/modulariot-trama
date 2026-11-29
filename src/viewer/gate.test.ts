@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ShareError } from "../sharing/api";
-import { authorizationUrl } from "./auth";
-import { gateOf, gateOfEnd, shareIdOf } from "./gate";
+import { authorizationUrl, logoutUrl } from "./auth";
+import { gateOf, gateOfEnd, shareIdOf, signInStep } from "./gate";
 
-const oidc = { devAuth: false, login: { issuer: "https://id.example.com/", clientId: "visor", audience: "https://api.example.com", scope: "openid profile email" } };
+const oidc = { devAuth: false, login: { issuer: "https://id.example.com/", clientId: "visor", scope: "openid profile email" } };
 const dev = { devAuth: true, login: null };
 
 describe("viewer gate", () => {
@@ -28,11 +28,27 @@ describe("viewer gate", () => {
     expect(gateOfEnd("unverified", oidc)).toEqual({ kind: "unverified" });
   });
 
-  it("builds an authorization code request with PKCE and the audience", () => {
-    const url = authorizationUrl({ authorization_endpoint: "https://id.example.com/authorize" }, oidc.login, "https://visor.example.com/auth/callback", "CH", "ST");
+  it("builds an authorization code request with PKCE and a nonce, without an API audience", () => {
+    const as = { authorization_endpoint: "https://id.example.com/authorize" };
+    const url = authorizationUrl(as, oidc.login, "https://visor.example.com/auth/callback", { challenge: "CH", state: "ST", nonce: "NO", silent: false });
     expect(Object.fromEntries(url.searchParams)).toEqual({
       client_id: "visor", redirect_uri: "https://visor.example.com/auth/callback", response_type: "code", scope: "openid profile email",
-      code_challenge: "CH", code_challenge_method: "S256", state: "ST", audience: "https://api.example.com",
+      code_challenge: "CH", code_challenge_method: "S256", state: "ST", nonce: "NO",
     });
+    expect(authorizationUrl(as, oidc.login, "https://visor.example.com/auth/callback", { challenge: "CH", state: "ST", nonce: "NO", silent: true }).searchParams.get("prompt")).toBe("none");
+  });
+
+  it("renews an expired session through the issuer first, then with the button", () => {
+    const expired = gateOfEnd("expired", oidc);
+    if (expired.kind !== "signIn") throw new Error(expired.kind);
+    expect(signInStep(expired, true)).toBe("silent");
+    expect(signInStep(expired, false)).toBe("prompt");
+    expect(signInStep({ kind: "signIn", method: "dev", expired: true }, true)).toBe("prompt");
+  });
+
+  it("signs out at the issuer when it publishes an end-session endpoint", () => {
+    expect(logoutUrl({}, oidc.login, "IDT", "https://visor.example.com/auth/signed-out")).toBeNull();
+    const url = logoutUrl({ end_session_endpoint: "https://id.example.com/oidc/logout" }, oidc.login, "IDT", "https://visor.example.com/auth/signed-out");
+    expect(Object.fromEntries(url!.searchParams)).toEqual({ client_id: "visor", post_logout_redirect_uri: "https://visor.example.com/auth/signed-out", id_token_hint: "IDT" });
   });
 });
