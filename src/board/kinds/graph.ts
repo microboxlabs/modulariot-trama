@@ -436,7 +436,7 @@ function drawNode(ctx: CanvasRenderingContext2D, m: GraphModel, n: GNode, v: Vie
 
 /** Names beside the largest nodes, skipping any that would overlap a name already drawn. */
 function drawLabels(ctx: CanvasRenderingContext2D, m: GraphModel, v: View, f: Frame, focus: Focus | null, limit: number) {
-  const size = 10.5 * Math.min(1.6, Math.max(1, f.px));
+  const size = 10.5 * Math.min(1.3, Math.max(1, f.px));
   ctx.font = font(size, 550);
   ctx.textBaseline = "middle";
   const taken: { x0: number; y0: number; x1: number; y1: number }[] = [];
