@@ -15,5 +15,6 @@ describe("card cells", () => {
     expect(cellRow("n", "1234.5", cols[0], { unit: "kg", now }).value).toBe("1.234,5 kg");
     expect(cellRow("t", "2026-11-29T10:00:00Z", cols[1], { now, relative: true }).value).toBe("hace 30 min");
     expect(rowLines(r.rows[0], cols, now).map((l) => l.value)[2]).toBe("—");
+    expect(cellRow("anio", 2021, { name: "anio", type: "number", decimals: 0 }, { now }).value).toBe("2021");
   });
 });

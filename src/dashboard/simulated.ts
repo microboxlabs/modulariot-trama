@@ -59,7 +59,7 @@ function noise(n: number): number {
 
 const STEP_MS = 10_000;
 
-type Generator = (now: number) => Record<string, unknown>[];
+type Generator = (now: number, parameters?: Record<string, unknown>) => Record<string, unknown>[];
 
 /** Rows that grow by one point every 10 s, like a table receiving readings. */
 const GENERATORS: Record<string, Generator> = {
@@ -339,7 +339,7 @@ export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
     if (generate && offline()) {
       throw Object.assign(new Error("Could not reach the database"), { stage: "tcp", kind: "upstream" });
     }
-    const all = generate ? generate(Date.now()) : Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
+    const all = generate ? generate(Date.now(), parameters) : Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
     const conn = rows.get(connectionId);
     if (conn) record(conn, true, "run", { operation: op.name });
     const columns = [...new Set(all.flatMap((r) => Object.keys(r)))];

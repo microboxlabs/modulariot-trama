@@ -14,6 +14,9 @@ export function cellCols(r: Pick<Reading, "columns" | "rows">): CellCol[] {
   return profile(r).map((c) => ({ name: c.name, type: c.type, decimals: c.type === "number" ? decimalsIn(r.rows, c.name, 3) : 0 }));
 }
 
+/** Columns of years read as 2021, not 2.021. */
+const YEAR = /^(a[nñ]o|anio|year)(_|$)/i;
+
 /** "hace 12 s", "hace 3 min", "hace 2 h", "hace 4 d"; "ahora" within a second, "en 5 min" ahead. */
 export function ago(ms: number, now: number): string {
   const d = now - ms;
@@ -32,6 +35,7 @@ export function cellRow(label: string, v: unknown, col: CellCol | undefined, o: 
   const type = col?.type ?? "text";
   if (type === "number") {
     const n = toNumber(v);
+    if (n !== null && YEAR.test(label) && Number.isInteger(n)) return { label, value: String(n) };
     if (n !== null) return { label, value: withUnit(num(n, o.decimals ?? col?.decimals ?? 0), o.unit ?? "") };
   }
   if (type === "time") {

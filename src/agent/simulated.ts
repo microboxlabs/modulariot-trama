@@ -161,7 +161,8 @@ async function warnBrokenViews(s: Script) {
 async function d3Views(s: Script, connectionId: string, x: number, y: number) {
   await s.think();
   await s.call("board_focus", { boardId: s.board, region: { x, y, w: 1300, h: 600 }, note: "Agrego la flota en un mapa" });
-  const fleet = "select unidad, lat, lon, velocidad, estado, ts\nfrom posiciones_flota";
+  const fleet = "select unidad, lat, lon, velocidad, limite, estado, viaje, proveedor, ts\nfrom posiciones_flota";
+  const sheet = "select modelo, anio, patente, conductor\nfrom fichas_unidad\nwhere unidad = :unidad";
   await s.call("query_run", { connectionId, statement: fleet }, true);
   await s.think(600);
   const made = await s.patch([
@@ -169,10 +170,20 @@ async function d3Views(s: Script, connectionId: string, x: number, y: number) {
     { op: "add_node", ref: "qn", kind: "query", x, y, queryId: "q" },
     { op: "add_node", ref: "m", kind: "live", x: x + 340, y, view: { kind: "map", spec: { key: "unidad", lat: "lat", lon: "lon", time: "ts", state: "estado", value: "velocidad", label: "Flota" } } },
     { op: "add_edge", from: "qn", to: "m" },
+    { op: "add_query", ref: "f", connectionId, statement: sheet, title: "Ficha del vehículo", everySeconds: 300, parameters: [{ name: "unidad", type: "string", required: true, value: "V-1001" }] },
+    { op: "add_node", ref: "fn", kind: "query", x, y: y + 120, queryId: "f" },
   ]);
   const ids = made.created as Record<string, string>;
   await s.think(900);
-  await s.patch([{ op: "update_node", id: ids.m, w: 720, h: 460, view: { kind: "map", spec: { label: "Flota en ruta", unit: "km/h", trail: 16 } } }]);
+  const card = {
+    label: "Flota en ruta",
+    unit: "km/h",
+    trail: 16,
+    states: [{ value: "sin señal", state: "inactivo" }, { value: "detenido", state: "aviso" }],
+    detail: { columns: ["viaje", "velocidad", "limite", "proveedor", "ts"], lookup: { query: ids.f, parameter: "unidad" } },
+    actions: [{ label: "Copiar unidad", kind: "copy", text: "{unidad}" }],
+  };
+  await s.patch([{ op: "update_node", id: ids.m, w: 720, h: 460, view: { kind: "map", spec: card } }]);
   await s.think();
   const units = "select equipo, area, carga, estado\nfrom estado_equipos";
   const matrix = await s.patch([

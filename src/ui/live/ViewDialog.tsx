@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
 import { isLive, type LiveNode } from "../../board/document";
 import { KINDS, keysOf, kindOf, mapSpec, parseSpec } from "../../board/kinds";
-import { STATE_LABEL, type Rule } from "../../board/kinds/color";
+import { STATE_LABEL, STATES, type Rule, type StateMap } from "../../board/kinds/color";
+import type { MapDetail } from "../../board/kinds/map.info";
 import type { ColumnFormat, RowAction } from "../../board/kinds/actions";
 import type { OptionDef, RoleDef } from "../../board/kinds/types";
-import { sourceOf } from "../../board/query";
+import { queryTitle, sourceOf } from "../../board/query";
+import type { BoardDoc } from "../../board/document";
 import type { BoardStore } from "../../board/store";
 import type { LiveClient } from "../../live/client";
-import { profile, type ColumnProfile } from "../../live/data";
+import { cellText, profile, type ColumnProfile, type Reading } from "../../live/data";
 import { Modal } from "../Modal";
 
 interface Props {
@@ -107,7 +109,7 @@ function RulesField({ rules, onChange, legend = "Estados por valor" }: Readonly<
           <input aria-label="Desde" placeholder="desde" inputMode="decimal" defaultValue={r.min ?? ""} onBlur={(e) => set(i, { min: numberOrNull(e.target.value) })} />
           <input aria-label="Hasta" placeholder="hasta" inputMode="decimal" defaultValue={r.max ?? ""} onBlur={(e) => set(i, { max: numberOrNull(e.target.value) })} />
           <select aria-label="Estado" value={r.state} onChange={(e) => set(i, { state: e.target.value as Rule["state"] })}>
-            {(["ok", "aviso", "critico"] as const).map((s) => <option key={s} value={s}>{STATE_LABEL[s]}</option>)}
+            {STATES.map((s) => <option key={s} value={s}>{STATE_LABEL[s]}</option>)}
           </select>
           <button type="button" className="rule-remove" aria-label="Quitar regla" onClick={() => remove(i)}>×</button>
         </div>
@@ -177,7 +179,7 @@ function FormatsField({ formats, columns, onChange }: Readonly<{ formats: Column
   );
 }
 
-function ActionsField({ actions, onChange }: Readonly<{ actions: RowAction[]; onChange: (a: RowAction[]) => void }>) {
+function ActionsField({ actions, onChange, legend = "Acciones por fila" }: Readonly<{ actions: RowAction[]; onChange: (a: RowAction[]) => void; legend?: string }>) {
   const { ids, add, remove } = useIds(actions.length);
   const set = (i: number, next: RowAction) => onChange(actions.map((a, j) => (j === i ? next : a)));
   const templateOf = (a: RowAction) => (a.kind === "open_url" ? a.url : a.text);
@@ -185,7 +187,7 @@ function ActionsField({ actions, onChange }: Readonly<{ actions: RowAction[]; on
     kind === "open_url" ? { label: a.label, kind, url: value } : { label: a.label, kind, text: value };
   return (
     <fieldset className="rules">
-      <legend>Acciones por fila</legend>
+      <legend>{legend}</legend>
       <p className="live-probe">Usa {"{columna}"} para poner el valor de la fila. Los enlaces deben empezar con https:// o http://.</p>
       {actions.map((a, i) => (
         <div className="rule row-action" key={ids[i]}>
@@ -208,6 +210,86 @@ function ActionsField({ actions, onChange }: Readonly<{ actions: RowAction[]; on
       }}>Agregar acción</button>}
     </fieldset>
   );
+}
+
+/** Values of the state column and the state each one gives. */
+function StatesField({ states, values, onChange }: Readonly<{ states: StateMap; values: string[]; onChange: (s: StateMap) => void }>) {
+  const { ids, add, remove } = useIds(states.length);
+  const set = (i: number, patch: Partial<StateMap[number]>) => onChange(states.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const free = values.filter((v) => !states.some((x) => x.value.toLowerCase() === v.toLowerCase()));
+  return (
+    <fieldset className="rules">
+      <legend>Estados por texto</legend>
+      <p className="live-probe">Sin entradas, los textos como «crítico», «aviso» o «en ruta» se reconocen solos. «Sin señal» se ve en gris.</p>
+      <datalist id="state-values">{values.map((v) => <option key={v} value={v} />)}</datalist>
+      {states.map((x, i) => (
+        <div className="rule state-map" key={ids[i]}>
+          <input aria-label="Texto del estado" placeholder="texto" list="state-values" maxLength={80} value={x.value} onChange={(e) => set(i, { value: e.target.value })} />
+          <select aria-label="Estado" value={x.state} onChange={(e) => set(i, { state: e.target.value as StateMap[number]["state"] })}>
+            {STATES.map((st) => <option key={st} value={st}>{STATE_LABEL[st]}</option>)}
+          </select>
+          <button type="button" className="rule-remove" aria-label={`Quitar ${x.value || "estado"}`} onClick={() => {
+            remove(i);
+            onChange(states.filter((_, j) => j !== i));
+          }}>×</button>
+        </div>
+      ))}
+      {states.length < 16 && <button type="button" className="rule-add" onClick={() => {
+        add();
+        onChange([...states, { value: free[0] ?? "", state: "inactivo" }]);
+      }}>Agregar estado</button>}
+    </fieldset>
+  );
+}
+
+/** What a map unit's card lists, and the query it runs for the unit. */
+function DetailField({ detail, columns, doc, onChange }: Readonly<{ detail: MapDetail; columns: ColumnProfile[]; doc: BoardDoc; onChange: (d: MapDetail) => void }>) {
+  const chosen = detail.columns ?? [];
+  const toggle = (name: string, on: boolean) => {
+    const next = on ? columns.map((c) => c.name).filter((c) => c === name || chosen.includes(c)) : chosen.filter((c) => c !== name);
+    onChange({ ...detail, columns: next.length ? next.slice(0, 12) : null });
+  };
+  const queries = Object.entries(doc.queries).filter(([, q]) => q.parameters.length > 0);
+  const lookup = detail.lookup;
+  const params = lookup ? (doc.queries[lookup.query]?.parameters ?? []) : [];
+  return (
+    <fieldset className="rules">
+      <legend>Ficha de la unidad</legend>
+      <p className="live-probe">Columnas de la ficha al hacer clic en una unidad. Sin marcar, se muestran todas menos la posición.</p>
+      <div className="detail-columns">
+        {columns.map((c) => (
+          <label className="check" key={c.name}>
+            <input type="checkbox" checked={chosen.includes(c.name)} disabled={!chosen.includes(c.name) && chosen.length >= 12} onChange={(e) => toggle(c.name, e.target.checked)} />
+            <span>{c.name}</span>
+          </label>
+        ))}
+      </div>
+      <div className="row">
+        <label>
+          <span>Consulta de detalle (opcional)</span>
+          <select value={lookup?.query ?? ""} onChange={(e) => {
+            const q = e.target.value ? doc.queries[e.target.value] : undefined;
+            onChange({ ...detail, lookup: q ? { query: e.target.value, parameter: q.parameters[0].name } : null });
+          }}>
+            <option value="">Ninguna</option>
+            {queries.map(([id, q]) => <option key={id} value={id}>{queryTitle(q)}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Parámetro que recibe la unidad</span>
+          <select value={lookup?.parameter ?? ""} disabled={!lookup} onChange={(e) => lookup && onChange({ ...detail, lookup: { ...lookup, parameter: e.target.value } })}>
+            {params.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+          </select>
+        </label>
+      </div>
+      {queries.length === 0 && <p className="live-probe">Para traer datos de otra fuente al hacer clic, agrega a la pizarra una consulta con un parámetro.</p>}
+    </fieldset>
+  );
+}
+
+function distinctOf(reading: Reading | undefined, column: unknown): string[] {
+  if (!reading || typeof column !== "string") return [];
+  return [...new Set(reading.rows.map((r) => cellText(r[column]).trim()).filter(Boolean))].slice(0, 40).sort((a, b) => a.localeCompare(b, "es"));
 }
 
 /** Kind, column roles, options, rules, label and unit of a view node, from the columns its query returned. */
@@ -242,6 +324,7 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
     const parsed = parseSpec(kindId, raw);
     if ("problem" in parsed) {
       if (kind.roles.some((r) => r.required && !values[r.id])) setProblem("Elige las columnas que pide la vista.");
+      else if (parsed.problem.startsWith("states")) setProblem("Cada estado por texto necesita un texto.");
       else if (parsed.problem.startsWith("actions")) setProblem("Cada acción necesita un nombre y un enlace que empiece con https:// o http://, o un texto para copiar.");
       else setProblem(parsed.problem);
       return;
@@ -285,7 +368,9 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
         )}
         {keys.has("rules") && <RulesField rules={(current.rules as Rule[] | undefined) ?? []} onChange={(r) => set("rules", r)} />}
         {keys.has("formats") && <FormatsField formats={(current.formats as ColumnFormat[] | undefined) ?? []} columns={columns} onChange={(f) => set("formats", f)} />}
-        {keys.has("actions") && <ActionsField actions={(current.actions as RowAction[] | undefined) ?? []} onChange={(a) => set("actions", a)} />}
+        {keys.has("states") && <StatesField states={(current.states as StateMap | undefined) ?? []} values={distinctOf(reading, current.state)} onChange={(v) => set("states", v)} />}
+        {keys.has("detail") && <DetailField detail={(current.detail as MapDetail | undefined) ?? { columns: null, lookup: null }} columns={columns} doc={doc} onChange={(d) => set("detail", d)} />}
+        {keys.has("actions") && <ActionsField legend={kindId === "map" ? "Acciones de la ficha" : "Acciones por fila"} actions={(current.actions as RowAction[] | undefined) ?? []} onChange={(a) => set("actions", a)} />}
         <div className="row">
           <label>
             <span>Etiqueta</span>

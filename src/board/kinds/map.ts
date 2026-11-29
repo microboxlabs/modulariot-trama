@@ -44,8 +44,8 @@ interface Ent {
 
 type Camera = [number, number, number, number];
 
-/** What the camera centres on instead of every unit: the selected unit, or an area such as a cluster's. */
-type Focus = { kind: "unit"; key: string } | { kind: "box"; box: Camera };
+/** What the camera centres on instead of every unit: the selected unit, or the area a cluster's units span, which follows them. */
+type Focus = { kind: "unit"; key: string } | { kind: "box"; box: Camera; keys: string[] };
 
 interface Drawn {
   key: string;
@@ -244,7 +244,7 @@ function capped(byKey: Map<string, Fix[]>, s: MapSpec): [string, Fix[]][] {
 function focusBox(m: MapModel): Camera | null {
   const f = m.focus;
   if (!f) return null;
-  if (f.kind === "box") return f.box;
+  if (f.kind === "box") return (f.box = boundsOf(m, f.keys) ?? f.box);
   const e = m.ents.get(f.key);
   if (!e || e.goneAt !== null) return null;
   const [lon, lat] = e.pos;
@@ -888,7 +888,7 @@ function clickBubble(m: MapModel, b: Bubble, f: Frame) {
   const shown = m.lat.thi - m.lat.tlo;
   const canMove = (!tiles || tiles.follow !== false) && !!box && shown > MIN_SPAN * 1.05;
   if (!canMove) return { kind: "pick" as const, keys: b.keys };
-  m.focus = { kind: "box", box };
+  m.focus = { kind: "box", box, keys: b.keys };
   refit(m, false);
   return true;
 }
@@ -1012,13 +1012,15 @@ function along(route: LonLat[], k: number): LonLat {
 function sampleRowsAt(step: number) {
   return Array.from({ length: 18 }, (_, u) => {
     const route = ROUTES[u % ROUTES.length];
-    const k = (u * 0.37 + step * (0.018 + (u % 4) * 0.004)) % 2;
+    const silent = u === 7 || u === 12;
+    const k = (u * 0.37 + (silent ? 0 : step) * (0.018 + (u % 4) * 0.004)) % 2;
     const [lon, lat] = along(route, k);
-    const temp = 4 + 2.2 * Math.sin(step * 0.4 + u) + (u === 5 ? 3.5 : 0) + 0.3 * noise(u + step);
-    let estado = "normal";
-    if (temp >= 8) estado = "crítico";
-    else if (temp >= 6.2) estado = "aviso";
-    return { unidad: `C-${String(201 + u)}`, lat: lat.toFixed(5), lon: lon.toFixed(5), estado, temperatura: temp.toFixed(1) };
+    const limite = [60, 80, 100][u % 3];
+    const velocidad = silent ? 0 : Math.max(0, Math.round(limite * 0.8 + 18 * Math.sin(step * 0.4 + u) + (u === 5 ? 25 : 0) + 3 * noise(u + step)));
+    let estado = velocidad > limite ? "exceso" : "en ruta";
+    if (silent) estado = "sin señal";
+    else if (velocidad < 5) estado = "detenido";
+    return { unidad: `C-${String(201 + u)}`, lat: lat.toFixed(5), lon: lon.toFixed(5), estado, velocidad, limite, proveedor: ["GPS Norte", "Rastreo Sur"][u % 2] };
   });
 }
 
@@ -1028,7 +1030,8 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
-    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, name: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], states: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
+    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "velocidad", heading: null, name: null, label: "Camiones en ruta", unit: "km/h", decimals: null, rules: [],
+      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
