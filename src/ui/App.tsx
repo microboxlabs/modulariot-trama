@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emptyBoard, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
@@ -150,12 +150,35 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const [sidebarOpen, setSidebarOpen] = useState(() => readLocal("trama:sidebar") !== "closed");
   const [peeking, setPeeking] = useState(false);
   const expanded = sidebarOpen || peeking;
+  const sidebar = useRef<HTMLElement>(null);
+  const [atFullWidth, setAtFullWidth] = useState(expanded);
+  const showLabels = expanded && atFullWidth;
+  useLayoutEffect(() => {
+    const slide = sidebar.current?.getAnimations().find((a) => "transitionProperty" in a && a.transitionProperty === "width");
+    if (!expanded || !slide) {
+      setAtFullWidth(expanded);
+      return;
+    }
+    let current = true;
+    const finish = () => { if (current) setAtFullWidth(true); };
+    slide.finished.then(finish, finish);
+    return () => { current = false; };
+  }, [expanded]);
+
   const searchField = useRef<HTMLInputElement>(null);
+  const focusSearchOnOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (showLabels && focusSearchOnOpen.current) {
+      focusSearchOnOpen.current = false;
+      searchField.current?.focus();
+    }
+  }, [showLabels]);
   const changeSidebar = (open: boolean) => {
     setPeeking(false);
     setSidebarOpen(open);
     writeLocal("trama:sidebar", open ? "open" : "closed");
     if (!open) {
+      focusSearchOnOpen.current = false;
       setQuery("");
       setConfirmId(null);
     }
@@ -443,7 +466,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
 
   return (
-    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-pinned={sidebarOpen}>
+    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen}>
       <header className="window-bar" data-tauri-drag-region>
         <button
           className="icon sidebar-toggle"
@@ -460,7 +483,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
         </button>
       </header>
       <aside
-        id="sidebar" className="side" aria-label="Pizarras y cuenta"
+        ref={sidebar} id="sidebar" className="side" aria-label="Pizarras y cuenta"
         onPointerEnter={(event) => {
           if (!sidebarOpen && event.pointerType === "mouse") setPeeking(true);
         }}
@@ -468,10 +491,10 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
       >
         <h2 className="sidebar-heading" aria-label="Inicio">
           <HomeIcon />
-          {expanded && "Inicio"}
+          {showLabels && <span className="sidebar-title">Inicio</span>}
           {changed.size > 0 && <span className="change-badge" title={`${changed.size} pizarras con cambios`}>{changed.size}</span>}
         </h2>
-        <div id="sidebar-boards" className="sidebar-boards" inert={!expanded}>
+        <div id="sidebar-boards" className="sidebar-boards" inert={!showLabels}>
           <button className="sidebar-create" aria-label="Nueva pizarra" onClick={create}><span aria-hidden="true">＋</span> Crear pizarra</button>
           <input ref={searchField} className="search" aria-label="Buscar por título" placeholder="Buscar pizarra" value={query} onChange={(e) => setQuery(e.target.value)} />
           <nav className="list">
@@ -535,7 +558,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
             {!shown.length && <div className="none">Sin resultados</div>}
           </nav>
         </div>
-        <Account compact={!expanded} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+        <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
         {store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
@@ -647,7 +670,8 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
               setQuery("");
               setConfirmId(null);
               changeSidebar(true);
-              requestAnimationFrame(() => searchField.current?.focus());
+              if (showLabels) searchField.current?.focus();
+              else focusSearchOnOpen.current = true;
             }}
             onRevealProject={() => void onRevealProject().catch(fail)}
             onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}
