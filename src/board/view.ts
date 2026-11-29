@@ -1252,7 +1252,7 @@ export class BoardView {
     this.agents.pointer = p;
     const w = this.toWorld(p.x, p.y);
     const g = this.gesture;
-    const far = this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > DRAG_THRESHOLD;
+    const far = !!this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > DRAG_THRESHOLD;
     switch (g.kind) {
       case "none":
         if (!this.down) {
@@ -1261,28 +1261,15 @@ export class BoardView {
           this.trackLiveHover();
         }
         return;
-      case "pan": {
-        const t = performance.now();
-        const dx = p.x - g.x;
-        const dy = p.y - g.y;
-        const dt = Math.max(1, t - g.t);
-        this.cam.x += dx;
-        this.cam.y += dy;
-        this.vel.x += ((dx / dt) * 1000 - this.vel.x) * 0.5;
-        this.vel.y += ((dy / dt) * 1000 - this.vel.y) * 0.5;
-        Object.assign(g, { x: p.x, y: p.y, t });
+      case "pan":
+        this.panMove(g, p);
         break;
-      }
       case "move":
         if (far && !this.can("move")) {
           this.panFrom(p);
           return;
         }
-        if (far) g.moved = true;
-        if (g.moved) {
-          g.dx = w.x - g.origin.x;
-          g.dy = w.y - g.origin.y;
-        }
+        this.dragMove(g, w, far);
         break;
       case "resize":
         g.rect = resizeRect(g.start, g.corner, w.x - g.origin.x, w.y - g.origin.y);
@@ -1303,6 +1290,26 @@ export class BoardView {
         break;
     }
     this.invalidate();
+  }
+
+  private panMove(g: Extract<Gesture, { kind: "pan" }>, p: Point) {
+    const t = performance.now();
+    const dx = p.x - g.x;
+    const dy = p.y - g.y;
+    const dt = Math.max(1, t - g.t);
+    this.cam.x += dx;
+    this.cam.y += dy;
+    this.vel.x += ((dx / dt) * 1000 - this.vel.x) * 0.5;
+    this.vel.y += ((dy / dt) * 1000 - this.vel.y) * 0.5;
+    Object.assign(g, { x: p.x, y: p.y, t });
+  }
+
+  private dragMove(g: Extract<Gesture, { kind: "move" }>, w: Point, far: boolean) {
+    if (far) g.moved = true;
+    if (g.moved) {
+      g.dx = w.x - g.origin.x;
+      g.dy = w.y - g.origin.y;
+    }
   }
 
   private endMove(g: Extract<Gesture, { kind: "move" }>) {
