@@ -6,6 +6,7 @@ export interface BoardStorage {
   load(id: string): Promise<BoardDoc>;
   save(doc: BoardDoc): Promise<void>;
   remove(id: string, verify?: (stored: BoardDoc | null) => void): Promise<boolean>;
+  setArchived(id: string, archived: boolean): Promise<string | null>;
 }
 
 const byRecent = (a: BoardSummary, b: BoardSummary) => b.updatedAt.localeCompare(a.updatedAt);
@@ -33,13 +34,35 @@ class BrowserStorage extends BoardCollection implements BoardStorage {
     }
     return out;
   }
-  async load(id: string) {
+  load(id: string) {
+    return Promise.resolve().then(() => this.read(id));
+  }
+  private read(id: string) {
     const text = localStorage.getItem(KEY + id);
     if (!text) throw new Error(`No existe la pizarra ${id}`);
     return parseBoard(text);
   }
   async save(doc: BoardDoc) {
-    localStorage.setItem(KEY + doc.id, JSON.stringify(doc));
+    const text = localStorage.getItem(KEY + doc.id);
+    const saved = text ? this.parseSaved(text) : null;
+    const next = { ...doc };
+    if (saved) {
+      if (saved.archivedAt === undefined) delete next.archivedAt;
+      else next.archivedAt = saved.archivedAt;
+    }
+    localStorage.setItem(KEY + doc.id, JSON.stringify(next));
+  }
+  private parseSaved(text: string) {
+    try { return parseBoard(text); } catch { return null; }
+  }
+  setArchived(id: string, archived: boolean) {
+    return Promise.resolve().then(() => {
+      const doc = { ...this.read(id), updatedAt: new Date().toISOString() };
+      if (archived) doc.archivedAt ||= doc.updatedAt;
+      else delete doc.archivedAt;
+      localStorage.setItem(KEY + id, JSON.stringify(doc));
+      return doc.archivedAt ?? null;
+    });
   }
   async remove(id: string, verify?: (stored: BoardDoc | null) => void) {
     const text = localStorage.getItem(KEY + id);
@@ -72,6 +95,11 @@ class ProjectStorage extends BoardCollection implements BoardStorage {
   }
   async save(doc: BoardDoc) {
     await invoke("board_write", { project: this.project, id: doc.id, text: JSON.stringify(doc) });
+  }
+  setArchived(id: string, archived: boolean) {
+    return invoke<string | null>("board_set_archived", {
+      project: this.project, id, archived, updatedAt: new Date().toISOString(),
+    });
   }
   async remove(id: string, verify?: (stored: BoardDoc | null) => void) {
     const args = { project: this.project, id };

@@ -40,6 +40,7 @@ export interface BoardDoc {
   frames: Record<string, BoardFrame>;
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string;
 }
 
 export interface BoardSummary {
@@ -47,6 +48,7 @@ export interface BoardSummary {
   title: string;
   updatedAt: string;
   nodeCount: number;
+  archivedAt?: string;
 }
 
 export const newId = (prefix: string) =>
@@ -73,8 +75,11 @@ export function summarize(doc: BoardDoc): BoardSummary {
     title: doc.title,
     updatedAt: doc.updatedAt,
     nodeCount: Object.keys(doc.nodes).length,
+    ...(doc.archivedAt ? { archivedAt: doc.archivedAt } : {}),
   };
 }
+
+export const isActiveBoard = (board: { archivedAt?: string }) => !board.archivedAt;
 
 export function parseBoard(text: string): BoardDoc {
   const doc = JSON.parse(text) as Partial<BoardDoc>;

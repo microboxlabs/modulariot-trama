@@ -6,6 +6,7 @@ mod dashboard;
 pub mod dictation;
 pub mod mcp;
 mod prefs;
+mod project_bundle;
 mod projects;
 pub mod sessions;
 mod secrets;
@@ -16,6 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_oauth::init())
+        .manage(projects::OpenedProjectFiles::default())
         .setup(|app| {
             let data = projects::app_data()?;
             let reg = projects::Projects::load(data.join("projects.json"));
@@ -66,9 +68,13 @@ pub fn run() {
             projects::project_add_folder,
             projects::project_open,
             projects::project_reveal,
+            projects::project_export,
+            projects::project_import,
+            projects::project_opened_files,
             projects::boards_list,
             projects::board_read,
             projects::board_write,
+            projects::board_set_archived,
             projects::board_delete,
             prefs::ai_prefs_write,
             dictation::dictation_start,
@@ -99,6 +105,10 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             app.state::<sessions::Sessions>().stop_all();
             mcp::host::stop();
+        }
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = event {
+            projects::queue_opened_files(app, urls);
         }
     });
 }

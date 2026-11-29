@@ -4,14 +4,18 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 pub const IDENTIFIER: &str = "com.microboxlabs.trama";
+pub const HOST_PID_ENV: &str = "TRAMA_MCP_HOST_PID";
 pub const MAX_LINE: u64 = 32 * 1024 * 1024;
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+const ENDPOINT_PREFIX: &str = "mcp-endpoint-";
+const LEGACY_ENDPOINT: &str = "mcp-endpoint.json";
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Endpoint {
@@ -44,36 +48,59 @@ pub fn error(code: &str, message: &str) -> Reply {
     json!({ "error": { "code": code, "message": message } })
 }
 
-pub fn endpoint_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join(IDENTIFIER).join("mcp-endpoint.json"))
+fn endpoint_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join(IDENTIFIER))
+}
+
+fn endpoint_path(dir: &Path, pid: u32) -> PathBuf {
+    dir.join(format!("{ENDPOINT_PREFIX}{pid}.json"))
 }
 
 pub fn write_endpoint(ep: &Endpoint) -> std::io::Result<()> {
-    let path = endpoint_path().ok_or_else(|| std::io::Error::other("no data directory"))?;
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    let tmp = path.with_extension("json.tmp");
-    {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        let mut f = opts.open(&tmp)?;
-        std::io::Write::write_all(&mut f, serde_json::to_string(ep)?.as_bytes())?;
-    }
-    std::fs::rename(tmp, path)
+    let dir = endpoint_dir().ok_or_else(|| std::io::Error::other("no data directory"))?;
+    write_endpoint_in(&dir, ep)
+}
+
+fn write_endpoint_in(dir: &Path, ep: &Endpoint) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(file.as_file_mut(), ep)?;
+    file.persist(endpoint_path(dir, ep.pid))?;
+    Ok(())
 }
 
 pub fn remove_endpoint(pid: u32) {
-    if let Some(path) = endpoint_path() {
-        if read_endpoint().is_some_and(|ep| ep.pid == pid) {
-            let _ = std::fs::remove_file(path);
-        }
+    if let Some(dir) = endpoint_dir() {
+        remove_endpoint_in(&dir, pid);
     }
 }
 
-pub fn read_endpoint() -> Option<Endpoint> {
-    let text = std::fs::read_to_string(endpoint_path()?).ok()?;
-    serde_json::from_str(&text).ok()
+fn remove_endpoint_in(dir: &Path, pid: u32) {
+    let _ = fs::remove_file(endpoint_path(dir, pid));
+}
+
+fn read_endpoint(path: &Path) -> Option<Endpoint> {
+    serde_json::from_reader(std::io::BufReader::new(fs::File::open(path).ok()?)).ok()
+}
+
+fn read_endpoints(dir: &Path, pinned: Option<u32>) -> Vec<Endpoint> {
+    if let Some(pid) = pinned {
+        return read_endpoint(&endpoint_path(dir, pid)).filter(|ep| ep.pid == pid).into_iter().collect();
+    }
+
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut endpoints: Vec<_> = entries.filter_map(Result::ok).filter_map(|entry| {
+        let name = entry.file_name();
+        let pid: u32 = name.to_str()?.strip_prefix(ENDPOINT_PREFIX)?.strip_suffix(".json")?.parse().ok()?;
+        let endpoint = read_endpoint(&entry.path()).filter(|ep| ep.pid == pid)?;
+        Some((entry.metadata().ok()?.modified().ok()?, endpoint))
+    }).collect();
+    endpoints.sort_by(|a, b| (b.0, b.1.pid).cmp(&(a.0, a.1.pid)));
+    endpoints.into_iter().map(|(_, ep)| ep)
+        .chain(read_endpoint(&dir.join(LEGACY_ENDPOINT)))
+        .collect()
 }
 
 pub fn token_matches(a: &str, b: &str) -> bool {
@@ -96,12 +123,28 @@ pub async fn read_line<R: tokio::io::AsyncRead + Unpin>(r: R) -> std::io::Result
 const NOT_RUNNING: &str = "Trama is not open on this computer. Ask the person to open the Trama app, then call the tool again.";
 
 /// Sends one call to the running app. Every failure becomes a structured error reply.
-pub async fn send(ep: Option<Endpoint>, call: Call) -> Reply {
-    let Some(ep) = ep else {
+pub async fn send(call: Call) -> Reply {
+    let Ok(pinned) = std::env::var(HOST_PID_ENV).ok().map(|pid| pid.parse::<u32>()).transpose() else {
+        return error("trama_not_running", NOT_RUNNING);
+    };
+    let endpoints = endpoint_dir().map_or_else(Vec::new, |dir| read_endpoints(&dir, pinned));
+    send_to(endpoints, call).await
+}
+
+async fn connect(endpoints: Vec<Endpoint>) -> Option<(TcpStream, Endpoint)> {
+    for endpoint in endpoints {
+        if let Ok(stream) = TcpStream::connect(("127.0.0.1", endpoint.port)).await {
+            return Some((stream, endpoint));
+        }
+    }
+    None
+}
+
+async fn send_to(endpoints: Vec<Endpoint>, call: Call) -> Reply {
+    let Ok(Some((mut stream, ep))) = tokio::time::timeout(Duration::from_secs(2), connect(endpoints)).await else {
         return error("trama_not_running", NOT_RUNNING);
     };
     let attempt = async {
-        let mut stream = TcpStream::connect(("127.0.0.1", ep.port)).await.ok()?;
         let mut line = serde_json::to_string(&Request { token: ep.token.clone(), call }).ok()?;
         line.push('\n');
         stream.write_all(line.as_bytes()).await.ok()?;
@@ -142,10 +185,46 @@ mod tests {
 
     #[tokio::test]
     async fn missing_app_is_a_structured_error() {
-        let r = send(None, Call { tool: "board_list".into(), args: json!({}), client: "t".into(), cwd: None }).await;
+        let r = send_to(vec![], Call { tool: "board_list".into(), args: json!({}), client: "t".into(), cwd: None }).await;
         assert_eq!(r["error"]["code"], "trama_not_running");
         let closed = Endpoint { port: 1, token: "x".into(), pid: 0 };
-        let r = send(Some(closed), Call { tool: "board_list".into(), args: json!({}), client: "t".into(), cwd: None }).await;
+        let r = send_to(vec![closed], Call { tool: "board_list".into(), args: json!({}), client: "t".into(), cwd: None }).await;
         assert_eq!(r["error"]["code"], "trama_not_running");
+    }
+
+    #[tokio::test]
+    async fn sessions_keep_their_host_and_discovery_skips_closed_instances() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let active = Endpoint { port: listener.local_addr().unwrap().port(), token: "active".into(), pid: 101 };
+        let closed = Endpoint { port: 0, token: "closed".into(), pid: 102 };
+        write_endpoint_in(dir.path(), &active).unwrap();
+        write_endpoint_in(dir.path(), &closed).unwrap();
+        assert_eq!(read_endpoints(dir.path(), Some(active.pid))[0].token, active.token);
+        assert_eq!(read_endpoints(dir.path(), Some(closed.pid))[0].token, closed.token);
+
+        let call = Call { tool: "board_list".into(), args: json!({}), client: "t".into(), cwd: None };
+        let result = send_to(read_endpoints(dir.path(), Some(closed.pid)), call.clone()).await;
+        assert_eq!(result["error"]["code"], "trama_not_running");
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request: Request = serde_json::from_str(&read_line(&mut stream).await.unwrap()).unwrap();
+            assert_eq!(request.token, "active");
+            stream.write_all(b"{\"ok\":true}\n").await.unwrap();
+        });
+        fs::File::open(endpoint_path(dir.path(), active.pid)).unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        let endpoints = read_endpoints(dir.path(), None);
+        assert_eq!(endpoints[0].pid, closed.pid);
+        let result = send_to(endpoints, call).await;
+        assert_eq!(result["ok"], true);
+        server.await.unwrap();
+
+        remove_endpoint_in(dir.path(), closed.pid);
+        assert!(read_endpoints(dir.path(), Some(closed.pid)).is_empty());
+        let remaining = read_endpoints(dir.path(), None);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].pid, active.pid);
     }
 }
