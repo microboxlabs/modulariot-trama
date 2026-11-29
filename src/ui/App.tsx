@@ -7,7 +7,9 @@ import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
+import { NameDialog } from "./NameDialog";
 import { Modal } from "./Modal";
+import { ProjectFolders } from "./ProjectFolders";
 import { Session } from "../session/session";
 import { SessionBar } from "./SessionBar";
 import { SessionPanel } from "./SessionPanel";
@@ -65,7 +67,11 @@ export function App() {
   const run = useCallback(
     (p: Promise<ProjectsState | null>, initialBoard?: string, initialNote?: string) =>
       p.then(
-        (next) => next && setState({ ...next, initialBoard, initialNote }),
+        (next) => {
+          if (!next) return;
+          setError(null);
+          setState({ ...next, initialBoard, initialNote });
+        },
         (e) => setError(e instanceof Error ? e.message : String(e)),
       ),
     [],
@@ -73,10 +79,22 @@ export function App() {
   useEffect(() => void run(api.state()), [api, run]);
   const importProject = useCallback(async (source?: string) => {
     const next = await api.importBundle(source);
-    if (next) setState(next);
+    if (next) {
+      setError(null);
+      setState(next);
+    }
   }, [api]);
   if (!state) {
     return <div className="app-loading">{error ?? ""}</div>;
+  }
+  const createProject = async (name: string) => setState(await api.create(name));
+  const removeProject = async (id: string) => setState(await api.remove(id));
+  if (!state.current) {
+    return <EmptyWorkspace projects={state.projects} desktop={api.desktop} error={error} onError={setError}
+      collapsedFolders={collapsedFolders} setFolderExpanded={setFolderExpanded}
+      onCreateProject={createProject} onAddFolder={() => void run(api.addFolder())}
+      onRevealProject={api.reveal} onImportProject={importProject} onExportProject={api.exportBundle.bind(api)}
+      onRemoveProject={removeProject} />;
   }
   return (
     <Workspace
@@ -89,11 +107,12 @@ export function App() {
       initialBoard={state.initialBoard}
       initialNote={state.initialNote}
       onOpenProject={(id, board, note) => run(api.open(id), board, note)}
-      onRevealProject={(board) => api.reveal(state.current.id, board)}
-      onCreateProject={async (name) => setState(await api.create(name))}
+      onRevealProject={api.reveal}
+      onCreateProject={createProject}
       onAddFolder={() => run(api.addFolder())}
       onImportProject={importProject}
-      onExportProject={() => api.exportBundle(state.current)}
+      onExportProject={api.exportBundle.bind(api)}
+      onRemoveProject={removeProject}
     />
   );
 }
@@ -107,11 +126,59 @@ interface WorkspaceProps {
   initialBoard?: string;
   initialNote?: string;
   onOpenProject: (id: string, board?: string, note?: string) => void;
-  onRevealProject: (board?: string) => Promise<void>;
+  onRevealProject: (id: string, board?: string) => Promise<void>;
   onCreateProject: (name: string) => Promise<void>;
   onAddFolder: () => void;
   onImportProject: (source?: string) => Promise<void>;
-  onExportProject: () => Promise<boolean>;
+  onExportProject: (project: Project) => Promise<boolean>;
+  onRemoveProject: (id: string) => Promise<void>;
+}
+
+function EmptyWorkspace({
+  projects, desktop, collapsedFolders, setFolderExpanded, onCreateProject, onAddFolder, onImportProject,
+  onRevealProject, onExportProject, onRemoveProject, error, onError,
+}: Readonly<Omit<WorkspaceProps, "project" | "initialBoard" | "initialNote" | "onOpenProject"> & {
+  error: string | null;
+  onError: (message: string) => void;
+}>) {
+  const [creating, setCreating] = useState(false);
+  const fail = useCallback((e: unknown) => onError(e instanceof Error ? e.message : String(e)), [onError]);
+  useEffect(() => {
+    if (!desktop) return;
+    const subscription = listenForProjectFiles(onImportProject, fail).catch(fail);
+    return () => { void subscription.then((unlisten) => unlisten?.()); };
+  }, [desktop, onImportProject, fail]);
+  return (
+    <div className={desktop ? "app desktop" : "app"}>
+      <header className="window-bar" data-tauri-drag-region />
+      <aside className="side">
+        <nav className="list">
+          <div className="boards-heading">
+            <h3 className="sidebar-section-title"><FolderIcon />Pizarras</h3>
+            <button type="button" className="icon" title="Crear carpeta" aria-label="Crear carpeta"
+              onClick={() => setCreating(true)}><PlusIcon /></button>
+          </div>
+          <ProjectFolders projects={projects} desktop={desktop}
+            collapsedFolders={collapsedFolders} setFolderExpanded={setFolderExpanded}
+            renderBoards={() => <div className="none">No se pudo leer la carpeta</div>}
+            onReveal={(folder) => void onRevealProject(folder.id).catch(fail)}
+            onExport={(folder) => void onExportProject(folder).catch(fail)}
+            onRemove={async (folder) => { await onRemoveProject(folder.id); return true; }} />
+        </nav>
+      </aside>
+      <main className="stage project-empty">
+        <TramaMark size={42} />
+        <h2>Abre una carpeta para empezar</h2>
+        <div className="project-empty-actions">
+          <button type="button" className="signin" onClick={onAddFolder}>Abrir carpeta existente</button>
+          <button type="button" className="secondary small" onClick={() => setCreating(true)}>Crear carpeta</button>
+          <button type="button" className="secondary small" onClick={() => void onImportProject().catch(fail)}>Importar proyecto…</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </main>
+      {creating && <NameDialog kind="carpeta" onSubmit={onCreateProject} onClose={() => setCreating(false)} />}
+    </div>
+  );
 }
 
 const LAST_SESSION = "trama:last-session:";
@@ -141,11 +208,12 @@ function knownApp(value: string | null): AppId | null {
 
 function Workspace({
   project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
-  desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject,
-}: WorkspaceProps) {
+  desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject,
+}: Readonly<WorkspaceProps>) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
+  const [newSession, setNewSession] = useState<AppId | null>(null);
   const [lastApp, setLastApp] = useState<AppId | null>(() => knownApp(readLocal(LAST_SESSION + project.id)));
   const sessionState = useSyncExternalStore(session.subscribe, session.get);
   useEffect(() => {
@@ -173,16 +241,13 @@ function Workspace({
   );
   const startSession = useCallback(
     async (app: AppId, mode: "new" | "continue") => {
-      try {
-        await session.start(app, null, mode);
-        sessionStarted(app);
-        setPanel(true);
-      } catch (e) {
-        setToast(e instanceof Error ? e.message : String(e));
-      }
+      await session.start(app, null, mode);
+      sessionStarted(app);
+      setPanel(true);
     },
     [session, sessionStarted],
   );
+  const reportSessionError = (e: unknown) => setToast(e instanceof Error ? e.message : String(e));
   const desktop = useMemo(isDesktop, []);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [boardPreview, setBoardPreview] = useState<BoardPreviewTarget | null>(null);
@@ -265,14 +330,6 @@ function Workspace({
     if (!open) setBoardPreview(null);
   };
   const [naming, setNaming] = useState<"carpeta" | "proyecto" | null>(null);
-  const [nameError, setNameError] = useState("");
-  const [creatingFolder, setCreatingFolder] = useState(false);
-  const startNaming = (kind: "carpeta" | "proyecto") => {
-    setNameError("");
-    setNaming(kind);
-  };
-  const namingTitle = naming === "carpeta" ? "Nueva carpeta" : "Nuevo proyecto";
-  const nameLabel = naming === "carpeta" ? "Nombre de la carpeta" : "Nombre del proyecto";
   const [zoom, setZoom] = useState(100);
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [saved, setSaved] = useState(true);
@@ -385,9 +442,11 @@ function Workspace({
       fail(error);
     }
   }, [fail, onImportProject]);
-  const exportProject = async () => {
+  const exportProject = async (folder: Project) => {
     try {
-      if (await flushRef.current() && await onExportProject()) setToast("Proyecto exportado");
+      if ((folder.id !== project.id || await flushRef.current()) && await onExportProject(folder)) {
+        setToast("Proyecto exportado");
+      }
     } catch (error) {
       fail(error);
     }
@@ -549,8 +608,27 @@ function Workspace({
           );
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, live, migrate],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate],
   );
+
+  const removeProject = async (folder: Project) => {
+    const active = folder.id === project.id;
+    if (active) await dispatcher.pause();
+    const resumeEdits = active ? storeRef.current?.pauseEdits() : undefined;
+    let removed = false;
+    try {
+      if (active && !await flushRef.current()) return false;
+      await onRemoveProject(folder.id);
+      removed = true;
+      setBoardPreview(null);
+      return true;
+    } finally {
+      if (active && !removed) {
+        resumeEdits?.();
+        dispatcher.resume();
+      }
+    }
+  };
 
   useEffect(() => {
     if (!desktop) return;
@@ -805,11 +883,22 @@ function Workspace({
             <div className="boards-heading">
               <h3 className="sidebar-section-title"><FolderIcon />Pizarras</h3>
               {projectsDesktop && (
-                <button className="icon" aria-label="Crear carpeta" title="Crear carpeta" onClick={() => startNaming("carpeta")}>
+                <button className="icon" aria-label="Crear carpeta" title="Crear carpeta" onClick={() => setNaming("carpeta")}>
                   <PlusIcon />
                 </button>
               )}
             </div>
+            <ProjectFolders projects={projects} desktop={projectsDesktop} visible={showLabels}
+              collapsedFolders={collapsedFolders} setFolderExpanded={setFolderExpanded}
+              renderBoards={(folder) => {
+                const list = folders.find((entry) => entry.folder.id === folder.id)?.list;
+                if (list === null) return <div className="none">No se pudo leer la carpeta</div>;
+                if (list?.length === 0) return <div className="none">Sin pizarras</div>;
+                return list?.map((board) => boardItem(folder, board));
+              }}
+              onCreateBoard={(folder) => void createInFolder(folder)}
+              onReveal={(folder) => void onRevealProject(folder.id).catch(fail)}
+              onExport={(folder) => void exportProject(folder)} onRemove={removeProject} />
             {favoriteBoards.length > 0 && (
               <section className="board-folder favorite-boards" aria-label="Favoritas">
                 <h3 className="sidebar-section-title">Favoritas</h3>
@@ -818,35 +907,6 @@ function Workspace({
                 </div>
               </section>
             )}
-            {folders.map(({ folder, list }) => {
-              const folderExpanded = !collapsedFolders.has(folder.id);
-              const folderBoards = `folder-boards-${folder.id}`;
-              return (
-                <section key={folder.id} className="board-folder" aria-label={folder.name}>
-                  <div className="folder-heading">
-                    <h4>
-                      <button type="button" className="folder-toggle" title={folder.path}
-                        aria-expanded={folderExpanded} aria-controls={folderBoards}
-                        onClick={() => {
-                          setFolderExpanded(folder.id, !folderExpanded);
-                        }}>
-                        <FolderIcon open={folderExpanded} />
-                        <span>{folder.name}</span>
-                      </button>
-                    </h4>
-                    <button className="icon folder-create" aria-label={`Crear pizarra en ${folder.name}`}
-                      title="Crear pizarra" onClick={() => void createInFolder(folder)}>
-                      <PlusIcon />
-                    </button>
-                  </div>
-                  <div id={folderBoards} className="folder-boards" hidden={!folderExpanded}>
-                    {list === null && <div className="none">No se pudo leer la carpeta</div>}
-                    {list?.length === 0 && <div className="none">Sin pizarras</div>}
-                    {list?.map((board) => boardItem(folder, board))}
-                  </div>
-                </section>
-              );
-            })}
             {recentBoards.length > 0 && (
               <section className="board-folder recent-boards" aria-label="Recientes">
                 <div className="folder-heading">
@@ -962,8 +1022,9 @@ function Workspace({
               session={session}
               lastApp={lastApp}
               onShow={() => setPanel(true)}
-              onContinue={(app) => void startSession(app, "continue")}
-              onRetry={(app) => void startSession(app, "new")}
+              onContinue={(app) => void startSession(app, "continue").catch(reportSessionError)}
+              onRetry={(app) => void startSession(app, "new").catch(reportSessionError)}
+              onNew={setNewSession}
             />
           )}
           <Composer
@@ -997,14 +1058,14 @@ function Workspace({
             desktop={projectsDesktop}
             onOpenProject={onOpenProject}
             onSearchBoards={() => setSearching(true)}
-            onRevealProject={() => void onRevealProject().catch(fail)}
-            onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}
-            onNewProject={() => startNaming("proyecto")}
+            onRevealProject={() => void onRevealProject(project.id).catch(fail)}
+            onRevealBoard={() => doc && void onRevealProject(project.id, doc.id).catch(fail)}
+            onNewProject={() => setNaming("proyecto")}
             onAddFolder={onAddFolder}
             onImportProject={() => void importProject()}
-            onExportProject={() => void exportProject()}
+            onExportProject={() => void exportProject(project)}
             onShowSession={() => setPanel(true)}
-            onNewConversation={(app) => void startSession(app, "new")}
+            onNewSession={setNewSession}
             onResume={(app, id) => {
               void session
                 .start(app, null, "new", { resume: id })
@@ -1020,7 +1081,7 @@ function Workspace({
             onClose={() => setPanel(false)}
             onNew={() => {
               const app = "app" in sessionState ? sessionState.app : lastApp;
-              if (app) void startSession(app, "new");
+              if (app) setNewSession(app);
             }}
             onResume={(app, id) => {
               void session
@@ -1059,31 +1120,14 @@ function Workspace({
             changeSidebar(true);
           }
         }} />}
-      {naming && (
-        <Modal label={namingTitle} className="sheet" onClose={() => { if (!creatingFolder) setNaming(null); }}>
-          <h2>{namingTitle}</h2>
-          <form className="project-new" onSubmit={async (e) => {
-            e.preventDefault();
-            const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
-            if (!name || creatingFolder) return;
-            setCreatingFolder(true);
-            setNameError("");
-            try {
-              await flushRef.current();
-              await onCreateProject(name);
-              setNaming(null);
-            } catch (error) {
-              setNameError(error instanceof Error ? error.message : String(error));
-            } finally {
-              setCreatingFolder(false);
-            }
-          }}>
-            <input name="name" aria-label={nameLabel} placeholder={nameLabel} data-autofocus="" required />
-            {nameError && <p role="alert">{nameError}</p>}
-            <button className="signin" type="submit" disabled={creatingFolder}>Crear {naming}</button>
-          </form>
-        </Modal>
-      )}
+      {naming && <NameDialog kind={naming} onClose={() => setNaming(null)} onSubmit={async (name) => {
+        if (!await flushRef.current()) return false;
+        await onCreateProject(name);
+      }} />}
+      {newSession && <Modal label="Nueva sesión" onClose={() => setNewSession(null)}
+        description={session.running() ? `La sesión actual se cerrará al abrir una nueva con ${appInfo(newSession).name}.`
+          : `Inicia una sesión con ${appInfo(newSession).name}.`}
+        action={{ label: "Crear sesión", run: () => startSession(newSession, "new") }} />}
       {settings && <Settings
           auth={auth}
           apps={apps}

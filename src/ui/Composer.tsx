@@ -1,4 +1,3 @@
-import { PALETTE_KEYS } from "./live/keys";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AiApps, type AppId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
@@ -12,8 +11,8 @@ import type { SessionRecord } from "../session/sessionIndex";
 import { isDesktop } from "../storage/storage";
 import { AppMark } from "./AppMark";
 import { agentWorking, fieldHeight, primaryAction, rowControls, statusLight } from "./composerState";
-import { ArrowUpIcon, CaretIcon, FolderIcon, MicIcon, PlusIcon, StopIcon } from "./icons";
-import { Menu, type MenuEntry } from "./Menu";
+import { ArrowUpIcon, AttachmentIcon, CaretIcon, FolderIcon, GearIcon, HistoryIcon, LeftIcon, ListIcon, MicIcon, NoteIcon, PlusIcon, SparkIcon, StopIcon } from "./icons";
+import { Menu, menuNumber, type MenuEntry } from "./Menu";
 
 const WAIT_MS = 5 * 60_000;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -55,7 +54,7 @@ interface Props {
   /** A session just started from the composer: show the panel the first time. */
   onSessionStarted: (app: AppId) => void;
   onShowSession: () => void;
-  onNewConversation: (app: AppId) => void;
+  onNewSession: (app: AppId) => void;
   onResume: (app: AppId, id: string) => void;
 }
 
@@ -333,35 +332,47 @@ export function Composer(props: Props) {
   const plusItems: MenuEntry[] =
     open === "history"
       ? [
-          { label: "‹ Volver", run: () => setOpen("plus"), stay: true },
+          { label: "Volver", icon: <LeftIcon />, shortcut: "ArrowLeft", run: () => setOpen("plus"), stay: true },
           "sep",
           ...(earlier === null
-            ? [{ label: "Cargando…", disabled: true }]
+            ? [{ heading: "Cargando…" }]
             : earlier.length === 0
-              ? [{ label: "Todavía no hay conversaciones guardadas", disabled: true }]
-              : earlier.slice(0, 10).map((r) => ({ label: r.title, aside: shortDate(r.lastAt), run: () => props.onResume(r.app, r.id) }))),
+              ? [{ heading: "Todavía no hay conversaciones guardadas" }]
+              : earlier.slice(0, 10).map((r, index) => ({
+                label: r.title, icon: <AppMark id={r.app} size={16} />, shortcut: menuNumber(index),
+                hint: shortDate(r.lastAt), run: () => props.onResume(r.app, r.id),
+              }))),
         ]
       : [
           {
             label: "Adjuntar archivos…",
+            icon: <AttachmentIcon />,
+            shortcut: "A",
             hint: !isDesktop() ? "Solo en la app de escritorio" : !canAttach.ok ? canAttach.reason : undefined,
             disabled: !isDesktop() || !canAttach.ok,
             run: () => void pick(),
           },
           "sep",
-          { label: "Nueva nota", run: props.onNewNote },
-          { label: "Agregar componente…", aside: PALETTE_KEYS, run: props.onAddComponent },
-          ...(props.onRemap ? [{ label: "Cambiar conexión…", hint: "Para todas las consultas de la pizarra", run: props.onRemap }] : []),
-          { label: "Nueva pizarra", run: props.onNewBoard },
+          { label: "Nueva nota", icon: <NoteIcon />, shortcut: "T", run: props.onNewNote },
+          { label: "Agregar componente…", icon: <ListIcon />, shortcut: "I", run: props.onAddComponent },
+          ...(props.onRemap ? [{
+            label: "Cambiar conexión…", icon: <GearIcon />, shortcut: "R",
+            hint: "Para todas las consultas de la pizarra", run: props.onRemap,
+          }] : []),
+          { label: "Nueva pizarra", icon: <FolderIcon />, shortcut: "P", run: props.onNewBoard },
           "sep",
           {
-            label: "Nueva conversación",
+            label: "Nueva sesión…",
+            icon: <PlusIcon />,
+            shortcut: "N",
             hint: !isDesktop() ? "Solo en la app de escritorio" : cli && activeReady ? undefined : "Con una IA de terminal conectada",
             disabled: !isDesktop() || !cli || !activeReady,
-            run: () => activeApp && props.onNewConversation(activeApp),
+            run: () => activeApp && props.onNewSession(activeApp),
           },
           {
             label: "Conversaciones anteriores",
+            icon: <HistoryIcon />,
+            shortcut: "H",
             disabled: !cli || !isDesktop(),
             run: () => {
               setEarlier(null);
@@ -370,7 +381,8 @@ export function Composer(props: Props) {
             stay: true,
           },
           "sep",
-          { label: connectedApps.length ? "Conectar otra IA" : "Conectar una IA", run: () => onConnect(connectedApps.length ? "" : draft.trim()) },
+          { label: connectedApps.length ? "Conectar otra IA" : "Conectar una IA", icon: <SparkIcon />, shortcut: "C",
+            run: () => onConnect(connectedApps.length ? "" : draft.trim()) },
         ];
 
   const placeholder = dict.phase === "listening"

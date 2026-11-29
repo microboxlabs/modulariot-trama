@@ -127,11 +127,24 @@ export function describe(plan: Plan): string {
 
 export class AgentDispatcher {
   private queue: Promise<unknown> = Promise.resolve();
+  private paused = false;
 
   constructor(private host: AgentHost) {}
 
+  async pause(): Promise<void> {
+    this.paused = true;
+    await this.queue;
+  }
+
+  resume(): void {
+    this.paused = false;
+  }
+
   /** Runs calls one at a time so two agents cannot interleave inside a step. */
   handle(call: Call): Promise<Reply> {
+    if (this.paused) {
+      return Promise.resolve(fail("project_busy", "Wait for Trama to finish removing the project."));
+    }
     const run = this.queue.then(() => this.run(call));
     this.queue = run.catch(() => {});
     return run;
