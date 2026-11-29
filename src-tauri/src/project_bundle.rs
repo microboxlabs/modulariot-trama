@@ -48,6 +48,7 @@ pub fn is_project_file(path: &Path) -> bool {
 }
 
 pub fn export(root: &Path, name: &str, destination: &Path) -> Result<()> {
+    checked_path(&folder_name(name)?)?;
     let destination = if is_project_file(destination) {
         destination.to_path_buf()
     } else {
@@ -342,6 +343,16 @@ fn install(stage: &Path, parent: &Path, name: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_to_export_names_import_cannot_use() {
+        let test = tempfile::tempdir().unwrap();
+        let bundle = test.path().join("Proyecto.tramaz");
+        for name in ["...".to_owned(), "ñ".repeat(81)] {
+            assert!(export(test.path(), &name, &bundle).is_err());
+            assert!(!bundle.exists());
+        }
+    }
 
     fn board(id: &str, title: &str, archived: bool) -> String {
         let mut board = serde_json::json!({

@@ -45,6 +45,15 @@ export class BoardStore {
     return () => { this.editsPaused = false; };
   }
 
+  setArchivedAt(archivedAt: string | null) {
+    if ((this.doc.archivedAt ?? null) === archivedAt) return;
+    const next = { ...this.doc };
+    if (archivedAt === null) delete next.archivedAt;
+    else next.archivedAt = archivedAt;
+    this.doc = next;
+    this.emit();
+  }
+
   edit(recipe: (draft: BoardDoc) => void, origin?: Origin): Patch[] {
     if (this.editsPaused) return [];
     const [next, patches, inverse] = produceWithPatches(this.doc, recipe);
