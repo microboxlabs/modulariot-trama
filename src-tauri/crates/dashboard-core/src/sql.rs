@@ -9,7 +9,7 @@
 
 use crate::datasources::{Endpoint, Tls};
 use crate::error::{Error, ErrorKind, Result, Stage};
-use crate::run::{limit, validate_rows_from, QueryResult, RunLimits, MAX_COLUMNS};
+use crate::run::{limit, timed_out, validate_rows_from, QueryResult, RunLimits, MAX_COLUMNS};
 use futures_util::TryStreamExt;
 use serde_json::{Map, Value};
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
@@ -44,6 +44,18 @@ fn unsupported_column(name: &str, type_name: &str) -> Error {
 }
 
 const AUTH_CODES: &[&str] = &["28000", "28P01", "1044", "1045", "1698", "1251"];
+/// PostgreSQL query_canceled (statement_timeout), MySQL max_execution_time, MariaDB max_statement_time.
+const TIMEOUT_CODES: &[&str] = &["57014", "3024", "1969"];
+/// Time to connect and open the transaction on top of the statement's limit, so the server's own timeout ends the statement first.
+const CONNECT_GRACE: Duration = Duration::from_secs(5);
+
+fn server_timeout(e: Error, after: Duration) -> Error {
+    if e.stage == Some(Stage::Query) && e.code.as_deref().is_some_and(|c| TIMEOUT_CODES.contains(&c)) {
+        let code = e.code.clone();
+        return timed_out("The statement", after).with_code(code);
+    }
+    e
+}
 
 /// sqlx errors by stage, with the engine's own code and text.
 fn classify(e: sqlx::Error, secrets: &[&str], connecting: bool) -> Error {
@@ -357,9 +369,9 @@ pub async fn run(engine: Engine, ep: &Endpoint, login: &Login<'_>, st: Option<&S
             Engine::Mysql | Engine::Mariadb => mysql_run(engine, ep, login, st, limits).await,
         }
     };
-    match tokio::time::timeout(limits.timeout, work).await {
-        Ok(r) => r,
-        Err(_) => Err(limit("The database did not answer within the time limit")),
+    match tokio::time::timeout(limits.timeout + CONNECT_GRACE, work).await {
+        Ok(r) => r.map_err(|e| server_timeout(e, limits.timeout)),
+        Err(_) => Err(timed_out("The database", limits.timeout)),
     }
 }
 
@@ -451,9 +463,9 @@ pub(crate) async fn catalog(engine: Engine, ep: &Endpoint, login: &Login<'_>, ma
             }
         }
     };
-    match tokio::time::timeout(timeout, work).await {
-        Ok(r) => r,
-        Err(_) => Err(limit("The database did not answer within the time limit")),
+    match tokio::time::timeout(timeout + CONNECT_GRACE, work).await {
+        Ok(r) => r.map_err(|e| server_timeout(e, timeout)),
+        Err(_) => Err(timed_out("The database", timeout)),
     }
 }
 
@@ -482,7 +494,7 @@ pub(crate) async fn sqlite_catalog(path: &str, max_rows: usize, timeout: Duratio
         Err(_) => {
             interrupt.interrupt();
             let _ = job.await;
-            Err(limit("SQLite did not answer within the time limit"))
+            Err(timed_out("SQLite", timeout))
         }
     }
 }
@@ -578,7 +590,7 @@ pub async fn run_sqlite(path: &str, st: Option<Statement>, limits: &RunLimits) -
         Err(_) => {
             interrupt.interrupt();
             let _ = job.await;
-            Err(limit("The statement did not finish within the time limit"))
+            Err(timed_out("The statement", limits.timeout))
         }
     }
 }
@@ -641,7 +653,7 @@ mod tests {
         let l = RunLimits { timeout: Duration::from_millis(200), ..Default::default() };
         let slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c";
         let e = run_sqlite(path.to_str().unwrap(), st(slow, vec![]), &l).await.unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Limit);
+        assert_eq!((e.kind, e.stage), (ErrorKind::Limit, Some(Stage::Timeout)));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

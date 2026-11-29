@@ -102,8 +102,8 @@ impl DashboardClient {
     }
 
     /// `query` is a query body: kind, statement or path, declared parameters and an optional title.
-    pub async fn run_query(&self, connection: &str, query: &Value, parameters: &Value, actor: &Actor) -> Result<QueryResult, Error> {
-        self.store.run_query(&self.tenant, connection, query, parameters, RunLimits::default(), actor).await
+    pub async fn run_query(&self, connection: &str, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult, Error> {
+        self.store.run_query(&self.tenant, connection, query, parameters, limits, actor).await
     }
 
     /// Tables, views and columns of a SQL connection; cached unless `refresh`.

@@ -102,13 +102,14 @@ A query (`queries` in the board) keeps its own text on one connection of this co
 | `path` | HTTP_GET: path relative to the connection URL. |
 | `parameters` | List of `{name, type, required?, value?}` in binding order: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB, SQLite), query parameters (HTTP_GET). |
 | `refresh.everySeconds` | 10 to 86400, default 30. |
+| `refresh.timeoutSeconds` | Time limit of one run, 5 to 120, default 20. `timeoutSeconds` in `add_query` and `update_query`. |
 | `title`, `paused` | Optional. |
 
 A query never holds a URL with credentials or a secret.
 
 Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`) show its rows: an edge between the query node and a live node, in either direction, feeds that live node. One query node can feed several live nodes; a live node has one source, and a new edge from another query node replaces the old one. Removing a query node removes its query; its live nodes show "sin consulta".
 
-Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once.
+Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once. A connection runs two board queries at a time; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
 
 Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`; most take `unit` and `decimals` (0 to 6 or null).
 
@@ -205,7 +206,7 @@ An operation is a stored read-only request under a connection. Boards do not use
 - `query_run` runs a statement or path that is not stored, with the same rules. Parameters are board parameters with their `value`.
 - `operation_run` runs one with parameter values. It returns `columns`, up to `limit` `rows` (default 50), `rowCount` and `truncated`. Pass `boardId` so the person sees which board used it.
 
-SQL runs inside a read-only transaction (SQLite: a read-only file); the database refuses writes, DDL and a second statement. Numbers and booleans come as JSON numbers and booleans, decimals and dates as text, bytes are refused (cast them). Runs stop at 20 seconds, 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
+SQL runs inside a read-only transaction (SQLite: a read-only file); the database refuses writes, DDL and a second statement. Numbers and booleans come as JSON numbers and booleans, decimals and dates as text, bytes are refused (cast them). Runs stop at 20 seconds (a board query's `timeoutSeconds` or `query_run`'s `timeoutSeconds`, up to 120), 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
 
 No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 

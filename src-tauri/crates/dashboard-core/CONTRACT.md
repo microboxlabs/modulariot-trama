@@ -122,7 +122,7 @@ Kept per datasource and per credential in `datasource_state` and `datasource_act
 | Field | Type | Rule |
 | --- | --- | --- |
 | `at` | ISO-8601 | |
-| `stage` | `config`, `credential`, `dns`, `tcp`, `tls`, `auth`, `http`, `query` or `limit` | |
+| `stage` | `config`, `credential`, `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `limit` or `timeout` | |
 | `message` | string | Fixed text. |
 | `code` | string | Optional. SQLSTATE, MySQL error number, SQLite extended code or OAuth `error`. |
 | `status` | integer | Optional. HTTP status. |
@@ -260,7 +260,7 @@ A query is active and has the default isolation. Its run takes the same run inpu
 
 | Limit | Value |
 | --- | --- |
-| Time | 20 seconds, request and body (SQL: connect, run and read) |
+| Time | 20 seconds by default, up to 120 (`RunLimits.timeout`), request and body (SQL: the server's statement timeout, plus 5 seconds to connect) |
 | Rows | 5,000 |
 | Size | 2 MiB of JSON, counted while reading |
 | Columns per row | 100 |
@@ -278,7 +278,7 @@ A query is active and has the default isolation. Its run takes the same run inpu
 | `unsupported` | The datasource type cannot run operations here. |
 | `credential` | The named credential is missing or cannot be sent. |
 | `upstream` | The target refused, redirected, or did not answer rows. `status` holds its HTTP status, `stage` where it failed. |
-| `limit` | A time, row, size or column limit was exceeded. |
+| `limit` | A row, size or column limit was exceeded (stage `limit`), or the time limit (stage `timeout`, with the engine's code when the server stopped the statement). |
 | `busy` | 8 runs are already in progress. |
 | `conflict` | The credential is still named by datasources. |
 

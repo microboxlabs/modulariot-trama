@@ -13,7 +13,8 @@ use std::time::Duration;
 pub const MAX_ROWS: usize = 5_000;
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_COLUMNS: usize = 100;
-pub const MAX_TIMEOUT: Duration = Duration::from_secs(20);
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 pub const MAX_CONCURRENT: usize = 8;
 const MAX_LIST: usize = 100;
 /// Header names an operation may send; they come from the credential only.
@@ -28,7 +29,7 @@ pub struct RunLimits {
 
 impl Default for RunLimits {
     fn default() -> Self {
-        Self { max_rows: MAX_ROWS, max_bytes: MAX_BYTES, timeout: MAX_TIMEOUT }
+        Self { max_rows: MAX_ROWS, max_bytes: MAX_BYTES, timeout: DEFAULT_TIMEOUT }
     }
 }
 
@@ -38,7 +39,7 @@ impl RunLimits {
             && (1..=MAX_BYTES).contains(&self.max_bytes)
             && !self.timeout.is_zero()
             && self.timeout <= MAX_TIMEOUT;
-        ok.then_some(()).ok_or_else(|| Error::invalid("Limits must be within 5,000 rows, 2 MiB and 20 seconds"))
+        ok.then_some(()).ok_or_else(|| Error::invalid("Limits must be within 5,000 rows, 2 MiB and 120 seconds"))
     }
 }
 
@@ -57,6 +58,11 @@ fn upstream(message: &str, status: Option<u16>) -> Error {
 
 pub(crate) fn limit(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Limit, message).at(Stage::Limit)
+}
+
+/// `who` is the subject of the message, such as "The target" or "The statement".
+pub(crate) fn timed_out(who: &str, after: Duration) -> Error {
+    Error::new(ErrorKind::Limit, format!("{who} did not finish within {} seconds", after.as_secs())).at(Stage::Timeout)
 }
 
 /// The stage a request error belongs to, from its source chain.
@@ -157,7 +163,7 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
     let work = async {
         let mut res = req.send().await.map_err(|e| {
             if e.is_timeout() {
-                limit("The target did not answer within the time limit")
+                timed_out("The target", limits.timeout)
             } else {
                 let stage = transport_stage(&e);
                 Error::new(ErrorKind::Upstream, "Could not reach the target").at(stage)
@@ -177,7 +183,7 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
         let mut body = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(|e| {
             if e.is_timeout() {
-                limit("The target did not answer within the time limit")
+                timed_out("The target", limits.timeout)
             } else {
                 upstream("The target cut the answer short", None)
             }
@@ -203,7 +209,7 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
     };
     match tokio::time::timeout(limits.timeout, work).await {
         Ok(r) => r,
-        Err(_) => Err(limit("The target did not answer within the time limit")),
+        Err(_) => Err(timed_out("The target", limits.timeout)),
     }
 }
 
@@ -232,6 +238,7 @@ mod tests {
         let small = RunLimits { max_bytes: 20, ..Default::default() };
         assert_eq!(validate_rows(json!([{ "a": "0123456789" }]), &small).unwrap_err().kind, ErrorKind::Limit);
         assert!(RunLimits { max_rows: 5_001, ..Default::default() }.check().is_err());
-        assert!(RunLimits { timeout: Duration::from_secs(21), ..Default::default() }.check().is_err());
+        assert!(RunLimits { timeout: Duration::from_secs(121), ..Default::default() }.check().is_err());
+        assert!(RunLimits { timeout: Duration::from_secs(120), ..Default::default() }.check().is_ok());
     }
 }

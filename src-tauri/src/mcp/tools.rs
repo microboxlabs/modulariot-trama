@@ -189,6 +189,7 @@ fn op_schema() -> Value {
                     "path": path,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." },
+                    "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit of one run. Default 20; raise it for heavy aggregations." },
                     "title": { "type": "string", "description": "Name shown on the query node, at most 200 characters." },
                     "paused": { "type": "boolean", "description": "Default false." }
                 },
@@ -197,7 +198,7 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Change a query: its connection (same query kind; the text stays), text, parameters (replaced as a whole), interval, title or pause. Every view of its query node changes.",
+                "description": "Change a query: its connection (same query kind; the text stays), text, parameters (replaced as a whole), interval, time limit, title or pause. Every view of its query node changes.",
                 "properties": {
                     "op": { "const": "update_query" },
                     "id": { "type": "string", "description": "Query id or ref." },
@@ -206,6 +207,7 @@ fn op_schema() -> Value {
                     "path": path,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 },
+                    "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120 },
                     "title": { "type": "string" },
                     "paused": { "type": "boolean" }
                 },
@@ -516,6 +518,7 @@ pub fn all() -> Vec<Tool> {
                     "path": { "type": "string", "description": "HTTP_GET: path relative to the connection URL." },
                     "parameters": params_schema(),
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit. Default 20." },
                     "boardId": { "type": "string", "description": "The board the result is for, recorded in the connection's activity." }
                 },
                 "required": ["connectionId"],

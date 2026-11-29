@@ -9,6 +9,7 @@ use crate::dashboard::client::Actor;
 use crate::dashboard::connections::{self, CredentialChange, SaveInput};
 use crate::dashboard::{Dashboard, Local};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,9 +17,9 @@ use std::time::Duration;
 struct Direct(Arc<Dashboard>);
 
 impl Source for Direct {
-    fn run(&self, query: &Query, board: &BoardRef) -> RunFuture {
+    fn run(&self, query: &Query, board: &BoardRef, limits: dashboard_core::RunLimits) -> RunFuture {
         let (d, q, b) = (self.0.clone(), query.clone(), board.clone());
-        Box::pin(async move { run_on(&d, &q, &b).await })
+        Box::pin(async move { run_on(&d, &q, &b, limits).await })
     }
 }
 
@@ -64,7 +65,7 @@ fn sql(conn: &str, statement: &str) -> Query {
 
 fn watch_query(key: &str, query: &Query, visible: bool, paused: bool) -> WatchRequest {
     // Two nodes on the same query: one run.
-    let node = |visible| Watched { key: key.into(), query: query.clone(), every_seconds: 1, visible, paused };
+    let node = |visible| Watched { key: key.into(), query: query.clone(), every_seconds: 1, timeout_seconds: None, visible, paused };
     WatchRequest { board: board(), page_visible: true, queries: vec![node(visible), node(false)] }
 }
 
@@ -169,11 +170,11 @@ async fn sqlite_query_streams_caches_and_keeps_data_when_it_fails() {
     drop(db);
     std::fs::remove_file(&file).unwrap();
     let mark = sink.len();
-    let failed = sink.until(mark, "a failure", |u| u.status == Status::Error).await;
+    let failed = sink.until(mark, "a failure", |u| u.error.is_some()).await;
     let error = failed.error.as_ref().unwrap();
     assert!(!error.message.is_empty() && error.stage.is_some(), "{error:?}");
     let kept = poller.read("k1").unwrap();
-    assert_eq!((kept.status, rows(&kept)), (Status::Error, 3));
+    assert_eq!((kept.status, rows(&kept)), (Status::Atrasado, 3), "rows from before stay, marked late");
 
     let reopened = Poller::new(Arc::new(Direct(state.clone())), Arc::new(Collect::default()), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
     let cached = reopened.watch(watch_query("k1", &query, false, false)).unwrap();
@@ -247,6 +248,14 @@ impl Cluster {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
+    fn value(&self, statement: &str) -> String {
+        let out = std::process::Command::new(tool("psql").unwrap())
+            .args(["-h", "127.0.0.1", "-p", &self.port.to_string(), "-U", "trama_test", "-d", "postgres", "-tAq", "-c", statement])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
     fn stop(&self) {
         self.pg_ctl(&["stop", "-m", "fast", "-w"]);
     }
@@ -267,10 +276,17 @@ fn number(v: &Value) -> f64 {
     v.as_str().and_then(|s| s.parse().ok()).unwrap_or(f64::NAN)
 }
 
+fn live_pg() -> bool {
+    let on = std::env::var("TRAMA_TEST_LIVE_PG").as_deref() == Ok("1") && ["initdb", "pg_ctl", "psql"].iter().all(|t| tool(t).is_some());
+    if !on {
+        eprintln!("skipped: set TRAMA_TEST_LIVE_PG=1 with initdb, pg_ctl and psql on PATH");
+    }
+    on
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn postgres_query_receives_rows_then_goes_offline_with_cached_data() {
-    if std::env::var("TRAMA_TEST_LIVE_PG").as_deref() != Ok("1") || ["initdb", "pg_ctl", "psql"].iter().any(|t| tool(t).is_none()) {
-        eprintln!("skipped: set TRAMA_TEST_LIVE_PG=1 with initdb, pg_ctl and psql on PATH");
+    if !live_pg() {
         return;
     }
     let dir = temp("pg");
@@ -338,5 +354,203 @@ async fn postgres_query_receives_rows_then_goes_offline_with_cached_data() {
     assert_eq!((kept.status, rows(&kept)), (Status::SinConexion, 4));
     assert_eq!(Cache::new(cache_dir, 1 << 20, 10).read("k1").unwrap().rows.len(), 4);
 
+    drop(poller);
+}
+
+/// Runs statements of the form "ok <ms>", "timeout <ms>" or "busy-once <ms>" and counts runs in progress.
+#[derive(Default)]
+struct Scripted {
+    now: Mutex<HashMap<String, usize>>,
+    most: Mutex<HashMap<String, usize>>,
+    limits: Mutex<Vec<Duration>>,
+    busy_done: Mutex<bool>,
+}
+
+impl Scripted {
+    fn most(&self, name: &str) -> usize {
+        self.most.lock().unwrap().get(name).copied().unwrap_or(0)
+    }
+
+    fn enter(&self, names: &[&str], by: isize) {
+        let (mut now, mut most) = (self.now.lock().unwrap(), self.most.lock().unwrap());
+        for n in names {
+            let c = now.entry(n.to_string()).or_default();
+            *c = c.saturating_add_signed(by);
+            let m = most.entry(n.to_string()).or_default();
+            *m = (*m).max(*c);
+        }
+    }
+}
+
+struct ScriptedSource(Arc<Scripted>);
+
+impl Source for ScriptedSource {
+    fn run(&self, query: &Query, _: &BoardRef, limits: dashboard_core::RunLimits) -> RunFuture {
+        let s = self.0.clone();
+        let text = query.statement.clone().unwrap_or_default();
+        let conn = format!("conn:{}", query.connection_id);
+        s.limits.lock().unwrap().push(limits.timeout);
+        Box::pin(async move {
+            let (what, ms) = text.split_once(' ').unwrap_or((&text, "0"));
+            if what == "busy-once" && !std::mem::replace(&mut *s.busy_done.lock().unwrap(), true) {
+                return Err(dashboard_core::Error::new(dashboard_core::ErrorKind::Busy, "Too many operations are running"));
+            }
+            s.enter(&[&conn, &text], 1);
+            tokio::time::sleep(Duration::from_millis(ms.parse().unwrap_or(0))).await;
+            s.enter(&[&conn, &text], -1);
+            if what == "timeout" {
+                let mut e = dashboard_core::Error::new(dashboard_core::ErrorKind::Limit, "The statement did not finish within 20 seconds");
+                e.stage = Some(dashboard_core::Stage::Timeout);
+                return Err(e);
+            }
+            Ok(super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": text }).as_object().unwrap().clone()], at: super::now(), row_count: 1, truncated: false })
+        })
+    }
+}
+
+fn scripted(dir: &Path) -> (Arc<Scripted>, Arc<Collect>, Poller) {
+    let script = Arc::new(Scripted::default());
+    let sink = Arc::new(Collect::default());
+    let poller = Poller::new(Arc::new(ScriptedSource(script.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    (script, sink, poller)
+}
+
+fn many(queries: &[(&str, &Query)], timeout: Option<u64>) -> WatchRequest {
+    let queries = queries.iter().map(|(key, q)| Watched { key: (*key).into(), query: (*q).clone(), every_seconds: 1, timeout_seconds: timeout, visible: true, paused: false }).collect();
+    WatchRequest { board: board(), page_visible: true, queries }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_timed_out_query_keeps_its_error_while_it_retries() {
+    let dir = temp("timeout");
+    let (_, sink, poller) = scripted(&dir);
+    poller.watch(watch_query("k1", &sql("c", "timeout 100"), true, false)).unwrap();
+    let start = sink.until(0, "the first run", |u| u.running_since.is_some()).await;
+    assert_eq!(start.status, Status::Cargando);
+    let failed = sink.until(0, "the timeout", |u| u.status == Status::Error).await;
+    assert_eq!(failed.error.as_ref().and_then(|e| e.stage), Some(dashboard_core::Stage::Timeout));
+    assert!(failed.running_since.is_none());
+    let mark = sink.len();
+    let retry = sink.until(mark, "the retry", |u| u.running_since.is_some()).await;
+    assert_eq!(retry.status, Status::Error, "a retry does not hide the last error");
+    assert!(retry.error.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_store_queues_the_run_without_counting_a_failure() {
+    let dir = temp("busy");
+    let (_, sink, poller) = scripted(&dir);
+    poller.watch(watch_query("k1", &sql("c", "busy-once 0"), true, false)).unwrap();
+    let queued = sink.until(0, "a queued run", |u| u.queued).await;
+    assert_eq!((queued.status, queued.error.is_none()), (Status::Cargando, true));
+    let next = chrono::DateTime::parse_from_rfc3339(queued.next_run_at.as_deref().unwrap()).unwrap();
+    assert!((next.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_milliseconds() > 3000, "retries after a short wait");
+    let live = sink.until(0, "the run after the wait", |u| u.status == Status::Vivo && rows(u) == 1).await;
+    assert!(!live.queued && live.error.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_or_failed_run_keeps_the_cached_rows() {
+    let dir = temp("slowcache");
+    let reading = super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "antes" }).as_object().unwrap().clone()], at: "2026-11-29T08:00:00.000Z".into(), row_count: 1, truncated: false };
+    Cache::new(dir.join("cache"), 1 << 20, 10).write("k1", &reading).unwrap();
+    let (_, sink, poller) = scripted(&dir);
+    let first = poller.watch(watch_query("k1", &sql("c", "timeout 600"), true, false)).unwrap();
+    assert_eq!((first[0].status, first[0].origin, rows(&first[0])), (Status::Atrasado, Origin::Cache, 1));
+    let running = sink.until(0, "the slow run", |u| u.running_since.is_some()).await;
+    assert_eq!(running.status, Status::Atrasado);
+    let failed = sink.until(0, "the timeout", |u| u.error.is_some()).await;
+    assert_eq!(failed.status, Status::Atrasado, "rows from before stay, marked late");
+    let kept = poller.read("k1").unwrap();
+    assert_eq!((rows(&kept), kept.error.is_some()), (1, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_wait_in_line_per_connection_and_never_overlap_on_one_key() {
+    let dir = temp("slots");
+    let (script, sink, poller) = scripted(&dir);
+    let (a, b, c) = (sql("c", "ok 700"), sql("c", "ok 701"), sql("c", "ok 702"));
+    poller.watch(many(&[("ka", &a), ("kb", &b), ("kc", &c)], None)).unwrap();
+    let queued = sink.until(0, "a queued run", |u| u.queued).await;
+    assert!(queued.running_since.is_none());
+    for key in ["ka", "kb", "kc"] {
+        sink.until(0, "every query live", |u| u.key == key && u.status == Status::Vivo).await;
+    }
+    assert_eq!(script.most("conn:c"), 2);
+
+    let slow = sql("d", "ok 1500");
+    poller.watch(many(&[("ks", &slow)], None)).unwrap();
+    sink.until(0, "the slow run", |u| u.key == "ks" && u.running_since.is_some()).await;
+    poller.refresh("ks");
+    poller.watch(many(&[], None)).unwrap();
+    poller.watch(many(&[("ks", &slow)], None)).unwrap();
+    let mark = sink.len();
+    sink.until(mark, "the slow run's end", |u| u.key == "ks" && u.status == Status::Vivo).await;
+    assert_eq!(script.most("ok 1500"), 1, "one run at a time per query");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_runs_with_its_own_time_limit_and_takes_a_reading_from_the_editor() {
+    let dir = temp("limits");
+    let (script, sink, poller) = scripted(&dir);
+    let q = sql("c", "ok 0");
+    poller.watch(many(&[("k1", &q)], Some(90))).unwrap();
+    let live = sink.until(0, "a reading", |u| u.status == Status::Vivo).await;
+    assert_eq!(live.timeout_seconds, 90);
+    poller.watch(many(&[("k1", &q)], Some(500))).unwrap();
+    poller.refresh("k1");
+    sink.until(0, "the clamped limit", |u| u.timeout_seconds == 120).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let limits = script.limits.lock().unwrap().clone();
+    assert_eq!(limits[0], Duration::from_secs(90));
+    assert!(limits.iter().all(|l| *l <= Duration::from_secs(120)));
+
+    let reading = super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "editor" }).as_object().unwrap().clone()], at: super::now(), row_count: 1, truncated: false };
+    let mark = sink.len();
+    poller.seed("k1", reading.clone());
+    let seeded = sink.until(mark, "the editor's rows", |u| u.reading.as_ref().is_some_and(|r| r.rows[0]["v"] == "editor")).await;
+    assert_eq!(seeded.status, Status::Vivo);
+    poller.seed("k2", reading);
+    let (_, sink2, other) = scripted(&dir);
+    let fresh = other.watch(many(&[("k2", &q)], Some(20))).unwrap();
+    assert_eq!((fresh[0].status, fresh[0].origin, rows(&fresh[0])), (Status::Vivo, Origin::Cache, 1));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(sink2.0.lock().unwrap().iter().all(|u| u.running_since.is_none()), "a reading younger than the interval does not run again at once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_statement_stops_at_its_own_limit_and_leaves_no_backend() {
+    if !live_pg() {
+        return;
+    }
+    let dir = temp("pgslow");
+    let pg = Cluster::start(&dir);
+    let credential = CredentialChange::Set { value: json!({ "kind": "USERNAME_PASSWORD", "username": "trama_test", "password": "throwaway-not-checked" }), name: None };
+    let settings = json!({ "host": "127.0.0.1", "port": pg.port, "database": "postgres", "tls": "disable" });
+    let state = store(&dir);
+    let conn = connection(&state, "POSTGRESQL", settings, credential);
+    let sink = Arc::new(Collect::default());
+    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let fast = sql(&conn, "select 1 as v");
+    let two = sql(&conn, "select 2 as v, pg_sleep(2)::text as z");
+    let slow = sql(&conn, "select 3 as v, pg_sleep(30)::text as z");
+
+    let started = std::time::Instant::now();
+    poller.watch(many(&[("fast", &fast), ("two", &two), ("slow", &slow)], Some(5))).unwrap();
+    sink.until(0, "the fast query", |u| u.key == "fast" && u.status == Status::Vivo).await;
+    sink.until(0, "the 2 s query", |u| u.key == "two" && u.status == Status::Vivo).await;
+    let failed = sink.until(0, "the timeout", |u| u.key == "slow" && u.status == Status::Error).await;
+    let elapsed = started.elapsed();
+    let error = failed.error.unwrap();
+    assert_eq!((error.kind, error.stage, error.engine_code.as_deref()), ("limit", Some(dashboard_core::Stage::Timeout), Some("57014")), "{error:?}");
+    assert!(error.message.contains("5 seconds"), "{}", error.message);
+    assert!(elapsed < Duration::from_secs(12), "{elapsed:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(pg.value("select count(*) from pg_stat_activity where application_name = 'Trama' and query like '%pg_sleep(30)%'"), "0", "the server ended the statement");
     drop(poller);
 }

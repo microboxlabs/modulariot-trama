@@ -253,6 +253,7 @@ pub async fn dashboard_operation_run(
 
 /// Fails with the same error shape as a live query, so the editor shows the stage and the engine's text.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn dashboard_query_run(
     state: State<'_>,
     server: String,
@@ -260,9 +261,16 @@ pub async fn dashboard_query_run(
     query: Value,
     parameters: Value,
     limit: Option<usize>,
+    timeout_seconds: Option<u64>,
+    live_key: Option<String>,
+    live: tauri::State<'_, crate::live::Live>,
 ) -> Result<RunPreview, crate::live::Failure> {
     let client = state.client(&server).map_err(|e| crate::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
-    let result = client.run_query(&connection_id, &query, &parameters, &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
+    let limits = crate::live::limits(timeout_seconds);
+    let result = client.run_query(&connection_id, &query, &parameters, limits, &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
+    if let Some(key) = live_key.filter(|k| !k.is_empty() && k.len() <= crate::live::MAX_KEY) {
+        live.0.seed(&key, crate::live::reading_of(result.clone()));
+    }
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }
 

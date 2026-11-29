@@ -38,6 +38,8 @@ pub enum Stage {
     Http,
     Query,
     Limit,
+    /// The run went past its time limit.
+    Timeout,
 }
 
 /// Messages never contain a secret or a body the target sent. `detail` may

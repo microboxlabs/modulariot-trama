@@ -126,7 +126,7 @@ fn summary(row: &Row) -> rusqlite::Result<CredentialSummary> {
 fn reachable_after(e: &Error) -> Option<bool> {
     match e.stage? {
         Stage::Dns | Stage::Tcp | Stage::Tls | Stage::Auth | Stage::Config | Stage::Credential => Some(false),
-        Stage::Http | Stage::Query | Stage::Limit => Some(true),
+        Stage::Http | Stage::Query | Stage::Limit | Stage::Timeout => Some(true),
     }
 }
 
