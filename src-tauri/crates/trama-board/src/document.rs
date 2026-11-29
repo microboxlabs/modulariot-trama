@@ -152,8 +152,8 @@ fn note_assets(text: &str, out: &mut BTreeSet<String>) {
     }
 }
 
-pub fn check(doc: &Value) -> Result<Board, Invalid> {
-    let doc = doc.as_object().ok_or_else(|| invalid("", "El documento debe ser un objeto"))?;
+/// Top-level fields, format, id, title and dates; returns the id and the title.
+fn header(doc: &Map<String, Value>) -> Result<(&str, &str), Invalid> {
     if let Some(k) = doc.keys().find(|k| !TOP.contains(&k.as_str())) {
         return Err(invalid(k.as_str(), "Campo desconocido"));
     }
@@ -170,6 +170,12 @@ pub fn check(doc: &Value) -> Result<Board, Invalid> {
             return Err(invalid(k, "Debe ser una fecha ISO-8601"));
         }
     }
+    Ok((id, title))
+}
+
+pub fn check(doc: &Value) -> Result<Board, Invalid> {
+    let doc = doc.as_object().ok_or_else(|| invalid("", "El documento debe ser un objeto"))?;
+    let (id, title) = header(doc)?;
     let nodes = object(doc, "nodes", MAX_NODES)?;
     let edges = object(doc, "edges", MAX_EDGES)?;
     let frames = object(doc, "frames", MAX_FRAMES)?;
