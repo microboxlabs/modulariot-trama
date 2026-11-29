@@ -78,7 +78,14 @@ async fn issuer() -> &'static Issuer {
 
 impl Issuer {
     fn token(&self, sub: &str, email: Option<&str>, tenant: Option<&str>) -> String {
+        self.token_with(sub, email, tenant, json!({}))
+    }
+
+    fn token_with(&self, sub: &str, email: Option<&str>, tenant: Option<&str>, extra: Value) -> String {
         let mut claims = json!({ "sub": sub, "name": format!("Persona {sub}"), "email_verified": true });
+        for (k, v) in extra.as_object().unwrap() {
+            claims[k] = v.clone();
+        }
         if let Some(e) = email {
             claims["email"] = e.into();
         }
@@ -323,22 +330,20 @@ async fn publish_list_subscribe_republish_unpublish() {
     let dir = temp("flow");
     let pg = Cluster::start(&dir);
     pg.sql("create table lecturas (sensor text, valor int); insert into lecturas values ('a', 1), ('b', 2);");
-    let running = server(&dir, true).await;
+    let running = server_with(&dir, true, |c| c.mapbox_public_token = Some("pk.server-public-0123456789".into())).await;
     let c = Client::new(&running);
     let iss = issuer().await;
     let owner = iss.token("owner-1", Some("duena@example.com"), Some("org-a"));
     let guest = iss.token("guest-1", Some("Lectora@Example.com"), Some("org-b"));
 
-    let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
-    let map_key = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.test-public-0123456789" } });
-    let req = publish(board("select sensor, valor from lecturas order by sensor", true), vec![pg_connection("127.0.0.1", pg.port), mapbox], vec![pg_credential(), map_key]);
+    let req = publish(board("select sensor, valor from lecturas order by sensor", true), vec![pg_connection("127.0.0.1", pg.port)], vec![pg_credential()]);
     let (status, share) = c.post("/api/shares", Some(&owner), req).await;
     assert_eq!(status, StatusCode::CREATED, "{share}");
     let id = share["id"].as_str().unwrap().to_string();
     assert_eq!(id.len(), 22);
     assert_eq!(share["url"], format!("https://trama.example.com/{id}"));
     assert_eq!((share["version"].as_i64(), share["access"].as_str()), (Some(1), Some("solo_yo")));
-    assert_eq!(share["connections"].as_array().unwrap().len(), 2);
+    assert_eq!(share["connections"].as_array().unwrap().len(), 1);
     let (again, conflict) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", pg.port)], vec![pg_credential()])).await;
     assert_eq!((again, conflict["error"]["code"].as_str(), conflict["error"]["details"]["shareId"].as_str()), (StatusCode::CONFLICT, Some("already_shared"), Some(id.as_str())));
 
@@ -355,7 +360,7 @@ async fn publish_list_subscribe_republish_unpublish() {
 
     let (status, view) = c.get(&format!("/api/view/{id}"), Some(&guest)).await;
     assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!((view["role"].as_str(), view["mapboxToken"].as_str(), view["board"]["id"].as_str()), (Some("lector"), Some("pk.test-public-0123456789"), Some("b_planta")));
+    assert_eq!((view["role"].as_str(), view["mapboxToken"].as_str(), view["board"]["id"].as_str()), (Some("lector"), Some("pk.server-public-0123456789"), Some("b_planta")));
     let thumb = c.http.get(format!("{}/api/view/{id}/thumbnail", c.base)).bearer_auth(&guest).send().await.unwrap();
     assert_eq!(thumb.headers()["content-type"], "image/png");
     assert_eq!(thumb.bytes().await.unwrap().as_ref(), PNG);
@@ -370,7 +375,7 @@ async fn publish_list_subscribe_republish_unpublish() {
     let (status, next) = c.post(&format!("/api/shares/{id}/versions"), Some(&owner), publish(board("select sensor, valor * 10 as valor from lecturas where sensor = 'b'", false), vec![pg_connection("127.0.0.1", pg.port)], vec![pg_credential()])).await;
     assert_eq!(status, StatusCode::CREATED, "{next}");
     assert_eq!(next["version"], 2);
-    assert_eq!(next["connections"].as_array().unwrap().len(), 1, "the Mapbox connection left with the map");
+    assert_eq!(next["connections"].as_array().unwrap().len(), 1);
     let switched = events.until("version 2", |n, _| n == "version").await;
     assert_eq!(switched["version"], 2);
     let fresh = events.until("the new rows", |n, d| n == "update" && rows(d).len() == 1).await;
@@ -552,8 +557,9 @@ async fn rejects_connections_that_cannot_be_shared() {
     let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "p.d", "credentialRef": "cred-pg" } });
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![bq], vec![json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } })])).await), "connection_type_not_publishable");
     let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
-    let secret_map = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "sk.secret-0123456789" } });
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", true), vec![pg(), mapbox.clone()], vec![cred(), secret_map])).await), "mapbox_secret_token");
+    let public_map = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.public-0123456789" } });
+    let refused = try_publish(publish(board("select 1 as v", true), vec![pg(), mapbox], vec![cred(), public_map])).await;
+    assert_eq!((code(&refused).as_str(), refused["error"]["details"]["connectionId"].as_str()), ("connection_type_not_publishable", Some("c-map")), "Mapbox is never uploaded");
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![], vec![])).await), "connection_not_listed");
     let mut mismatch = publish(board("select 1 as v", false), vec![pg()], vec![cred()]);
     mismatch["confirm"]["connectionIds"] = json!([]);
@@ -562,8 +568,8 @@ async fn rejects_connections_that_cannot_be_shared() {
     hidden_cred["confirm"]["credentialRefs"] = json!(["cred-pg", "cred-other"]);
     assert_eq!(code(&try_publish(hidden_cred).await), "upload_list_mismatch");
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg()], vec![])).await), "credential_not_listed");
-    let public_map = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.public-0123456789" } });
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg(), mapbox], vec![cred(), public_map])).await), "connection_unused");
+    let other = json!({ "id": "c-other", "connection": { "name": "Otra", "type": "POSTGRESQL", "isActive": true, "settings": { "host": "127.0.0.1", "port": 5432, "database": "postgres", "tls": "disable" } } });
+    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg(), other], vec![cred()])).await), "connection_unused");
     let mut broken = board("select 1 as v", false);
     broken["queries"]["q_1"]["refresh"]["everySeconds"] = 1.into();
     let body = try_publish(publish(broken, vec![pg()], vec![cred()])).await;
@@ -683,7 +689,11 @@ async fn viewers_get_the_board_without_statements_or_connections() {
     std::fs::create_dir_all(dir.join("viewer")).unwrap();
     std::fs::write(dir.join("viewer").join("index.html"), "<!doctype html><title>Visor</title>").unwrap();
     let viewer_dir = dir.join("viewer");
-    let running = server_with(&dir, true, |c| c.static_dir = Some(viewer_dir)).await;
+    let running = server_with(&dir, true, |c| {
+        c.static_dir = Some(viewer_dir);
+        c.mapbox_public_token = Some("pk.server-public-0123456789".into());
+    })
+    .await;
     let c = Client::new(&running);
     let iss = issuer().await;
     let owner = iss.token("owner-7", Some("owner7@example.com"), Some("org-a"));
@@ -692,9 +702,7 @@ async fn viewers_get_the_board_without_statements_or_connections() {
     let mut doc = board(statement, true);
     doc["queries"]["q_1"]["parameters"] = json!([{ "name": "planta", "type": "string", "required": true, "value": "valor-oculto" }]);
     doc["queries"]["q_1"]["title"] = "Lecturas".into();
-    let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
-    let map_key = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.test-public-0123456789" } });
-    let (status, share) = c.post("/api/shares", Some(&owner), publish(doc, vec![pg_connection("127.0.0.1", free_port()), mapbox], vec![pg_credential(), map_key])).await;
+    let (status, share) = c.post("/api/shares", Some(&owner), publish(doc, vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
     assert_eq!(status, StatusCode::CREATED, "{share}");
     let id = share["id"].as_str().unwrap().to_string();
     c.post(&format!("/api/shares/{id}/invites"), Some(&owner), json!({ "emails": ["guest7@example.com"], "role": "lector" })).await;
@@ -739,6 +747,103 @@ async fn viewers_get_the_board_without_statements_or_connections() {
     let (_, info) = c.get("/api/info", None).await;
     assert!(info["login"].is_null());
     assert_eq!(info["allowNetworks"], json!(["127.0.0.0/8"]), "the desktop checks hosts against the same ranges");
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mapbox_comes_from_the_server_configuration() {
+    let dir = temp("mapbox");
+    let secret = Config::defaults(dir.join("x"));
+    let mut secret = secret;
+    secret.bind = "127.0.0.1:0".parse().unwrap();
+    secret.dev_auth = true;
+    secret.secret_key = Some("k".repeat(40));
+    secret.mapbox_public_token = Some("sk.secret-0123456789".into());
+    assert!(trama_server::start(secret, None).await.err().unwrap().contains("TRAMA_MAPBOX_PUBLIC_TOKEN"), "a secret token is refused at start");
+
+    let viewer_dir = dir.join("viewer");
+    std::fs::create_dir_all(&viewer_dir).unwrap();
+    std::fs::write(viewer_dir.join("index.html"), "<!doctype html><title>Visor</title>").unwrap();
+    let running = server_with(&dir, true, |c| c.static_dir = Some(viewer_dir)).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("owner-8", Some("owner8@example.com"), Some("org-a"));
+    let (status, share) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", true), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    let (_, view) = c.get(&format!("/api/view/{id}"), Some(&owner)).await;
+    assert!(view["mapboxToken"].is_null(), "without a configured token maps have no tiles");
+    let page = c.http.get(format!("{}/{id}", c.base)).send().await.unwrap();
+    assert!(!page.headers()["content-security-policy"].to_str().unwrap().contains("mapbox"));
+
+    let scope = "t:org-a:u:owner-8";
+    let actor = dashboard_core::Actor::agent("Compartir", None);
+    running.app.store.put_credential(scope, "cred-map", &json!({ "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.old-0123456789" }), &actor).unwrap();
+    running.app.store.put_datasource(scope, "c-map", &json!({ "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" }), &actor).unwrap();
+    let (_, detail) = c.get(&format!("/api/shares/{id}"), Some(&owner)).await;
+    assert_eq!(detail["connections"].as_array().unwrap().len(), 1, "a Mapbox connection uploaded earlier is not listed: {detail}");
+    let (_, mine) = c.get("/api/connections", Some(&owner)).await;
+    assert!(mine["items"].as_array().unwrap().iter().all(|x| x["type"] != "MAPBOX"));
+    let (status, _) = c.post(&format!("/api/shares/{id}/versions"), Some(&owner), publish(board("select 2 as v", true), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(running.app.store.get_datasource(scope, "c-map").unwrap().is_none(), "a republish removes it");
+    assert!(running.app.store.list_credentials(scope).unwrap().iter().all(|x| x.reference != "cred-map"));
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn team_invitations_and_the_directory() {
+    let dir = temp("teams");
+    let running = server(&dir, true).await;
+    let c = Client::new(&running);
+    let iss = issuer().await;
+    let owner = iss.token("owner-9", Some("owner9@example.com"), Some("org-a"));
+    let member = iss.token_with("member-9", Some("miembro9@example.com"), Some("org-a"), json!({ "teams": ["operaciones", "ventas"], "name": "Miembro Nueve" }));
+    let outsider = iss.token_with("outsider-9", Some("fuera9@example.com"), Some("org-z"), json!({ "teams": ["operaciones"] }));
+    let colleague = iss.token("colleague-9", Some("colega9@example.com"), Some("org-a"));
+
+    let (_, me) = c.get("/api/me", Some(&member)).await;
+    assert_eq!(me["teams"], json!(["operaciones", "ventas"]));
+    let mut req = publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()]);
+    req["invites"] = json!({ "emails": ["Invitada9@example.com"], "teams": [] });
+    let (status, share) = c.post("/api/shares", Some(&owner), req).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    assert_eq!(share["invites"], json!([{ "type": "email", "email": "invitada9@example.com", "role": "lector", "invitedAt": share["invites"][0]["invitedAt"] }]), "invites go with the first publish");
+    let id = share["id"].as_str().unwrap().to_string();
+    let view = format!("/api/view/{id}");
+    assert_eq!(c.get(&view, Some(&member)).await.0, StatusCode::FORBIDDEN);
+
+    let (_, found) = c.get("/api/directory?q=miem", Some(&owner)).await;
+    assert_eq!(found["items"], json!([{ "type": "person", "email": "miembro9@example.com", "name": "Miembro Nueve" }]));
+    let (_, teams) = c.get("/api/directory?q=opera", Some(&owner)).await;
+    assert_eq!(teams["items"], json!([{ "type": "team", "id": "operaciones", "name": "operaciones", "members": 1 }]));
+    let (_, recent) = c.get("/api/directory", Some(&owner)).await;
+    assert_eq!(recent["items"][0]["email"], "invitada9@example.com", "an empty query lists recent invitees");
+    assert!(c.get("/api/directory?q=fuera", Some(&owner)).await.1["items"].as_array().unwrap().is_empty(), "other tenants stay out");
+
+    let (status, detail) = c.post(&format!("/api/shares/{id}/invites"), Some(&owner), json!({ "teams": ["operaciones"], "role": "lector" })).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["invites"][1]["type"], "team");
+    assert_eq!(detail["invites"][1]["team"], "operaciones");
+    assert_eq!(c.get(&view, Some(&member)).await.0, StatusCode::OK, "a member of an invited team opens the board");
+    assert_eq!(c.get(&view, Some(&outsider)).await.0, StatusCode::FORBIDDEN, "the same team id in another tenant does not");
+    assert_eq!(c.get(&view, Some(&colleague)).await.0, StatusCode::FORBIDDEN);
+    let (_, with_me) = c.get("/api/shares?scope=withMe", Some(&member)).await;
+    assert_eq!(with_me["items"][0]["id"], id.as_str());
+    assert!(c.get("/api/shares?scope=withMe", Some(&outsider)).await.1["items"].as_array().unwrap().is_empty());
+    let (_, mine) = c.get("/api/shares?scope=mine", Some(&owner)).await;
+    assert_eq!(mine["items"][0]["access"]["invites"], 2);
+    let bad = c.post(&format!("/api/shares/{id}/invites"), Some(&owner), json!({ "teams": [" "], "role": "lector" })).await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+
+    let mut watching = c.events(&format!("/api/view/{id}/events"), Some(&member)).await;
+    watching.until("ready", |n, _| n == "ready").await;
+    let removed = c.call(reqwest::Method::DELETE, &format!("/api/shares/{id}/teams/operaciones"), Some(&owner), None).await;
+    assert_eq!(removed.0, StatusCode::OK);
+    assert_eq!(watching.until("revoked", |n, _| n == "revoked").await["reason"], "access");
+    assert_eq!(c.get(&view, Some(&member)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.call(reqwest::Method::DELETE, &format!("/api/shares/{id}/teams/operaciones"), Some(&owner), None).await.0, StatusCode::NOT_FOUND);
     running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }

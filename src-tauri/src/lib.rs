@@ -80,6 +80,7 @@ pub fn run() {
             projects::project_remove,
             projects::project_reveal,
             projects::project_export,
+            projects::board_export_write,
             projects::project_import,
             projects::project_opened_files,
             projects::boards_list,

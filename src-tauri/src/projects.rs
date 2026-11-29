@@ -405,6 +405,23 @@ pub async fn project_export(reg: Reg<'_>, id: String, destination: PathBuf) -> R
     }).await.map_err(|error| error.to_string())?
 }
 
+/// Writes a board export the person chose in a save dialog: a `.trama` board file or a `.png` image.
+#[tauri::command]
+pub async fn board_export_write(webview: tauri::Webview, destination: PathBuf, data: String) -> Result<(), String> {
+    let page = webview.url().map_err(|e| e.to_string())?;
+    if webview.label() != "main" || !crate::dashboard::app_page(&page) {
+        return Err("Solo la ventana de Trama puede exportar.".into());
+    }
+    if !destination.is_absolute() || !destination.extension().is_some_and(|e| e == "trama" || e == "png") {
+        return Err("Guarda la exportación como .trama o .png.".into());
+    }
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "La exportación no es válida.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || std::fs::write(&destination, bytes).map_err(|e| format!("No se pudo guardar el archivo. {e}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn project_import(reg: Reg<'_>, source: PathBuf, parent: PathBuf) -> Result<ProjectsState, String> {
     let imported = tauri::async_runtime::spawn_blocking(move || {

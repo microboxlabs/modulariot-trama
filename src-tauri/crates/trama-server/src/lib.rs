@@ -8,6 +8,7 @@ pub mod blobs;
 pub mod config;
 pub mod contract;
 pub mod db;
+pub mod directory;
 pub mod error;
 pub mod hub;
 pub mod ids;
@@ -17,6 +18,7 @@ use crate::auth::{DevIssuer, Tickets, Verifier};
 use crate::blobs::{Blobs, DiskBlobs};
 use crate::config::Config;
 use crate::db::Db;
+use crate::directory::{Directory, LocalDirectory, PlatformDirectory};
 use crate::hub::Hub;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderName, HeaderValue, Method, Request};
@@ -40,7 +42,8 @@ use tower_http::trace::{DefaultOnResponse, TraceLayer};
 
 pub struct App {
     pub config: Config,
-    pub db: Db,
+    pub db: Arc<Db>,
+    pub directory: Box<dyn Directory>,
     pub store: Arc<Store>,
     pub blobs: Box<dyn Blobs>,
     pub verifier: Verifier,
@@ -73,13 +76,25 @@ impl App {
         if config.dev_auth && !config.bind.ip().is_loopback() {
             return Err("--dev-auth listens on loopback addresses only".into());
         }
+        config.mapbox_token()?;
         private_dir(&config.data_dir)?;
         let policy = policy(&config);
         let mut store = Store::open(&config.data_dir.join("connections.db"), &config.secret()?).map_err(|e| e.message)?;
         store.restrict(policy.clone()).map_err(|e| e.message)?;
         store.set_max_running(config.max_running);
         let store = Arc::new(store);
-        let db = Db::open(&config.data_dir.join("sharing.db")).map_err(|e| e.to_string())?;
+        let db = Arc::new(Db::open(&config.data_dir.join("sharing.db")).map_err(|e| e.to_string())?);
+        let directory: Box<dyn Directory> = match config.directory.as_str() {
+            "local" => {
+                let teams = if config.dev_auth { directory::DEV_TEAMS.iter().map(|(id, name)| ((*id).to_string(), (*name).to_string())).collect() } else { Vec::new() };
+                Box::new(LocalDirectory::new(db.clone(), teams))
+            }
+            "platform" => {
+                tracing::warn!("TRAMA_DIRECTORY=platform is not implemented: invite suggestions are off");
+                Box::new(PlatformDirectory)
+            }
+            other => return Err(format!("TRAMA_DIRECTORY is local or platform, not {other}")),
+        };
         let blobs = DiskBlobs::new(config.data_dir.join("files")).map_err(|e| e.to_string())?;
         let (verifier, dev) = match verifier {
             Some(v) => (v, None),
@@ -96,6 +111,7 @@ impl App {
             hub,
             store,
             db,
+            directory,
             blobs: Box::new(blobs),
             verifier,
             dev,
@@ -143,6 +159,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/shares/{id}/access", patch(api::set_access))
         .route("/api/shares/{id}/invites", post(api::add_invites))
         .route("/api/shares/{id}/invites/{email}", delete(api::remove_invite))
+        .route("/api/shares/{id}/teams/{team}", delete(api::remove_team_invite))
+        .route("/api/directory", get(api::directory))
         .route("/api/connections", get(api::my_connections))
         .route("/api/view/{id}", get(api::view))
         .route("/api/view/{id}/thumbnail", get(api::view_thumbnail))

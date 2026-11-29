@@ -56,6 +56,23 @@ CREATE TABLE IF NOT EXISTS share_invites (
   PRIMARY KEY (share_id, email)
 );
 CREATE INDEX IF NOT EXISTS invites_by_email ON share_invites (email);
+CREATE TABLE IF NOT EXISTS share_team_invites (
+  share_id   TEXT NOT NULL REFERENCES shares (id) ON DELETE CASCADE,
+  team       TEXT NOT NULL,
+  name       TEXT,
+  role       TEXT NOT NULL,
+  invited_at TEXT NOT NULL,
+  PRIMARY KEY (share_id, team)
+);
+CREATE INDEX IF NOT EXISTS team_invites_by_team ON share_team_invites (team);
+CREATE TABLE IF NOT EXISTS directory_people (
+  tenant  TEXT NOT NULL,
+  email   TEXT NOT NULL,
+  name    TEXT NOT NULL,
+  teams   TEXT NOT NULL,
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (tenant, email)
+);
 CREATE TABLE IF NOT EXISTS owner_assets (
   owner_scope TEXT NOT NULL,
   name        TEXT NOT NULL,
@@ -131,6 +148,23 @@ pub struct Invite {
     pub email: String,
     pub role: String,
     pub invited_at: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamInvite {
+    pub team: String,
+    pub name: Option<String>,
+    pub role: String,
+    pub invited_at: String,
+}
+
+/// A person this server saw sign in, for invite suggestions within their tenant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeenPerson {
+    pub email: String,
+    pub name: String,
+    pub teams: Vec<String>,
 }
 
 pub struct Db(Mutex<Connection>);
@@ -313,6 +347,79 @@ impl Db {
         Ok(self.db().execute("DELETE FROM share_invites WHERE share_id = ?1 AND email = ?2", [share_id, email])? > 0)
     }
 
+    pub fn team_invites(&self, share_id: &str) -> rusqlite::Result<Vec<TeamInvite>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT team, name, role, invited_at FROM share_team_invites WHERE share_id = ?1 ORDER BY team")?;
+        let rows = stmt.query_map([share_id], |r| Ok(TeamInvite { team: r.get(0)?, name: r.get(1)?, role: r.get(2)?, invited_at: r.get(3)? }))?.collect();
+        rows
+    }
+
+    pub fn is_team_invited(&self, share_id: &str, teams: &[String]) -> rusqlite::Result<bool> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT 1 FROM share_team_invites WHERE share_id = ?1 AND team = ?2")?;
+        for t in teams {
+            if stmt.exists(params![share_id, t])? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn add_team_invites(&self, share_id: &str, teams: &[(String, Option<String>)], role: &str, at: &str) -> rusqlite::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        for (team, name) in teams {
+            tx.execute(
+                "INSERT INTO share_team_invites (share_id, team, name, role, invited_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (share_id, team) DO UPDATE SET role = excluded.role, name = COALESCE(excluded.name, share_team_invites.name)",
+                params![share_id, team, name, role, at],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn remove_team_invite(&self, share_id: &str, team: &str) -> rusqlite::Result<bool> {
+        Ok(self.db().execute("DELETE FROM share_team_invites WHERE share_id = ?1 AND team = ?2", [share_id, team])? > 0)
+    }
+
+    /// People and teams `scope` invited to any of its shares, most recent first: `(email, None)` or `(team, name)`.
+    pub fn recent_invitees(&self, scope: &str, limit: usize) -> rusqlite::Result<(Vec<String>, Vec<(String, Option<String>)>)> {
+        let db = self.db();
+        let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut people = db.prepare(
+            "SELECT i.email, MAX(i.invited_at) AS at FROM share_invites i JOIN shares s ON s.id = i.share_id WHERE s.owner_scope = ?1 GROUP BY i.email ORDER BY at DESC, i.email LIMIT ?2",
+        )?;
+        let emails = people.query_map(params![scope, lim], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        let mut teams = db.prepare(
+            "SELECT t.team, MAX(t.name), MAX(t.invited_at) AS at FROM share_team_invites t JOIN shares s ON s.id = t.share_id WHERE s.owner_scope = ?1 GROUP BY t.team ORDER BY at DESC, t.team LIMIT ?2",
+        )?;
+        let teams = teams.query_map(params![scope, lim], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok((emails, teams))
+    }
+
+    pub fn see_person(&self, tenant: &str, person: &SeenPerson, at: &str) -> rusqlite::Result<()> {
+        let teams = serde_json::to_string(&person.teams).unwrap_or_else(|_| "[]".into());
+        self.db().execute(
+            "INSERT INTO directory_people (tenant, email, name, teams, seen_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (tenant, email) DO UPDATE SET name = excluded.name, teams = excluded.teams, seen_at = excluded.seen_at",
+            params![tenant, person.email, person.name, teams, at],
+        )?;
+        Ok(())
+    }
+
+    /// People seen in `tenant`, most recent first, at most `limit`.
+    pub fn people(&self, tenant: &str, limit: usize) -> rusqlite::Result<Vec<SeenPerson>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT email, name, teams FROM directory_people WHERE tenant = ?1 ORDER BY seen_at DESC, email LIMIT ?2")?;
+        let rows = stmt
+            .query_map(params![tenant, i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
+                let teams: String = r.get(2)?;
+                Ok(SeenPerson { email: r.get(0)?, name: r.get(1)?, teams: serde_json::from_str(&teams).unwrap_or_default() })
+            })?
+            .collect();
+        rows
+    }
+
     fn page(&self, sql_where: &str, args: Vec<Box<dyn rusqlite::ToSql>>, cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
         let mut args = args;
         let mut sql = format!("SELECT {SHARE_COLUMNS} FROM shares WHERE ({sql_where})");
@@ -334,18 +441,28 @@ impl Db {
         self.page("owner_scope = ?1", vec![Box::new(scope.to_string())], cursor, limit)
     }
 
-    /// Shares of others that invite `email` or are open to `tenant`.
-    pub fn with_me(&self, scope: &str, email: Option<&str>, tenant: Option<&str>, cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
-        self.page(
-            "owner_scope <> ?1 AND ((?2 IS NOT NULL AND id IN (SELECT share_id FROM share_invites WHERE email = ?2)) OR (?3 IS NOT NULL AND owner_tenant = ?3 AND general_access IN ('organizacion', 'enlace')))",
-            vec![Box::new(scope.to_string()), Box::new(email.map(str::to_string)), Box::new(tenant.map(str::to_string))],
-            cursor,
-            limit,
-        )
+    /// Shares of others that invite `email` or one of `teams` of the same tenant, or are open to `tenant`.
+    pub fn with_me(&self, scope: &str, email: Option<&str>, tenant: Option<&str>, teams: &[String], cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
+        let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(scope.to_string()), Box::new(email.map(str::to_string)), Box::new(tenant.map(str::to_string))];
+        let mut team_clause = String::new();
+        if !teams.is_empty() {
+            let marks: Vec<String> = (0..teams.len()).map(|i| format!("?{}", i + 4)).collect();
+            team_clause = format!(" OR (owner_tenant IS ?3 AND id IN (SELECT share_id FROM share_team_invites WHERE team IN ({})))", marks.join(", "));
+            args.extend(teams.iter().map(|t| Box::new(t.clone()) as Box<dyn rusqlite::ToSql>));
+        }
+        let clause = format!(
+            "owner_scope <> ?1 AND ((?2 IS NOT NULL AND id IN (SELECT share_id FROM share_invites WHERE email = ?2)) OR (?3 IS NOT NULL AND owner_tenant = ?3 AND general_access IN ('organizacion', 'enlace')){team_clause})"
+        );
+        self.page(&clause, args, cursor, limit)
     }
 
+    /// Invited people and teams.
     pub fn invite_count(&self, share_id: &str) -> rusqlite::Result<i64> {
-        self.db().query_row("SELECT COUNT(*) FROM share_invites WHERE share_id = ?1", [share_id], |r| r.get(0))
+        self.db().query_row(
+            "SELECT (SELECT COUNT(*) FROM share_invites WHERE share_id = ?1) + (SELECT COUNT(*) FROM share_team_invites WHERE share_id = ?1)",
+            [share_id],
+            |r| r.get(0),
+        )
     }
 
     /// Connection ids any kept version of the owner's shares uses, with the share ids.

@@ -27,11 +27,11 @@ pub const CODES: &[(&str, u16)] = &[
     ("ca_cert_not_publishable", 422),
     ("private_address", 422),
     ("host_unresolvable", 422),
-    ("mapbox_secret_token", 422),
     ("asset_missing", 422),
     ("too_many_invites", 422),
     ("rate_limited", 429),
     ("internal", 500),
+    ("directory_unavailable", 503),
 ];
 
 #[derive(Debug)]

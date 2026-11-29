@@ -35,6 +35,7 @@ pub type S = State<Arc<App>>;
 pub const ROLE: &str = "lector";
 pub const MAX_INVITES: usize = 100;
 pub const MAX_EMAILS: usize = 50;
+pub const DIRECTORY_MAX: usize = 20;
 pub const PAGE_DEFAULT: usize = 20;
 pub const PAGE_MAX: usize = 100;
 const ASSET_GRACE: Duration = Duration::from_secs(3600);
@@ -97,7 +98,11 @@ pub fn role(app: &App, share: &Share, who: Option<&Identity>) -> ApiResult<Role>
                 return Ok(Role::Lector);
             }
         }
-        if share.access != Access::SoloYo && w.tenant.is_some() && w.tenant == share.owner_tenant {
+        let same_tenant = w.tenant == share.owner_tenant;
+        if !w.teams.is_empty() && same_tenant && app.db.is_team_invited(&share.id, &w.teams)? {
+            return Ok(Role::Lector);
+        }
+        if share.access != Access::SoloYo && w.tenant.is_some() && same_tenant {
             return Ok(Role::Lector);
         }
     }
@@ -167,13 +172,24 @@ struct ConnectionSummary {
     shares: Vec<String>,
 }
 
+/// `None` for a missing connection and for a Mapbox one, which earlier versions uploaded.
 fn connection_summary(app: &App, scope: &str, id: &str, shares: Vec<String>) -> ApiResult<Option<ConnectionSummary>> {
     let Some(ds) = app.store.get_datasource(scope, id).map_err(|e| ApiError::internal(e.message))? else { return Ok(None) };
+    if ds.kind == dashboard_core::DataSourceKind::Mapbox {
+        return Ok(None);
+    }
     let credential = match &ds.credential_ref {
         Some(r) => app.store.describe_credential(scope, r).map_err(|e| ApiError::internal(e.message))?.map(|c| CredentialRef { reference: c.reference, name: c.name, kind: c.kind }),
         None => None,
     };
     Ok(Some(ConnectionSummary { id: ds.id, name: ds.name, kind: ds.kind, target: ds.target, updated_at: ds.updated_at, credential, shares }))
+}
+
+/// Invited people, then teams, each with its `type`.
+fn invites(app: &App, share: &str) -> ApiResult<Vec<Value>> {
+    let mut out: Vec<Value> = app.db.invites(share)?.into_iter().map(|i| json!({ "type": "email", "email": i.email, "role": i.role, "invitedAt": i.invited_at })).collect();
+    out.extend(app.db.team_invites(share)?.into_iter().map(|t| json!({ "type": "team", "team": t.team, "name": t.name, "role": t.role, "invitedAt": t.invited_at })));
+    Ok(out)
 }
 
 fn detail(app: &App, s: &Share) -> ApiResult<Value> {
@@ -193,7 +209,7 @@ fn detail(app: &App, s: &Share) -> ApiResult<Value> {
         "updatedAt": s.updated_at,
         "owner": owner(s),
         "access": s.access,
-        "invites": app.db.invites(&s.id)?,
+        "invites": invites(app, &s.id)?,
         "thumbnailUrl": thumbnail_url(s, &v),
         "connections": connections,
         "versions": versions,
@@ -223,8 +239,19 @@ pub async fn info(State(app): S) -> Json<Value> {
     }))
 }
 
+/// Keeps `who` for invite suggestions within their tenant.
+fn seen(app: &App, who: &Identity) {
+    let (Some(tenant), Some(email)) = (&who.tenant, &who.email) else { return };
+    let person = crate::db::SeenPerson { email: email.clone(), name: who.name.clone(), teams: who.teams.clone() };
+    if let Err(e) = app.db.see_person(tenant, &person, &now()) {
+        tracing::warn!(error = %e, "directory write failed");
+    }
+}
+
 pub async fn me(State(app): S, headers: HeaderMap) -> ApiResult<Json<Identity>> {
-    Ok(Json(signed_in(&app, &headers).await?))
+    let who = signed_in(&app, &headers).await?;
+    seen(&app, &who);
+    Ok(Json(who))
 }
 
 #[derive(Deserialize)]
@@ -237,6 +264,8 @@ pub struct DevTokenRequest {
     name: Option<String>,
     #[serde(default)]
     tenant: Option<String>,
+    #[serde(default)]
+    teams: Option<Vec<String>>,
 }
 
 pub async fn dev_token(State(app): S, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
@@ -251,6 +280,9 @@ pub async fn dev_token(State(app): S, raw: Result<Bytes, BytesRejection>) -> Api
     }
     if let Some(t) = req.tenant {
         claims[&app.config.tenant_claim] = t.into();
+    }
+    if let (Some(t), false) = (req.teams, app.config.teams_claim.is_empty()) {
+        claims[&app.config.teams_claim] = t.into();
     }
     let ttl = Duration::from_secs(3600);
     Ok(Json(json!({ "accessToken": issuer.mint(&claims, ttl), "expiresIn": ttl.as_secs() })))
@@ -337,7 +369,7 @@ fn collect_garbage(app: &App, scope: &str) -> ApiResult<()> {
     let in_use: BTreeSet<String> = app.db.connections_in_use(scope)?.into_iter().map(|(c, _)| c).collect();
     let internal = |e: dashboard_core::Error| ApiError::internal(e.message);
     for ds in app.store.list_datasources(scope).map_err(internal)? {
-        if !in_use.contains(&ds.id) {
+        if !in_use.contains(&ds.id) || ds.kind == dashboard_core::DataSourceKind::Mapbox {
             app.store.remove_datasource(scope, &ds.id).map_err(internal)?;
         }
     }
@@ -380,9 +412,17 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         created_at: at.clone(),
         updated_at: at,
     };
+    let invited = match &plan.invites {
+        Some(i) => principals(&app, &who, &id, &i.emails, &i.teams).await?,
+        None => Principals::default(),
+    };
     let version = version_of(&app, &id, 1, &plan)?;
     app.db.create(&share, &version)?;
     audit(&app, &id, Some(&who), "publish", Some(json!({ "version": 1, "connections": version.connections, "access": share.access })));
+    if !invited.is_empty() {
+        store_invites(&app, &id, &invited)?;
+        audit(&app, &id, Some(&who), "invite", Some(invited.audit()));
+    }
     Ok((StatusCode::CREATED, Json(detail(&app, &share)?)).into_response())
 }
 
@@ -463,7 +503,10 @@ pub async fn set_access(State(app): S, Path(id): Path<String>, headers: HeaderMa
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InviteRequest {
+    #[serde(default)]
     emails: Vec<String>,
+    #[serde(default)]
+    teams: Vec<String>,
     role: String,
 }
 
@@ -474,6 +517,69 @@ fn email(raw: &str) -> Option<String> {
     ok.then_some(e)
 }
 
+/// Checked people and teams of one invitation request.
+#[derive(Default)]
+struct Principals {
+    emails: Vec<String>,
+    teams: Vec<(String, Option<String>)>,
+}
+
+impl Principals {
+    fn is_empty(&self) -> bool {
+        self.emails.is_empty() && self.teams.is_empty()
+    }
+
+    fn audit(&self) -> Value {
+        json!({ "emails": self.emails, "teams": self.teams.iter().map(|(t, _)| t).collect::<Vec<_>>(), "role": ROLE })
+    }
+}
+
+/// Validates emails and team ids for `share` and resolves team names from the directory.
+async fn principals(app: &App, who: &Identity, share: &str, emails: &[String], teams: &[String]) -> ApiResult<Principals> {
+    let count = emails.len() + teams.len();
+    if count == 0 || count > MAX_EMAILS {
+        return Err(ApiError::invalid(format!("Invita de 1 a {MAX_EMAILS} personas o equipos a la vez.")));
+    }
+    if !teams.is_empty() && app.config.teams_claim.is_empty() {
+        return Err(ApiError::invalid("Este servidor no tiene equipos configurados."));
+    }
+    let mut out = Principals::default();
+    for raw in emails {
+        let e = email(raw).ok_or_else(|| ApiError::invalid(format!("«{raw}» no es un correo válido.")).with("email", raw))?;
+        if !out.emails.contains(&e) {
+            out.emails.push(e);
+        }
+    }
+    for raw in teams {
+        let id = crate::auth::team_id(raw).ok_or_else(|| ApiError::invalid("Identificador de equipo no válido.").with("team", raw))?;
+        if out.teams.iter().any(|(t, _)| *t == id) {
+            continue;
+        }
+        let name = match app.directory.team(who, &id).await {
+            Ok(Some(crate::directory::Entry::Team { name, .. })) if name != id => Some(name),
+            _ => None,
+        };
+        out.teams.push((id, name));
+    }
+    let people: BTreeSet<String> = app.db.invites(share)?.into_iter().map(|i| i.email).chain(out.emails.iter().cloned()).collect();
+    let groups: BTreeSet<String> = app.db.team_invites(share)?.into_iter().map(|t| t.team).chain(out.teams.iter().map(|(t, _)| t.clone())).collect();
+    if people.len() + groups.len() > MAX_INVITES {
+        return Err(ApiError::new("too_many_invites", format!("Una pizarra admite a lo más {MAX_INVITES} personas y equipos invitados.")));
+    }
+    Ok(out)
+}
+
+fn store_invites(app: &App, share: &str, p: &Principals) -> ApiResult<()> {
+    let at = now();
+    if !p.emails.is_empty() {
+        app.db.add_invites(share, &p.emails, ROLE, &at)?;
+    }
+    if !p.teams.is_empty() {
+        app.db.add_team_invites(share, &p.teams, ROLE, &at)?;
+    }
+    Ok(())
+}
+
 pub async fn add_invites(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
     let who = signed_in(&app, &headers).await?;
     writes(&app, &who)?;
@@ -482,21 +588,40 @@ pub async fn add_invites(State(app): S, Path(id): Path<String>, headers: HeaderM
     if req.role != ROLE {
         return Err(ApiError::invalid("El único rol es «lector»."));
     }
-    if req.emails.is_empty() || req.emails.len() > MAX_EMAILS {
-        return Err(ApiError::invalid(format!("Envía de 1 a {MAX_EMAILS} correos.")));
-    }
-    let mut emails = Vec::new();
-    for raw in &req.emails {
-        emails.push(email(raw).ok_or_else(|| ApiError::invalid(format!("«{raw}» no es un correo válido.")).with("email", raw))?);
-    }
-    let existing: BTreeSet<String> = app.db.invites(&id)?.into_iter().map(|i| i.email).collect();
-    let total = existing.union(&emails.iter().cloned().collect()).count();
-    if total > MAX_INVITES {
-        return Err(ApiError::new("too_many_invites", format!("Una pizarra admite a lo más {MAX_INVITES} invitados.")));
-    }
-    app.db.add_invites(&id, &emails, ROLE, &now())?;
-    audit(&app, &id, Some(&who), "invite", Some(json!({ "emails": emails, "role": ROLE })));
+    let p = principals(&app, &who, &id, &req.emails, &req.teams).await?;
+    store_invites(&app, &id, &p)?;
+    audit(&app, &id, Some(&who), "invite", Some(p.audit()));
     Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+}
+
+pub async fn remove_team_invite(State(app): S, Path((id, raw_team)): Path<(String, String)>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    owned(&app, &id, &who)?;
+    let team = crate::auth::team_id(&raw_team).ok_or_else(ApiError::not_found)?;
+    if !app.db.remove_team_invite(&id, &team)? {
+        return Err(ApiError::not_found());
+    }
+    audit(&app, &id, Some(&who), "uninvite", Some(json!({ "team": team })));
+    app.hub.recheck(&id);
+    Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+pub async fn directory(State(app): S, headers: HeaderMap, Query(q): Query<DirectoryQuery>) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    let limit = q.limit.unwrap_or(8).clamp(1, DIRECTORY_MAX);
+    let query: String = q.q.trim().chars().take(100).collect();
+    let items = app.directory.search(&who, &query, limit).await?;
+    Ok(Json(json!({ "items": items })))
 }
 
 pub async fn remove_invite(State(app): S, Path((id, raw_email)): Path<(String, String)>, headers: HeaderMap) -> ApiResult<Json<Value>> {
@@ -543,7 +668,7 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
     let mut rows = match q.scope.as_str() {
         "mine" if q.board_id.is_some() => app.db.share_of_board(&scope, q.board_id.as_deref().unwrap_or_default())?.into_iter().collect(),
         "mine" => app.db.mine(&scope, cursor.as_ref(), limit)?,
-        "withMe" => app.db.with_me(&scope, who.email.as_deref(), who.tenant.as_deref(), cursor.as_ref(), limit)?,
+        "withMe" => app.db.with_me(&scope, who.email.as_deref(), who.tenant.as_deref(), &who.teams, cursor.as_ref(), limit)?,
         _ => return Err(ApiError::invalid("scope es «mine» o «withMe».")),
     };
     let next = (rows.len() > limit).then(|| {
@@ -616,7 +741,10 @@ pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> 
     let share = share_or_404(&app, &id)?;
     let (who, role) = viewer(&app, &headers, &share).await?;
     let (v, board, doc) = current(&app, &share)?;
-    let mapbox = if board.has_map { app.store.mapbox_token(&share.owner_scope).map_err(|e| ApiError::internal(e.message))? } else { None };
+    if let Some(w) = &who {
+        seen(&app, w);
+    }
+    let mapbox = if board.has_map { app.config.mapbox_token().ok().flatten() } else { None };
     audit(&app, &id, who.as_ref(), "view", Some(json!({ "version": v.version, "role": role })));
     Ok(Json(json!({
         "id": share.id,
@@ -645,10 +773,7 @@ pub async fn viewer_page(State(app): S, Path(id): Path<String>, req: axum::extra
         }
         return res;
     }
-    let mapbox = share_or_404(&app, &id)
-        .ok()
-        .and_then(|s| current(&app, &s).ok().map(|(_, board, _)| (s, board)))
-        .is_some_and(|(s, board)| board.has_map && app.store.mapbox_token(&s.owner_scope).ok().flatten().is_some());
+    let mapbox = app.config.mapbox_token().ok().flatten().is_some() && share_or_404(&app, &id).ok().and_then(|s| current(&app, &s).ok()).is_some_and(|(_, board, _)| board.has_map);
     let Ok(html) = tokio::fs::read(dir.join("index.html")).await else { return ApiError::not_found().into_response() };
     let mut res = html.into_response();
     let h = res.headers_mut();

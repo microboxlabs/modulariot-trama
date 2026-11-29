@@ -28,6 +28,8 @@ pub struct PublishInput {
     pub thumbnail: Option<Value>,
     #[serde(default)]
     pub access: Option<String>,
+    #[serde(default)]
+    pub invites: Option<Value>,
 }
 
 /// The server's error shape, or one of ours with status 0.
@@ -61,7 +63,6 @@ fn connection_body(ds: &dashboard_core::DataSource) -> Value {
     body.insert("type".into(), json!(ds.kind));
     body.insert("isActive".into(), ds.is_active.into());
     match ds.kind {
-        DataSourceKind::Mapbox => {}
         DataSourceKind::Postgrest | DataSourceKind::Bigquery => {
             body.insert("target".into(), ds.target.clone().into());
         }
@@ -91,6 +92,9 @@ pub fn request_body(client: &DashboardClient, input: &PublishInput) -> Result<Va
     let mut connections = Vec::new();
     for id in &input.connection_ids {
         let ds = client.datasource(id).map_err(|e| fail("internal", e.message))?.ok_or_else(|| fail("connection_missing", format!("La conexión {id} ya no existe en este equipo.")))?;
+        if ds.kind == DataSourceKind::Mapbox {
+            return Err(fail("connection_type_not_publishable", "Las conexiones de Mapbox no se publican con la pizarra."));
+        }
         if let Some(r) = &ds.credential_ref {
             if !refs.contains(r) {
                 return Err(fail("credential_not_listed", format!("La credencial de «{}» no está en la lista confirmada.", ds.name)));
@@ -121,6 +125,9 @@ pub fn request_body(client: &DashboardClient, input: &PublishInput) -> Result<Va
     }
     if let Some(a) = &input.access {
         body["access"] = a.clone().into();
+    }
+    if let Some(i) = &input.invites {
+        body["invites"] = i.clone();
     }
     Ok(body)
 }
@@ -218,7 +225,7 @@ mod tests {
     }
 
     fn input(server: &str, token: &str, board: Value, ids: Vec<String>, refs: Vec<String>) -> PublishInput {
-        PublishInput { server: server.into(), token: token.into(), share_id: None, board, connection_ids: ids, credential_refs: refs, thumbnail: None, access: None }
+        PublishInput { server: server.into(), token: token.into(), share_id: None, board, connection_ids: ids, credential_refs: refs, thumbnail: None, access: None, invites: None }
     }
 
     #[test]

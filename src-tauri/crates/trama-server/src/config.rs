@@ -50,6 +50,22 @@ pub struct Config {
     #[arg(long, env = "TRAMA_OIDC_NAME_CLAIM", default_value = "name")]
     pub name_claim: String,
 
+    /// Claim with the display name of the tenant; empty to leave it out.
+    #[arg(long, env = "TRAMA_OIDC_TENANT_NAME_CLAIM", default_value = "org_name")]
+    pub tenant_name_claim: String,
+
+    /// Claim with the user's teams: a list of team ids, or one id. Empty turns team invitations off.
+    #[arg(long, env = "TRAMA_OIDC_TEAMS_CLAIM", default_value = "teams")]
+    pub teams_claim: String,
+
+    /// Where invite suggestions come from: `local` (people and teams this server has seen) or `platform` (not implemented).
+    #[arg(long, env = "TRAMA_DIRECTORY", default_value = "local")]
+    pub directory: String,
+
+    /// Public Mapbox token (`pk.`) given to viewers of boards with a map. Without it maps are drawn without tiles.
+    #[arg(long, env = "TRAMA_MAPBOX_PUBLIC_TOKEN", hide_env_values = true)]
+    pub mapbox_public_token: Option<String>,
+
     /// Public client id the web viewer signs in with (Authorization Code with PKCE at the issuer).
     #[arg(long, env = "TRAMA_OIDC_VIEWER_CLIENT_ID")]
     pub viewer_client_id: Option<String>,
@@ -161,6 +177,14 @@ impl Config {
             img.join(" "),
             connect.join(" ")
         )
+    }
+
+    /// The configured Mapbox token, refused when it is a secret one.
+    pub fn mapbox_token(&self) -> Result<Option<&str>, String> {
+        match self.mapbox_public_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) if t.starts_with("sk.") => Err("TRAMA_MAPBOX_PUBLIC_TOKEN must be a public token (pk.); secret tokens (sk.) are refused".into()),
+            other => Ok(other),
+        }
     }
 
     pub fn share_url(&self, id: &str) -> String {

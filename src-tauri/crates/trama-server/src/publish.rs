@@ -18,7 +18,7 @@ pub const MAX_BOARD_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
 pub const MAX_CONNECTIONS: usize = 50;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
-const PUBLISHABLE: [DataSourceKind; 5] = [DataSourceKind::Postgrest, DataSourceKind::Postgresql, DataSourceKind::Mysql, DataSourceKind::Mariadb, DataSourceKind::Mapbox];
+const PUBLISHABLE: [DataSourceKind; 4] = [DataSourceKind::Postgrest, DataSourceKind::Postgresql, DataSourceKind::Mysql, DataSourceKind::Mariadb];
 
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,6 +61,18 @@ pub struct PublishRequest {
     /// First publish only; later changes go through the access endpoint.
     #[serde(default)]
     pub access: Option<Access>,
+    /// First publish only: people and teams invited with it.
+    #[serde(default)]
+    pub invites: Option<Invites>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Invites {
+    #[serde(default)]
+    pub emails: Vec<String>,
+    #[serde(default)]
+    pub teams: Vec<String>,
 }
 
 /// A checked request.
@@ -71,6 +83,7 @@ pub struct Plan {
     pub credentials: Vec<(String, Value)>,
     pub thumbnail: Option<(Vec<u8>, &'static str)>,
     pub access: Option<Access>,
+    pub invites: Option<Invites>,
 }
 
 fn rule(code: &'static str, message: impl Into<String>) -> ApiError {
@@ -97,7 +110,6 @@ fn hosts(kind: DataSourceKind, target: &str, settings: Option<&Map<String, Value
     let mut out = Vec::new();
     match kind {
         DataSourceKind::Postgrest => out.extend(dashboard_core::net::url_host(target)),
-        DataSourceKind::Mapbox => {}
         _ => {
             if let Some(s) = settings {
                 if let (Some(h), Some(p)) = (s.get("host").and_then(Value::as_str), s.get("port").and_then(Value::as_u64)) {
@@ -181,7 +193,6 @@ pub async fn check(req: PublishRequest, policy: &AddressPolicy) -> ApiResult<Pla
     }
 
     let mut used_creds = BTreeSet::new();
-    let mut mapbox = 0;
     for c in &req.connections {
         let deny = |code: &'static str, m: &str| rule(code, m.to_string()).with("connectionId", &c.id);
         if !document::is_id(&c.id) {
@@ -191,6 +202,9 @@ pub async fn check(req: PublishRequest, policy: &AddressPolicy) -> ApiResult<Pla
         if kind == Some(DataSourceKind::Sqlite) {
             return Err(deny("sqlite_not_publishable", "Las conexiones SQLite leen un archivo de este computador y no se pueden compartir."));
         }
+        if kind == Some(DataSourceKind::Mapbox) {
+            return Err(deny("connection_type_not_publishable", "Las conexiones de Mapbox no se publican con la pizarra."));
+        }
         if kind.is_some_and(|k| !PUBLISHABLE.contains(&k)) {
             return Err(deny("connection_type_not_publishable", "Este tipo de conexión no se puede compartir."));
         }
@@ -198,13 +212,7 @@ pub async fn check(req: PublishRequest, policy: &AddressPolicy) -> ApiResult<Pla
         if input.settings.as_ref().is_some_and(|s| s.get("caCert").is_some_and(|v| !v.is_null())) {
             return Err(deny("ca_cert_not_publishable", "La conexión usa un certificado de CA de un archivo local; quítalo para compartirla."));
         }
-        let used = if input.kind == DataSourceKind::Mapbox {
-            mapbox += 1;
-            board.has_map && mapbox == 1
-        } else {
-            board.connection_ids.contains(&c.id)
-        };
-        if !used {
+        if !board.connection_ids.contains(&c.id) {
             return Err(deny("connection_unused", "La conexión no la usa ninguna consulta de la pizarra."));
         }
         let cred = match &input.credential_ref {
@@ -215,18 +223,6 @@ pub async fn check(req: PublishRequest, policy: &AddressPolicy) -> ApiResult<Pla
             }
             None => None,
         };
-        if input.kind == DataSourceKind::Mapbox {
-            if let Some(input) = cred {
-                if let CredentialInput::ApiKeyQuery { value, .. } = input {
-                    if value.trim().starts_with("sk.") {
-                        return Err(deny("mapbox_secret_token", "Los tokens secretos de Mapbox (sk.) no se comparten; usa un token público (pk.) restringido al origen del visor."));
-                    }
-                }
-                if let Some(p) = dashboard_core::mapbox::token_problem(input) {
-                    return Err(deny("invalid_credential", p));
-                }
-            }
-        }
         for (host, port) in hosts(input.kind, &input.target, input.settings.as_ref(), cred) {
             check_host(policy, &c.id, &host, port).await?;
         }
@@ -243,5 +239,6 @@ pub async fn check(req: PublishRequest, policy: &AddressPolicy) -> ApiResult<Pla
         credentials: req.credentials.into_iter().map(|c| (c.reference, c.credential)).collect(),
         thumbnail,
         access: req.access,
+        invites: req.invites,
     })
 }

@@ -24,6 +24,9 @@ const DEV_KID: &str = "trama-dev-1";
 pub struct Identity {
     pub sub: String,
     pub tenant: Option<String>,
+    pub tenant_name: Option<String>,
+    /// Team ids from `TRAMA_OIDC_TEAMS_CLAIM`.
+    pub teams: Vec<String>,
     /// Lower case; only when the token says it is verified (see `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM`).
     pub email: Option<String>,
     pub name: String,
@@ -48,6 +51,8 @@ impl Identity {
 #[derive(Clone, Debug)]
 struct ClaimNames {
     tenant: String,
+    tenant_name: String,
+    teams: String,
     email: String,
     email_verified: String,
     name: String,
@@ -83,6 +88,26 @@ fn https(url: &str, what: &str) -> Result<(), String> {
         Some(p) => Err(p),
         None => Ok(()),
     }
+}
+
+pub const MAX_TEAMS: usize = 200;
+
+/// A team id as invitations store it: trimmed, 1 to 128 characters, no control characters.
+pub fn team_id(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    (!t.is_empty() && t.chars().count() <= 128 && !t.chars().any(char::is_control)).then(|| t.to_string())
+}
+
+/// The teams claim: a list of ids or a single id. Other values are ignored.
+fn team_ids(value: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = match value {
+        Some(Value::String(s)) => team_id(s).into_iter().collect(),
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).filter_map(team_id).take(MAX_TEAMS).collect(),
+        _ => Vec::new(),
+    };
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// RSA signing keys of a JWKS by key id.
@@ -163,7 +188,7 @@ fn validation(issuer: &str, audience: &str, leeway: u64) -> Validation {
 }
 
 fn names(config: &Config) -> ClaimNames {
-    ClaimNames { tenant: config.tenant_claim.clone(), email: config.email_claim.clone(), email_verified: config.email_verified_claim.clone(), name: config.name_claim.clone() }
+    ClaimNames { tenant: config.tenant_claim.clone(), tenant_name: config.tenant_name_claim.clone(), teams: config.teams_claim.clone(), email: config.email_claim.clone(), email_verified: config.email_verified_claim.clone(), name: config.name_claim.clone() }
 }
 
 impl Verifier {
@@ -205,7 +230,9 @@ impl Verifier {
         let verified = self.names.email_verified.is_empty() || claims.get(&self.names.email_verified) == Some(&Value::Bool(true));
         let email = text(&self.names.email).filter(|e| verified && e.contains('@')).map(|e| e.to_lowercase());
         let name = text(&self.names.name).or_else(|| email.clone()).unwrap_or_else(|| "Usuario".into());
-        Some(Identity { sub, tenant: text(&self.names.tenant), email, name, expires_at: claims.get("exp")?.as_i64()? })
+        let tenant_name = if self.names.tenant_name.is_empty() { None } else { text(&self.names.tenant_name) };
+        let teams = if self.names.teams.is_empty() { Vec::new() } else { team_ids(claims.get(&self.names.teams)) };
+        Some(Identity { sub, tenant: text(&self.names.tenant), tenant_name, teams, email, name, expires_at: claims.get("exp")?.as_i64()? })
     }
 
     /// The identity of a `Bearer` token, `None` without one.

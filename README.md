@@ -39,6 +39,10 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_OIDC_TENANT_CLAIM` | `org_id` | Claim with the tenant. |
 | `TRAMA_OIDC_EMAIL_CLAIM`, `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` | `email`, `email_verified` | Email used for invitations, only when verified. Empty verified claim: trust the email. |
 | `TRAMA_OIDC_NAME_CLAIM` | `name` | Display name. |
+| `TRAMA_OIDC_TENANT_NAME_CLAIM` | `org_name` | Organization name shown in the share dialog. Empty: none. |
+| `TRAMA_OIDC_TEAMS_CLAIM` | `teams` | Claim with the user's team ids, for team invitations. Empty: no teams. |
+| `TRAMA_DIRECTORY` | `local` | Invite suggestions: `local`, or `platform` (not implemented). See SHARING.md, `GET /api/directory`. |
+| `TRAMA_MAPBOX_PUBLIC_TOKEN` | none | Public Mapbox token (`pk.`) for viewers of boards with maps. `sk.` tokens stop the server at start. Without it maps show no tiles. |
 | `TRAMA_OIDC_LEEWAY_SECONDS` | `60` | Clock skew. |
 | `TRAMA_DEV_AUTH` | `false` | Same as `--dev-auth`. Loopback only. |
 | `TRAMA_CORS_ORIGINS` | none | Allowed browser origins, comma separated. |
@@ -71,6 +75,12 @@ TRAMA_PUBLIC_SHARING_URL=http://127.0.0.1:8787 pnpm tauri dev
 | `TRAMA_ALLOW_NETWORKS` | Lets a connection to a database on this computer be published. |
 | `pnpm dev:viewer` | The viewer on port 1430, forwarding `/api` to the server on 8787. |
 | `pnpm dev` (browser build) | Publishes through a dev-only path over the simulated connections; the app publishes from Rust. |
+
+**Mapbox token.** Viewers' browsers receive `TRAMA_MAPBOX_PUBLIC_TOKEN`. In the Mapbox account:
+
+- Restrict the token's URLs to the viewer origin (`TRAMA_PUBLIC_BASE_URL`).
+- Give it only the public styles and tiles scopes.
+- Set usage alerts or a quota on the account, and rotate the token by changing the variable and restarting.
 
 Not ready for production:
 
