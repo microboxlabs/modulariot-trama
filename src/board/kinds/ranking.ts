@@ -151,6 +151,13 @@ function drawRankNote(ctx: CanvasRenderingContext2D, e: Entry, f: Frame, x: numb
   ctx.restore();
 }
 
+/** Label opacity of a bar moving from row `from` to row `to`: full at both ends, faint in between, so crossing labels do not pile up. */
+export function swapAlpha(y: number, from: number, to: number): number {
+  if (from === to) return 1;
+  const d = Math.min(Math.abs(y - from), Math.abs(y - to));
+  return 1 - 0.85 * Math.min(1, d * 2);
+}
+
 interface BarGeom {
   L: Layout;
   barX: number;
@@ -172,6 +179,9 @@ function drawBar(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec,
   ctx.beginPath();
   ctx.roundRect(Math.min(g.zero, x1), y - g.thick / 2, Math.max(1, Math.abs(x1 - g.zero)), g.thick, Math.min(4, g.thick / 2));
   ctx.fill();
+  const from = e && b.phase === "update" && e.was !== null ? e.was : b.to.y;
+  const labelAlpha = swapAlpha(b.v.y, from, b.to.y);
+  ctx.globalAlpha *= labelAlpha;
   ctx.font = font(L.size, 500);
   ctx.fillStyle = THEME.ink;
   ctx.fillText(fit(ctx, b.key, L.labelW - L.size * 1.6), L.x, y);
