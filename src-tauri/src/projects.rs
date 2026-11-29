@@ -522,9 +522,16 @@ fn archive_board_file(path: &Path, archived: bool, updated_at: &str) -> Result<O
 
 #[tauri::command]
 pub fn board_delete(reg: Reg, project: String, id: String, expected: Option<String>) -> Result<bool, String> {
-    let path = board_path(&reg.root(&project)?, &id)?;
+    let root = reg.root(&project)?;
+    let path = board_path(&root, &id)?;
     let _guard = reg.board_writes.lock().unwrap();
-    remove_board_file(&path, expected.as_deref())
+    let removed = remove_board_file(&path, expected.as_deref())?;
+    if removed {
+        if let Err(e) = crate::board_assets::remove_all(&root, &id) {
+            eprintln!("Trama could not remove the images of board {id}: {e}");
+        }
+    }
+    Ok(removed)
 }
 
 fn remove_board_file(path: &Path, expected: Option<&str>) -> Result<bool, String> {

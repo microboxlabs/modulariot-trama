@@ -112,6 +112,10 @@ impl Attachments {
     fn take(&self, token: &str) -> Option<PathBuf> {
         self.picked.lock().unwrap().get(token).cloned()
     }
+
+    pub fn path(&self, token: &str) -> Option<PathBuf> {
+        self.take(token)
+    }
 }
 
 /// Emits files dropped on the window, registered so they can be attached.

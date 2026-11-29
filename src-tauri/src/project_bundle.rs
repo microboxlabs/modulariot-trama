@@ -1,4 +1,5 @@
 use crate::attachments;
+use crate::board_assets;
 use crate::projects::{folder_name, valid_board_id, BOARDS, WORK};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -233,7 +234,11 @@ fn extract_bundle(zip: &mut ZipArchive<BufReader<File>>, stage: &Path) -> Result
         }
         output.flush()?;
         if path.starts_with(BOARDS) {
-            check_board(&destination, &path)?;
+            if path.extension().is_some_and(|ext| ext == "trama") {
+                check_board(&destination, &path)?;
+            } else if board_assets::kind_of(&fs::read(&destination)?).is_none() {
+                return Err(format!("«{}» no es una imagen.", path.display()).into());
+            }
         }
         total += written;
     }
@@ -243,16 +248,12 @@ fn extract_bundle(zip: &mut ZipArchive<BufReader<File>>, stage: &Path) -> Result
 fn allowed_entry(path: &Path, directory: bool) -> bool {
     let mut parts = path.iter();
     match parts.next().and_then(OsStr::to_str) {
-        Some(BOARDS) => match parts.next() {
-            None => directory,
-            Some(part) => {
-                !directory
-                    && parts.next().is_none()
-                    && part
-                        .to_str()
-                        .and_then(|name| name.strip_suffix(".trama"))
-                        .is_some_and(valid_board_id)
-            }
+        Some(BOARDS) => match (parts.next().and_then(OsStr::to_str), parts.next().and_then(OsStr::to_str), parts.next()) {
+            (None, ..) => directory,
+            (Some(part), None, _) if !directory => part.strip_suffix(".trama").is_some_and(valid_board_id),
+            (Some(board), None, _) => valid_board_id(board),
+            (Some(board), Some(asset), None) => !directory && valid_board_id(board) && board_assets::valid_name(asset),
+            _ => false,
         },
         Some(WORK | attachments::DIR) => directory || parts.next().is_some(),
         Some("AGENTS.md" | "CLAUDE.md") => !directory && parts.next().is_none(),
@@ -386,7 +387,7 @@ mod tests {
         let copies = test.path().join("copias");
         fs::create_dir(&copies).unwrap();
         for dir in [
-            "pizarras",
+            "pizarras/b_1",
             "trabajo/informes",
             "adjuntos/noviembre",
             "trabajo/vacía",
@@ -402,6 +403,10 @@ mod tests {
                 "pizarras/b_2.trama",
                 board("b_2", "Segunda", true).into_bytes(),
             ),
+            (
+                "pizarras/b_1/0123456789abcdef0123456789abcdef.png",
+                b"\x89PNG\r\n\x1a\nimagen".to_vec(),
+            ),
             ("trabajo/informes/avance.txt", b"avance".to_vec()),
             ("adjuntos/noviembre/imagen.bin", vec![0, 128, 255]),
             ("AGENTS.md", b"# Notas del proyecto".to_vec()),
@@ -411,6 +416,7 @@ mod tests {
             fs::write(source.join(name), bytes).unwrap();
         }
         fs::write(source.join(".env"), b"user-local").unwrap();
+        fs::write(source.join("pizarras/b_1/notas.txt"), b"fuera del formato").unwrap();
 
         let bundle = test.path().join("Copia.tramaz");
         export(&source, "Proyecto", &bundle).unwrap();
@@ -430,6 +436,7 @@ mod tests {
         }
         assert!(first.path.join("trabajo/vacía").is_dir());
         assert!(!first.path.join(".env").exists());
+        assert!(!first.path.join("pizarras/b_1/notas.txt").exists());
     }
 
     #[test]
@@ -444,6 +451,9 @@ mod tests {
             (1, VERSION + 1, "trabajo/informe", "texto"),
             (2, VERSION, "trabajo/../../fuera", "sobrescribir"),
             (3, VERSION, "pizarras/b_1.trama", "no es una pizarra"),
+            (4, VERSION, "pizarras/b_1/0123456789abcdef0123456789abcdef.png", "<html>"),
+            (5, VERSION, "pizarras/b_1/../../fuera.png", "sobrescribir"),
+            (6, VERSION, "pizarras/b_1/sub/0123456789abcdef0123456789abcdef.png", "x"),
         ] {
             let path = test.path().join(format!("{index}.tramaz"));
             let mut zip = ZipWriter::new(File::create(&path).unwrap());
