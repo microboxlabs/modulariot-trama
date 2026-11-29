@@ -203,6 +203,12 @@ pub struct Removed {
     pub thumbnails: Vec<String>,
 }
 
+fn first_column(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params, |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(rows)
+}
+
 impl Db {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         Self::with(Connection::open(path)?)
@@ -275,11 +281,7 @@ impl Db {
             params![share_id, v.version, title, owner_name, v.created_at],
         )?;
         let cutoff = v.version - i64::from(keep.max(1));
-        let thumbnails = {
-            let mut stmt = tx.prepare("SELECT thumbnail_key FROM share_versions WHERE share_id = ?1 AND version <= ?2 AND thumbnail_key IS NOT NULL")?;
-            let rows = stmt.query_map(params![share_id, cutoff], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-            rows
-        };
+        let thumbnails = first_column(&tx, "SELECT thumbnail_key FROM share_versions WHERE share_id = ?1 AND version <= ?2 AND thumbnail_key IS NOT NULL", params![share_id, cutoff])?;
         tx.execute("DELETE FROM share_versions WHERE share_id = ?1 AND version <= ?2", params![share_id, cutoff])?;
         tx.commit()?;
         Ok(Removed { thumbnails })
@@ -306,18 +308,14 @@ impl Db {
     pub fn versions(&self, share_id: &str) -> rusqlite::Result<Vec<(i64, String)>> {
         let db = self.db();
         let mut stmt = db.prepare("SELECT version, created_at FROM share_versions WHERE share_id = ?1 ORDER BY version DESC")?;
-        let rows = stmt.query_map([share_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
-        rows
+        let rows = stmt.query_map([share_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn delete(&self, share_id: &str) -> rusqlite::Result<Removed> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let thumbnails = {
-            let mut stmt = tx.prepare("SELECT thumbnail_key FROM share_versions WHERE share_id = ?1 AND thumbnail_key IS NOT NULL")?;
-            let rows = stmt.query_map([share_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-            rows
-        };
+        let thumbnails = first_column(&tx, "SELECT thumbnail_key FROM share_versions WHERE share_id = ?1 AND thumbnail_key IS NOT NULL", [share_id])?;
         tx.execute("DELETE FROM shares WHERE id = ?1", [share_id])?;
         tx.commit()?;
         Ok(Removed { thumbnails })
@@ -331,8 +329,8 @@ impl Db {
     pub fn invites(&self, share_id: &str) -> rusqlite::Result<Vec<Invite>> {
         let db = self.db();
         let mut stmt = db.prepare("SELECT email, role, invited_at FROM share_invites WHERE share_id = ?1 ORDER BY email")?;
-        let rows = stmt.query_map([share_id], |r| Ok(Invite { email: r.get(0)?, role: r.get(1)?, invited_at: r.get(2)? }))?.collect();
-        rows
+        let rows = stmt.query_map([share_id], |r| Ok(Invite { email: r.get(0)?, role: r.get(1)?, invited_at: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn is_invited(&self, share_id: &str, email: &str) -> rusqlite::Result<bool> {
@@ -439,9 +437,9 @@ impl Db {
         sql.push_str(&format!(" ORDER BY updated_at DESC, id DESC LIMIT {}", limit + 1));
         let db = self.db();
         let mut stmt = db.prepare(&sql)?;
-        let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|b| b.as_ref()).collect();
-        let rows = stmt.query_map(refs.as_slice(), share)?.collect();
-        rows
+        let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(AsRef::as_ref).collect();
+        let rows = stmt.query_map(refs.as_slice(), share)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Up to `limit + 1` shares of `scope`, newest first; one more than `limit` means another page.
@@ -481,8 +479,8 @@ impl Db {
         let mut stmt = db.prepare(
             "SELECT DISTINCT c.connection_id, c.share_id FROM share_version_connections c JOIN shares s ON s.id = c.share_id WHERE s.owner_scope = ?1 ORDER BY c.connection_id, c.share_id",
         )?;
-        let rows = stmt.query_map([scope], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
-        rows
+        let rows = stmt.query_map([scope], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn put_asset(&self, scope: &str, name: &str, size: usize, at: &str) -> rusqlite::Result<bool> {
@@ -501,14 +499,8 @@ impl Db {
     pub fn take_unused_assets(&self, scope: &str, before: &str) -> rusqlite::Result<Vec<String>> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let names = {
-            let mut stmt = tx.prepare(
-                "SELECT a.name FROM owner_assets a WHERE a.owner_scope = ?1 AND a.created_at < ?2 AND NOT EXISTS (
-                   SELECT 1 FROM share_version_assets v JOIN shares s ON s.id = v.share_id WHERE s.owner_scope = a.owner_scope AND v.asset_name = a.name)",
-            )?;
-            let rows = stmt.query_map([scope, before], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-            rows
-        };
+        let names = first_column(&tx, "SELECT a.name FROM owner_assets a WHERE a.owner_scope = ?1 AND a.created_at < ?2 AND NOT EXISTS (
+                   SELECT 1 FROM share_version_assets v JOIN shares s ON s.id = v.share_id WHERE s.owner_scope = a.owner_scope AND v.asset_name = a.name)", [scope, before])?;
         for n in &names {
             tx.execute("DELETE FROM owner_assets WHERE owner_scope = ?1 AND name = ?2", [scope, n])?;
         }
@@ -527,7 +519,7 @@ impl Db {
     pub fn audit_actions(&self, share_id: &str) -> rusqlite::Result<Vec<String>> {
         let db = self.db();
         let mut stmt = db.prepare("SELECT action FROM share_audit WHERE share_id = ?1 ORDER BY id")?;
-        let rows = stmt.query_map([share_id], |r| r.get(0))?.collect();
-        rows
+        let rows = stmt.query_map([share_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 }

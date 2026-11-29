@@ -79,7 +79,7 @@ impl Local {
 
     /// The client of the store when it is already open; never opens it.
     pub fn opened(&self) -> Result<client::DashboardClient, String> {
-        let slot = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let slot = self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let store = slot.clone().ok_or("The store is not open")?;
         Ok(client::DashboardClient::new(store, TENANT, "local"))
     }

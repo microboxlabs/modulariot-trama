@@ -135,6 +135,11 @@ const SIM_SCHEMA: DbSchema = {
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const fresh = (): Health => ({ state: "untested", useCount: 0 });
 
+/** The statement without comments and string literals. */
+function executableSql(sql: string): string {
+  return sql.replaceAll(/--[^\n]*|\/\*[\s\S]*?\*\/|'[^']*'/g, " ");
+}
+
 /** The browser build's stand-in; `exportCredential` exists for the dev-only publish path. */
 export type SimulatedServer = DashboardServer & { exportCredential(ref: string): Record<string, string> | null };
 
@@ -468,7 +473,7 @@ export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
       if (typeOf(conn.type).operation !== "SQL") throw Object.assign(new Error("Only SQL connections have a schema"), { kind: "unsupported" });
       return SIM_SCHEMA;
     },
-    async runQuery(connectionId, query, parameters, limit = 50, options) {
+    async runQuery(connectionId, query, parameters, limit, options) {
       const conn = rows.get(connectionId);
       if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
       if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);
@@ -476,7 +481,7 @@ export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
       const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
       if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
       const timeout = options?.timeoutSeconds ?? DEFAULT_TIMEOUT_S;
-      const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(query.statement ?? "")?.[1] ?? 0);
+      const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(executableSql(query.statement ?? ""))?.[1] ?? 0);
       if (sleep) await new Promise((r) => setTimeout(r, Math.min(sleep, timeout) * 1000));
       if (sleep > timeout) {
         throw Object.assign(new Error(`The statement did not finish within ${timeout} seconds`), { kind: "limit", stage: "timeout", engineCode: "57014" });
@@ -484,7 +489,8 @@ export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
       const op = { name: query.title ?? "Consulta de pizarra", ...query };
       const all = run(connectionId, op, parameters, 5000);
       if (options?.liveKey) seed(options.liveKey, all);
-      return { ...all, rows: all.rows.slice(0, limit), truncated: all.rowCount > limit };
+      const max = limit ?? 50;
+      return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
     },
   };
 }

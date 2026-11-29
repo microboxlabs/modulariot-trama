@@ -21,6 +21,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
@@ -607,16 +608,16 @@ impl Store {
                 let st = Statement { text: op.statement.clone().unwrap_or_default(), values: values(op, parameters)? };
                 let (pool, waiting) = self.pools.checkout(tenant, &ds.id, engine, &ep, &login, &ds.pool_settings())?;
                 let result = sql::run_pooled(&pool, &waiting, &ep, &password, &st, &limits).await;
-                self.forget_pool_after(tenant, &ds.id, result.as_ref().err());
+                self.forget_pool_after(tenant, &ds.id, &waiting, result.as_ref().err());
                 result
             }
         }
     }
 
     /// A pool whose server refused it or could not be reached opens fresh connections next time.
-    fn forget_pool_after(&self, tenant: &str, id: &str, error: Option<&Error>) {
+    fn forget_pool_after(&self, tenant: &str, id: &str, waiting: &Arc<AtomicU32>, error: Option<&Error>) {
         if error.is_some_and(|e| matches!(e.stage, Some(Stage::Dns | Stage::Tcp | Stage::Tls | Stage::Auth | Stage::Config))) {
-            self.pools.forget(tenant, id);
+            self.pools.forget_checked_out(tenant, id, waiting);
         }
     }
 
@@ -964,7 +965,7 @@ impl Store {
                 let (username, password) = Self::login(cred.as_ref().map(|(_, c)| c))?;
                 let (pool, waiting) = self.pools.checkout(tenant, &ds.id, engine, &ep, &Login { username: &username, password: &password }, &ds.pool_settings())?;
                 let catalog = sql::catalog(&pool, &waiting, &ep, &password, rows, schema::SCHEMA_TIMEOUT).await;
-                self.forget_pool_after(tenant, &ds.id, catalog.as_ref().err());
+                self.forget_pool_after(tenant, &ds.id, &waiting, catalog.as_ref().err());
                 catalog?
             };
             Ok(Arc::new(schema::build(catalog, caps)))

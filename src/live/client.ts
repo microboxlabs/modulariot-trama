@@ -38,7 +38,7 @@ export const isTimeout = (e: LiveFailure | undefined) => e?.kind === "limit" && 
 /** The failure in words for the person, and what to do; a timeout says its limit and how to raise it. */
 export function failureLines(e: LiveFailure, timeoutSeconds?: number): [string, string?] {
   if (!isTimeout(e)) return [e.message];
-  const n = Number(/(\d+) seconds/.exec(e.message)?.[1] ?? timeoutSeconds);
+  const n = Number(/(?<!\d)(\d+) seconds/.exec(e.message)?.[1] ?? timeoutSeconds);
   const limit = Number.isFinite(n) ? `${n} s` : "el límite de tiempo";
   if (n >= MAX_TIMEOUT_S) return [`La consulta no terminó en ${limit}, el máximo`, "Acota la consulta o resume los datos en la base"];
   return [`La consulta no terminó en ${limit}`, `Sube el límite de tiempo en el nodo de consulta, hasta ${MAX_TIMEOUT_S} s`];

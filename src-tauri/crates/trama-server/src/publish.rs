@@ -162,6 +162,54 @@ fn thumbnail(t: &Thumbnail) -> ApiResult<(Vec<u8>, &'static str)> {
     Ok((bytes, ext))
 }
 
+/// The confirmed lists match the uploaded ones and cover every connection of the board; returns the credential references.
+fn check_lists<'a>(req: &'a PublishRequest, board: &Board) -> ApiResult<Vec<&'a String>> {
+    let ids: Vec<&String> = req.connections.iter().map(|c| &c.id).collect();
+    let refs: Vec<&String> = req.credentials.iter().map(|c| &c.reference).collect();
+    if !same_set(&req.confirm.connection_ids, &ids) || !same_set(&req.confirm.credential_refs, &refs) {
+        return Err(rule("upload_list_mismatch", "Las conexiones y credenciales enviadas no son las confirmadas."));
+    }
+    if let Some(missing) = board.connection_ids.iter().find(|c| !ids.contains(c)) {
+        return Err(rule("connection_not_listed", "La pizarra usa una conexión que no está en la lista confirmada.").with("connectionId", missing));
+    }
+    Ok(refs)
+}
+
+fn parse_credentials(uploads: &[UploadCredential]) -> ApiResult<Vec<(String, CredentialInput)>> {
+    let mut parsed = Vec::new();
+    for c in uploads {
+        if !document::is_id(&c.reference) {
+            return Err(rule("invalid_credential", "Identificador de credencial no válido.").with("credentialRef", &c.reference));
+        }
+        let input = credentials::parse_input(&credential_fields(&c.credential))
+            .map_err(|e| rule("invalid_credential", e.message).with("credentialRef", &c.reference))?;
+        parsed.push((c.reference.clone(), input));
+    }
+    Ok(parsed)
+}
+
+fn connection_input(c: &UploadConnection) -> ApiResult<datasources::DataSourceInput> {
+    let deny = |code: &'static str, m: &str| rule(code, m.to_string()).with("connectionId", &c.id);
+    if !document::is_id(&c.id) {
+        return Err(deny("invalid_connection", "Identificador de conexión no válido."));
+    }
+    let kind = c.connection.get("type").and_then(Value::as_str).and_then(DataSourceKind::parse);
+    if kind == Some(DataSourceKind::Sqlite) {
+        return Err(deny("sqlite_not_publishable", "Las conexiones SQLite leen un archivo de este computador y no se pueden compartir."));
+    }
+    if kind == Some(DataSourceKind::Mapbox) {
+        return Err(deny("connection_type_not_publishable", "Las conexiones de Mapbox no se publican con la pizarra."));
+    }
+    if kind.is_some_and(|k| !PUBLISHABLE.contains(&k)) {
+        return Err(deny("connection_type_not_publishable", "Este tipo de conexión no se puede compartir."));
+    }
+    let input = datasources::parse_input(&c.connection).map_err(|e| rule("invalid_connection", e.message).with("connectionId", &c.id))?;
+    if input.settings.as_ref().is_some_and(|s| s.get("caCert").is_some_and(|v| !v.is_null())) {
+        return Err(deny("ca_cert_not_publishable", "La conexión usa un certificado de CA de un archivo local; quítalo para compartirla."));
+    }
+    Ok(input)
+}
+
 /// Checks the whole request; nothing is stored until it passes.
 pub async fn check(req: PublishRequest, policy: &AddressPolicy) -> ApiResult<Plan> {
     let document = serde_json::to_string(&req.board).map_err(ApiError::internal)?;
@@ -173,45 +221,13 @@ pub async fn check(req: PublishRequest, policy: &AddressPolicy) -> ApiResult<Pla
         return Err(ApiError::invalid(format!("A lo más {MAX_CONNECTIONS} conexiones por pizarra.")));
     }
 
-    let ids: Vec<&String> = req.connections.iter().map(|c| &c.id).collect();
-    let refs: Vec<&String> = req.credentials.iter().map(|c| &c.reference).collect();
-    if !same_set(&req.confirm.connection_ids, &ids) || !same_set(&req.confirm.credential_refs, &refs) {
-        return Err(rule("upload_list_mismatch", "Las conexiones y credenciales enviadas no son las confirmadas."));
-    }
-    if let Some(missing) = board.connection_ids.iter().find(|c| !ids.contains(c)) {
-        return Err(rule("connection_not_listed", "La pizarra usa una conexión que no está en la lista confirmada.").with("connectionId", missing));
-    }
-
-    let mut parsed_creds = Vec::new();
-    for c in &req.credentials {
-        if !document::is_id(&c.reference) {
-            return Err(rule("invalid_credential", "Identificador de credencial no válido.").with("credentialRef", &c.reference));
-        }
-        let input = credentials::parse_input(&credential_fields(&c.credential))
-            .map_err(|e| rule("invalid_credential", e.message).with("credentialRef", &c.reference))?;
-        parsed_creds.push((c.reference.clone(), input));
-    }
+    let refs = check_lists(&req, &board)?;
+    let parsed_creds = parse_credentials(&req.credentials)?;
 
     let mut used_creds = BTreeSet::new();
     for c in &req.connections {
         let deny = |code: &'static str, m: &str| rule(code, m.to_string()).with("connectionId", &c.id);
-        if !document::is_id(&c.id) {
-            return Err(deny("invalid_connection", "Identificador de conexión no válido."));
-        }
-        let kind = c.connection.get("type").and_then(Value::as_str).and_then(DataSourceKind::parse);
-        if kind == Some(DataSourceKind::Sqlite) {
-            return Err(deny("sqlite_not_publishable", "Las conexiones SQLite leen un archivo de este computador y no se pueden compartir."));
-        }
-        if kind == Some(DataSourceKind::Mapbox) {
-            return Err(deny("connection_type_not_publishable", "Las conexiones de Mapbox no se publican con la pizarra."));
-        }
-        if kind.is_some_and(|k| !PUBLISHABLE.contains(&k)) {
-            return Err(deny("connection_type_not_publishable", "Este tipo de conexión no se puede compartir."));
-        }
-        let input = datasources::parse_input(&c.connection).map_err(|e| rule("invalid_connection", e.message).with("connectionId", &c.id))?;
-        if input.settings.as_ref().is_some_and(|s| s.get("caCert").is_some_and(|v| !v.is_null())) {
-            return Err(deny("ca_cert_not_publishable", "La conexión usa un certificado de CA de un archivo local; quítalo para compartirla."));
-        }
+        let input = connection_input(c)?;
         if !board.connection_ids.contains(&c.id) {
             return Err(deny("connection_unused", "La conexión no la usa ninguna consulta de la pizarra."));
         }
