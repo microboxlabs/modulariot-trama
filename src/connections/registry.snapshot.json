@@ -49,12 +49,20 @@
           "key": "tls",
           "type": "choice",
           "required": false,
-          "default": "verify",
+          "default": "verify-full",
           "choices": [
-            "verify",
+            "disable",
+            "allow",
+            "prefer",
             "require",
-            "disable"
+            "verify-ca",
+            "verify-full"
           ]
+        },
+        {
+          "key": "caCert",
+          "type": "path",
+          "required": false
         }
       ],
       "credentials": [
@@ -89,12 +97,19 @@
           "key": "tls",
           "type": "choice",
           "required": false,
-          "default": "verify",
+          "default": "verify-identity",
           "choices": [
-            "verify",
-            "require",
-            "disable"
+            "disabled",
+            "preferred",
+            "required",
+            "verify-ca",
+            "verify-identity"
           ]
+        },
+        {
+          "key": "caCert",
+          "type": "path",
+          "required": false
         }
       ],
       "credentials": [
@@ -129,12 +144,19 @@
           "key": "tls",
           "type": "choice",
           "required": false,
-          "default": "verify",
+          "default": "verify-identity",
           "choices": [
-            "verify",
-            "require",
-            "disable"
+            "disabled",
+            "preferred",
+            "required",
+            "verify-ca",
+            "verify-identity"
           ]
+        },
+        {
+          "key": "caCert",
+          "type": "path",
+          "required": false
         }
       ],
       "credentials": [

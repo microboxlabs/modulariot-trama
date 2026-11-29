@@ -71,13 +71,17 @@ input { font: inherit; color: inherit; }
 .board-title { flex: 1; min-width: 0; overflow: hidden; container-type: inline-size; }
 .board-title .item-title { display: block; width: max-content; max-width: 100%; }
 .item-row .change-badge { flex: none; }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .board-actions {
     position: absolute; inset-inline-end: 0; top: 50%; translate: 0 -50%;
     opacity: 0; pointer-events: none; transition: opacity var(--fast) var(--ease);
   }
   .item-row:is(:hover, :has(:focus-visible)) .board-actions { opacity: 1; pointer-events: auto; }
   .item-row:is(:hover, :has(:focus-visible)) > :is(button.item, button.recent-board) { padding-inline-end: 62px; }
+}
+@media (pointer: coarse) {
+  .item-row, .item-row > :is(button.item, button.recent-board) { min-height: 44px; }
+  .board-action { width: 44px; height: 44px; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .item-row:hover .board-title .item-title { max-width: none; animation: board-title-scroll 650ms var(--ease) 280ms both; }

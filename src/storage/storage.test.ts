@@ -62,23 +62,31 @@ describe("board archiving", () => {
     expect(await storage.list()).toEqual([]);
   });
 
-  it("stores desktop archive metadata in the same project and file", async () => {
+  it("replaces an empty archive date and preserves archive state across stale saves", async () => {
+    const storage = createStorage("browser");
+    const original = { ...emptyBoard(), archivedAt: "" };
+    await storage.save(original);
+    const archiveDate = await storage.setArchived(original.id, true);
+    expect(archiveDate).toBeTruthy();
+    await storage.save({ ...original, title: "Edición anterior al archivo" });
+    const archived = await storage.load(original.id);
+    expect(archived.archivedAt).toBe(archiveDate);
+    expect(archived.title).toBe("Edición anterior al archivo");
+    expect(await storage.setArchived(original.id, true)).toBe(archiveDate);
+    await storage.setArchived(original.id, false);
+    await storage.save(archived);
+    expect((await storage.load(original.id)).archivedAt).toBeUndefined();
+  });
+
+  it("archives desktop boards with a single native update", async () => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     const original = emptyBoard("Pizarra del escritorio");
-    let text = JSON.stringify(original);
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
-      const input = args as { project: string; id: string; text?: string };
-      expect(input.project).toBe("project-test");
-      expect(input.id).toBe(original.id);
-      if (command === "board_read") return text;
-      if (command === "board_write") { text = input.text!; return; }
-      throw new Error(`Unexpected command: ${command}`);
-    });
+    vi.mocked(invoke).mockResolvedValueOnce("archive-date").mockResolvedValueOnce(null);
     const storage = createStorage("project-test");
-    await storage.setArchived(original.id, true);
-    expect(JSON.parse(text).archivedAt).toBeTruthy();
-    await storage.setArchived(original.id, false);
-    expect(JSON.parse(text).archivedAt).toBeUndefined();
-    expect(JSON.parse(text).id).toBe(original.id);
+    expect(await storage.setArchived(original.id, true)).toBe("archive-date");
+    expect(await storage.setArchived(original.id, false)).toBeNull();
+    expect(vi.mocked(invoke).mock.calls).toEqual([true, false].map((archived) => [
+      "board_set_archived", { project: "project-test", id: original.id, archived, updatedAt: expect.any(String) },
+    ]));
   });
 });

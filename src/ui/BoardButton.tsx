@@ -26,7 +26,7 @@ export function BoardPreview({ target }: Readonly<{ target: BoardPreviewTarget }
     <FloatingPortal>
       <div ref={refs.setFloating} className="board-popover"
         style={{ ...floatingStyles, visibility: isPositioned && !middlewareData.hide?.referenceHidden ? "visible" : "hidden" }}>
-        <div className="board-preview" role="tooltip">
+        <div id={target.id} className="board-preview" role="tooltip">
           <strong>{target.name}</strong>
           <span>{target.meta}</span>
           {target.archived && <span>Archivada</span>}
@@ -44,6 +44,7 @@ interface Props {
   meta: string;
   archived: boolean;
   favorite: boolean;
+  shownPreviewId?: string;
   onOpen: () => void;
   onRename: (name: string) => void;
   onArchive: () => void;
@@ -53,11 +54,12 @@ interface Props {
 }
 
 export function BoardButton({
-  name, className = "item", active, changed, meta, archived, favorite,
+  name, className = "item", active, changed, meta, archived, favorite, shownPreviewId,
   onOpen, onRename, onArchive, onFavorite, onPreview, onPreviewEnd,
 }: Readonly<Props>) {
   const [editing, setEditing] = useState(false);
   const previewId = useId();
+  const descriptionId = `${previewId}-description`;
   const row = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const favoriteLabel = favorite ? "Quitar de favoritas" : "Fijar como favorita";
@@ -67,7 +69,12 @@ export function BoardButton({
     if (row.current) onPreviewEnd(row.current);
     setEditing(true);
   };
-  const renameOnF2 = (event: KeyboardEvent<HTMLButtonElement>) => {
+  const onButtonKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "Escape" && shownPreviewId === previewId && row.current) {
+      event.stopPropagation();
+      onPreviewEnd(row.current);
+      return;
+    }
     if (event.key !== "F2") return;
     event.preventDefault();
     event.stopPropagation();
@@ -84,15 +91,25 @@ export function BoardButton({
     if (save && next && next !== name) onRename(next);
     if (restoreFocus) requestAnimationFrame(() => button.current?.focus());
   };
+  const showPreview = (anchor: HTMLElement) => {
+    if (!editing) onPreview({ id: previewId, anchor, name, meta, archived });
+  };
 
   return (
     <div ref={row} className={active ? "item-row on" : "item-row"}
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse" && !editing) {
-          onPreview({ id: previewId, anchor: event.currentTarget, name, meta, archived });
-        }
+        if (event.pointerType === "mouse") showPreview(event.currentTarget);
       }}
-      onPointerLeave={(event) => onPreviewEnd(event.currentTarget)}>
+      onPointerLeave={({ currentTarget }) => {
+        if (!currentTarget.querySelector(":focus-visible")) onPreviewEnd(currentTarget);
+      }}
+      onFocus={(event) => {
+        if (event.target.matches(":focus-visible")) showPreview(event.currentTarget);
+      }}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (!currentTarget.contains(relatedTarget) && !currentTarget.matches(":hover")) onPreviewEnd(currentTarget);
+      }}
+    >
       {editing ? (
         <div className={className}>
           <input ref={focusRename} className="item-rename" aria-label="Nombre de la pizarra" defaultValue={name}
@@ -107,17 +124,19 @@ export function BoardButton({
       ) : (
         <>
           <button ref={button} type="button" className={className} aria-current={active ? "page" : undefined}
-            aria-keyshortcuts="F2" onClick={onOpen} onDoubleClick={startEditing} onKeyDown={renameOnF2}>
+            aria-describedby={shownPreviewId === previewId ? previewId : descriptionId}
+            aria-keyshortcuts="F2" onClick={onOpen} onDoubleClick={startEditing} onKeyDown={onButtonKey}>
             <span className="board-title"><span className="item-title">{name}</span></span>
             {changed && <span className="change-badge">Cambios</span>}
           </button>
+          <span id={descriptionId} hidden>{meta}</span>
           <div className="board-actions">
             <button type="button" className="board-action" title={favoriteLabel}
-              aria-label={`${favoriteLabel}: ${name}`} aria-pressed={favorite} onClick={onFavorite} onKeyDown={renameOnF2}>
+              aria-label={`${favoriteLabel}: ${name}`} aria-pressed={favorite} onClick={onFavorite} onKeyDown={onButtonKey}>
               <StarIcon filled={favorite} />
             </button>
             <button type="button" className="board-action" title={archiveLabel} aria-label={`${archiveLabel}: ${name}`}
-              onKeyDown={renameOnF2}
+              onKeyDown={onButtonKey}
               onClick={() => {
                 if (row.current) onPreviewEnd(row.current);
                 onArchive();

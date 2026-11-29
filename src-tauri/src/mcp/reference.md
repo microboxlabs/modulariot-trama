@@ -65,7 +65,7 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | Type | Where | Operations |
 |---|---|---|
 | `POSTGREST` | `target`: https base URL of a PostgREST API | `HTTP_GET` |
-| `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` | `SQL` |
+| `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert` | `SQL` |
 | `SQLITE` | a file the person picks | `SQL` |
 | `BIGQUERY` | `target`: `project.dataset` | none yet |
 

@@ -228,6 +228,8 @@ pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, promp
                 format!("mcp_servers.trama.command={}", json!(exe.to_string_lossy())),
                 "-c".into(),
                 "mcp_servers.trama.args=[\"mcp\"]".into(),
+                "-c".into(),
+                format!("mcp_servers.trama.env_vars=[\"{HOST_PID_ENV}\"]"),
             ]);
             model("--model", &mut args)?;
             for img in &o.images {

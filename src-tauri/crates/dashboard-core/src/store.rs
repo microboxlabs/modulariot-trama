@@ -5,7 +5,7 @@
 use crate::audit::{self, Actor, Event, EventKind, Health, Outcome, Subject};
 use crate::cipher::{Cipher, VERSION};
 use crate::credentials::{self, CredentialInput, CredentialKind, CredentialSummary, Resolved};
-use crate::datasources::{self, DataSource, DataSourceKind};
+use crate::datasources::{self, normalize_settings, DataSource, DataSourceKind};
 use crate::error::{Error, ErrorKind, Result, Stage};
 use crate::oauth::{self, TokenCache};
 use crate::operations::{self, Operation, OperationInput, OperationKind};
@@ -15,7 +15,7 @@ use crate::run::{self, QueryResult, RunLimits, MAX_CONCURRENT};
 use crate::sql::{self, Engine, Login, Statement};
 use crate::test_connection::{self, ConnectionTest};
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -81,18 +81,22 @@ fn context(tenant: &str, reference: &str) -> String {
 }
 
 fn datasource(row: &Row) -> rusqlite::Result<DataSource> {
-    let kind: String = row.get(2)?;
+    let kind = DataSourceKind::parse(&row.get::<_, String>(2)?).unwrap_or(DataSourceKind::Postgrest);
     let settings: Option<String> = row.get(8)?;
+    let mut settings: Option<Map<String, Value>> = settings.and_then(|s| serde_json::from_str(&s).ok());
+    if let Some(s) = settings.as_mut() {
+        normalize_settings(kind, s);
+    }
     Ok(DataSource {
         id: row.get(0)?,
         name: row.get(1)?,
-        kind: DataSourceKind::parse(&kind).unwrap_or(DataSourceKind::Postgrest),
+        kind,
         description: row.get(3)?,
         is_active: row.get::<_, i64>(4)? != 0,
         target: row.get(5)?,
         credential_ref: row.get(6)?,
         updated_at: row.get(7)?,
-        settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
+        settings,
     })
 }
 
@@ -932,5 +936,20 @@ mod tests {
         assert_eq!(version, SCHEMA_VERSION);
         drop(again);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_stored_tls_values_as_the_engine_mode_names() {
+        let s = Store::open_in_memory(&"k".repeat(44)).unwrap();
+        for (id, kind, tls) in [("p", "POSTGRESQL", "verify"), ("m", "MYSQL", "require"), ("a", "MARIADB", "disable")] {
+            s.db()
+                .execute(
+                    "INSERT INTO datasources (tenant_id, id, name, type, is_active, target, updated_at, settings) VALUES ('local', ?1, ?1, ?2, 1, 'h', '2026-01-01T00:00:00.000Z', ?3)",
+                    params![id, kind, format!(r#"{{"host":"h","port":5432,"tls":"{tls}"}}"#)],
+                )
+                .unwrap();
+        }
+        let tls = |id: &str| s.get_datasource("local", id).unwrap().unwrap().settings.unwrap()["tls"].clone();
+        assert_eq!((tls("p"), tls("m"), tls("a")), (json!("verify-full"), json!("required"), json!("disabled")));
     }
 }

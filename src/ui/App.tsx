@@ -609,21 +609,25 @@ function Workspace({
     let timer = 0;
     let pendingSave = Promise.resolve(true);
     let discarded = false;
+    let dirty = false;
     const flush = () => {
-      if (discarded || !timer || deletingBoards.current.has(store.get().id)) return pendingSave;
+      if (discarded || deletingBoards.current.has(store.get().id)) return pendingSave;
       clearTimeout(timer);
       timer = 0;
-      const snapshot = store.get();
       pendingSave = pendingSave.then(async () => {
+        if (discarded || !dirty) return true;
+        const snapshot = store.get();
+        dirty = false;
         try {
           await storage.save({ ...snapshot, updatedAt: new Date().toISOString() });
-          if (store.get() === snapshot) setSaved(true);
-          await refresh();
-          return true;
         } catch (e) {
+          dirty = true;
           fail(e);
           return false;
         }
+        if (storeRef.current === store && !dirty) setSaved(true);
+        await refresh().catch(fail);
+        return true;
       });
       return pendingSave;
     };
@@ -635,6 +639,7 @@ function Workspace({
     };
     const unsubscribe = store.subscribe(() => {
       if (discarded) return;
+      dirty = true;
       setSaved(false);
       clearTimeout(timer);
       timer = window.setTimeout(flush, 400);
@@ -707,20 +712,9 @@ function Workspace({
   const archiveBoard = async (folder: Project, id: string, archived: boolean) => {
     try {
       const current = folder.id === project.id && storeRef.current?.get().id === id ? storeRef.current : null;
-      if (current) {
-        const previous = current.get().archivedAt;
-        current.edit((board) => {
-          if (archived) board.archivedAt = new Date().toISOString();
-          else delete board.archivedAt;
-        });
-        if (!await flushRef.current()) {
-          current.edit((board) => {
-            if (previous) board.archivedAt = previous;
-            else delete board.archivedAt;
-          });
-          return;
-        }
-      } else await createStorage(folder.id).setArchived(id, archived);
+      if (current && !await flushRef.current()) return;
+      const archivedAt = await createStorage(folder.id).setArchived(id, archived);
+      current?.setArchivedAt(archivedAt);
       const available = (await refreshFolder(folder)).filter(isActiveBoard);
       if (current && storeRef.current === current && archived) {
         await (available.length ? open(available[0].id) : create());
@@ -743,6 +737,7 @@ function Workspace({
     const key = `${folder.id}:${board.id}`;
     return (
       <BoardButton key={key} name={name} active={active} className={className} favorite={favorites.includes(key)}
+        shownPreviewId={showLabels ? boardPreview?.id : undefined}
         changed={folder.id === project.id && changed.has(board.id)} archived={!!board.archivedAt}
         meta={`${folder.name} · ${board.nodeCount} ${board.nodeCount === 1 ? "nodo" : "nodos"} · ${ago(board.updatedAt)}`}
         onOpen={() => void openInFolder(folder, board.id)}

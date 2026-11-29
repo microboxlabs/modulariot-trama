@@ -243,3 +243,41 @@ async fn mysql_reads_and_refuses_writes() {
 async fn mariadb_reads_and_refuses_writes() {
     mysql_family("MARIADB", "MARIADB").await;
 }
+
+/// Needs a server with `ssl = on` whose certificate names `localhost` only and
+/// is signed by the CA in `TRAMA_TEST_PGTLS_CA`.
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_ssl_modes() {
+    let Some(srv) = server("PGTLS") else { return };
+    let Ok(ca) = std::env::var("TRAMA_TEST_PGTLS_CA") else {
+        eprintln!("skipped: TRAMA_TEST_PGTLS_CA is not set");
+        return;
+    };
+    let dir = temp_dir("pgtls");
+    let store = Store::open(&dir.join("connections.db"), &"k".repeat(44)).unwrap();
+    store.put_credential("local", "pg", &json!({ "kind": "USERNAME_PASSWORD", "username": srv.user, "password": srv.password }), &me()).unwrap();
+    let check = |host: &str, tls: &str, ca: Option<&str>| {
+        let mut settings = json!({ "host": host, "port": srv.port, "database": "postgres", "tls": tls });
+        if let Some(ca) = ca {
+            settings["caCert"] = ca.into();
+        }
+        let ds = store
+            .create_datasource("local", &json!({ "name": format!("{host} {tls}"), "type": "POSTGRESQL", "isActive": true, "credentialRef": "pg", "settings": settings }), &me())
+            .unwrap();
+        let store = &store;
+        async move { store.test_datasource("local", &ds.id, &me()).await.unwrap() }
+    };
+    for mode in ["disable", "allow", "prefer", "require", "verify"] {
+        let t = check("localhost", mode, None).await;
+        assert_eq!(t.success, mode != "verify", "{mode}: {t:?}");
+    }
+    let t = check("localhost", "verify-ca", None).await;
+    assert_eq!((t.success, t.stage), (false, Some(Stage::Tls)), "verify-ca without the CA: {t:?}");
+    assert!(check("localhost", "verify-ca", Some(&ca)).await.success, "verify-ca with the CA");
+    assert!(check("127.0.0.1", "verify-ca", Some(&ca)).await.success, "verify-ca ignores the name");
+    assert!(check("localhost", "verify-full", Some(&ca)).await.success, "verify-full with the CA");
+    let t = check("127.0.0.1", "verify-full", Some(&ca)).await;
+    assert_eq!((t.success, t.stage), (false, Some(Stage::Tls)), "verify-full checks the name: {t:?}");
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -81,6 +81,7 @@ pub fn run() {
             projects::boards_list,
             projects::board_read,
             projects::board_write,
+            projects::board_set_archived,
             projects::board_delete,
             prefs::ai_prefs_write,
             dictation::dictation_start,
