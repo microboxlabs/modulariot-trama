@@ -76,24 +76,29 @@ const SYNC_MS = 150;
 
 /** Keeps the runtime watching the open board's queries and holds their latest state. */
 export class LiveClient {
-  private states = new Map<string, QueryState>();
-  private listeners = new Set<() => void>();
+  private readonly states = new Map<string, QueryState>();
+  private readonly listeners = new Set<() => void>();
   private doc: BoardDoc | null = null;
   private visible = new Set<string>();
   private pageVisible = typeof document === "undefined" || document.visibilityState !== "hidden";
   private timer = 0;
   private lastRequest = "";
   private off: () => void = () => {};
-  private onPage = () => {
+  private readonly onPage = () => {
     this.pageVisible = document.visibilityState !== "hidden";
     this.schedule();
   };
   /** Bumped on every change, so a renderer can tell when to rebuild. */
   version = 0;
 
-  constructor(private transport: LiveTransport) {
-    void transport.listen((u) => this.apply(u)).then((off) => (this.off = off));
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onPage);
+  private constructor(private readonly transport: LiveTransport) {}
+
+  /** A client listening to the transport's updates and to page visibility. */
+  static create(transport: LiveTransport): LiveClient {
+    const client = new LiveClient(transport);
+    void transport.listen((u) => client.apply(u)).then((off) => (client.off = off));
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", client.onPage);
+    return client;
   }
 
   dispose() {

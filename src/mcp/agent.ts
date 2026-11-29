@@ -204,29 +204,29 @@ export class AgentDispatcher {
         return this.deleteBoard(args, agent);
       case "live_node_read":
         return this.liveNode(args);
-      case "board_snapshot": {
-        const doc = await this.read(boardId(args));
-        const r = args.region as Record<string, unknown> | undefined;
-        let region: { x: number; y: number; w: number; h: number } | undefined;
-        if (r !== undefined) {
-          const vals = [r?.x, r?.y, r?.w, r?.h];
-          if (!vals.every((v) => typeof v === "number" && Number.isFinite(v)) || (r.w as number) <= 0 || (r.h as number) <= 0) {
-            throw new ToolError(fail("invalid_arguments", "region needs finite x, y and positive w, h."));
-          }
-          region = { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
-        }
-        const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
-        const labels: Record<string, string> = {};
-        for (const n of Object.values(doc.nodes)) {
-          if (!isLive(n)) continue;
-          const q = doc.queries[n.queryId];
-          labels[n.id] = describeLive(n, (q ? await this.host.liveRead(q) : null) ?? undefined);
-        }
-        return snapshot(doc, region, max, labels);
-      }
+      case "board_snapshot":
+        return this.snapshot(args);
       default:
         throw new ToolError(fail("unknown_tool", `Trama has no tool named ${name}.`));
     }
+  }
+
+  private async snapshot(args: Record<string, unknown>) {
+    const doc = await this.read(boardId(args));
+    const r = args.region as Record<string, unknown> | undefined;
+    let region: { x: number; y: number; w: number; h: number } | undefined;
+    if (r !== undefined) {
+      const vals = [r?.x, r?.y, r?.w, r?.h];
+      if (!vals.every((v) => typeof v === "number" && Number.isFinite(v)) || (r.w as number) <= 0 || (r.h as number) <= 0) {
+        throw new ToolError(fail("invalid_arguments", "region needs finite x, y and positive w, h."));
+      }
+      region = { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
+    }
+    const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
+    const live = Object.values(doc.nodes).filter(isLive);
+    const states = await Promise.all(live.map((n) => (doc.queries[n.queryId] ? this.host.liveRead(doc.queries[n.queryId]) : null)));
+    const labels = Object.fromEntries(live.map((n, i) => [n.id, describeLive(n, states[i] ?? undefined)]));
+    return snapshot(doc, region, max, labels);
   }
 
   private async liveNode(args: Record<string, unknown>) {
@@ -269,10 +269,8 @@ export class AgentDispatcher {
       if (op?.op === "add_query" && typeof op.connectionId === "string") connections.add(op.connectionId);
       if (op?.op === "update_query" && typeof op.id === "string" && doc.queries[op.id]) connections.add(doc.queries[op.id].connectionId);
     }
-    for (const c of connections) {
-      const list = await this.host.operations(c).catch(() => []);
-      for (const o of list) out.set(`${c}/${o.id}`, o.parameters);
-    }
+    const lists = await Promise.all([...connections].map(async (c) => [c, await this.host.operations(c).catch(() => [])] as const));
+    for (const [c, list] of lists) for (const o of list) out.set(`${c}/${o.id}`, o.parameters);
     return out;
   }
 

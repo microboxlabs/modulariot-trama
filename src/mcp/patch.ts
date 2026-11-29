@@ -215,7 +215,7 @@ export function planPatch(
         const known = new Set(keysOf(kindOf(kind)!));
         base = "spec" in mapped ? mapped.spec : Object.fromEntries(Object.entries(current.spec).filter(([k, x]) => known.has(k) && x !== null));
       }
-      const r = parseSpec(kind, { ...base, ...((v.spec as Record<string, unknown>) ?? {}) });
+      const r = parseSpec(kind, { ...base, ...(v.spec as Record<string, unknown> | undefined) });
       if ("problem" in r) {
         fail("invalid_spec", `view.spec for ${kind}: ${r.problem}`);
         return undefined;
@@ -386,49 +386,53 @@ export function planPatch(
   return { plan: { steps, created: Object.fromEntries(refs) } };
 }
 
+function applyStep(draft: BoardDoc, s: Resolved, nextZ: () => number, released: Set<string>) {
+  switch (s.op) {
+    case "add_node":
+      draft.nodes[s.node.id] = { ...s.node, z: nextZ() };
+      break;
+    case "update_node": {
+      const n = draft.nodes[s.id];
+      if (s.fields.queryId && n.queryId) released.add(n.queryId);
+      Object.assign(n, s.fields);
+      if (s.text !== undefined) n.spec.text = s.text;
+      break;
+    }
+    case "remove_node": {
+      const q = draft.nodes[s.id].queryId;
+      if (q) released.add(q);
+      delete draft.nodes[s.id];
+      for (const [id, e] of Object.entries(draft.edges)) if (e.from === s.id || e.to === s.id) delete draft.edges[id];
+      break;
+    }
+    case "add_edge":
+      draft.edges[s.edge.id] = s.edge;
+      break;
+    case "remove_edge":
+      delete draft.edges[s.id];
+      break;
+    case "add_query":
+      draft.queries[s.id] = s.query;
+      break;
+    case "update_query": {
+      const q = draft.queries[s.id];
+      if (s.parameters) q.parameters = s.parameters;
+      if (s.everySeconds !== undefined) q.refresh.everySeconds = s.everySeconds;
+      break;
+    }
+    case "remove_query":
+      delete draft.queries[s.id];
+      break;
+    case "set_title":
+      draft.title = s.title;
+      break;
+  }
+}
+
 export function applyPlan(draft: BoardDoc, plan: Plan) {
   let z = topZ(draft);
   const released = new Set<string>();
-  for (const s of plan.steps) {
-    switch (s.op) {
-      case "add_node":
-        draft.nodes[s.node.id] = { ...s.node, z: ++z };
-        break;
-      case "update_node": {
-        const n = draft.nodes[s.id];
-        if (s.fields.queryId && n.queryId) released.add(n.queryId);
-        Object.assign(n, s.fields);
-        if (s.text !== undefined) n.spec.text = s.text;
-        break;
-      }
-      case "remove_node":
-        if (draft.nodes[s.id].queryId) released.add(draft.nodes[s.id].queryId!);
-        delete draft.nodes[s.id];
-        for (const [id, e] of Object.entries(draft.edges)) if (e.from === s.id || e.to === s.id) delete draft.edges[id];
-        break;
-      case "add_query":
-        draft.queries[s.id] = s.query;
-        break;
-      case "update_query": {
-        const q = draft.queries[s.id];
-        if (s.parameters) q.parameters = s.parameters;
-        if (s.everySeconds !== undefined) q.refresh.everySeconds = s.everySeconds;
-        break;
-      }
-      case "remove_query":
-        delete draft.queries[s.id];
-        break;
-      case "add_edge":
-        draft.edges[s.edge.id] = s.edge;
-        break;
-      case "remove_edge":
-        delete draft.edges[s.id];
-        break;
-      case "set_title":
-        draft.title = s.title;
-        break;
-    }
-  }
+  for (const s of plan.steps) applyStep(draft, s, () => ++z, released);
   const used = new Set(Object.values(draft.nodes).map((n) => n.queryId));
   for (const id of released) if (!used.has(id)) delete draft.queries[id];
 }

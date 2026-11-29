@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type LiveNode, type ParameterValue } from "../../board/document";
 import type { BoardStore } from "../../board/store";
 import { shownStatus, STATUS_LABEL, type LiveClient, type QueryState } from "../../live/client";
@@ -47,6 +47,18 @@ export function QueryChip({ node, query, state, connection, operation, expanded,
   const when = state?.readingAt ? ago(Date.parse(state.readingAt), now) : STATUS_LABEL[status];
   const [every, setEvery] = useState(String(query?.refresh.everySeconds ?? ""));
   const [copied, setCopied] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const keep = (e: Event) => e.stopPropagation();
+    el.addEventListener("keydown", keep);
+    el.addEventListener("pointerdown", keep);
+    return () => {
+      el.removeEventListener("keydown", keep);
+      el.removeEventListener("pointerdown", keep);
+    };
+  }, []);
   useEffect(() => setEvery(String(query?.refresh.everySeconds ?? "")), [query?.refresh.everySeconds]);
 
   const editQuery = (fn: (q: BoardQuery) => void) =>
@@ -77,8 +89,7 @@ export function QueryChip({ node, query, state, connection, operation, expanded,
   else if (next !== null && status !== "cargando") schedule = ` · próxima en ${next} s`;
 
   return (
-    <div className={expanded ? "qchip open" : "qchip"} data-node={node.id} data-status={status} onKeyDown={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={root} className={expanded ? "qchip open" : "qchip"} data-node={node.id} data-status={status}>
       <button className="qchip-head" aria-expanded={expanded} onClick={onToggle} title={expanded ? "Ocultar consulta" : "Mostrar consulta"}>
         <span className="qdot" aria-hidden="true" />
         <span className="qname">{name}</span>

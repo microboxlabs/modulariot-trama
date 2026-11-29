@@ -35,7 +35,7 @@ describe("LiveClient", () => {
 
   it("watches one key for equal queries, with the shortest interval and any visibility", async () => {
     const f = fake();
-    const live = new LiveClient(f.transport);
+    const live = LiveClient.create(f.transport);
     live.setDoc(board());
     live.setVisible(["q1"]);
     await vi.advanceTimersByTimeAsync(200);
@@ -48,7 +48,7 @@ describe("LiveClient", () => {
 
   it("keeps the rows it has when an update brings none", async () => {
     const f = fake();
-    const live = new LiveClient(f.transport);
+    const live = LiveClient.create(f.transport);
     const doc = board();
     live.setDoc(doc);
     await vi.advanceTimersByTimeAsync(200);

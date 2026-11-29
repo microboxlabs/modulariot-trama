@@ -18,7 +18,9 @@ export interface ColumnProfile {
   distinct: number;
 }
 
-const DATE_TEXT = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+const SHORT_OFFSET = /([+-]\d{2})(\d{2})?$/;
 const NUMBER_TEXT = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
 /** Numbers, and decimals that arrive as text ("12.50"). */
@@ -33,8 +35,10 @@ export function toNumber(v: unknown): number | null {
 export function toTime(v: unknown): number | null {
   if (typeof v !== "string") return null;
   const s = v.trim();
-  if (!DATE_TEXT.test(s)) return null;
-  const iso = s.length === 10 ? `${s}T00:00:00` : s.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00").replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  let iso: string;
+  if (DATE_ONLY.test(s)) iso = `${s}T00:00:00`;
+  else if (DATE_TIME.test(s)) iso = s.replace(" ", "T").replace(SHORT_OFFSET, (_, h: string, m?: string) => `${h}:${m ?? "00"}`);
+  else return null;
   const ms = Date.parse(iso);
   return Number.isNaN(ms) ? null : ms;
 }
@@ -53,6 +57,12 @@ export function decimalsOf(v: unknown): number {
 
 const SAMPLE = 200;
 
+/** A cell as text; lists and objects as JSON. */
+export function cellText(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  return typeof v === "object" ? JSON.stringify(v) : String(v as string | number | boolean);
+}
+
 /** Column types from a sample of rows: a column is temporal or numeric when most non-empty values parse. */
 export function profile(r: Pick<Reading, "columns" | "rows">): ColumnProfile[] {
   const rows = r.rows.length > SAMPLE ? r.rows.slice(-SAMPLE) : r.rows;
@@ -63,7 +73,7 @@ export function profile(r: Pick<Reading, "columns" | "rows">): ColumnProfile[] {
       const v = row[name];
       if (v === null || v === undefined || v === "") continue;
       filled++;
-      if (seen.size <= 50) seen.add(String(v));
+      if (seen.size <= 50) seen.add(cellText(v));
       if (toTime(v) !== null) times++;
       else if (toNumber(v) !== null) numbers++;
     }
@@ -88,7 +98,7 @@ export function detectRoles(r: Pick<Reading, "columns" | "rows">): Roles {
   const value = cols.find((c) => c.type === "number")?.name;
   let series: string | undefined;
   if (time) {
-    const stamps = new Set(r.rows.map((row) => String(row[time])));
+    const stamps = new Set(r.rows.map((row) => cellText(row[time])));
     if (stamps.size < r.rows.length) series = cols.find((c) => c.type === "text" && c.distinct > 1 && c.distinct <= 12)?.name;
   }
   return { time, value, series };

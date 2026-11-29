@@ -297,7 +297,7 @@ function Workspace({
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const visibleBoard = doc?.id;
-  const live = useMemo(() => new LiveClient(createTransport(desktop)), [desktop]);
+  const live = useMemo(() => LiveClient.create(createTransport(desktop)), [desktop]);
   useEffect(() => () => live.dispose(), [live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
   const [liveDialog, setLiveDialog] = useState<{ nodeId?: string } | null>(null);

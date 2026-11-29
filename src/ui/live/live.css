@@ -63,6 +63,6 @@
 .kind-tile:disabled { opacity: 0.45; cursor: default; }
 .kind-tile small { display: block; font-weight: 400; color: var(--muted); font-size: 11.5px; }
 .kind-tile svg { flex: none; color: var(--muted); }
-.live-probe { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.live-probe { display: block; margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
 .live-probe.bad { color: var(--danger); }
 .live-form .signin { align-self: flex-start; padding: 0 16px; }

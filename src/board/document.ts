@@ -38,7 +38,7 @@ export const isLive = (n: BoardNode | undefined): n is LiveNode =>
 
 /** Same reference, same key: nodes and boards that read the same rows share one run. */
 export function queryKey(q: Pick<BoardQuery, "connectionId" | "operationId" | "parameters">): string {
-  const params = Object.keys(q.parameters).sort().map((k) => [k, q.parameters[k]]);
+  const params = Object.keys(q.parameters).sort((a, b) => a.localeCompare(b)).map((k) => [k, q.parameters[k]]);
   return JSON.stringify([q.connectionId, q.operationId, params]);
 }
 

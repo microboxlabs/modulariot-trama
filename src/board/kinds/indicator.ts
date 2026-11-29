@@ -74,6 +74,39 @@ function change(m: IndicatorModel): { text: string; sign: number } | null {
   return { text: `${arrow} ${plus}${formatNumber(Math.abs(d), m.decimals)}${pct}`, sign };
 }
 
+/** The label above the value in far view; returns the height it took. */
+function drawFarLabel(ctx: CanvasRenderingContext2D, s: IndicatorSpec, f: Frame, pad: number, y: number): number {
+  const labelSize = clamp(f.h * 0.11, 10, 40);
+  ctx.font = font(labelSize, 600);
+  ctx.fillStyle = THEME.muted;
+  ctx.textBaseline = "top";
+  ctx.fillText(fit(ctx, kind.title(s), f.w - pad * 2 - labelSize), pad, y);
+  return labelSize * 1.35;
+}
+
+/** The number, its unit and the accent line after a change. */
+function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec, at: { x: number; y: number; size: number; max: number }, flash: number): void {
+  const { x, y, size } = at;
+  ctx.font = font(size, 650);
+  ctx.textBaseline = "top";
+  ctx.fillStyle = THEME.ink;
+  const shown = fit(ctx, text, at.max);
+  ctx.fillText(shown, x, y);
+  const nw = ctx.measureText(shown).width;
+  if (s.unit) {
+    ctx.font = font(size * 0.42, 600);
+    ctx.fillStyle = THEME.muted;
+    ctx.fillText(s.unit, x + nw + size * 0.12, y + size * 0.45);
+  }
+  if (flash > 0) {
+    ctx.save();
+    ctx.globalAlpha *= flash;
+    ctx.fillStyle = THEME.accent;
+    ctx.fillRect(x, y + size * 1.02, nw, Math.max(2, size * 0.04));
+    ctx.restore();
+  }
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec, f: Frame): boolean {
   const b = f.body;
   if (m.missing) {
@@ -83,14 +116,7 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
   const far = f.lod === "far";
   const pad = far ? Math.max(10, f.h * 0.08) : 14;
   let y = b.y + (far ? pad : 4);
-  if (far) {
-    const labelSize = clamp(f.h * 0.11, 10, 40);
-    ctx.font = font(labelSize, 600);
-    ctx.fillStyle = THEME.muted;
-    ctx.textBaseline = "top";
-    ctx.fillText(fit(ctx, kind.title(s), f.w - pad * 2 - labelSize), pad, y);
-    y += labelSize * 1.35;
-  }
+  if (far) y += drawFarLabel(ctx, s, f, pad, y);
   if (m.value === null) {
     message(ctx, "Sin datos", b.x, y, b.w, b.y + b.h - y, far ? clamp(f.h * 0.12, 12, 40) : 12);
     return false;
@@ -100,32 +126,14 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
   const spark = m.spark.length > 1;
   const room = b.y + b.h - y - (spark ? b.h * 0.26 : 0) - (far ? pad : 22);
   const size = clamp(Math.min(room * 0.8, (b.w - pad * 2) * 0.22), 12, 200);
-  const number = formatNumber(shown, m.decimals);
-  ctx.font = font(size, 650);
-  ctx.textBaseline = "top";
-  ctx.fillStyle = THEME.ink;
-  const text = fit(ctx, number, b.w - pad * 2);
-  ctx.fillText(text, b.x + pad, y);
-  const nw = ctx.measureText(text).width;
-  if (s.unit) {
-    ctx.font = font(size * 0.42, 600);
-    ctx.fillStyle = THEME.muted;
-    ctx.fillText(s.unit, b.x + pad + nw + size * 0.12, y + size * 0.45);
-  }
   const flash = f.reduced ? 0 : clamp(1 - (f.t - m.changedAt) / FLASH_S, 0, 1);
-  if (flash > 0) {
-    ctx.globalAlpha *= flash;
-    ctx.fillStyle = THEME.accent;
-    ctx.fillRect(b.x + pad, y + size * 1.02, nw, Math.max(2, size * 0.04));
-    ctx.globalAlpha /= flash;
-  }
+  drawValue(ctx, formatNumber(shown, m.decimals), s, { x: b.x + pad, y, size, max: b.w - pad * 2 }, flash);
   y += size * 1.12;
   const c = change(m);
   if (c) {
-    const cs = far ? clamp(size * 0.28, 10, 48) : 11.5;
-    ctx.font = font(cs, 600);
+    ctx.font = font(far ? clamp(size * 0.28, 10, 48) : 11.5, 600);
     ctx.fillStyle = changeColor(c.sign);
-    ctx.fillText(fit(ctx, far ? c.text : `${c.text} vs. lectura anterior`, b.w - pad * 2), b.x + pad, y);
+    ctx.fillText(fit(ctx, far ? c.text : c.text + " vs. lectura anterior", b.w - pad * 2), b.x + pad, y);
   }
   if (spark) {
     const box = { x: b.x + pad, y: b.y + b.h - b.h * 0.24 - (far ? pad * 0.5 : 6), w: b.w - pad * 2, h: b.h * 0.22 };
@@ -155,6 +163,7 @@ export const kind: LiveKind<IndicatorSpec, IndicatorModel> = {
     if (m.value === null) return `${name}: sin datos.`;
     const c = change(m);
     const at = m.at !== null ? ` (${formatTime(m.at)})` : "";
-    return `${name}: ${withUnit(formatNumber(m.value, m.decimals), s)}${c ? `, ${c.text} frente a la lectura anterior` : ""}${at}.`;
+    const delta = c ? ", " + c.text + " frente a la lectura anterior" : "";
+    return `${name}: ${withUnit(formatNumber(m.value, m.decimals), s)}${delta}${at}.`;
   },
 };

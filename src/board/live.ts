@@ -26,7 +26,7 @@ export interface LiveEntry {
 
 export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number): LiveEntry {
   let e = prev;
-  if (!e || e.view !== n.view) {
+  if (e?.view !== n.view) {
     const kind = kindOf(n.view.kind);
     const parsed = parseSpec(n.view.kind, n.view.spec);
     e = { view: n.view, kind, model: null, changedAt: -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
@@ -39,12 +39,17 @@ export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Rea
   return e;
 }
 
+function stateTail(status: LiveStatus, state: QueryState | undefined): string {
+  if (status === "vivo") return "";
+  const when = state?.readingAt ? ", lectura " + ago(Date.parse(state.readingAt)) : "";
+  return ` Estado: ${STATUS_LABEL[status].toLowerCase()}${when}.`;
+}
+
 /** Text for the agent and assistive tech: the kind's summary plus the state when it is not live. */
 export function describeLive(n: LiveNode, state: QueryState | undefined, entry?: LiveEntry): string {
   const e = entry ?? syncEntry(undefined, n, state?.reading, 0);
   if (!e.kind || !e.spec) return `Nodo vivo con una vista inválida: ${e.problem ?? n.view.kind}.`;
-  const status = shownStatus(state);
-  const tail = status === "vivo" ? "" : ` Estado: ${STATUS_LABEL[status].toLowerCase()}${state?.readingAt ? `, lectura ${ago(Date.parse(state.readingAt))}` : ""}.`;
+  const tail = stateTail(shownStatus(state), state);
   if (!e.reading) return `${e.kind.label} «${e.kind.title(e.spec)}»: sin lectura todavía.${tail}`;
   return e.kind.summary(e.model, e.spec) + tail;
 }
@@ -114,53 +119,62 @@ function dot(ctx: CanvasRenderingContext2D, status: LiveStatus, x: number, y: nu
   return loading || pulsing;
 }
 
+function dashedBorder(ctx: CanvasRenderingContext2D, o: LiveDraw) {
+  ctx.save();
+  ctx.setLineDash([4 * o.px, 4 * o.px]);
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.35)`;
+  ctx.lineWidth = o.px;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, o.w, o.h, 12);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Blocks and the state dot only, when text would be too small to read. */
+function drawTiny(ctx: CanvasRenderingContext2D, status: LiveStatus, o: LiveDraw, changedAt: number): boolean {
+  ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
+  ctx.fillRect(14, o.h * 0.3, o.w * 0.5, o.h * 0.18);
+  ctx.fillRect(14, o.h * 0.62, o.w - 28, o.h * 0.2);
+  const r = Math.min(Math.max(5, 5 * o.px), Math.min(o.w, o.h) * 0.14);
+  return dot(ctx, status, o.w - r * 1.8, r * 1.8, r, o, changedAt);
+}
+
+function statusText(status: LiveStatus, state: QueryState | undefined): string {
+  if (status === "atrasado" && state?.readingAt) return `${STATUS_LABEL[status]} · ${ago(Date.parse(state.readingAt))}`;
+  return STATUS_LABEL[status];
+}
+
+/** Title, state label and dot in near view. */
+function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw): boolean {
+  const title = e.kind && e.spec ? e.kind.title(e.spec) : "Vista inválida";
+  let right = o.w - 26;
+  ctx.textBaseline = "middle";
+  if (status !== "vivo") {
+    ctx.font = font(10.5, 500);
+    const label = statusText(status, state);
+    const lw = ctx.measureText(label).width;
+    ctx.fillStyle = status === "error" || status === "falta_credencial" ? THEME.danger : THEME.muted;
+    ctx.fillText(label, right - lw, HEADER_H / 2 + 1);
+    right -= lw + 10;
+  }
+  ctx.font = font(12, 600);
+  ctx.fillStyle = THEME.ink;
+  ctx.fillText(fit(ctx, title, right - 14), 14, HEADER_H / 2 + 1);
+  return dot(ctx, status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt);
+}
+
 /** Draws a live node's content over its card; returns true while it animates. */
 export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: QueryState | undefined, o: LiveDraw): boolean {
   const f = frameOf(o);
   const status = shownStatus(state);
-  const dim = status === "atrasado" || status === "sin_conexion" || (status === "error" && !!e.reading);
-  let busy = false;
+  if (status === "sin_conexion") dashedBorder(ctx, o);
+  if (o.k * 12 < 4) return drawTiny(ctx, status, o, e.changedAt);
 
-  if (status === "sin_conexion") {
-    ctx.save();
-    ctx.setLineDash([4 * o.px, 4 * o.px]);
-    ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.35)`;
-    ctx.lineWidth = o.px;
-    ctx.beginPath();
-    ctx.roundRect(0, 0, o.w, o.h, 12);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  if (o.k * 12 < 4) {
-    ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
-    ctx.fillRect(14, o.h * 0.3, o.w * 0.5, o.h * 0.18);
-    ctx.fillRect(14, o.h * 0.62, o.w - 28, o.h * 0.2);
-    const r = Math.min(Math.max(5, 5 * o.px), Math.min(o.w, o.h) * 0.14);
-    return dot(ctx, status, o.w - r * 1.8, r * 1.8, r, o, e.changedAt) || busy;
-  }
-
-  if (f.lod === "near") {
-    ctx.font = font(12, 600);
-    ctx.fillStyle = THEME.ink;
-    ctx.textBaseline = "middle";
-    const title = e.kind && e.spec ? e.kind.title(e.spec) : "Vista inválida";
-    let right = o.w - 26;
-    if (status !== "vivo") {
-      ctx.font = font(10.5, 500);
-      const label = status === "atrasado" && state?.readingAt ? `${STATUS_LABEL[status]} · ${ago(Date.parse(state.readingAt))}` : STATUS_LABEL[status];
-      const lw = ctx.measureText(label).width;
-      ctx.fillStyle = status === "error" || status === "falta_credencial" ? THEME.danger : THEME.muted;
-      ctx.fillText(label, right - lw, HEADER_H / 2 + 1);
-      right -= lw + 10;
-      ctx.font = font(12, 600);
-      ctx.fillStyle = THEME.ink;
-    }
-    ctx.fillText(fit(ctx, title, right - 14), 14, HEADER_H / 2 + 1);
-    busy = dot(ctx, status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt) || busy;
-  } else {
+  let busy: boolean;
+  if (f.lod === "near") busy = drawHeader(ctx, e, status, state, o);
+  else {
     const r = clamp(5 * o.px, 4, Math.min(o.w, o.h) * 0.08);
-    busy = dot(ctx, status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt) || busy;
+    busy = dot(ctx, status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
   }
 
   if (!e.kind || !e.spec) {
@@ -171,6 +185,7 @@ export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: Que
     message(ctx, waitingText(status, state), f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12);
     return busy;
   }
+  const dim = status === "atrasado" || status === "sin_conexion" || status === "error";
   ctx.save();
   if (dim) ctx.globalAlpha *= 0.55;
   ctx.beginPath();

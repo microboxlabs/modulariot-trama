@@ -204,7 +204,6 @@ export class BoardView {
   private hitKey: string | null = null;
   private liveBusy = false;
   private frameDt = 0.016;
-  private shownQueries = new Set<string>();
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
   /** A live node asked for its menu (right click) at client coordinates. */
@@ -1380,10 +1379,7 @@ export class BoardView {
       this.drawAnimated(n, a, easeOutCubic(enter), scale, lifted.has(n.id) && g.kind === "move");
     }
 
-    if (shown.size !== this.shownQueries.size || [...shown].some((q) => !this.shownQueries.has(q))) {
-      this.shownQueries = shown;
-      this.live?.setVisible(shown);
-    }
+    this.live?.setVisible(shown);
 
     this.worldTransform();
     this.drawHandles();

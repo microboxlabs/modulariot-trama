@@ -27,6 +27,10 @@ function coerce(p: OperationParameter, raw: string): ParameterValue | undefined 
   return s;
 }
 
+function keptSeries(series: string | undefined, names: Set<string>): string | undefined {
+  return series && names.has(series) ? series : undefined;
+}
+
 function describeProbe(chosen: boolean, noConnections: boolean, ready: boolean, probe: { reading?: Reading; error?: string; busy: boolean }): string {
   if (!chosen) return noConnections ? "Primero crea una conexión y una operación en Ajustes › Conexiones." : "";
   if (!ready) return "Completa los parámetros obligatorios.";
@@ -116,7 +120,7 @@ export function LiveNodeDialog({ store, view, nodeId, onClose }: Readonly<Props>
     setRoles((r) => ({
       time: r.time && names.has(r.time) ? r.time : found.time,
       value: r.value && names.has(r.value) ? r.value : found.value,
-      series: r.series && names.has(r.series) ? r.series : editing ? undefined : found.series,
+      series: keptSeries(r.series, names) ?? (editing ? undefined : found.series),
     }));
   }, [probe.reading, editing]);
 
@@ -162,14 +166,14 @@ export function LiveNodeDialog({ store, view, nodeId, onClose }: Readonly<Props>
       <form className="live-form" onSubmit={submit}>
         <div className="row">
           <label>
-            Conexión
+            <span>Conexión</span>
             <select value={connectionId} disabled={!!editing} onChange={(e) => setConnectionId(e.target.value)} data-autofocus="">
               <option value="">{connections ? "Elige una conexión" : "Cargando…"}</option>
               {connections?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </label>
           <label>
-            Operación
+            <span>Operación</span>
             <select value={operationId} disabled={!!editing || !operations} onChange={(e) => setOperationId(e.target.value)}>
               <option value="">{operations?.length === 0 ? "Sin operaciones" : "Elige una operación"}</option>
               {operations?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -180,14 +184,14 @@ export function LiveNodeDialog({ store, view, nodeId, onClose }: Readonly<Props>
           <div className="row">
             {declared.map((p) => (
               <label key={p.name}>
-                {p.name}{p.required ? "" : " (opcional)"}
+                <span>{p.name}{p.required ? "" : " (opcional)"}</span>
                 <input value={params[p.name] ?? ""} disabled={!!editing} inputMode={p.type === "number" ? "decimal" : undefined}
                   onChange={(e) => setParams((x) => ({ ...x, [p.name]: e.target.value }))} placeholder={p.type} />
               </label>
             ))}
           </div>
         )}
-        {(probeText || connError) && <p className={probe.error || connError ? "live-probe bad" : "live-probe"} role="status">{connError ?? probeText}</p>}
+        {(probeText || connError) && <output className={probe.error || connError ? "live-probe bad" : "live-probe"}>{connError ?? probeText}</output>}
 
         <div className="kind-pick" role="radiogroup" aria-label="Vista">
           {KINDS.map((k) => (
@@ -205,7 +209,7 @@ export function LiveNodeDialog({ store, view, nodeId, onClose }: Readonly<Props>
         <div className={kind.roles.length === 3 ? "row three" : "row"}>
           {kind.roles.map((r) => (
             <label key={r.id}>
-              {r.label}{r.required ? "" : " (opcional)"}
+              <span>{r.label}{r.required ? "" : " (opcional)"}</span>
               <select value={roles[r.id] ?? ""} disabled={!probe.reading} onChange={(e) => setRoles((x) => ({ ...x, [r.id]: e.target.value || undefined }))}>
                 <option value="">{r.required ? "Elige una columna" : "Ninguna"}</option>
                 {candidates(r.type).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
@@ -216,16 +220,16 @@ export function LiveNodeDialog({ store, view, nodeId, onClose }: Readonly<Props>
 
         <div className="row three">
           <label>
-            Etiqueta
+            <span>Etiqueta</span>
             <input value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} placeholder={roles.value ?? "Nombre en el nodo"} />
           </label>
           <label>
-            Unidad
+            <span>Unidad</span>
             <input value={unit} maxLength={16} onChange={(e) => setUnit(e.target.value)} placeholder="°C, kW, …" />
           </label>
           {!editing && (
             <label>
-              Actualizar cada (s)
+              <span>Actualizar cada (s)</span>
               <input value={every} inputMode="numeric" onChange={(e) => setEvery(e.target.value)} />
             </label>
           )}

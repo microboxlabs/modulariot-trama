@@ -218,9 +218,9 @@ describe("live nodes through the dispatcher", () => {
     const nodeId = (patched.created as Record<string, string>).n;
     const read = ok(await call("live_node_read", { boardId, nodeId }));
     expect(read).toMatchObject({ status: "vivo", columns: ["ts", "v"], rowCount: 80, truncated: true });
-    expect((read.rows as unknown[]).length).toBe(50);
+    expect(read.rows as unknown[]).toHaveLength(50);
     expect(read.summary).toMatch(/^Indicador «v»: 79/);
-    expect((ok(await call("live_node_read", { boardId, nodeId, limit: 500 })).rows as unknown[]).length).toBe(80);
+    expect(ok(await call("live_node_read", { boardId, nodeId, limit: 500 })).rows as unknown[]).toHaveLength(80);
     expect(code(await call("live_node_read", { boardId, nodeId, secret: 1 }))).toBe("invalid_arguments");
     expect(code(await call("live_node_read", { boardId, nodeId: "n_nope" }))).toBe("node_not_found");
     const got = ok(await call("board_get", { boardId }));

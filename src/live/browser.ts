@@ -34,7 +34,10 @@ export function browserTransport(): LiveTransport {
   const run = async (key: string) => {
     const e = entries.get(key);
     if (!e) return;
-    if (!e.state.reading && e.state.status !== "cargando") emit((e.state = { ...e.state, status: "cargando" }));
+    if (!e.state.reading && e.state.status !== "cargando") {
+      e.state = { ...e.state, status: "cargando" };
+      emit(e.state);
+    }
     let next: LiveUpdate;
     try {
       const r = await localServer().runOperation(e.q.connectionId, e.q.operationId, e.q.parameters, 5000);
