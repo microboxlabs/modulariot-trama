@@ -9,6 +9,7 @@ pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("GET", "/healthz", "none"),
     ("GET", "/api/info", "none"),
     ("GET", "/api/me", "session"),
+    ("GET", "/api/organizations", "session"),
     ("PUT", "/api/assets/{name}", "session"),
     ("POST", "/api/shares", "session"),
     ("GET", "/api/shares", "session"),

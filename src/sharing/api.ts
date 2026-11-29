@@ -1,6 +1,6 @@
 // HTTP client of the sharing server (SHARING.md). Secrets never pass here: publishing with credentials runs natively.
 import type { BoardDoc } from "../board/document";
-import type { ApiError, DirectoryEntry, ErrorCode, GeneralAccess, Identity, Info, Invitees, ListScope, ShareDetail, SharePage, Ticket, View } from "./contract";
+import type { ApiError, DirectoryEntry, ErrorCode, GeneralAccess, Identity, Info, Invitees, ListScope, Organization, ShareDetail, SharePage, Ticket, View } from "./contract";
 
 export class ShareError extends Error {
   constructor(
@@ -24,6 +24,7 @@ export interface SharingApi {
   readonly base: string;
   info(): Promise<Info>;
   me(): Promise<Identity>;
+  organizations(): Promise<Organization[]>;
   list(scope: ListScope, page?: { cursor?: string | null; limit?: number }): Promise<SharePage>;
   /** The owner's share of a local board, or null. */
   shareOf(boardId: string): Promise<SharePage["items"][number] | null>;
@@ -75,6 +76,7 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
     base: root,
     info: () => json("GET", "/api/info"),
     me: () => json("GET", "/api/me"),
+    organizations: async () => (await json<{ items: Organization[] }>("GET", "/api/organizations")).items,
     list: (scope, page = {}) => {
       const q = new URLSearchParams({ scope, limit: String(page.limit ?? 20) });
       if (page.cursor) q.set("cursor", page.cursor);

@@ -1,4 +1,4 @@
-//! Verifies OIDC access tokens (RS256 only) against the issuer's JWKS, or
+//! Verifies OIDC tokens (RS256 only; the apps send ID tokens) against the issuer's JWKS, or
 //! against the key of the development issuer, and maps claims to an identity.
 
 use crate::config::Config;
@@ -36,7 +36,7 @@ pub struct Identity {
     pub token: Token,
 }
 
-/// The access token a request came with, kept in memory to call the platform as the caller. Never printed.
+/// The token a request came with, kept in memory to call the platform as the caller. Never printed.
 #[derive(Clone, Default, PartialEq)]
 pub struct Token(Option<Arc<str>>);
 
@@ -89,6 +89,7 @@ pub struct Verifier {
     keys: Keys,
     validation: Validation,
     names: ClaimNames,
+    parties: Vec<String>,
 }
 
 struct Jwks {
@@ -198,11 +199,11 @@ impl Jwks {
     }
 }
 
-fn validation(issuer: &str, audience: &str, leeway: u64) -> Validation {
+fn validation(issuer: &str, audiences: &[String], leeway: u64) -> Validation {
     let mut v = Validation::new(Algorithm::RS256);
     v.algorithms = vec![Algorithm::RS256];
     v.set_issuer(&[issuer]);
-    v.set_audience(&[audience]);
+    v.set_audience(audiences);
     v.leeway = leeway;
     v.validate_nbf = true;
     v.required_spec_claims = HashSet::from(["exp", "iss", "aud", "sub"].map(String::from));
@@ -213,22 +214,48 @@ fn names(config: &Config) -> ClaimNames {
     ClaimNames { tenant: config.tenant_claim.clone(), tenant_name: config.tenant_name_claim.clone(), teams: config.teams_claim.clone(), email: config.email_claim.clone(), email_verified: config.email_verified_claim.clone(), name: config.name_claim.clone() }
 }
 
+/// With parties configured: `azp` is one of them, or without `azp` the only audience is.
+fn authorized(claims: &Map<String, Value>, parties: &[String]) -> bool {
+    if parties.is_empty() {
+        return true;
+    }
+    let listed = |v: &Value| v.as_str().is_some_and(|s| parties.iter().any(|p| p == s));
+    match (claims.get("azp"), claims.get("aud")) {
+        (Some(azp), _) => listed(azp),
+        (None, Some(Value::Array(aud))) => aud.len() == 1 && listed(&aud[0]),
+        (None, Some(aud)) => listed(aud),
+        (None, None) => false,
+    }
+}
+
 impl Verifier {
     pub fn oidc(config: &Config) -> Result<Self, String> {
         let issuer = config.oidc_issuer.clone().ok_or("Set TRAMA_OIDC_ISSUER, or run with --dev-auth")?;
-        let audience = config.oidc_audience.clone().ok_or("Set TRAMA_OIDC_AUDIENCE")?;
+        let audiences = config.audiences();
+        if audiences.is_empty() {
+            return Err("Set TRAMA_OIDC_AUDIENCE to the client ids whose ID tokens are accepted".into());
+        }
+        let parties = config.authorized_parties();
+        if let Some(viewer) = config.viewer_client_id.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            if !audiences.iter().any(|a| a == viewer) {
+                return Err("TRAMA_OIDC_AUDIENCE must list TRAMA_OIDC_VIEWER_CLIENT_ID: the web viewer signs in with an ID token for that client".into());
+            }
+            if !parties.is_empty() && !parties.iter().any(|p| p == viewer) {
+                return Err("TRAMA_OIDC_AUTHORIZED_PARTIES must list TRAMA_OIDC_VIEWER_CLIENT_ID".into());
+            }
+        }
         https(&issuer, "TRAMA_OIDC_ISSUER")?;
         if let Some(u) = &config.oidc_jwks_url {
             https(u, "TRAMA_OIDC_JWKS_URL")?;
         }
         let http = reqwest::Client::builder().timeout(FETCH_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
         let jwks = Jwks { issuer: issuer.clone(), url: config.oidc_jwks_url.clone(), http, cached: RwLock::new(None), fetching: tokio::sync::Mutex::new(None) };
-        Ok(Self { keys: Keys::Jwks(jwks), validation: validation(&issuer, &audience, config.leeway_seconds), names: names(config) })
+        Ok(Self { keys: Keys::Jwks(jwks), validation: validation(&issuer, &audiences, config.leeway_seconds), names: names(config), parties })
     }
 
     pub fn dev(config: &Config, issuer: &DevIssuer) -> Self {
         let keys = signing_keys(&issuer.jwks());
-        Self { keys: Keys::Static(keys), validation: validation(DEV_ISSUER, DEV_AUDIENCE, config.leeway_seconds), names: names(config) }
+        Self { keys: Keys::Static(keys), validation: validation(DEV_ISSUER, &[DEV_AUDIENCE.to_string()], config.leeway_seconds), names: names(config), parties: Vec::new() }
     }
 
     pub async fn verify(&self, token: &str) -> Result<Identity, ApiError> {
@@ -243,6 +270,9 @@ impl Verifier {
         }
         .ok_or_else(ApiError::unauthenticated)?;
         let data = jsonwebtoken::decode::<Map<String, Value>>(token, &key, &self.validation).map_err(|_| ApiError::unauthenticated())?;
+        if !authorized(&data.claims, &self.parties) {
+            return Err(ApiError::unauthenticated());
+        }
         let mut who = self.identity(&data.claims).ok_or_else(ApiError::unauthenticated)?;
         who.token = Token::new(token);
         Ok(who)
@@ -335,3 +365,25 @@ impl Tickets {
 }
 
 pub type SharedVerifier = Arc<Verifier>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn claims(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn authorized_parties() {
+        let parties = vec!["app".to_string(), "visor".to_string()];
+        assert!(authorized(&claims(json!({ "aud": "x" })), &[]), "no parties configured");
+        assert!(authorized(&claims(json!({ "aud": "api", "azp": "visor" })), &parties));
+        assert!(!authorized(&claims(json!({ "aud": "visor", "azp": "other" })), &parties), "azp wins over aud");
+        assert!(authorized(&claims(json!({ "aud": "app" })), &parties));
+        assert!(authorized(&claims(json!({ "aud": ["app"] })), &parties));
+        assert!(!authorized(&claims(json!({ "aud": ["app", "visor"] })), &parties), "several audiences need azp");
+        assert!(!authorized(&claims(json!({ "aud": "other" })), &parties));
+    }
+}

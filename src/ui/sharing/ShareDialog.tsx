@@ -8,7 +8,7 @@ import type { LiveClient } from "../../live/client";
 import { ShareError, type SharingApi } from "../../sharing/api";
 import type { ApiError, DirectoryEntry, GeneralAccess, ShareDetail } from "../../sharing/contract";
 import {
-  accessOptions, COPY_LABEL, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Principal, type Problem,
+  accessOptions, COPY_LABEL, elsewhereOf, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Elsewhere, type Principal, type Problem,
 } from "../../sharing/dialog";
 import { boardFile, boardPng, exportName, saveExport } from "../../sharing/export";
 import { credentialKindLabel, firstProblem, publishLine, publishPlan, withServerProblem, type PublishPlan } from "../../sharing/plan";
@@ -91,6 +91,8 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
   const state = useSyncExternalStore(sharing.subscribe, sharing.get);
   const [share, setShare] = useState<ShareDetail | null | undefined>(undefined);
   const [published, setPublished] = useState<BoardDoc | null | undefined>(undefined);
+  const [elsewhere, setElsewhere] = useState<Elsewhere | null>(null);
+  const orgs = useSyncExternalStore(sharing.organizations.subscribe, sharing.organizations.get);
   const [tab, setTab] = useState<Tab>("share");
   const [access, setAccess] = useState<GeneralAccess>("solo_yo");
   const [pending, setPending] = useState<Principal[]>([]);
@@ -122,6 +124,9 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
     if (!api || !ready) return;
     try {
       const item = await api.shareOf(doc.id);
+      const other = elsewhereOf(item, sharing.organization(), sharing.organizations.get().list);
+      setElsewhere(other);
+      if (other) return;
       if (!item) {
         setShare(null);
         setPublished(null);
@@ -180,7 +185,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
     if (confirmUnpublish) requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>(".share-foot [data-autofocus]")?.focus());
   }, [confirmUnpublish]);
 
-  const screen = screenOf(state, share, doc, published, import.meta.env.DEV);
+  const screen = screenOf(state, share, doc, published, import.meta.env.DEV, elsewhere);
   const basePlan = useMemo(() => (live.connections ? publishPlan(doc, live.connections, allow) : null), [doc, live.connections, liveVersion, allow]); // eslint-disable-line react-hooks/exhaustive-deps
   const plan = basePlan && refusal ? withServerProblem(basePlan, refusal) : basePlan;
 
@@ -230,7 +235,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
     } catch (e) {
       if (e instanceof ShareError && e.code === "already_shared") {
         await loadShare();
-        setError({ text: "Esta pizarra ya estaba publicada. Revisa la publicación y actualízala.", link: null });
+        if (!e.details?.organization) setError({ text: "Esta pizarra ya estaba publicada. Revisa la publicación y actualízala.", link: null });
       } else if (e instanceof ShareError && basePlan && withServerProblem(basePlan, e) !== basePlan) {
         setRefusal({ code: e.code, message: e.message, details: e.details });
       } else setError(problemOf(e, org));
@@ -307,6 +312,21 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       <div className="share-message">
         <p className="share-muted">{screen.message}</p>
         <button type="button" className="secondary small" onClick={() => void sharing.load()}>Reintentar</button>
+      </div>
+    );
+  } else if (screen.kind === "elsewhere") {
+    const { name, member, slug } = screen.organization;
+    shareBody = (
+      <div className="share-message">
+        <p>Esta pizarra está publicada en {name}.</p>
+        {member ? (
+          <>
+            <p className="share-muted">Cambia a {name} para ver o actualizar la publicación. Ahora estás en {sharing.organizations.nameOf(orgs.active)}.</p>
+            <button type="button" className="signin share-wide" data-autofocus="" onClick={() => void sharing.switchOrganization(slug)}>Cambiar a {name}</button>
+          </>
+        ) : (
+          <p className="share-muted">Ya no perteneces a esa organización, así que no puedes cambiarla desde aquí.</p>
+        )}
       </div>
     );
   } else if (screen.kind === "signedOut") {

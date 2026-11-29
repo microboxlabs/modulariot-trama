@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS shares (
 );
 CREATE INDEX IF NOT EXISTS shares_by_owner ON shares (owner_scope, updated_at);
 CREATE INDEX IF NOT EXISTS shares_by_tenant ON shares (owner_tenant, general_access, updated_at);
+CREATE INDEX IF NOT EXISTS shares_by_sub_board ON shares (owner_sub, board_id);
 CREATE TABLE IF NOT EXISTS share_versions (
   share_id      TEXT NOT NULL REFERENCES shares (id) ON DELETE CASCADE,
   version       INTEGER NOT NULL,
@@ -230,6 +231,13 @@ impl Db {
 
     pub fn share_of_board(&self, scope: &str, board_id: &str) -> rusqlite::Result<Option<Share>> {
         self.db().query_row(&format!("SELECT {SHARE_COLUMNS} FROM shares WHERE owner_scope = ?1 AND board_id = ?2"), [scope, board_id], share).optional()
+    }
+
+    /// The share of `board_id` that `sub` published in another organisation than `scope`'s, newest first.
+    pub fn share_of_board_elsewhere(&self, sub: &str, board_id: &str, scope: &str) -> rusqlite::Result<Option<Share>> {
+        self.db()
+            .query_row(&format!("SELECT {SHARE_COLUMNS} FROM shares WHERE owner_sub = ?1 AND board_id = ?2 AND owner_scope <> ?3 AND owner_tenant IS NOT NULL ORDER BY updated_at DESC LIMIT 1"), [sub, board_id, scope], share)
+            .optional()
     }
 
     fn insert_version(tx: &Connection, share_id: &str, v: &Version) -> rusqlite::Result<()> {

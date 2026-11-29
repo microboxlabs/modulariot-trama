@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { readAppearance, resolve, setAppearance } from "../theme";
 import { sharingApi } from "../sharing/api";
 import type { Info } from "../sharing/contract";
 import { SharedView } from "../ui/sharing/SharedView";
 import { TramaMark } from "../ui/Logo";
-import { beginLogin, CALLBACK_PATH, completeLogin, forgetToken, keepToken, viewerToken } from "./auth";
-import { shareIdOf, type Gate } from "./gate";
+import { beginLogin, CALLBACK_PATH, completeLogin, hasSession, keepToken, SIGNED_OUT_PATH, signedOutReturn, signOut, silentAllowed, viewerToken } from "./auth";
+import { shareIdOf, signInStep, type Gate } from "./gate";
 
 const ContrastIcon = () => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -36,7 +36,7 @@ function DevSignIn({ info, onToken }: Readonly<{ info: Info; onToken: () => void
       const clean = email.trim().toLowerCase();
       if (!clean.includes("@")) return setError("Escribe un correo.");
       api.devToken({ sub: `dev:${clean}`, email: clean, name: clean.split("@")[0], tenant: clean.split("@")[1] }).then((t) => {
-        keepToken(t.accessToken, t.expiresIn);
+        keepToken(t.accessToken, Date.now() + t.expiresIn * 1000);
         onToken();
       }, (err: unknown) => setError(err instanceof Error ? err.message : String(err)));
     }}>
@@ -46,6 +46,11 @@ function DevSignIn({ info, onToken }: Readonly<{ info: Info; onToken: () => void
       {error && <p className="shared-muted" role="alert">{error}</p>}
     </form>
   );
+}
+
+function SilentSignIn({ run }: Readonly<{ run: () => void }>) {
+  useEffect(run, [run]);
+  return <p className="shared-muted" aria-busy="true">Abriendo tu sesión…</p>;
 }
 
 /** The web viewer of shared boards: `/<shareId>`, read-only, live. */
@@ -77,7 +82,13 @@ export function ViewerApp() {
     if (shareId) document.title = "Trama";
   }, [shareId]);
 
+  const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
+  const silent = useCallback(() => {
+    if (info?.login) beginLogin(info.login, path, { silent: true }).catch(fail);
+  }, [info, path, fail]);
+
   const signIn = (gate: Extract<Gate, { kind: "signIn" }>) => {
+    if (signInStep(gate, silentAllowed())) return <SilentSignIn run={silent} />;
     const lead = gate.expired ? "Tu sesión venció." : "Esta pizarra necesita una sesión.";
     if (gate.method === "dev" && info) return (
       <>
@@ -90,8 +101,7 @@ export function ViewerApp() {
         <h1>{lead}</h1>
         <p className="shared-muted">Inicia sesión con tu cuenta de ModularIoT para verla.</p>
         <button className="signin" autoFocus onClick={() => {
-          forgetToken();
-          beginLogin(info.login!, path).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+          beginLogin(info.login!, path).catch(fail);
         }}>Iniciar sesión</button>
       </>
     );
@@ -104,13 +114,15 @@ export function ViewerApp() {
   };
 
   if (error || !shareId || path === CALLBACK_PATH) {
+    const back = path === SIGNED_OUT_PATH ? signedOutReturn() : null;
     return (
       <div className="shared-gate">
         <div className="shared-gate-card">
           <TramaMark size={36} />
           {error ? <><h1>No se pudo abrir la pizarra</h1><p className="shared-muted">{error}</p></>
             : path === CALLBACK_PATH ? <p className="shared-muted">Terminando el inicio de sesión…</p>
-              : <><h1>No encontramos esta pizarra</h1><p className="shared-muted">Revisa el enlace.</p></>}
+              : path === SIGNED_OUT_PATH ? <><h1>Cerraste la sesión</h1>{back && <a className="signin" href={back}>Volver a la pizarra</a>}</>
+                : <><h1>No encontramos esta pizarra</h1><p className="shared-muted">Revisa el enlace.</p></>}
         </div>
       </div>
     );
@@ -129,6 +141,9 @@ export function ViewerApp() {
       actions={
         <>
           <a href={`trama://share/${shareId}`} title="Abrir en la app de Trama (próximamente)">Abrir en Trama</a>
+          {hasSession() && (info.login || info.devAuth) && (
+            <button type="button" onClick={() => signOut(info.login, path).catch(fail)}>Cerrar sesión</button>
+          )}
           <ThemeButton />
         </>
       }

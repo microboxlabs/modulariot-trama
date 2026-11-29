@@ -4,7 +4,7 @@ import { ShareError, type SharingApi } from "./api";
 import type { RevokedReason } from "./contract";
 
 /** `shutdown` is not an end: the server restarts and the feed reconnects. */
-export type EndReason = Exclude<RevokedReason, "shutdown"> | "expired" | "unauthenticated" | "forbidden" | "not_found";
+export type EndReason = Exclude<RevokedReason, "shutdown"> | "expired" | "unverified" | "unauthenticated" | "forbidden" | "not_found";
 
 export type FeedStatus =
   | { kind: "connecting" }
@@ -138,7 +138,7 @@ export class ShareFeed implements LiveTransport {
       if (reason === "shutdown") this.retry();
       else this.end(reason === "access" ? "access" : "unpublished");
     });
-    source.addEventListener("expired", () => this.end("expired"));
+    source.addEventListener("expired", (e) => this.end(data(e).reason === "unverified" ? "unverified" : "expired"));
     source.onerror = () => {
       if (this.source === source) this.retry();
     };

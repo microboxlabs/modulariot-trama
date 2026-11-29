@@ -34,7 +34,9 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_DATA_DIR` | required | Databases and files. |
 | `TRAMA_SECRET_KEY_FILE`, `TRAMA_SECRET_KEY` | required | Key (32+ characters) that encrypts uploaded credentials. Prefer the file. |
 | `TRAMA_PUBLIC_BASE_URL` | `http://127.0.0.1:8787` | Base of share links. |
-| `TRAMA_OIDC_ISSUER`, `TRAMA_OIDC_AUDIENCE` | required without `--dev-auth` | Accepted token issuer and audience. |
+| `TRAMA_OIDC_ISSUER` | required without `--dev-auth` | Accepted token issuer. |
+| `TRAMA_OIDC_AUDIENCE` | required without `--dev-auth` | Accepted `aud` values, comma separated: the client ids whose ID tokens sign in. Must list `TRAMA_OIDC_VIEWER_CLIENT_ID`. |
+| `TRAMA_OIDC_AUTHORIZED_PARTIES` | none | Accepted `azp` values, comma separated. Empty: `azp` is not checked. |
 | `TRAMA_OIDC_JWKS_URL` | from discovery | Signing keys. |
 | `TRAMA_OIDC_TENANT_CLAIM` | `org_id` | Claim with the tenant. |
 | `TRAMA_OIDC_EMAIL_CLAIM`, `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` | `email`, `email_verified` | Email used for invitations, only when verified. Empty verified claim: trust the email. |
@@ -43,7 +45,8 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_OIDC_TEAMS_CLAIM` | `teams` | Claim with the user's team ids, for team invitations. Empty: no teams. |
 | `TRAMA_IDENTITY` | `claims` | Where organisations and teams come from: `claims` (the token claims above) or `platform` (the ModularIoT platform API). See SHARING.md, Organisations. |
 | `TRAMA_DIRECTORY` | `local` with `claims`, `platform` with `platform` | Invite suggestions. See SHARING.md, `GET /api/directory`. |
-| `TRAMA_PLATFORM_URL` | required with `platform` | Base URL of the platform API. https, or http on loopback. |
+| `TRAMA_PLATFORM_URL` | required with `platform` | Base URL of the platform API. https, http on loopback, or http to a host in `TRAMA_PLATFORM_ALLOW_HTTP_HOSTS`. |
+| `TRAMA_PLATFORM_ALLOW_HTTP_HOSTS` | none | Cluster-internal hosts or `.svc` / `.svc.cluster.local` suffixes the platform URL may reach over plain http. Tokens cross that hop unencrypted. See SHARING.md, Organisations. |
 | `TRAMA_PLATFORM_CACHE_SECONDS` | `300` | How long a membership, member list or team list is kept. A member who leaves loses access within this time. |
 | `TRAMA_PLATFORM_CACHE_ENTRIES` | `10000` | Memberships kept at most. Member and team lists: one sixteenth, at least 16. |
 | `TRAMA_PLATFORM_TIMEOUT_SECONDS` | `5` | Timeout of each platform request. |
@@ -54,12 +57,15 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_CORS_ORIGINS` | none | Allowed browser origins, comma separated. |
 | `TRAMA_ALLOW_NETWORKS` | none | CIDR ranges uploaded connections may reach although private. |
 | `TRAMA_STATIC_DIR` | none | Web viewer bundle; `/<shareId>` serves its `index.html`. |
-| `TRAMA_OIDC_VIEWER_CLIENT_ID`, `TRAMA_OIDC_VIEWER_SCOPE` | none, `openid profile email` | Public client the web viewer signs in with (Authorization Code with PKCE). |
+| `TRAMA_OIDC_VIEWER_CLIENT_ID`, `TRAMA_OIDC_VIEWER_SCOPE` | none, `openid profile email` | Public client the web viewer signs in with (Authorization Code with PKCE; sends its ID token). See SHARING.md, Web viewer sign-in. |
 | `TRAMA_VIEWER_CSP` | computed per page | Replaces the viewer pages' Content-Security-Policy. |
 | `TRAMA_KEEP_VERSIONS` | `5` | Versions kept per share. |
 | `TRAMA_VIEWER_GRACE_SECONDS` | `30` | Queries keep running this long after the last viewer leaves. |
 | `TRAMA_MAX_RUNNING` | `32` | Query runs at once. |
-| `TRAMA_TRUST_PROXY` | `false` | Read the client address from `X-Forwarded-For`. |
+| `TRAMA_TRUSTED_PROXIES` | none | Proxy CIDR ranges whose `X-Forwarded-For` is read for the client address. Empty: the header is ignored. |
+| `TRAMA_TRUSTED_PROXY_HOPS` | `1` | Proxies in front of the server, counting the one that connects. See SHARING.md, Client address. |
+| `TRAMA_TRUST_PROXY` | removed | Any value other than `false` stops the server. Use `TRAMA_TRUSTED_PROXIES`. |
+| `TRAMA_SSE_HEARTBEAT_SECONDS` | `20` | Comment line interval on event streams. Keep it below the proxies' idle timeout. |
 | `TRAMA_RATE_PER_IP`, `TRAMA_WRITES_PER_MINUTE` | `20`, `60` | Rate limits. |
 | `TRAMA_LOG_FORMAT` | `text` | `json` for structured logs. `RUST_LOG` sets the level. |
 

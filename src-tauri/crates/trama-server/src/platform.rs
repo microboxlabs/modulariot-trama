@@ -104,6 +104,11 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
         map.get(key).filter(|(at, _)| at.elapsed() < self.ttl).map(|(_, v)| v.clone())
     }
 
+    /// When the entry for `key` was stored, expired or not, while it is kept.
+    pub fn stored_at(&self, key: &K) -> Option<Instant> {
+        self.lock().get(key).map(|(at, _)| *at)
+    }
+
     pub fn put(&self, key: K, value: V) {
         let mut map = self.lock();
         if map.len() >= self.cap && !map.contains_key(&key) {
@@ -136,7 +141,14 @@ pub struct Platform {
     access: Cache<Key, Option<Membership>>,
     members: Cache<Key, Arc<Vec<Member>>>,
     teams: Cache<Key, Arc<Vec<Team>>>,
-    names: Cache<String, Arc<Vec<(String, String)>>>,
+    organizations: Cache<String, Arc<Vec<Organization>>>,
+}
+
+/// One of the caller's organisations: platform slug and display name.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Organization {
+    pub slug: String,
+    pub name: String,
 }
 
 enum Reply<T> {
@@ -152,10 +164,54 @@ fn key(who: &Identity, org: &str) -> Key {
     (who.sub.clone(), org.to_string())
 }
 
+const INTERNAL_SUFFIXES: [&str; 2] = [".svc", ".svc.cluster.local"];
+
+/// A Kubernetes service name: one label (same namespace) or a name under `.svc` / `.svc.cluster.local`.
+fn cluster_internal(host: &str) -> bool {
+    let label = |l: &str| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let named = host.split('.').all(label);
+    named && (!host.contains('.') || INTERNAL_SUFFIXES.iter().any(|s| host.ends_with(s) && host.len() > s.len()))
+}
+
+/// An entry of `TRAMA_PLATFORM_ALLOW_HTTP_HOSTS`: an exact internal host, or a suffix starting with `.`.
+fn allow_entry(raw: &str) -> Result<String, String> {
+    let e = raw.trim().to_ascii_lowercase();
+    let ok = match e.strip_prefix('.') {
+        Some(rest) => INTERNAL_SUFFIXES.iter().any(|s| e.ends_with(s)) && rest.split('.').all(|l| !l.is_empty()),
+        None => cluster_internal(&e),
+    };
+    if ok {
+        Ok(e)
+    } else {
+        Err(format!("TRAMA_PLATFORM_ALLOW_HTTP_HOSTS: \"{raw}\" is not a cluster-internal name (one label, or ending in .svc or .svc.cluster.local)"))
+    }
+}
+
+/// `TRAMA_PLATFORM_URL`: https, http on loopback, or http to a cluster-internal host listed in `allow_http`.
+pub fn check_url(base: &str, allow_http: &[String]) -> Result<(), String> {
+    const WHAT: &str = "TRAMA_PLATFORM_URL";
+    let allow = allow_http.iter().filter(|e| !e.trim().is_empty()).map(|e| allow_entry(e)).collect::<Result<Vec<_>, _>>()?;
+    let url = reqwest::Url::parse(base).map_err(|_| format!("\"{base}\" is not a URL"))?;
+    let internal_http = url.scheme() == "http"
+        && url.domain().is_some_and(|host| cluster_internal(host) && allow.iter().any(|e| if e.starts_with('.') { host.ends_with(e.as_str()) } else { host == e }));
+    if internal_http {
+        if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+            return Err(format!("{WHAT} must not carry credentials or a fragment"));
+        }
+        return Ok(());
+    }
+    match dashboard_core::net::secure_url_problem(base, WHAT) {
+        Some(p) if url.scheme() == "http" => Err(format!("{p} Plain http is allowed only to a cluster-internal host listed in TRAMA_PLATFORM_ALLOW_HTTP_HOSTS.")),
+        Some(p) => Err(p),
+        None => Ok(()),
+    }
+}
+
 impl Platform {
-    pub fn new(base: &str, ttl: Duration, entries: usize, timeout: Duration) -> Result<Self, String> {
-        if let Some(p) = dashboard_core::net::secure_url_problem(base, "TRAMA_PLATFORM_URL") {
-            return Err(p);
+    pub fn new(base: &str, allow_http: &[String], ttl: Duration, entries: usize, timeout: Duration) -> Result<Self, String> {
+        check_url(base, allow_http)?;
+        if base.starts_with("http://") {
+            tracing::warn!("platform calls use plain http inside the cluster; callers' tokens cross that hop unencrypted");
         }
         let http = reqwest::Client::builder().timeout(timeout).connect_timeout(timeout).redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
         let small = (entries / 16).max(16);
@@ -166,7 +222,7 @@ impl Platform {
             access: Cache::new(ttl, entries),
             members: Cache::new(ttl, small),
             teams: Cache::new(ttl, small),
-            names: Cache::new(ttl, entries),
+            organizations: Cache::new(ttl, entries),
         })
     }
 
@@ -247,20 +303,36 @@ impl Platform {
         Ok(list)
     }
 
-    /// The display name of `org` among `who`'s organisations, from `GET /api/v1/me/scopes`.
-    pub async fn organization_name(&self, who: &Identity, org: &str) -> ApiResult<Option<String>> {
-        let names = match self.names.get(&who.sub) {
-            Some(hit) => hit,
-            None => {
-                let list = match self.get::<Vec<ScopeDto>>(who, "/api/v1/me/scopes").await? {
-                    Reply::Ok(s) => Arc::new(s.into_iter().filter_map(|s| Some((s.slug, s.display_name.filter(|n| !n.trim().is_empty())?))).collect()),
-                    Reply::Forbidden => Arc::new(Vec::new()),
-                };
-                self.names.put(who.sub.clone(), Arc::clone(&list));
-                list
-            }
+    /// `who`'s organisations from `GET /api/v1/me/scopes`, without reserved slugs, by name.
+    pub async fn organizations(&self, who: &Identity) -> ApiResult<Arc<Vec<Organization>>> {
+        if let Some(hit) = self.organizations.get(&who.sub) {
+            return Ok(hit);
+        }
+        let mut list: Vec<Organization> = match self.get::<Vec<ScopeDto>>(who, "/api/v1/me/scopes").await? {
+            Reply::Ok(s) => s
+                .into_iter()
+                .filter_map(|s| {
+                    let slug = slug(&s.slug)?.to_string();
+                    let name = s.display_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| slug.clone());
+                    Some(Organization { slug, name })
+                })
+                .collect(),
+            Reply::Forbidden => Vec::new(),
         };
-        Ok(names.iter().find(|(s, _)| s == org).map(|(_, n)| n.clone()))
+        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.slug.cmp(&b.slug)));
+        let list = Arc::new(list);
+        self.organizations.put(who.sub.clone(), Arc::clone(&list));
+        Ok(list)
+    }
+
+    /// The display name of `org` among `who`'s organisations.
+    pub async fn organization_name(&self, who: &Identity, org: &str) -> ApiResult<Option<String>> {
+        Ok(self.organizations(who).await?.iter().find(|o| o.slug == org).map(|o| o.name.clone()))
+    }
+
+    /// When the platform last answered `who`'s membership of `org`.
+    pub fn membership_checked_at(&self, who: &Identity, org: &str) -> Option<Instant> {
+        self.access.stored_at(&key(who, org))
     }
 
     pub fn cached_memberships(&self) -> usize {
@@ -277,6 +349,35 @@ mod tests {
         assert_eq!(slug("planta-norte"), Some("planta-norte"));
         for bad in ["_platform", "ab", "-abc", "abc-", "Planta", "a/b/c", "a b c", &"a".repeat(101)] {
             assert_eq!(slug(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn platform_urls() {
+        let allow = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let svc = allow(&[".svc.cluster.local", "platform-api"]);
+        for ok in [
+            ("https://platform.example.com", allow(&[])),
+            ("http://127.0.0.1:8080", allow(&[])),
+            ("http://api.platform.svc.cluster.local:8080", svc.clone()),
+            ("http://platform-api", svc.clone()),
+            ("http://api.platform.svc", allow(&["api.platform.svc"])),
+        ] {
+            assert_eq!(check_url(ok.0, &ok.1), Ok(()), "{}", ok.0);
+        }
+        for bad in [
+            ("http://api.platform.svc.cluster.local", allow(&[])),
+            ("http://platform.example.com", svc.clone()),
+            ("http://10.0.0.12:8080", svc.clone()),
+            ("http://other.platform.svc", allow(&["api.platform.svc"])),
+            ("http://svc.cluster.local", svc.clone()),
+            ("http://u:p@platform-api", svc.clone()),
+            ("ftp://platform-api", svc.clone()),
+        ] {
+            assert!(check_url(bad.0, &bad.1).is_err(), "{}", bad.0);
+        }
+        for entry in ["*", ".example.com", "platform.example.com", ".com", "10.0.0.1", "."] {
+            assert!(check_url("https://platform.example.com", &allow(&[entry])).is_err(), "{entry}");
         }
     }
 

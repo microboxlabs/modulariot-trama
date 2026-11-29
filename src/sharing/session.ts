@@ -1,6 +1,7 @@
 // The desktop's connection to the sharing server: its info, who is signed in, and the token for requests.
 import { configuredServer, ShareError, sharingApi, UNREACHABLE, type SharingApi } from "./api";
 import type { Identity, Info } from "./contract";
+import { Organizations } from "./organizations";
 
 export type SharingState =
   | { status: "unconfigured" }
@@ -31,6 +32,7 @@ export class Sharing {
   private readonly listeners = new Set<() => void>();
   private dev: DevSession | null = null;
   private loading = 0;
+  readonly organizations: Organizations;
 
   /** `devTokens`: a development build may sign in with the server's `/dev/token` when the server runs with `--dev-auth`. */
   constructor(
@@ -38,15 +40,16 @@ export class Sharing {
     private readonly sessionToken: () => string | null,
     private readonly devTokens = import.meta.env.DEV,
     fetcher?: typeof fetch,
-    private readonly sessionOrganization: () => string | null = () => null,
+    organizations?: Organizations,
   ) {
+    this.organizations = organizations ?? new Organizations();
     this.api = base ? sharingApi(base, () => this.token(), fetcher, () => this.organization()) : null;
     this.state = base ? { status: "loading" } : { status: "unconfigured" };
     if (this.devTokens) this.dev = readDev();
   }
 
-  static fromEnv(sessionToken: () => string | null, organization: () => string | null = () => null) {
-    return new Sharing(configuredServer(), sessionToken, import.meta.env.DEV, undefined, organization);
+  static fromEnv(sessionToken: () => string | null) {
+    return new Sharing(configuredServer(), sessionToken, import.meta.env.DEV);
   }
 
   subscribe = (fn: () => void) => {
@@ -71,7 +74,31 @@ export class Sharing {
 
   /** The active organisation of the ModularIoT session; none with a development token. */
   organization(): string | null {
-    return this.dev ? null : this.sessionOrganization();
+    return this.dev ? null : this.organizations.active();
+  }
+
+  /** Reads the person's organisations again when the last list is older than `maxAgeMs`. True when the active one changed. */
+  async refreshOrganizations(maxAgeMs?: number): Promise<boolean> {
+    if (!this.api || !this.token() || this.dev || !this.organizations.stale(maxAgeMs)) return false;
+    try {
+      return this.organizations.accept(await this.api.organizations());
+    } catch {
+      return false;
+    }
+  }
+
+  /** Refreshes the list outside `load`; when the active organisation changed, everything that depends on it loads again. */
+  async syncOrganizations(maxAgeMs?: number): Promise<void> {
+    if (!(await this.refreshOrganizations(maxAgeMs))) return;
+    this.touch();
+    await this.load();
+  }
+
+  /** Makes `slug` the active organisation; lists, the dialog and `me` follow. */
+  async switchOrganization(slug: string): Promise<void> {
+    if (!this.organizations.select(slug)) return;
+    this.touch();
+    await this.load();
   }
 
   private set(s: SharingState) {
@@ -95,6 +122,8 @@ export class Sharing {
       if (mine === this.loading) this.set({ status: "signedOut", info });
       return;
     }
+    await this.refreshOrganizations(0);
+    if (mine !== this.loading) return;
     try {
       const me = await this.api.me();
       if (mine === this.loading) this.set({ status: "ready", info, me, dev: !!this.dev });

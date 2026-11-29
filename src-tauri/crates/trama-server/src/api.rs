@@ -18,7 +18,6 @@ use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use dashboard_core::Actor;
-use futures_util::Stream;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,7 +38,6 @@ pub const DIRECTORY_MAX: usize = 20;
 pub const PAGE_DEFAULT: usize = 20;
 pub const PAGE_MAX: usize = 100;
 const ASSET_GRACE: Duration = Duration::from_secs(3600);
-const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -260,7 +258,7 @@ pub async fn health() -> Json<Value> {
 pub async fn info(State(app): S) -> Json<Value> {
     let c = &app.config;
     let login = match (&c.oidc_issuer, &c.viewer_client_id) {
-        (Some(issuer), Some(client_id)) if app.dev.is_none() => json!({ "issuer": issuer, "clientId": client_id, "audience": c.oidc_audience, "scope": c.viewer_scope }),
+        (Some(issuer), Some(client_id)) if app.dev.is_none() => json!({ "issuer": issuer, "clientId": client_id, "scope": c.viewer_scope }),
         _ => Value::Null,
     };
     Json(json!({
@@ -294,6 +292,13 @@ pub async fn me(State(app): S, headers: HeaderMap) -> ApiResult<Json<Identity>> 
     who.tenant_name = app.tenancy.tenant_name(&who).await;
     seen(&app, &who);
     Ok(Json(who))
+}
+
+/// The organisations the caller may name in `X-Trama-Organization`.
+pub async fn organizations(State(app): S, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let who = verified(&app, &headers).await?;
+    let items = app.tenancy.organizations(&who).await?;
+    Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]
@@ -435,6 +440,11 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
     let scope = who.scope();
     if let Some(existing) = app.db.share_of_board(&scope, &plan.board.id)? {
         return Err(ApiError::new("already_shared", "Esta pizarra ya está compartida; publica una versión nueva.").with("shareId", existing.id));
+    }
+    if app.tenancy.members_only() {
+        if let Some(other) = app.db.share_of_board_elsewhere(&who.sub, &plan.board.id, &scope)? {
+            return Err(ApiError::new("already_shared", "Esta pizarra ya está publicada en otra organización.").with("shareId", other.id).with("organization", other.owner_tenant));
+        }
     }
     missing_assets(&app, &scope, &plan)?;
     apply(&app, &scope, &plan.board.title, &plan)?;
@@ -707,7 +717,14 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
     let cursor = q.cursor.as_deref().map(decode_cursor).transpose()?;
     let scope = who.scope();
     let mut rows = match q.scope.as_str() {
-        "mine" if q.board_id.is_some() => app.db.share_of_board(&scope, q.board_id.as_deref().unwrap_or_default())?.into_iter().collect(),
+        "mine" if q.board_id.is_some() => {
+            let board = q.board_id.as_deref().unwrap_or_default();
+            match app.db.share_of_board(&scope, board)? {
+                Some(s) => vec![s],
+                None if app.tenancy.members_only() => app.db.share_of_board_elsewhere(&who.sub, board, &scope)?.into_iter().collect(),
+                None => Vec::new(),
+            }
+        }
         "mine" => app.db.mine(&scope, cursor.as_ref(), limit)?,
         "withMe" => app.db.with_me(&scope, who.email.as_deref(), who.tenant.as_deref(), &who.teams, app.tenancy.members_only(), cursor.as_ref(), limit)?,
         _ => return Err(ApiError::invalid("scope es «mine» o «withMe».")),
@@ -719,7 +736,7 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
     let mut items = Vec::new();
     for s in &rows {
         let v = app.db.version(&s.id, s.version)?.ok_or_else(|| ApiError::internal("current version missing"))?;
-        let role = if s.owner_scope == scope { Role::Propietario } else { Role::Lector };
+        let role = if s.owner_scope == scope || (q.board_id.is_some() && s.owner_sub == who.sub) { Role::Propietario } else { Role::Lector };
         let mut item = json!({
             "id": s.id,
             "url": app.config.share_url(&s.id),
@@ -730,6 +747,7 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
             "thumbnailUrl": thumbnail_url(s, &v),
             "access": { "general": s.access, "invites": app.db.invite_count(&s.id)? },
             "role": role,
+            "organization": s.owner_tenant,
         });
         if role == Role::Propietario {
             item["boardId"] = s.board_id.clone().into();
@@ -892,8 +910,16 @@ struct Feed {
     pending: VecDeque<SseEvent>,
     deadline: Option<tokio::time::Instant>,
     recheck: Option<tokio::time::Interval>,
+    /// The viewer's last membership answer from the platform.
+    checked: std::time::Instant,
     shutdown: tokio::sync::watch::Receiver<bool>,
     done: bool,
+}
+
+enum Check {
+    Allowed,
+    Denied,
+    Unverified,
 }
 
 async fn tick(every: &mut Option<tokio::time::Interval>) {
@@ -936,17 +962,36 @@ impl Feed {
     }
 
     /// Places the viewer again (platform mode) and checks the share still lets them in. While the
-    /// platform cannot be reached the stream keeps its last answer.
-    async fn still_allowed(&mut self) -> bool {
-        let Ok(Some(s)) = self.app.db.share(&self.share) else { return false };
+    /// platform cannot be reached the stream keeps its last answer for the offline grace.
+    async fn still_allowed(&mut self) -> Check {
+        let Ok(Some(s)) = self.app.db.share(&self.share) else { return Check::Denied };
         if let (Some(w), true) = (self.who.clone(), self.app.tenancy.members_only()) {
             match self.app.tenancy.place(w, s.owner_tenant.as_deref()).await {
-                Ok(fresh) => self.who = Some(fresh),
-                Err(e) if e.code == "directory_unavailable" => {}
-                Err(_) => return false,
+                Ok(fresh) => {
+                    self.checked = self.app.tenancy.checked_at(&fresh).unwrap_or_else(std::time::Instant::now);
+                    self.who = Some(fresh);
+                }
+                Err(e) if e.code == "directory_unavailable" => {
+                    if self.app.tenancy.offline_grace().is_some_and(|g| self.checked.elapsed() >= g) {
+                        return Check::Unverified;
+                    }
+                }
+                Err(_) => return Check::Denied,
             }
         }
-        role(&self.app, &s, self.who.as_ref()).is_ok()
+        if role(&self.app, &s, self.who.as_ref()).is_ok() {
+            Check::Allowed
+        } else {
+            Check::Denied
+        }
+    }
+
+    async fn recheck_now(&mut self) {
+        match self.still_allowed().await {
+            Check::Allowed => {}
+            Check::Denied => self.finish("revoked", json!({ "reason": "access" })),
+            Check::Unverified => self.finish("expired", json!({ "reason": "unverified" })),
+        }
     }
 
     async fn next(&mut self) -> Option<SseEvent> {
@@ -967,11 +1012,7 @@ impl Feed {
             tokio::select! {
                 _ = self.shutdown.changed() => self.finish("revoked", json!({ "reason": "shutdown" })),
                 () = expiry => self.finish("expired", json!({})),
-                () = tick(&mut self.recheck) => {
-                    if !self.still_allowed().await {
-                        self.finish("revoked", json!({ "reason": "access" }));
-                    }
-                }
+                () = tick(&mut self.recheck) => self.recheck_now().await,
                 got = self.viewer.rx.recv() => match got {
                     Ok(Event::Update(u)) => return Some(sse("update", &viewer_update(&u))),
                     Ok(Event::Version(v)) => {
@@ -979,11 +1020,7 @@ impl Feed {
                         self.pending.push_back(sse("version", &json!({ "version": v })));
                         self.pending.extend(updates(self.app.hub.resync(&self.share)));
                     }
-                    Ok(Event::Recheck) => {
-                        if !self.still_allowed().await {
-                            self.finish("revoked", json!({ "reason": "access" }));
-                        }
-                    }
+                    Ok(Event::Recheck) => self.recheck_now().await,
                     Ok(Event::Revoked(reason)) => self.finish("revoked", json!({ "reason": reason })),
                     Err(RecvError::Lagged(_)) => self.pending.extend(updates(self.app.hub.resync(&self.share))),
                     Err(RecvError::Closed) => self.done = true,
@@ -993,7 +1030,7 @@ impl Feed {
     }
 }
 
-pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> ApiResult<Response> {
     let share = share_or_404(&app, &id)?;
     let (who, role) = match &q.ticket {
         Some(t) => {
@@ -1017,7 +1054,18 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
         }
         _ => None,
     };
-    let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, recheck, done: false };
-    let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok(e), st)) });
-    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
+    let checked = who.as_ref().and_then(|w| app.tenancy.checked_at(w)).unwrap_or_else(std::time::Instant::now);
+    let heartbeat = app.config.heartbeat();
+    let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, recheck, checked, done: false };
+    let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok::<_, Infallible>(e), st)) });
+    Ok(unbuffered(Sse::new(stream).keep_alive(KeepAlive::new().interval(heartbeat))))
+}
+
+/// An event stream that proxies pass through as it is written: no buffering, caching or compression.
+fn unbuffered(sse: impl IntoResponse) -> Response {
+    let mut res = sse.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
+    h.insert(header::HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
+    res
 }

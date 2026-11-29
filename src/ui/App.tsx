@@ -372,10 +372,21 @@ function Workspace({
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
-  const sharing = useMemo(() => Sharing.fromEnv(auth.accessToken, auth.organization), [auth.accessToken, auth.organization]);
+  const sharing = useMemo(() => Sharing.fromEnv(auth.accessToken), [auth.accessToken]);
+  const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
+  const account = signedIn ? `${auth.baseUrl ?? ""}|${signedIn.subject ?? signedIn.email ?? signedIn.name}` : null;
+  const organizationHint = signedIn?.organization ?? null;
   useEffect(() => {
-    if (auth.state.status !== "loading" && auth.state.status !== "pending") void sharing.load();
-  }, [sharing, auth.state.status]);
+    if (auth.state.status === "loading" || auth.state.status === "pending") return;
+    sharing.organizations.setAccount(account, organizationHint);
+    void sharing.load();
+  }, [sharing, auth.state.status, account, organizationHint]);
+  useEffect(() => {
+    const onFocus = () => void sharing.syncOrganizations();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [sharing]);
+  const organizations = useSyncExternalStore(sharing.organizations.subscribe, sharing.organizations.get);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [sharingOpen, setSharingOpen] = useState(false);
   const sharingState = useSyncExternalStore(sharing.subscribe, sharing.get);
@@ -1090,7 +1101,8 @@ function Workspace({
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
-        <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
+        <Account compact={!showLabels} auth={auth} organizations={organizations}
+          onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
         {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} />}
@@ -1359,7 +1371,7 @@ function Workspace({
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
       {sharingOpen && doc && shareButton.current && (
-        <ShareDialog anchor={shareButton.current} sharing={sharing} auth={auth} doc={doc} assets={assets} live={live} view={viewRef.current}
+        <ShareDialog key={organizations.active ?? ""} anchor={shareButton.current} sharing={sharing} auth={auth} doc={doc} assets={assets} live={live} view={viewRef.current}
           onClose={() => setSharingOpen(false)} onToast={setToast} onRename={(name) => {
             setTitle(name);
             store?.edit((d) => { d.title = name; });
