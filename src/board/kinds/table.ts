@@ -97,7 +97,7 @@ function columnsOf(r: Reading, s: TableSpec): Col[] {
   });
 }
 
-function sortableOf(v: unknown, type: ColumnType): number | string | null {
+function sortableOf(v: unknown, type: ColumnType): SortValue {
   if (type === "number") return toNumber(v);
   if (type === "time") return toTime(v);
   const t = cellText(v);
@@ -133,7 +133,7 @@ function buildRow(key: string, row: Row, cols: Col[], s: TableSpec, old: TRow | 
   };
 }
 
-function compare(a: number | string | null, b: number | string | null): number {
+function compare(a: SortValue, b: SortValue): number {
   if (a === null || b === null) {
     if (a === b) return 0;
     return a === null ? 1 : -1;

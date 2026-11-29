@@ -152,13 +152,15 @@ function drawRankNote(ctx: CanvasRenderingContext2D, e: Entry, f: Frame, x: numb
 }
 
 interface BarGeom {
+  L: Layout;
   barX: number;
   zero: number;
   thick: number;
   sx: (v: number) => number;
 }
 
-function drawBar(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame, L: Layout, g: BarGeom, b: Mark<BarV>, dim: boolean) {
+function drawBar(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame, g: BarGeom, b: Mark<BarV>, dim: boolean) {
+  const { L } = g;
   const far = f.lod === "far";
   const y = L.y + b.v.y * L.row + L.row / 2;
   const e = m.entries.get(b.key);
@@ -187,14 +189,14 @@ function drawBars(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec
   const barX = L.x + L.labelW;
   const barW = Math.max(10, L.w - L.labelW - L.valueW);
   const sx = (v: number) => barX + ((v - m.x.lo) / span) * barW;
-  const g: BarGeom = { barX, zero: sx(0), thick: Math.max(2, Math.min(L.row * 0.66, 22)), sx };
+  const g: BarGeom = { L, barX, zero: sx(0), thick: Math.max(2, Math.min(L.row * 0.66, 22)), sx };
   let anchor: { x: number; y: number } | null = null;
   ctx.textBaseline = "middle";
   for (const b of m.bars.all()) {
     const y = L.y + b.v.y * L.row + L.row / 2;
     if (y - g.thick / 2 > L.y + L.h + 2) continue;
     if (b.key === hover) anchor = { x: Math.max(sx(b.v.v), g.zero), y };
-    drawBar(ctx, m, s, f, L, g, b, !!hover && hover !== b.key);
+    drawBar(ctx, m, s, f, g, b, !!hover && hover !== b.key);
   }
   return anchor;
 }
