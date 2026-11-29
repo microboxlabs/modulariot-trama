@@ -3,7 +3,7 @@ import type { AppId } from "../ai/apps";
 import type { Auth } from "../auth/useAuth";
 import { AppMark } from "./AppMark";
 import { PlugIcon } from "./Connections";
-import { ChevronIcon, GearIcon, KeyboardIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
+import { ChevronIcon, DownloadIcon, GearIcon, KeyboardIcon, NewsIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
 import type { SettingsSection } from "./Settings";
 
 function initials(name: string) {
@@ -18,9 +18,11 @@ interface Props {
   aiApp: AppId | null;
   onSettings: (section: SettingsSection) => void;
   onShortcuts: () => void;
+  onReleaseNotes: () => void;
+  onCheckUpdates?: () => void;
 }
 
-export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts }: Props) {
+export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Props) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -58,6 +60,8 @@ export function Account({ auth, compact, aiLabel, aiApp, onSettings, onShortcuts
           onClose={close}
           onSettings={onSettings}
           onShortcuts={onShortcuts}
+          onReleaseNotes={onReleaseNotes}
+          onCheckUpdates={onCheckUpdates}
           onSignOut={auth.signOut}
         />
       )}
@@ -116,10 +120,12 @@ interface MenuProps {
   onClose: (refocus: boolean) => void;
   onSettings: (section: SettingsSection) => void;
   onShortcuts: () => void;
+  onReleaseNotes: () => void;
+  onCheckUpdates?: () => void;
   onSignOut: () => void;
 }
 
-function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
+function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
 
@@ -191,6 +197,16 @@ function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, 
         <KeyboardIcon />
         <span className="menu-label">Atajos de teclado</span>
       </button>
+      <button role="menuitem" className="menu-row" onClick={run(onReleaseNotes)}>
+        <NewsIcon />
+        <span className="menu-label">Novedades</span>
+      </button>
+      {onCheckUpdates && (
+        <button role="menuitem" className="menu-row" onClick={run(onCheckUpdates)}>
+          <DownloadIcon />
+          <span className="menu-label">Buscar actualizaciones…</span>
+        </button>
+      )}
       {identity && (
         <>
           <div className="menu-sep" role="separator" />
