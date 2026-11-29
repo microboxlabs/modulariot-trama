@@ -2,6 +2,7 @@ use tauri::Manager;
 mod ai;
 pub mod apps;
 mod attachments;
+mod dashboard;
 pub mod dictation;
 pub mod mcp;
 mod prefs;
@@ -29,6 +30,7 @@ pub fn run() {
             app.manage(reg);
             app.manage(sessions::Sessions::default());
             app.manage(attachments::Attachments::default());
+            app.manage(dashboard::Dashboard::default());
             if let Err(e) = mcp::host::start(app.handle()) {
                 eprintln!("Trama MCP host did not start: {e}");
             }
@@ -74,7 +76,11 @@ pub fn run() {
             dictation::dictation_settings,
             mcp::host::mcp_ready,
             mcp::host::mcp_reply,
-            mcp::host::mcp_bridge
+            mcp::host::mcp_bridge,
+            dashboard::dashboard_connections,
+            dashboard::dashboard_connection_save,
+            dashboard::dashboard_connection_delete,
+            dashboard::dashboard_connection_test
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");
@@ -82,6 +88,7 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             app.state::<sessions::Sessions>().stop_all();
             mcp::host::stop();
+            app.state::<dashboard::Dashboard>().local.stop();
         }
     });
 }

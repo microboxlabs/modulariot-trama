@@ -123,6 +123,16 @@ pub fn session_delete() -> Result<(), String> {
     Ok(())
 }
 
+/// The stored value, or a new one from `make` saved for next time.
+pub fn get_or_create(account: &str, make: impl FnOnce() -> String) -> Result<String, String> {
+    if let Some(v) = store::read(account)?.filter(|v| !v.is_empty()) {
+        return Ok(v);
+    }
+    let v = make();
+    store::write(account, &v)?;
+    Ok(v)
+}
+
 /// "keychain" or "file", for Configuración › Acerca de.
 #[tauri::command]
 pub fn secret_store_kind() -> &'static str {
