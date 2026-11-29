@@ -1,4 +1,4 @@
-import { failureLines, runText, shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
+import { failureLines, isTimeout, runText, shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
 import { ago, type Reading } from "../live/data";
 import { THEME } from "../theme";
 import type { LiveNode, LiveView } from "./document";
@@ -219,7 +219,8 @@ function statusText(status: LiveStatus, state: QueryState | undefined): string |
   const run = runText(state);
   if (status === "vivo") return run;
   if (status === "cargando") return run ?? STATUS_LABEL[status];
-  const base = status === "atrasado" && state?.readingAt ? `${STATUS_LABEL[status]} · ${ago(Date.parse(state.readingAt))}` : STATUS_LABEL[status];
+  const label = status === "atrasado" && isTimeout(state?.error) ? "Tiempo agotado" : STATUS_LABEL[status];
+  const base = status === "atrasado" && state?.readingAt ? `${label} · ${ago(Date.parse(state.readingAt))}` : label;
   return run ? `${base} · ${run}` : base;
 }
 
