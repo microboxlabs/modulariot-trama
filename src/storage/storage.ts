@@ -2,6 +2,7 @@ import { parseBoard, summarize, type BoardDoc, type BoardSummary } from "../boar
 
 export interface BoardStorage {
   list(): Promise<BoardSummary[]>;
+  documents(): Promise<BoardDoc[]>;
   load(id: string): Promise<BoardDoc>;
   save(doc: BoardDoc): Promise<void>;
   remove(id: string): Promise<void>;
@@ -11,19 +12,26 @@ const byRecent = (a: BoardSummary, b: BoardSummary) => b.updatedAt.localeCompare
 
 const KEY = "trama:board:";
 
-class BrowserStorage implements BoardStorage {
+abstract class BoardCollection {
+  abstract documents(): Promise<BoardDoc[]>;
   async list() {
-    const out: BoardSummary[] = [];
+    return (await this.documents()).map(summarize).sort(byRecent);
+  }
+}
+
+class BrowserStorage extends BoardCollection implements BoardStorage {
+  async documents() {
+    const out: BoardDoc[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key?.startsWith(KEY)) continue;
       try {
-        out.push(summarize(parseBoard(localStorage.getItem(key)!)));
+        out.push(parseBoard(localStorage.getItem(key)!));
       } catch {
         // an unreadable entry is left out of the list, not deleted
       }
     }
-    return out.sort(byRecent);
+    return out;
   }
   async load(id: string) {
     const text = localStorage.getItem(KEY + id);
@@ -42,19 +50,19 @@ const invoke = async <T>(cmd: string, args?: Record<string, unknown>) =>
   (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
 
 /** Boards of one project folder, read and written by the shell inside that folder only. */
-class ProjectStorage implements BoardStorage {
-  constructor(private project: string) {}
+class ProjectStorage extends BoardCollection implements BoardStorage {
+  constructor(private project: string) { super(); }
 
-  async list() {
-    const out: BoardSummary[] = [];
+  async documents() {
+    const out: BoardDoc[] = [];
     for (const text of await invoke<string[]>("boards_list", { project: this.project })) {
       try {
-        out.push(summarize(parseBoard(text)));
+        out.push(parseBoard(text));
       } catch {
         // same rule as the browser storage
       }
     }
-    return out.sort(byRecent);
+    return out;
   }
   async load(id: string) {
     return parseBoard(await invoke<string>("board_read", { project: this.project, id }));

@@ -44,15 +44,6 @@ input { font: inherit; color: inherit; }
 
 .trama-mark { flex: none; display: block; border-radius: 22.5%; box-shadow: 0 0 0 1px var(--line); }
 
-.search {
-  margin: 0 12px 8px; height: 32px; padding: 0 10px;
-  border: 0; border-radius: 9px; background: var(--card); outline: 0;
-  box-shadow: 0 0 0 1px var(--line);
-  transition: box-shadow var(--fast) var(--ease);
-  animation: drop-in var(--mid) var(--ease-out);
-}
-.search:focus { box-shadow: 0 0 0 1px var(--lineStrong), 0 0 0 4px var(--accentRing); }
-
 .list { flex: 1; overflow: auto; padding: 0 8px; display: flex; flex-direction: column; gap: 2px; }
 .item {
   display: flex; flex-direction: column; gap: 2px;
@@ -738,3 +729,19 @@ kbd {
 .sidebar-create { margin: 0 8px 8px; }
 .sidebar-create:hover, .recent-board:hover { background: var(--hover); }
 .recent-board .item-title { font-weight: 400; }
+
+.spotlight { display: flex; flex-direction: column; width: min(620px, 100%); height: min(440px, 75vh); overflow: hidden; }
+.spotlight-field { display: flex; align-items: center; gap: 12px; padding: 15px 50px 15px 20px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.spotlight-field svg { flex: none; width: 20px; height: 20px; }
+.spotlight-field input { width: 100%; min-width: 0; font-size: 17px; background: transparent; border: 0; outline: 0; }
+.spotlight-results { min-height: 0; overflow-y: auto; padding: 6px; }
+.spotlight-result { display: grid; gap: 3px; cursor: pointer; padding: 9px 12px; border-radius: 8px; }
+.spotlight-result[aria-selected="true"] { background: var(--active); }
+.spotlight-result:hover { background: var(--hover); }
+.spotlight-result span, .spotlight-result small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spotlight-result span { font-size: 14px; font-weight: 600; }
+.spotlight-result small, .spotlight p, .spotlight footer { color: var(--muted); font-size: 12px; }
+.spotlight-result small svg { vertical-align: middle; margin-right: 5px; }
+.spotlight p { padding-inline: 18px; }
+.spotlight footer { margin-top: auto; display: flex; align-items: center; gap: 5px; padding: 8px 14px; border-top: 1px solid var(--line); }
+.spotlight footer kbd:not(:first-child) { margin-left: 6px; }

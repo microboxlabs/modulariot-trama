@@ -19,6 +19,7 @@ import { BoardCanvas } from "./BoardCanvas";
 import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
+import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
 import { FolderIcon, HomeIcon, PlusIcon, SearchIcon } from "./icons";
 import { TramaMark } from "./Logo";
@@ -37,12 +38,12 @@ function ago(iso: string) {
 /** Loads the projects and shows the current one; switching remounts the workspace. */
 export function App() {
   const api = useMemo(createProjects, []);
-  const [state, setState] = useState<(ProjectsState & { initialBoard?: string }) | null>(null);
+  const [state, setState] = useState<(ProjectsState & { initialBoard?: string; initialNote?: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = useCallback(
-    (p: Promise<ProjectsState | null>, initialBoard?: string) =>
+    (p: Promise<ProjectsState | null>, initialBoard?: string, initialNote?: string) =>
       p.then(
-        (next) => next && setState({ ...next, initialBoard }),
+        (next) => next && setState({ ...next, initialBoard, initialNote }),
         (e) => setError(e instanceof Error ? e.message : String(e)),
       ),
     [],
@@ -58,7 +59,8 @@ export function App() {
       projects={state.projects}
       desktop={api.desktop}
       initialBoard={state.initialBoard}
-      onOpenProject={(id, board) => run(api.open(id), board)}
+      initialNote={state.initialNote}
+      onOpenProject={(id, board, note) => run(api.open(id), board, note)}
       onRevealProject={(board) => api.reveal(state.current.id, board)}
       onCreateProject={async (name) => setState(await api.create(name))}
       onAddFolder={() => run(api.addFolder())}
@@ -71,7 +73,8 @@ interface WorkspaceProps {
   projects: Project[];
   desktop: boolean;
   initialBoard?: string;
-  onOpenProject: (id: string, board?: string) => void;
+  initialNote?: string;
+  onOpenProject: (id: string, board?: string, note?: string) => void;
   onRevealProject: (board?: string) => Promise<void>;
   onCreateProject: (name: string) => Promise<void>;
   onAddFolder: () => void;
@@ -96,7 +99,7 @@ function writeLocal(key: string, value: string) {
   }
 }
 
-function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder }: WorkspaceProps) {
+function Workspace({ project, projects, initialBoard, initialNote, desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder }: WorkspaceProps) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
@@ -149,7 +152,18 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
   const [store, setStore] = useState<BoardStore | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
-  const searchButton = useRef<HTMLButtonElement>(null);
+  const [noteTarget, setNoteTarget] = useState(initialBoard && initialNote ? { board: initialBoard, note: initialNote } : null);
+  useEffect(() => {
+    const shortcut = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
+      if (document.querySelector('[aria-modal="true"]') && !searching) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) setSearching(!searching);
+    };
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  }, [searching]);
   const [otherBoards, setOtherBoards] = useState<Record<string, BoardSummary[] | null>>({});
   useEffect(() => {
     let request = 0;
@@ -168,7 +182,6 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
       window.removeEventListener("focus", load);
     };
   }, [projects, project.id]);
-  const [query, setQuery] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(() => readLocal("trama:sidebar") !== "closed");
   const [peeking, setPeeking] = useState(false);
   const expanded = sidebarOpen || peeking;
@@ -187,22 +200,11 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
     return () => { current = false; };
   }, [expanded]);
 
-  const searchField = useRef<HTMLInputElement>(null);
-  const focusSearchOnOpen = useRef(false);
-  useLayoutEffect(() => {
-    if (searching && showLabels && focusSearchOnOpen.current) {
-      focusSearchOnOpen.current = false;
-      searchField.current?.focus();
-    }
-  }, [showLabels, searching]);
   const changeSidebar = (open: boolean) => {
     setPeeking(false);
     setSidebarOpen(open);
     writeLocal("trama:sidebar", open ? "open" : "closed");
     if (!open) {
-      focusSearchOnOpen.current = false;
-      setSearching(false);
-      setQuery("");
       setConfirmId(null);
     }
   };
@@ -492,16 +494,16 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
     });
   };
 
-  const q = query.trim().toLowerCase();
-  const folders = projects.map((folder) => {
-    const list = folder.id === project.id ? boards : otherBoards[folder.id];
-    return { folder, list: list && q ? list.filter((b) => b.title.toLowerCase().includes(q)) : list };
-  });
-  const closeSearch = () => {
-    setSearching(false);
-    setQuery("");
-    searchButton.current?.focus();
-  };
+  useEffect(() => {
+    if (!noteTarget || store?.get().id !== noteTarget.board) return;
+    const frame = requestAnimationFrame(() => {
+      viewRef.current?.revealNote(noteTarget.note);
+      setNoteTarget(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [noteTarget, store]);
+
+  const folders = projects.map((folder) => ({ folder, list: folder.id === project.id ? boards : otherBoards[folder.id] }));
   const recentBoards = (history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id) ?? []).slice(0, 4);
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
 
@@ -536,23 +538,14 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
             {changed.size > 0 && <span className="change-badge" title={`${changed.size} pizarras con cambios`}>{changed.size}</span>}
           </h2>
           {showLabels && (
-            <button ref={searchButton} className="icon sidebar-search" title="Buscar pizarra" aria-label="Buscar pizarra"
-              aria-expanded={searching} onClick={() => {
-                if (searching) closeSearch();
-                else { focusSearchOnOpen.current = true; setSearching(true); }
-              }}>
+            <button className="icon sidebar-search" title="Buscar en Trama" aria-label="Buscar en Trama"
+              aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={() => setSearching(true)}>
               <SearchIcon />
             </button>
           )}
         </div>
         <div id="sidebar-boards" className="sidebar-boards" inert={!showLabels}>
           <button className="sidebar-create" aria-label="Nueva pizarra" onClick={create}><span aria-hidden="true">＋</span> Crear pizarra</button>
-          {searching && (
-            <input ref={searchField} className="search" aria-label="Buscar por título" placeholder="Buscar pizarra"
-              value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
-                if (e.key === "Escape") { e.stopPropagation(); closeSearch(); }
-              }} />
-          )}
           <nav className="list">
             <div className="boards-heading">
               <h3 className="sidebar-label">Pizarras</h3>
@@ -563,7 +556,6 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
               )}
             </div>
             {folders.map(({ folder, list }) => {
-              if (q && list?.length === 0) return null;
               return (
                 <section key={folder.id} className="board-folder" aria-label={folder.name}>
                   <h4 className="sidebar-label" title={folder.path}><FolderIcon />{folder.name}</h4>
@@ -625,7 +617,7 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
                 </section>
               );
             })}
-            {!q && recentBoards.length > 0 && (
+            {recentBoards.length > 0 && (
               <>
                 <h3 className="sidebar-label">Recientes</h3>
                 {recentBoards.map((board) => (
@@ -636,7 +628,6 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
                 ))}
               </>
             )}
-            {q && folders.every(({ list }) => list?.length === 0) && <div className="none">Sin resultados</div>}
           </nav>
         </div>
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
@@ -747,14 +738,7 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
             projects={projects}
             desktop={projectsDesktop}
             onOpenProject={onOpenProject}
-            onSearchBoards={() => {
-              setQuery("");
-              setConfirmId(null);
-              changeSidebar(true);
-              if (searching && showLabels) searchField.current?.focus();
-              else focusSearchOnOpen.current = true;
-              setSearching(true);
-            }}
+            onSearchBoards={() => setSearching(true)}
             onRevealProject={() => void onRevealProject().catch(fail)}
             onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}
             onNewProject={() => startNaming("proyecto")}
@@ -799,6 +783,22 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
           </div>
         )}
       </main>
+      {searching && <Spotlight projects={projects} currentProject={project.id} currentBoard={doc}
+        onClose={() => setSearching(false)}
+        onOpen={async (folder, board, note) => {
+          setSearching(false);
+          if (folder !== project.id) {
+            await flushRef.current();
+            onOpenProject(folder, board, note);
+          } else if (board) {
+            try {
+              await openBoard(board);
+              if (note) setNoteTarget({ board, note });
+            } catch (e) { fail(e); }
+          } else {
+            changeSidebar(true);
+          }
+        }} />}
       {naming && (
         <Modal label={namingTitle} className="sheet" onClose={() => { if (!creatingFolder) setNaming(null); }}>
           <h2>{namingTitle}</h2>

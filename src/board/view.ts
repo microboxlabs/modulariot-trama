@@ -325,6 +325,13 @@ export class BoardView {
     this.invalidate();
   }
 
+  revealNote(id: string) {
+    if (!this.store.get().nodes[id]) return;
+    this.selectOnly([id]);
+    this.follow([id]);
+    this.invalidate();
+  }
+
   /**
    * The agent's first note: it drops in from above with squash and stretch, splashes a little
    * ink where it lands, and the camera settles on it. Plain follow under reduced motion.
