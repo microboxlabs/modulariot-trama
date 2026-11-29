@@ -135,8 +135,8 @@ export class AgentLayer {
   reduced = false;
 
   constructor(
-    private host: LayerHost,
-    private redraw: () => void,
+    private readonly host: LayerHost,
+    private readonly redraw: () => void,
   ) {}
 
   setHub(hub: PresenceHub | null) {
@@ -384,16 +384,18 @@ export class AgentLayer {
   private haloTargets(): Set<string> {
     const want = new Set<string>();
     for (const c of this.cursors.values()) {
-      if (c.state === "idle" || c.state === "thinking" || !c.present) continue;
-      const r = this.runs.get(c.key);
-      if (r) {
-        const id = r.current >= 0 ? r.pb.steps[r.current].nodeId : null;
-        if (id) want.add(id);
-      } else if (c.target && "nodes" in c.target) {
-        for (const id of c.target.nodes) want.add(id);
-      }
+      if (c.state !== "idle" && c.state !== "thinking" && c.present) for (const id of this.workingOn(c)) want.add(id);
     }
     return want;
+  }
+
+  private workingOn(c: Cursor): string[] {
+    const r = this.runs.get(c.key);
+    if (r) {
+      const id = r.current >= 0 ? r.pb.steps[r.current].nodeId : null;
+      return id ? [id] : [];
+    }
+    return c.target && "nodes" in c.target ? c.target.nodes : [];
   }
 
   private stepHalos(dt: number): boolean {

@@ -143,7 +143,7 @@ function knownApp(value: string | null): AppId | null {
 function Workspace({
   project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
   desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject,
-}: WorkspaceProps) {
+}: Readonly<WorkspaceProps>) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
@@ -1123,7 +1123,8 @@ function Workspace({
           <h2>{namingTitle}</h2>
           <form className="project-new" onSubmit={async (e) => {
             e.preventDefault();
-            const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
+            const raw = new FormData(e.currentTarget).get("name");
+            const name = typeof raw === "string" ? raw.trim() : "";
             if (!name || creatingFolder) return;
             setCreatingFolder(true);
             setNameError("");

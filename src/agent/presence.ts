@@ -145,8 +145,8 @@ export class PresenceHub {
   private readonly playing = new Map<string, number>();
 
   constructor(
-    private doc: () => BoardDoc | null,
-    private clock: () => number = Date.now,
+    private readonly doc: () => BoardDoc | null,
+    private readonly clock: () => number = Date.now,
   ) {}
 
   subscribe = (fn: () => void) => {
