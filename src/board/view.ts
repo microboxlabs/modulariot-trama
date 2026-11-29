@@ -1,14 +1,15 @@
 import { FONT, THEME, THEME_EVENT } from "../theme";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
-import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
+import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
 import { drawLive, lodAt, syncEntry, type LiveEntry } from "./live";
 import { kindOf } from "./kinds";
 import { fitView } from "./kinds/fit";
 import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
-import { distanceToRoute, edgeBlocked, route, routeToPoint } from "./edges";
+import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
+import { drawDots, FlowClock, flowMode, highlight, moreUrgent, phaseOf, type FlowMode, type FlowNeed } from "./flow";
 import {
   CORNERS,
   SIDES,
@@ -90,6 +91,29 @@ const DROP_FROM = 80;
 const DROP_S = 0.9;
 const SPLASH_S = 0.55;
 const SPLASH_BLOTS = 7;
+const IDLE_FRAME_MS = 33;
+const FLOW_MIN_K = 0.15;
+const DASH = [4, 4];
+const NO_DASH: number[] = [];
+
+interface Feed {
+  queryId: string;
+  /** The edge points from the view to the query node, so dots travel against it. */
+  reversed: boolean;
+  phase: number;
+}
+
+interface CachedRoute {
+  ax: number;
+  ay: number;
+  aw: number;
+  ah: number;
+  bx: number;
+  by: number;
+  bw: number;
+  bh: number;
+  r: Route;
+}
 
 let clipboard: Clip | null = null;
 let pasteCount = 0;
@@ -207,6 +231,13 @@ export class BoardView {
   private hitKey: string | null = null;
   private liveBusy = false;
   private frameDt = 0.016;
+  private flowNeed: FlowNeed = "none";
+  private flowClock = new FlowClock();
+  private flowTimer = 0;
+  private feeds: { doc: BoardDoc | null; list: BoardEdge[]; byEdge: Map<string, Feed> } = { doc: null, list: [], byEdge: new Map() };
+  private flows = { doc: null as BoardDoc | null, version: -1, second: -1, byQuery: new Map<string, FlowMode>() };
+  private flowFrame = { t: 0, px: 1, reduced: false, night: false };
+  private routes = new Map<string, CachedRoute>();
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
   /** A query or view node asked for its menu (right click) at client coordinates. */
@@ -255,6 +286,8 @@ export class BoardView {
     this.splashes = [];
     this.anim.clear();
     this.edgeBorn.clear();
+    this.flowClock.clear();
+    this.routes.clear();
     this.text.clear();
     this.entries.clear();
     const doc = store.get();
@@ -289,6 +322,7 @@ export class BoardView {
     this.abort.abort();
     this.editor.remove();
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.flowTimer);
   }
 
   fit(animate = true) {
@@ -1279,12 +1313,20 @@ export class BoardView {
     this.draw(t);
     if (this.editingId) this.placeEditor();
     this.placeOverlays();
-    busy = this.liveBusy || busy;
+    busy = this.liveBusy || this.flowNeed === "burst" || busy;
     this.renderMs.push(performance.now() - t0);
     if (this.renderMs.length > 300) this.renderMs.shift();
     if (busy) this.invalidate();
-    else this.lastTick = 0;
+    else {
+      this.lastTick = 0;
+      if (this.flowNeed === "idle" && !this.flowTimer) this.flowTimer = window.setTimeout(this.idleFrame, IDLE_FRAME_MS);
+    }
   }
+
+  private readonly idleFrame = () => {
+    this.flowTimer = 0;
+    this.invalidate();
+  };
 
   private stepCamera(dt: number, t: number): boolean {
     if (this.flight) {
@@ -1626,32 +1668,122 @@ export class BoardView {
     lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
   }
 
+  /** The edges, and the query and direction of each one that feeds a view; rebuilt when the board changes. */
+  private syncFeeds(): BoardEdge[] {
+    const doc = this.store.get();
+    if (this.feeds.doc === doc) return this.feeds.list;
+    const byEdge = new Map<string, Feed>();
+    const list = Object.values(doc.edges);
+    for (const e of list) {
+      const a = doc.nodes[e.from];
+      const b = doc.nodes[e.to];
+      const [q, v] = isQueryNode(a) ? [a, b] : [b, a];
+      if (!isQueryNode(q) || !isLive(v) || sourceOf(doc, v.id)?.id !== q.id) continue;
+      byEdge.set(e.id, { queryId: q.queryId, reversed: q !== a, phase: phaseOf(e.id) });
+    }
+    this.feeds = { doc, list, byEdge };
+    this.routes.clear();
+    return list;
+  }
+
+  /** Flow mode per query, rebuilt when the board or the live state changes and once a second for lateness. */
+  private syncFlows(t: number) {
+    const f = this.flows;
+    const doc = this.store.get();
+    const version = this.live?.version ?? -1;
+    const second = Math.floor(Date.now() / 1000);
+    if (f.doc === doc && f.version === version && f.second === second) return;
+    f.doc = doc;
+    f.version = version;
+    f.second = second;
+    f.byQuery.clear();
+    for (const id of Object.keys(doc.queries)) {
+      const state = this.live?.state(id);
+      f.byQuery.set(id, flowMode(shownStatus(state), !!doc.queries[id].paused));
+      this.flowClock.note(id, state?.readingAt ?? state?.reading?.at, t);
+    }
+  }
+
+  /** The curve of an edge, computed again only when one of its nodes moved. */
+  private routeOf(id: string, a: Anim, b: Anim): Route {
+    const c = this.routes.get(id);
+    if (c && c.ax === a.x.p && c.ay === a.y.p && c.aw === a.w.p && c.ah === a.h.p && c.bx === b.x.p && c.by === b.y.p && c.bw === b.w.p && c.bh === b.h.p) return c.r;
+    const r = route(animRect(a), animRect(b));
+    this.routes.set(id, { ax: a.x.p, ay: a.y.p, aw: a.w.p, ah: a.h.p, bx: b.x.p, by: b.y.p, bw: b.w.p, bh: b.h.p, r });
+    return r;
+  }
+
+  private onScreen(r: Route): boolean {
+    const k = this.cam.k;
+    const x0 = -this.cam.x / k, y0 = -this.cam.y / k;
+    const x1 = x0 + this.w / k, y1 = y0 + this.h / k;
+    const left = Math.min(r.p0.x, r.c0.x, r.c1.x, r.p1.x), right = Math.max(r.p0.x, r.c0.x, r.c1.x, r.p1.x);
+    const top = Math.min(r.p0.y, r.c0.y, r.c1.y, r.p1.y), bottom = Math.max(r.p0.y, r.c0.y, r.c1.y, r.p1.y);
+    return right >= x0 && left <= x1 && bottom >= y0 && top <= y1;
+  }
+
+  private edgeEnter(e: { id: string }, a: Anim, b: Anim, t: number): number {
+    return Math.min(
+      clamp((t - (this.edgeBorn.get(e.id) ?? -Infinity)) / ENTER_S, 0, 1),
+      clamp((t - a.born) / ENTER_S, 0, 1),
+      clamp((t - b.born) / ENTER_S, 0, 1),
+    );
+  }
+
   private drawEdges(t: number) {
     const { ctx } = this;
     const px = 1 / this.cam.k;
-    const { edges } = this.store.get();
+    const edges = this.syncFeeds();
+    this.syncFlows(t);
+    const frame = this.flowFrame;
+    frame.t = t;
+    frame.px = px;
+    frame.reduced = this.reduced;
+    frame.night = document.documentElement.dataset.theme === "night";
+    const dots = this.cam.k >= FLOW_MIN_K;
+    let need: FlowNeed = "none";
     ctx.lineCap = "round";
-    for (const e of Object.values(edges)) {
+    for (const e of edges) {
       const a = this.anim.get(e.from);
       const b = this.anim.get(e.to);
       if (!a || !b) continue;
-      const enter = Math.min(
-        clamp((t - (this.edgeBorn.get(e.id) ?? -Infinity)) / ENTER_S, 0, 1),
-        clamp((t - a.born) / ENTER_S, 0, 1),
-        clamp((t - b.born) / ENTER_S, 0, 1),
-      );
+      const enter = this.edgeEnter(e, a, b, t);
       if (enter <= 0) continue;
-      const r = route(animRect(a), animRect(b));
-      const selected = this.selectedEdges.has(e.id);
-      const color = selected ? THEME.accent : this.hoveredEdge === e.id ? edgeInkHover() : edgeInk();
-      ctx.globalAlpha = easeOutCubic(enter);
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.lineWidth = (selected ? 2 : 1.5) * px;
-      strokeRoute(this.ctx, r);
-      arrowHead(this.ctx, r, 7 * px);
+      const r = this.routeOf(e.id, a, b);
+      if (!this.onScreen(r)) continue;
+      const feed = this.feeds.byEdge.get(e.id);
+      const bursts = feed ? this.flowClock.burstsOf(feed.queryId) : undefined;
+      const mode = (feed && this.flows.byQuery.get(feed.queryId)) ?? "still";
+      const glow = this.reduced ? highlight(bursts, t) : 0;
+      ctx.globalAlpha = easeOutCubic(enter) * (mode === "dim" ? 0.55 : 1);
+      this.strokeEdge(e.id, r, mode, glow, px);
+      if (glow > 0) need = moreUrgent(need, "burst");
+      if (feed && dots && enter >= 1) need = moreUrgent(need, drawDots(ctx, r, feed.reversed, mode, bursts, feed.phase, frame));
     }
     ctx.globalAlpha = 1;
+    this.flowNeed = need;
+  }
+
+  private strokeEdge(id: string, r: Route, mode: FlowMode, glow: number, px: number) {
+    const { ctx } = this;
+    const selected = this.selectedEdges.has(id);
+    let color = edgeInk();
+    if (selected || glow > 0) color = THEME.accent;
+    else if (this.hoveredEdge === id) color = edgeInkHover();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = (selected ? 2 : 1.5) * px;
+    if (mode === "dim") {
+      DASH[0] = 4 * px;
+      DASH[1] = 4 * px;
+      ctx.setLineDash(DASH);
+    }
+    const alpha = ctx.globalAlpha;
+    if (glow > 0 && !selected) ctx.globalAlpha = alpha * (0.35 + 0.65 * glow);
+    strokeRoute(ctx, r);
+    if (mode === "dim") ctx.setLineDash(NO_DASH);
+    arrowHead(ctx, r, 7 * px);
+    ctx.globalAlpha = alpha;
   }
 
   private drawHandles() {
