@@ -258,3 +258,26 @@ export const CopyLinkIcon = () => (
     <path d="M5.5 5.5h7v7h-7zM3.5 10.5v-7h7" />
   </svg>
 );
+
+export const TeamIcon = () => (
+  <svg {...line}>
+    <circle cx="6" cy="5.5" r="2.2" />
+    <path d="M1.8 13c.4-2.3 2.1-3.6 4.2-3.6s3.8 1.3 4.2 3.6" />
+    <circle cx="11.2" cy="6.2" r="1.7" />
+    <path d="M11 9.6c1.7.1 2.9 1.2 3.2 3" />
+  </svg>
+);
+
+export const FileIcon = () => (
+  <svg {...line}>
+    <path d="M4 1.8h5.2L12.5 5v9.2H4zM9 1.8V5h3.5" />
+  </svg>
+);
+
+export const ImageIcon = () => (
+  <svg {...line}>
+    <path d="M2.2 3h11.6v10H2.2z" />
+    <circle cx="5.6" cy="6.2" r="1.2" />
+    <path d="m2.5 11.5 3.3-3 2.4 2.2 2-1.7 3.4 2.8" />
+  </svg>
+);

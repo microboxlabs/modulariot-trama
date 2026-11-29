@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardDoc } from "../board/document";
 import type { Connection } from "../dashboard/server";
-import { MAPBOX_NOTE, privateHost, publishPlan, uploadChanged, withServerProblem } from "./plan";
+import { firstProblem, privateHost, publishLine, publishPlan, withServerProblem } from "./plan";
 
 const conn = (id: string, type: Connection["type"], extra: Partial<Connection> = {}): Connection => ({
   id, name: `Conexión ${id}`, type, isActive: true, target: "", updatedAt: "", status: "active", origin: "local",
@@ -32,12 +32,18 @@ describe("publishPlan", () => {
     expect(plan.ready).toBe(true);
   });
 
-  it("adds the Mapbox connection only for a map view, with its note", () => {
+  it("never sends the Mapbox connection, also for a map view", () => {
     const local = [conn("pg", "POSTGRESQL", { settings: { host: "db.example.com" } }), conn("map", "MAPBOX", { credential: { ref: "cred-map", name: "Mapbox", kind: "API_KEY_QUERY", updatedAt: "" } })];
-    expect(publishPlan(board({ q1: { connectionId: "pg" } }), local).connectionIds).toEqual(["pg"]);
     const withMap = publishPlan(board({ q1: { connectionId: "pg" } }, true), local);
-    expect(withMap.connectionIds.sort()).toEqual(["map", "pg"]);
-    expect(withMap.connections.find((c) => c.id === "map")?.note).toBe(MAPBOX_NOTE);
+    expect(withMap.connectionIds).toEqual(["pg"]);
+    expect(withMap.credentialRefs).toEqual(["cred-pg"]);
+  });
+
+  it("says in one line what goes with the publish", () => {
+    const local = [conn("pg", "POSTGRESQL", { settings: { host: "db.example.com" } }), conn("my", "MYSQL", { settings: { host: "db.example.com" } })];
+    expect(publishLine(publishPlan(board({ q1: { connectionId: "pg" } }), local))).toBe("Se publica con la conexión «Conexión pg»");
+    expect(publishLine(publishPlan(board({ q1: { connectionId: "pg" }, q2: { connectionId: "my" } }), local))).toBe("Se publica con 2 conexiones");
+    expect(publishLine(publishPlan(board({}), local))).toBe("Se publica sin conexiones");
   });
 
   it("blocks SQLite, unsupported types, local certificates and private hosts, with a fix", () => {
@@ -57,6 +63,7 @@ describe("publishPlan", () => {
     }
     expect(plan.connections.find((c) => c.id === "lite")?.problem?.reason).toContain("SQLite");
     expect(plan.connections.find((c) => c.id === "lan")?.problem?.reason).toContain("192.168.1.20");
+    expect(firstProblem(plan)).toMatchObject({ connection: true });
   });
 
   it("follows the networks the server allows", () => {
@@ -69,6 +76,7 @@ describe("publishPlan", () => {
   it("reports board problems and missing connections", () => {
     const plan = publishPlan(board({ q1: { connectionId: "gone" }, q2: { connectionId: "x", statement: "  " }, q3: { connectionId: "x", legacy: true } }), []);
     expect(plan.board).toHaveLength(2);
+    expect(firstProblem({ ...plan, connections: [] })).toMatchObject({ connection: false, reason: plan.board[0].reason });
     expect(plan.connections[0].problem?.reason).toContain("ya no existe");
     expect(plan.ready).toBe(false);
   });
@@ -78,15 +86,6 @@ describe("publishPlan", () => {
     const plan = withServerProblem(publishPlan(board({ q1: { connectionId: "pg" } }), local), { code: "host_unresolvable", message: "No se encontró db.example.com", details: { connectionId: "pg" } });
     expect(plan.ready).toBe(false);
     expect(plan.connections[0].problem).toEqual({ reason: "No se encontró db.example.com", fix: "Revisa el nombre del servidor en Ajustes › Conexiones." });
-  });
-
-  it("tells when a republish changes what leaves the computer", () => {
-    const local = [conn("pg", "POSTGRESQL", { settings: { host: "db.example.com" } })];
-    const plan = publishPlan(board({ q1: { connectionId: "pg" } }), local);
-    const same = { connections: [{ id: "pg", credential: { ref: "cred-pg", name: "", kind: "USERNAME_PASSWORD" as const } }] } as never;
-    expect(uploadChanged(plan, same)).toBe(false);
-    expect(uploadChanged(plan, { connections: [{ id: "pg", credential: { ref: "other" } }] } as never)).toBe(true);
-    expect(uploadChanged(plan, { connections: [] })).toBe(true);
   });
 });
 

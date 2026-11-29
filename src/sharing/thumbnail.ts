@@ -37,16 +37,17 @@ async function encode(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return null;
 }
 
-/** Renders the board `view` shows, in the current theme. */
-export function drawBoard(view: BoardView, doc: BoardDoc, canvas: HTMLCanvasElement) {
-  canvas.width = THUMB.w;
-  canvas.height = THUMB.h;
+/** Renders the board `view` shows, in the current theme, at `pixels` device pixels per point. */
+export function drawBoard(view: BoardView, doc: BoardDoc, canvas: HTMLCanvasElement, pixels = 1) {
+  canvas.width = THUMB.w * pixels;
+  canvas.height = THUMB.h * pixels;
   const ctx = canvas.getContext("2d")!;
+  ctx.setTransform(pixels, 0, 0, pixels, 0, 0);
   ctx.fillStyle = THEME.canvas;
   ctx.fillRect(0, 0, THUMB.w, THUMB.h);
   const f = fitFrame(doc);
   ctx.save();
-  ctx.setTransform(f.scale, 0, 0, f.scale, f.dx, f.dy);
+  ctx.setTransform(f.scale * pixels, 0, 0, f.scale * pixels, f.dx * pixels, f.dy * pixels);
   ctx.lineCap = "round";
   ctx.strokeStyle = edgeInk();
   ctx.fillStyle = edgeInk();
@@ -63,7 +64,7 @@ export function drawBoard(view: BoardView, doc: BoardDoc, canvas: HTMLCanvasElem
   for (const n of Object.values(doc.nodes).sort((a, b) => a.z - b.z)) {
     ctx.save();
     ctx.translate(f.dx + n.x * f.scale, f.dy + n.y * f.scale);
-    view.drawThumb(ctx, n.id, n.w * f.scale, n.h * f.scale, 1);
+    view.drawThumb(ctx, n.id, n.w * f.scale, n.h * f.scale, pixels);
     ctx.restore();
   }
 }

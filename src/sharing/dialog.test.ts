@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyBoard } from "../board/document";
-import type { Info, ShareDetail } from "./contract";
-import { boardDigest, parseEmails, screenOf, statusLine, whoCanOpen } from "./dialog";
+import type { DirectoryEntry, Info, ShareDetail } from "./contract";
+import { accessOptions, boardDigest, COPY_LABEL, invitees, parseEmails, principalKey, screenOf, statusLine, suggestions, whoCanOpen } from "./dialog";
 
 const info = { devAuth: true } as Info;
 const share = { id: "S", version: 3, updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(), connections: [] } as unknown as ShareDetail;
@@ -12,15 +12,39 @@ describe("share dialog", () => {
     expect(parseEmails("  ")).toEqual({ emails: [], invalid: [] });
   });
 
-  it("says who can open the link", () => {
-    expect(whoCanOpen("solo_yo", 0)).toBe("Solo tú puedes abrir el enlace.");
-    expect(whoCanOpen("solo_yo", 2)).toBe("Solo tú y las personas invitadas pueden abrir el enlace.");
-    expect(whoCanOpen("organizacion", 1)).toBe("Tu organización y la persona invitada pueden abrir el enlace.");
-    expect(whoCanOpen("enlace", 4)).toBe("Cualquiera con el enlace puede abrirla.");
+  it("says who can open the link and labels the copy button by access", () => {
+    expect(whoCanOpen("solo_yo", 0)).toBe("Solo tú puedes abrir este enlace.");
+    expect(whoCanOpen("solo_yo", 2)).toBe("Solo tú y quienes invitaste pueden abrir este enlace.");
+    expect(whoCanOpen("organizacion", 1, "Planta Norte")).toBe("Quienes inicien sesión en Planta Norte pueden abrir este enlace.");
+    expect(whoCanOpen("enlace", 4)).toBe("Cualquier persona con el enlace puede abrirlo.");
+    expect(COPY_LABEL).toEqual({ solo_yo: "Copiar enlace privado", organizacion: "Copiar enlace de la organización", enlace: "Copiar enlace público" });
+    expect(accessOptions(null).map((o) => o.label)).toEqual(["Solo personas invitadas", "Tu organización", "Cualquier persona con el enlace"]);
+    expect(accessOptions("Planta Norte")[1].label).toBe("Planta Norte");
   });
 
-  it("shows the published version and how long ago", () => {
-    expect(statusLine(share)).toBe("Publicado · versión 3 · hace 5 minutos");
+  it("shows how long ago it was published", () => {
+    expect(statusLine(share)).toBe("Publicado · hace 5 minutos");
+  });
+
+  it("suggests the typed email first, then people and teams without access", () => {
+    const found: DirectoryEntry[] = [
+      { type: "person", email: "ana@example.com", name: "Ana Pérez" },
+      { type: "person", email: "luis@example.com", name: "luis@example.com" },
+      { type: "team", id: "ops", name: "Operaciones", members: 4 },
+      { type: "team", id: "fin", name: "Finanzas", members: null },
+    ];
+    const rows = suggestions("nueva@example.com", found, new Set(["e:ana@example.com"]));
+    expect(rows.map((r) => [r.title, r.detail])).toEqual([
+      ["Invitar a nueva@example.com", "Por correo electrónico"],
+      ["luis@example.com", "Por correo electrónico"],
+      ["Operaciones", "Equipo · 4 personas"],
+      ["Finanzas", "Equipo"],
+    ]);
+    expect(suggestions("ana@example.com", found, new Set(["e:ana@example.com"]))[0].typed).toBe(false);
+    expect(suggestions("ana", [], new Set())).toEqual([]);
+    const picked = rows.map((r) => r.principal);
+    expect(invitees(picked)).toEqual({ emails: ["nueva@example.com", "luis@example.com"], teams: ["ops", "fin"] });
+    expect(principalKey({ type: "team", team: "ops", name: null, role: "lector", invitedAt: "" })).toBe("t:ops");
   });
 
   it("picks the screen from the session and the share", () => {
@@ -29,7 +53,7 @@ describe("share dialog", () => {
     expect(screenOf({ status: "unreachable", message: "x" }, undefined, doc, undefined, true)).toEqual({ kind: "unreachable", message: "x" });
     expect(screenOf({ status: "signedOut", info }, undefined, doc, undefined, true)).toEqual({ kind: "signedOut", dev: true });
     expect(screenOf({ status: "signedOut", info }, undefined, doc, undefined, false)).toEqual({ kind: "signedOut", dev: false });
-    const ready = { status: "ready" as const, info, me: { sub: "a", tenant: null, email: null, name: "A" }, dev: true };
+    const ready = { status: "ready" as const, info, me: { sub: "a", tenant: null, tenantName: null, teams: [], email: null, name: "A" }, dev: true };
     expect(screenOf(ready, undefined, doc, undefined, true).kind).toBe("loading");
     expect(screenOf(ready, null, doc, undefined, true).kind).toBe("unpublished");
     expect(screenOf(ready, share, doc, { ...doc, updatedAt: "2020-01-01T00:00:00Z" }, true)).toMatchObject({ kind: "published", changed: false });

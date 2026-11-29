@@ -44,11 +44,11 @@ export const ERRORS = {
   ca_cert_not_publishable: 422,
   private_address: 422,
   host_unresolvable: 422,
-  mapbox_secret_token: 422,
   asset_missing: 422,
   too_many_invites: 422,
   rate_limited: 429,
   internal: 500,
+  directory_unavailable: 503,
 } as const;
 export type ErrorCode = keyof typeof ERRORS;
 
@@ -62,6 +62,7 @@ export const LIMITS = {
   maxQueries: 200,
   maxInvites: 100,
   maxEmailsPerRequest: 50,
+  directoryMax: 20,
   pageDefault: 20,
   pageMax: 100,
   ticketSeconds: 60,
@@ -87,8 +88,10 @@ export const ENDPOINTS: Endpoint[] = [
   { method: "PATCH", path: "/api/shares/{id}/access", auth: "owner" },
   { method: "POST", path: "/api/shares/{id}/invites", auth: "owner" },
   { method: "DELETE", path: "/api/shares/{id}/invites/{email}", auth: "owner" },
+  { method: "DELETE", path: "/api/shares/{id}/teams/{team}", auth: "owner" },
   { method: "DELETE", path: "/api/shares/{id}", auth: "owner" },
   { method: "GET", path: "/api/connections", auth: "session" },
+  { method: "GET", path: "/api/directory", auth: "session" },
   { method: "GET", path: "/api/view/{id}", auth: "viewer" },
   { method: "GET", path: "/api/view/{id}/thumbnail", auth: "viewer" },
   { method: "GET", path: "/api/view/{id}/assets/{name}", auth: "viewer" },
@@ -98,12 +101,15 @@ export const ENDPOINTS: Endpoint[] = [
 ];
 
 export interface ApiError {
-  error: { code: ErrorCode; message: string; details?: { field?: string; connectionId?: string; credentialRef?: string; host?: string; shareId?: string; assets?: string[]; email?: string } };
+  error: { code: ErrorCode; message: string; details?: { field?: string; connectionId?: string; credentialRef?: string; host?: string; shareId?: string; assets?: string[]; email?: string; team?: string } };
 }
 
 export interface Identity {
   sub: string;
   tenant: string | null;
+  tenantName: string | null;
+  /** Team ids from the token's teams claim. */
+  teams: string[];
   /** Lower case, present only when the token marks it verified. */
   email: string | null;
   name: string;
@@ -130,7 +136,7 @@ export interface Info {
 
 // ---- publish
 
-/** A connection as the desktop stores it, under its local id. `SQLITE` and a `caCert` path are refused. */
+/** A connection as the desktop stores it, under its local id. `SQLITE`, `MAPBOX` and a `caCert` path are refused. */
 export interface UploadConnection {
   id: string;
   connection: {
@@ -160,6 +166,13 @@ export interface PublishRequest {
   thumbnail?: { contentType: "image/png" | "image/jpeg" | "image/webp"; data: string } | null;
   /** `POST /api/shares` only. Default `solo_yo`. */
   access?: GeneralAccess;
+  /** `POST /api/shares` only. */
+  invites?: Invitees;
+}
+
+export interface Invitees {
+  emails: string[];
+  teams: string[];
 }
 
 // ---- shares
@@ -169,11 +182,10 @@ export interface Person {
   email: string | null;
 }
 
-export interface Invite {
-  email: string;
-  role: InviteRole;
-  invitedAt: string;
-}
+export type Invite =
+  | { type: "email"; email: string; role: InviteRole; invitedAt: string }
+  /** `name` is the directory's name for the team when it was invited. */
+  | { type: "team"; team: string; name: string | null; role: InviteRole; invitedAt: string };
 
 export interface SharedConnection {
   id: string;
@@ -215,6 +227,7 @@ export interface ShareListItem {
   updatedAt: string;
   version: number;
   thumbnailUrl: string | null;
+  /** `invites` counts people and teams. */
   access: { general: GeneralAccess; invites: number };
   role: Extract<ViewerRole, "propietario" | "lector">;
 }
@@ -228,10 +241,13 @@ export interface AccessRequest {
   access: GeneralAccess;
 }
 
-export interface InviteRequest {
-  emails: string[];
+export interface InviteRequest extends Partial<Invitees> {
   role: InviteRole;
 }
+
+export type DirectoryEntry =
+  | { type: "person"; email: string; name: string }
+  | { type: "team"; id: string; name: string; members: number | null };
 
 export interface AssetUploaded {
   name: string;
@@ -250,7 +266,7 @@ export interface View {
   role: ViewerRole;
   /** Queries without `statement`, `path`, parameter values or connection: `connectionId` is "" and `parameters` []. */
   board: BoardDoc;
-  /** Public Mapbox token of the owner when the board has a map view; restrict it to the viewer origin. */
+  /** The server's public Mapbox token when the board has a map view; null draws maps without tiles. */
   mapboxToken: string | null;
   thumbnailUrl: string | null;
 }

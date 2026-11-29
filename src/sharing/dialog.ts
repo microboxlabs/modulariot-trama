@@ -1,25 +1,38 @@
 // What the share dialog shows, as plain functions of its inputs.
 import type { BoardDoc } from "../board/document";
-import type { GeneralAccess, ShareDetail } from "./contract";
-import { uploadChanged, type PublishPlan } from "./plan";
+import type { DirectoryEntry, GeneralAccess, Invite, Invitees, ShareDetail } from "./contract";
 import type { SharingState } from "./session";
 
-export const ACCESS_OPTIONS: { value: GeneralAccess; label: string; hint: string }[] = [
-  { value: "solo_yo", label: "Solo tú", hint: "Tú y las personas que invites" },
-  { value: "organizacion", label: "Tu organización", hint: "Quien inicie sesión en tu organización" },
-  { value: "enlace", label: "Cualquiera con el enlace", hint: "Sin iniciar sesión" },
-];
-
-export const LINK_WARNING = "Cualquier persona que tenga el enlace verá la pizarra y sus datos, sin iniciar sesión.";
-
-export function whoCanOpen(access: GeneralAccess, invites: number): string {
-  if (access === "enlace") return "Cualquiera con el enlace puede abrirla.";
-  const invited = invites === 1 ? "la persona invitada" : "las personas invitadas";
-  if (access === "organizacion") return invites ? `Tu organización y ${invited} pueden abrir el enlace.` : "Tu organización puede abrir el enlace.";
-  return invites ? `Solo tú y ${invited} pueden abrir el enlace.` : "Solo tú puedes abrir el enlace.";
+export interface AccessOption {
+  value: GeneralAccess;
+  label: string;
+  hint: string;
 }
 
+export function accessOptions(org: string | null): AccessOption[] {
+  return [
+    { value: "solo_yo", label: "Solo personas invitadas", hint: "Solo tú y las personas o equipos que invites pueden verla." },
+    { value: "organizacion", label: org ?? "Tu organización", hint: `Quien inicie sesión en ${org ?? "tu organización"} puede verla, pero no editarla.` },
+    { value: "enlace", label: "Cualquier persona con el enlace", hint: "Las personas con el enlace pueden ver, pero no editar." },
+  ];
+}
+
+/** The footer sentence: who can open the link right now. */
+export function whoCanOpen(access: GeneralAccess, invited: number, org: string | null = null): string {
+  if (access === "enlace") return "Cualquier persona con el enlace puede abrirlo.";
+  if (access === "organizacion") return `Quienes inicien sesión en ${org ?? "tu organización"} pueden abrir este enlace.`;
+  return invited ? "Solo tú y quienes invitaste pueden abrir este enlace." : "Solo tú puedes abrir este enlace.";
+}
+
+export const COPY_LABEL: Record<GeneralAccess, string> = {
+  solo_yo: "Copiar enlace privado",
+  organizacion: "Copiar enlace de la organización",
+  enlace: "Copiar enlace público",
+};
+
 const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;.]+$/;
+
+export const isEmail = (text: string) => EMAIL.test(text.trim());
 
 /** Emails typed or pasted, separated by spaces, commas or semicolons; lower case, without repeats. */
 export function parseEmails(text: string): { emails: string[]; invalid: string[] } {
@@ -34,6 +47,58 @@ export function parseEmails(text: string): { emails: string[]; invalid: string[]
   return { emails, invalid };
 }
 
+/** Someone with access or about to get it. */
+export type Principal =
+  | { type: "email"; email: string; name: string | null }
+  | { type: "team"; team: string; name: string | null; members: number | null };
+
+export const principalKey = (p: Principal | Invite) => (p.type === "email" ? `e:${p.email}` : `t:${p.team}`);
+
+export function fromInvite(i: Invite): Principal {
+  return i.type === "email" ? { type: "email", email: i.email, name: null } : { type: "team", team: i.team, name: i.name, members: null };
+}
+
+export function fromEntry(e: DirectoryEntry): Principal {
+  return e.type === "person" ? { type: "email", email: e.email, name: e.name && e.name !== e.email ? e.name : null } : { type: "team", team: e.id, name: e.name, members: e.members };
+}
+
+export function invitees(list: readonly Principal[]): Invitees {
+  return { emails: list.flatMap((p) => (p.type === "email" ? [p.email] : [])), teams: list.flatMap((p) => (p.type === "team" ? [p.team] : [])) };
+}
+
+export const membersLabel = (n: number | null) => (n === null ? "Equipo" : `Equipo · ${n} ${n === 1 ? "persona" : "personas"}`);
+
+export interface Suggestion {
+  principal: Principal;
+  title: string;
+  detail: string;
+  /** Typed by hand: invite by email. */
+  typed: boolean;
+}
+
+/** The rows of the invite dropdown for the text typed and the directory's matches, without anyone who already has access. */
+export function suggestions(typed: string, found: readonly DirectoryEntry[], taken: ReadonlySet<string>): Suggestion[] {
+  const out: Suggestion[] = [];
+  const text = typed.trim().toLowerCase();
+  const seen = new Set(taken);
+  for (const e of found) {
+    const p = fromEntry(e);
+    const key = principalKey(p);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p.type === "email"
+      ? { principal: p, title: p.name ?? p.email, detail: p.name ? p.email : "Por correo electrónico", typed: false }
+      : { principal: p, title: p.name ?? p.team, detail: membersLabel(p.members), typed: false });
+  }
+  if (isEmail(text) && !seen.has(`e:${text}`)) out.unshift({ principal: { type: "email", email: text, name: null }, title: `Invitar a ${text}`, detail: "Por correo electrónico", typed: true });
+  return out;
+}
+
+export function initials(name: string) {
+  const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
+}
+
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
 
 export function ago(iso: string, now = Date.now()): string {
@@ -44,7 +109,7 @@ export function ago(iso: string, now = Date.now()): string {
   return relative.format(Math.round(s / 86400), "day");
 }
 
-export const statusLine = (share: Pick<ShareDetail, "version" | "updatedAt">, now = Date.now()) => `Publicado · versión ${share.version} · ${ago(share.updatedAt, now)}`;
+export const statusLine = (share: Pick<ShareDetail, "updatedAt">, now = Date.now()) => `Publicado · ${ago(share.updatedAt, now)}`;
 
 function stable(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(stable);
@@ -82,6 +147,3 @@ export function screenOf(state: SharingState, share: ShareDetail | null | undefi
   if (share === null) return { kind: "unpublished" };
   return { kind: "published", share, changed: !!published && boardDigest(published) !== boardDigest(local) };
 }
-
-/** A republish asks again only when it would send other connections or credentials. */
-export const republishNeedsConfirm = (plan: PublishPlan, share: Pick<ShareDetail, "connections">) => uploadChanged(plan, share);

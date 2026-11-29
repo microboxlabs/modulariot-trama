@@ -1360,7 +1360,10 @@ function Workspace({
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
       {sharingOpen && doc && shareButton.current && (
         <ShareDialog anchor={shareButton.current} sharing={sharing} auth={auth} doc={doc} assets={assets} live={live} view={viewRef.current}
-          onClose={() => setSharingOpen(false)} onToast={setToast} onOpenConnections={() => {
+          onClose={() => setSharingOpen(false)} onToast={setToast} onRename={(name) => {
+            setTitle(name);
+            store?.edit((d) => { d.title = name; });
+          }} onOpenConnections={() => {
             setSharingOpen(false);
             openConnections();
           }} />

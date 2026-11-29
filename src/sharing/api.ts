@@ -1,6 +1,6 @@
 // HTTP client of the sharing server (SHARING.md). Secrets never pass here: publishing with credentials runs natively.
 import type { BoardDoc } from "../board/document";
-import type { ApiError, ErrorCode, GeneralAccess, Identity, Info, ListScope, ShareDetail, SharePage, Ticket, View } from "./contract";
+import type { ApiError, DirectoryEntry, ErrorCode, GeneralAccess, Identity, Info, Invitees, ListScope, ShareDetail, SharePage, Ticket, View } from "./contract";
 
 export class ShareError extends Error {
   constructor(
@@ -27,8 +27,11 @@ export interface SharingApi {
   detail(id: string): Promise<ShareDetail>;
   publishedBoard(id: string): Promise<BoardDoc>;
   setAccess(id: string, access: GeneralAccess): Promise<ShareDetail>;
-  invite(id: string, emails: string[]): Promise<ShareDetail>;
+  invite(id: string, who: Partial<Invitees>): Promise<ShareDetail>;
   uninvite(id: string, email: string): Promise<ShareDetail>;
+  uninviteTeam(id: string, team: string): Promise<ShareDetail>;
+  /** People and teams to invite; an empty query lists the ones invited last. */
+  directory(query: string, limit?: number): Promise<DirectoryEntry[]>;
   unpublish(id: string): Promise<void>;
   putAsset(name: string, blob: Blob): Promise<void>;
   view(id: string): Promise<View>;
@@ -76,8 +79,10 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
     detail: (id) => json("GET", `/api/shares/${enc(id)}`),
     publishedBoard: (id) => json("GET", `/api/shares/${enc(id)}/board`),
     setAccess: (id, access) => json("PATCH", `/api/shares/${enc(id)}/access`, { access }),
-    invite: (id, emails) => json("POST", `/api/shares/${enc(id)}/invites`, { emails, role: "lector" }),
+    invite: (id, who) => json("POST", `/api/shares/${enc(id)}/invites`, { ...who, role: "lector" }),
     uninvite: (id, email) => json("DELETE", `/api/shares/${enc(id)}/invites/${enc(email)}`),
+    uninviteTeam: (id, team) => json("DELETE", `/api/shares/${enc(id)}/teams/${enc(team)}`),
+    directory: async (query, limit = 8) => (await json<{ items: DirectoryEntry[] }>("GET", `/api/directory?${new URLSearchParams({ q: query, limit: String(limit) })}`)).items,
     unpublish: async (id) => void (await call("DELETE", `/api/shares/${enc(id)}`)),
     putAsset: async (name, blob) => void (await call("PUT", `/api/assets/${enc(name)}`, { raw: blob })),
     view: (id) => json("GET", `/api/view/${enc(id)}`),
