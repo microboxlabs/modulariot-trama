@@ -358,8 +358,8 @@ impl Db {
     pub fn team_invites(&self, share_id: &str) -> rusqlite::Result<Vec<TeamInvite>> {
         let db = self.db();
         let mut stmt = db.prepare("SELECT team, name, role, invited_at FROM share_team_invites WHERE share_id = ?1 ORDER BY team")?;
-        let rows = stmt.query_map([share_id], |r| Ok(TeamInvite { team: r.get(0)?, name: r.get(1)?, role: r.get(2)?, invited_at: r.get(3)? }))?.collect();
-        rows
+        let invites = stmt.query_map([share_id], |r| Ok(TeamInvite { team: r.get(0)?, name: r.get(1)?, role: r.get(2)?, invited_at: r.get(3)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(invites)
     }
 
     pub fn is_team_invited(&self, share_id: &str, teams: &[String]) -> rusqlite::Result<bool> {

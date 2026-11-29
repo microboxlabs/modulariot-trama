@@ -278,19 +278,26 @@ export class LiveClient {
 
   /** Defined queries of query nodes on a connection of this computer. */
   private wanted(): Map<string, WatchedQuery> {
-    const out = new Map<string, WatchedQuery>();
     const doc = this.doc;
     const known = this.known;
-    if (doc && this.remote) {
-      for (const n of Object.values(doc.nodes)) {
-        const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
-        if (!q || !isQueryNode(n)) continue;
-        const old = out.get(n.queryId);
-        out.set(n.queryId, { key: n.queryId, connectionId: "", kind: q.kind, parameters: [], everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), visible: this.visible.has(n.queryId) || !!old?.visible, paused: !!q.paused });
-      }
-      return out;
+    if (doc && this.remote) return this.wantedRemote(doc);
+    if (!doc || !known) return new Map();
+    return this.wantedLocal(doc, known);
+  }
+
+  private wantedRemote(doc: BoardDoc): Map<string, WatchedQuery> {
+    const out = new Map<string, WatchedQuery>();
+    for (const n of Object.values(doc.nodes)) {
+      const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
+      if (!q || !isQueryNode(n)) continue;
+      const old = out.get(n.queryId);
+      out.set(n.queryId, { key: n.queryId, connectionId: "", kind: q.kind, parameters: [], everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), visible: this.visible.has(n.queryId) || !!old?.visible, paused: !!q.paused });
     }
-    if (!doc || !known) return out;
+    return out;
+  }
+
+  private wantedLocal(doc: BoardDoc, known: readonly Connection[]): Map<string, WatchedQuery> {
+    const out = new Map<string, WatchedQuery>();
     for (const n of Object.values(doc.nodes)) {
       const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
       if (!isDefined(q) || !known.some((c) => c.id === q.connectionId)) continue;

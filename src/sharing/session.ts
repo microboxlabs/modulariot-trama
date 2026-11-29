@@ -12,6 +12,8 @@ export type SharingState =
 
 const DEV_KEY = "trama-share:dev-session";
 
+const unreachable = (e: unknown): SharingState => ({ status: "unreachable", message: e instanceof ShareError ? e.message : UNREACHABLE });
+
 interface DevSession {
   accessToken: string;
   expiresAt: number;
@@ -54,7 +56,9 @@ export class Sharing {
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
   };
 
   get = () => this.state;
@@ -110,27 +114,32 @@ export class Sharing {
   async load(): Promise<void> {
     if (!this.api) return;
     const mine = ++this.loading;
+    const current = () => mine === this.loading;
     if (this.state.status === "unconfigured" || this.state.status === "unreachable") this.set({ status: "loading" });
     let info: Info;
     try {
       info = await this.api.info();
     } catch (e) {
-      if (mine === this.loading) this.set({ status: "unreachable", message: e instanceof ShareError ? e.message : UNREACHABLE });
+      if (current()) this.set(unreachable(e));
       return;
     }
     if (!this.token()) {
-      if (mine === this.loading) this.set({ status: "signedOut", info });
+      if (current()) this.set({ status: "signedOut", info });
       return;
     }
     await this.refreshOrganizations(0);
-    if (mine !== this.loading) return;
+    if (!current()) return;
+    const next = await this.identify(this.api, info);
+    if (current()) this.set(next);
+  }
+
+  private async identify(api: SharingApi, info: Info): Promise<SharingState> {
     try {
-      const me = await this.api.me();
-      if (mine === this.loading) this.set({ status: "ready", info, me, dev: !!this.dev });
+      const me = await api.me();
+      return { status: "ready", info, me, dev: !!this.dev };
     } catch (e) {
-      if (mine !== this.loading) return;
-      if (e instanceof ShareError && e.status === 401) this.set({ status: "signedOut", info, note: "El servidor de compartir no aceptó tu sesión. Inicia sesión de nuevo." });
-      else this.set({ status: "unreachable", message: e instanceof ShareError ? e.message : UNREACHABLE });
+      if (e instanceof ShareError && e.status === 401) return { status: "signedOut", info, note: "El servidor de compartir no aceptó tu sesión. Inicia sesión de nuevo." };
+      return unreachable(e);
     }
   }
 

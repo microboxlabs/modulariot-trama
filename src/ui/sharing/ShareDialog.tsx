@@ -6,9 +6,9 @@ import type { BoardDoc } from "../../board/document";
 import type { BoardView } from "../../board/view";
 import type { LiveClient } from "../../live/client";
 import { ShareError, type SharingApi } from "../../sharing/api";
-import type { ApiError, DirectoryEntry, GeneralAccess, ShareDetail } from "../../sharing/contract";
+import type { ApiError, DirectoryEntry, GeneralAccess, Identity, ShareDetail } from "../../sharing/contract";
 import {
-  accessOptions, COPY_LABEL, elsewhereOf, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Elsewhere, type Principal, type Problem,
+  accessOptions, COPY_LABEL, elsewhereOf, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Elsewhere, type Principal, type Problem, type Screen, type Suggestion,
 } from "../../sharing/dialog";
 import { boardFile, boardPng, exportName, saveExport } from "../../sharing/export";
 import { credentialKindLabel, firstProblem, publishLine, publishPlan, withServerProblem, type PublishPlan } from "../../sharing/plan";
@@ -37,7 +37,7 @@ interface Props {
 
 type Tab = "share" | "export";
 type Busy = null | "publish" | "invite" | "access" | "unpublish" | "export";
-type Refusal = { code: string; message: string; details?: ApiError["error"]["details"] };
+type Refusal = { code: string; message: string; details?: NonNullable<ApiError["error"]["details"]> };
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const ACCESS_ICON = { solo_yo: LockIcon, organizacion: BuildingIcon, enlace: GlobeIcon } as const;
@@ -63,7 +63,30 @@ function Preview({ view, doc }: Readonly<{ view: BoardView | null; doc: BoardDoc
   useEffect(() => {
     if (view && ref.current) drawBoard(view, doc, ref.current, 2);
   }, [view, doc]);
-  return <canvas ref={ref} className="share-thumb" aria-hidden="true" />;
+  return (
+    <span className="share-thumb-frame" aria-hidden="true">
+      <canvas ref={ref} className="share-thumb" />
+    </span>
+  );
+}
+
+/** The index after `i` among `n` items, wrapping at both ends; `i` is -1 when none is current. */
+function cycle(i: number, n: number, back: boolean): number {
+  if (!back) return (i + 1) % n;
+  return i <= 0 ? n - 1 : i - 1;
+}
+
+function trapTab(e: KeyboardEvent, panel: HTMLElement) {
+  const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length);
+  if (!items.length) return;
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  e.preventDefault();
+  items[cycle(i, items.length, e.shiftKey)].focus();
+}
+
+function personDetail(p: Principal): string {
+  if (p.type === "team") return membersLabel(p.members);
+  return p.name ? p.email : "Por correo electrónico";
 }
 
 function MenuButton({ label, buttonLabel, className, items, menuClass = "", children }: Readonly<{ label: string; buttonLabel?: string; className: string; items: MenuEntry[]; menuClass?: string; children: ReactNode }>) {
@@ -102,7 +125,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [devEmail, setDevEmail] = useState("duena@example.com");
   const [devName, setDevName] = useState("Dueña de prueba");
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDialogElement>(null);
   const liveVersion = useSyncExternalStore(live.subscribe, () => live.version);
 
   const { refs, floatingStyles } = useFloating({
@@ -171,14 +194,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       e.preventDefault();
       if (confirmUnpublish) setConfirmUnpublish(false);
       else if (busy !== "publish") onClose();
-    } else if (e.key === "Tab" && panel.current) {
-      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length);
-      if (!items.length) return;
-      const i = items.indexOf(document.activeElement as HTMLElement);
-      const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : i === items.length - 1 ? 0 : i + 1;
-      e.preventDefault();
-      items[next].focus();
-    }
+    } else if (e.key === "Tab" && panel.current) trapTab(e, panel.current);
   };
 
   useEffect(() => {
@@ -304,169 +320,56 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
     document.getElementById(`${tabsId}-${next}`)?.focus();
   };
 
-  let shareBody: ReactNode;
-  if (screen.kind === "unconfigured") shareBody = <p className="share-muted share-message">Este equipo no tiene un servidor para compartir configurado.</p>;
-  else if (screen.kind === "loading") shareBody = <p className="share-muted share-message" aria-busy="true">Cargando…</p>;
-  else if (screen.kind === "unreachable") {
-    shareBody = (
-      <div className="share-message">
-        <p className="share-muted">{screen.message}</p>
-        <button type="button" className="secondary small" onClick={() => void sharing.load()}>Reintentar</button>
-      </div>
+  const shareBody =
+    screen.kind === "published" || screen.kind === "unpublished" ? (
+      <ShareForm
+        api={api}
+        titleId={titleId}
+        taken={taken}
+        busy={busy}
+        people={people}
+        published={published_}
+        me={me}
+        access={currentAccess}
+        org={org}
+        plan={plan}
+        changed={screen.kind === "published" && screen.changed}
+        error={error}
+        confirmUnpublish={confirmUnpublish}
+        onAdd={add}
+        onRemove={remove}
+        onAccess={changeAccess}
+        onError={setError}
+        onOpenConnections={onOpenConnections}
+        onConfirmUnpublish={setConfirmUnpublish}
+        onUnpublish={() => void unpublish()}
+        onPublish={() => void publish()}
+        onCopy={(url) => void copy(url)}
+      />
+    ) : (
+      <ShareMessage
+        screen={screen}
+        sharing={sharing}
+        auth={auth}
+        activeName={sharing.organizations.nameOf(orgs.active)}
+        busy={busy}
+        dev={{ email: devEmail, name: devName, setEmail: setDevEmail, setName: setDevName }}
+        onDevSignIn={() => void run("access", () => sharing.devSignIn(devEmail, devName))}
+      />
     );
-  } else if (screen.kind === "elsewhere") {
-    const { name, member, slug } = screen.organization;
-    shareBody = (
-      <div className="share-message">
-        <p>Esta pizarra está publicada en {name}.</p>
-        {member ? (
-          <>
-            <p className="share-muted">Cambia a {name} para ver o actualizar la publicación. Ahora estás en {sharing.organizations.nameOf(orgs.active)}.</p>
-            <button type="button" className="signin share-wide" data-autofocus="" onClick={() => void sharing.switchOrganization(slug)}>Cambiar a {name}</button>
-          </>
-        ) : (
-          <p className="share-muted">Ya no perteneces a esa organización, así que no puedes cambiarla desde aquí.</p>
-        )}
-      </div>
-    );
-  } else if (screen.kind === "signedOut") {
-    shareBody = (
-      <div className="share-message">
-        <p>Para compartir, inicia sesión en ModularIoT.</p>
-        {screen.note && <p className="share-muted">{screen.note}</p>}
-        {auth.configured && (
-          <button type="button" className="signin share-wide" data-autofocus="" disabled={auth.state.status === "pending"} onClick={() => void auth.signIn()}>
-            {auth.state.status === "pending" ? "Continúa en el navegador…" : "Iniciar sesión"}
-          </button>
-        )}
-        {screen.dev && (
-          <form className="share-dev" onSubmit={(e) => {
-            e.preventDefault();
-            void run("access", () => sharing.devSignIn(devEmail, devName));
-          }}>
-            <p className="share-muted">Solo en desarrollo.</p>
-            <label>Correo<input value={devEmail} onChange={(e) => setDevEmail(e.target.value)} {...(!auth.configured ? { "data-autofocus": "" } : {})} /></label>
-            <label>Nombre<input value={devName} onChange={(e) => setDevName(e.target.value)} /></label>
-            <button type="submit" className="secondary small" disabled={busy !== null}>Entrar en desarrollo</button>
-          </form>
-        )}
-        {!auth.configured && !screen.dev && <p className="share-muted">Esta compilación no tiene inicio de sesión configurado.</p>}
-      </div>
-    );
-  } else {
-    const owner = published_ ? published_.owner : { name: me?.name ?? "", email: me?.email ?? null };
-    const changed = screen.kind === "published" && screen.changed;
-    const blocked = plan ? firstProblem(plan) : null;
-    const invited = people.length;
-    shareBody = (
-      <>
-        {api && <InviteField api={api} taken={taken} disabled={busy === "invite"} onAdd={add} onError={(text) => setError(text === null ? null : { text, link: null })} />}
-        <section className="share-section" aria-labelledby={`${titleId}-people`}>
-          <h3 id={`${titleId}-people`}>Personas con acceso</h3>
-          <ul className="share-people">
-            <li>
-              <span className="share-avatar" aria-hidden="true">{initials(owner.name || owner.email || "?")}</span>
-              <span className="share-person">
-                <span>{owner.name}{me && (!published_ || published_.owner.email === me.email) ? " (tú)" : ""}</span>
-                {owner.email && <span className="share-muted">{owner.email}</span>}
-              </span>
-              <span className="share-role-text">Propietario</span>
-            </li>
-            {people.map((p) => (
-              <li key={principalKey(p)}>
-                <span className="share-avatar" aria-hidden="true">{p.type === "team" ? <TeamIcon /> : initials(p.name ?? p.email)}</span>
-                <span className="share-person">
-                  <span>{p.type === "team" ? p.name ?? p.team : p.name ?? p.email}</span>
-                  <span className="share-muted">{p.type === "team" ? membersLabel(p.members) : p.name ? p.email : "Por correo electrónico"}</span>
-                </span>
-                <MenuButton
-                  label={`Acceso de ${p.type === "team" ? p.name ?? p.team : p.email}`}
-                  className="share-role-button"
-                  items={[{ label: "Lector", hint: "Puede ver, pero no editar.", checked: true }, "sep", { label: "Quitar acceso", run: () => remove(p) }]}
-                >
-                  Lector <CaretIcon />
-                </MenuButton>
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section className="share-section" aria-labelledby={`${titleId}-access`}>
-          <h3 id={`${titleId}-access`}>Acceso general</h3>
-          <AccessPicker value={currentAccess} org={org} onChange={changeAccess} />
-        </section>
-        {plan && (!published_ || changed || blocked) && (
-          <PublishLine plan={plan} blocked={blocked} onOpenConnections={onOpenConnections} />
-        )}
-        {error && <ProblemLine problem={error} />}
-        <div className="share-foot">
-          {confirmUnpublish && published_ ? (
-            <>
-              <span className="share-foot-text">El enlace deja de funcionar para todos. La pizarra de este equipo no cambia.</span>
-              <span className="share-foot-actions">
-                <button type="button" className="secondary small" data-autofocus="" onClick={() => setConfirmUnpublish(false)}>Cancelar</button>
-                <button type="button" className="signin danger" disabled={busy !== null} onClick={() => void unpublish()}>Dejar de compartir</button>
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="share-foot-text">{whoCanOpen(currentAccess, invited, org)}</span>
-              <span className="share-foot-actions">
-                {changed && !blocked && (
-                  <button type="button" className="secondary small" disabled={busy !== null} onClick={() => void publish()}>
-                    {busy === "publish" ? "Actualizando…" : "Actualizar publicación"}
-                  </button>
-                )}
-                {published_ ? (
-                  <button type="button" className="signin share-copy" onClick={() => void copy(published_.url)}>
-                    <CopyLinkIcon /> {COPY_LABEL[published_.access]}
-                  </button>
-                ) : (
-                  <button type="button" className="signin share-copy" disabled={busy !== null || !!blocked} onClick={() => void publish()}>
-                    <CopyLinkIcon /> {busy === "publish" ? "Publicando…" : "Publicar y copiar enlace"}
-                  </button>
-                )}
-              </span>
-            </>
-          )}
-        </div>
-      </>
-    );
-  }
 
-  const exportBody = (
-    <ul className="share-exports">
-      <li>
-        <button type="button" className="share-export" disabled={busy === "export"} onClick={() => void exportAs("trama")}>
-          <span className="share-export-icon"><FileIcon /></span>
-          <span className="share-person">
-            <span>Archivo de Trama (.trama)</span>
-            <span className="share-muted">La pizarra, para abrirla en Trama.</span>
-          </span>
-        </button>
-      </li>
-      <li>
-        <button type="button" className="share-export" disabled={busy === "export" || !view} onClick={() => void exportAs("png")}>
-          <span className="share-export-icon"><ImageIcon /></span>
-          <span className="share-person">
-            <span>Imagen (PNG)</span>
-            <span className="share-muted">Un dibujo de la pizarra, sin el fondo de los mapas.</span>
-          </span>
-        </button>
-      </li>
-      {error && tab === "export" && <li><ProblemLine problem={error} /></li>}
-    </ul>
-  );
+  const exportBody = <ExportList busy={busy} view={view} error={tab === "export" ? error : null} onExport={(kind) => void exportAs(kind)} />;
 
   return (
     <FloatingPortal>
-      <div
+      <dialog
+        open
         ref={(el) => {
           panel.current = el;
           refs.setFloating(el);
         }}
         className="share-popover"
         style={floatingStyles}
-        role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
@@ -497,9 +400,238 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
         <div id={`${tabsId}-${tab}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className="share-panel">
           {tab === "share" ? shareBody : exportBody}
         </div>
-      </div>
+      </dialog>
     </FloatingPortal>
   );
+}
+
+type MessageScreen = Exclude<Screen, { kind: "published" } | { kind: "unpublished" }>;
+
+interface DevFields {
+  email: string;
+  name: string;
+  setEmail: (v: string) => void;
+  setName: (v: string) => void;
+}
+
+function ShareMessage({ screen, sharing, auth, activeName, busy, dev, onDevSignIn }: Readonly<{
+  screen: MessageScreen;
+  sharing: Sharing;
+  auth: Auth;
+  activeName: string | null;
+  busy: Busy;
+  dev: DevFields;
+  onDevSignIn: () => void;
+}>) {
+  if (screen.kind === "unconfigured") return <p className="share-muted share-message">Este equipo no tiene un servidor para compartir configurado.</p>;
+  if (screen.kind === "loading") return <p className="share-muted share-message" aria-busy="true">Cargando…</p>;
+  if (screen.kind === "unreachable") {
+    return (
+      <div className="share-message">
+        <p className="share-muted">{screen.message}</p>
+        <button type="button" className="secondary small" onClick={() => void sharing.load()}>Reintentar</button>
+      </div>
+    );
+  }
+  if (screen.kind === "elsewhere") {
+    const { name, member, slug } = screen.organization;
+    return (
+      <div className="share-message">
+        <p>Esta pizarra está publicada en {name}.</p>
+        {member ? (
+          <>
+            <p className="share-muted">Cambia a {name} para ver o actualizar la publicación. Ahora estás en {activeName}.</p>
+            <button type="button" className="signin share-wide" data-autofocus="" onClick={() => void sharing.switchOrganization(slug)}>Cambiar a {name}</button>
+          </>
+        ) : (
+          <p className="share-muted">Ya no perteneces a esa organización, así que no puedes cambiarla desde aquí.</p>
+        )}
+      </div>
+    );
+  }
+  return <SignedOutMessage screen={screen} auth={auth} busy={busy} dev={dev} onDevSignIn={onDevSignIn} />;
+}
+
+function SignedOutMessage({ screen, auth, busy, dev, onDevSignIn }: Readonly<{
+  screen: Extract<Screen, { kind: "signedOut" }>;
+  auth: Auth;
+  busy: Busy;
+  dev: DevFields;
+  onDevSignIn: () => void;
+}>) {
+  const pending = auth.state.status === "pending";
+  return (
+    <div className="share-message">
+      <p>Para compartir, inicia sesión en ModularIoT.</p>
+      {screen.note && <p className="share-muted">{screen.note}</p>}
+      {auth.configured && (
+        <button type="button" className="signin share-wide" data-autofocus="" disabled={pending} onClick={() => void auth.signIn()}>
+          {pending ? "Continúa en el navegador…" : "Iniciar sesión"}
+        </button>
+      )}
+      {screen.dev && (
+        <form className="share-dev" onSubmit={(e) => {
+          e.preventDefault();
+          onDevSignIn();
+        }}>
+          <p className="share-muted">Solo en desarrollo.</p>
+          <label>Correo<input value={dev.email} onChange={(e) => dev.setEmail(e.target.value)} {...(auth.configured ? {} : { "data-autofocus": "" })} /></label>
+          <label>Nombre<input value={dev.name} onChange={(e) => dev.setName(e.target.value)} /></label>
+          <button type="submit" className="secondary small" disabled={busy !== null}>Entrar en desarrollo</button>
+        </form>
+      )}
+      {!auth.configured && !screen.dev && <p className="share-muted">Esta compilación no tiene inicio de sesión configurado.</p>}
+    </div>
+  );
+}
+
+interface ShareFormProps {
+  api: SharingApi | null;
+  titleId: string;
+  taken: ReadonlySet<string>;
+  busy: Busy;
+  people: Principal[];
+  published: ShareDetail | null;
+  me: Identity | null;
+  access: GeneralAccess;
+  org: string | null;
+  plan: PublishPlan | null;
+  changed: boolean;
+  error: Problem | null;
+  confirmUnpublish: boolean;
+  onAdd: (list: Principal[]) => void;
+  onRemove: (p: Principal) => void;
+  onAccess: (a: GeneralAccess) => void;
+  onError: (p: Problem | null) => void;
+  onOpenConnections: () => void;
+  onConfirmUnpublish: (v: boolean) => void;
+  onUnpublish: () => void;
+  onPublish: () => void;
+  onCopy: (url: string) => void;
+}
+
+function ShareForm(p: Readonly<ShareFormProps>) {
+  const { api, titleId, published, me, plan } = p;
+  const owner = published ? published.owner : { name: me?.name ?? "", email: me?.email ?? null };
+  const blocked = plan ? firstProblem(plan) : null;
+  const isMe = !!me && (!published || published.owner.email === me.email);
+  return (
+    <>
+      {api && <InviteField api={api} taken={p.taken} disabled={p.busy === "invite"} onAdd={p.onAdd} onError={(text) => p.onError(text === null ? null : { text, link: null })} />}
+      <section className="share-section" aria-labelledby={`${titleId}-people`}>
+        <h3 id={`${titleId}-people`}>Personas con acceso</h3>
+        <ul className="share-people">
+          <li>
+            <span className="share-avatar" aria-hidden="true">{initials(owner.name || owner.email || "?")}</span>
+            <span className="share-person">
+              <span>{owner.name}{isMe ? " (tú)" : ""}</span>
+              {owner.email && <span className="share-muted">{owner.email}</span>}
+            </span>
+            <span className="share-role-text">Propietario</span>
+          </li>
+          {p.people.map((person) => <PersonRow key={principalKey(person)} person={person} onRemove={p.onRemove} />)}
+        </ul>
+      </section>
+      <section className="share-section" aria-labelledby={`${titleId}-access`}>
+        <h3 id={`${titleId}-access`}>Acceso general</h3>
+        <AccessPicker value={p.access} org={p.org} onChange={p.onAccess} />
+      </section>
+      {plan && (!published || p.changed || blocked) && (
+        <PublishLine plan={plan} blocked={blocked} onOpenConnections={p.onOpenConnections} />
+      )}
+      {p.error && <ProblemLine problem={p.error} />}
+      <ShareFoot {...p} blocked={blocked} />
+    </>
+  );
+}
+
+function PersonRow({ person, onRemove }: Readonly<{ person: Principal; onRemove: (p: Principal) => void }>) {
+  const team = person.type === "team";
+  return (
+    <li>
+      <span className="share-avatar" aria-hidden="true">{team ? <TeamIcon /> : initials(person.name ?? person.email)}</span>
+      <span className="share-person">
+        <span>{team ? person.name ?? person.team : person.name ?? person.email}</span>
+        <span className="share-muted">{personDetail(person)}</span>
+      </span>
+      <MenuButton
+        label={`Acceso de ${team ? person.name ?? person.team : person.email}`}
+        className="share-role-button"
+        items={[{ label: "Lector", hint: "Puede ver, pero no editar.", checked: true }, "sep", { label: "Quitar acceso", run: () => onRemove(person) }]}
+      >
+        Lector <CaretIcon />
+      </MenuButton>
+    </li>
+  );
+}
+
+function ShareFoot({ published, busy, changed, blocked, confirmUnpublish, access, people, org, onConfirmUnpublish, onUnpublish, onPublish, onCopy }: Readonly<ShareFormProps & { blocked: ReturnType<typeof firstProblem> | null }>) {
+  if (confirmUnpublish && published) {
+    return (
+      <div className="share-foot">
+        <span className="share-foot-text">El enlace deja de funcionar para todos. La pizarra de este equipo no cambia.</span>
+        <span className="share-foot-actions">
+          <button type="button" className="secondary small" data-autofocus="" onClick={() => onConfirmUnpublish(false)}>Cancelar</button>
+          <button type="button" className="signin danger" disabled={busy !== null} onClick={onUnpublish}>Dejar de compartir</button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="share-foot">
+      <span className="share-foot-text">{whoCanOpen(access, people.length, org)}</span>
+      <span className="share-foot-actions">
+        {changed && !blocked && (
+          <button type="button" className="secondary small" disabled={busy !== null} onClick={onPublish}>
+            {busy === "publish" ? "Actualizando…" : "Actualizar publicación"}
+          </button>
+        )}
+        {published ? (
+          <button type="button" className="signin share-copy" onClick={() => onCopy(published.url)}>
+            <CopyLinkIcon /> {COPY_LABEL[published.access]}
+          </button>
+        ) : (
+          <button type="button" className="signin share-copy" disabled={busy !== null || !!blocked} onClick={onPublish}>
+            <CopyLinkIcon /> {busy === "publish" ? "Publicando…" : "Publicar y copiar enlace"}
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function ExportList({ busy, view, error, onExport }: Readonly<{ busy: Busy; view: BoardView | null; error: Problem | null; onExport: (kind: "trama" | "png") => void }>) {
+  return (
+    <ul className="share-exports">
+      <li>
+        <button type="button" className="share-export" disabled={busy === "export"} onClick={() => onExport("trama")}>
+          <span className="share-export-icon"><FileIcon /></span>
+          <span className="share-person">
+            <span>Archivo de Trama (.trama)</span>
+            <span className="share-muted">La pizarra, para abrirla en Trama.</span>
+          </span>
+        </button>
+      </li>
+      <li>
+        <button type="button" className="share-export" disabled={busy === "export" || !view} onClick={() => onExport("png")}>
+          <span className="share-export-icon"><ImageIcon /></span>
+          <span className="share-person">
+            <span>Imagen (PNG)</span>
+            <span className="share-muted">Un dibujo de la pizarra, sin el fondo de los mapas.</span>
+          </span>
+        </button>
+      </li>
+      {error && <li><ProblemLine problem={error} /></li>}
+    </ul>
+  );
+}
+
+function SuggestionAvatar({ suggestion }: Readonly<{ suggestion: Suggestion }>) {
+  let icon: ReactNode;
+  if (suggestion.principal.type === "team") icon = <TeamIcon />;
+  else if (suggestion.typed) icon = <PlusIcon />;
+  else icon = initials(suggestion.title);
+  return <span className="share-avatar" aria-hidden="true">{icon}</span>;
 }
 
 function BoardCard({ view, doc, onRename }: Readonly<{ view: BoardView | null; doc: BoardDoc; onRename: (title: string) => void }>) {
@@ -657,7 +789,11 @@ function InviteField({ api, taken, disabled, onAdd, onError }: Readonly<{
     open,
     placement: "bottom-start",
     strategy: "fixed",
-    middleware: [offset(4), flip(), size({ apply: ({ rects, elements }) => void (elements.floating.style.width = `${rects.reference.width}px`) })],
+    middleware: [offset(4), flip(), size({
+        apply: ({ rects, elements }) => {
+          elements.floating.style.width = `${rects.reference.width}px`;
+        },
+      })],
     whileElementsMounted: autoUpdate,
   });
 
@@ -680,7 +816,7 @@ function InviteField({ api, taken, disabled, onAdd, onError }: Readonly<{
       e.preventDefault();
       setOpen(true);
       if (!rows.length) return;
-      setActive((i) => (e.key === "ArrowDown" ? (i + 1) % rows.length : i <= 0 ? rows.length - 1 : i - 1));
+      setActive((i) => cycle(i, rows.length, e.key === "ArrowUp"));
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (active >= 0 && rows[active]) pick(rows[active].principal);
@@ -732,8 +868,9 @@ function InviteField({ api, taken, disabled, onAdd, onError }: Readonly<{
           <div ref={refs.setFloating} style={floatingStyles} className="share-suggest" {...{ [LAYER]: "" }} onPointerDown={(e) => e.preventDefault()}>
             <ul id={listId} role="listbox" aria-label="Sugerencias">
               {rows.map((r, i) => (
-                <li key={principalKey(r.principal)} id={optionId(i)} role="option" aria-selected={i === active} className="share-suggest-row" onClick={() => pick(r.principal)} onPointerEnter={() => setActive(i)}>
-                  <span className="share-avatar" aria-hidden="true">{r.principal.type === "team" ? <TeamIcon /> : r.typed ? <PlusIcon /> : initials(r.title)}</span>
+                <li // NOSONAR the combobox input handles the keys of its options through aria-activedescendant
+                  key={principalKey(r.principal)} id={optionId(i)} role="option" aria-selected={i === active} className="share-suggest-row" onClick={() => pick(r.principal)} onPointerEnter={() => setActive(i)}>
+                  <SuggestionAvatar suggestion={r} />
                   <span className="share-person">
                     <span>{r.title}</span>
                     <span className="share-muted">{r.detail}</span>

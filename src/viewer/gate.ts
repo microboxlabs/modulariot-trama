@@ -15,12 +15,23 @@ export type Gate =
   | { kind: "ended"; reason: EndReason }
   | { kind: "error"; message: string };
 
+function trimSlashes(s: string): string {
+  let start = 0;
+  while (start < s.length && s[start] === "/") start++;
+  let end = s.length;
+  while (end > start && s[end - 1] === "/") end--;
+  return s.slice(start, end);
+}
+
 export function shareIdOf(pathname: string): string | null {
-  const id = pathname.replace(/^\/+|\/+$/g, "");
+  const id = trimSlashes(pathname);
   return id.length === SHARE_ID_LENGTH && /^[0-9A-Za-z]+$/.test(id) ? id : null;
 }
 
-export const signInMethod = (info: Pick<Info, "devAuth" | "login"> | null): SignIn => (info?.login ? "oidc" : info?.devAuth ? "dev" : "none");
+export function signInMethod(info: Pick<Info, "devAuth" | "login"> | null): SignIn {
+  if (info?.login) return "oidc";
+  return info?.devAuth ? "dev" : "none";
+}
 
 export function gateOf(error: unknown, info: Pick<Info, "devAuth" | "login"> | null): Gate {
   if (!(error instanceof ShareError)) return { kind: "error", message: error instanceof Error ? error.message : String(error) };

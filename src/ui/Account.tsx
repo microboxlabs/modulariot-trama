@@ -37,7 +37,7 @@ interface Props {
   onShortcuts: () => void;
 }
 
-export function Account({ auth, organizations, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts }: Props) {
+export function Account({ auth, organizations, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts }: Readonly<Props>) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -46,17 +46,7 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
     if (refocus) trigger.current?.focus();
   }, []);
 
-  if (state.status === "pending") {
-    return (
-      <div className="side-foot pending">
-        <span className="dot busy" />
-        {!compact && <span className="foot-text">Continúa en el navegador</span>}
-        <button className="link" title="Cancelar inicio de sesión" aria-label="Cancelar inicio de sesión" onClick={cancel}>
-          {compact ? "×" : "Cancelar"}
-        </button>
-      </div>
-    );
-  }
+  if (state.status === "pending") return <PendingFoot compact={compact} onCancel={cancel} />;
 
   const signedIn = state.status === "signedIn";
   const note = state.status === "signedOut" ? state.note : undefined;
@@ -98,20 +88,7 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
           setOpen((v) => !v);
         }}
       >
-        {signedIn ? (
-          <>
-            <span className="avatar">{initials(state.identity.name)}</span>
-            <span className="who" title={state.identity.email}>
-              <span className="who-name">{state.identity.name}</span>
-              <span className="who-org">{orgName}</span>
-            </span>
-          </>
-        ) : (
-          <>
-            {compact ? <UserIcon /> : <span className="dot" />}
-            <span className="foot-text">Sin sesión · pizarras en este equipo</span>
-          </>
-        )}
+        <TriggerContent identity={signedIn ? state.identity : null} organization={orgName} compact={compact} />
         <ChevronIcon />
       </button>
       {!signedIn && !compact && (
@@ -125,6 +102,38 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
         </button>
       )}
     </div>
+  );
+}
+
+function PendingFoot({ compact, onCancel }: Readonly<{ compact: boolean; onCancel: () => void }>) {
+  return (
+    <div className="side-foot pending">
+      <span className="dot busy" />
+      {!compact && <span className="foot-text">Continúa en el navegador</span>}
+      <button className="link" title="Cancelar inicio de sesión" aria-label="Cancelar inicio de sesión" onClick={onCancel}>
+        {compact ? "×" : "Cancelar"}
+      </button>
+    </div>
+  );
+}
+
+function TriggerContent({ identity, organization, compact }: Readonly<{ identity: { name: string; email?: string } | null; organization: string; compact: boolean }>) {
+  if (identity) {
+    return (
+      <>
+        <span className="avatar">{initials(identity.name)}</span>
+        <span className="who" title={identity.email}>
+          <span className="who-name">{identity.name}</span>
+          <span className="who-org">{organization}</span>
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      {compact ? <UserIcon /> : <span className="dot" />}
+      <span className="foot-text">Sin sesión · pizarras en este equipo</span>
+    </>
   );
 }
 
@@ -148,7 +157,7 @@ function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: O
   const [query, setQuery] = useState("");
   const shown = filterOrganizations(organizations.list, query);
   return (
-    <div className="menu-orgs" role="group" aria-label="Organización">
+    <fieldset className="menu-orgs" aria-label="Organización">
       <div className="menu-heading">Organización</div>
       {organizations.list.length > SEARCH_FROM && (
         <label className="menu-search">
@@ -165,11 +174,11 @@ function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: O
         ))}
         {!shown.length && <div className="menu-heading">Ninguna coincide.</div>}
       </div>
-    </div>
+    </fieldset>
   );
 }
 
-function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onSignOut }: MenuProps) {
+function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onSignOut }: Readonly<MenuProps>) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"], .menu-search-input') ?? [])];
 
@@ -224,7 +233,7 @@ function UserMenu({ identity, organizations, onSwitchOrganization, compact, note
             onClose(true);
             if (slug !== organizations.active) onSwitchOrganization(slug);
           }} />
-          <div className="menu-sep" role="separator" />
+          <hr className="menu-sep" />
         </>
       )}
       {compact && !identity && (
@@ -242,7 +251,7 @@ function UserMenu({ identity, organizations, onSwitchOrganization, compact, note
         <PlugIcon />
         <span className="menu-label">Conexiones</span>
       </button>
-      <div className="menu-sep" role="separator" />
+      <hr className="menu-sep" />
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("cuenta"))}>
         <GearIcon />
         <span className="menu-label">Configuración</span>
@@ -253,7 +262,7 @@ function UserMenu({ identity, organizations, onSwitchOrganization, compact, note
       </button>
       {identity && (
         <>
-          <div className="menu-sep" role="separator" />
+          <hr className="menu-sep" />
           <button role="menuitem" className="menu-row" onClick={run(onSignOut)}>
             <SignOutIcon />
             <span className="menu-label">Cerrar sesión</span>

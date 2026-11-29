@@ -59,7 +59,9 @@ export class ShareFeed implements LiveTransport {
   }
 
   /** Viewers cannot run a shared query; the server's poller refreshes it. */
-  async refresh() {}
+  refresh(): Promise<void> {
+    return Promise.resolve();
+  }
 
   async read(key: string) {
     return this.states.get(key) ?? null;
@@ -67,7 +69,9 @@ export class ShareFeed implements LiveTransport {
 
   async listen(fn: (u: LiveUpdate) => void) {
     this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
   }
 
   private set(status: FeedStatus) {

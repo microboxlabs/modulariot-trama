@@ -83,6 +83,8 @@ function boardShortcut(e: KeyboardEvent, key: string, mod: boolean, t: ShortcutT
   return commands[key];
 }
 
+const sessionExpired = () => <p className="shared-muted">Tu sesión venció. Inicia sesión de nuevo desde la barra lateral.</p>;
+
 export function App() {
   const api = useMemo(createProjects, []);
   const [collapsedFolders, setCollapsedFolders] = useState(() => new Set<string>());
@@ -1309,7 +1311,7 @@ function Workspace({
         {sharedPane?.kind === "board" && sharing.api && (
           <div className="shared-pane">
             <SharedView api={sharing.api} shareId={sharedPane.item.id} info={sharedInfo} session={0}
-              signIn={() => <p className="shared-muted">Tu sesión venció. Inicia sesión de nuevo desde la barra lateral.</p>}
+              signIn={sessionExpired}
               actions={
                 <>
                   <button type="button" className="text-button" onClick={() => navigator.clipboard.writeText(sharedPane.item.url).then(() => setToast("Enlace copiado"), () => setToast("No se pudo copiar el enlace."))}>Copiar enlace</button>
