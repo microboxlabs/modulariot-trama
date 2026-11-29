@@ -20,7 +20,7 @@ import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Shortcuts } from "./Shortcuts";
-import { FolderIcon, HomeIcon, SearchIcon } from "./icons";
+import { FolderIcon, HomeIcon, PlusIcon, SearchIcon } from "./icons";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -60,7 +60,7 @@ export function App() {
       initialBoard={state.initialBoard}
       onOpenProject={(id, board) => run(api.open(id), board)}
       onRevealProject={(board) => api.reveal(state.current.id, board)}
-      onCreateProject={(name) => run(api.create(name))}
+      onCreateProject={async (name) => setState(await api.create(name))}
       onAddFolder={() => run(api.addFolder())}
     />
   );
@@ -73,7 +73,7 @@ interface WorkspaceProps {
   initialBoard?: string;
   onOpenProject: (id: string, board?: string) => void;
   onRevealProject: (board?: string) => Promise<void>;
-  onCreateProject: (name: string) => void;
+  onCreateProject: (name: string) => Promise<void>;
   onAddFolder: () => void;
 }
 
@@ -206,7 +206,15 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
       setConfirmId(null);
     }
   };
-  const [naming, setNaming] = useState(false);
+  const [naming, setNaming] = useState<"sección" | "proyecto" | null>(null);
+  const [nameError, setNameError] = useState("");
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const startNaming = (kind: "sección" | "proyecto") => {
+    setNameError("");
+    setNaming(kind);
+  };
+  const namingTitle = naming === "sección" ? "Nueva sección" : "Nuevo proyecto";
+  const nameLabel = naming === "sección" ? "Nombre de la sección" : "Nombre del proyecto";
   const [zoom, setZoom] = useState(100);
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [saved, setSaved] = useState(true);
@@ -546,11 +554,19 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
               }} />
           )}
           <nav className="list">
+            <div className="boards-heading">
+              <h3 className="sidebar-label">Pizarras</h3>
+              {projectsDesktop && (
+                <button className="icon" aria-label="Crear sección" title="Crear sección" onClick={() => startNaming("sección")}>
+                  <PlusIcon />
+                </button>
+              )}
+            </div>
             {folders.map(({ folder, list }) => {
               if (q && list?.length === 0) return null;
               return (
                 <section key={folder.id} className="board-folder" aria-label={folder.name}>
-                  <h3 className="sidebar-label" title={folder.path}><FolderIcon />{folder.name}</h3>
+                  <h4 className="sidebar-label" title={folder.path}><FolderIcon />{folder.name}</h4>
                   {list === null && <div className="none">No se pudo leer la carpeta</div>}
                   {list?.length === 0 && <div className="none">Sin pizarras</div>}
                   {list?.map((b) => {
@@ -741,7 +757,7 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
             }}
             onRevealProject={() => void onRevealProject().catch(fail)}
             onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}
-            onNewProject={() => setNaming(true)}
+            onNewProject={() => startNaming("proyecto")}
             onAddFolder={onAddFolder}
             onShowSession={() => setPanel(true)}
             onNewConversation={(app) => void startSession(app, "new")}
@@ -784,17 +800,27 @@ function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, 
         )}
       </main>
       {naming && (
-        <Modal label="Nuevo proyecto" className="sheet" onClose={() => setNaming(false)}>
-          <h2>Nuevo proyecto</h2>
-          <form className="project-new" onSubmit={(e) => {
+        <Modal label={namingTitle} className="sheet" onClose={() => { if (!creatingFolder) setNaming(null); }}>
+          <h2>{namingTitle}</h2>
+          <form className="project-new" onSubmit={async (e) => {
             e.preventDefault();
             const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
-            if (!name) return;
-            onCreateProject(name);
-            setNaming(false);
+            if (!name || creatingFolder) return;
+            setCreatingFolder(true);
+            setNameError("");
+            try {
+              await flushRef.current();
+              await onCreateProject(name);
+              setNaming(null);
+            } catch (error) {
+              setNameError(error instanceof Error ? error.message : String(error));
+            } finally {
+              setCreatingFolder(false);
+            }
           }}>
-            <input name="name" aria-label="Nombre del proyecto" placeholder="Nombre del proyecto" data-autofocus="" required />
-            <button className="signin" type="submit">Crear proyecto</button>
+            <input name="name" aria-label={nameLabel} placeholder={nameLabel} data-autofocus="" required />
+            {nameError && <p role="alert">{nameError}</p>}
+            <button className="signin" type="submit" disabled={creatingFolder}>Crear {naming}</button>
           </form>
         </Modal>
       )}
