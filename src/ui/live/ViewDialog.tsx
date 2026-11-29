@@ -1,12 +1,11 @@
 import { useMemo, useState } from "react";
-import { isLive, type LiveNode } from "../../board/document";
+import { isLive, type BoardDoc, type LiveNode } from "../../board/document";
 import { KINDS, keysOf, kindOf, mapSpec, parseSpec } from "../../board/kinds";
 import { STATE_LABEL, STATES, type Rule, type StateMap } from "../../board/kinds/color";
 import type { MapDetail } from "../../board/kinds/map.info";
 import type { ColumnFormat, RowAction } from "../../board/kinds/actions";
 import type { OptionDef, RoleDef } from "../../board/kinds/types";
 import { queryTitle, sourceOf } from "../../board/query";
-import type { BoardDoc } from "../../board/document";
 import type { BoardStore } from "../../board/store";
 import type { LiveClient } from "../../live/client";
 import { cellText, profile, type ColumnProfile, type Reading } from "../../live/data";
@@ -216,7 +215,7 @@ function ActionsField({ actions, onChange, legend = "Acciones por fila" }: Reado
 function StatesField({ states, values, onChange }: Readonly<{ states: StateMap; values: string[]; onChange: (s: StateMap) => void }>) {
   const { ids, add, remove } = useIds(states.length);
   const set = (i: number, patch: Partial<StateMap[number]>) => onChange(states.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-  const free = values.filter((v) => !states.some((x) => x.value.toLowerCase() === v.toLowerCase()));
+  const free = values.find((v) => !states.some((x) => x.value.toLowerCase() === v.toLowerCase()));
   return (
     <fieldset className="rules">
       <legend>Estados por texto</legend>
@@ -236,7 +235,7 @@ function StatesField({ states, values, onChange }: Readonly<{ states: StateMap; 
       ))}
       {states.length < 16 && <button type="button" className="rule-add" onClick={() => {
         add();
-        onChange([...states, { value: free[0] ?? "", state: "inactivo" }]);
+        onChange([...states, { value: free ?? "", state: "inactivo" }]);
       }}>Agregar estado</button>}
     </fieldset>
   );

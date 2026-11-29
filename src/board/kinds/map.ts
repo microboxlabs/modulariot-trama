@@ -244,9 +244,12 @@ function capped(byKey: Map<string, Fix[]>, s: MapSpec): [string, Fix[]][] {
 function focusBox(m: MapModel): Camera | null {
   const f = m.focus;
   if (!f) return null;
-  if (f.kind === "box") return (f.box = boundsOf(m, f.keys) ?? f.box);
+  if (f.kind === "box") {
+    f.box = boundsOf(m, f.keys) ?? f.box;
+    return f.box;
+  }
   const e = m.ents.get(f.key);
-  if (!e || e.goneAt !== null) return null;
+  if (e?.goneAt !== null) return null;
   const [lon, lat] = e.pos;
   const half = Math.min(FOCUS_SPAN, m.span) / 2;
   const cos = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
@@ -435,7 +438,10 @@ function marksOf(m: MapModel, s: MapSpec, p: Project, f: Frame): Mark[] {
     const xy = p(posAt(e, f.t, f.reduced));
     if (xy) out.push({ e, x: xy[0], y: xy[1], a, color: colorOf(m, s, e) });
   }
-  const sev = (k: Mark) => (k.e.key === m.sel ? 9 : k.e.state ? SEVERITY[k.e.state] : 0);
+  const sev = (k: Mark) => {
+    if (k.e.key === m.sel) return 9;
+    return k.e.state ? SEVERITY[k.e.state] : 0;
+  };
   return out.sort((a, b) => sev(a) - sev(b));
 }
 
@@ -776,12 +782,9 @@ function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, 
 const OVERLAP = 2.2;
 const CLUSTER_S = 0.35;
 
-/**
- * Groups of keys whose marks overlap: each unit not yet grouped, worst first, takes the others within
- * `radius` of it. Units alone are left out.
- */
-export function overlaps(points: readonly { key: string; x: number; y: number; rank: number }[], radius: number): string[][] {
-  const cell = (v: number) => Math.floor(v / radius);
+type OverlapPoint = { key: string; x: number; y: number; rank: number };
+
+function cellGrid(points: readonly OverlapPoint[], cell: (v: number) => number): Map<string, number[]> {
   const grid = new Map<string, number[]>();
   points.forEach((p, i) => {
     const id = `${cell(p.x)}:${cell(p.y)}`;
@@ -789,23 +792,34 @@ export function overlaps(points: readonly { key: string; x: number; y: number; r
     if (list) list.push(i);
     else grid.set(id, [i]);
   });
-  const order = points.map((_, i) => i).sort((a, b) => points[b].rank - points[a].rank || points[a].key.localeCompare(points[b].key));
+  return grid;
+}
+
+/**
+ * Groups of keys whose marks overlap: each unit not yet grouped, worst first, takes the others within
+ * `radius` of it. Units alone are left out.
+ */
+export function overlaps(points: readonly OverlapPoint[], radius: number): string[][] {
+  const cell = (v: number) => Math.floor(v / radius);
+  const grid = cellGrid(points, cell);
+  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || points[a].key.localeCompare(points[b].key);
   const taken = new Set<number>();
-  const out: string[][] = [];
-  for (const i of order) {
-    if (taken.has(i)) continue;
+  const nearOf = (i: number): number[] => {
     const p = points[i];
+    const close = (j: number) => j !== i && !taken.has(j) && (points[j].x - p.x) ** 2 + (points[j].y - p.y) ** 2 < radius * radius;
     const near: number[] = [];
     for (let gx = cell(p.x) - 1; gx <= cell(p.x) + 1; gx++) {
-      for (let gy = cell(p.y) - 1; gy <= cell(p.y) + 1; gy++) {
-        for (const j of grid.get(`${gx}:${gy}`) ?? []) {
-          if (j !== i && !taken.has(j) && (points[j].x - p.x) ** 2 + (points[j].y - p.y) ** 2 < radius * radius) near.push(j);
-        }
-      }
+      for (let gy = cell(p.y) - 1; gy <= cell(p.y) + 1; gy++) near.push(...(grid.get(`${gx}:${gy}`) ?? []).filter(close));
     }
+    return near;
+  };
+  const out: string[][] = [];
+  for (const i of points.map((_, j) => j).sort(byRank)) {
+    if (taken.has(i)) continue;
+    const near = nearOf(i);
     if (!near.length) continue;
     for (const j of [i, ...near]) taken.add(j);
-    out.push([i, ...near].sort((a, b) => points[b].rank - points[a].rank || points[a].key.localeCompare(points[b].key)).map((j) => points[j].key));
+    out.push([i, ...near].sort(byRank).map((j) => points[j].key));
   }
   return out;
 }
@@ -886,7 +900,7 @@ function clickBubble(m: MapModel, b: Bubble, f: Frame) {
   const tiles = f.underlay?.kind === "tiles" ? f.underlay : null;
   const box = boundsOf(m, b.keys);
   const shown = m.lat.thi - m.lat.tlo;
-  const canMove = (!tiles || tiles.follow !== false) && !!box && shown > MIN_SPAN * 1.05;
+  const canMove = tiles?.follow !== false && !!box && shown > MIN_SPAN * 1.05;
   if (!canMove) return { kind: "pick" as const, keys: b.keys };
   m.focus = { kind: "box", box, keys: b.keys };
   refit(m, false);
@@ -934,15 +948,24 @@ function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame, at: Foot
   } else tileNote(ctx, footNote(m, true), box);
 }
 
+/** Draws the message shown instead of the map; false when there is a map to draw. */
+function drawEmpty(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame): boolean {
+  if (m.missing) missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
+  else if (!m.ents.size) message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
+  else return false;
+  return true;
+}
+
+function drawTips(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, level: Detail) {
+  const bubble = level === "far" ? null : bubbleAt(m, f.hover);
+  const hover = level === "far" || bubble ? null : hoverKey(m, f.hover, f);
+  const tip = hover && hover.key !== m.sel ? tipOf(m, s, hover.key) : null;
+  if (hover && tip) tooltip(ctx, tip, hover, f.body);
+  if (bubble) tooltip(ctx, bubbleTip(m, bubble), { x: bubble.x, y: bubble.y }, f.body);
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame): boolean {
-  if (m.missing) {
-    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
-    return false;
-  }
-  if (!m.ents.size) {
-    message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
-    return false;
-  }
+  if (drawEmpty(ctx, m, f)) return false;
   const tiles: Tiles | null = f.underlay?.kind === "tiles" ? f.underlay : null;
   const glide = !tiles && (m.lon.step(f, 3.5) || m.lat.step(f, 3.5));
   const level = detail(f);
@@ -958,11 +981,7 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   ctx.globalAlpha = 1;
   drawFoot(ctx, m, f, { level, box, geo, tiles });
   m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
-  const bubble = level === "far" ? null : bubbleAt(m, f.hover);
-  const hover = level === "far" || bubble ? null : hoverKey(m, f.hover, f);
-  const tip = hover && hover.key !== m.sel ? tipOf(m, s, hover.key) : null;
-  if (hover && tip) tooltip(ctx, tip, hover, f.body);
-  if (bubble) tooltip(ctx, bubbleTip(m, bubble), { x: bubble.x, y: bubble.y }, f.body);
+  drawTips(ctx, m, s, f, level);
   return busy || glide || moving(m, f);
 }
 
@@ -1029,7 +1048,8 @@ function sampleRowsAt(step: number) {
     const k = (u * 0.37 + (silent ? 0 : step) * (0.018 + (u % 4) * 0.004)) % 2;
     const [lon, lat] = along(route, k);
     const limite = [60, 80, 100][u % 3];
-    const velocidad = silent ? 0 : Math.max(0, Math.round(limite * 0.8 + 18 * Math.sin(step * 0.4 + u) + (u === 5 ? 25 : 0) + 3 * noise(u + step)));
+    const boost = u === 5 ? 25 : 0;
+    const velocidad = silent ? 0 : Math.max(0, Math.round(limite * 0.8 + 18 * Math.sin(step * 0.4 + u) + boost + 3 * noise(u + step)));
     let estado = velocidad > limite ? "exceso" : "en ruta";
     if (silent) estado = "sin señal";
     else if (velocidad < 5) estado = "detenido";

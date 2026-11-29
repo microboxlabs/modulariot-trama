@@ -30,23 +30,29 @@ export function ago(ms: number, now: number): string {
   return d >= 0 ? `hace ${text}` : `en ${text}`;
 }
 
+function numberRow(label: string, v: unknown, col: CellCol | undefined, o: { unit?: string; decimals?: number | null }): DetailRow | null {
+  const n = toNumber(v);
+  if (n === null) return null;
+  if (YEAR.test(label) && Number.isInteger(n)) return { label, value: String(n) };
+  return { label, value: withUnit(num(n, o.decimals ?? col?.decimals ?? 0), o.unit ?? "") };
+}
+
+function timeRow(label: string, v: unknown, o: { relative?: boolean; now: number }): DetailRow | null {
+  const t = toTime(v);
+  if (t === null) return null;
+  const d = new Date(t);
+  if (o.relative) return { label, value: ago(t, o.now), title: full(d) };
+  const sameDay = Math.abs(o.now - t) < 86_400_000;
+  return { label, value: sameDay ? hm(d) : `${dayMonth(d)} ${hm(d)}`, title: full(d) };
+}
+
 /** A cell as a card shows it: numbers in Spanish format with the unit, times short or relative, text as is. */
 export function cellRow(label: string, v: unknown, col: CellCol | undefined, o: { unit?: string; decimals?: number | null; relative?: boolean; now: number }): DetailRow {
   const type = col?.type ?? "text";
-  if (type === "number") {
-    const n = toNumber(v);
-    if (n !== null && YEAR.test(label) && Number.isInteger(n)) return { label, value: String(n) };
-    if (n !== null) return { label, value: withUnit(num(n, o.decimals ?? col?.decimals ?? 0), o.unit ?? "") };
-  }
-  if (type === "time") {
-    const t = toTime(v);
-    if (t !== null) {
-      const d = new Date(t);
-      if (o.relative) return { label, value: ago(t, o.now), title: full(d) };
-      const sameDay = Math.abs(o.now - t) < 86_400_000;
-      return { label, value: sameDay ? hm(d) : `${dayMonth(d)} ${hm(d)}`, title: full(d) };
-    }
-  }
+  let typed: DetailRow | null = null;
+  if (type === "number") typed = numberRow(label, v, col, o);
+  else if (type === "time") typed = timeRow(label, v, o);
+  if (typed) return typed;
   const text = cellText(v);
   return { label, value: text === "" ? "—" : text };
 }

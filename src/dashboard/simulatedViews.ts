@@ -163,7 +163,8 @@ const MODELS = ["Furgón 3,5 t", "Camión 10 t", "Tracto 28 t", "Camioneta 1 t"]
 
 /** The fact sheet of one vehicle of posiciones_flota, by its `unidad` parameter; none for other keys. */
 const fichas: Generator = (_now, parameters = {}) => {
-  const m = /^V-(\d{4})$/.exec(String(parameters.unidad ?? ""));
+  const unidad = parameters.unidad;
+  const m = /^V-(\d{4})$/.exec(typeof unidad === "string" ? unidad : "");
   const v = m ? Number(m[1]) - 1001 : -1;
   if (v < 0 || v >= 500) return [];
   return [{ unidad: `V-${1001 + v}`, modelo: MODELS[v % MODELS.length], anio: 2014 + (v % 11), patente: `TR${String(1000 + v * 7).slice(-4)}`, conductor: `Conductor ${1 + (v % 60)}` }];

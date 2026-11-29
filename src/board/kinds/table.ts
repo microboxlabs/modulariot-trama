@@ -6,12 +6,13 @@ import { categorical, KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfVa
 import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
-import { actionItems, actionsSchema, actionUrl, fillTemplate, formatsSchema, type ActionItem, type ColumnFormat, type RowAction } from "./actions";
+import { actionItems, actionsSchema, formatsSchema, type ActionItem, type ColumnFormat } from "./actions";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
 
-export type { ColumnFormat, RowAction };
-export { actionUrl, fillTemplate };
+export type { ColumnFormat };
+export type { RowAction } from "./actions";
+export { actionUrl, fillTemplate } from "./actions";
 
 const spec = z.strictObject({
   key: z.string().min(1).nullable().default(null),

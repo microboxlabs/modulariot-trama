@@ -163,7 +163,7 @@ function LookupRows({ title, state }: Readonly<{ title: string; state: Looked }>
 
 /** A mark's facts beside it on the board, updated live while open. */
 export function MarkDetail({ view, id, mark, opened, onClose, onAction, lookup }: Readonly<DetailProps>) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDialogElement>(null);
   const [card, setCard] = useState<DetailCard | null>(() => view.markDetail(id, mark));
   const [left, setLeft] = useState(false);
   const sig = useRef("");
@@ -185,7 +185,7 @@ export function MarkDetail({ view, id, mark, opened, onClose, onAction, lookup }
 
   if (!card) return null;
   return (
-    <div ref={ref} className="mark-card" role="dialog" aria-label={`Ficha de ${card.title}`}>
+    <dialog ref={ref} open className="mark-card" aria-label={`Ficha de ${card.title}`}>
       <div className="mc-head">
         <h3 className="mc-title">{card.title}</h3>
         {card.state && <span className="mc-state" style={{ "--pill": card.state.color } as React.CSSProperties}>{card.state.label}</span>}
@@ -210,7 +210,7 @@ export function MarkDetail({ view, id, mark, opened, onClose, onAction, lookup }
           ))}
         </div>
       )}
-    </div>
+    </dialog>
   );
 }
 
@@ -225,12 +225,12 @@ interface PickProps {
 
 /** Overlapping marks as a list, to open one's card. */
 export function MarkPick({ view, id, marks, opened, onPick, onClose }: Readonly<PickProps>) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDialogElement>(null);
   useFollow(view, ref, () => view.anchorOf(id, marks[0]), () => {});
   useDismiss(ref, opened, onClose);
   const cards = marks.map((k) => view.markDetail(id, k)).filter((c): c is DetailCard => !!c);
   return (
-    <div ref={ref} className="mark-card pick" role="dialog" aria-label={`${cards.length} unidades en este punto`}>
+    <dialog ref={ref} open className="mark-card pick" aria-label={`${cards.length} unidades en este punto`}>
       <div className="mc-head">
         <h3 className="mc-title">{cards.length} unidades aquí</h3>
         <button type="button" className="mc-close" aria-label="Cerrar" onClick={onClose}>×</button>
@@ -246,7 +246,7 @@ export function MarkPick({ view, id, marks, opened, onPick, onClose }: Readonly<
           </li>
         ))}
       </ul>
-    </div>
+    </dialog>
   );
 }
 
@@ -256,7 +256,7 @@ interface CardsProps {
   opened: number;
   onCard: (c: CardTarget | null) => void;
   onAction: (id: string, a: NodeAction, x: number, y: number) => void;
-  lookup?: DetailProps["lookup"];
+  lookup?: NonNullable<DetailProps["lookup"]>;
 }
 
 /** The open card of the board, if any. */
