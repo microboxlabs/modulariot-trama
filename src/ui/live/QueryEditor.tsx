@@ -228,6 +228,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const setDraft = (d: Draft) => {
     drafts.set(nodeId, d);
     setDraftState(d);
+    view.redraw();
   };
   const parts = partsOf(query.kind, draft);
   const dirty = !sameDraft(draft, draftOf(query));

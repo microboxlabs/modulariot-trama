@@ -11,6 +11,7 @@ import { shownStatus, type LiveClient } from "../../live/client";
 import { Menu, type MenuEntry } from "../Menu";
 import { compatible } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
+import { draftOf, drafts, sameDraft } from "./draft";
 import { addView, QueryEditor, togglePause } from "./QueryEditor";
 import "./live.css";
 
@@ -76,11 +77,19 @@ export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Reado
       const c = list.find((x) => x.id === id);
       return c ? { name: c.name, type: c.type } : null;
     };
+    view.queryStale = (id) => {
+      const d = store.get();
+      const n = d.nodes[id];
+      const q = isQueryNode(n) ? d.queries[n.queryId] : undefined;
+      const draft = drafts.get(id);
+      return !!q && !!draft && !sameDraft(draft, draftOf(q));
+    };
     return () => {
       view.onNodeMenu = null;
       view.onNodeOpen = null;
+      view.queryStale = () => false;
     };
-  }, [view, live, onEdit]);
+  }, [view, live, store, onEdit]);
   useLayoutEffect(() => view.refreshOverlays());
 
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);

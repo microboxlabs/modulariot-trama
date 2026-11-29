@@ -215,6 +215,8 @@ export class BoardView {
   onNodeOpen: ((id: string) => void) | null = null;
   /** Connection name and type by id; null when the id does not exist here, undefined while unknown. */
   connectionOf: (id: string) => { name: string; type: string } | null | undefined = () => undefined;
+  /** True while the editor of a query node holds text that has not run. */
+  queryStale: (nodeId: string) => boolean = () => false;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -1253,6 +1255,11 @@ export class BoardView {
     this.placeOverlays();
   }
 
+  /** Draws the board again, for state the view does not observe. */
+  redraw() {
+    this.invalidate();
+  }
+
   private invalidate() {
     if (!this.raf) this.raf = requestAnimationFrame((ts) => this.tick(ts));
   }
@@ -1585,7 +1592,7 @@ export class BoardView {
       const state = this.live?.state(n.queryId);
       const look = {
         w, h, px, k: cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
-        connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(),
+        connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(), stale: this.queryStale(n.id),
       };
       if (drawQueryNode(ctx, look)) this.liveBusy = true;
       return;

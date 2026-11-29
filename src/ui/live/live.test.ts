@@ -3,6 +3,7 @@ import { emptyQuery } from "../../board/query";
 import { simulatedServer } from "../../dashboard/simulated";
 import { compatible, operationsOf } from "./catalog";
 import { differs, draftOf, partsOf } from "./draft";
+import { metaLine } from "../../board/querynode";
 
 describe("stored operations for a query node", () => {
   it("lists an operation saved after the first read of the same connection", async () => {
@@ -38,5 +39,15 @@ describe("query drafts", () => {
     expect(partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "tres" }] })).toMatch(/no es un número/);
     expect(partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "" }] })).toMatch(/obligatorio/);
     expect(partsOf("SQL", { ...d, params: [d.params[0], { ...d.params[0], key: "x" }] })).toMatch(/dos veces/);
+  });
+});
+
+describe("query node header", () => {
+  const state = { key: "k", status: "vivo" as const, paused: false, everySeconds: 30, origin: "live" as const, readingAt: new Date(10_000).toISOString(), reading: { columns: [], rows: [], at: "", rowCount: 12, truncated: false } };
+  const base = { connection: { name: "Sensores", type: "POSTGRESQL" }, status: "vivo" as const, state, now: 15_000, query: undefined };
+
+  it("says the age and rows belong to the last run while the text has unrun changes", () => {
+    expect(metaLine(base)).toBe("Sensores · hace 5 s · 12 filas");
+    expect(metaLine({ ...base, stale: true })).toBe("Sensores · última ejecución hace 5 s · 12 filas");
   });
 });

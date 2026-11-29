@@ -49,6 +49,8 @@ export interface QueryLook {
   status: LiveStatus;
   state: QueryState | undefined;
   now: number;
+  /** The editor holds text that has not run: age and rows belong to the last run. */
+  stale?: boolean;
 }
 
 function dotColor(s: LiveStatus): string {
@@ -58,18 +60,25 @@ function dotColor(s: LiveStatus): string {
   return THEME.faint;
 }
 
+function metaColor(d: QueryLook): string {
+  if (d.status === "falta_conexion" || d.status === "error") return THEME.danger;
+  return d.stale ? THEME.faint : THEME.muted;
+}
+
 /** The second line of the pill: connection, age and rows, or why it does not run. */
-export function metaLine(d: Pick<QueryLook, "connection" | "status" | "state" | "now" | "query"> & { expanded?: boolean }): string {
+export function metaLine(d: Pick<QueryLook, "connection" | "status" | "state" | "now" | "query" | "stale"> & { expanded?: boolean }): string {
   if (d.status === "falta_conexion") return d.expanded ? "Falta la conexión en este equipo" : "Falta conexión";
   if (d.status === "sin_definir") return "Consulta sin definir";
   const parts: string[] = [];
   if (d.connection) parts.push(d.connection.name);
   if (d.query?.paused) parts.push("en pausa");
   if (d.status !== "vivo" && !d.query?.paused) parts.push(STATUS_LABEL[d.status].toLowerCase());
-  if (d.state?.readingAt) parts.push(ago(Date.parse(d.state.readingAt), d.now));
+  const run: string[] = [];
+  if (d.state?.readingAt) run.push(ago(Date.parse(d.state.readingAt), d.now));
   const n = d.state?.reading?.rowCount;
-  if (n !== undefined) parts.push(`${n.toLocaleString("es")} ${n === 1 ? "fila" : "filas"}`);
-  return parts.join(" · ");
+  if (n !== undefined) run.push(`${n.toLocaleString("es")} ${n === 1 ? "fila" : "filas"}`);
+  if (d.stale && run.length) run[0] = `última ejecución ${run[0]}`;
+  return [...parts, ...run].join(" · ");
 }
 
 function dot(ctx: CanvasRenderingContext2D, d: QueryLook, x: number, y: number, r: number): boolean {
@@ -149,7 +158,7 @@ export function drawQueryNode(ctx: CanvasRenderingContext2D, d: QueryLook): bool
   ctx.fillStyle = d.query && !d.query.legacy && queryText(d.query).trim() ? THEME.ink : THEME.muted;
   ctx.fillText(fit(ctx, queryTitle(d.query), right - 44), 44, 22);
   ctx.font = font(11, 500);
-  ctx.fillStyle = d.status === "falta_conexion" || d.status === "error" ? THEME.danger : THEME.muted;
+  ctx.fillStyle = metaColor(d);
   ctx.fillText(fit(ctx, metaLine(d), d.w - 58), 44, 40);
   const busy = dot(ctx, d, d.w - (d.expanded && near ? 56 : 18), 22, 4);
   if (d.expanded) {
