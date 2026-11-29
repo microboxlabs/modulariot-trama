@@ -128,12 +128,7 @@ fn query(key: &str, raw: &Value) -> Result<BoardQuery, Invalid> {
         None => DEFAULT_TIMEOUT_S,
     };
     for p in &q.parameters {
-        let fits = match (p.kind.as_str(), &p.value) {
-            (_, None) => true,
-            ("string", Some(Value::String(_))) | ("boolean", Some(Value::Bool(_))) => true,
-            ("number", Some(Value::Number(_))) => true,
-            _ => false,
-        };
+        let fits = matches!((p.kind.as_str(), &p.value), (_, None) | ("string", Some(Value::String(_))) | ("boolean", Some(Value::Bool(_))) | ("number", Some(Value::Number(_))));
         if !fits {
             return Err(invalid(format!("{field}.parameters.{}", p.name), "El valor no es del tipo declarado"));
         }

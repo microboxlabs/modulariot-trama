@@ -1,0 +1,739 @@
+//! HTTP handlers. Bodies are JSON except image uploads; see SHARING.md.
+
+use crate::auth::{Identity, TICKET_TTL};
+use crate::blobs::{asset_key, thumbnail_key};
+use crate::db::{Access, Cursor, Share, Version};
+use crate::error::{ApiError, ApiResult};
+use crate::hub::{Event, LivePlan, ACTOR};
+use crate::ids::{is_share_id, random_id};
+use crate::publish::{self, Plan, PublishRequest};
+use crate::App;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::sse::{KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use dashboard_core::Actor;
+use futures_util::Stream;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, VecDeque};
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::broadcast::error::RecvError;
+use trama_board::document;
+use trama_board::live::Update;
+
+pub type S = State<Arc<App>>;
+
+pub const ROLE: &str = "lector";
+pub const MAX_INVITES: usize = 100;
+pub const MAX_EMAILS: usize = 50;
+pub const PAGE_DEFAULT: usize = 20;
+pub const PAGE_MAX: usize = 100;
+const ASSET_GRACE: Duration = Duration::from_secs(3600);
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn body<T: DeserializeOwned>(bytes: Result<Bytes, BytesRejection>) -> ApiResult<T> {
+    let bytes = bytes.map_err(|e| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::new("body_too_large", "La solicitud es demasiado grande.")
+        } else {
+            ApiError::invalid("No se pudo leer el cuerpo de la solicitud.")
+        }
+    })?;
+    serde_json::from_slice(&bytes).map_err(|e| ApiError::invalid(format!("JSON no válido: {e}")))
+}
+
+async fn signed_in(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
+    app.verifier.from_headers(headers).await?.ok_or_else(ApiError::unauthenticated)
+}
+
+fn writes(app: &App, who: &Identity) -> ApiResult<()> {
+    app.writes.check_key(&who.scope()).map_err(|_| ApiError::new("rate_limited", "Demasiadas solicitudes; espera un momento."))
+}
+
+fn share_or_404(app: &App, id: &str) -> ApiResult<Share> {
+    if !is_share_id(id) {
+        return Err(ApiError::not_found());
+    }
+    app.db.share(id)?.ok_or_else(ApiError::not_found)
+}
+
+fn owned(app: &App, id: &str, who: &Identity) -> ApiResult<Share> {
+    let share = share_or_404(app, id)?;
+    if share.owner_scope != who.scope() {
+        return Err(ApiError::forbidden());
+    }
+    Ok(share)
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Propietario,
+    Lector,
+    Publico,
+}
+
+/// What `who` may do with `share`, or why not.
+pub fn role(app: &App, share: &Share, who: Option<&Identity>) -> ApiResult<Role> {
+    if let Some(w) = who {
+        if w.scope() == share.owner_scope {
+            return Ok(Role::Propietario);
+        }
+        if let Some(e) = &w.email {
+            if app.db.is_invited(&share.id, e)? {
+                return Ok(Role::Lector);
+            }
+        }
+        if share.access != Access::SoloYo && w.tenant.is_some() && w.tenant == share.owner_tenant {
+            return Ok(Role::Lector);
+        }
+    }
+    match (share.access, who) {
+        (Access::Enlace, _) => Ok(Role::Publico),
+        (_, None) => Err(ApiError::unauthenticated()),
+        _ => Err(ApiError::forbidden()),
+    }
+}
+
+/// The caller of a viewer endpoint. On a link share a missing or failed token reads as no session.
+async fn viewer(app: &App, headers: &HeaderMap, share: &Share) -> ApiResult<(Option<Identity>, Role)> {
+    let who = match app.verifier.from_headers(headers).await {
+        Ok(w) => w,
+        Err(_) if share.access == Access::Enlace => None,
+        Err(e) => return Err(e),
+    };
+    let role = role(app, share, who.as_ref())?;
+    Ok((who, role))
+}
+
+fn audit(app: &App, share: &str, who: Option<&Identity>, action: &str, detail: Option<Value>) {
+    let actor = who.map(|w| (w.sub.as_str(), w.tenant.as_deref()));
+    let detail = detail.map(|d| d.to_string());
+    if let Err(e) = app.db.audit(share, &now(), actor, action, detail.as_deref()) {
+        tracing::error!(error = %e, "audit write failed");
+    }
+    tracing::info!(share, action, actor = who.map(|w| w.sub.as_str()), "audit");
+}
+
+// ---- shapes
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Person {
+    name: String,
+    email: Option<String>,
+}
+
+fn owner(s: &Share) -> Person {
+    Person { name: s.owner_name.clone(), email: s.owner_email.clone() }
+}
+
+fn thumbnail_url(s: &Share, v: &Version) -> Option<String> {
+    v.thumbnail_key.as_ref().map(|_| format!("/api/view/{}/thumbnail?v={}", s.id, v.version))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CredentialRef {
+    #[serde(rename = "ref")]
+    reference: String,
+    name: String,
+    kind: dashboard_core::CredentialKind,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectionSummary {
+    id: String,
+    name: String,
+    #[serde(rename = "type")]
+    kind: dashboard_core::DataSourceKind,
+    target: String,
+    updated_at: String,
+    credential: Option<CredentialRef>,
+    shares: Vec<String>,
+}
+
+fn connection_summary(app: &App, scope: &str, id: &str, shares: Vec<String>) -> ApiResult<Option<ConnectionSummary>> {
+    let Some(ds) = app.store.get_datasource(scope, id).map_err(|e| ApiError::internal(e.message))? else { return Ok(None) };
+    let credential = match &ds.credential_ref {
+        Some(r) => app.store.describe_credential(scope, r).map_err(|e| ApiError::internal(e.message))?.map(|c| CredentialRef { reference: c.reference, name: c.name, kind: c.kind }),
+        None => None,
+    };
+    Ok(Some(ConnectionSummary { id: ds.id, name: ds.name, kind: ds.kind, target: ds.target, updated_at: ds.updated_at, credential, shares }))
+}
+
+fn detail(app: &App, s: &Share) -> ApiResult<Value> {
+    let v = app.db.version(&s.id, s.version)?.ok_or_else(|| ApiError::internal("current version missing"))?;
+    let mut connections = Vec::new();
+    for id in &v.connections {
+        connections.extend(connection_summary(app, &s.owner_scope, id, vec![s.id.clone()])?);
+    }
+    let versions: Vec<Value> = app.db.versions(&s.id)?.into_iter().map(|(n, at)| json!({ "version": n, "createdAt": at })).collect();
+    Ok(json!({
+        "id": s.id,
+        "url": app.config.share_url(&s.id),
+        "title": s.title,
+        "boardId": s.board_id,
+        "version": s.version,
+        "createdAt": s.created_at,
+        "updatedAt": s.updated_at,
+        "owner": owner(s),
+        "access": s.access,
+        "invites": app.db.invites(&s.id)?,
+        "thumbnailUrl": thumbnail_url(s, &v),
+        "connections": connections,
+        "versions": versions,
+    }))
+}
+
+// ---- general
+
+pub async fn health() -> Json<Value> {
+    Json(json!({ "status": "ok" }))
+}
+
+pub async fn info(State(app): S) -> Json<Value> {
+    Json(json!({
+        "publicBaseUrl": app.config.public_base_url,
+        "devAuth": app.dev.is_some(),
+        "generalAccess": crate::db::ACCESS,
+        "roles": [ROLE],
+        "limits": crate::contract::limits(&app.config),
+    }))
+}
+
+pub async fn me(State(app): S, headers: HeaderMap) -> ApiResult<Json<Identity>> {
+    Ok(Json(signed_in(&app, &headers).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DevTokenRequest {
+    sub: String,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    tenant: Option<String>,
+}
+
+pub async fn dev_token(State(app): S, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
+    let Some(issuer) = &app.dev else { return Err(ApiError::not_found()) };
+    let req: DevTokenRequest = body(raw)?;
+    let mut claims = json!({ "sub": req.sub, "email_verified": true });
+    if let Some(e) = req.email {
+        claims[&app.config.email_claim] = e.into();
+    }
+    if let Some(n) = req.name {
+        claims[&app.config.name_claim] = n.into();
+    }
+    if let Some(t) = req.tenant {
+        claims[&app.config.tenant_claim] = t.into();
+    }
+    let ttl = Duration::from_secs(3600);
+    Ok(Json(json!({ "accessToken": issuer.mint(&claims, ttl), "expiresIn": ttl.as_secs() })))
+}
+
+// ---- images
+
+pub async fn put_asset(State(app): S, Path(name): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Response> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    let bytes = raw.map_err(|e| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::new("body_too_large", "La imagen pesa más de 10 MB.")
+        } else {
+            ApiError::invalid("No se pudo leer la imagen.")
+        }
+    })?;
+    if bytes.len() > trama_board::assets::MAX_BYTES {
+        return Err(ApiError::new("body_too_large", "La imagen pesa más de 10 MB."));
+    }
+    if trama_board::assets::name_of(&bytes).as_deref() != Some(name.as_str()) {
+        return Err(ApiError::new("invalid_asset", "El nombre no corresponde al contenido o no es una imagen PNG, JPEG, WebP, GIF o SVG."));
+    }
+    let scope = who.scope();
+    app.blobs.put(&asset_key(&scope, &name), &bytes)?;
+    let created = app.db.put_asset(&scope, &name, bytes.len(), &now())?;
+    let status = if created { StatusCode::CREATED } else { StatusCode::OK };
+    Ok((status, Json(json!({ "name": name, "size": bytes.len() }))).into_response())
+}
+
+// ---- publish
+
+fn apply(app: &App, scope: &str, title: &str, plan: &Plan) -> ApiResult<()> {
+    let actor = Actor::agent(ACTOR, Some(title.to_string()));
+    for (reference, body) in &plan.credentials {
+        app.store.put_credential(scope, reference, body, &actor).map_err(|e| ApiError::new("invalid_credential", e.message).with("credentialRef", reference))?;
+    }
+    for (id, body) in &plan.connections {
+        app.store.put_datasource(scope, id, body, &actor).map_err(|e| ApiError::new("invalid_connection", e.message).with("connectionId", id))?;
+    }
+    Ok(())
+}
+
+fn missing_assets(app: &App, scope: &str, plan: &Plan) -> ApiResult<()> {
+    let mut missing = Vec::new();
+    for a in &plan.board.assets {
+        if !app.db.has_asset(scope, a)? {
+            missing.push(a.clone());
+        }
+    }
+    if !missing.is_empty() {
+        return Err(ApiError::new("asset_missing", "Faltan imágenes de la pizarra; súbelas antes de publicar.").with("assets", missing));
+    }
+    Ok(())
+}
+
+fn version_of(app: &App, share: &str, number: i64, plan: &Plan) -> ApiResult<Version> {
+    let thumbnail_key = match &plan.thumbnail {
+        Some((bytes, ext)) => {
+            let key = thumbnail_key(share, number, ext);
+            app.blobs.put(&key, bytes)?;
+            Some(key)
+        }
+        None => None,
+    };
+    let mut connections: BTreeSet<String> = plan.board.connection_ids.clone();
+    connections.extend(plan.connections.iter().map(|(id, _)| id.clone()));
+    Ok(Version {
+        version: number,
+        document: plan.document.clone(),
+        thumbnail_key,
+        created_at: now(),
+        connections: connections.into_iter().collect(),
+        assets: plan.board.assets.iter().cloned().collect(),
+    })
+}
+
+fn live_plan(scope: &str, title: &str, version: i64, board: &document::Board) -> LivePlan {
+    LivePlan { version, scope: scope.into(), title: title.into(), queries: board.queries.iter().map(|(k, q)| (k.clone(), q.clone())).collect() }
+}
+
+/// Removes connections, credentials and images of `scope` that no kept version uses.
+fn collect_garbage(app: &App, scope: &str) -> ApiResult<()> {
+    let in_use: BTreeSet<String> = app.db.connections_in_use(scope)?.into_iter().map(|(c, _)| c).collect();
+    let internal = |e: dashboard_core::Error| ApiError::internal(e.message);
+    for ds in app.store.list_datasources(scope).map_err(internal)? {
+        if !in_use.contains(&ds.id) {
+            app.store.remove_datasource(scope, &ds.id).map_err(internal)?;
+        }
+    }
+    for c in app.store.list_credentials(scope).map_err(internal)? {
+        if app.store.credential_users(scope, &c.reference).map_err(internal)?.is_empty() {
+            app.store.remove_credential(scope, &c.reference).map_err(internal)?;
+        }
+    }
+    let before = (chrono::Utc::now() - chrono::Duration::from_std(ASSET_GRACE).unwrap_or_default()).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    for name in app.db.take_unused_assets(scope, &before)? {
+        app.blobs.delete(&asset_key(scope, &name))?;
+    }
+    Ok(())
+}
+
+pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Response> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    let req: PublishRequest = body(raw)?;
+    let plan = publish::check(req, &app.policy).await?;
+    let scope = who.scope();
+    if let Some(existing) = app.db.share_of_board(&scope, &plan.board.id)? {
+        return Err(ApiError::new("already_shared", "Esta pizarra ya está compartida; publica una versión nueva.").with("shareId", existing.id));
+    }
+    missing_assets(&app, &scope, &plan)?;
+    apply(&app, &scope, &plan.board.title, &plan)?;
+    let id = random_id();
+    let at = now();
+    let share = Share {
+        id: id.clone(),
+        owner_scope: scope,
+        owner_sub: who.sub.clone(),
+        owner_tenant: who.tenant.clone(),
+        owner_name: who.name.clone(),
+        owner_email: who.email.clone(),
+        board_id: plan.board.id.clone(),
+        title: plan.board.title.clone(),
+        access: plan.access.unwrap_or(Access::SoloYo),
+        version: 1,
+        created_at: at.clone(),
+        updated_at: at,
+    };
+    let version = version_of(&app, &id, 1, &plan)?;
+    app.db.create(&share, &version)?;
+    audit(&app, &id, Some(&who), "publish", Some(json!({ "version": 1, "connections": version.connections, "access": share.access })));
+    Ok((StatusCode::CREATED, Json(detail(&app, &share)?)).into_response())
+}
+
+pub async fn publish_version(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Response> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    let share = owned(&app, &id, &who)?;
+    let req: PublishRequest = body(raw)?;
+    if req.access.is_some() {
+        return Err(ApiError::invalid("El acceso de una pizarra ya compartida se cambia en /access."));
+    }
+    let plan = publish::check(req, &app.policy).await?;
+    if plan.board.id != share.board_id {
+        return Err(ApiError::invalid("La pizarra no corresponde a este enlace."));
+    }
+    missing_assets(&app, &share.owner_scope, &plan)?;
+    apply(&app, &share.owner_scope, &plan.board.title, &plan)?;
+    let number = share.version + 1;
+    let version = version_of(&app, &id, number, &plan)?;
+    let removed = app.db.add_version(&id, &plan.board.title, &who.name, &version, app.config.keep_versions)?;
+    for key in removed.thumbnails {
+        app.blobs.delete(&key)?;
+    }
+    collect_garbage(&app, &share.owner_scope)?;
+    app.hub.publish(&id, live_plan(&share.owner_scope, &plan.board.title, number, &plan.board));
+    audit(&app, &id, Some(&who), "republish", Some(json!({ "version": number, "connections": version.connections })));
+    let share = owned(&app, &id, &who)?;
+    Ok((StatusCode::CREATED, Json(detail(&app, &share)?)).into_response())
+}
+
+pub async fn unpublish(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<StatusCode> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    let share = owned(&app, &id, &who)?;
+    app.hub.revoke(&id, "unpublished");
+    let removed = app.db.delete(&id)?;
+    for key in removed.thumbnails {
+        app.blobs.delete(&key)?;
+    }
+    collect_garbage(&app, &share.owner_scope)?;
+    audit(&app, &id, Some(&who), "unpublish", None);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- owner
+
+pub async fn share_detail(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    let share = owned(&app, &id, &who)?;
+    Ok(Json(detail(&app, &share)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessRequest {
+    access: Access,
+}
+
+pub async fn set_access(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    let share = owned(&app, &id, &who)?;
+    let req: AccessRequest = body(raw)?;
+    app.db.set_access(&id, req.access, &now())?;
+    audit(&app, &id, Some(&who), "access", Some(json!({ "from": share.access, "to": req.access })));
+    app.hub.recheck(&id);
+    Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InviteRequest {
+    emails: Vec<String>,
+    role: String,
+}
+
+fn email(raw: &str) -> Option<String> {
+    let e = raw.trim().to_lowercase();
+    let (user, domain) = e.split_once('@')?;
+    let ok = !user.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') && e.len() <= 254 && !e.chars().any(|c| c.is_whitespace() || c == ',' || c == ';');
+    ok.then_some(e)
+}
+
+pub async fn add_invites(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    owned(&app, &id, &who)?;
+    let req: InviteRequest = body(raw)?;
+    if req.role != ROLE {
+        return Err(ApiError::invalid("El único rol es «lector»."));
+    }
+    if req.emails.is_empty() || req.emails.len() > MAX_EMAILS {
+        return Err(ApiError::invalid(format!("Envía de 1 a {MAX_EMAILS} correos.")));
+    }
+    let mut emails = Vec::new();
+    for raw in &req.emails {
+        emails.push(email(raw).ok_or_else(|| ApiError::invalid(format!("«{raw}» no es un correo válido.")).with("email", raw))?);
+    }
+    let existing: BTreeSet<String> = app.db.invites(&id)?.into_iter().map(|i| i.email).collect();
+    let total = existing.union(&emails.iter().cloned().collect()).count();
+    if total > MAX_INVITES {
+        return Err(ApiError::new("too_many_invites", format!("Una pizarra admite a lo más {MAX_INVITES} invitados.")));
+    }
+    app.db.add_invites(&id, &emails, ROLE, &now())?;
+    audit(&app, &id, Some(&who), "invite", Some(json!({ "emails": emails, "role": ROLE })));
+    Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+}
+
+pub async fn remove_invite(State(app): S, Path((id, raw_email)): Path<(String, String)>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    writes(&app, &who)?;
+    owned(&app, &id, &who)?;
+    let e = email(&raw_email).ok_or_else(ApiError::not_found)?;
+    if !app.db.remove_invite(&id, &e)? {
+        return Err(ApiError::not_found());
+    }
+    audit(&app, &id, Some(&who), "uninvite", Some(json!({ "email": e })));
+    app.hub.recheck(&id);
+    Ok(Json(detail(&app, &owned(&app, &id, &who)?)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListQuery {
+    scope: String,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+fn encode_cursor(s: &Share) -> String {
+    URL_SAFE_NO_PAD.encode(json!([s.updated_at, s.id]).to_string())
+}
+
+fn decode_cursor(raw: &str) -> ApiResult<Cursor> {
+    let bad = || ApiError::invalid("Cursor no válido.");
+    let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| bad())?;
+    let (updated_at, id): (String, String) = serde_json::from_slice(&bytes).map_err(|_| bad())?;
+    Ok(Cursor { updated_at, id })
+}
+
+pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
+    let cursor = q.cursor.as_deref().map(decode_cursor).transpose()?;
+    let scope = who.scope();
+    let mut rows = match q.scope.as_str() {
+        "mine" => app.db.mine(&scope, cursor.as_ref(), limit)?,
+        "withMe" => app.db.with_me(&scope, who.email.as_deref(), who.tenant.as_deref(), cursor.as_ref(), limit)?,
+        _ => return Err(ApiError::invalid("scope es «mine» o «withMe».")),
+    };
+    let next = (rows.len() > limit).then(|| {
+        rows.truncate(limit);
+        rows.last().map(encode_cursor)
+    });
+    let mut items = Vec::new();
+    for s in &rows {
+        let v = app.db.version(&s.id, s.version)?.ok_or_else(|| ApiError::internal("current version missing"))?;
+        let role = if s.owner_scope == scope { Role::Propietario } else { Role::Lector };
+        items.push(json!({
+            "id": s.id,
+            "url": app.config.share_url(&s.id),
+            "title": s.title,
+            "owner": owner(s),
+            "updatedAt": s.updated_at,
+            "version": s.version,
+            "thumbnailUrl": thumbnail_url(s, &v),
+            "access": { "general": s.access, "invites": app.db.invite_count(&s.id)? },
+            "role": role,
+        }));
+    }
+    Ok(Json(json!({ "items": items, "nextCursor": next.flatten() })))
+}
+
+pub async fn my_connections(State(app): S, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    let scope = who.scope();
+    let uses = app.db.connections_in_use(&scope)?;
+    let mut items = Vec::new();
+    for ds in app.store.list_datasources(&scope).map_err(|e| ApiError::internal(e.message))? {
+        let shares = uses.iter().filter(|(c, _)| *c == ds.id).map(|(_, s)| s.clone()).collect();
+        items.extend(connection_summary(&app, &scope, &ds.id, shares)?);
+    }
+    Ok(Json(json!({ "items": items })))
+}
+
+// ---- viewers
+
+fn current(app: &App, share: &Share) -> ApiResult<(Version, document::Board, Value)> {
+    let v = app.db.version(&share.id, share.version)?.ok_or_else(|| ApiError::internal("current version missing"))?;
+    let doc: Value = serde_json::from_str(&v.document).map_err(ApiError::internal)?;
+    let board = document::check(&doc).map_err(|e| ApiError::internal(e.message))?;
+    Ok((v, board, doc))
+}
+
+pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let share = share_or_404(&app, &id)?;
+    let (who, role) = viewer(&app, &headers, &share).await?;
+    let (v, board, doc) = current(&app, &share)?;
+    let mapbox = if board.has_map { app.store.mapbox_token(&share.owner_scope).map_err(|e| ApiError::internal(e.message))? } else { None };
+    audit(&app, &id, who.as_ref(), "view", Some(json!({ "version": v.version, "role": role })));
+    Ok(Json(json!({
+        "id": share.id,
+        "version": v.version,
+        "title": share.title,
+        "owner": owner(&share),
+        "updatedAt": share.updated_at,
+        "access": share.access,
+        "role": role,
+        "board": doc,
+        "mapboxToken": mapbox,
+        "thumbnailUrl": thumbnail_url(&share, &v),
+    })))
+}
+
+fn image(bytes: Vec<u8>, ext: &str, cache: &'static str) -> Response {
+    let mime = match ext {
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    let mut res = bytes.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"));
+    res
+}
+
+pub async fn view_asset(State(app): S, Path((id, name)): Path<(String, String)>, headers: HeaderMap) -> ApiResult<Response> {
+    let share = share_or_404(&app, &id)?;
+    viewer(&app, &headers, &share).await?;
+    let v = app.db.version(&share.id, share.version)?.ok_or_else(ApiError::not_found)?;
+    if !v.assets.contains(&name) {
+        return Err(ApiError::not_found());
+    }
+    let bytes = app.blobs.get(&asset_key(&share.owner_scope, &name))?.ok_or_else(ApiError::not_found)?;
+    let ext = name.rsplit('.').next().unwrap_or_default();
+    Ok(image(bytes, ext, "private, max-age=3600"))
+}
+
+pub async fn view_thumbnail(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let share = share_or_404(&app, &id)?;
+    viewer(&app, &headers, &share).await?;
+    let v = app.db.version(&share.id, share.version)?.ok_or_else(ApiError::not_found)?;
+    let key = v.thumbnail_key.ok_or_else(ApiError::not_found)?;
+    let bytes = app.blobs.get(&key)?.ok_or_else(ApiError::not_found)?;
+    let ext = key.rsplit('.').next().unwrap_or_default().to_string();
+    Ok(image(bytes, &ext, "private, no-cache"))
+}
+
+pub async fn ticket(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let share = share_or_404(&app, &id)?;
+    let (who, _) = viewer(&app, &headers, &share).await?;
+    Ok(Json(json!({ "ticket": app.tickets.issue(&id, who), "expiresInSeconds": TICKET_TTL.as_secs() })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsQuery {
+    #[serde(default)]
+    ticket: Option<String>,
+}
+
+type SseEvent = axum::response::sse::Event;
+
+fn sse(name: &str, data: &impl Serialize) -> SseEvent {
+    SseEvent::default().event(name).json_data(data).unwrap_or_else(|_| SseEvent::default().comment("unserializable"))
+}
+
+struct Feed {
+    app: Arc<App>,
+    share: String,
+    who: Option<Identity>,
+    viewer: crate::hub::Viewer,
+    pending: VecDeque<SseEvent>,
+    deadline: Option<tokio::time::Instant>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+    done: bool,
+}
+
+fn updates(list: Vec<Update>) -> impl Iterator<Item = SseEvent> {
+    list.into_iter().map(|u| sse("update", &u))
+}
+
+impl Feed {
+    fn finish(&mut self, name: &str, data: Value) {
+        self.pending.push_back(sse(name, &data));
+        self.done = true;
+    }
+
+    fn still_allowed(&self) -> bool {
+        match self.app.db.share(&self.share) {
+            Ok(Some(s)) => role(&self.app, &s, self.who.as_ref()).is_ok(),
+            _ => false,
+        }
+    }
+
+    async fn next(&mut self) -> Option<SseEvent> {
+        loop {
+            if let Some(e) = self.pending.pop_front() {
+                return Some(e);
+            }
+            if self.done {
+                return None;
+            }
+            let deadline = self.deadline;
+            let expiry = async move {
+                match deadline {
+                    Some(d) => tokio::time::sleep_until(d).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                _ = self.shutdown.changed() => self.finish("revoked", json!({ "reason": "shutdown" })),
+                () = expiry => self.finish("expired", json!({})),
+                got = self.viewer.rx.recv() => match got {
+                    Ok(Event::Update(u)) => return Some(sse("update", &*u)),
+                    Ok(Event::Version(v)) => {
+                        self.viewer.version = v;
+                        self.pending.push_back(sse("version", &json!({ "version": v })));
+                        self.pending.extend(updates(self.app.hub.resync(&self.share)));
+                    }
+                    Ok(Event::Recheck) => {
+                        if !self.still_allowed() {
+                            self.finish("revoked", json!({ "reason": "access" }));
+                        }
+                    }
+                    Ok(Event::Revoked(reason)) => self.finish("revoked", json!({ "reason": reason })),
+                    Err(RecvError::Lagged(_)) => self.pending.extend(updates(self.app.hub.resync(&self.share))),
+                    Err(RecvError::Closed) => self.done = true,
+                },
+            }
+        }
+    }
+}
+
+pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    let share = share_or_404(&app, &id)?;
+    let (who, role) = match &q.ticket {
+        Some(t) => {
+            let who = app.tickets.redeem(&id, t).ok_or_else(|| ApiError::new("ticket_invalid", "El ticket venció o ya se usó."))?;
+            let role = role(&app, &share, who.as_ref())?;
+            (who, role)
+        }
+        None => viewer(&app, &headers, &share).await?,
+    };
+    let (_, board, _) = current(&app, &share)?;
+    let viewer = app.hub.join(&id, live_plan(&share.owner_scope, &share.title, share.version, &board));
+    let deadline = who.as_ref().map(|w| tokio::time::Instant::now() + Duration::from_secs(w.seconds_left()));
+    let mut pending = VecDeque::new();
+    pending.push_back(sse("ready", &json!({ "id": id, "version": viewer.version, "role": role, "queries": viewer.keys })));
+    pending.extend(updates(viewer.snapshot.clone()));
+    let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, done: false };
+    let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok(e), st)) });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
+}

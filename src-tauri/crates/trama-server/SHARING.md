@@ -1,0 +1,212 @@
+# Sharing server API
+
+`trama-server` stores shared boards with their connections and credentials. Viewers open a board read-only and receive its query updates. Types for the UI are in `src/sharing/contract.ts`; `src/sharing/contract.snapshot.json` holds the tables below that both sides test against.
+
+## Conventions
+
+| Item | Rule |
+| --- | --- |
+| Bodies | JSON (`content-type: application/json`), except `PUT /api/assets/{name}` (raw image bytes). Unknown fields are refused. |
+| Session | `Authorization: Bearer <access token>`. |
+| Share id | 22 characters of `0-9A-Za-z`, 128 random bits. The id is not access control. |
+| Share URL | `<TRAMA_PUBLIC_BASE_URL>/<shareId>`. |
+| Times | ISO-8601 UTC with milliseconds. |
+| Errors | `{"error": {"code", "message", "details"?}}`. `message` is Spanish text for the person. |
+
+## Access
+
+| Auth | Who passes |
+| --- | --- |
+| `none` | Anyone. |
+| `session` | A valid token. |
+| `owner` | A valid token of the user who published the share. |
+| `viewer` | The owner; a user whose verified email is invited; with `organizacion` or `enlace`, a user of the owner's tenant; with `enlace`, anyone. |
+| `dev` | Only exists with `--dev-auth`. |
+
+| `general access` | Meaning |
+| --- | --- |
+| `solo_yo` | Default. Owner and invited people. |
+| `organizacion` | Also every user whose tenant claim equals the owner's. |
+| `enlace` | **Public.** Anyone with the URL, without a session. Warn the owner before choosing it. |
+
+| Viewer role | When |
+| --- | --- |
+| `propietario` | The owner. |
+| `lector` | Invited, or same tenant on `organizacion`/`enlace`. |
+| `publico` | Anyone else on `enlace`. |
+
+On an `enlace` share a missing, expired or invalid token reads as no session. On other shares it answers `401 unauthenticated`. A signed-in user without access gets `403 forbidden`.
+
+## Tokens
+
+| Check | Rule |
+| --- | --- |
+| Algorithm | RS256 only. `none`, HS*, ES* are refused. The header must carry `kid`. |
+| Keys | JWKS from `TRAMA_OIDC_JWKS_URL`, or `jwks_uri` of `<issuer>/.well-known/openid-configuration`. Cached 1 hour, read again on an unknown `kid` at most every 30 s. https only, http on loopback. |
+| Claims | `iss` = `TRAMA_OIDC_ISSUER`, `aud` contains `TRAMA_OIDC_AUDIENCE`, `exp`, `sub` required, `nbf` checked, leeway `TRAMA_OIDC_LEEWAY_SECONDS`. |
+| Identity | `sub`; tenant from `TRAMA_OIDC_TENANT_CLAIM` (default `org_id`); email from `TRAMA_OIDC_EMAIL_CLAIM`, lower-cased, used only when `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` (default `email_verified`) is `true`; name from `TRAMA_OIDC_NAME_CLAIM`. |
+| Owner scope | `t:<tenant>:u:<sub>`, or `u:<sub>` without tenant. Uploaded connections, credentials and images belong to this scope. |
+
+## Endpoints
+
+| Method and path | Auth | Success |
+| --- | --- | --- |
+| `GET /healthz` | none | `200 {"status":"ok"}` |
+| `GET /api/info` | none | `200 Info` |
+| `GET /api/me` | session | `200 Identity` |
+| `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |
+| `POST /api/shares` | session | `201 ShareDetail` |
+| `GET /api/shares?scope=mine\|withMe&cursor=&limit=` | session | `200 SharePage` |
+| `GET /api/shares/{id}` | owner | `200 ShareDetail` |
+| `POST /api/shares/{id}/versions` | owner | `201 ShareDetail` |
+| `PATCH /api/shares/{id}/access` | owner | `200 ShareDetail` |
+| `POST /api/shares/{id}/invites` | owner | `200 ShareDetail` |
+| `DELETE /api/shares/{id}/invites/{email}` | owner | `200 ShareDetail` |
+| `DELETE /api/shares/{id}` | owner | `204` |
+| `GET /api/connections` | session | `200 {"items": SharedConnection[]}` |
+| `GET /api/view/{id}` | viewer | `200 View` |
+| `GET /api/view/{id}/thumbnail` | viewer | `200` image |
+| `GET /api/view/{id}/assets/{name}` | viewer | `200` image |
+| `POST /api/view/{id}/ticket` | viewer | `200 {"ticket","expiresInSeconds":60}` |
+| `GET /api/view/{id}/events[?ticket=]` | viewer | `200 text/event-stream` |
+| `POST /dev/token` | dev | `200 {"accessToken","expiresIn":3600}` |
+
+Shapes are the TypeScript interfaces of the same name in `src/sharing/contract.ts`.
+
+### `PUT /api/assets/{name}`
+
+Upload each image a note uses before publishing. `name` is the desktop's asset name, `<first 32 hex of sha256(bytes)>.<ext>`; the server recomputes it from the bytes and answers `400 invalid_asset` when it differs or the bytes are not PNG, JPEG, GIF, WebP or SVG. At most 10 MiB.
+
+### `POST /api/shares` and `POST /api/shares/{id}/versions`
+
+Body `PublishRequest`:
+
+| Field | Rule |
+| --- | --- |
+| `board` | A `miot-board` v5 document, at most 4 MiB. Checked again on the server (structure, ids, node and edge references, query fields, refresh 10 to 86 400 s, timeout 5 to 120 s, parameter values match their type, the statement or path passes the dashboard query rules). A query with `legacy` is refused. Every query must be held by a query node. |
+| `connections` | `[{ "id", "connection": <Datasource body, CONTRACT.md> }]`. `id` is the desktop connection id. At most 50. |
+| `credentials` | `[{ "ref", "credential": <Credential body with every secret field> }]`. |
+| `confirm` | `{ "connectionIds": [...], "credentialRefs": [...] }`: the ids the person confirmed. Each list must equal the ids sent. |
+| `thumbnail` | Optional `{ "contentType": "image/png"\|"image/jpeg"\|"image/webp", "data": <base64> }`, at most 1 MiB. A schematic render without map tiles. |
+| `access` | First publish only. Default `solo_yo`. On `/versions` it is refused. |
+
+Rules, checked before anything is stored:
+
+| Rule | Error |
+| --- | --- |
+| A board query names a connection missing from `confirm.connectionIds` | `connection_not_listed` |
+| `confirm` lists differ from the ids sent, or a credential no connection names | `upload_list_mismatch` |
+| A connection's `credentialRef` is not among the credentials sent | `credential_not_listed` |
+| A connection no query uses. A `MAPBOX` connection counts as used when the board has a `map` view; only one. | `connection_unused` |
+| `SQLITE` | `sqlite_not_publishable` |
+| `BIGQUERY` or any type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB`, `MAPBOX` | `connection_type_not_publishable` |
+| `settings.caCert` set | `ca_cert_not_publishable` |
+| The host (database `host`, PostgREST `target`, OAuth2 `tokenUrl`) resolves to a loopback, private, link-local, CGNAT, multicast or documentation address outside `TRAMA_ALLOW_NETWORKS` | `private_address` |
+| The host does not resolve within 5 s | `host_unresolvable` |
+| Mapbox token starting with `sk.` | `mapbox_secret_token` |
+| Body fails the dashboard rules | `invalid_connection`, `invalid_credential` |
+| An `asset:<name>` in a note was not uploaded by this owner | `asset_missing`, `details.assets` |
+| First publish of a board id this owner already shared | `already_shared`, `details.shareId`: publish to `/versions` instead |
+| `/versions` with another board id | `invalid_request` |
+
+Then the server stores the credentials encrypted with its own key, stores the connections under their local ids in the owner scope (a later publish with the same id replaces them), and saves the version. A new version replaces the current one for viewers at once; the newest `TRAMA_KEEP_VERSIONS` stay.
+
+Secrets travel only in this request body. No endpoint returns them, and they are not logged.
+
+### `GET /api/shares`
+
+| Query | Rule |
+| --- | --- |
+| `scope` | `mine`: shares this user published. `withMe`: others' shares that invite this user's verified email, or that are `organizacion`/`enlace` in this user's tenant. |
+| `limit` | 1 to 100, default 20. |
+| `cursor` | `nextCursor` of the previous page. |
+
+Ordered by `updatedAt`, newest first.
+
+### `PATCH /api/shares/{id}/access`, invites
+
+`PATCH` body `{"access": "solo_yo"|"organizacion"|"enlace"}`. `POST .../invites` body `{"emails": [...1 to 50], "role": "lector"}`; at most 100 invitations per share (`too_many_invites`). Emails are stored lower case. `DELETE .../invites/{email}` answers `404` when the email is not invited. After a change, open event streams of viewers who lost access end with `revoked` reason `access`.
+
+### `DELETE /api/shares/{id}`
+
+Ends open streams (`revoked`, reason `unpublished`), deletes the share, its versions, invitations and thumbnails, and then every connection and credential of the owner that no kept version of another share uses. Images that no version uses are deleted when older than one hour.
+
+### `GET /api/view/{id}`
+
+Returns `View`: the current document as published (statements and connection ids included; no connection detail), the owner's name, the viewer's role, and `mapboxToken` when the board has a map view. The Mapbox token is public by design: restrict it in Mapbox to the viewer origin. Each call is recorded as a `view`.
+
+Images and the thumbnail need the same access. Fetch them with the `Authorization` header and show them through a blob URL. Assets answer only names the current version uses.
+
+### Events
+
+`GET /api/view/{id}/events` streams Server-Sent Events. `EventSource` cannot send headers: first call `POST /api/view/{id}/ticket` with the session, then open `events?ticket=<ticket>`. A ticket works once, for that share, within 60 s, and carries the identity of the caller.
+
+| Event | Data |
+| --- | --- |
+| `ready` | `{"id", "version", "role", "queries": [queryId]}`. First event. |
+| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
+| `version` | `{"version"}`. A new version replaced the current one: fetch `/api/view/{id}` again. Fresh `update` events follow. |
+| `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
+| `expired` | `{}` at the token's `exp`. The stream ends; reconnect with a new token. |
+
+A comment line is sent every 15 s. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them.
+
+One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings stay in memory only.
+
+### `POST /dev/token`
+
+Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development issuer with `email_verified: true`.
+
+## Errors
+
+| Code | Status |
+| --- | --- |
+| `invalid_request`, `invalid_board` (`details.field`), `invalid_asset`, `invalid_thumbnail` | 400 |
+| `unauthenticated`, `ticket_invalid` | 401 |
+| `forbidden` | 403 |
+| `not_found` | 404 |
+| `already_shared` | 409 |
+| `body_too_large` | 413 |
+| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `private_address`, `host_unresolvable`, `mapbox_secret_token`, `asset_missing`, `too_many_invites` | 422 |
+| `rate_limited` | 429 |
+| `internal` | 500 |
+
+Publish errors about one connection or credential carry `details.connectionId` or `details.credentialRef`.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Request body | 64 KiB; publish 16 MiB; image 10 MiB |
+| Board document | 4 MiB, 200 queries, 5 000 nodes |
+| Thumbnail | 1 MiB |
+| Requests per client address | `TRAMA_RATE_PER_IP` per second, bursts of 3× |
+| Writes per user | `TRAMA_WRITES_PER_MINUTE` (publish, images, access, invites, unpublish) |
+
+## Running connections
+
+The server's dashboard store is restricted (CONTRACT.md, Restricted store): every run resolves the host again and refuses addresses outside the public ranges and `TRAMA_ALLOW_NETWORKS`. HTTP requests connect only to checked addresses. SQL drivers resolve the name again when they connect, so a name that changes between the check and the connection is not caught.
+
+## Response headers
+
+| Header | Value |
+| --- | --- |
+| `Content-Security-Policy` | API: `default-src 'none'; frame-ancestors 'none'; sandbox`. Viewer pages: `TRAMA_VIEWER_CSP`. Images: `default-src 'none'; style-src 'unsafe-inline'; sandbox`. |
+| `Cache-Control` | API `no-store`; images `private, max-age=3600`; thumbnails `private, no-cache`. |
+| CORS | Only origins in `TRAMA_CORS_ORIGINS`; methods GET, POST, PUT, PATCH, DELETE; headers `authorization`, `content-type`; no cookies. |
+| Others | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, HSTS when the public URL is https. |
+
+## Audit
+
+`share_audit` records `publish`, `republish`, `unpublish`, `access`, `invite`, `uninvite` and `view`, with the user's `sub` and tenant. Each query run is recorded on its connection's activity as `Compartir` with the board title.
+
+## Storage
+
+| Path in `TRAMA_DATA_DIR` | Content |
+| --- | --- |
+| `connections.db` | Dashboard store: uploaded connections and credentials (AES-256-GCM), keyed by owner scope. |
+| `sharing.db` | `shares`, `share_versions`, `share_version_connections`, `share_version_assets`, `share_invites`, `owner_assets`, `share_audit`. |
+| `files/assets/<scope hash>/<name>` | Images. |
+| `files/thumbnails/<shareId>/<version>.<ext>` | Thumbnails. |
+
+SQLite on one volume allows one server replica. The tables use only TEXT, INTEGER and ISO-8601 text, so they move to PostgreSQL unchanged except `AUTOINCREMENT`. Files go through the `Blobs` trait, which a bucket can implement.

@@ -1,0 +1,133 @@
+use clap::Parser;
+use ipnet::IpNet;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[derive(Parser, Debug, Clone)]
+#[command(name = "trama-server", about = "Servidor de pizarras compartidas de Trama")]
+pub struct Config {
+    /// Address to listen on.
+    #[arg(long, env = "TRAMA_BIND", default_value = "127.0.0.1:8787")]
+    pub bind: SocketAddr,
+
+    /// Folder for the databases and files of the server.
+    #[arg(long, env = "TRAMA_DATA_DIR")]
+    pub data_dir: PathBuf,
+
+    /// File holding the key that encrypts uploaded credentials (at least 32 characters).
+    #[arg(long, env = "TRAMA_SECRET_KEY_FILE")]
+    pub secret_key_file: Option<PathBuf>,
+
+    /// The same key in the environment, when no file is given.
+    #[arg(long, env = "TRAMA_SECRET_KEY", hide_env_values = true)]
+    pub secret_key: Option<String>,
+
+    /// Base of share links: `<base>/<shareId>`.
+    #[arg(long, env = "TRAMA_PUBLIC_BASE_URL", default_value = "http://127.0.0.1:8787")]
+    pub public_base_url: String,
+
+    #[arg(long, env = "TRAMA_OIDC_ISSUER")]
+    pub oidc_issuer: Option<String>,
+
+    #[arg(long, env = "TRAMA_OIDC_AUDIENCE")]
+    pub oidc_audience: Option<String>,
+
+    /// JWKS URL; read from the issuer's discovery document when absent.
+    #[arg(long, env = "TRAMA_OIDC_JWKS_URL")]
+    pub oidc_jwks_url: Option<String>,
+
+    #[arg(long, env = "TRAMA_OIDC_TENANT_CLAIM", default_value = "org_id")]
+    pub tenant_claim: String,
+
+    #[arg(long, env = "TRAMA_OIDC_EMAIL_CLAIM", default_value = "email")]
+    pub email_claim: String,
+
+    /// Claim that must be `true` for the email to match invitations; empty to trust the email claim as is.
+    #[arg(long, env = "TRAMA_OIDC_EMAIL_VERIFIED_CLAIM", default_value = "email_verified")]
+    pub email_verified_claim: String,
+
+    #[arg(long, env = "TRAMA_OIDC_NAME_CLAIM", default_value = "name")]
+    pub name_claim: String,
+
+    #[arg(long, env = "TRAMA_OIDC_LEEWAY_SECONDS", default_value_t = 60)]
+    pub leeway_seconds: u64,
+
+    /// Local development only: tokens from an issuer inside the server. Binds to loopback only.
+    #[arg(long, env = "TRAMA_DEV_AUTH", default_value_t = false)]
+    pub dev_auth: bool,
+
+    /// Origins allowed by CORS, comma separated (viewer and desktop).
+    #[arg(long, env = "TRAMA_CORS_ORIGINS", value_delimiter = ',')]
+    pub cors_origins: Vec<String>,
+
+    /// Networks (CIDR) that uploaded connections may reach although private or loopback.
+    #[arg(long, env = "TRAMA_ALLOW_NETWORKS", value_delimiter = ',')]
+    pub allow_networks: Vec<IpNet>,
+
+    /// Folder of the web viewer bundle, served with `index.html` for `/<shareId>`.
+    #[arg(long, env = "TRAMA_STATIC_DIR")]
+    pub static_dir: Option<PathBuf>,
+
+    /// Content-Security-Policy of the web viewer pages.
+    #[arg(
+        long,
+        env = "TRAMA_VIEWER_CSP",
+        default_value = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.mapbox.com; connect-src 'self' https://*.mapbox.com https://events.mapbox.com; worker-src blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    )]
+    pub viewer_csp: String,
+
+    #[arg(long, env = "TRAMA_KEEP_VERSIONS", default_value_t = 5)]
+    pub keep_versions: u32,
+
+    /// Seconds a board's queries keep running after its last viewer leaves.
+    #[arg(long, env = "TRAMA_VIEWER_GRACE_SECONDS", default_value_t = 30)]
+    pub viewer_grace_seconds: u64,
+
+    /// Query runs at once across all shares.
+    #[arg(long, env = "TRAMA_MAX_RUNNING", default_value_t = 32)]
+    pub max_running: usize,
+
+    /// Take the client address from `X-Forwarded-For` (behind a proxy that sets it).
+    #[arg(long, env = "TRAMA_TRUST_PROXY", default_value_t = false)]
+    pub trust_proxy: bool,
+
+    /// Requests per second per client address, and the burst above it.
+    #[arg(long, env = "TRAMA_RATE_PER_IP", default_value_t = 20)]
+    pub rate_per_ip: u64,
+
+    /// Writes per minute per user (publish, assets, access, invites, unpublish).
+    #[arg(long, env = "TRAMA_WRITES_PER_MINUTE", default_value_t = 60)]
+    pub writes_per_minute: u32,
+
+    /// `text` or `json`.
+    #[arg(long, env = "TRAMA_LOG_FORMAT", default_value = "text")]
+    pub log_format: String,
+}
+
+impl Config {
+    pub fn grace(&self) -> Duration {
+        Duration::from_secs(self.viewer_grace_seconds)
+    }
+
+    pub fn secret(&self) -> Result<String, String> {
+        let key = match (&self.secret_key_file, &self.secret_key) {
+            (Some(path), _) => std::fs::read_to_string(path).map_err(|e| format!("TRAMA_SECRET_KEY_FILE: {e}"))?.trim().to_string(),
+            (None, Some(k)) => k.clone(),
+            (None, None) => return Err("Set TRAMA_SECRET_KEY_FILE or TRAMA_SECRET_KEY".into()),
+        };
+        if key.chars().count() < dashboard_core::MIN_KEY_LENGTH {
+            return Err(format!("The secret key must have at least {} characters", dashboard_core::MIN_KEY_LENGTH));
+        }
+        Ok(key)
+    }
+
+    /// A configuration for tests and embedding, with every default.
+    pub fn defaults(data_dir: PathBuf) -> Self {
+        Self::parse_from(["trama-server", "--data-dir", data_dir.to_str().unwrap_or(".")])
+    }
+
+    pub fn share_url(&self, id: &str) -> String {
+        format!("{}/{id}", self.public_base_url.trim_end_matches('/'))
+    }
+}
