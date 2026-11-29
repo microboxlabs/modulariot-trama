@@ -1,5 +1,5 @@
 // Live updates of a shared board over the server's event stream: the third LiveTransport, beside the native poller and the browser stand-in.
-import type { LiveTransport, LiveUpdate } from "../live/client";
+import type { LiveTransport, LiveUpdate, LookupAnswer, LookupRequest } from "../live/client";
 import { ShareError, type SharingApi } from "./api";
 import type { RevokedReason } from "./contract";
 
@@ -19,7 +19,7 @@ interface Source {
 }
 
 export interface FeedOptions {
-  api: Pick<SharingApi, "ticket" | "eventsUrl">;
+  api: Pick<SharingApi, "ticket" | "eventsUrl"> & Partial<Pick<SharingApi, "lookup">>;
   shareId: string;
   onStatus?: (s: FeedStatus) => void;
   /** A new version replaced the published board: load the view document again. */
@@ -63,6 +63,12 @@ export class ShareFeed implements LiveTransport {
 
   async read(key: string) {
     return this.states.get(key) ?? null;
+  }
+
+  /** The server checks the node, the key against the map's latest reading, and a per-viewer budget. */
+  async lookup(r: LookupRequest, signal: AbortSignal): Promise<LookupAnswer> {
+    if (!this.o.api.lookup) throw new Error("Esta pizarra no puede consultar el detalle.");
+    return this.o.api.lookup(this.o.shareId, r.nodeId, r.key, signal);
   }
 
   async listen(fn: (u: LiveUpdate) => void) {

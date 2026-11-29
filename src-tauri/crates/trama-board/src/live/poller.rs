@@ -18,6 +18,9 @@ const HIDDEN_RECHECK: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_secs(3600);
 const BUSY_RETRY: Duration = Duration::from_secs(5);
 pub const MAX_RUNNING: usize = 6;
+/// How long a lookup's answer is reused for the same query and value.
+pub const LOOKUP_TTL: Duration = Duration::from_secs(30);
+const LOOKUP_CACHE: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Config {
@@ -70,6 +73,7 @@ struct Inner {
     slots: Mutex<HashMap<String, (usize, Arc<Semaphore>)>>,
     all: Arc<Semaphore>,
     runtime: tokio::runtime::Handle,
+    lookups: Mutex<HashMap<Vec<u8>, (Instant, Reading)>>,
 }
 
 pub struct Poller {
@@ -120,7 +124,7 @@ fn unwanted(rx: &watch::Receiver<Config>) -> bool {
 impl Poller {
     /// `min_s` is the shortest interval a query may ask for. Query tasks run on `runtime`.
     pub fn new(runtime: tokio::runtime::Handle, source: Arc<dyn Source>, sink: Arc<dyn Sink>, cache: Cache, min_s: u64) -> Self {
-        let inner = Inner { source, sink, cache, min_s, entries: Mutex::default(), slots: Mutex::default(), all: Arc::new(Semaphore::new(MAX_RUNNING)), runtime };
+        let inner = Inner { source, sink, cache, min_s, entries: Mutex::default(), slots: Mutex::default(), all: Arc::new(Semaphore::new(MAX_RUNNING)), runtime, lookups: Mutex::default() };
         Self { inner: Arc::new(inner) }
     }
 
@@ -242,6 +246,27 @@ impl Inner {
         s.next_run_at = Some(iso(SystemTime::now() + backoff(cfg.every, s.failures)));
         self.sink.send(&view(key, &s, Some(cfg), changed));
         None
+    }
+
+    async fn lookup(&self, query: Query, board: BoardRef, timeout: Option<u64>) -> Result<Reading, dashboard_core::Error> {
+        let id = Sha256::digest(serde_json::to_vec(&query).unwrap_or_default()).to_vec();
+        if let Some((at, r)) = lock(&self.lookups).get(&id) {
+            if at.elapsed() < LOOKUP_TTL {
+                return Ok(r.clone());
+            }
+        }
+        let _conn = self.slot(&query.connection_id).acquire_owned().await.expect("never closed");
+        let _all = self.all.clone().acquire_owned().await.expect("never closed");
+        let reading = self.source.run(&query, &board, limits(timeout)).await?;
+        let mut cache = lock(&self.lookups);
+        cache.retain(|_, (at, _)| at.elapsed() < LOOKUP_TTL);
+        if cache.len() >= LOOKUP_CACHE {
+            if let Some(oldest) = cache.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(id, (Instant::now(), reading.clone()));
+        Ok(reading)
     }
 
     /// Removes `key` when the board still does not watch it.
@@ -375,6 +400,11 @@ impl Transport for Poller {
         let (s, _) = self.inner.from_cache(key, 0);
         s.reading.as_ref()?;
         Some(view(key, &s, None, true))
+    }
+
+    fn lookup(&self, query: Query, board: BoardRef, timeout_seconds: Option<u64>) -> super::RunFuture {
+        let inner = self.inner.clone();
+        Box::pin(async move { inner.lookup(query, board, timeout_seconds).await })
     }
 
     fn seed(&self, key: &str, reading: Reading) {

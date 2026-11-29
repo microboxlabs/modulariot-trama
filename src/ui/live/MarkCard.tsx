@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { cellCols, rowLines } from "../../board/kinds/cells";
 import type { DetailCard, DetailRow, NodeAction } from "../../board/kinds/types";
 import type { BoardView } from "../../board/view";
+import { failureMessage, toFailure, type LookupAnswer } from "../../live/client";
+
+/** Runs the card's lookup for one unit; the layer binds it to the board's live client. */
+export type RunLookup = (nodeId: string, lookup: NonNullable<DetailCard["lookup"]>, key: string, signal: AbortSignal) => Promise<LookupAnswer>;
 
 /** The card open on a board: one mark's detail, or a list of overlapping marks to choose from. */
 export type CardTarget = { id: string; key: string } | { id: string; keys: string[] };
@@ -100,10 +105,64 @@ interface DetailProps {
   opened: number;
   onClose: () => void;
   onAction: (a: NodeAction, x: number, y: number) => void;
+  lookup?: { run: RunLookup; title: (queryId: string) => string };
+}
+
+type Looked = { kind: "loading" } | { kind: "rows"; rows: DetailRow[] } | { kind: "empty" } | { kind: "error"; message: string };
+
+function lookupError(e: unknown): string {
+  if (e instanceof Error && !("kind" in e)) return e.message;
+  return failureMessage(toFailure(e));
+}
+
+/** Runs the card's lookup when the unit changes and cancels it when the card closes. */
+function useLookup(id: string, mark: string, spec: DetailCard["lookup"], run: RunLookup | undefined): Looked | null {
+  const [state, setState] = useState<Looked | null>(null);
+  const query = spec?.query;
+  const parameter = spec?.parameter;
+  useEffect(() => {
+    if (!query || !parameter || !run) {
+      setState(null);
+      return;
+    }
+    const ac = new AbortController();
+    setState({ kind: "loading" });
+    run(id, { query, parameter }, mark, ac.signal).then(
+      (a) => {
+        if (ac.signal.aborted) return;
+        if (!a.row) setState({ kind: "empty" });
+        else setState({ kind: "rows", rows: rowLines(a.row, cellCols({ columns: a.columns, rows: [a.row] }), Date.now()) });
+      },
+      (e: unknown) => !ac.signal.aborted && setState({ kind: "error", message: lookupError(e) }),
+    );
+    return () => ac.abort();
+  }, [id, mark, query, parameter, run]);
+  return state;
+}
+
+function LookupRows({ title, state }: Readonly<{ title: string; state: Looked }>) {
+  return (
+    <section aria-label={title} aria-busy={state.kind === "loading"}>
+      <p className="mc-sep">{title}</p>
+      {state.kind === "loading" && <p className="mc-wait">Consultando…</p>}
+      {state.kind === "empty" && <p className="mc-wait">Sin datos para esta unidad.</p>}
+      {state.kind === "error" && <p className="mc-wait bad" role="alert">{state.message}</p>}
+      {state.kind === "rows" && (
+        <dl className="mc-rows">
+          {state.rows.map((r) => (
+            <div key={r.label} className="mc-row">
+              <dt>{r.label}</dt>
+              <Value row={r} />
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
 }
 
 /** A mark's facts beside it on the board, updated live while open. */
-export function MarkDetail({ view, id, mark, opened, onClose, onAction }: Readonly<DetailProps>) {
+export function MarkDetail({ view, id, mark, opened, onClose, onAction, lookup }: Readonly<DetailProps>) {
   const ref = useRef<HTMLDivElement>(null);
   const [card, setCard] = useState<DetailCard | null>(() => view.markDetail(id, mark));
   const [left, setLeft] = useState(false);
@@ -122,6 +181,7 @@ export function MarkDetail({ view, id, mark, opened, onClose, onAction }: Readon
   }, [view, id, mark]);
   useFollow(view, ref, () => view.anchorOf(id, mark), refresh);
   useDismiss(ref, opened, onClose);
+  const looked = useLookup(id, mark, card?.lookup ?? null, lookup?.run);
 
   if (!card) return null;
   return (
@@ -142,6 +202,7 @@ export function MarkDetail({ view, id, mark, opened, onClose, onAction }: Readon
           ))}
         </dl>
       )}
+      {looked && card.lookup && <LookupRows title={lookup?.title(card.lookup.query) ?? "Detalle"} state={looked} />}
       {card.actions.length > 0 && (
         <div className="mc-actions">
           {card.actions.map((a) => (
@@ -195,10 +256,11 @@ interface CardsProps {
   opened: number;
   onCard: (c: CardTarget | null) => void;
   onAction: (id: string, a: NodeAction, x: number, y: number) => void;
+  lookup?: DetailProps["lookup"];
 }
 
 /** The open card of the board, if any. */
-export function MarkCards({ view, card, opened, onCard, onAction }: Readonly<CardsProps>) {
+export function MarkCards({ view, card, opened, onCard, onAction, lookup }: Readonly<CardsProps>) {
   const close = useCallback(() => {
     if (card) view.selectMark(card.id, null);
     onCard(null);
@@ -213,7 +275,7 @@ export function MarkCards({ view, card, opened, onCard, onAction }: Readonly<Car
         }} />
     );
   }
-  return <MarkDetail key={`${card.id}:${card.key}`} view={view} id={card.id} mark={card.key} opened={opened} onClose={close} onAction={(a, x, y) => onAction(card.id, a, x, y)} />;
+  return <MarkDetail key={`${card.id}:${card.key}`} view={view} id={card.id} mark={card.key} opened={opened} onClose={close} onAction={(a, x, y) => onAction(card.id, a, x, y)} lookup={lookup} />;
 }
 
 /** Card state of a layer: the open card, and a counter that changes whenever one opens. */

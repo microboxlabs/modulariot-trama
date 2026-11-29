@@ -17,6 +17,7 @@ pub const CODES: &[(&str, u16)] = &[
     ("not_member", 403),
     ("not_found", 404),
     ("already_shared", 409),
+    ("not_live", 409),
     ("body_too_large", 413),
     ("upload_list_mismatch", 422),
     ("connection_not_listed", 422),
@@ -32,8 +33,10 @@ pub const CODES: &[(&str, u16)] = &[
     ("asset_missing", 422),
     ("too_many_invites", 422),
     ("invitee_not_member", 422),
+    ("key_not_shown", 422),
     ("rate_limited", 429),
     ("internal", 500),
+    ("lookup_failed", 502),
     ("directory_unavailable", 503),
 ];
 

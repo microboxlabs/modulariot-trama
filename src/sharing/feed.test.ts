@@ -141,4 +141,15 @@ describe("ShareFeed", () => {
       expect(statuses.at(-1)).toEqual({ kind: "ended", reason });
     }
   });
+
+  it("asks the server for a lookup by node and key only", async () => {
+    const calls: unknown[][] = [];
+    const f = new ShareFeed({
+      api: { ticket: async () => ({ ticket: "t", expiresInSeconds: 60 }), eventsUrl: () => "", lookup: async (...a) => (calls.push(a.slice(0, 3)), { columns: ["m"], row: { m: 1 }, at: "" }) },
+      shareId: "S",
+    });
+    const r = await f.lookup({ board: { id: "b", title: "" }, nodeId: "n_m", key: "C-201", parameter: "unidad" }, new AbortController().signal);
+    expect(r.row).toEqual({ m: 1 });
+    expect(calls).toEqual([["S", "n_m", "C-201"]]);
+  });
 });

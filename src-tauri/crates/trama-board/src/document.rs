@@ -35,6 +35,15 @@ pub struct BoardQuery {
     pub paused: bool,
 }
 
+/// A map's detail lookup: `query` runs with `parameter` bound to a key of column `key` in the latest reading of `source`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lookup {
+    pub source: String,
+    pub key: String,
+    pub query: String,
+    pub parameter: String,
+}
+
 /// A checked document and what it uses.
 #[derive(Debug, Clone)]
 pub struct Board {
@@ -44,6 +53,36 @@ pub struct Board {
     pub connection_ids: BTreeSet<String>,
     pub assets: BTreeSet<String>,
     pub has_map: bool,
+    /// By map node id, only lookups whose queries exist and declare the parameter.
+    pub lookups: BTreeMap<String, Lookup>,
+}
+
+fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
+    path.iter().try_fold(v, |v, k| v.get(*k)).and_then(Value::as_str)
+}
+
+/// The lookups of map nodes, each with the query its map shows through an edge to a query node.
+fn lookups(nodes: &Map<String, Value>, edges: &Map<String, Value>, queries: &BTreeMap<String, BoardQuery>) -> BTreeMap<String, Lookup> {
+    let query_of = |id: &str| nodes.get(id).filter(|n| str_at(n, &["kind"]) == Some("query")).and_then(|n| str_at(n, &["queryId"]));
+    let mut out = BTreeMap::new();
+    for (id, n) in nodes {
+        if str_at(n, &["kind"]) != Some("live") || str_at(n, &["view", "kind"]) != Some("map") {
+            continue;
+        }
+        let spec = &n["view"]["spec"];
+        let (Some(key), Some(query), Some(parameter)) = (str_at(spec, &["key"]), str_at(spec, &["detail", "lookup", "query"]), str_at(spec, &["detail", "lookup", "parameter"])) else { continue };
+        if !queries.get(query).is_some_and(|q| q.query.parameters.iter().any(|p| p.name == parameter)) {
+            continue;
+        }
+        let source = edges.values().find_map(|e| {
+            let (from, to) = (str_at(e, &["from"])?, str_at(e, &["to"])?);
+            if to == id { query_of(from) } else if from == id { query_of(to) } else { None }
+        });
+        if let Some(source) = source {
+            out.insert(id.clone(), Lookup { source: source.into(), key: key.into(), query: query.into(), parameter: parameter.into() });
+        }
+    }
+    out
 }
 
 #[derive(Deserialize)]
@@ -239,7 +278,8 @@ pub fn check(doc: &Value) -> Result<Board, Invalid> {
         return Err(invalid(format!("queries.{unused}"), "Ningún nodo de consulta la usa"));
     }
     let connection_ids = queries.values().map(|q| q.query.connection_id.clone()).collect();
-    Ok(Board { id: id.to_string(), title: title.to_string(), queries, connection_ids, assets: found, has_map })
+    let lookups = lookups(nodes, edges, &queries);
+    Ok(Board { id: id.to_string(), title: title.to_string(), queries, connection_ids, assets: found, has_map, lookups })
 }
 
 #[cfg(test)]
@@ -271,6 +311,19 @@ mod tests {
         assert!(b.has_map);
         let q = &b.queries["q_1"];
         assert_eq!((q.every_seconds, q.timeout_seconds, q.paused), (30, 10, false));
+    }
+
+    #[test]
+    fn keeps_map_lookups_whose_query_declares_the_parameter() {
+        let mut doc = board();
+        doc["nodes"]["n_v"]["view"]["spec"] = json!({ "key": "unidad", "detail": { "lookup": { "query": "q_1", "parameter": "p" } } });
+        let b = check(&doc).unwrap();
+        assert_eq!(b.lookups["n_v"], Lookup { source: "q_1".into(), key: "unidad".into(), query: "q_1".into(), parameter: "p".into() });
+        doc["nodes"]["n_v"]["view"]["spec"]["detail"]["lookup"]["parameter"] = json!("otro");
+        assert!(check(&doc).unwrap().lookups.is_empty());
+        doc["nodes"]["n_v"]["view"]["spec"]["detail"]["lookup"] = json!({ "query": "q_1", "parameter": "p" });
+        doc["edges"] = json!({});
+        assert!(check(&doc).unwrap().lookups.is_empty(), "a map without a query shows no keys to look up");
     }
 
     #[test]

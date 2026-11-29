@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { allowedEntries, type BoardAction, type BoardMode } from "../../board/access";
 import type { NodeRef } from "../../board/attach";
@@ -16,7 +16,7 @@ import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
 import { compatible } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
-import { MarkCards, useMarkCards } from "./MarkCard";
+import { MarkCards, useMarkCards, type RunLookup } from "./MarkCard";
 import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
@@ -125,6 +125,10 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   const [layersMenu, setLayersMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const cards = useMarkCards(view);
   const { take } = cards;
+  const lookup = useMemo(() => ({
+    run: ((nodeId, l, key, signal) => live.lookup(l.query, l.parameter, nodeId, key, signal)) as RunLookup,
+    title: (queryId: string) => queryTitle(store.get().queries[queryId]),
+  }), [live, store]);
 
   const runAction = useCallback((id: string, a: NodeAction, x: number, y: number) => {
     if (take(id, a)) return;
@@ -246,7 +250,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
               </button>
             </div>
           ))}
-          <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} />
+          <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} lookup={lookup} />
         </>,
         overlay,
       )}

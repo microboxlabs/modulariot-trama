@@ -9,7 +9,10 @@ use crate::dashboard::{Dashboard, LOCAL};
 use dashboard_core::{Actor, Error, ErrorKind, RunLimits};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use trama_board::live::{cache, poller, reading_of, BoardRef, Query, Reading, RunFuture, Sink, Source, Transport, Update, WatchRequest, MIN_INTERVAL_S};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use trama_board::live::{cache, now, poller, reading_of, with_value, BoardRef, Failure, Query, Reading, RunFuture, Sink, Source, Transport, Update, WatchRequest, MIN_INTERVAL_S};
 
 pub const EVENT: &str = "live-update";
 const ACTOR: &str = "Nodo vivo";
@@ -51,6 +54,10 @@ impl<R: Runtime> Sink for AppSink<R> {
 
 pub struct Live(pub Box<dyn Transport>);
 
+/// Lookups in progress by the webview's id, so closing a card cancels its run.
+#[derive(Default)]
+pub struct Lookups(Mutex<HashMap<String, tokio::task::AbortHandle>>);
+
 impl Live {
     pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<Self, String> {
         let dir = crate::projects::app_data()?.join("live-cache");
@@ -75,4 +82,47 @@ pub fn live_refresh(live: State<'_>, key: String) {
 #[tauri::command]
 pub fn live_read(live: State<'_>, key: String) -> Option<Update> {
     live.0.read(&key)
+}
+
+/// A one-off run of a board query with one parameter bound to a unit's key.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookupRequest {
+    pub id: String,
+    pub board: BoardRef,
+    pub query: Query,
+    #[serde(default)]
+    pub timeout_seconds: Option<u64>,
+    pub parameter: String,
+    pub value: String,
+}
+
+fn failure(kind: &'static str, message: &str) -> Failure {
+    Failure { at: now(), kind, stage: None, status: None, engine_code: None, message: message.into(), detail: None, position: None }
+}
+
+pub async fn lookup(transport: &dyn Transport, lookups: &Lookups, request: LookupRequest) -> Result<Reading, Failure> {
+    let query = with_value(&request.query, &request.parameter, &request.value).map_err(|m| failure("invalid", &m))?;
+    let run = transport.lookup(query, request.board, request.timeout_seconds);
+    let task = tauri::async_runtime::spawn(run);
+    lookups.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(request.id.clone(), task.inner().abort_handle());
+    let out = task.await;
+    lookups.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&request.id);
+    match out {
+        Ok(Ok(reading)) => Ok(reading),
+        Ok(Err(e)) => Err(Failure::from_error(&e)),
+        Err(_) => Err(failure("cancelled", "Lookup cancelled")),
+    }
+}
+
+#[tauri::command]
+pub async fn live_lookup(live: State<'_>, lookups: tauri::State<'_, Lookups>, request: LookupRequest) -> Result<Reading, Failure> {
+    lookup(live.0.as_ref(), &lookups, request).await
+}
+
+#[tauri::command]
+pub fn live_lookup_cancel(lookups: tauri::State<'_, Lookups>, id: String) {
+    if let Some(h) = lookups.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id) {
+        h.abort();
+    }
 }

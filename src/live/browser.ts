@@ -3,7 +3,7 @@
 import { DEFAULT_TIMEOUT_S } from "../board/document";
 import { queryBody, valuesOf } from "../board/query";
 import { localServer } from "../dashboard/server";
-import type { LiveFailure, LiveStatus, LiveTransport, LiveUpdate, WatchedQuery } from "./client";
+import { LOOKUP_TTL_MS, type LiveFailure, type LiveStatus, type LiveTransport, type LiveUpdate, type LookupAnswer, type WatchedQuery } from "./client";
 import { onSeed } from "./seed";
 
 const MIN_S = 10;
@@ -49,10 +49,9 @@ export function browserTransport(): LiveTransport {
     if (entries.get(key) === e) emit(withReading ? e.state : { ...e.state, reading: undefined });
   };
 
-  const slot = async (key: string, e: Entry) => {
-    const conn = e.q.connectionId;
+  const acquire = async (conn: string, onQueue: () => void) => {
     if ((busy.get(conn) ?? 0) >= (sizes.get(conn) ?? PER_CONNECTION)) {
-      update(key, e, { queued: true });
+      onQueue();
       await new Promise<void>((go) => line.set(conn, [...(line.get(conn) ?? []), go]));
     }
     busy.set(conn, (busy.get(conn) ?? 0) + 1);
@@ -61,6 +60,8 @@ export function browserTransport(): LiveTransport {
       line.get(conn)?.shift()?.();
     };
   };
+  const slot = (key: string, e: Entry) => acquire(e.q.connectionId, () => update(key, e, { queued: true }));
+  const lookups = new Map<string, { at: number; answer: LookupAnswer }>();
 
   const run = async (key: string) => {
     const e = entries.get(key);
@@ -146,6 +147,24 @@ export function browserTransport(): LiveTransport {
     },
     async read(key) {
       return entries.get(key)?.state ?? null;
+    },
+    async lookup(r, signal) {
+      const q = r.query!;
+      const values = { ...valuesOf(q), [r.parameter]: r.key };
+      const id = JSON.stringify([q, values]);
+      const hit = lookups.get(id);
+      if (hit && Date.now() - hit.at < LOOKUP_TTL_MS) return hit.answer;
+      await learnSizes();
+      const release = await acquire(q.connectionId, () => {});
+      try {
+        if (signal.aborted) throw new DOMException("Lookup cancelled", "AbortError");
+        const res = await localServer().runQuery(q.connectionId, queryBody(q), values, 1, { timeoutSeconds: q.timeoutSeconds });
+        const answer: LookupAnswer = { columns: res.columns, row: res.rows[0] ?? null, at: new Date().toISOString() };
+        lookups.set(id, { at: Date.now(), answer });
+        return answer;
+      } finally {
+        release();
+      }
     },
     async listen(fn) {
       listeners.add(fn);

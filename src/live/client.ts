@@ -1,7 +1,7 @@
 import { isQueryNode, MAX_TIMEOUT_S, queryKey, timeoutOf, type BoardDoc, type BoardQuery } from "../board/document";
 import { isDefined } from "../board/query";
 import type { Connection } from "../dashboard/server";
-import type { Reading } from "./data";
+import type { Reading, Row } from "./data";
 
 export type LiveStatus = "cargando" | "vivo" | "atrasado" | "sin_conexion" | "error" | "falta_credencial" | "falta_conexion" | "sin_definir";
 
@@ -101,13 +101,36 @@ export interface WatchRequest {
   queries: WatchedQuery[];
 }
 
+/**
+ * A one-off run of a board query with one parameter bound to a unit's key, for a map's detail card.
+ * On this computer the query travels with the request; on a shared board the server finds it from `nodeId`.
+ */
+export interface LookupRequest {
+  board: { id: string; title: string };
+  nodeId: string;
+  key: string;
+  parameter: string;
+  query?: Omit<WatchedQuery, "key" | "everySeconds" | "visible" | "paused">;
+}
+
+/** The lookup's columns and first row; `row` is null when the query returned none. */
+export interface LookupAnswer {
+  columns: string[];
+  row: Row | null;
+  at: string;
+}
+
 /** How the webview reaches a query runtime: the native poller, or a stand-in in the browser build. */
 export interface LiveTransport {
   watch(request: WatchRequest): Promise<LiveUpdate[]>;
   refresh(key: string): Promise<void>;
   read(key: string): Promise<LiveUpdate | null>;
   listen(fn: (u: LiveUpdate) => void): Promise<() => void>;
+  lookup?(request: LookupRequest, signal: AbortSignal): Promise<LookupAnswer>;
 }
+
+/** Lookup answers are reused this long for the same query and key, as the runtime does. */
+export const LOOKUP_TTL_MS = 30_000;
 
 export { queryKey };
 
@@ -160,6 +183,7 @@ export class LiveClient {
     this.schedule();
   };
   private readonly onFocus = () => void this.reloadConnections();
+  private readonly lookups = new Map<string, { at: number; answer: Promise<LookupAnswer> }>();
   /** Bumped on every change, so a renderer can tell when to rebuild. */
   version = 0;
 
@@ -253,6 +277,43 @@ export class LiveClient {
     const mine = this.states.get(key);
     if (mine?.reading) return mine;
     return (await this.transport.read(key)) ?? mine ?? null;
+  }
+
+  /**
+   * Runs query `queryId` once with `parameter` bound to `key`, for the detail card of map node `nodeId`.
+   * The stored query and its values do not change. Aborting `signal` cancels the run when no other card waits for it.
+   */
+  lookup(queryId: string, parameter: string, nodeId: string, key: string, signal: AbortSignal): Promise<LookupAnswer> {
+    const doc = this.doc;
+    const q = doc?.queries[queryId];
+    if (!doc || !q) return Promise.reject(new Error("La consulta de detalle ya no está en la pizarra."));
+    if (!this.transport.lookup) return Promise.reject(new Error("Esta pizarra no puede consultar el detalle."));
+    if (!this.remote && !q.parameters.some((p) => p.name === parameter)) return Promise.reject(new Error(`La consulta de detalle no tiene el parámetro «${parameter}».`));
+    const id = this.remote ? `${nodeId}\u0000${key}` : `${queryKey(q)}\u0000${parameter}\u0000${key}`;
+    const now = Date.now();
+    for (const [k, v] of this.lookups) if (now - v.at > LOOKUP_TTL_MS) this.lookups.delete(k);
+    const hit = this.lookups.get(id);
+    if (hit) return hit.answer;
+    const request: LookupRequest = {
+      board: { id: doc.id, title: doc.title },
+      nodeId,
+      key,
+      parameter,
+      ...(this.remote ? {} : {
+        query: {
+          connectionId: q.connectionId,
+          kind: q.kind,
+          ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path }),
+          parameters: q.parameters,
+          ...(q.title ? { title: q.title } : {}),
+          timeoutSeconds: timeoutOf(q),
+        },
+      }),
+    };
+    const answer = this.transport.lookup(request, signal);
+    this.lookups.set(id, { at: now, answer });
+    answer.catch(() => this.lookups.delete(id));
+    return answer;
   }
 
   private changed() {

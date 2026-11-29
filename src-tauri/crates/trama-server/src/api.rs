@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 use trama_board::document;
-use trama_board::live::Update;
+use trama_board::live::{has_key, with_value, Failure, Update};
 
 pub type S = State<Arc<App>>;
 
@@ -931,19 +931,23 @@ async fn tick(every: &mut Option<tokio::time::Interval>) {
     }
 }
 
+/// The fixed text viewers read for a failed run.
+fn viewer_message(f: &Failure) -> &'static str {
+    let stage = serde_json::to_value(f.stage).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+    match (f.kind, stage.as_str()) {
+        (_, "timeout") => "La consulta no terminó a tiempo.",
+        (_, "dns" | "tcp" | "tls") => "El servidor no alcanza la base de datos.",
+        ("credential", _) | (_, "auth" | "credential") => "La base de datos rechazó la credencial.",
+        _ => "La consulta falló en el servidor.",
+    }
+}
+
 /// A failed run as viewers see it: when, the stage and a fixed text. The engine's message and detail
 /// can name tables, hosts or parts of the statement, so they stay on the server.
 pub fn viewer_update(u: &Update) -> Update {
     let mut u = u.clone();
     if let Some(f) = u.error.as_mut() {
-        let stage = serde_json::to_value(f.stage).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
-        f.message = match (f.kind, stage.as_str()) {
-            (_, "timeout") => "La consulta no terminó a tiempo.",
-            (_, "dns" | "tcp" | "tls") => "El servidor no alcanza la base de datos.",
-            ("credential", _) | (_, "auth" | "credential") => "La base de datos rechazó la credencial.",
-            _ => "La consulta falló en el servidor.",
-        }
-        .into();
+        f.message = viewer_message(f).into();
         f.detail = None;
         f.position = None;
         f.engine_code = None;
@@ -1059,6 +1063,43 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
     let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, recheck, checked, done: false };
     let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok::<_, Infallible>(e), st)) });
     Ok(unbuffered(Sse::new(stream).keep_alive(KeepAlive::new().interval(heartbeat))))
+}
+
+pub const MAX_LOOKUP_KEY: usize = 512;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookupRequest {
+    node: String,
+    key: String,
+}
+
+/// Runs the lookup of a map node for one of its units: only the query and parameter the map names,
+/// only for a key in the map's latest reading, at most `lookupsPerMinute` per viewer.
+pub async fn lookup(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
+    let share = share_or_404(&app, &id)?;
+    let (who, _) = viewer(&app, &headers, &share).await?;
+    let req: LookupRequest = body(raw)?;
+    if req.key.len() > MAX_LOOKUP_KEY || req.node.len() > document::MAX_ID {
+        return Err(ApiError::invalid("La unidad no es válida."));
+    }
+    let viewer_key = format!("{id}:{}", who.as_ref().map_or_else(|| "publico".to_string(), Identity::scope));
+    app.lookups.check_key(&viewer_key).map_err(|_| ApiError::new("rate_limited", "Demasiadas consultas de detalle; espera un momento."))?;
+    let (_, board, _) = current(&app, &share)?;
+    let plan = board.lookups.get(&req.node).ok_or_else(ApiError::not_found)?;
+    let not_live = || ApiError::new("not_live", "El mapa todavía no tiene lecturas; vuelve a intentarlo en un momento.");
+    let reading = app.hub.latest(&id, share.version, &plan.source).ok_or_else(not_live)?;
+    if !has_key(&reading, &plan.key, &req.key) {
+        return Err(ApiError::new("key_not_shown", "Esa unidad no está en la lectura actual del mapa."));
+    }
+    let stored = board.queries.get(&plan.query).ok_or_else(ApiError::not_found)?;
+    let query = with_value(&stored.query, &plan.parameter, &req.key).map_err(|_| ApiError::new("key_not_shown", "Esa unidad no sirve como valor de la consulta de detalle."))?;
+    let run = app.hub.lookup(&id, share.version, query, stored.timeout_seconds).ok_or_else(not_live)?;
+    audit(&app, &id, who.as_ref(), "lookup", Some(json!({ "node": req.node, "query": plan.query })));
+    match run.await {
+        Ok(r) => Ok(Json(json!({ "columns": r.columns, "row": r.rows.into_iter().next(), "at": r.at }))),
+        Err(e) => Err(ApiError::new("lookup_failed", viewer_message(&Failure::from_error(&e)))),
+    }
 }
 
 /// An event stream that proxies pass through as it is written: no buffering, caching or compression.

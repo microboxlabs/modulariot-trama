@@ -28,6 +28,7 @@ pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("GET", "/api/view/{id}/assets/{name}", "viewer"),
     ("POST", "/api/view/{id}/ticket", "viewer"),
     ("GET", "/api/view/{id}/events", "viewer"),
+    ("POST", "/api/view/{id}/lookup", "viewer"),
     ("POST", "/dev/token", "dev"),
 ];
 
@@ -63,6 +64,7 @@ pub fn limits(config: &Config) -> Value {
     all.insert("keepVersions".into(), config.keep_versions.into());
     all.insert("viewerGraceSeconds".into(), config.viewer_grace_seconds.into());
     all.insert("writesPerMinute".into(), config.writes_per_minute.into());
+    all.insert("lookupsPerMinute".into(), config.lookups_per_minute.into());
     all.insert("requestsPerSecondPerIp".into(), config.rate_per_ip.into());
     Value::Object(all)
 }

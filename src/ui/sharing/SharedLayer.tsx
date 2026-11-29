@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { isLive, isQueryNode, type QueryNode } from "../../board/document";
 import type { NodeAction } from "../../board/kinds/types";
@@ -10,7 +10,7 @@ import type { BoardView } from "../../board/view";
 import { shownStatus, STATUS_LABEL, type LiveClient } from "../../live/client";
 import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
-import { MarkCards, useMarkCards } from "../live/MarkCard";
+import { MarkCards, useMarkCards, type RunLookup } from "../live/MarkCard";
 import "../live/live.css";
 
 interface Props {
@@ -57,6 +57,10 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
 
   const cards = useMarkCards(view);
   const { take } = cards;
+  const lookup = useMemo(() => ({
+    run: ((nodeId, l, key, signal) => live.lookup(l.query, l.parameter, nodeId, key, signal)) as RunLookup,
+    title: (queryId: string) => queryTitle(store.get().queries[queryId]),
+  }), [live, store]);
 
   const runAction = useCallback((id: string, a: NodeAction, x: number, y: number) => {
     if (take(id, a)) return;
@@ -88,7 +92,7 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
       {createPortal(
         <>
           {queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />)}
-          <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} />
+          <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} lookup={lookup} />
         </>,
         overlay,
       )}

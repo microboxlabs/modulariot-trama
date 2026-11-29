@@ -633,3 +633,34 @@ async fn postgres_runs_reuse_a_pool_of_the_connection_size() {
     drop(poller);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lookup_binds_the_key_once_and_reuses_a_recent_answer() {
+    let dir = temp("lookup");
+    let file = dir.join("data").join("flota.db");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("create table fichas (unidad text, modelo text, anio int); insert into fichas values ('C-201', 'Furgón', 2019), ('C-202', 'Camión', 2021);").unwrap();
+    let state = store(&dir);
+    let conn = connection(&state, "SQLITE", json!({ "path": file.to_str().unwrap() }), CredentialChange::None);
+    let mut query = sql(&conn, "select modelo, anio from fichas where unidad = :unidad");
+    query.parameters = vec![trama_board::live::Parameter { name: "unidad".into(), kind: "string".into(), required: true, value: Some(json!("C-201")) }];
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), Arc::new(Collect::default()), Cache::disabled(), 1);
+    let lookups = super::Lookups::default();
+    let ask = |value: &str| super::LookupRequest { id: format!("l-{value}"), board: board(), query: query.clone(), timeout_seconds: Some(5), parameter: "unidad".into(), value: value.into() };
+
+    let r = super::lookup(&poller, &lookups, ask("C-202")).await.unwrap();
+    assert_eq!((r.rows.len(), r.rows[0]["modelo"].as_str()), (1, Some("Camión")));
+    db.execute("update fichas set modelo = 'Otro' where unidad = 'C-202'", []).unwrap();
+    let again = super::lookup(&poller, &lookups, ask("C-202")).await.unwrap();
+    assert_eq!(again.rows[0]["modelo"], "Camión", "a recent answer is reused");
+    assert!(super::lookup(&poller, &lookups, ask("C-999")).await.unwrap().rows.is_empty());
+    let bad = super::lookup(&poller, &lookups, super::LookupRequest { parameter: "otro".into(), ..ask("C-201") }).await.unwrap_err();
+    assert_eq!(bad.kind, "invalid");
+
+    let activity = state.client("local").unwrap().activity(dashboard_core::Subject::Connection, &conn).unwrap();
+    assert_eq!(activity.iter().filter(|e| e.by == "Nodo vivo").count(), 2, "{activity:?}");
+    assert!(lookups.0.lock().unwrap().is_empty());
+    drop(poller);
+    let _ = std::fs::remove_dir_all(&dir);
+}
