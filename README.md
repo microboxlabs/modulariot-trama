@@ -59,7 +59,7 @@ Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `T
 
 ```sh
 pnpm exec vite build --config vite.viewer.config.ts
-TRAMA_SECRET_KEY_FILE=/tmp/trama-key TRAMA_ALLOW_NETWORKS=127.0.0.0/8 TRAMA_CORS_ORIGINS=http://localhost:1420,tauri://localhost \
+TRAMA_SECRET_KEY_FILE=/tmp/trama-key TRAMA_ALLOW_NETWORKS=127.0.0.0/8,::1/128 \
   TRAMA_STATIC_DIR=dist-viewer cargo run --manifest-path src-tauri/Cargo.toml -p trama-server -- --dev-auth --data-dir /tmp/trama-server
 TRAMA_PUBLIC_SHARING_URL=http://127.0.0.1:8787 pnpm tauri dev
 ```
