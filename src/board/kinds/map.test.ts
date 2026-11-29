@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
-import { kind as map, MAX_UNITS, type MapSpec } from "./map";
+import { kind as map, MAX_UNITS, overlaps, type MapSpec } from "./map";
 import { parseSpec } from "./index";
 import type { Frame } from "./types";
 
@@ -197,8 +197,47 @@ describe("map", () => {
     expect([..."ABC"].map((k) => m.ents.get(k)!.state)).toEqual(["inactivo", "ok", "critico"]);
     expect(map.update(null, reading([at("A", -33, -70, { e: "sin señal" })]), spec({ state: "e" }), 0).ents.get("A")!.state).toBe("critico");
     map.draw(fakeCtx(), m, s, frame());
-    expect(m.drawn.map((d) => d.key)).toEqual(["A", "B", "C"]);
+    expect(m.bubbles.map((b) => b.keys)).toEqual([["C", "B", "A"]]);
     expect(map.detail!(m, s, "A", { edit: false, now: 0 })!.state?.label).toBe("sin señal");
     expect(map.summary(m, s)).toMatch(/1 en crítico, 1 sin señal/);
+  });
+
+  it("groups marks that overlap on screen, worst first", () => {
+    const pts = [
+      { key: "a", x: 0, y: 0, rank: 1 }, { key: "b", x: 5, y: 0, rank: 3 }, { key: "c", x: 9, y: 0, rank: 1 },
+      { key: "d", x: 100, y: 100, rank: 1 }, { key: "e", x: 300, y: 0, rank: 2 }, { key: "f", x: 303, y: 2, rank: 2 },
+    ];
+    expect(overlaps(pts, 8)).toEqual([["b", "a", "c"], ["e", "f"]]);
+    expect(overlaps(pts.slice(3, 4), 8)).toEqual([]);
+  });
+
+  it("folds overlapping units into a bubble that zooms to them or lists them", () => {
+    const s = spec({ state: "e" });
+    const rows = [at("A", -33, -70, { e: "ok" }), at("B", -33.0005, -70.0005, { e: "crítico" }), at("C", -34, -71, { e: "ok" })];
+    const m = map.update(null, reading(rows), s, 0);
+    map.draw(fakeCtx(), m, s, frame({ reduced: true }));
+    expect(m.bubbles.map((b) => b.keys)).toEqual([["B", "A"]]);
+    expect(m.drawn.map((d) => d.key)).toEqual(["C"]);
+    const b = m.bubbles[0];
+    expect(map.anchor!(m, "A")).toEqual({ x: b.x, y: b.y });
+    expect(map.hit(m, s, frame(), b)).toBe("\u0000bubble:B");
+    expect(map.click!(m, s, frame(), b)).toBe(true);
+    const [, so, , n] = map.camera!(m)!;
+    expect(n - so).toBeCloseTo(0.02, 3);
+    const project = ([lon, lat]: [number, number]): [number, number] => [100 + lon, 100 + lat];
+    const tiles = (follow: boolean) => frame({ reduced: true, underlay: { kind: "tiles", box: { x: 0, y: 32, w: 560, h: 348 }, project, follow } });
+    const t = map.update(null, reading(rows), s, 0);
+    map.draw(fakeCtx(), t, s, tiles(false));
+    expect(map.click!(t, s, tiles(false), t.bubbles[0])).toEqual({ kind: "pick", keys: ["B", "A", "C"] });
+    const same = map.update(null, reading([at("A", -33, -70), at("B", -33, -70)]), spec(), 0);
+    map.draw(fakeCtx(), same, spec(), frame({ reduced: true }));
+    expect(map.click!(same, spec(), frame(), same.bubbles[0])).toEqual({ kind: "pick", keys: ["A", "B"] });
+  });
+
+  it("fades units into a bubble and stops drawing once it settles", () => {
+    const s = spec();
+    const m = map.update(null, reading([at("A", -33, -70), at("B", -33, -70)]), s, 0);
+    expect(map.draw(fakeCtx(), m, s, frame({ t: 100 }))).toBe(true);
+    expect(map.draw(fakeCtx(), m, s, frame({ t: 101 }))).toBe(false);
   });
 });

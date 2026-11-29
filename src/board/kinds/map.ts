@@ -37,6 +37,9 @@ interface Ent {
   goneAt: number | null;
   /** The unit's latest row, for its detail card. */
   row: Row;
+  /** Drawn inside a cluster bubble at near zoom, and since when. */
+  clustered: boolean;
+  clusteredAt: number;
 }
 
 type Camera = [number, number, number, number];
@@ -50,6 +53,14 @@ interface Drawn {
   y: number;
 }
 
+interface Bubble {
+  x: number;
+  y: number;
+  r: number;
+  /** Worst state first. */
+  keys: string[];
+}
+
 export interface MapModel {
   ents: Map<string, Ent>;
   lon: Glide;
@@ -59,8 +70,10 @@ export interface MapModel {
   skipped: number;
   decimals: number;
   range: [number, number] | null;
-  /** Marks drawn in the last frame, for hit testing. */
+  /** Marks drawn on their own in the last frame, for hit testing. */
   drawn: Drawn[];
+  /** Cluster bubbles drawn at near zoom in the last frame. */
+  bubbles: Bubble[];
   missing: string | null;
   /** Where the "no token" hint was drawn in the last frame. */
   hint: Box | null;
@@ -100,7 +113,7 @@ function loadAtlas() {
 }
 
 function empty(missing: string | null): MapModel {
-  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], missing, hint: null, sel: null, focus: null, span: 1, cols: [], tones: new Map() };
+  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], bubbles: [], missing, hint: null, sel: null, focus: null, span: 1, cols: [], tones: new Map() };
 }
 
 interface Fix {
@@ -197,6 +210,8 @@ function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, an
     bornAt: animate ? t : -Infinity,
     goneAt: null,
     row: last.row,
+    clustered: false,
+    clusteredAt: -Infinity,
   };
   if (old) {
     moveEnt(e, fixes, s.trail, t, animate);
@@ -638,6 +653,21 @@ function tipOf(m: MapModel, s: MapSpec, key: string): Tip | null {
   return { title: e.key, lines, foot: e.t === null ? undefined : full(new Date(e.t)) };
 }
 
+function bubbleAt(m: MapModel, p: { x: number; y: number } | null): Bubble | null {
+  if (!p) return null;
+  return m.bubbles.find((b) => (b.x - p.x) ** 2 + (b.y - p.y) ** 2 <= (b.r + 2) ** 2) ?? null;
+}
+
+function bubbleTip(m: MapModel, b: Bubble): Tip {
+  const counts = new Map<State | "", number>();
+  for (const k of b.keys) {
+    const st = m.ents.get(k)?.state ?? "";
+    counts.set(st, (counts.get(st) ?? 0) + 1);
+  }
+  const lines = RING_ORDER.filter((st) => counts.get(st)).map((st) => ({ label: st ? STATE_LABEL[st] : "Sin estado", value: num(counts.get(st)!), color: st ? stateColor(st) : undefined }));
+  return { title: `${num(b.keys.length)} unidades`, lines, foot: "Clic para acercar o elegir una" };
+}
+
 function hoverKey(m: MapModel, p: { x: number; y: number } | null, f: Frame): Drawn | null {
   if (!p) return null;
   let best: Drawn | null = null;
@@ -728,8 +758,10 @@ function tileNote(ctx: CanvasRenderingContext2D, text: string, box: Box) {
 
 const inside = (b: Box | null, p: { x: number; y: number }) => !!b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
+const markRadius = (level: Detail, f: Frame) => (level === "near" ? 4 : 3.2) * Math.max(1, f.px * 0.9);
+
 function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame, sel: string | null): { busy: boolean; r: number } {
-  const r = (level === "near" ? 4 : 3.2) * Math.max(1, f.px * 0.9);
+  const r = markRadius(level, f);
   const arrows = marks.length <= (level === "near" ? 150 : 60);
   let busy = false;
   for (const k of marks) {
@@ -738,6 +770,127 @@ function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, 
     drawUnit(ctx, k, r, f, arrows);
   }
   return { busy, r };
+}
+
+/** Screen distance, in mark radii, under which two units read as one and fold into a bubble. */
+const OVERLAP = 2.2;
+const CLUSTER_S = 0.35;
+
+/**
+ * Groups of keys whose marks overlap: each unit not yet grouped, worst first, takes the others within
+ * `radius` of it. Units alone are left out.
+ */
+export function overlaps(points: readonly { key: string; x: number; y: number; rank: number }[], radius: number): string[][] {
+  const cell = (v: number) => Math.floor(v / radius);
+  const grid = new Map<string, number[]>();
+  points.forEach((p, i) => {
+    const id = `${cell(p.x)}:${cell(p.y)}`;
+    const list = grid.get(id);
+    if (list) list.push(i);
+    else grid.set(id, [i]);
+  });
+  const order = points.map((_, i) => i).sort((a, b) => points[b].rank - points[a].rank || points[a].key.localeCompare(points[b].key));
+  const taken = new Set<number>();
+  const out: string[][] = [];
+  for (const i of order) {
+    if (taken.has(i)) continue;
+    const p = points[i];
+    const near: number[] = [];
+    for (let gx = cell(p.x) - 1; gx <= cell(p.x) + 1; gx++) {
+      for (let gy = cell(p.y) - 1; gy <= cell(p.y) + 1; gy++) {
+        for (const j of grid.get(`${gx}:${gy}`) ?? []) {
+          if (j !== i && !taken.has(j) && (points[j].x - p.x) ** 2 + (points[j].y - p.y) ** 2 < radius * radius) near.push(j);
+        }
+      }
+    }
+    if (!near.length) continue;
+    for (const j of [i, ...near]) taken.add(j);
+    out.push([i, ...near].sort((a, b) => points[b].rank - points[a].rank || points[a].key.localeCompare(points[b].key)).map((j) => points[j].key));
+  }
+  return out;
+}
+
+const rankOf = (e: Ent) => (e.state ? SEVERITY[e.state] : -1);
+
+/**
+ * Folds overlapping units into bubbles at near zoom. Units fade between their dot and the bubble as they
+ * join or leave one; the selected unit and units leaving the data stay dots.
+ */
+function foldOverlaps(m: MapModel, marks: Mark[], r: number, f: Frame): { dots: Mark[]; bubbles: (Bubble & { a: number; states: Map<State | "", number> })[]; busy: boolean } {
+  const free = marks.filter((k) => k.e.goneAt === null && k.e.key !== m.sel);
+  const groups = overlaps(free.map((k) => ({ key: k.e.key, x: k.x, y: k.y, rank: rankOf(k.e) })), r * OVERLAP);
+  const inGroup = new Set(groups.flat());
+  let busy = false;
+  const fade = (e: Ent) => {
+    const now = inGroup.has(e.key);
+    if (now !== e.clustered) {
+      e.clustered = now;
+      e.clusteredAt = f.t;
+    }
+    const q = progress(f, e.clusteredAt, CLUSTER_S);
+    if (q < 1) busy = true;
+    return q;
+  };
+  const dots: Mark[] = [];
+  for (const k of marks) {
+    const q = fade(k.e);
+    const a = k.a * (k.e.clustered ? 1 - q : q);
+    if (a > 0.01) dots.push({ ...k, a });
+  }
+  const byKey = new Map(marks.map((k) => [k.e.key, k]));
+  const bubbles = groups.map((keys) => {
+    const ks = keys.map((key) => byKey.get(key)!);
+    const states = new Map<State | "", number>();
+    for (const k of ks) states.set(k.e.state ?? "", (states.get(k.e.state ?? "") ?? 0) + 1);
+    const x = ks.reduce((t, k) => t + k.x, 0) / ks.length;
+    const y = ks.reduce((t, k) => t + k.y, 0) / ks.length;
+    const a = Math.min(...ks.map((k) => progress(f, k.e.clusteredAt, CLUSTER_S)));
+    const radius = Math.max(9, Math.min(14, 6 + Math.sqrt(ks.length) * 1.4)) * f.px;
+    return { x, y, r: radius, keys, a, states };
+  });
+  return { dots, bubbles, busy };
+}
+
+function drawBubbles(ctx: CanvasRenderingContext2D, bubbles: ReturnType<typeof foldOverlaps>["bubbles"], f: Frame) {
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const b of bubbles) {
+    ctx.globalAlpha = b.a;
+    drawCluster(ctx, { x: b.x, y: b.y, n: b.keys.length, states: b.states, color: "" }, b.r, f);
+  }
+  ctx.textAlign = "left";
+  ctx.globalAlpha = 1;
+}
+
+/** The area a cluster's units span, at least MIN_SPAN tall; null when they share one spot. */
+function boundsOf(m: MapModel, keys: string[]): Camera | null {
+  let w = Infinity, e = -Infinity, so = Infinity, n = -Infinity;
+  for (const k of keys) {
+    const u = m.ents.get(k);
+    if (!u) continue;
+    w = Math.min(w, u.pos[0]);
+    e = Math.max(e, u.pos[0]);
+    so = Math.min(so, u.pos[1]);
+    n = Math.max(n, u.pos[1]);
+  }
+  if (!Number.isFinite(w) || (e - w < 1e-4 && n - so < 1e-4)) return null;
+  const lat = (so + n) / 2;
+  const half = Math.max(MIN_SPAN, (n - so) * 1.3) / 2;
+  const cos = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const halfLon = Math.max(half / cos, ((e - w) * 1.3) / 2);
+  return [(w + e) / 2 - halfLon, lat - half, (w + e) / 2 + halfLon, lat + half];
+}
+
+/** Zooms to a bubble's units when the map can move and that separates them; otherwise lists them. */
+function clickBubble(m: MapModel, b: Bubble, f: Frame) {
+  const tiles = f.underlay?.kind === "tiles" ? f.underlay : null;
+  const box = boundsOf(m, b.keys);
+  const shown = m.lat.thi - m.lat.tlo;
+  const canMove = (!tiles || tiles.follow !== false) && !!box && shown > MIN_SPAN * 1.05;
+  if (!canMove) return { kind: "pick" as const, keys: b.keys };
+  m.focus = { kind: "box", box };
+  refit(m, false);
+  return true;
 }
 
 function moving(m: MapModel, f: Frame): boolean {
@@ -769,13 +922,20 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   ctx.clip();
   let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
   const marks = marksOf(m, s, p, f);
-  m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
-  if (level === "far") drawClusters(ctx, marks, f);
-  else {
+  m.bubbles = [];
+  if (level === "far") {
+    m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
+    drawClusters(ctx, marks, f);
+  } else {
     drawTrails(ctx, marks, s, p, f);
-    const out = drawMarks(ctx, marks, level, f, m.sel);
-    busy ||= out.busy;
-    if (level === "near") drawLabels(ctx, marks, out.r, box);
+    const fold = foldOverlaps(m, marks, markRadius(level, f), f);
+    const alone = fold.dots.filter((k) => !k.e.clustered);
+    m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
+    m.bubbles = fold.bubbles;
+    const out = drawMarks(ctx, fold.dots, level, f, m.sel);
+    drawBubbles(ctx, fold.bubbles, f);
+    busy ||= out.busy || fold.busy;
+    if (level === "near") drawLabels(ctx, alone, out.r, box);
   }
   ctx.restore();
   ctx.globalAlpha = 1;
@@ -785,9 +945,11 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
     cornerNote(ctx, footNote(m, false), f);
   } else tileNote(ctx, footNote(m, true), box);
   m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
-  const hover = level === "far" ? null : hoverKey(m, f.hover, f);
+  const bubble = level === "far" ? null : bubbleAt(m, f.hover);
+  const hover = level === "far" || bubble ? null : hoverKey(m, f.hover, f);
   const tip = hover && hover.key !== m.sel ? tipOf(m, s, hover.key) : null;
   if (hover && tip) tooltip(ctx, tip, hover, f.body);
+  if (bubble) tooltip(ctx, bubbleTip(m, bubble), { x: bubble.x, y: bubble.y }, f.body);
   return busy || glide || moving(m, f);
 }
 
@@ -871,11 +1033,15 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
     if (inside(m.hint, p)) return "\u0000hint";
+    const b = bubbleAt(m, p);
+    if (b) return `\u0000bubble:${b.keys[0]}`;
     return hoverKey(m, p, f)?.key ?? null;
   },
   click(m, _s, f, p) {
     if (f.lod === "near" && inside(m.hint, p)) return { kind: "open_connections" };
     if (m.missing || detail(f) === "far") return false;
+    const b = bubbleAt(m, p);
+    if (b) return clickBubble(m, b, f);
     const hit = hoverKey(m, p, f);
     if (hit) {
       select(m, hit.key);
@@ -894,7 +1060,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   select: (m, _s, key) => select(m, key),
   detail: detailOf,
   anchor(m, key) {
-    const d = m.drawn.find((x) => x.key === key);
+    const d = m.drawn.find((x) => x.key === key) ?? m.bubbles.find((b) => b.keys.includes(key));
     return d ? { x: d.x, y: d.y } : null;
   },
   summary(m, s) {
