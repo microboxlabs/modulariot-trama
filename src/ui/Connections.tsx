@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { localServer, type Connection, type Credential } from "../dashboard/server";
-import type { CredentialKind } from "../dashboard/server";
+import { localServer, type Connection, type Credential, type CredentialKind } from "../dashboard/server";
 import { CREATABLE, kindOf, sendsPlaintext, typeOf, type TypeId } from "../connections/registry";
 import { ago, connectionMatches, credentialMatches, STATUS_LABEL } from "../connections/format";
 import { motionVars } from "./onboarding/motion";
@@ -241,11 +240,23 @@ export function Connections() {
         key={view.credential}
         kind={view.credential}
         onChangeKind={() => go({ kind: "credential-gallery" })}
-        onDone={(saved) => (reload(), saved ? setView({ kind: "credential", ref: saved.ref }) : back(false))}
+        onDone={(saved) => {
+          reload();
+          if (saved) setView({ kind: "credential", ref: saved.ref });
+          else back(false);
+        }}
       />
     );
   } else if (view.kind === "edit-credential" && credential) {
-    body = <CredentialForm existing={credential} onDone={() => (reload(), setView({ kind: "credential", ref: credential.ref }))} />;
+    body = (
+      <CredentialForm
+        existing={credential}
+        onDone={() => {
+          reload();
+          setView({ kind: "credential", ref: credential.ref });
+        }}
+      />
+    );
   } else if (view.kind === "credential" && credential) {
     body = (
       <CredentialDetail
@@ -261,15 +272,23 @@ export function Connections() {
     body = <p className="ai-muted">Ya no existe.</p>;
   }
 
-  const tabOf: Tab = onCredentials ? "credentials" : view.kind === "list" ? tab : "connections";
+  let tabOf: Tab = view.kind === "list" ? tab : "connections";
+  if (onCredentials) tabOf = "credentials";
+  let placeholder = tab === "connections" ? "Buscar por nombre, tipo, servidor o credencial" : "Buscar por nombre, tipo o conexión";
+  if (view.kind === "gallery") placeholder = "Buscar un servicio";
+  else if (view.kind === "credential-gallery") placeholder = "Buscar un tipo de credencial";
 
   return (
     <div className="conn-panel" style={motionVars()} onKeyDown={onKeyDown}>
       <h2 className="conn-crumbs">
         {crumbs.map((c, i) => {
           const last = i === crumbs.length - 1;
+          const path = crumbs
+            .slice(0, i + 1)
+            .map((p) => p.label)
+            .join("/");
           return (
-            <span key={i} className="crumb">
+            <span key={path} className="crumb">
               {i > 0 && (
                 <span className="crumb-sep" aria-hidden="true">
                   ›
@@ -305,15 +324,7 @@ export function Connections() {
               value={picking ? typeQuery : query}
               onChange={(e) => (picking ? setTypeQuery : setQuery)(e.target.value)}
               onKeyDown={onSearchKey}
-              placeholder={
-                view.kind === "gallery"
-                  ? "Buscar un servicio"
-                  : view.kind === "credential-gallery"
-                    ? "Buscar un tipo de credencial"
-                    : tab === "connections"
-                      ? "Buscar por nombre, tipo, servidor o credencial"
-                      : "Buscar por nombre, tipo o conexión"
-              }
+              placeholder={placeholder}
               aria-label={picking ? "Buscar un tipo" : "Buscar"}
               data-autofocus=""
             />

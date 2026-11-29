@@ -71,7 +71,7 @@ const sqlFields = (port: number, databaseRequired: boolean, dbPlaceholder: strin
   { key: "host", type: "host", required: true, label: "Servidor", placeholder: "db.ejemplo.com" },
   { key: "port", type: "port", required: false, default: port, label: "Puerto" },
   { key: "database", type: "text", required: databaseRequired, label: "Base de datos", placeholder: dbPlaceholder },
-  { key: "tls", type: "choice", required: false, default: tls[tls.length - 1], choices: tls, label: "Modo TLS" },
+  { key: "tls", type: "choice", required: false, default: tls.at(-1), choices: tls, label: "Modo TLS" },
   { key: "caCert", type: "path", required: false, label: "Certificado de la CA", placeholder: "/ruta/ca.pem" },
 ];
 
