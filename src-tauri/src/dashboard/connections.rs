@@ -1,13 +1,13 @@
-//! Connections as Trama shows them: a server datasource, the summary of its
-//! credential, and a status. One credential per connection, under its own ref.
+//! Connections and credentials as Trama shows them: a server datasource or
+//! credential summary, its status, where it lives and who uses it.
 
-use super::client::{CredentialSummary, DashboardClient, DataSource, Error};
+use super::client::{Actor, CredentialSummary, DashboardClient, DataSource, Error, ErrorKind};
 use super::random_ref;
-use dashboard_core::ConnectionTest;
+use dashboard_core::{ConnectionTest, DataSourceKind, Health, State, Subject};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::path::PathBuf;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -15,21 +15,50 @@ pub struct Connection {
     #[serde(flatten)]
     pub datasource: DataSource,
     pub credential: Option<CredentialSummary>,
-    /// `ok`, `missing_credential` or `test_failed`.
+    /// `active`, `untested`, `failing` or `missing_credential`.
     pub status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_test: Option<ConnectionTest>,
+    pub health: Health,
+    pub origin: &'static str,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UsedBy {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Credential {
+    #[serde(flatten)]
+    pub summary: CredentialSummary,
+    /// `active`, `untested` or `failing`.
+    pub status: &'static str,
+    pub used_by: Vec<UsedBy>,
+    pub origin: &'static str,
 }
 
 #[derive(Deserialize, Debug)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum CredentialChange {
-    /// Leave the credential as it is (a new connection then waits for one).
+    /// Leave the link as it is (a new connection then has none).
     Keep,
-    /// The target needs no credential.
+    /// The connection uses no credential.
     None,
-    /// Store or replace the credential. `value` is the server's credential body.
-    Set { value: Value },
+    /// The connection waits for the person to pick or create one.
+    Pending,
+    /// Use an existing credential.
+    Use {
+        #[serde(rename = "ref")]
+        reference: String,
+    },
+    /// Create a new credential from a credential body and use it.
+    Set {
+        value: Value,
+        #[serde(default)]
+        name: Option<String>,
+    },
 }
 
 #[derive(Deserialize, Debug)]
@@ -43,7 +72,10 @@ pub struct SaveInput {
     pub description: Option<String>,
     #[serde(default = "yes")]
     pub is_active: bool,
-    pub target: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub settings: Option<Map<String, Value>>,
     pub credential: CredentialChange,
 }
 
@@ -51,64 +83,114 @@ fn yes() -> bool {
     true
 }
 
-/// Last test result per connection id, for this run of the app.
-#[derive(Default)]
-pub struct Tests(Mutex<HashMap<String, ConnectionTest>>);
-
-impl Tests {
-    fn get(&self, id: &str) -> Option<ConnectionTest> {
-        self.0.lock().unwrap().get(id).cloned()
-    }
-    fn set(&self, id: &str, v: ConnectionTest) {
-        self.0.lock().unwrap().insert(id.into(), v);
-    }
-    fn clear(&self, id: &str) {
-        self.0.lock().unwrap().remove(id);
+fn state_name(s: State) -> &'static str {
+    match s {
+        State::Active => "active",
+        State::Untested => "untested",
+        State::Failing => "failing",
     }
 }
 
-pub fn compose(ds: DataSource, creds: &[CredentialSummary], tests: &Tests) -> Connection {
+pub fn compose(ds: DataSource, creds: &[CredentialSummary], health: &HashMap<String, Health>, origin: &'static str) -> Connection {
     let credential = ds.credential_ref.as_ref().and_then(|r| creds.iter().find(|c| &c.reference == r).cloned());
-    let last_test = tests.get(&ds.id);
-    let failed = last_test.as_ref().is_some_and(|t| !t.success);
-    let status = if ds.credential_ref.is_some() && credential.is_none() {
-        "missing_credential"
-    } else if failed {
-        "test_failed"
-    } else {
-        "ok"
-    };
-    Connection { datasource: ds, credential, status, last_test }
+    let health = health.get(&ds.id).cloned().unwrap_or_default();
+    let required = ds.kind.spec().credential_required;
+    let status = if (ds.credential_ref.is_some() || required) && credential.is_none() { "missing_credential" } else { state_name(health.state) };
+    Connection { datasource: ds, credential, status, health, origin }
 }
 
-pub fn list(client: &DashboardClient, tests: &Tests) -> Result<Vec<Connection>, Error> {
+pub fn list(client: &DashboardClient) -> Result<Vec<Connection>, Error> {
     let (sources, creds) = (client.datasources()?, client.credentials()?);
-    let mut out: Vec<_> = sources.into_iter().map(|ds| compose(ds, &creds, tests)).collect();
+    let health = client.health_all(Subject::Connection)?;
+    let mut out: Vec<_> = sources.into_iter().map(|ds| compose(ds, &creds, &health, client.origin)).collect();
     out.sort_by_key(|c| c.datasource.name.to_lowercase());
     Ok(out)
 }
 
-pub fn save(client: &DashboardClient, tests: &Tests, input: SaveInput) -> Result<Connection, Error> {
+pub fn one(client: &DashboardClient, id: &str) -> Result<Connection, Error> {
+    list(client)?.into_iter().find(|c| c.datasource.id == id).ok_or_else(|| Error::not_found("La conexión ya no existe"))
+}
+
+pub fn credentials(client: &DashboardClient) -> Result<Vec<Credential>, Error> {
+    let sources = client.datasources()?;
+    Ok(client
+        .credentials()?
+        .into_iter()
+        .map(|summary| {
+            let used_by = sources
+                .iter()
+                .filter(|d| d.credential_ref.as_deref() == Some(summary.reference.as_str()))
+                .map(|d| UsedBy { id: d.id.clone(), name: d.name.clone() })
+                .collect();
+            let status = state_name(summary.health.as_ref().map_or(State::Untested, |h| h.state));
+            Credential { summary, status, used_by, origin: client.origin }
+        })
+        .collect())
+}
+
+/// Create (no `reference`) or replace a credential. Only the summary comes back.
+pub fn save_credential(client: &DashboardClient, reference: Option<&str>, value: &Value, actor: &Actor) -> Result<Credential, Error> {
+    let reference = reference.map_or_else(random_ref, str::to_string);
+    client.put_credential(&reference, value, actor)?;
+    credentials(client)?.into_iter().find(|c| c.summary.reference == reference).ok_or_else(|| Error::not_found("La credencial ya no existe"))
+}
+
+/// Paths Trama keeps its own data in, which a SQLite connection may not open.
+#[derive(Clone, Default)]
+pub struct Guard {
+    pub private: Vec<PathBuf>,
+}
+
+impl Guard {
+    fn check(&self, kind: DataSourceKind, settings: Option<&Map<String, Value>>) -> Result<(), Error> {
+        if kind != DataSourceKind::Sqlite {
+            return Ok(());
+        }
+        let Some(path) = settings.and_then(|s| s.get("path")).and_then(Value::as_str) else { return Ok(()) };
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+        if self.private.iter().any(|p| path.starts_with(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))) {
+            return Err(Error::invalid("Ese archivo es parte de los datos de Trama y no se puede abrir como conexión"));
+        }
+        Ok(())
+    }
+}
+
+pub fn save(client: &DashboardClient, guard: &Guard, input: SaveInput, actor: &Actor) -> Result<Connection, Error> {
     let existing = match &input.id {
         Some(id) => Some(client.datasource(id)?.ok_or_else(|| Error::not_found("La conexión ya no existe"))?),
         None => None,
     };
-    let old_ref = existing.as_ref().and_then(|d| d.credential_ref.clone());
-    let credential_ref = match &input.credential {
-        CredentialChange::None => None,
-        CredentialChange::Keep if existing.is_some() => old_ref.clone(),
-        CredentialChange::Keep | CredentialChange::Set { .. } => Some(old_ref.clone().unwrap_or_else(random_ref)),
-    };
-    let fresh_secret = matches!(input.credential, CredentialChange::Set { .. }) && old_ref.is_none();
-    if let (CredentialChange::Set { value }, Some(r)) = (&input.credential, &credential_ref) {
-        client.put_credential(r, value)?;
+    if let Some(kind) = DataSourceKind::parse(&input.kind) {
+        guard.check(kind, input.settings.as_ref())?;
     }
-    let mut body = json!({
-        "name": input.name,
-        "type": input.kind,
-        "isActive": input.is_active,
-        "target": input.target,
-    });
+    let mut created = None;
+    let credential_ref = match input.credential {
+        CredentialChange::None => None,
+        CredentialChange::Keep => existing.as_ref().and_then(|d| d.credential_ref.clone()),
+        CredentialChange::Pending => Some(existing.as_ref().and_then(|d| d.credential_ref.clone()).unwrap_or_else(random_ref)),
+        CredentialChange::Use { reference } => {
+            if client.credential(&reference)?.is_none() {
+                return Err(Error::not_found("La credencial ya no existe"));
+            }
+            Some(reference)
+        }
+        CredentialChange::Set { mut value, name } => {
+            let r = random_ref();
+            if let (Some(obj), Some(n)) = (value.as_object_mut(), name.or_else(|| Some(format!("Credencial de {}", input.name.trim())))) {
+                obj.insert("name".into(), n.into());
+            }
+            client.put_credential(&r, &value, actor)?;
+            created = Some(r.clone());
+            Some(r)
+        }
+    };
+    let mut body = json!({ "name": input.name, "type": input.kind, "isActive": input.is_active });
+    if let Some(t) = input.target.filter(|t| !t.trim().is_empty()) {
+        body["target"] = t.into();
+    }
+    if let Some(s) = input.settings {
+        body["settings"] = Value::Object(s);
+    }
     if let Some(d) = input.description.filter(|d| !d.trim().is_empty()) {
         body["description"] = d.into();
     }
@@ -116,45 +198,32 @@ pub fn save(client: &DashboardClient, tests: &Tests, input: SaveInput) -> Result
         body["credentialRef"] = r.clone().into();
     }
     let saved = match &input.id {
-        Some(id) => client.put_datasource(id, &body),
-        None => client.create_datasource(&body),
+        Some(id) => client.put_datasource(id, &body, actor),
+        None => client.create_datasource(&body, actor),
     };
     let saved = match saved {
         Ok(ds) => ds,
         Err(e) => {
-            if let (true, Some(r)) = (fresh_secret, &credential_ref) {
-                let _ = client.delete_credential(r);
+            if let Some(r) = created {
+                let _ = client.delete_credential(&r);
             }
             return Err(e);
         }
     };
-    if let (Some(old), None) = (&old_ref, &credential_ref) {
-        remove_unused_credential(client, old)?;
-    }
-    tests.clear(&saved.id);
-    Ok(compose(saved, &client.credentials()?, tests))
+    one(client, &saved.id)
 }
 
-fn remove_unused_credential(client: &DashboardClient, reference: &str) -> Result<(), Error> {
-    let in_use = client.datasources()?.iter().any(|d| d.credential_ref.as_deref() == Some(reference));
-    if !in_use {
-        client.delete_credential(reference)?;
-    }
-    Ok(())
+pub fn delete(client: &DashboardClient, id: &str) -> Result<(), Error> {
+    client.delete_datasource(id)
 }
 
-pub fn delete(client: &DashboardClient, tests: &Tests, id: &str) -> Result<(), Error> {
-    let Some(ds) = client.datasource(id)? else { return Ok(()) };
-    client.delete_datasource(id)?;
-    if let Some(r) = ds.credential_ref {
-        remove_unused_credential(client, &r)?;
-    }
-    tests.clear(id);
-    Ok(())
+pub fn delete_credential(client: &DashboardClient, reference: &str) -> Result<(), Error> {
+    client.delete_credential(reference).map_err(|e| match e.kind {
+        ErrorKind::Conflict => Error::new(ErrorKind::Conflict, e.message.replace("The credential is used by", "La usan")),
+        _ => e,
+    })
 }
 
-pub async fn test(client: &DashboardClient, tests: &Tests, id: &str) -> Result<ConnectionTest, Error> {
-    let result = client.test_datasource(id).await?;
-    tests.set(id, result.clone());
-    Ok(result)
+pub async fn test(client: &DashboardClient, id: &str, actor: &Actor) -> Result<ConnectionTest, Error> {
+    client.test_datasource(id, actor).await
 }

@@ -38,6 +38,8 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "board_open",
             "board_patch",
             "board_snapshot",
+            "connection_types",
+            "credential_list",
             "connection_list",
             "connection_create",
             "connection_test",
