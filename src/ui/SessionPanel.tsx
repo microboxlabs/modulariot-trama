@@ -30,6 +30,7 @@ export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) 
   const state = useSyncExternalStore(session.subscribe, session.get);
   const [menu, setMenu] = useState(false);
   const [earlier, setEarlier] = useState<SessionRecord[]>([]);
+  const [terminalError, setTerminalError] = useState(false);
   useEffect(() => {
     if (menu) void session.sessions().then(setEarlier);
   }, [menu, session]);
@@ -37,7 +38,7 @@ export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) 
   useEffect(() => {
     let disposed = false;
     let cleanup = () => {};
-    (async () => {
+    async function openTerminal() {
       const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
       await import("@xterm/xterm/css/xterm.css");
       if (disposed || !host.current) return;
@@ -75,7 +76,8 @@ export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) 
         detach();
         term.dispose();
       };
-    })();
+    }
+    openTerminal().catch(() => { if (!disposed) setTerminalError(true); });
     return () => {
       disposed = true;
       cleanup();
@@ -130,7 +132,9 @@ export function SessionPanel({ session, app, onClose, onNew, onResume }: Props) 
           </div>
         )}
       </header>
-      <div className="session-term" ref={host} />
+      <div className="session-term" ref={host}>
+        {terminalError && <p role="alert">No se pudo abrir la terminal.</p>}
+      </div>
     </aside>
   );
 }

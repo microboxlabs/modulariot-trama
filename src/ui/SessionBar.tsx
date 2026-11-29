@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AppId } from "../ai/apps";
 import { renderAnswer } from "../session/markdown";
 import { toolLabel, type Session } from "../session/session";
@@ -18,7 +18,16 @@ interface Props {
 export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Props) {
   const s = useSyncExternalStore(session.subscribe, session.get);
   const [dismissed, setDismissed] = useState<typeof s | null>(null);
+  const answer = useRef<HTMLDivElement>(null);
   useEffect(() => setDismissed(null), [s.status]);
+  useEffect(() => {
+    const links = answer.current?.querySelectorAll<HTMLAnchorElement>("a[href]");
+    if (!links) return;
+    for (const link of links) link.addEventListener("click", followAnswerLink);
+    return () => {
+      for (const link of links) link.removeEventListener("click", followAnswerLink);
+    };
+  }, [s, dismissed]);
   if (dismissed === s) return null;
 
   if (s.status === "off") {
@@ -55,12 +64,7 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Pr
         {s.text && (
           <div
             className="session-answer"
-            onClick={(e) => {
-              const a = (e.target as HTMLElement).closest("a");
-              if (!a) return;
-              e.preventDefault();
-              openExternal(a.href);
-            }}
+            ref={answer}
             dangerouslySetInnerHTML={{ __html: renderAnswer(s.text) }}
           />
         )}
@@ -107,6 +111,12 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Pr
       {show}
     </div>
   );
+}
+
+function followAnswerLink(event: MouseEvent) {
+  if (!(event.currentTarget instanceof HTMLAnchorElement)) return;
+  event.preventDefault();
+  openExternal(event.currentTarget.href);
 }
 
 function openExternal(url: string) {

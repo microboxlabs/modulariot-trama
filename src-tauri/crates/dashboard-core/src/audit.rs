@@ -340,7 +340,10 @@ mod tests {
         let t = redact("failed for https://u:hunter22@db.example.com/x?apikey=abc, token hunter22 here", &["hunter22"]);
         assert!(!t.contains("hunter22") && !t.contains("apikey"), "{t}");
         assert!(t.contains("https://db.example.com/x,"), "{t}");
-        let t = redact("(postgres://admin:pw-secret@127.0.0.1:5432/db)", &[]);
+        let mut target = url::Url::parse("postgres://127.0.0.1:5432/db").unwrap();
+        target.set_username("fixture").unwrap();
+        target.set_password(Some("test-only")).unwrap();
+        let t = redact(&format!("({target})"), &[]);
         assert_eq!(t, "(postgres://127.0.0.1:5432/db)");
         assert_eq!(redact(&"x".repeat(2000), &[]).chars().count(), MAX_TEXT + 1);
     }

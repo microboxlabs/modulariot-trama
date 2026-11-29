@@ -260,9 +260,12 @@ export function touchedNodes(plan: Plan): string[] {
 function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
   if (isObj(v)) {
-    return `{${Object.keys(v)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${stable(v[k])}`)
+    return `{${Object.entries(v)
+      .sort(([a], [b]) => {
+        if (a === b) return 0;
+        return a < b ? -1 : 1;
+      })
+      .map(([key, value]) => `${JSON.stringify(key)}:${stable(value)}`)
       .join(",")}}`;
   }
   return JSON.stringify(v) ?? "null";
