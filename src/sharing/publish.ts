@@ -25,7 +25,7 @@ interface NativeFailure {
   status: number;
   code: string;
   message: string;
-  details?: ShareError["details"];
+  details?: NonNullable<ShareError["details"]>;
 }
 
 async function send(input: PublishInput): Promise<ShareDetail> {
@@ -59,7 +59,7 @@ export async function runPublish(o: RunOptions): Promise<ShareDetail> {
   const api = o.sharing.api;
   const token = o.sharing.token();
   if (!api || !token) throw new ShareError(401, "unauthenticated", "Inicia sesión para publicar.");
-  for (const name of o.plan.images) await api.putAsset(name, await o.assets.files.read(o.board.id, name));
+  await o.plan.images.reduce<Promise<void>>((prev, name) => prev.then(async () => api.putAsset(name, await o.assets.files.read(o.board.id, name))), Promise.resolve());
   const first = !o.shareId;
   const invites = first && o.invites && (o.invites.emails.length || o.invites.teams.length) ? o.invites : null;
   return send({

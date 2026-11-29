@@ -59,7 +59,9 @@ export class ShareFeed implements LiveTransport {
   }
 
   /** Viewers cannot run a shared query; the server's poller refreshes it. */
-  async refresh() {}
+  refresh(): Promise<void> {
+    return Promise.resolve();
+  }
 
   async read(key: string) {
     return this.states.get(key) ?? null;
@@ -73,7 +75,9 @@ export class ShareFeed implements LiveTransport {
 
   async listen(fn: (u: LiveUpdate) => void) {
     this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
   }
 
   private set(status: FeedStatus) {
@@ -102,19 +106,20 @@ export class ShareFeed implements LiveTransport {
   private async connect() {
     if (this.stopped) return;
     if (this.attempt === 0) this.set({ kind: "connecting" });
-    let ticket: string;
+    let url: string;
     try {
-      ticket = (await this.o.api.ticket(this.o.shareId)).ticket;
+      const { ticket } = await this.o.api.ticket(this.o.shareId);
+      url = this.o.api.eventsUrl(this.o.shareId, ticket);
     } catch (e) {
       const status = e instanceof ShareError ? e.status : 0;
-      if (status === 401) this.end("unauthenticated");
+      if (e instanceof ShareError && e.code === "invalid_request") this.end("not_found");
+      else if (status === 401) this.end("unauthenticated");
       else if (status === 403) this.end("forbidden");
       else if (status === 404) this.end("not_found");
       else this.retry();
       return;
     }
     if (this.stopped) return;
-    const url = this.o.api.eventsUrl(this.o.shareId, ticket);
     const source = (this.o.open ?? ((u) => new EventSource(u)))(url);
     this.source = source;
     const data = (e: Event) => {

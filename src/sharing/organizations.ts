@@ -45,7 +45,9 @@ export class Organizations {
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
-    return () => void this.listeners.delete(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
   };
 
   get = () => this.state;

@@ -1,11 +1,11 @@
 // HTTP client of the sharing server (SHARING.md). Secrets never pass here: publishing with credentials runs natively.
 import type { BoardDoc } from "../board/document";
-import type { ApiError, DirectoryEntry, ErrorCode, GeneralAccess, Identity, Info, Invitees, ListScope, Organization, ShareDetail, SharePage, Ticket, View } from "./contract";
+import type { ApiError, DirectoryEntry, GeneralAccess, Identity, Info, Invitees, ListScope, Organization, ShareDetail, SharePage, Ticket, View } from "./contract";
 
 export class ShareError extends Error {
   constructor(
     readonly status: number,
-    readonly code: ErrorCode | "unreachable" | "http" | string,
+    readonly code: string,
     message: string,
     readonly details?: ApiError["error"]["details"],
   ) {
@@ -49,7 +49,7 @@ export interface SharingApi {
 }
 
 export function sharingApi(base: string, token: TokenSource, fetcher: typeof fetch = (...a) => fetch(...a), organization: () => string | null = () => null): SharingApi {
-  const root = base.replace(/\/+$/, "");
+  const root = trimTrailingSlashes(base);
   const call = async (method: string, path: string, init: { body?: unknown; raw?: Blob; auth?: boolean; signal?: AbortSignal } = {}): Promise<Response> => {
     const headers: Record<string, string> = {};
     const t = init.auth === false ? null : token();
@@ -74,7 +74,6 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
     throw new ShareError(res.status, err?.error?.code ?? "http", err?.error?.message ?? `El servidor respondió ${res.status}.`, err?.error?.details);
   };
   const json = async <T>(method: string, path: string, body?: unknown) => (await call(method, path, { body })).json() as Promise<T>;
-  const enc = encodeURIComponent;
   return {
     base: root,
     info: () => json("GET", "/api/info"),
@@ -85,30 +84,64 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
       if (page.cursor) q.set("cursor", page.cursor);
       return json("GET", `/api/shares?${q}`);
     },
-    shareOf: async (boardId) => (await json<SharePage>("GET", `/api/shares?scope=mine&boardId=${enc(boardId)}`)).items[0] ?? null,
-    detail: (id) => json("GET", `/api/shares/${enc(id)}`),
-    publishedBoard: (id) => json("GET", `/api/shares/${enc(id)}/board`),
-    setAccess: (id, access) => json("PATCH", `/api/shares/${enc(id)}/access`, { access }),
-    invite: (id, who) => json("POST", `/api/shares/${enc(id)}/invites`, { ...who, role: "lector" }),
-    uninvite: (id, email) => json("DELETE", `/api/shares/${enc(id)}/invites/${enc(email)}`),
-    uninviteTeam: (id, team) => json("DELETE", `/api/shares/${enc(id)}/teams/${enc(team)}`),
+    shareOf: async (boardId) => (await json<SharePage>("GET", `/api/shares?scope=mine&boardId=${encodeURIComponent(boardId)}`)).items[0] ?? null,
+    detail: (id) => json("GET", `/api/shares/${encodeURIComponent(id)}`),
+    publishedBoard: (id) => json("GET", `/api/shares/${encodeURIComponent(id)}/board`),
+    setAccess: (id, access) => json("PATCH", `/api/shares/${encodeURIComponent(id)}/access`, { access }),
+    invite: (id, who) => json("POST", `/api/shares/${encodeURIComponent(id)}/invites`, { ...who, role: "lector" }),
+    uninvite: (id, email) => json("DELETE", `/api/shares/${encodeURIComponent(id)}/invites/${encodeURIComponent(email)}`),
+    uninviteTeam: (id, team) => json("DELETE", `/api/shares/${encodeURIComponent(id)}/teams/${encodeURIComponent(team)}`),
     directory: async (query, limit = 8) => (await json<{ items: DirectoryEntry[] }>("GET", `/api/directory?${new URLSearchParams({ q: query, limit: String(limit) })}`)).items,
-    unpublish: async (id) => void (await call("DELETE", `/api/shares/${enc(id)}`)),
-    putAsset: async (name, blob) => void (await call("PUT", `/api/assets/${enc(name)}`, { raw: blob })),
-    view: (id) => json("GET", `/api/view/${enc(id)}`),
+    unpublish: async (id) => {
+      await call("DELETE", `/api/shares/${encodeURIComponent(id)}`);
+    },
+    putAsset: async (name, blob) => {
+      await call("PUT", `/api/assets/${encodeURIComponent(name)}`, { raw: blob });
+    },
+    view: (id) => json("GET", `/api/view/${encodeURIComponent(id)}`),
     image: async (path) => {
-      if (!path.startsWith("/api/view/")) throw new ShareError(0, "invalid_request", "Ruta de imagen no válida.");
+      if (!isViewPath(root, path)) throw new ShareError(0, "invalid_request", "Ruta de imagen no válida.");
       return (await call("GET", path)).blob();
     },
-    ticket: (id) => json("POST", `/api/view/${enc(id)}/ticket`),
-    eventsUrl: (id, ticket) => `${root}/api/view/${enc(id)}/events?ticket=${enc(ticket)}`,
-    lookup: async (id, node, key, signal) => (await call("POST", `/api/view/${enc(id)}/lookup`, { body: { node, key }, signal })).json(),
+    ticket: async (id) => {
+      const t = await json<Ticket>("POST", `/api/view/${serverId(id)}/ticket`);
+      serverId(t.ticket);
+      return t;
+    },
+    eventsUrl: (id, ticket) => `${root}/api/view/${serverId(id)}/events?ticket=${serverId(ticket)}`,
+    lookup: async (id, node, key, signal) => (await call("POST", `/api/view/${serverId(id)}/lookup`, { body: { node, key }, signal })).json(),
     devToken: async (who) => (await call("POST", "/dev/token", { body: who, auth: false })).json(),
   };
+}
+
+const SERVER_ID = /^[0-9A-Za-z]{22}$/;
+
+/** Share ids and tickets are 22 base62 characters (SHARING.md); any other value is refused before it reaches a URL. */
+export function serverId(value: string): string {
+  if (!SERVER_ID.test(value)) throw new ShareError(0, "invalid_request", "Identificador no válido.");
+  return value;
 }
 
 /** The sharing server this build talks to, from TRAMA_PUBLIC_SHARING_URL; null when none is configured. */
 export function configuredServer(env: { TRAMA_PUBLIC_SHARING_URL?: string } = import.meta.env): string | null {
   const url = env.TRAMA_PUBLIC_SHARING_URL?.trim();
-  return url ? url.replace(/\/+$/, "") : null;
+  return url ? trimTrailingSlashes(url) : null;
+}
+
+export function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "/") end--;
+  return s.slice(0, end);
+}
+
+/** A path under the server's `/api/view/` once resolved, so a path from a response cannot reach another endpoint or host. */
+function isViewPath(root: string, path: string): boolean {
+  if (!path.startsWith("/api/view/")) return false;
+  try {
+    const base = new URL(root);
+    const url = new URL(root + path);
+    return url.origin === base.origin && url.pathname.startsWith(`${trimTrailingSlashes(base.pathname)}/api/view/`);
+  } catch {
+    return false;
+  }
 }

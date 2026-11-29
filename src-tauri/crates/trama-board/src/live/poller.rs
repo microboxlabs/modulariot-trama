@@ -64,13 +64,58 @@ struct Entry {
     shared: Arc<Mutex<Shared>>,
 }
 
+/// Runs one connection admits at once. After a decrease, returned permits are kept until the count fits.
+struct Slot {
+    sem: Arc<Semaphore>,
+    /// The size, and the permits still to take back.
+    size: Mutex<(usize, usize)>,
+}
+
+impl Slot {
+    fn resize(&self, size: usize) {
+        let mut g = lock(&self.size);
+        let (now, owed) = *g;
+        if size > now {
+            let paid = (size - now).min(owed);
+            self.sem.add_permits(size - now - paid);
+            *g = (size, owed - paid);
+        } else if size < now {
+            let taken = self.sem.forget_permits(now - size);
+            *g = (size, owed + now - size - taken);
+        }
+    }
+}
+
+struct SlotPermit {
+    slot: Arc<Slot>,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl Drop for SlotPermit {
+    fn drop(&mut self) {
+        let Some(p) = self.permit.take() else { return };
+        let mut g = lock(&self.slot.size);
+        if g.1 > 0 {
+            g.1 -= 1;
+            p.forget();
+        }
+    }
+}
+
+enum Ran {
+    Done,
+    Busy,
+    /// Not started: the board stopped watching, paused or hid it, or moved it to another connection while it waited.
+    Skipped,
+}
+
 struct Inner {
     source: Arc<dyn Source>,
     sink: Arc<dyn Sink>,
     cache: Cache,
     min_s: u64,
     entries: Mutex<HashMap<String, Entry>>,
-    slots: Mutex<HashMap<String, (usize, Arc<Semaphore>)>>,
+    slots: Mutex<HashMap<String, Arc<Slot>>>,
     all: Arc<Semaphore>,
     runtime: tokio::runtime::Handle,
     lookups: Mutex<HashMap<Vec<u8>, (Instant, Reading)>>,
@@ -150,23 +195,18 @@ impl Inner {
         (shared, fresh)
     }
 
-    /// A new size takes effect for the runs that start after it; runs in progress finish on the old one.
-    fn slot(&self, connection: &str) -> Arc<Semaphore> {
+    /// The connection's slot, resized to its current pool size.
+    fn slot(&self, connection: &str) -> Arc<Slot> {
         let size = self.source.concurrency(connection).clamp(1, MAX_RUNNING);
-        let mut slots = lock(&self.slots);
-        match slots.get(connection) {
-            Some((n, s)) if *n == size => s.clone(),
-            _ => {
-                let s = Arc::new(Semaphore::new(size));
-                slots.insert(connection.to_string(), (size, s.clone()));
-                s
-            }
-        }
+        let slot = lock(&self.slots).entry(connection.to_string()).or_insert_with(|| Arc::new(Slot { sem: Arc::new(Semaphore::new(size)), size: Mutex::new((size, 0)) })).clone();
+        slot.resize(size);
+        slot
     }
 
-    async fn permits(&self, key: &str, cfg: &Config, shared: &Mutex<Shared>) -> (OwnedSemaphorePermit, OwnedSemaphorePermit) {
-        let conn = self.slot(&cfg.query.connection_id);
-        if let Ok(a) = conn.clone().try_acquire_owned() {
+    async fn permits(&self, key: &str, cfg: &Config, shared: &Mutex<Shared>) -> (SlotPermit, OwnedSemaphorePermit) {
+        let slot = self.slot(&cfg.query.connection_id);
+        if let Ok(a) = slot.sem.clone().try_acquire_owned() {
+            let a = SlotPermit { slot: slot.clone(), permit: Some(a) };
             if let Ok(b) = self.all.clone().try_acquire_owned() {
                 return (a, b);
             }
@@ -176,33 +216,41 @@ impl Inner {
             s.queued = true;
             self.sink.send(&view(key, &s, Some(cfg), false));
         }
-        let a = conn.acquire_owned().await.expect("never closed");
+        let a = slot.sem.clone().acquire_owned().await.expect("never closed");
+        let a = SlotPermit { slot, permit: Some(a) };
         let b = self.all.clone().acquire_owned().await.expect("never closed");
         (a, b)
     }
 
-    /// Runs once; returns a shorter wait before the next run when the store was busy.
-    async fn run_once(&self, key: &str, cfg: &Config, shared: &Mutex<Shared>, rx: &watch::Receiver<Config>) -> Option<Duration> {
-        let _permits = self.permits(key, cfg, shared).await;
-        {
+    /// Runs once with the configuration current when it gets its turn; `manual` runs it even while paused or hidden.
+    async fn run_once(&self, key: &str, start: &Config, manual: bool, shared: &Mutex<Shared>, rx: &watch::Receiver<Config>) -> Ran {
+        let _permits = self.permits(key, start, shared).await;
+        let cfg = {
             let mut s = lock(shared);
             s.queued = false;
+            let cfg = rx.borrow().clone();
             if unwanted(rx) {
-                return None;
+                return Ran::Skipped;
+            }
+            if cfg.query.connection_id != start.query.connection_id || !(manual || (cfg.active() && self.source.window_visible())) {
+                self.sink.send(&view(key, &s, Some(&cfg), false));
+                return Ran::Skipped;
             }
             s.status.get_or_insert(Status::Cargando);
             s.running_since = Some(now());
-            self.sink.send(&view(key, &s, Some(cfg), false));
-        }
+            self.sink.send(&view(key, &s, Some(&cfg), false));
+            cfg
+        };
         let result = self.source.run(&cfg.query, &cfg.board, limits(Some(cfg.timeout))).await;
         let mut s = lock(shared);
         s.running_since = None;
+        let cfg = rx.borrow().clone();
         if let Err(e) = &result {
             if e.kind == ErrorKind::Busy {
                 s.queued = true;
                 s.next_run_at = Some(iso(SystemTime::now() + BUSY_RETRY));
-                self.sink.send(&view(key, &s, Some(cfg), false));
-                return Some(BUSY_RETRY);
+                self.sink.send(&view(key, &s, Some(&cfg), false));
+                return Ran::Busy;
             }
         }
         let ran = SystemTime::now();
@@ -244,8 +292,8 @@ impl Inner {
             }
         };
         s.next_run_at = Some(iso(SystemTime::now() + backoff(cfg.every, s.failures)));
-        self.sink.send(&view(key, &s, Some(cfg), changed));
-        None
+        self.sink.send(&view(key, &s, Some(&cfg), changed));
+        Ran::Done
     }
 
     async fn lookup(&self, query: Query, board: BoardRef, timeout: Option<u64>) -> Result<Reading, dashboard_core::Error> {
@@ -255,7 +303,9 @@ impl Inner {
                 return Ok(r.clone());
             }
         }
-        let _conn = self.slot(&query.connection_id).acquire_owned().await.expect("never closed");
+        let slot = self.slot(&query.connection_id);
+        let permit = slot.sem.clone().acquire_owned().await.expect("never closed");
+        let _conn = SlotPermit { slot, permit: Some(permit) };
         let _all = self.all.clone().acquire_owned().await.expect("never closed");
         let reading = self.source.run(&query, &board, limits(timeout)).await?;
         let mut cache = lock(&self.lookups);
@@ -281,28 +331,45 @@ impl Inner {
 
     async fn run(self: Arc<Self>, key: String, mut rx: watch::Receiver<Config>, refresh: Arc<Notify>, shared: Arc<Mutex<Shared>>, mut last: Option<Instant>) {
         let mut force = false;
+        // A manual refresh that met a busy store, retried after BUSY_RETRY even while paused.
+        let mut manual_retry = false;
         let mut retry: Option<Duration> = None;
         loop {
             if rx.has_changed().is_err() {
                 return;
             }
             let cfg = rx.borrow_and_update().clone();
-            if !cfg.wanted && self.forget(&key) {
-                return;
+            if !cfg.wanted {
+                (force, manual_retry) = (false, false);
+                if self.forget(&key) {
+                    return;
+                }
             }
             let wait = retry.unwrap_or_else(|| backoff(cfg.every, lock(&shared).failures));
             let due = last.map_or_else(Instant::now, |t| t + wait);
             let shown = cfg.active() && self.source.window_visible();
-            if cfg.wanted && (force || (shown && Instant::now() >= due)) {
+            if cfg.wanted && (force || ((shown || manual_retry) && Instant::now() >= due)) {
+                let manual = force || manual_retry;
                 force = false;
-                retry = self.run_once(&key, &cfg, &shared, &rx).await;
-                last = Some(Instant::now());
+                match self.run_once(&key, &cfg, manual, &shared, &rx).await {
+                    Ran::Done => {
+                        (retry, manual_retry) = (None, false);
+                        last = Some(Instant::now());
+                    }
+                    Ran::Busy => {
+                        (retry, manual_retry) = (Some(BUSY_RETRY), manual);
+                        last = Some(Instant::now());
+                    }
+                    Ran::Skipped => force = manual,
+                }
                 continue;
             }
-            let sleep = match (cfg.active(), shown) {
-                (true, true) => due.saturating_duration_since(Instant::now()),
-                (true, false) => HIDDEN_RECHECK,
-                _ => IDLE,
+            let sleep = if shown || manual_retry {
+                due.saturating_duration_since(Instant::now())
+            } else if cfg.active() {
+                HIDDEN_RECHECK
+            } else {
+                IDLE
             };
             tokio::select! {
                 changed = rx.changed() => if changed.is_err() { return },
@@ -340,11 +407,10 @@ impl Transport for Poller {
             if wanted.contains_key(k) {
                 return true;
             }
-            if lock(&e.shared).running_since.is_none() {
-                return false;
-            }
+            // Under the lock run_once admits with, so no run starts after this.
+            let s = lock(&e.shared);
             e.tx.send_if_modified(|c| std::mem::replace(&mut c.wanted, false));
-            true
+            s.running_since.is_some()
         });
         let mut fresh = Vec::new();
         for (key, cfg) in wanted {
@@ -407,13 +473,20 @@ impl Transport for Poller {
         Box::pin(async move { inner.lookup(query, board, timeout_seconds).await })
     }
 
+    /// Writes the cache under the same lock as a run of `key`, so the cache keeps the last reading sent.
     fn seed(&self, key: &str, reading: Reading) {
-        if let Err(e) = self.inner.cache.write(key, &reading) {
-            eprintln!("live cache: {e}");
-        }
+        let write = |r: &Reading| {
+            if let Err(e) = self.inner.cache.write(key, r) {
+                eprintln!("live cache: {e}");
+            }
+        };
         let entries = lock(&self.inner.entries);
-        let Some(e) = entries.get(key) else { return };
+        let Some(e) = entries.get(key) else {
+            write(&reading);
+            return;
+        };
         let mut s = lock(&e.shared);
+        write(&reading);
         s.status = Some(Status::Vivo);
         s.origin = Some(Origin::Live);
         s.error = None;

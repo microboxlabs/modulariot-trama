@@ -10,8 +10,14 @@ export const SCOPE_LABEL: Record<ListScope, string> = { mine: "Por mí", withMe:
 const ACCESS_LABEL: Record<GeneralAccess, string> = { solo_yo: "Solo invitados", organizacion: "Organización", enlace: "Enlace público" };
 
 export function accessBadge(a: ShareListItem["access"]): string {
-  const invites = a.invites ? ` · ${a.invites} ${a.invites === 1 ? "invitado" : "invitados"}` : "";
+  const noun = a.invites === 1 ? "invitado" : "invitados";
+  const invites = a.invites ? ` · ${a.invites} ${noun}` : "";
   return a.general === "solo_yo" && !a.invites ? "Solo tú" : ACCESS_LABEL[a.general] + invites;
+}
+
+function emptyText(query: string, scope: ListScope): string {
+  if (query) return "Ninguna pizarra coincide con la búsqueda.";
+  return scope === "mine" ? "Todavía no compartes ninguna pizarra. Usa Compartir en una pizarra para publicarla." : "Nadie ha compartido pizarras contigo todavía.";
 }
 
 export function matches(item: ShareListItem, query: string): boolean {
@@ -99,7 +105,7 @@ export function SharedExplorer({ sharing, initial, onOpen, onSignIn, onClose }: 
   else if (!shown) body = <p className="shared-muted" aria-busy="true">Cargando…</p>;
   else if (!shown.length) body = (
     <p className="shared-muted shared-empty">
-      {query ? "Ninguna pizarra coincide con la búsqueda." : scope === "mine" ? "Todavía no compartes ninguna pizarra. Usa Compartir en una pizarra para publicarla." : "Nadie ha compartido pizarras contigo todavía."}
+      {emptyText(query, scope)}
     </p>
   );
   else body = (

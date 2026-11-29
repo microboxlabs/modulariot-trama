@@ -67,7 +67,10 @@ export function invitees(list: readonly Principal[]): Invitees {
   return { emails: list.flatMap((p) => (p.type === "email" ? [p.email] : [])), teams: list.flatMap((p) => (p.type === "team" ? [p.team] : [])) };
 }
 
-export const membersLabel = (n: number | null) => (n === null ? "Equipo" : `Equipo · ${n} ${n === 1 ? "persona" : "personas"}`);
+export function membersLabel(n: number | null): string {
+  if (n === null) return "Equipo";
+  return `Equipo · ${n} ${n === 1 ? "persona" : "personas"}`;
+}
 
 export interface Suggestion {
   principal: Principal;
@@ -127,9 +130,14 @@ export function ago(iso: string, now = Date.now()): string {
 
 export const statusLine = (share: Pick<ShareDetail, "updatedAt">, now = Date.now()) => `Publicado · ${ago(share.updatedAt, now)}`;
 
+function byCodeUnit(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 function stable(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(stable);
-  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort().map((k) => [k, stable((v as Record<string, unknown>)[k])]));
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort(byCodeUnit).map((k) => [k, stable((v as Record<string, unknown>)[k])]));
   return v;
 }
 

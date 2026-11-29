@@ -109,4 +109,23 @@ describe("browser live transport", () => {
     seed("k", { columns: ["v"], rows: [{ v: "editor" }], rowCount: 1, truncated: false });
     expect(got.at(-1)).toMatchObject({ status: "vivo", reading: { rows: [{ v: "editor" }] } });
   });
+
+  it("does not start a queued query that was paused or removed while it waited", async () => {
+    const t = browserTransport();
+    await t.watch(many(query("a", "wait 1000 a"), query("b", "wait 1000 b"), query("c", "wait 1000 c"), query("d", "wait 1000 d")));
+    await vi.advanceTimersByTimeAsync(10);
+    await t.watch(many(query("a", "wait 1000 a"), query("b", "wait 1000 b"), query("c", "wait 1000 c", 10, true)));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sim.calls).toBe(2);
+  });
+
+  it("keeps a reading seeded during a run that then fails", async () => {
+    const t = browserTransport();
+    await t.watch(many(query("k", "wait 1000")));
+    await vi.advanceTimersByTimeAsync(10);
+    seed("k", { columns: ["v"], rows: [{ v: "editor" }], rowCount: 1, truncated: false });
+    sim.fail = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await t.read("k")).toMatchObject({ status: "atrasado", reading: { rows: [{ v: "editor" }] } });
+  });
 });

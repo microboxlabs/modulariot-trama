@@ -75,12 +75,16 @@ export function metaLine(d: Pick<QueryLook, "connection" | "status" | "state" | 
   const running = runText(d.state, d.now);
   if (d.status !== "vivo" && !d.query?.paused && !(d.status === "cargando" && running)) parts.push(STATUS_LABEL[d.status].toLowerCase());
   if (running) parts.push(running.toLowerCase());
+  return [...parts, ...lastRun(d)].join(" · ");
+}
+
+function lastRun(d: Pick<QueryLook, "state" | "now" | "stale">): string[] {
   const run: string[] = [];
   if (d.state?.readingAt) run.push(ago(Date.parse(d.state.readingAt), d.now));
   const n = d.state?.reading?.rowCount;
   if (n !== undefined) run.push(`${n.toLocaleString("es")} ${n === 1 ? "fila" : "filas"}`);
   if (d.stale && run.length) run[0] = `última ejecución ${run[0]}`;
-  return [...parts, ...run].join(" · ");
+  return run;
 }
 
 function dot(ctx: CanvasRenderingContext2D, d: QueryLook, x: number, y: number, r: number): boolean {

@@ -38,7 +38,7 @@ export const isTimeout = (e: LiveFailure | undefined) => e?.kind === "limit" && 
 /** The failure in words for the person, and what to do; a timeout says its limit and how to raise it. */
 export function failureLines(e: LiveFailure, timeoutSeconds?: number): [string, string?] {
   if (!isTimeout(e)) return [e.message];
-  const n = Number(/(\d+) seconds/.exec(e.message)?.[1] ?? timeoutSeconds);
+  const n = Number(/(?<!\d)(\d+) seconds/.exec(e.message)?.[1] ?? timeoutSeconds);
   const limit = Number.isFinite(n) ? `${n} s` : "el límite de tiempo";
   if (n >= MAX_TIMEOUT_S) return [`La consulta no terminó en ${limit}, el máximo`, "Acota la consulta o resume los datos en la base"];
   return [`La consulta no terminó en ${limit}`, `Sube el límite de tiempo en el nodo de consulta, hasta ${MAX_TIMEOUT_S} s`];
@@ -339,19 +339,26 @@ export class LiveClient {
 
   /** Defined queries of query nodes on a connection of this computer. */
   private wanted(): Map<string, WatchedQuery> {
-    const out = new Map<string, WatchedQuery>();
     const doc = this.doc;
     const known = this.known;
-    if (doc && this.remote) {
-      for (const n of Object.values(doc.nodes)) {
-        const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
-        if (!q || !isQueryNode(n)) continue;
-        const old = out.get(n.queryId);
-        out.set(n.queryId, { key: n.queryId, connectionId: "", kind: q.kind, parameters: [], everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), visible: this.visible.has(n.queryId) || !!old?.visible, paused: !!q.paused });
-      }
-      return out;
+    if (doc && this.remote) return this.wantedRemote(doc);
+    if (!doc || !known) return new Map();
+    return this.wantedLocal(doc, known);
+  }
+
+  private wantedRemote(doc: BoardDoc): Map<string, WatchedQuery> {
+    const out = new Map<string, WatchedQuery>();
+    for (const n of Object.values(doc.nodes)) {
+      const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
+      if (!q || !isQueryNode(n)) continue;
+      const old = out.get(n.queryId);
+      out.set(n.queryId, { key: n.queryId, connectionId: "", kind: q.kind, parameters: [], everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), visible: this.visible.has(n.queryId) || !!old?.visible, paused: !!q.paused });
     }
-    if (!doc || !known) return out;
+    return out;
+  }
+
+  private wantedLocal(doc: BoardDoc, known: readonly Connection[]): Map<string, WatchedQuery> {
+    const out = new Map<string, WatchedQuery>();
     for (const n of Object.values(doc.nodes)) {
       const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
       if (!isDefined(q) || !known.some((c) => c.id === q.connectionId)) continue;

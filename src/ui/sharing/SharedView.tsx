@@ -38,7 +38,7 @@ function LiveState({ live, view, feed }: Readonly<{ live: LiveClient | null; vie
     return () => clearInterval(id);
   }, []);
   const status = feedText(feed) ?? boardStatus(Object.entries(view.board.queries).map(([id, q]) => ({ paused: !!q.paused, status: shownStatus(live?.state(id), now) })));
-  return status ? <span className={`shared-live ${status.tone}`} role="status">{status.label}</span> : null;
+  return status ? <output className={`shared-live ${status.tone}`}>{status.label}</output> : null;
 }
 
 /** A shared board with its header, or why it cannot be shown. */
@@ -145,7 +145,7 @@ export function SharedView({ api, shareId, info, session, actions, signIn, onTit
         <button aria-label="Acercar" onClick={() => boardRef.current?.zoomBy(1.25)}>+</button>
         <button title="Ajustar a la pantalla" onClick={() => boardRef.current?.fit()}>Ajustar</button>
       </div>
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {toast && <output className="toast">{toast}</output>}
     </div>
   );
 }

@@ -32,7 +32,7 @@ function toBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promi
 async function encode(canvas: HTMLCanvasElement): Promise<Blob | null> {
   for (const [type, q] of [["image/webp", 0.85], ["image/jpeg", 0.85], ["image/jpeg", 0.6]] as const) {
     const blob = await toBlob(canvas, type, q);
-    if (blob && blob.type === type && blob.size <= MAX_BYTES) return blob;
+    if (blob?.type === type && blob.size <= MAX_BYTES) return blob;
   }
   return null;
 }
@@ -76,6 +76,6 @@ export async function renderThumbnail(view: BoardView, doc: BoardDoc): Promise<N
   if (!blob) return null;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let text = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCodePoint(...bytes.subarray(i, i + 0x8000));
   return { contentType: blob.type as "image/webp" | "image/jpeg", data: btoa(text) };
 }
