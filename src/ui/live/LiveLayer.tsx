@@ -102,6 +102,31 @@ function setMapSpec(store: BoardStore, id: string, patch: Partial<MapSpec>) {
   });
 }
 
+function MapLayersMenu({ store, at, spec, onClose }: Readonly<{ store: BoardStore; at: { id: string; x: number; y: number }; spec: MapSpec; onClose: () => void }>) {
+  const schematic = spec.basemap === "esquematico";
+  return (
+    <div className="node-menu" style={{ left: Math.max(8, Math.min(at.x, window.innerWidth - 248)), top: Math.min(at.y, window.innerHeight - 340) }}>
+      <Menu
+        label="Capas del mapa"
+        items={[
+          { heading: "Mapa base" },
+          ...BASEMAPS.map((b) => ({ label: b.label, icon: <LayerIcon d={b.icon} />, checked: spec.basemap === b.id, run: () => setMapSpec(store, at.id, { basemap: b.id }) })),
+          "sep",
+          {
+            label: TRAFFIC.label,
+            icon: <LayerIcon d={TRAFFIC.icon} />,
+            checked: spec.traffic,
+            disabled: schematic,
+            hint: schematic ? "Necesita un mapa base de Mapbox" : undefined,
+            run: () => setMapSpec(store, at.id, { traffic: !spec.traffic }),
+          },
+        ]}
+        onClose={onClose}
+      />
+    </div>
+  );
+}
+
 function menuTargets(view: BoardView, id: string): string[] {
   const selected = view.selectedIds();
   return selected.includes(id) ? selected : [id];
@@ -245,27 +270,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
         </>,
         overlay,
       )}
-      {layersMenu && layersSpec && (
-        <div className="node-menu" style={{ left: Math.max(8, Math.min(layersMenu.x, window.innerWidth - 248)), top: Math.min(layersMenu.y, window.innerHeight - 340) }}>
-          <Menu
-            label="Capas del mapa"
-            items={[
-              { heading: "Mapa base" },
-              ...BASEMAPS.map((b) => ({ label: b.label, icon: <LayerIcon d={b.icon} />, checked: layersSpec.basemap === b.id, run: () => setMapSpec(store, layersMenu.id, { basemap: b.id }) })),
-              "sep",
-              {
-                label: TRAFFIC.label,
-                icon: <LayerIcon d={TRAFFIC.icon} />,
-                checked: layersSpec.traffic,
-                disabled: layersSpec.basemap === "esquematico",
-                hint: layersSpec.basemap === "esquematico" ? "Necesita un mapa base de Mapbox" : undefined,
-                run: () => setMapSpec(store, layersMenu.id, { traffic: !layersSpec.traffic }),
-              },
-            ]}
-            onClose={() => setLayersMenu(null)}
-          />
-        </div>
-      )}
+      {layersMenu && layersSpec && <MapLayersMenu store={store} at={layersMenu} spec={layersSpec} onClose={() => setLayersMenu(null)} />}
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 320) }}>
           <Menu label={menuLabel(menuIds.length, menuNode)} items={items} onClose={() => setMenu(null)} />
