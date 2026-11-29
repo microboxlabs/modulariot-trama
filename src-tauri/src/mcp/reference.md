@@ -39,9 +39,37 @@ A board is a JSON document:
 
 | kind | Fields | Notes |
 |---|---|---|
-| `note` | `spec: { "text": string }` | A card with plain text. Newlines are kept. No Markdown rendering. |
+| `note` | `spec: { "text": string, "background"?, "font"?, "size"?, "align"? }` | A card with Markdown text and a style. See Notes. |
 | `query` | `queryId`, `spec: { "expanded": boolean }` | Holds one query of the board. Folded 280 × 56, open 480 × 540 by default. See Live nodes. |
 | `live` | `view: { kind, spec }` | Shows the rows of the query node an edge connects it to. See Live nodes. |
+
+## Notes
+
+`text` is Markdown (CommonMark and GFM). Each newline is a line break, so plain text shows as written.
+
+| Syntax | Shows |
+| --- | --- |
+| `# `, `## `, `### ` | Headings |
+| `**bold**`, `*italic*`, `~~strike~~`, `` `code` `` | Inline marks |
+| `- item`, `1. item`, `- [ ] task`, `- [x] done` | Lists and task lists; the person ticks tasks on the board |
+| `> quote`, fenced code, `---`, GFM tables | Blocks |
+| `[text](https://…)` | A link; only `http`, `https` and `mailto` |
+| `[text]{.red}` | Text colour: `gray`, `red`, `yellow`, `green`, `blue`, `purple` |
+| `[text]{.bg-yellow}` | Highlight in the same colours; combine as `[text]{.red .bg-yellow}` |
+| `![alt](asset:…)` | An image the person added to this board; keep these references as they are |
+
+HTML is shown as text. Images from other addresses (`![alt](https://…)`) are never loaded: the note shows a link instead. You cannot add images.
+
+Note style fields, in `add_node` and `update_node`:
+
+| Field | Values (default first) |
+| --- | --- |
+| `background` | `default`, `gray`, `blue`, `green`, `yellow`, `rose`, `purple` |
+| `font` | `sans`, `serif`, `mono` |
+| `size` | `normal` (14 px), `small` (12), `large` (17), `xlarge` (21) |
+| `align` | `left`, `center`, `right` |
+
+Use colour and backgrounds sparingly: one background per group of notes, colour for a word that needs attention.
 
 ## Edges
 
@@ -52,7 +80,7 @@ An edge is a directed arrow `from` → `to` between two nodes. Trama routes it a
 - World units equal screen pixels at 100 % zoom. `x` grows to the right, `y` grows downward. `x`, `y` are the top-left corner of a node.
 - The origin has no meaning; place new content near existing content, or around (0, 0) on an empty board.
 - Note size: default 220 × 140, minimum 96 × 64, maximum 4000 × 4000.
-- Note text is 14 px with a 20 px line height and 14 px padding. A 220-wide note fits about 26 characters per line. Text that does not fit is cut with an ellipsis, so size each note to its text: `h ≈ 26 + 20 × lines`, `w` 220 to 320 for short notes, up to 480 for paragraphs.
+- Note text is 14 px with a 20 px line height and 14 px padding (size `normal`). A 220-wide note fits about 26 characters per line. Text that does not fit is cut with an ellipsis, so size each note to its text: `h ≈ 26 + 20 × lines`, plus about 10 px between paragraphs, 30 px per `#` heading and 20 px per table row; `w` 220 to 320 for short notes, up to 480 for paragraphs and tables.
 
 ## Layout guidance
 
@@ -144,7 +172,7 @@ The person can attach board nodes to a message. The message then starts with one
 | `kind` | `note`, `query` or `live`. |
 | `view` | Live nodes: the view kind. |
 | `query` | Query nodes: the query they hold. Live nodes: the query that feeds them; absent when none does. |
-| `title` | The note's first line, the query title or the view label, as the person sees it. |
+| `title` | The note's first line without Markdown, the query title or the view label, as the person sees it. |
 | `row-column`, `row-key` | Present when the person attached one row of a table: the key column and that row's value. |
 
 The block holds no rows. Read the nodes with `board_get` and the data with `live_node_read` on the node id; for a row, find it by `row-column` = `row-key` in the rows. The person's words follow the block; they usually ask about these nodes.

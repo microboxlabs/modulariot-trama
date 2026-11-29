@@ -54,6 +54,24 @@ describe("planPatch", () => {
     expect(touchedNodes(p)).toEqual(["n_1", "n_2", "n_a"]);
   });
 
+  it("sets note style fields and drops the defaults", () => {
+    const doc = board();
+    const p = plan(doc, [
+      { op: "add_node", ref: "x", x: 0, y: 300, text: "# Hola", background: "yellow", font: "sans", size: "large" },
+      { op: "update_node", id: "n_a", align: "center", background: "blue" },
+    ]);
+    let next = produce(doc, (d) => applyPlan(d, p));
+    expect(next.nodes.n_1.spec).toEqual({ text: "# Hola", background: "yellow", size: "large" });
+    expect(next.nodes.n_a.spec).toMatchObject({ align: "center", background: "blue" });
+    next = produce(next, (d) => applyPlan(d, plan(next, [{ op: "update_node", id: "n_a", background: "default", align: "left" }])));
+    expect(next.nodes.n_a.spec).toEqual({ text: "" });
+  });
+
+  it("refuses unknown style values and style on other node kinds", () => {
+    expect(problems(board(), [{ op: "update_node", id: "n_a", background: "#ff0000" }])).toEqual([[0, "invalid_style"]]);
+    expect(problems(board(), [{ op: "add_node", x: 0, y: 0, text: "x", font: "Comic Sans" }])).toEqual([[0, "invalid_style"]]);
+  });
+
   it("updates only the given fields and removes nodes with their edges", () => {
     const doc = board();
     const next = produce(doc, (d) =>

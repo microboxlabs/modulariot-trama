@@ -55,13 +55,31 @@ fn params_schema() -> Value {
     })
 }
 
+fn note_style() -> [(&'static str, Value); 4] {
+    let pick = |values: &[&str], d: &str| json!({ "type": "string", "enum": values, "description": d });
+    [
+        ("background", pick(&["default", "gray", "blue", "green", "yellow", "rose", "purple"], "Card colour; Trama draws each for day and night. Default \"default\".")),
+        ("font", pick(&["sans", "serif", "mono"], "Font family. Default \"sans\".")),
+        ("size", pick(&["small", "normal", "large", "xlarge"], "Base text size: 12, 14, 17 or 21 px. Default \"normal\".")),
+        ("align", pick(&["left", "center", "right"], "Text alignment. Default \"left\".")),
+    ]
+}
+
+fn with_style(mut schema: Value) -> Value {
+    let props = schema["properties"].as_object_mut().expect("properties");
+    for (k, v) in note_style() {
+        props.insert(k.into(), v);
+    }
+    schema
+}
+
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
     let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters." });
     let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"." });
     json!({
         "oneOf": [
-            {
+            with_style(json!({
                 "type": "object",
                 "description": "Add a note. Omitted w/h use the default 220 x 140.",
                 "properties": {
@@ -72,11 +90,11 @@ fn op_schema() -> Value {
                     "y": num("Top edge in world units."),
                     "w": num("Width, 96 to 4000."),
                     "h": num("Height, 64 to 4000."),
-                    "text": { "type": "string", "description": "Plain text of the note (newlines allowed, max 20000 characters)." }
+                    "text": { "type": "string", "description": "Markdown text of the note (CommonMark and GFM; each newline is a line break; colour as [text]{.red} or [text]{.bg-yellow}; max 20000 characters). See board_reference." }
                 },
                 "required": ["op", "x", "y", "text"],
                 "additionalProperties": false
-            },
+            })),
             {
                 "type": "object",
                 "description": "Add a query node: it holds one query of this board (add_query) and feeds the live nodes an edge connects it to. Folded it is 280 x 56; open it shows the editor (default 480 x 540).",
@@ -110,9 +128,9 @@ fn op_schema() -> Value {
                 "required": ["op", "kind", "x", "y", "view"],
                 "additionalProperties": false
             },
-            {
+            with_style(json!({
                 "type": "object",
-                "description": "Change an existing node: position and size; text for notes; view for live nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
+                "description": "Change an existing node: position and size; text and style (background, font, size, align) for notes; view for live nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
                 "properties": {
                     "op": { "const": "update_node" },
                     "id": { "type": "string", "description": "Node id or a ref added earlier in this patch." },
@@ -120,13 +138,13 @@ fn op_schema() -> Value {
                     "y": num("New top edge."),
                     "w": num("New width, 96 to 4000."),
                     "h": num("New height, 64 to 4000."),
-                    "text": { "type": "string", "description": "New text (notes only)." },
+                    "text": { "type": "string", "description": "New Markdown text (notes only)." },
                     "view": view_schema(),
                     "expanded": { "type": "boolean", "description": "Query nodes: open or fold." }
                 },
                 "required": ["op", "id"],
                 "additionalProperties": false
-            },
+            })),
             {
                 "type": "object",
                 "description": "Remove a node and every edge attached to it. Removing a query node removes its query; its live nodes stay without a query.",
