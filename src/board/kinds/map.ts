@@ -7,7 +7,7 @@ import type { Atlas } from "./atlas";
 import { notifyKindsChanged } from "./index";
 import { actionItems } from "./actions";
 import { cellCols, cellRow, type CellCol } from "./cells";
-import { KeyColors, STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
+import { KeyColors, SEVERITY, STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
 import { info, type MapSpec } from "./map.info";
@@ -83,7 +83,6 @@ const PULSE_S = 1.4;
 const MIN_SPAN = 0.02;
 /** Data spans of at least this many degrees show country outlines. */
 const OUTLINE_SPAN = 2;
-const SEVERITY: Record<State, number> = { critico: 3, aviso: 2, ok: 1 };
 /** Latitude span the camera shows around a selected unit, about 6 km. */
 const FOCUS_SPAN = 0.06;
 
@@ -153,7 +152,7 @@ function posAt(e: Ent, t: number, reduced: boolean): LonLat {
 function stateOf(row: Row, value: number | null, s: MapSpec): { state: State | null; text: string } {
   if (s.state) {
     const text = cellText(row[s.state]);
-    return { state: stateOfText(text) ?? stateOfValue(value, s.rules), text };
+    return { state: stateOfText(row[s.state], s.states) ?? stateOfValue(value, s.rules), text };
   }
   const state = stateOfValue(value, s.rules);
   return { state, text: state ? STATE_LABEL[state] : "" };
@@ -329,8 +328,11 @@ function colorOf(m: MapModel, s: MapSpec, e: Ent): string {
   return THEME.brandInk;
 }
 
+/** Units without signal draw at this opacity. */
+const DIM = 0.5;
+
 function alphaOf(e: Ent, f: Frame): number {
-  const born = progress(f, e.bornAt, ENTER_S);
+  const born = progress(f, e.bornAt, ENTER_S) * (e.state === "inactivo" ? DIM : 1);
   if (e.goneAt === null) return born;
   return born * (1 - progress(f, e.goneAt, EXIT_S));
 }
@@ -529,7 +531,7 @@ function clusters(marks: Mark[], cell: number): Cluster[] {
   return [...bins.values()];
 }
 
-const RING_ORDER: (State | "")[] = ["critico", "aviso", "ok", ""];
+const RING_ORDER: (State | "")[] = ["critico", "aviso", "ok", "inactivo", ""];
 
 /** A neutral disc with the count, ringed by the share of each state. */
 function drawCluster(ctx: CanvasRenderingContext2D, c: Cluster, r: number, f: Frame) {
@@ -582,7 +584,7 @@ function drawLabels(ctx: CanvasRenderingContext2D, marks: Mark[], r: number, box
   ctx.textBaseline = "middle";
   ctx.fillStyle = THEME.ink;
   const taken: Box[] = [];
-  const flagged = marks.filter((k) => k.e.state && k.e.state !== "ok");
+  const flagged = marks.filter((k) => k.e.state && SEVERITY[k.e.state] >= SEVERITY.aviso);
   const order = (marks.length > 60 ? flagged : marks).toReversed();
   let shown = 0;
   for (const k of order) {
@@ -674,7 +676,7 @@ function farCounts(ctx: CanvasRenderingContext2D, m: MapModel, box: Box, f: Fram
   const live = [...m.ents.values()].filter((e) => e.goneAt === null).length;
   const parts: [string, string][] = [[num(live), THEME.ink]];
   const counts = stateCounts(m);
-  for (const st of ["critico", "aviso"] as const) {
+  for (const st of ["critico", "aviso", "inactivo"] as const) {
     const n = counts.get(st);
     if (n) parts.push([`${num(n)} ${STATE_LABEL[st].toLowerCase()}`, stateColor(st)]);
   }
@@ -864,7 +866,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
-    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, name: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
+    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, name: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], states: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
@@ -901,7 +903,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     const live = [...m.ents.values()].filter((e) => e.goneAt === null);
     if (!live.length) return `${name}: sin posiciones.`;
     const counts = stateCounts(m);
-    const states = (["critico", "aviso"] as const).filter((st) => counts.get(st)).map((st) => `${counts.get(st)} en ${STATE_LABEL[st].toLowerCase()}`);
+    const states = (["critico", "aviso", "inactivo"] as const).filter((st) => counts.get(st)).map((st) => (st === "inactivo" ? `${counts.get(st)} sin señal` : `${counts.get(st)} en ${STATE_LABEL[st].toLowerCase()}`));
     const lat = (m.lat.tlo + m.lat.thi) / 2;
     const lon = (m.lon.tlo + m.lon.thi) / 2;
     const km = geoDistance([m.lon.tlo, lat], [m.lon.thi, lat]) * 6371;

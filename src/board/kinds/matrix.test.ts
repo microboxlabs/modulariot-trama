@@ -29,7 +29,7 @@ const st = spec({ value: "carga", state: "estado", category: "zona" });
 
 describe("matrix", () => {
   it("validates its spec with defaults and refuses unknown fields", () => {
-    expect(matrix.schema.parse({ key: "id" })).toEqual({ key: "id", value: null, state: null, category: null, time: null, label: "", unit: "", decimals: null, rules: [] });
+    expect(matrix.schema.parse({ key: "id" })).toEqual({ key: "id", value: null, state: null, category: null, time: null, label: "", unit: "", decimals: null, rules: [], states: [] });
     expect(matrix.schema.safeParse({ key: "id", shape: "hex" }).success).toBe(false);
     expect(matrix.schema.safeParse({}).success).toBe(false);
   });
@@ -66,6 +66,13 @@ describe("matrix", () => {
     expect(b.cells.get("U-3")).toMatchObject({ state: "critico", pulseAt: 5 });
     expect(b.cells.get("U-1")!.pulseAt).toBe(-Infinity);
     expect(matrix.summary(b, st)).toBe("Matriz «estado»: 6 elementos en 2 grupos; 1 en crítico, 5 en normal; peores: U-3 (30).");
+  });
+
+  it("maps state values to states, including a grey one for units without signal", () => {
+    const s = spec({ state: "estado", states: [{ value: "apagado", state: "inactivo" }, { value: "normal", state: "aviso" }] });
+    const m = matrix.update(null, reading(units(range(3), (i) => ["apagado", "normal", "ok"][i])), s, 0);
+    expect([...m.cells.values()].map((c) => c.state)).toEqual(["inactivo", "aviso", "ok"]);
+    expect(matrix.summary(m, s)).toMatch(/1 en aviso, 1 en normal, 1 sin señal/);
   });
 
   it("takes states from rules on the value", () => {

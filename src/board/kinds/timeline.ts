@@ -13,7 +13,7 @@ export const MAX_LANES = 150;
 export const MAX_SPANS = 5000;
 const ENTER_S = 0.6;
 const WINDOW_MS: Record<TimelineSpec["window"], number | null> = { auto: null, "1h": 3_600_000, "6h": 21_600_000, "24h": 86_400_000 };
-const SEVERITY: Record<State, number> = { critico: 0, aviso: 1, ok: 2 };
+const SEVERITY: Record<State, number> = { critico: 0, aviso: 1, ok: 2, inactivo: 3 };
 
 export interface Span {
   id: string;
@@ -222,7 +222,7 @@ function legendItems(m: TimelineModel): { label: string; color: string }[] {
       else if (sp.text) texts.add(sp.text);
     }
   }
-  const items = (["critico", "aviso", "ok"] as const).filter((st) => states.has(st)).map((st) => ({ label: STATE_LABEL[st], color: stateColor(st) }));
+  const items = (["critico", "aviso", "ok", "inactivo"] as const).filter((st) => states.has(st)).map((st) => ({ label: STATE_LABEL[st], color: stateColor(st) }));
   return [...items, ...[...texts].map((tx) => ({ label: tx, color: m.colors.color(tx) }))];
 }
 

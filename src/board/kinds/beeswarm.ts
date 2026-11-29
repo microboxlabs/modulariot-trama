@@ -63,11 +63,11 @@ const STATE_S = 0.6;
 const LABELS = 6;
 const SETTLE_TICKS = 90;
 const REFIT_TICKS = 20;
-const SEVERITY: Record<State, number> = { critico: 2, aviso: 1, ok: 0 };
+const SEVERITY: Record<State, number> = { critico: 2, aviso: 1, ok: 0, inactivo: -0.5 };
 
 function empty(missing: string | null): BeeswarmModel {
   const sim = forceSimulation<Dot>([]).alphaDecay(0.045).velocityDecay(0.35).stop();
-  return { dots: new Map(), leaving: [], sim, box: null, x: new Glide(0, 1), total: 0, counts: { ok: 0, aviso: 0, critico: 0 }, decimals: 0, missing, settle: true };
+  return { dots: new Map(), leaving: [], sim, box: null, x: new Glide(0, 1), total: 0, counts: { ok: 0, aviso: 0, critico: 0, inactivo: 0 }, decimals: 0, missing, settle: true };
 }
 
 /** A stable pseudo-random order of keys, so the sample of a capped reading keeps the same dots. */
@@ -151,7 +151,7 @@ function update(prev: BeeswarmModel | null, r: Reading, s: BeeswarmSpec, t: numb
   const [lo, hi] = domainOf(items, s);
   m.x.to(lo, hi, m.settle);
   m.total = all.length;
-  m.counts = { ok: 0, aviso: 0, critico: 0 };
+  m.counts = { ok: 0, aviso: 0, critico: 0, inactivo: 0 };
   for (const i of all) if (i.state) m.counts[i.state]++;
   m.decimals = s.decimals ?? decimalsIn(r.rows, s.value);
   return m;
@@ -357,7 +357,7 @@ function drawLabels(ctx: CanvasRenderingContext2D, m: BeeswarmModel, box: Box) {
 }
 
 function stateLegend(m: BeeswarmModel): { label: string; color: string }[] {
-  return (["critico", "aviso", "ok"] as const).filter((s) => m.counts[s] > 0).map((s) => ({ label: `${STATE_LABEL[s]} ${num(m.counts[s])}`, color: stateColor(s) }));
+  return (["critico", "aviso", "ok", "inactivo"] as const).filter((s) => m.counts[s] > 0).map((s) => ({ label: `${STATE_LABEL[s]} ${num(m.counts[s])}`, color: stateColor(s) }));
 }
 
 function hoveredDot(m: BeeswarmModel, box: Box, p: { x: number; y: number } | null): Dot | null {

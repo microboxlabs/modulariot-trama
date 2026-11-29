@@ -15,7 +15,7 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
   name: null,
-  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null }, ...over,
+  label: "", unit: "", decimals: null, rules: [], states: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null }, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -189,5 +189,16 @@ describe("map", () => {
     const edit = map.detail!(m, s, "U 1", { edit: true, now: 0 })!;
     expect(edit.actions.at(-1)).toEqual({ label: "Agregar a la conversación", action: { kind: "attach_row", column: "u", key: "U 1" } });
     expect("problem" in parseSpec("map", { key: "u", lat: "lat", lon: "lon", actions: [{ label: "x", kind: "open_url", url: "javascript:alert(1)" }] })).toBe(true);
+  });
+
+  it("maps state values to states, greys units without signal and draws them under flagged ones", () => {
+    const s = spec({ state: "e", states: [{ value: "sin señal", state: "inactivo" }, { value: "detenido", state: "ok" }] });
+    const m = map.update(null, reading([at("A", -33, -70, { e: "sin señal" }), at("B", -33, -70, { e: "detenido" }), at("C", -33, -70, { e: "alarma" })]), s, 0);
+    expect([..."ABC"].map((k) => m.ents.get(k)!.state)).toEqual(["inactivo", "ok", "critico"]);
+    expect(map.update(null, reading([at("A", -33, -70, { e: "sin señal" })]), spec({ state: "e" }), 0).ents.get("A")!.state).toBe("critico");
+    map.draw(fakeCtx(), m, s, frame());
+    expect(m.drawn.map((d) => d.key)).toEqual(["A", "B", "C"]);
+    expect(map.detail!(m, s, "A", { edit: false, now: 0 })!.state?.label).toBe("sin señal");
+    expect(map.summary(m, s)).toMatch(/1 en crítico, 1 sin señal/);
   });
 });

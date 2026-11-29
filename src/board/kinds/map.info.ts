@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { actionsSchema, formatsSchema } from "./actions";
-import { rulesSchema } from "./color";
+import { rulesSchema, stateMapSchema } from "./color";
 import type { KindInfo } from "./types";
 
 export const BASEMAP_IDS = ["esquematico", "calles", "satelite", "satelite_calles", "claro", "oscuro", "segun_tema"] as const;
@@ -43,6 +43,7 @@ const spec = z.strictObject({
   unit: z.string().max(16).default(""),
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   rules: rulesSchema,
+  states: stateMapSchema,
   trail: z.number().int().min(0).max(30).default(10),
   outline: z.enum(["auto", "none"]).default("auto"),
   basemap: z.enum(BASEMAP_IDS).default("esquematico"),

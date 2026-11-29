@@ -61,14 +61,18 @@ export function diverging(t: number): string {
   return k < 0 ? d.lo(-k) : d.hi(k);
 }
 
-export type State = "ok" | "aviso" | "critico";
+export const STATES = ["ok", "aviso", "critico", "inactivo"] as const;
+export type State = (typeof STATES)[number];
 
-export const STATE_LABEL: Record<State, string> = { ok: "Normal", aviso: "Aviso", critico: "Crítico" };
+export const STATE_LABEL: Record<State, string> = { ok: "Normal", aviso: "Aviso", critico: "Crítico", inactivo: "Sin señal" };
+
+/** Order to draw and list states in: grey first, then normal, aviso and crítico on top. */
+export const SEVERITY: Record<State, number> = { inactivo: 0, ok: 1, aviso: 2, critico: 3 };
 
 // States differ in lightness as well as hue (ok and crítico stay apart for deuteranopes);
 // every legend and tooltip also names the state.
-const STATES_DAY: Record<State, string> = { ok: "#3a8a58", aviso: "#c48a14", critico: "#a8322f" };
-const STATES_NIGHT: Record<State, string> = { ok: "#6fc08c", aviso: "#e6b04a", critico: "#cf3a47" };
+const STATES_DAY: Record<State, string> = { ok: "#3a8a58", aviso: "#c48a14", critico: "#a8322f", inactivo: "#a3aab3" };
+const STATES_NIGHT: Record<State, string> = { ok: "#6fc08c", aviso: "#e6b04a", critico: "#cf3a47", inactivo: "#6b7280" };
 
 /** State colour, or faint ink without a state; always shown with the state's name in legends and tooltips. */
 export function stateColor(s: State | null): string {
@@ -82,7 +86,7 @@ export const rulesSchema = z
     z.strictObject({
       min: z.number().nullable().default(null),
       max: z.number().nullable().default(null),
-      state: z.enum(["ok", "aviso", "critico"]),
+      state: z.enum(STATES),
     }),
   )
   .max(6)
@@ -104,10 +108,29 @@ const WORDS: [RegExp, State][] = [
   [/^(ok|normal|bien|activo|en ruta|online|up|sano|healthy|operativo)/i, "ok"],
 ];
 
-/** The state a text cell names, such as "crítico", "warning" or "ok"; null when it names none. */
-export function stateOfText(v: unknown): State | null {
+/** Values of a state column and the state each one gives, before the words `stateOfText` knows. */
+export const stateMapSchema = z
+  .array(z.strictObject({ value: z.string().trim().min(1).max(80), state: z.enum(STATES) }))
+  .max(16)
+  .default([]);
+
+export type StateMap = z.output<typeof stateMapSchema>;
+
+const fold = (s: string) => s.trim().toLocaleLowerCase("es").normalize("NFD").replace(/\p{M}/gu, "");
+
+/**
+ * The state a text cell names: an entry of `map` equal to it (ignoring case and accents), else the words
+ * it starts with, such as "crítico", "warning" or "ok"; null when it names none.
+ */
+export function stateOfText(v: unknown, map: StateMap = []): State | null {
+  if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") return null;
+  const s = String(v).trim();
+  if (map.length) {
+    const f = fold(s);
+    const hit = map.find((e) => fold(e.value) === f);
+    if (hit) return hit.state;
+  }
   if (typeof v !== "string") return null;
-  const s = v.trim();
   for (const [re, state] of WORDS) if (re.test(s)) return state;
   return null;
 }

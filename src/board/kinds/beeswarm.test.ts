@@ -59,7 +59,7 @@ describe("beeswarm update", () => {
     expect(b.dots.get("C")).toMatchObject({ born: 5, placed: false });
     expect(b.dots.has("B")).toBe(false);
     expect(b.leaving.map((l) => l.key)).toEqual(["B"]);
-    expect(b.counts).toEqual({ ok: 0, aviso: 0, critico: 1 });
+    expect(b.counts).toEqual({ ok: 0, aviso: 0, critico: 1, inactivo: 0 });
   });
 
   it("takes the latest row per key by time and reads the state column when no rule applies", () => {
