@@ -1,8 +1,8 @@
 //! Runs a stored HTTP_GET operation within the documented limits and returns
 //! flat rows. Nothing the target sent reaches an error message.
 
-use crate::credentials::Resolved;
-use crate::error::{Error, ErrorKind, Result};
+use crate::credentials::{header_problem, Resolved};
+use crate::error::{Error, ErrorKind, Result, Stage};
 use crate::parse::text_fits;
 use crate::test_connection::apply;
 use reqwest::{Client, Url};
@@ -48,11 +48,33 @@ pub struct QueryResult {
 }
 
 fn upstream(message: &str, status: Option<u16>) -> Error {
-    Error { kind: ErrorKind::Upstream, message: message.into(), status }
+    let e = Error::new(ErrorKind::Upstream, message).at(Stage::Http);
+    match status {
+        Some(s) => e.with_status(s),
+        None => e,
+    }
 }
 
-fn limit(message: impl Into<String>) -> Error {
-    Error::new(ErrorKind::Limit, message)
+pub(crate) fn limit(message: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Limit, message).at(Stage::Limit)
+}
+
+/// The stage a request error belongs to, from its source chain.
+pub(crate) fn transport_stage(e: &(dyn std::error::Error + 'static)) -> Stage {
+    let mut text = String::new();
+    let mut cur = Some(e);
+    while let Some(err) = cur {
+        text.push_str(&err.to_string().to_ascii_lowercase());
+        text.push(' ');
+        cur = err.source();
+    }
+    if text.contains("dns error") || text.contains("failed to lookup") || text.contains("nodename nor servname") {
+        Stage::Dns
+    } else if text.contains("certificate") || text.contains("tls") || text.contains("handshake") || text.contains("ssl") {
+        Stage::Tls
+    } else {
+        Stage::Tcp
+    }
 }
 
 fn flat(v: &Value) -> bool {
@@ -65,8 +87,13 @@ fn flat(v: &Value) -> bool {
 }
 
 pub fn validate_rows(body: Value, limits: &RunLimits) -> Result<QueryResult> {
+    validate_rows_from(body, limits, "The target")
+}
+
+/// `source` names who produced the rows in messages, such as "The target" or "The statement".
+pub fn validate_rows_from(body: Value, limits: &RunLimits, source: &str) -> Result<QueryResult> {
     let Value::Array(items) = body else {
-        return Err(upstream("The target did not answer with a list of rows", None));
+        return Err(upstream(&format!("{source} did not answer with a list of rows"), None));
     };
     if items.len() > limits.max_rows {
         return Err(limit(format!("The answer has more than {} rows", limits.max_rows)));
@@ -80,10 +107,11 @@ pub fn validate_rows(body: Value, limits: &RunLimits) -> Result<QueryResult> {
             return Err(limit(format!("A row has more than {MAX_COLUMNS} columns")));
         }
         if let Some((column, _)) = row.iter().find(|(_, v)| !flat(v)) {
-            return Err(upstream(
-                &format!("Column \"{column}\" holds an object, a nested list or text over 2,048 characters; return flat values only"),
-                None,
-            ));
+            return Err(Error::new(
+                ErrorKind::Upstream,
+                format!("Column \"{column}\" holds an object, a nested list or text over 2,048 characters; return flat values only"),
+            )
+            .at(Stage::Query));
         }
         rows.push(row);
     }
@@ -96,21 +124,27 @@ pub fn validate_rows(body: Value, limits: &RunLimits) -> Result<QueryResult> {
 
 pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential: &Resolved, limits: RunLimits) -> Result<QueryResult> {
     limits.check()?;
-    if *credential == Resolved::ServiceAccount {
-        return Err(Error::new(ErrorKind::Credential, "A service-account credential cannot be used for an HTTP operation"));
+    if !matches!(credential, Resolved::None | Resolved::HttpAuth { .. }) {
+        return Err(Error::new(ErrorKind::Credential, "This kind of credential cannot be sent with an HTTP operation").at(Stage::Credential));
     }
-    if let Resolved::HttpAuth { headers, query } = credential {
-        if let Some((name, _)) = headers.iter().find(|(n, _)| !ALLOWED_HEADERS.contains(&n.to_ascii_lowercase().as_str())) {
-            return Err(Error::new(
-                ErrorKind::Credential,
-                format!("Operations send only the authorization, x-api-key and apikey headers; the credential uses \"{name}\""),
-            ));
+    if let Resolved::HttpAuth { headers, query, custom } = credential {
+        for (name, _) in headers {
+            let problem = if *custom {
+                header_problem(name)
+            } else {
+                (!ALLOWED_HEADERS.contains(&name.to_ascii_lowercase().as_str()))
+                    .then(|| format!("An API-key credential sends only the authorization, x-api-key and apikey headers; this one uses \"{name}\". Use a custom-header credential."))
+            };
+            if let Some(p) = problem {
+                return Err(Error::new(ErrorKind::Credential, p).at(Stage::Credential));
+            }
         }
         if let Some((name, _)) = query.iter().find(|(n, _)| declared.contains(&n.as_str())) {
             return Err(Error::invalid(format!("The credential and the operation both use the query parameter \"{name}\"")));
         }
     }
-    let headers = apply(&mut url, credential).ok_or_else(|| Error::new(ErrorKind::Credential, "The credential cannot be sent as a request header"))?;
+    let headers =
+        apply(&mut url, credential).ok_or_else(|| Error::new(ErrorKind::Credential, "The credential cannot be sent as a request header").at(Stage::Credential))?;
     let mut req = http
         .get(url)
         .header("accept", "application/json")
@@ -125,7 +159,8 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
             if e.is_timeout() {
                 limit("The target did not answer within the time limit")
             } else {
-                upstream("Could not reach the target", None)
+                let stage = transport_stage(&e);
+                Error::new(ErrorKind::Upstream, "Could not reach the target").at(stage)
             }
         })?;
         let status = res.status();
@@ -133,7 +168,7 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
             return Err(upstream("The target answered with a redirect, which is not followed", Some(status.as_u16())));
         }
         if status == 401 || status == 403 {
-            return Err(upstream("The target refused the credential", Some(status.as_u16())));
+            return Err(upstream("The target refused the credential", Some(status.as_u16())).at(Stage::Auth));
         }
         if !status.is_success() || status == 206 {
             return Err(upstream(&format!("The target answered {}", status.as_u16()), Some(status.as_u16())));

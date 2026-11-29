@@ -1,0 +1,357 @@
+{
+  "types": [
+    {
+      "id": "POSTGREST",
+      "label": "PostgREST",
+      "available": true,
+      "fields": [
+        {
+          "key": "target",
+          "type": "url",
+          "required": true
+        }
+      ],
+      "credentials": [
+        "NONE",
+        "BEARER",
+        "API_KEY_HEADER",
+        "API_KEY_QUERY",
+        "BASIC",
+        "CUSTOM_HEADER",
+        "OAUTH2_CLIENT_CREDENTIALS"
+      ],
+      "credentialRequired": false,
+      "test": "http_get",
+      "operation": "HTTP_GET"
+    },
+    {
+      "id": "POSTGRESQL",
+      "label": "PostgreSQL",
+      "available": true,
+      "fields": [
+        {
+          "key": "host",
+          "type": "host",
+          "required": true
+        },
+        {
+          "key": "port",
+          "type": "port",
+          "required": false,
+          "default": 5432
+        },
+        {
+          "key": "database",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "tls",
+          "type": "choice",
+          "required": false,
+          "default": "verify",
+          "choices": [
+            "verify",
+            "require",
+            "disable"
+          ]
+        }
+      ],
+      "credentials": [
+        "USERNAME_PASSWORD"
+      ],
+      "credentialRequired": true,
+      "test": "sql_connect",
+      "operation": "SQL"
+    },
+    {
+      "id": "MYSQL",
+      "label": "MySQL",
+      "available": true,
+      "fields": [
+        {
+          "key": "host",
+          "type": "host",
+          "required": true
+        },
+        {
+          "key": "port",
+          "type": "port",
+          "required": false,
+          "default": 3306
+        },
+        {
+          "key": "database",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "tls",
+          "type": "choice",
+          "required": false,
+          "default": "verify",
+          "choices": [
+            "verify",
+            "require",
+            "disable"
+          ]
+        }
+      ],
+      "credentials": [
+        "USERNAME_PASSWORD"
+      ],
+      "credentialRequired": true,
+      "test": "sql_connect",
+      "operation": "SQL"
+    },
+    {
+      "id": "MARIADB",
+      "label": "MariaDB",
+      "available": true,
+      "fields": [
+        {
+          "key": "host",
+          "type": "host",
+          "required": true
+        },
+        {
+          "key": "port",
+          "type": "port",
+          "required": false,
+          "default": 3306
+        },
+        {
+          "key": "database",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "tls",
+          "type": "choice",
+          "required": false,
+          "default": "verify",
+          "choices": [
+            "verify",
+            "require",
+            "disable"
+          ]
+        }
+      ],
+      "credentials": [
+        "USERNAME_PASSWORD"
+      ],
+      "credentialRequired": true,
+      "test": "sql_connect",
+      "operation": "SQL"
+    },
+    {
+      "id": "SQLITE",
+      "label": "SQLite",
+      "available": true,
+      "fields": [
+        {
+          "key": "path",
+          "type": "path",
+          "required": true
+        }
+      ],
+      "credentials": [],
+      "credentialRequired": false,
+      "test": "sqlite_open",
+      "operation": "SQL"
+    },
+    {
+      "id": "BIGQUERY",
+      "label": "BigQuery",
+      "available": true,
+      "fields": [
+        {
+          "key": "target",
+          "type": "dataset",
+          "required": true
+        }
+      ],
+      "credentials": [
+        "SERVICE_ACCOUNT",
+        "BEARER"
+      ],
+      "credentialRequired": true,
+      "test": "none"
+    },
+    {
+      "id": "SQLSERVER",
+      "label": "Microsoft SQL Server",
+      "available": false,
+      "fields": [],
+      "credentials": [
+        "USERNAME_PASSWORD"
+      ],
+      "credentialRequired": true,
+      "test": "none"
+    },
+    {
+      "id": "MONGODB",
+      "label": "MongoDB",
+      "available": false,
+      "fields": [],
+      "credentials": [
+        "USERNAME_PASSWORD"
+      ],
+      "credentialRequired": true,
+      "test": "none"
+    },
+    {
+      "id": "REDIS",
+      "label": "Redis",
+      "available": false,
+      "fields": [],
+      "credentials": [
+        "USERNAME_PASSWORD"
+      ],
+      "credentialRequired": true,
+      "test": "none"
+    }
+  ],
+  "credentials": [
+    {
+      "kind": "NONE",
+      "fields": []
+    },
+    {
+      "kind": "USERNAME_PASSWORD",
+      "fields": [
+        {
+          "key": "username",
+          "secret": false
+        },
+        {
+          "key": "password",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "kind": "BEARER",
+      "fields": [
+        {
+          "key": "token",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "kind": "CUSTOM_HEADER",
+      "fields": [
+        {
+          "key": "header",
+          "secret": false
+        },
+        {
+          "key": "value",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "kind": "API_KEY_HEADER",
+      "fields": [
+        {
+          "key": "header",
+          "secret": false
+        },
+        {
+          "key": "value",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "kind": "API_KEY_QUERY",
+      "fields": [
+        {
+          "key": "param",
+          "secret": false
+        },
+        {
+          "key": "value",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "kind": "BASIC",
+      "fields": [
+        {
+          "key": "username",
+          "secret": false
+        },
+        {
+          "key": "password",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "kind": "OAUTH2_CLIENT_CREDENTIALS",
+      "fields": [
+        {
+          "key": "tokenUrl",
+          "secret": false
+        },
+        {
+          "key": "clientId",
+          "secret": false
+        },
+        {
+          "key": "clientSecret",
+          "secret": true
+        },
+        {
+          "key": "scope",
+          "secret": false,
+          "optional": true
+        },
+        {
+          "key": "clientAuth",
+          "secret": false,
+          "optional": true
+        }
+      ]
+    },
+    {
+      "kind": "SERVICE_ACCOUNT",
+      "fields": [
+        {
+          "key": "projectId",
+          "secret": false
+        },
+        {
+          "key": "clientEmail",
+          "secret": false
+        },
+        {
+          "key": "privateKey",
+          "secret": true
+        }
+      ]
+    },
+    {
+      "kind": "SSH_KEY",
+      "fields": [
+        {
+          "key": "username",
+          "secret": false
+        },
+        {
+          "key": "privateKey",
+          "secret": true
+        },
+        {
+          "key": "passphrase",
+          "secret": true,
+          "optional": true
+        }
+      ]
+    }
+  ]
+}

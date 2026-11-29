@@ -1,22 +1,28 @@
 //! Datasources, credentials and stored operations of the MIOT dashboard
 //! server, in process. Same JSON bodies, validation and SQLite tables as
-//! `@microboxlabs/miot-dashboard-server`; operations are described in CONTRACT.md.
+//! `@microboxlabs/miot-dashboard-server`, plus database types, standalone
+//! credentials and status; see CONTRACT.md.
 
+pub mod audit;
 mod cipher;
 pub mod credentials;
 pub mod datasources;
 mod error;
 mod net;
+mod oauth;
 pub mod operations;
 mod parse;
+pub mod registry;
 mod run;
+mod sql;
 mod store;
 mod test_connection;
 
+pub use audit::{Actor, Event, EventKind, Health, Problem, State, Subject};
 pub use credentials::{CredentialKind, CredentialSummary};
 pub use datasources::{DataSource, DataSourceKind};
-pub use error::{Error, ErrorKind};
-pub use operations::{Operation, ParameterType};
+pub use error::{Error, ErrorKind, Stage};
+pub use operations::{Operation, OperationKind, ParameterType};
 pub use run::{QueryResult, RunLimits, MAX_BYTES, MAX_COLUMNS, MAX_CONCURRENT, MAX_ROWS, MAX_TIMEOUT};
 pub use store::{Store, MIN_KEY_LENGTH};
 pub use test_connection::ConnectionTest;

@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,22 +19,44 @@ pub enum ErrorKind {
     Limit,
     /// Too many operations running at once.
     Busy,
+    /// The object is still in use, for example a credential named by connections.
+    Conflict,
     /// The local database or the key failed.
     Storage,
 }
 
-/// Messages never contain a secret or a body the target sent.
+/// Where a test or run failed.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Stage {
+    Config,
+    Credential,
+    Dns,
+    Tcp,
+    Tls,
+    Auth,
+    Http,
+    Query,
+    Limit,
+}
+
+/// Messages never contain a secret or a body the target sent. `detail` may
+/// hold the engine's own error text, with secrets removed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error {
     pub kind: ErrorKind,
     pub message: String,
     /// What the target answered, for `Upstream`.
     pub status: Option<u16>,
+    pub stage: Option<Stage>,
+    /// The engine's error code, such as a SQLSTATE or a MySQL error number.
+    pub code: Option<String>,
+    pub detail: Option<String>,
 }
 
 impl Error {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), status: None }
+        Self { kind, message: message.into(), status: None, stage: None, code: None, detail: None }
     }
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Invalid, message)
@@ -43,6 +66,22 @@ impl Error {
     }
     pub(crate) fn storage(e: impl fmt::Display) -> Self {
         Self::new(ErrorKind::Storage, format!("Local database error: {e}"))
+    }
+    pub(crate) fn at(mut self, stage: Stage) -> Self {
+        self.stage = Some(stage);
+        self
+    }
+    pub(crate) fn with_status(mut self, status: u16) -> Self {
+        self.status = Some(status);
+        self
+    }
+    pub(crate) fn with_code(mut self, code: Option<String>) -> Self {
+        self.code = code;
+        self
+    }
+    pub(crate) fn with_detail(mut self, detail: Option<String>) -> Self {
+        self.detail = detail;
+        self
     }
 
     /// Stable snake_case code for tool answers.
@@ -56,6 +95,7 @@ impl Error {
             ErrorKind::Upstream => "upstream",
             ErrorKind::Limit => "limit",
             ErrorKind::Busy => "busy",
+            ErrorKind::Conflict => "conflict",
             ErrorKind::Storage => "storage",
         }
     }

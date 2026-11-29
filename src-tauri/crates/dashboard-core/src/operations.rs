@@ -10,11 +10,23 @@ pub const MAX_PARAMETERS: usize = 100;
 pub const MAX_OPERATIONS: usize = 100;
 pub const MAX_PATH: usize = 1024;
 pub const MAX_URL: usize = 16_384;
+pub const MAX_STATEMENT: usize = 20_000;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperationKind {
     #[serde(rename = "HTTP_GET")]
     HttpGet,
+    #[serde(rename = "SQL")]
+    Sql,
+}
+
+impl OperationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OperationKind::HttpGet => "HTTP_GET",
+            OperationKind::Sql => "SQL",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +78,12 @@ pub struct OperationInput {
     pub description: Option<String>,
     #[serde(default = "yes")]
     pub is_active: bool,
-    pub path: String,
+    /// `HTTP_GET` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `SQL` only: one read-only statement; parameters bind in declaration order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
     #[serde(default)]
@@ -130,8 +147,29 @@ pub fn parse_input(body: &Value) -> Result<OperationInput> {
     if op.name.is_empty() || op.name.chars().count() > 200 {
         return Err(Error::invalid("\"name\" must be a non-empty string of at most 200 characters"));
     }
-    path_segments(&op.path)?;
-    op.path = op.path.trim_start_matches('/').to_string();
+    match op.kind {
+        OperationKind::HttpGet => {
+            if op.statement.is_some() {
+                return Err(Error::invalid("An HTTP_GET operation takes \"path\", not \"statement\""));
+            }
+            let path = op.path.as_deref().ok_or_else(|| Error::invalid("\"path\" is required for HTTP_GET"))?;
+            path_segments(path)?;
+            op.path = Some(path.trim_start_matches('/').to_string());
+        }
+        OperationKind::Sql => {
+            if op.path.is_some() {
+                return Err(Error::invalid("A SQL operation takes \"statement\", not \"path\""));
+            }
+            let statement = op.statement.as_deref().map(str::trim).unwrap_or_default();
+            if statement.is_empty() || statement.chars().count() > MAX_STATEMENT || statement.contains('\0') {
+                return Err(Error::invalid(format!("\"statement\" must be one SQL statement of at most {MAX_STATEMENT} characters")));
+            }
+            if op.isolation.tenant_parameter.is_some() {
+                return Err(Error::invalid("SQL operations take no tenantParameter; scope the data with the database user's grants"));
+            }
+            op.statement = Some(statement.to_string());
+        }
+    }
     if op.parameters.len() > MAX_PARAMETERS {
         return Err(Error::invalid(format!("An operation declares at most {MAX_PARAMETERS} parameters")));
     }
@@ -161,13 +199,10 @@ pub fn parse_input(body: &Value) -> Result<OperationInput> {
     Ok(op)
 }
 
-/// The URL to call: the datasource target, the operation path as segments,
-/// then the parameters as query pairs. Every value is encoded by `url`.
-pub fn request_url(target: &str, op: &OperationInput, tenant: &str, supplied: &Value) -> Result<Url> {
-    let mut url = Url::parse(target).map_err(|_| Error::invalid("The connection URL is not a URL"))?;
-    if url.query().is_some() {
-        return Err(Error::invalid("The connection URL has a query string; operations need a base URL without one"));
-    }
+/// Each declared parameter with its value: the const, the supplied value, or
+/// `None` when it is optional and missing. Fails on undeclared, mistyped,
+/// missing required or changed const values.
+pub fn resolve_values<'a>(op: &'a OperationInput, supplied: &Value) -> Result<Vec<(&'a Parameter, Option<Value>)>> {
     let empty = Map::new();
     let supplied = match supplied {
         Value::Null => &empty,
@@ -177,27 +212,43 @@ pub fn request_url(target: &str, op: &OperationInput, tenant: &str, supplied: &V
     if let Some(k) = supplied.keys().find(|k| !op.parameters.iter().any(|p| &p.name == *k)) {
         return Err(Error::invalid(format!("The operation does not declare a parameter \"{k}\"")));
     }
+    let mut out = Vec::with_capacity(op.parameters.len());
+    for p in &op.parameters {
+        let value = match (&p.constant, supplied.get(&p.name)) {
+            (Some(c), Some(v)) if v != c => return Err(Error::invalid(format!("\"{}\" has a fixed value and cannot be changed", p.name))),
+            (Some(c), _) => c.clone(),
+            (None, Some(Value::Null)) | (None, None) if p.required => return Err(Error::invalid(format!("\"{}\" is required", p.name))),
+            (None, Some(Value::Null)) | (None, None) => {
+                out.push((p, None));
+                continue;
+            }
+            (None, Some(v)) => v.clone(),
+        };
+        if !type_matches(p.kind, &value) {
+            return Err(Error::invalid(format!("\"{}\" must be a {}", p.name, type_name(p.kind))));
+        }
+        out.push((p, Some(value)));
+    }
+    Ok(out)
+}
+
+/// The URL to call: the datasource target, the operation path as segments,
+/// then the parameters as query pairs. Every value is encoded by `url`.
+pub fn request_url(target: &str, op: &OperationInput, tenant: &str, supplied: &Value) -> Result<Url> {
+    let mut url = Url::parse(target).map_err(|_| Error::invalid("The connection URL is not a URL"))?;
+    if url.query().is_some() {
+        return Err(Error::invalid("The connection URL has a query string; operations need a base URL without one"));
+    }
+    let values = resolve_values(op, supplied)?;
+    let path = op.path.as_deref().ok_or_else(|| Error::invalid("The operation has no path"))?;
     url.path_segments_mut()
         .map_err(|_| Error::invalid("The connection URL cannot take a path"))?
         .pop_if_empty()
-        .extend(path_segments(&op.path)?);
+        .extend(path_segments(path)?);
     {
         let mut query = url.query_pairs_mut();
-        for p in &op.parameters {
-            let value = match (&p.constant, supplied.get(&p.name)) {
-                (Some(c), Some(v)) if v != c => {
-                    return Err(Error::invalid(format!("\"{}\" has a fixed value and cannot be changed", p.name)))
-                }
-                (Some(c), _) => c,
-                (None, Some(Value::Null)) | (None, None) if p.required => {
-                    return Err(Error::invalid(format!("\"{}\" is required", p.name)))
-                }
-                (None, Some(Value::Null)) | (None, None) => continue,
-                (None, Some(v)) => v,
-            };
-            if !type_matches(p.kind, value) {
-                return Err(Error::invalid(format!("\"{}\" must be a {}", p.name, type_name(p.kind))));
-            }
+        for (p, value) in &values {
+            let Some(value) = value else { continue };
             let text = match value {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
@@ -242,7 +293,7 @@ mod tests {
         for path in ["", "../admin", "a/../b", "a?x=1", "a#b", "https://evil.example/x", "a//b", "a b", "%2e%2e"] {
             assert!(parse_input(&json!({ "name": "x", "kind": "HTTP_GET", "path": path })).is_err(), "{path}");
         }
-        assert_eq!(parse_input(&json!({ "name": "x", "kind": "HTTP_GET", "path": "/rpc/f" })).unwrap().path, "rpc/f");
+        assert_eq!(parse_input(&json!({ "name": "x", "kind": "HTTP_GET", "path": "/rpc/f" })).unwrap().path.as_deref(), Some("rpc/f"));
     }
 
     #[test]
@@ -274,6 +325,21 @@ mod tests {
         assert!(request_url("https://data.example.com/rest/v1", &o, "local", &json!({ "q": "x", "other": 1 })).is_err());
         assert!(request_url("https://data.example.com/rest/v1", &o, "local", &json!({ "q": 1 })).is_err());
         assert!(request_url("https://data.example.com/rest/v1?apikey=x", &o, "local", &json!({ "q": "x" })).is_err());
+    }
+
+    #[test]
+    fn sql_operations_take_a_statement_only() {
+        let sql = |b: Value| parse_input(&b);
+        let ok = sql(json!({ "name": "x", "kind": "SQL", "statement": "  select * from t where id = $1 ", "parameters": [{ "name": "id", "type": "number" }] })).unwrap();
+        assert_eq!(ok.statement.as_deref(), Some("select * from t where id = $1"));
+        assert!(sql(json!({ "name": "x", "kind": "SQL", "statement": "select 1", "path": "a" })).is_err());
+        assert!(sql(json!({ "name": "x", "kind": "SQL", "statement": " " })).is_err());
+        assert!(sql(json!({ "name": "x", "kind": "SQL", "statement": "select 1", "isolation": { "tenantParameter": "t" } })).is_err());
+        assert!(sql(json!({ "name": "x", "kind": "HTTP_GET", "path": "a", "statement": "select 1" })).is_err());
+        assert!(sql(json!({ "name": "x", "kind": "HTTP_GET" })).is_err());
+        let values = resolve_values(&ok, &json!({})).unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].1, None);
     }
 
     #[test]
