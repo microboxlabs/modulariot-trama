@@ -168,6 +168,19 @@ pub fn all() -> Vec<Tool> {
             }),
             false,
         ),
+        Tool::new(
+            "board_delete",
+            "Permanently delete one board from the open project when the person explicitly asks. Read it with board_get first and pass its revision as ifMatch.",
+            schema(json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID },
+                    "ifMatch": { "type": "string", "description": "The revision from board_get." }
+                },
+                "required": ["boardId", "ifMatch"],
+                "additionalProperties": false
+            })),
+        ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
         tool(
             "board_snapshot",
             "Render a board (or a region of it) to a PNG image so you can check your layout. Returns the image and the world rectangle it shows.",
