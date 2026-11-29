@@ -29,23 +29,28 @@ function initialValues(type: ConnectionType, existing?: Connection): Fields {
   return out;
 }
 
+function settingValue(f: TypeField, raw: string): string | number | null {
+  if (f.type !== "port") return raw;
+  const port = Number(raw);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
 /** The type's fields as `target` or `settings`, or a message about the first bad one. */
 export function locationFrom(type: ConnectionType, values: Fields): { target?: string; settings?: Settings } | string {
   const settings: Settings = {};
   let target: string | undefined;
   for (const f of type.fields) {
     const raw = (values[f.key] ?? "").trim();
-    if (f.key === "caCert" && !verifiesCertificate(values.tls)) continue;
-    if (!raw) {
-      if (f.required) return `Falta «${f.label}».`;
+    const hidden = f.key === "caCert" && !verifiesCertificate(values.tls);
+    if (!raw && f.required) return `Falta «${f.label}».`;
+    if (hidden || !raw) continue;
+    if (f.key === "target") {
+      target = raw;
       continue;
     }
-    if (f.key === "target") target = raw;
-    else if (f.type === "port") {
-      const port = Number(raw);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) return "El puerto va de 1 a 65535.";
-      settings[f.key] = port;
-    } else settings[f.key] = raw;
+    const value = settingValue(f, raw);
+    if (value === null) return "El puerto va de 1 a 65535.";
+    settings[f.key] = value;
   }
   return type.fields.some((f) => f.key !== "target") ? { settings } : { target };
 }
@@ -114,6 +119,11 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const pickKind = (k: CredentialKind) => {
+    setNewKind(k);
+    setSecret({});
+  };
 
   const linked = pick.mode === "use" ? compatible.find((c) => c.ref === pick.ref) : undefined;
 
@@ -256,7 +266,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
           </div>
           {pick.mode === "new" && (
             <>
-              {accepted.length > 1 && <Gallery compact items={kindItems(accepted)} label="Tipo de credencial" selected={newKind} onPick={(k) => (setNewKind(k), setSecret({}))} />}
+              {accepted.length > 1 && <Gallery compact items={kindItems(accepted)} label="Tipo de credencial" selected={newKind} onPick={pickKind} />}
               <CredentialFields kind={newKind} fields={secret} onChange={setSecret} />
             </>
           )}
