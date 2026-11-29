@@ -1,14 +1,17 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { dropUnusedQueries, isLive, type LiveNode } from "../../board/document";
+import { dropUnusedQueries, isLive, isQueryNode, type BoardDoc, type LiveNode, type QueryNode } from "../../board/document";
 import { kindOf, KINDS, mapSpec } from "../../board/kinds";
 import { describeLive } from "../../board/live";
+import { isExpanded, queryTitle, sourceOf } from "../../board/query";
+import { metaLine } from "../../board/querynode";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
-import type { LiveClient } from "../../live/client";
+import { shownStatus, type LiveClient } from "../../live/client";
 import { Menu, type MenuEntry } from "../Menu";
-import { useConnections, useOperations } from "./catalog";
-import { QueryChip } from "./QueryChip";
+import { compatible } from "./catalog";
+import { ConnectionPicker } from "./ConnectionPicker";
+import { addView, QueryEditor, togglePause } from "./QueryEditor";
 import "./live.css";
 
 interface Props {
@@ -20,41 +23,72 @@ interface Props {
   onToast: (message: string) => void;
 }
 
-function Chip(props: Readonly<Omit<React.ComponentProps<typeof QueryChip>, "connection" | "operation"> & { connections: ReturnType<typeof useConnections>["list"] }>) {
-  const { connections, ...rest } = props;
-  const ops = useOperations(props.query?.connectionId);
-  return <QueryChip {...rest} connection={connections?.find((c) => c.id === props.query?.connectionId)} operation={ops?.find((o) => o.id === props.query?.operationId)} />;
+const FoldIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 10l4-4l4 4" />
+  </svg>
+);
+
+function removeNode(store: BoardStore, id: string) {
+  store.edit((d) => {
+    delete d.nodes[id];
+    for (const [eid, e] of Object.entries(d.edges)) if (e.from === id || e.to === id) delete d.edges[eid];
+    dropUnusedQueries(d);
+  });
 }
 
-/** Chips, the node menu and a text list of the live nodes of the open board. */
+function QueryOverlay({ n, doc, store, view, live }: Readonly<{ n: QueryNode; doc: BoardDoc; store: BoardStore; view: BoardView; live: LiveClient }>) {
+  const q = doc.queries[n.queryId];
+  if (!q) return null;
+  const open = isExpanded(n);
+  const missing = !!live.connections && !live.connections.some((c) => c.id === q.connectionId);
+  if (!open && !missing) return null;
+  return (
+    <div className={open ? "qnode open" : "qnode"} data-node={n.id}>
+      {open ? (
+        <>
+          <button className="qn-fold" onClick={() => view.toggleQuery(n.id, false)} aria-label="Plegar la consulta" title="Plegar">
+            <FoldIcon />
+          </button>
+          <QueryEditor store={store} view={view} live={live} nodeId={n.id} queryId={n.queryId} query={q} state={live.state(n.queryId)} />
+        </>
+      ) : (
+        <div className="qn-pill-pick">
+          <ConnectionPicker store={store} live={live} queryId={n.queryId} query={q} options={compatible(live.connections, q.kind)} compact />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
 export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
-  const { list: connections } = useConnections();
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const toggle = (id: string) => setOpen((s) => {
-    const next = new Set(s);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  });
 
   useEffect(() => {
     view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
-    view.onNodeOpen = toggle;
+    view.onNodeOpen = onEdit;
+    view.connectionOf = (id) => {
+      const list = live.connections;
+      if (!list) return undefined;
+      const c = list.find((x) => x.id === id);
+      return c ? { name: c.name, type: c.type } : null;
+    };
     return () => {
       view.onNodeMenu = null;
       view.onNodeOpen = null;
     };
-  }, [view]);
+  }, [view, live, onEdit]);
   useLayoutEffect(() => view.refreshOverlays());
 
-  const nodes = Object.values(doc.nodes).filter(isLive);
+  const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
+  const views = Object.values(doc.nodes).filter(isLive);
   const menuNode = menu ? doc.nodes[menu.id] : undefined;
 
   const changeKind = (n: LiveNode, kindId: string) => {
-    const state = live.state(n.queryId);
+    const state = live.state(sourceOf(doc, n.id)?.queryId);
     const from = view.liveEntry(n.id)?.spec ?? n.view.spec;
     const r = mapSpec(from, kindId, state?.reading);
     if ("problem" in r) {
@@ -67,45 +101,54 @@ export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Reado
     });
   };
 
-  const items = (n: LiveNode): MenuEntry[] => {
-    const paused = !!live.state(n.queryId)?.paused;
+  const viewItems = (n: LiveNode): MenuEntry[] => [
+    { heading: "Ver como" },
+    ...KINDS.map((k) => ({ label: k.label, aside: n.view.kind === k.id ? "Actual" : undefined, run: () => changeKind(n, k.id), disabled: n.view.kind === k.id })),
+    "sep",
+    { label: "Columnas y etiqueta…", run: () => onEdit(n.id) },
+    "sep",
+    { label: "Eliminar vista", run: () => removeNode(store, n.id) },
+  ];
+
+  const queryItems = (n: QueryNode): MenuEntry[] => {
+    const q = doc.queries[n.queryId];
     return [
-      { heading: "Ver como" },
-      ...KINDS.map((k) => ({ label: k.label, aside: n.view.kind === k.id ? "Actual" : undefined, run: () => changeKind(n, k.id), disabled: n.view.kind === k.id })),
+      { label: isExpanded(n) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(n.id) },
+      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: shownStatus(live.state(n.queryId)) === "sin_definir" },
+      { label: q?.paused ? "Reanudar" : "Pausar", run: () => togglePause(store, n.queryId) },
+      { label: "Agregar vista", run: () => addView(store, view, n.id, live.state(n.queryId)?.reading) },
       "sep",
-      { label: "Columnas y etiqueta…", run: () => onEdit(n.id) },
-      { label: open.has(n.id) ? "Ocultar consulta" : "Mostrar consulta", run: () => toggle(n.id) },
-      { label: "Actualizar ahora", run: () => live.refresh(n.queryId) },
-      { label: paused ? "Reanudar" : "Pausar", run: () => live.pause(n.queryId, !paused) },
-      "sep",
-      {
-        label: "Eliminar nodo",
-        run: () =>
-          store.edit((d) => {
-            delete d.nodes[n.id];
-            for (const [id, e] of Object.entries(d.edges)) if (e.from === n.id || e.to === n.id) delete d.edges[id];
-            dropUnusedQueries(d);
-          }),
-      },
+      { label: "Eliminar consulta", hint: "Sus vistas quedan sin consulta", run: () => removeNode(store, n.id) },
     ];
   };
+
+  let items: MenuEntry[] | null = null;
+  if (isQueryNode(menuNode)) items = queryItems(menuNode);
+  else if (isLive(menuNode)) items = viewItems(menuNode);
 
   return (
     <>
       {createPortal(
-        nodes.map((n) => (
-          <Chip key={n.id} node={n} query={doc.queries[n.queryId]} state={live.state(n.queryId)} connections={connections}
-            expanded={open.has(n.id)} onToggle={() => toggle(n.id)} store={store} live={live} />
-        )),
+        queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} />),
         overlay,
       )}
-      {menu && isLive(menuNode) && (
-        <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 360) }}>
-          <Menu label="Nodo vivo" items={items(menuNode)} onClose={() => setMenu(null)} />
+      {menu && items && (
+        <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 320) }}>
+          <Menu label={isQueryNode(menuNode) ? "Consulta" : "Vista"} items={items} onClose={() => setMenu(null)} />
         </div>
       )}
-      <ul className="sr-only" aria-label="Nodos vivos">
-        {nodes.map((n) => <li key={n.id}>{describeLive(n, live.state(n.queryId), view.liveEntry(n.id))}</li>)}
+      <ul className="sr-only" aria-label="Consultas y vistas">
+        {queryNodes.map((n) => {
+          const q = doc.queries[n.queryId];
+          const state = live.state(n.queryId);
+          const connection = live.connections?.find((c) => c.id === q?.connectionId);
+          const meta = metaLine({ connection: connection && { name: connection.name, type: connection.type }, status: shownStatus(state), state, now: Date.now(), query: q });
+          return <li key={n.id}>Consulta «{queryTitle(q)}»: {meta}</li>;
+        })}
+        {views.map((n) => {
+          const source = sourceOf(doc, n.id);
+          return <li key={n.id}>{describeLive(n, live.state(source?.queryId), view.liveEntry(n.id), !source)}</li>;
+        })}
       </ul>
     </>
   );

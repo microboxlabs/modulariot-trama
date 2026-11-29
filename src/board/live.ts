@@ -46,9 +46,11 @@ function stateTail(status: LiveStatus, state: QueryState | undefined): string {
 }
 
 /** Text for the agent and assistive tech: the kind's summary plus the state when it is not live. */
-export function describeLive(n: LiveNode, state: QueryState | undefined, entry?: LiveEntry): string {
+export function describeLive(n: LiveNode, state: QueryState | undefined, entry?: LiveEntry, unbound = false): string {
   const e = entry ?? syncEntry(undefined, n, state?.reading, 0);
-  if (!e.kind || !e.spec) return `Nodo vivo con una vista inválida: ${e.problem ?? n.view.kind}.`;
+  const name = e.kind?.label ?? "Vista";
+  if (unbound) return `${name}: sin consulta; conéctala a un nodo de consulta.`;
+  if (!e.kind || !e.spec) return `${name} sin columnas elegidas: ${e.problem ?? n.view.kind}.`;
   const tail = stateTail(shownStatus(state), state);
   if (!e.reading) return `${e.kind.label} «${e.kind.title(e.spec)}»: sin lectura todavía.${tail}`;
   return e.kind.summary(e.model, e.spec) + tail;
@@ -57,13 +59,15 @@ export function describeLive(n: LiveNode, state: QueryState | undefined, entry?:
 function colorOf(s: LiveStatus): string {
   if (s === "vivo") return THEME.ok;
   if (s === "atrasado") return THEME.accent;
-  if (s === "error" || s === "falta_credencial") return THEME.danger;
+  if (s === "error" || s === "falta_credencial" || s === "falta_conexion") return THEME.danger;
   return THEME.faint;
 }
 
 function waitingText(status: LiveStatus, state: QueryState | undefined): string {
   if (status === "cargando") return "Cargando…";
   if (status === "falta_credencial") return "Falta la credencial de la conexión";
+  if (status === "falta_conexion") return "Falta la conexión en este equipo";
+  if (status === "sin_definir") return "La consulta está sin definir";
   return state?.error?.message ?? STATUS_LABEL[status];
 }
 
@@ -76,6 +80,8 @@ export interface LiveDraw {
   dt: number;
   reduced: boolean;
   hover: { x: number; y: number } | null;
+  /** No query node feeds the view. */
+  unbound?: boolean;
 }
 
 export function lodAt(k: number): Lod {
@@ -146,7 +152,7 @@ function statusText(status: LiveStatus, state: QueryState | undefined): string {
 
 /** Title, state label and dot in near view. */
 function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw): boolean {
-  const title = e.kind && e.spec ? e.kind.title(e.spec) : "Vista inválida";
+  const title = e.kind && e.spec ? e.kind.title(e.spec) : (e.kind?.label ?? "Vista");
   let right = o.w - 26;
   ctx.textBaseline = "middle";
   if (status !== "vivo") {
@@ -167,8 +173,12 @@ function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
 export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: QueryState | undefined, o: LiveDraw): boolean {
   const f = frameOf(o);
   const status = shownStatus(state);
-  if (status === "sin_conexion") dashedBorder(ctx, o);
+  if (status === "sin_conexion" || o.unbound) dashedBorder(ctx, o);
   if (o.k * 12 < 4) return drawTiny(ctx, status, o, e.changedAt);
+  if (o.unbound) {
+    message(ctx, "Sin consulta: conecta un nodo de consulta", 0, 0, o.w, o.h, f.lod === "far" ? clamp(o.h * 0.08, 12, 32) : 12);
+    return false;
+  }
 
   let busy: boolean;
   if (f.lod === "near") busy = drawHeader(ctx, e, status, state, o);
@@ -178,7 +188,9 @@ export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: Que
   }
 
   if (!e.kind || !e.spec) {
-    message(ctx, e.problem ? `Vista inválida: ${e.problem}` : "Vista desconocida", f.body.x, f.body.y, f.body.w, f.body.h);
+    let text = "Vista desconocida";
+    if (e.kind) text = state?.reading ? "Elige las columnas en el menú del nodo" : "Ejecuta la consulta para elegir columnas";
+    message(ctx, text, f.body.x, f.body.y, f.body.w, f.body.h);
     return busy;
   }
   if (!e.reading) {

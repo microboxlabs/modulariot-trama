@@ -20,7 +20,7 @@ export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast 
 
   useEffect(() => {
     const v = new BoardView(canvasRef.current!, store, onZoom);
-    v.overlay = overlayRef.current;
+    v.setOverlay(overlayRef.current);
     v.setLive(live);
     viewRef.current = v;
     setView(v);

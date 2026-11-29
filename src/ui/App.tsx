@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { emptyBoard, isActiveBoard, type BoardDoc, type BoardSummary } from "../board/document";
+import { emptyBoard, isActiveBoard, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
@@ -25,7 +25,10 @@ import { Shortcuts } from "./Shortcuts";
 import { FolderIcon, HomeIcon, PlusIcon, SearchIcon } from "./icons";
 import { createTransport, LiveClient } from "../live/client";
 import { localServer } from "../dashboard/server";
-import { LiveNodeDialog } from "./live/LiveNodeDialog";
+import { emptyQuery, resolveLegacy } from "../board/query";
+import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
+import { RemapDialog } from "./live/RemapDialog";
+import { ViewDialog } from "./live/ViewDialog";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -297,10 +300,33 @@ function Workspace({
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const visibleBoard = doc?.id;
-  const live = useMemo(() => LiveClient.create(createTransport(desktop)), [desktop]);
+  const live = useMemo(() => LiveClient.create(createTransport(desktop), () => localServer().listConnections()), [desktop]);
   useEffect(() => () => live.dispose(), [live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
-  const [liveDialog, setLiveDialog] = useState<{ nodeId?: string } | null>(null);
+  const [viewDialog, setViewDialog] = useState<string | null>(null);
+  const [remapping, setRemapping] = useState(false);
+  const migrate = useCallback(
+    (board: BoardDoc) =>
+      resolveLegacy(board, {
+        connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
+        operations: (id) => operationsOf(localServer(), id),
+      }),
+    [],
+  );
+  const newLive = useCallback(async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    await live.reloadConnections();
+    const start = startConnection(live.connections);
+    if (!start) {
+      setToast("Primero crea una conexión en Ajustes › Conexiones.");
+      setSettings("conexiones");
+      return;
+    }
+    rememberConnection(start.id);
+    view.addQueryWithView(newId("q"), emptyQuery(start.id, kindOfConnection(start)!), { kind: "timeseries", spec: {} });
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".qnode.open [data-query-text]")?.focus());
+  }, [live]);
   useEffect(() => {
     if (!boards.length) return;
     setHistory((previous) => {
@@ -381,9 +407,12 @@ function Workspace({
       if (storeRef.current?.get().id === id) return storeRef.current;
       if (deletingBoards.current.has(id)) throw new Error("La pizarra se está eliminando.");
       await flushRef.current();
-      return show(new BoardStore(await storage.load(id)));
+      const loaded = await storage.load(id);
+      const board = await migrate(loaded);
+      if (board !== loaded) await storage.save(board);
+      return show(new BoardStore(board));
     },
-    [storage, show],
+    [storage, show, migrate],
   );
 
   const showNew = useCallback(
@@ -464,7 +493,7 @@ function Workspace({
         project: () => ({ id: project.id, name: project.name, path: project.path }),
         projectAt: (dir) => projectAt(projects, dir),
         current: () => storeRef.current,
-        load: (id) => storage.load(id),
+        load: async (id) => migrate(await storage.load(id)),
         remove: removeBoard,
         save: async (doc) => {
           await storage.save(doc);
@@ -473,7 +502,7 @@ function Workspace({
         open: openBoard,
         show: showNew,
         onCall: (agent, tool) => activity.call(agent, tool),
-        operations: (connectionId) => localServer().listOperations(connectionId),
+        connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         liveRead: (query) => live.read(query),
         onEdit: ({ agent, boardId, summary, touched }) => {
           activity.edit(agent, boardId, summary);
@@ -491,7 +520,7 @@ function Workspace({
           );
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, live],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, live, migrate],
   );
 
   useEffect(() => {
@@ -827,7 +856,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} onZoom={setZoom} viewRef={viewRef} onEditLive={(nodeId) => setLiveDialog({ nodeId })} onToast={setToast} />}
+        {store && <BoardCanvas store={store} live={live} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -916,7 +945,8 @@ function Workspace({
             draft={draft}
             onDraft={setDraft}
             onNewNote={() => viewRef.current?.addNoteAtCenter()}
-            onNewLive={() => setLiveDialog({})}
+            onNewLive={() => void newLive()}
+            onRemap={doc && Object.keys(doc.queries).length ? () => setRemapping(true) : undefined}
             onNewBoard={create}
             onConnect={(prompt) => {
               if (anyConnected && !prompt) {
@@ -1030,11 +1060,13 @@ function Workspace({
             setPending("");
             setOnboarding("open");
           }}
-          initial={settings} onClose={() => setSettings(null)} />}
+          initial={settings} onClose={() => {
+            setSettings(null);
+            void live.reloadConnections();
+          }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
-      {liveDialog && store && viewRef.current && (
-        <LiveNodeDialog store={store} view={viewRef.current} nodeId={liveDialog.nodeId} onClose={() => setLiveDialog(null)} />
-      )}
+      {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
+      {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
     </div>
   );
 }

@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { emptyQuery } from "../../board/query";
+import { simulatedServer } from "../../dashboard/simulated";
+import { compatible, operationsOf } from "./catalog";
+import { differs, draftOf, partsOf } from "./draft";
+
+describe("stored operations for a query node", () => {
+  it("lists an operation saved after the first read of the same connection", async () => {
+    const server = simulatedServer({ fixtures: true });
+    const [pg] = (await server.listConnections()).filter((c) => c.type === "POSTGRESQL" && c.id === "sim-sensores");
+    const before = await operationsOf(server, pg.id);
+    expect(before.some((o) => o.name === "Treatments")).toBe(false);
+    await server.saveOperation(pg.id, "treatments", { name: "Treatments", kind: "SQL", statement: "select id from treatments" });
+    const after = await operationsOf(server, pg.id);
+    expect(after.find((o) => o.id === "treatments")).toMatchObject({ name: "Treatments", kind: "SQL", statement: "select id from treatments" });
+  });
+
+  it("offers only connections of the query's kind", async () => {
+    const list = await simulatedServer({ fixtures: true }).listConnections();
+    expect(compatible(list, "SQL").every((c) => c.type !== "POSTGREST" && c.type !== "BIGQUERY")).toBe(true);
+    expect(compatible(list, "HTTP_GET").map((c) => c.type)).toEqual(expect.arrayContaining(["POSTGREST"]));
+  });
+});
+
+describe("query drafts", () => {
+  const q = { ...emptyQuery("c", "SQL"), statement: "select $1::int as v", parameters: [{ name: "n", type: "number" as const, required: true, value: 3 }] };
+
+  it("round-trips a query and sees no change until the text or a value changes", () => {
+    const d = draftOf(q);
+    expect(differs(q, partsOf("SQL", d))).toBe(false);
+    expect(differs(q, partsOf("SQL", { ...d, text: "select 2" }))).toBe(true);
+    expect(differs(q, partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "4" }] }))).toBe(true);
+  });
+
+  it("explains the first problem instead of running", () => {
+    const d = draftOf(q);
+    expect(partsOf("SQL", { ...d, text: " " })).toBe("Escribe una consulta SQL.");
+    expect(partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "tres" }] })).toMatch(/no es un número/);
+    expect(partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "" }] })).toMatch(/obligatorio/);
+    expect(partsOf("SQL", { ...d, params: [d.params[0], { ...d.params[0], key: "x" }] })).toMatch(/dos veces/);
+  });
+});

@@ -1,9 +1,12 @@
 import { FONT, THEME, THEME_EVENT } from "../theme";
 import { copySelection, instantiate, type Clip } from "./clipboard";
-import type { LiveClient } from "../live/client";
-import { dropUnusedQueries, isLive, newId, noteNode, topZ, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
+import { shownStatus, type LiveClient } from "../live/client";
+import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
 import { drawLive, lodAt, syncEntry, type LiveEntry } from "./live";
 import { kindOf } from "./kinds";
+import { fitView } from "./kinds/fit";
+import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
+import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint } from "./edges";
 import {
@@ -206,10 +209,12 @@ export class BoardView {
   private frameDt = 0.016;
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
-  /** A live node asked for its menu (right click) at client coordinates. */
+  /** A query or view node asked for its menu (right click) at client coordinates. */
   onNodeMenu: ((id: string, x: number, y: number) => void) | null = null;
-  /** A live node was double-clicked or opened with Enter. */
+  /** A view node was double-clicked or opened with Enter. */
   onNodeOpen: ((id: string) => void) | null = null;
+  /** Connection name and type by id; null when the id does not exist here, undefined while unknown. */
+  connectionOf: (id: string) => { name: string; type: string } | null | undefined = () => undefined;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -223,6 +228,8 @@ export class BoardView {
       signal: this.abort.signal,
     });
     window.addEventListener(THEME_EVENT, () => this.invalidate(), { signal: this.abort.signal });
+    const offLogo = onLogoLoad(() => this.invalidate());
+    this.abort.signal.addEventListener("abort", offLogo);
     this.editor = this.createEditor();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -420,28 +427,91 @@ export class BoardView {
     this.startEdit(id);
   }
 
-  /** Adds a live node at the centre of the view, with its query when it is new to the board. */
-  addLiveNode(queryId: string, query: BoardQuery | null, view: LiveView): string {
-    const kind = kindOf(view.kind);
-    const size = kind?.size ?? { w: 360, h: 220 };
-    const c = this.toWorld(this.w / 2, this.h / 2);
-    const spot = { x: Math.round(c.x - size.w / 2), y: Math.round(c.y - size.h / 2), w: size.w, h: size.h };
-    const others = Object.values(this.store.get().nodes);
+  /** A free spot for a rect near (x, y), moving right past the nodes it would overlap. */
+  private freeSpot(rect: Rect, doc: BoardDoc): Rect {
+    const spot = { ...rect };
+    const others = Object.values(doc.nodes);
     for (let i = 0; i < 50; i++) {
       const hit = others.find((n) => intersects(n, { x: spot.x - 20, y: spot.y - 20, w: spot.w + 40, h: spot.h + 40 }));
       if (!hit) break;
       spot.x = hit.x + hit.w + 40;
     }
+    return spot;
+  }
+
+  /** Adds an open query node and one view connected to it at the centre of the view, as one step. */
+  addQueryWithView(queryId: string, query: BoardQuery, view: LiveView): { queryNode: string; view: string } {
+    const size = kindOf(view.kind)?.size ?? { w: 360, h: 220 };
+    const c = this.toWorld(this.w / 2, this.h / 2);
+    const total = { x: c.x - (OPEN.w + VIEW_GAP + size.w) / 2, y: c.y - OPEN.h / 2, w: OPEN.w + VIEW_GAP + size.w, h: OPEN.h };
+    const spot = this.freeSpot(total, this.store.get());
+    const ids = { queryNode: "", view: "" };
+    this.store.edit((d) => {
+      d.queries[queryId] = query;
+      const q = queryNode(queryId, spot.x, spot.y, topZ(d) + 1, true);
+      const v = viewNode(view, spot.x + q.w + VIEW_GAP, spot.y, size.w, size.h, topZ(d) + 2);
+      d.nodes[q.id] = q;
+      d.nodes[v.id] = v;
+      const e = newId("e");
+      d.edges[e] = { id: e, from: q.id, to: v.id };
+      ids.queryNode = q.id;
+      ids.view = v.id;
+    });
+    this.selectOnly([ids.queryNode]);
+    this.focusNode(ids.queryNode, true);
+    return ids;
+  }
+
+  /** Adds another view of a query node, below its other views. */
+  addView(queryNodeId: string, view: LiveView): string {
+    const doc = this.store.get();
+    const source = doc.nodes[queryNodeId];
+    if (!isQueryNode(source)) return "";
+    const size = kindOf(view.kind)?.size ?? { w: 360, h: 220 };
+    const spot = nextViewSpot(doc, source, size);
     let id = "";
     this.store.edit((d) => {
-      if (query) d.queries[queryId] = query;
-      id = newId("n");
-      d.nodes[id] = { id, kind: "live", ...spot, z: topZ(d) + 1, spec: {}, queryId, view };
+      const v = viewNode(view, spot.x, spot.y, spot.w, spot.h, topZ(d) + 1);
+      d.nodes[v.id] = v;
+      const e = newId("e");
+      d.edges[e] = { id: e, from: queryNodeId, to: v.id };
+      id = v.id;
     });
     this.follow([id]);
     this.selectOnly([id]);
     this.invalidate();
     return id;
+  }
+
+  /** Opens or folds a query node; opening it at a small zoom flies to a readable one. */
+  toggleQuery(id: string, open?: boolean) {
+    const n = this.store.get().nodes[id];
+    if (!isQueryNode(n)) return;
+    const next = open ?? !isExpanded(n);
+    this.store.edit((d) => setExpanded(d.nodes[id], next));
+    if (next) this.focusNode(id, false);
+  }
+
+  /** Brings a node to a zoom where its editor reads well, unless it already does. */
+  focusNode(id: string, always: boolean) {
+    const n = this.store.get().nodes[id];
+    if (!n || !this.w) return;
+    const fits = n.w * this.cam.k <= this.w - 80 && n.h * this.cam.k <= this.h - 80;
+    if (!always && this.cam.k >= 0.85 && fits) return;
+    const k = clamp(Math.min(1, (this.w - 120) / n.w, (this.h - 120) / n.h), READABLE_K, 1);
+    const cx = n.x + n.w / 2;
+    const cy = n.y + n.h / 2;
+    this.zoomTarget = null;
+    this.vel = { x: 0, y: 0 };
+    if (this.reduced) {
+      this.flight = null;
+      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
+      this.onZoom(Math.round(k * 100));
+    } else {
+      const from = this.toWorld(this.w / 2, this.h / 2);
+      this.flight = planFlight([from.x, from.y, this.w / this.cam.k], [cx, cy, this.w / k], now());
+    }
+    this.invalidate();
   }
 
   /** The drawing state of a live node, with its parsed spec and model. */
@@ -579,6 +649,12 @@ export class BoardView {
     return this.store.get().nodes[id] ?? null;
   }
 
+  /** The only selected node, when it can be resized: a folded query node keeps its size. */
+  private resizable(): BoardNode | null {
+    const one = this.single();
+    return one && !(one.kind === "query" && !isExpanded(one)) ? one : null;
+  }
+
   /** The note whose connection ports are live: the hovered one, else the only selected one. */
   private portNode(): BoardNode | null {
     if (this.editingId) return null;
@@ -624,7 +700,7 @@ export class BoardView {
       return;
     }
     const k = this.cam.k;
-    const one = this.single();
+    const one = this.resizable();
     const corner = one ? hitCorner(one, p, CORNER_TOL / k) : null;
     if (corner) {
       this.setHover(one!.id, null, null);
@@ -668,6 +744,10 @@ export class BoardView {
         const p = this.local(e);
         const w = this.toWorld(p.x, p.y);
         const hit = topHit(this.sorted(), w);
+        if (hit && isQueryNode(hit)) {
+          this.toggleQuery(hit.id);
+          return;
+        }
         if (hit && isLive(hit)) {
           this.onNodeOpen?.(hit.id);
           return;
@@ -688,59 +768,19 @@ export class BoardView {
       opts,
     );
 
-    c.addEventListener(
-      "wheel",
-      (e) => {
-        e.preventDefault();
-        this.lastInput = now();
-        const p = this.local(e);
-        const lines = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? this.h : 1;
-        const trackpad =
-          e.deltaMode === 0 &&
-          (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
-        if (e.ctrlKey || e.metaKey) {
-          this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * lines * 0.0105));
-        } else if (trackpad) {
-          this.stopCamera();
-          this.cam.x -= e.deltaX;
-          this.cam.y -= e.deltaY;
-          this.invalidate();
-        } else {
-          this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * lines * 0.0016));
-        }
-      },
-      { passive: false, signal: this.abort.signal },
-    );
+    c.addEventListener("wheel", (e) => this.wheel(e), { passive: false, signal: this.abort.signal });
 
     // WebKit (Safari and the macOS desktop shell) reports a trackpad pinch as
     // gesture events, not as ctrl+wheel.
-    c.addEventListener(
-      "gesturestart",
-      (e) => {
-        e.preventDefault();
-        this.stopCamera();
-        this.gestureK = this.cam.k;
-      },
-      opts,
-    );
-    c.addEventListener(
-      "gesturechange",
-      (e) => {
-        e.preventDefault();
-        const g = e as Event & { scale: number; clientX: number; clientY: number };
-        const p = this.local(g);
-        this.setZoom(p.x, p.y, this.gestureK * g.scale);
-        this.invalidate();
-      },
-      opts,
-    );
+    c.addEventListener("gesturestart", (e) => this.gestureStart(e), opts);
+    c.addEventListener("gesturechange", (e) => this.gestureChange(e), opts);
     c.addEventListener(
       "contextmenu",
       (e) => {
         e.preventDefault();
         const p = this.local(e);
         const hit = topHit(this.sorted(), this.toWorld(p.x, p.y));
-        if (!hit || !isLive(hit)) return;
+        if (!hit || !(isLive(hit) || isQueryNode(hit))) return;
         this.selectOnly([hit.id]);
         this.invalidate();
         this.onNodeMenu?.(hit.id, e.clientX, e.clientY);
@@ -761,6 +801,58 @@ export class BoardView {
     window.addEventListener("blur", () => (this.space = false), opts);
   }
 
+  /** Lets wheel and pinch over the node overlays move the board, except inside a field that scrolls. */
+  setOverlay(el: HTMLElement | null) {
+    this.overlay = el;
+    if (!el) return;
+    const opts = { signal: this.abort.signal };
+    el.addEventListener(
+      "wheel",
+      (e) => {
+        const inside = e.target instanceof Element ? e.target.closest("[data-scroll]") : null;
+        if (inside && !e.ctrlKey && !e.metaKey && inside.scrollHeight > inside.clientHeight) return;
+        this.wheel(e);
+      },
+      { passive: false, signal: this.abort.signal },
+    );
+    el.addEventListener("gesturestart", (e) => this.gestureStart(e), opts);
+    el.addEventListener("gesturechange", (e) => this.gestureChange(e), opts);
+  }
+
+  private gestureStart(e: Event) {
+    e.preventDefault();
+    this.stopCamera();
+    this.gestureK = this.cam.k;
+  }
+
+  private gestureChange(e: Event) {
+    e.preventDefault();
+    const g = e as Event & { scale: number; clientX: number; clientY: number };
+    const p = this.local(g);
+    this.setZoom(p.x, p.y, this.gestureK * g.scale);
+    this.invalidate();
+  }
+
+  private wheel(e: WheelEvent) {
+    e.preventDefault();
+    this.lastInput = now();
+    const p = this.local(e);
+    let lines = 1;
+    if (e.deltaMode === 1) lines = 33;
+    else if (e.deltaMode === 2) lines = this.h;
+    const trackpad = e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
+    if (e.ctrlKey || e.metaKey) {
+      this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * lines * 0.0105));
+    } else if (trackpad) {
+      this.stopCamera();
+      this.cam.x -= e.deltaX;
+      this.cam.y -= e.deltaY;
+      this.invalidate();
+    } else {
+      this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * lines * 0.0016));
+    }
+  }
+
   private onDown(e: PointerEvent) {
     const c = this.canvas;
     this.lastInput = now();
@@ -779,7 +871,7 @@ export class BoardView {
     if (e.button !== 0) return;
 
     const k = this.cam.k;
-    const one = this.single();
+    const one = this.resizable();
     const corner = one ? hitCorner(one, w, CORNER_TOL / k) : null;
     if (one && corner) {
       const start = { x: one.x, y: one.y, w: one.w, h: one.h };
@@ -943,6 +1035,8 @@ export class BoardView {
             if (edgeBlocked(d.edges, g.from, target)) return;
             id = newId("e");
             d.edges[id] = { id, from: g.from, to: target };
+            keepOneSource(d, id);
+            this.fitViews(d, [g.from, target]);
           });
           if (id) this.selectOnly([], [id]);
         }
@@ -954,6 +1048,7 @@ export class BoardView {
 
   private onKey(e: KeyboardEvent) {
     if (isField(e.target) || this.editingId) return;
+    if (e.target instanceof Node && this.overlay?.contains(e.target)) return;
     this.lastInput = now();
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
@@ -975,7 +1070,8 @@ export class BoardView {
     } else if (key === "enter" && !(e.target instanceof HTMLButtonElement) && this.single()) {
       e.preventDefault();
       const one = this.single()!;
-      if (isLive(one)) this.onNodeOpen?.(one.id);
+      if (isQueryNode(one)) this.toggleQuery(one.id);
+      else if (isLive(one)) this.onNodeOpen?.(one.id);
       else this.startEdit(one.id);
     } else if (mod && key === "a") {
       e.preventDefault();
@@ -1009,6 +1105,17 @@ export class BoardView {
           }
         }
       });
+    }
+  }
+
+  /** Views among `ids` whose columns do not match the rows of their query get columns from those rows. */
+  private fitViews(d: BoardDoc, ids: string[]) {
+    for (const id of ids) {
+      const n = d.nodes[id];
+      if (!isLive(n)) continue;
+      const reading = this.live?.state(sourceOf(d, id)?.queryId)?.reading;
+      const fitted = reading ? fitView(n.view, reading) : null;
+      if (fitted) n.view = fitted;
     }
   }
 
@@ -1125,14 +1232,19 @@ export class BoardView {
     return { x: cam.x + a.x.p * cam.k, y: cam.y + a.y.p * cam.k, w: a.w.p * cam.k, h: a.h.p * cam.k };
   }
 
+  /** Each overlay element covers its node, scaled with the board; hidden when too small to use or off screen. */
   private placeOverlays() {
     if (!this.overlay) return;
+    const nodes = this.store.get().nodes;
     for (const el of this.overlay.querySelectorAll<HTMLElement>(":scope > [data-node]")) {
       const r = this.screenRect(el.dataset.node!);
-      const shown = !!r && r.w >= 120 && r.x + r.w > 0 && r.y < this.h && r.x < this.w && r.y + r.h + 40 > 0;
+      const n = nodes[el.dataset.node!];
+      const shown = !!r && !!n && this.cam.k >= READABLE_K && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
       el.style.visibility = shown ? "visible" : "hidden";
-      if (r && shown) el.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y + r.h + 6)}px)`;
-      el.style.maxWidth = r ? `${Math.max(220, Math.round(r.w))}px` : "";
+      if (!r || !n || !shown) continue;
+      el.style.width = `${n.w}px`;
+      el.style.height = `${n.h}px`;
+      el.style.transform = `translate(${r.x}px, ${r.y}px) scale(${r.w / n.w})`;
     }
   }
 
@@ -1372,7 +1484,8 @@ export class BoardView {
       if (!a) continue;
       if (a.x.p > x1 || a.y.p > y1 || a.x.p + a.w.p < x0 || a.y.p + a.h.p < y0) continue;
       this.visible++;
-      if (n.queryId) shown.add(n.queryId);
+      const qid = queryIdOf(this.store.get(), n);
+      if (qid) shown.add(qid);
       const enter = clamp((t - a.born) / ENTER_S, 0, 1);
       if (enter <= 0) continue;
       const scale = 0.92 + 0.08 * easeOutBack(enter);
@@ -1466,14 +1579,26 @@ export class BoardView {
       ctx.restore();
     }
 
-    if (isLive(n)) {
+    if (isQueryNode(n)) {
+      const doc = this.store.get();
+      const q = doc.queries[n.queryId];
       const state = this.live?.state(n.queryId);
+      const look = {
+        w, h, px, k: cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
+        connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(),
+      };
+      if (drawQueryNode(ctx, look)) this.liveBusy = true;
+      return;
+    }
+    if (isLive(n)) {
+      const source = sourceOf(this.store.get(), n.id);
+      const state = this.live?.state(source?.queryId);
       const t = now();
       const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
       this.entries.set(n.id, entry);
       const a = this.anim.get(n.id);
       const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
-      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover };
+      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source };
       if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
       return;
     }
@@ -1526,7 +1651,7 @@ export class BoardView {
     const { ctx, gesture: g } = this;
     if (g.kind !== "none" && g.kind !== "connect") return;
     const px = 1 / this.cam.k;
-    const one = g.kind === "none" ? this.single() : null;
+    const one = g.kind === "none" ? this.resizable() : null;
     if (one) {
       const a = this.anim.get(one.id);
       const r = a ? animRect(a) : one;

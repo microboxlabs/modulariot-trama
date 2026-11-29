@@ -1,0 +1,326 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type ParameterType } from "../../board/document";
+import { fitView, kindFor, newView } from "../../board/kinds/fit";
+import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
+import type { BoardStore } from "../../board/store";
+import type { BoardView } from "../../board/view";
+import { localServer, type Connection } from "../../dashboard/server";
+import { errorText, shownStatus, STATUS_LABEL, toFailure, type LiveClient, type LiveFailure, type QueryState } from "../../live/client";
+import { ago, cellText, profile, type Reading } from "../../live/data";
+import { indent, placeholderHint } from "../Operations";
+import { ServiceMark, StatusIcon } from "../connections/marks";
+import { compatible, operationsOf } from "./catalog";
+import { ConnectionPicker } from "./ConnectionPicker";
+import { differs, draftOf, drafts, partsOf, rowKey, sameDraft, type Draft, type ParamRow } from "./draft";
+
+const PROBE_ROWS = 200;
+const SHOWN_ROWS = 5;
+const TYPE_LABEL: Record<ParameterType, string> = { string: "Texto", number: "Número", boolean: "Sí/No" };
+const COLUMN_TYPE = { time: "fecha", number: "número", text: "texto" } as const;
+
+interface Props {
+  store: BoardStore;
+  view: BoardView;
+  live: LiveClient;
+  nodeId: string;
+  queryId: string;
+  query: BoardQuery;
+  state: QueryState | undefined;
+}
+
+interface Probe {
+  reading?: Reading;
+  error?: LiveFailure;
+  busy: boolean;
+}
+
+function useNow(ms = 1000) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(id);
+  }, [ms]);
+  return now;
+}
+
+function TextField({ query, connection, draft, onDraft, onRun }: Readonly<{ query: BoardQuery; connection: Connection | undefined; draft: Draft; onDraft: (d: Draft) => void; onRun: () => void }>) {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      onRun();
+      return;
+    }
+    if (e.key !== "Tab" || !(e.currentTarget instanceof HTMLTextAreaElement)) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const next = indent(el.value, el.selectionStart, el.selectionEnd, e.shiftKey);
+    onDraft({ ...draft, text: next.text });
+    requestAnimationFrame(() => el.setSelectionRange(next.start, next.end));
+  };
+  if (query.kind === "HTTP_GET") {
+    return (
+      <label className="qn-field">
+        <span>Ruta GET{connection ? `, relativa a ${connection.target}` : ""}</span>
+        <input className="mono" value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder="rpc/viajes_por_dia" />
+      </label>
+    );
+  }
+  return (
+    <label className="qn-field">
+      <span>Consulta SQL, una sola, de lectura</span>
+      <textarea className="mono qn-sql" data-scroll="" rows={7} value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} onKeyDown={onKeyDown}
+        spellCheck={false} autoCapitalize="off" placeholder="select ts, valor from lecturas order by ts" data-query-text="" />
+      <span className="qn-hint">Parámetros: {connection ? placeholderHint(connection.type) : "$1 o ?"}. ⌘↵ ejecuta.</span>
+    </label>
+  );
+}
+
+function ParamEditor({ draft, onDraft }: Readonly<{ draft: Draft; onDraft: (d: Draft) => void }>) {
+  const set = (key: string, patch: Partial<ParamRow>) => onDraft({ ...draft, params: draft.params.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
+  return (
+    <div className="qn-field">
+      <span>Parámetros</span>
+      {draft.params.map((p) => (
+        <div key={p.key} className="qn-param">
+          <input className="mono" placeholder="nombre" aria-label="Nombre del parámetro" value={p.name} onChange={(e) => set(p.key, { name: e.target.value })} spellCheck={false} autoCapitalize="off" />
+          <select aria-label="Tipo" value={p.type} onChange={(e) => set(p.key, { type: e.target.value as ParameterType })}>
+            {(Object.keys(TYPE_LABEL) as ParameterType[]).map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
+          </select>
+          <input className="mono" placeholder={p.type === "boolean" ? "sí o no" : "valor"} aria-label={`Valor de ${p.name || "parámetro"}`} value={p.value} onChange={(e) => set(p.key, { value: e.target.value })} spellCheck={false} autoCapitalize="off" />
+          <label className="qn-check" title="La consulta no corre sin valor">
+            <input type="checkbox" checked={p.required} onChange={(e) => set(p.key, { required: e.target.checked })} />
+            Oblig.
+          </label>
+          <button type="button" className="link qn-danger" aria-label={`Quitar ${p.name || "parámetro"}`} onClick={() => onDraft({ ...draft, params: draft.params.filter((x) => x.key !== p.key) })}>Quitar</button>
+        </div>
+      ))}
+      <button type="button" className="link qn-add" onClick={() => onDraft({ ...draft, params: [...draft.params, { key: rowKey(), name: "", type: "string", required: false, value: "" }] })}>Agregar parámetro</button>
+    </div>
+  );
+}
+
+function Preview({ reading, live }: Readonly<{ reading: Reading; live: boolean }>) {
+  const columns = useMemo(() => profile(reading), [reading]);
+  const rows = reading.rows.slice(0, SHOWN_ROWS);
+  const n = reading.rowCount;
+  return (
+    <div className="qn-preview">
+      <div className="qn-preview-head">
+        {n.toLocaleString("es")} {n === 1 ? "fila" : "filas"} · {reading.columns.length} columnas{live ? "" : " · prueba"}
+      </div>
+      <div className="qn-table-wrap" data-scroll="">
+        <table className="qn-table">
+          <thead>
+            <tr>{columns.map((c) => <th key={c.name}>{c.name}<small>{COLUMN_TYPE[c.type]}</small></th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={JSON.stringify(row)}>{reading.columns.map((c) => <td key={c}>{cellText(row[c])}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function ErrorBox({ error }: Readonly<{ error: LiveFailure }>) {
+  const [copied, setCopied] = useState(false);
+  const text = errorText(error);
+  return (
+    <div className="qn-error" role="alert">
+      <pre data-scroll="">{text}</pre>
+      <button className="link" onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}>{copied ? "Copiado" : "Copiar error"}</button>
+    </div>
+  );
+}
+
+function OperationPicker({ connectionId, onPick }: Readonly<{ connectionId: string; onPick: (op: StoredOperation) => void }>) {
+  const [list, setList] = useState<StoredOperation[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    operationsOf(localServer(), connectionId).then(
+      (l) => alive && setList(l),
+      (e) => alive && setError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [connectionId]);
+  if (error) return <p className="qn-hint bad">{error}</p>;
+  if (!list) return <p className="qn-hint">Cargando operaciones…</p>;
+  if (!list.length) return <p className="qn-hint">Esta conexión no tiene operaciones guardadas.</p>;
+  return (
+    <ul className="qn-ops" aria-label="Operaciones guardadas">
+      {list.map((op) => (
+        <li key={op.id}>
+          <button type="button" onClick={() => onPick(op)}>
+            <strong>{op.name}</strong>
+            <span className="mono">{(op.statement ?? op.path ?? "").split("\n")[0].slice(0, 80)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function togglePause(store: BoardStore, queryId: string) {
+  store.edit((d) => {
+    const q = d.queries[queryId];
+    if (!q) return;
+    if (q.paused) delete q.paused;
+    else q.paused = true;
+  });
+}
+
+/** Another view of the query node: an indicator next to a time series, else what the rows suit. */
+export function addView(store: BoardStore, view: BoardView, nodeId: string, reading: Reading | undefined) {
+  const kinds = new Set(viewsOf(store.get(), nodeId).map((v) => v.view.kind));
+  const kind = kinds.has("timeseries") ? "indicator" : kindFor(reading);
+  view.addView(nodeId, newView(kind, reading));
+}
+
+function scheduleText(query: BoardQuery, state: QueryState | undefined, now: number): string {
+  if (query.paused) return "En pausa";
+  const status = shownStatus(state, now);
+  const parts = [STATUS_LABEL[status]];
+  if (state?.readingAt) parts.push(`lectura ${ago(Date.parse(state.readingAt), now)}${state.origin === "cache" ? " (guardada)" : ""}`);
+  const next = state?.nextRunAt ? Math.max(0, Math.round((Date.parse(state.nextRunAt) - now) / 1000)) : null;
+  if (next !== null && status !== "cargando") parts.push(`próxima en ${next} s`);
+  return parts.join(" · ");
+}
+
+function shownReading(probe: Probe, state: QueryState | undefined): { reading: Reading; live: boolean } | null {
+  const liveAt = state?.reading ? Date.parse(state.reading.at) : -Infinity;
+  if (probe.reading && Date.parse(probe.reading.at) >= liveAt) return { reading: probe.reading, live: false };
+  return state?.reading ? { reading: state.reading, live: true } : null;
+}
+
+/** The open query node: connection, text, parameters, interval, actions, a few rows and the error. Editing does not run; Ejecutar does. */
+export function QueryEditor({ store, view, live, nodeId, queryId, query, state }: Readonly<Props>) {
+  const now = useNow();
+  const [draft, setDraftState] = useState<Draft>(() => drafts.get(nodeId) ?? draftOf(query));
+  const [probe, setProbe] = useState<Probe>({ busy: false });
+  const [picking, setPicking] = useState(false);
+  const [every, setEvery] = useState(String(query.refresh.everySeconds));
+  const connections = live.connections;
+  const connection = connections?.find((c) => c.id === query.connectionId);
+  const committed = useRef(query);
+
+  useEffect(() => setEvery(String(query.refresh.everySeconds)), [query.refresh.everySeconds]);
+  useEffect(() => {
+    // Undo, redo or the agent changed the text: the editor follows unless the person has unsaved typing.
+    const before = committed.current;
+    committed.current = query;
+    const mine = drafts.get(nodeId);
+    if (!mine || sameDraft(mine, draftOf(before))) {
+      drafts.delete(nodeId);
+      setDraftState(draftOf(query));
+    }
+  }, [query, nodeId]);
+
+  const setDraft = (d: Draft) => {
+    drafts.set(nodeId, d);
+    setDraftState(d);
+  };
+  const parts = partsOf(query.kind, draft);
+  const dirty = !sameDraft(draft, draftOf(query));
+
+  const edit = (fn: (q: BoardQuery) => void) =>
+    store.edit((d) => {
+      const q = d.queries[queryId];
+      if (q) fn(q);
+    });
+
+  const run = () => {
+    if (typeof parts === "string") {
+      setProbe({ busy: false, error: { at: new Date().toISOString(), kind: "invalid", message: parts } });
+      return;
+    }
+    const next: BoardQuery = { ...query, ...parts };
+    setProbe((p) => ({ ...p, busy: true }));
+    localServer()
+      .runQuery(query.connectionId, queryBody(next), valuesOf(next), PROBE_ROWS)
+      .then((r) => {
+        const reading: Reading = { ...r, at: new Date().toISOString() };
+        setProbe({ busy: false, reading });
+        const changed = differs(query, parts);
+        store.edit((d) => {
+          const q = d.queries[queryId];
+          if (!q) return;
+          delete q.statement;
+          delete q.path;
+          delete q.title;
+          Object.assign(q, parts);
+          for (const v of viewsOf(d, nodeId)) {
+            const fitted = fitView(v.view, reading);
+            if (fitted) d.nodes[v.id].view = fitted;
+          }
+        });
+        drafts.delete(nodeId);
+        if (!changed) live.refresh(queryId);
+      })
+      .catch((e: unknown) => setProbe({ busy: false, error: toFailure(e) }));
+  };
+
+  const commitEvery = () => {
+    const n = Math.round(Number(every));
+    if (!Number.isFinite(n)) return setEvery(String(query.refresh.everySeconds));
+    const v = Math.min(MAX_REFRESH_S, Math.max(MIN_REFRESH_S, n));
+    setEvery(String(v));
+    if (v !== query.refresh.everySeconds) edit((q) => (q.refresh.everySeconds = v));
+  };
+
+  const pick = (op: StoredOperation) => {
+    const from = fromOperation(op);
+    setDraft({ ...draftOf({ ...query, ...from }), title: draft.title || op.name });
+    setPicking(false);
+  };
+
+  const shown = shownReading(probe, state);
+  const failure = probe.error ?? (probe.reading ? undefined : state?.error);
+  const options = compatible(connections, query.kind);
+
+  return (
+    <div className="qn-body" data-scroll="">
+      <div className="qn-row">
+        {connection ? <ServiceMark type={connection.type} size={22} /> : <span className="qn-mark-missing" aria-hidden="true" />}
+        <ConnectionPicker store={store} live={live} queryId={queryId} query={query} options={options} />
+        {connection && <StatusIcon status={connection.status} label={connection.status} />}
+      </div>
+      <label className="qn-field">
+        <span>Nombre</span>
+        <input value={draft.title} maxLength={200} placeholder="Opcional, por ejemplo Temperatura por sala" onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+      </label>
+      <TextField query={query} connection={connection} draft={draft} onDraft={setDraft} onRun={run} />
+      <div className="qn-links">
+        <button type="button" className="link" disabled={!connection} onClick={() => setPicking(!picking)}>{picking ? "Cerrar operaciones" : "Copiar desde operación guardada…"}</button>
+      </div>
+      {picking && connection && <OperationPicker connectionId={connection.id} onPick={pick} />}
+      <ParamEditor draft={draft} onDraft={setDraft} />
+      <div className="qn-row qn-every">
+        <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
+        <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+        <span>s (mínimo {MIN_REFRESH_S})</span>
+      </div>
+      <div className="qn-actions">
+        <button className="primary small" disabled={probe.busy || !connection} onClick={run} title="⌘↵">{probe.busy ? "Ejecutando…" : "Ejecutar"}</button>
+        <button className="secondary small" disabled={!connection || dirty} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
+        <button className="secondary small" onClick={() => togglePause(store, queryId)}>{query.paused ? "Reanudar" : "Pausar"}</button>
+        <button className="secondary small" onClick={() => addView(store, view, nodeId, shown?.reading)}>Agregar vista</button>
+      </div>
+      <p className="qn-status">
+        {dirty ? "Cambios sin ejecutar · la pizarra sigue con la última consulta que corrió · " : ""}
+        {scheduleText(query, state, now)}
+      </p>
+      {failure && <ErrorBox error={failure} />}
+      {shown && <Preview reading={shown.reading} live={shown.live} />}
+    </div>
+  );
+}

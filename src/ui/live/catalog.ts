@@ -1,40 +1,44 @@
-import { useEffect, useState } from "react";
-import { localServer, type Connection, type Operation } from "../../dashboard/server";
+import { typeOf } from "../../connections/registry";
+import type { QueryKind } from "../../board/document";
+import type { StoredOperation } from "../../board/query";
+import type { Connection, DashboardServer } from "../../dashboard/server";
 
-const operations = new Map<string, Promise<Operation[]>>();
+const LAST = "trama:last-connection";
 
-/** The local server's connections, loaded once per mount. */
-export function useConnections(): { list: Connection[] | null; error: string | null } {
-  const [list, setList] = useState<Connection[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    localServer().listConnections().then(
-      (l) => live && setList(l),
-      (e) => live && setError(e instanceof Error ? e.message : String(e)),
-    );
-    return () => { live = false; };
-  }, []);
-  return { list, error };
+/** The operation kind a connection runs, or undefined when its type runs none. */
+export const kindOfConnection = (c: Pick<Connection, "type">): QueryKind | undefined => typeOf(c.type).operation;
+
+/** Connections a query of `kind` can move to. */
+export const compatible = (list: readonly Connection[] | null, kind: QueryKind) => (list ?? []).filter((c) => kindOfConnection(c) === kind);
+
+/**
+ * The stored operations of a connection, read from the server on every call.
+ * A list kept for the session went stale when an operation was added in
+ * Conexiones after the first read.
+ */
+export async function operationsOf(server: Pick<DashboardServer, "listOperations">, connectionId: string): Promise<StoredOperation[]> {
+  const list = await server.listOperations(connectionId);
+  return list.map((o) => ({ id: o.id, kind: o.kind, name: o.name, statement: o.statement, path: o.path, parameters: o.parameters }));
 }
 
-/** Operations of one connection, shared between the chips and the dialog for this session. */
-export function useOperations(connectionId: string | undefined): Operation[] | null {
-  const [list, setList] = useState<Operation[] | null>(null);
-  useEffect(() => {
-    if (!connectionId) {
-      setList(null);
-      return;
-    }
-    let live = true;
-    let p = operations.get(connectionId);
-    if (!p) {
-      p = localServer().listOperations(connectionId);
-      operations.set(connectionId, p);
-      p.catch(() => operations.delete(connectionId));
-    }
-    p.then((l) => live && setList(l), () => live && setList([]));
-    return () => { live = false; };
-  }, [connectionId]);
-  return list;
+export function lastConnection(): string | null {
+  try {
+    return localStorage.getItem(LAST);
+  } catch {
+    return null;
+  }
+}
+
+export function rememberConnection(id: string) {
+  try {
+    localStorage.setItem(LAST, id);
+  } catch {
+    // Private windows refuse storage; the choice is only a default.
+  }
+}
+
+/** The connection a new query starts on: the last one used if it still exists, else the first that runs queries. */
+export function startConnection(list: readonly Connection[] | null): Connection | undefined {
+  const runs = (list ?? []).filter((c) => kindOfConnection(c));
+  return runs.find((c) => c.id === lastConnection()) ?? runs[0];
 }

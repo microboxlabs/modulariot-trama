@@ -1,0 +1,78 @@
+import { queryKey, type BoardQuery, type ParameterType, type QueryParameter } from "../../board/document";
+
+/** A parameter row while it is edited; `key` only identifies the row. */
+export interface ParamRow {
+  key: string;
+  name: string;
+  type: ParameterType;
+  required: boolean;
+  value: string;
+}
+
+/** What the editor of a query node holds before it runs. */
+export interface Draft {
+  text: string;
+  title: string;
+  params: ParamRow[];
+}
+
+let rowSeq = 0;
+export const rowKey = () => `p${++rowSeq}`;
+
+export function draftOf(q: BoardQuery): Draft {
+  return {
+    text: (q.kind === "SQL" ? q.statement : q.path) ?? "",
+    title: q.title ?? "",
+    params: q.parameters.map((p) => ({ key: rowKey(), name: p.name, type: p.type, required: !!p.required, value: p.value === undefined ? "" : String(p.value) })),
+  };
+}
+
+/** Text typed in a value field as a value of `type`: `{}` when empty, null when it does not parse. */
+export function parseValue(type: ParameterType, text: string): { value?: QueryParameter["value"] } | null {
+  const t = text.trim();
+  if (t === "") return {};
+  if (type === "string") return { value: text };
+  if (type === "number") return Number.isFinite(Number(t)) ? { value: Number(t) } : null;
+  const low = t.toLowerCase();
+  if (["true", "sí", "si"].includes(low)) return { value: true };
+  if (["false", "no"].includes(low)) return { value: false };
+  return null;
+}
+
+const NAME = /^[A-Za-z_]\w{0,127}$/;
+
+/** The query parts of a draft, or the message about its first problem. */
+export function partsOf(kind: BoardQuery["kind"], d: Draft): Pick<BoardQuery, "statement" | "path" | "parameters" | "title"> | string {
+  const parameters: QueryParameter[] = [];
+  const seen = new Set<string>();
+  for (const row of d.params) {
+    const name = row.name.trim();
+    if (!name) continue;
+    if (!NAME.test(name)) return `«${name}»: un nombre de parámetro usa letras, dígitos y _, y no empieza con un dígito.`;
+    if (seen.has(name)) return `«${name}» está dos veces.`;
+    seen.add(name);
+    const parsed = parseValue(row.type, row.value);
+    if (!parsed) return `El valor de «${name}» no es ${row.type === "number" ? "un número" : "sí o no"}.`;
+    if (row.required && parsed.value === undefined) return `«${name}» es obligatorio: dale un valor.`;
+    parameters.push({ name, type: row.type, ...(row.required ? { required: true } : {}), ...parsed });
+  }
+  if (!d.text.trim()) return kind === "SQL" ? "Escribe una consulta SQL." : "Escribe una ruta.";
+  const text = kind === "SQL" ? { statement: d.text } : { path: d.text.trim() };
+  return { ...text, parameters, ...(d.title.trim() ? { title: d.title.trim() } : {}) };
+}
+
+/** Whether running the draft would change what the board keeps. */
+export function differs(q: BoardQuery, parts: ReturnType<typeof partsOf>): boolean {
+  if (typeof parts === "string") return true;
+  const next = { ...q, ...parts };
+  return queryKey(next) !== queryKey(q) || (next.title ?? "") !== (q.title ?? "") || (q.kind === "SQL" ? next.statement !== q.statement : next.path !== q.path);
+}
+
+/** Drafts survive folding the node and switching boards for this session; the board keeps only what ran. */
+export const drafts = new Map<string, Draft>();
+
+/** The draft without row keys, to compare it with what the board keeps. */
+export function sameDraft(a: Draft, b: Draft): boolean {
+  const plain = (d: Draft) => JSON.stringify([d.text, d.title, d.params.map(({ key: _k, ...p }) => p)]);
+  return plain(a) === plain(b);
+}
