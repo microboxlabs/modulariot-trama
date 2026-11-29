@@ -40,6 +40,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "board_delete",
             "live_node_read",
             "board_snapshot",
+            "board_focus",
             "connection_types",
             "credential_list",
             "connection_list",
@@ -118,4 +119,30 @@ async fn snapshots_come_back_as_png_images() {
         .unwrap();
     assert!(matches!(&r.content[0], ContentBlock::Image(i) if i.mime_type == "image/png" && i.data == "iVBORw0KGgo="));
     assert!(matches!(&r.content[1], ContentBlock::Text(t) if t.text.contains("\"width\":10") && !t.text.contains("iVBOR")));
+}
+
+#[tokio::test]
+async fn calls_emit_start_before_and_end_after_the_work() {
+    use super::host::traced;
+    use super::presence::{self, Phase};
+    let log = Arc::new(Mutex::new(Vec::<String>::new()));
+    let call = Call { tool: "board_patch".into(), args: json!({ "boardId": "b", "ops": [{ "op": "remove_node", "id": "n_1" }] }), client: "codex".into(), cwd: None };
+    let (l1, l2) = (log.clone(), log.clone());
+    let notify = move |p: &presence::Presence| {
+        let phase = if p.phase == Phase::Start { "start" } else { "end" };
+        l1.lock().unwrap().push(format!("{phase}:{}:{}:{:?}", p.tool, p.node_ids.join(","), p.ok));
+    };
+    let reply = traced(presence::start(9, &call), notify, async move {
+        l2.lock().unwrap().push("run".into());
+        json!({ "ok": { "revision": "r2" } })
+    })
+    .await;
+    assert_eq!(reply["ok"]["revision"], "r2");
+    assert_eq!(*log.lock().unwrap(), ["start:board_patch:n_1:None", "run", "end:board_patch:n_1:Some(true)"]);
+
+    let quiet = Call { tool: "__hook".into(), args: json!({}), client: "hook".into(), cwd: None };
+    let log2 = Arc::new(Mutex::new(0));
+    let l3 = log2.clone();
+    traced(presence::start(10, &quiet), move |_| *l3.lock().unwrap() += 1, async { json!({ "ok": true }) }).await;
+    assert_eq!(*log2.lock().unwrap(), 0);
 }
