@@ -471,17 +471,21 @@ export class BoardView {
     const t0 = now();
     const done = pb.steps.length === 1 ? pb.steps[0].done : summary;
     this.finishRuns(this.agents.start(key, pb, t0, { before, after }, done));
-    for (const s of pb.steps) {
-      const at = t0 + s.act;
-      if (s.kind === "create" && s.nodeId) {
-        const a = this.anim.get(s.nodeId);
-        if (a) a.born = at;
-      } else if (s.kind === "delete") {
-        for (const g of this.ghosts) if (g.node.id === s.nodeId) g.removedAt = at;
-      } else if (s.kind === "connect" && s.edgeId) this.edgeBorn.set(s.edgeId, -Infinity);
-    }
+    for (const s of pb.steps) this.holdStep(s, t0 + s.act);
     this.invalidate();
     return pb;
+  }
+
+  /** Keeps a created node hidden, a deleted one shown and a new edge undrawn until `at`. */
+  private holdStep(s: PlayStep, at: number) {
+    if (s.kind === "create" && s.nodeId) {
+      const a = this.anim.get(s.nodeId);
+      if (a) a.born = at;
+    } else if (s.kind === "delete") {
+      for (const g of this.ghosts) if (g.node.id === s.nodeId) g.removedAt = at;
+    } else if (s.kind === "connect" && s.edgeId) {
+      this.edgeBorn.set(s.edgeId, -Infinity);
+    }
   }
 
   /** Playbacks cut short: everything they still held shows its final state now. */

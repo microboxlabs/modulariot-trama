@@ -124,11 +124,11 @@ function restPoint(r: Rect): Point {
  * node they work on, a sweep on what they read, and a fading outline on what they changed.
  */
 export class AgentLayer {
-  private cursors = new Map<string, Cursor>();
-  private runs = new Map<string, Run>();
-  private halos = new Map<string, number>();
-  private scans = new Map<string, number>();
-  private touched = new Map<string, number>();
+  private readonly cursors = new Map<string, Cursor>();
+  private readonly runs = new Map<string, Run>();
+  private readonly halos = new Map<string, number>();
+  private readonly scans = new Map<string, number>();
+  private readonly touched = new Map<string, number>();
   private hub: PresenceHub | null = null;
   private lastFocus = 0;
   focus: { rect: Rect; seq: number } | null = null;
@@ -380,25 +380,35 @@ export class AgentLayer {
     return moving || c.alpha !== want || labelFading || (c.state === "thinking" && !this.reduced);
   }
 
-  private stepHalos(dt: number): boolean {
+  /** Nodes an agent works on now: the step it plays, else what it reads or edits. */
+  private haloTargets(): Set<string> {
     const want = new Set<string>();
     for (const c of this.cursors.values()) {
       if (c.state === "idle" || c.state === "thinking" || !c.present) continue;
       const r = this.runs.get(c.key);
-      const s = r && r.current >= 0 ? r.pb.steps[r.current] : null;
-      if (s?.nodeId) want.add(s.nodeId);
-      else if (!r && c.target && "nodes" in c.target) for (const id of c.target.nodes) want.add(id);
+      if (r) {
+        const id = r.current >= 0 ? r.pb.steps[r.current].nodeId : null;
+        if (id) want.add(id);
+      } else if (c.target && "nodes" in c.target) {
+        for (const id of c.target.nodes) want.add(id);
+      }
     }
+    return want;
+  }
+
+  private stepHalos(dt: number): boolean {
+    const want = this.haloTargets();
     for (const id of want) if (!this.halos.has(id)) this.halos.set(id, 0);
     let busy = false;
-    for (const [id, v] of this.halos) {
-      const to = want.has(id) ? 1 : 0;
-      const next = this.reduced ? to : v + (to - v) * Math.min(1, HALO_RATE * dt);
-      if (to === 0 && next < 0.02) this.halos.delete(id);
-      else this.halos.set(id, Math.abs(to - next) < 0.01 ? to : next);
-      if (next !== to) busy = true;
-    }
+    for (const [id, v] of this.halos) busy = this.stepHalo(id, v, want.has(id) ? 1 : 0, dt) || busy;
     return busy;
+  }
+
+  private stepHalo(id: string, v: number, to: number, dt: number): boolean {
+    const next = this.reduced ? to : v + (to - v) * Math.min(1, HALO_RATE * dt);
+    if (to === 0 && next < 0.02) this.halos.delete(id);
+    else this.halos.set(id, Math.abs(to - next) < 0.01 ? to : next);
+    return next !== to;
   }
 
   // ---- drawing

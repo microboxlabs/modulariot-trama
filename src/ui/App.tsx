@@ -560,7 +560,10 @@ function Workspace({
     let off = () => {};
     let gone = false;
     listenForPresence(presence).then(
-      (unlisten) => (gone ? unlisten() : (off = unlisten)),
+      (unlisten) => {
+        if (gone) unlisten();
+        else off = unlisten;
+      },
       () => {},
     );
     return () => {
@@ -576,9 +579,12 @@ function Workspace({
   useEffect(() => {
     if (!import.meta.env.DEV || desktop) return;
     let stop = () => {};
-    import("../agent/simulated").then((m) => {
-      stop = m.installSimulatedAgent({ dispatcher, presence, view: () => viewRef.current });
-    });
+    import("../agent/simulated").then(
+      (m) => {
+        stop = m.installSimulatedAgent({ dispatcher, presence, view: () => viewRef.current });
+      },
+      () => {},
+    );
     return () => stop();
   }, [desktop, dispatcher, presence]);
 

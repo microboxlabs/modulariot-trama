@@ -17,31 +17,40 @@ const CLIENT = "claude-code";
 const AGENT = "Claude Code";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+/** Node and edge ids a call names, as the native side collects them. */
+function targetsOf(a: Record<string, unknown>, ops: Record<string, unknown>[]) {
+  const nodeIds = new Set<string>();
+  const edgeIds: string[] = [];
+  const add = (v: unknown) => {
+    if (typeof v === "string") nodeIds.add(v);
+  };
+  add(a.nodeId);
+  if (Array.isArray(a.nodeIds)) a.nodeIds.forEach(add);
+  for (const op of ops) {
+    if (op.op === "remove_edge" && typeof op.id === "string") edgeIds.push(op.id);
+    if (op.op === "update_node" || op.op === "remove_node") add(op.id);
+    if (op.op === "add_edge") [op.from, op.to].forEach(add);
+  }
+  return { nodeIds: [...nodeIds], edgeIds };
+}
+
 /** Same fields as src-tauri/src/mcp/presence.rs `start`. */
 function startEvent(id: number, call: Call): PresenceEvent {
   const a = call.args;
-  const nodeIds = new Set<string>();
-  const edgeIds: string[] = [];
-  if (typeof a.nodeId === "string") nodeIds.add(a.nodeId);
-  if (Array.isArray(a.nodeIds)) for (const n of a.nodeIds) nodeIds.add(String(n));
   const ops = Array.isArray(a.ops) ? (a.ops as Record<string, unknown>[]) : [];
-  for (const op of ops) {
-    if (op.op === "remove_edge") edgeIds.push(String(op.id));
-    if (op.op === "update_node" || op.op === "remove_node") nodeIds.add(String(op.id));
-    if (op.op === "add_edge") [op.from, op.to].forEach((v) => nodeIds.add(String(v)));
-  }
   return {
     id,
     phase: "start",
     tool: call.tool,
     client: CLIENT,
-    boardId: typeof a.boardId === "string" ? a.boardId : undefined,
-    nodeIds: [...nodeIds],
-    edgeIds,
-    ops: ops.map((o) => String(o.op)),
-    connectionId: typeof a.connectionId === "string" ? a.connectionId : undefined,
-    text: call.tool === "query_run" && typeof a.statement === "string" ? a.statement : undefined,
-    note: typeof a.note === "string" ? a.note : undefined,
+    boardId: str(a.boardId),
+    ...targetsOf(a, ops),
+    ops: ops.map((o) => str(o.op) ?? ""),
+    connectionId: str(a.connectionId),
+    text: call.tool === "query_run" ? str(a.statement) : undefined,
+    note: str(a.note),
     region: a.region as PresenceEvent["region"],
   };
 }
@@ -52,7 +61,7 @@ class Script {
   board = "";
   stopped = false;
 
-  constructor(private deps: Deps) {}
+  constructor(private readonly deps: Deps) {}
 
   async call(tool: string, args: Record<string, unknown>, nativeOnly = false): Promise<Record<string, unknown>> {
     if (this.stopped) throw new Error("detenido");
@@ -87,7 +96,7 @@ async function sqlConnection(): Promise<string> {
 
 async function run(deps: Deps, s: Script, many: boolean) {
   const listed = await s.call("board_list", {});
-  s.board = String(listed.openBoardId ?? "");
+  s.board = str(listed.openBoardId) ?? "";
   if (!s.board) throw new Error("Abre una pizarra primero");
   await s.call("board_get", { boardId: s.board });
   const c = deps.view()?.center() ?? { x: 0, y: 0 };

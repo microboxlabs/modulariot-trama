@@ -136,13 +136,13 @@ export function sessionLabel(s: SessionState): { state: PresenceState; label: st
 
 /** Every agent that is on the board now, and the last things they did. */
 export class PresenceHub {
-  private map = new Map<string, Presence>();
+  private readonly map = new Map<string, Presence>();
   private log: HistoryEntry[] = [];
-  private listeners = new Set<() => void>();
+  private readonly listeners = new Set<() => void>();
   private snapshot: Presence[] = [];
   private timer = 0;
   private seq = 0;
-  private playing = new Map<string, number>();
+  private readonly playing = new Map<string, number>();
 
   constructor(
     private doc: () => BoardDoc | null,
@@ -178,7 +178,7 @@ export class PresenceHub {
     const next = sessionLabel(s);
     const p = this.map.get(agent);
     if (!next) {
-      if (p && p.state === "thinking") {
+      if (p?.state === "thinking") {
         p.state = "idle";
         this.touch(p);
       }

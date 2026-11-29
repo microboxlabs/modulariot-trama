@@ -143,7 +143,7 @@ export function AgentElsewhere({ presence, boardId, boards, following, onOpen }:
 
   if (!away || !board) return null;
   return (
-    <div className="agent-elsewhere" role="status">
+    <output className="agent-elsewhere">
       {away.app && <AppMark id={away.app} size={18} />}
       <span>
         {away.agent} está editando «{board.title}»
@@ -151,6 +151,6 @@ export function AgentElsewhere({ presence, boardId, boards, following, onOpen }:
       <button className="secondary small" onClick={() => onOpen(board.id)}>
         Abrir
       </button>
-    </div>
+    </output>
   );
 }

@@ -235,7 +235,7 @@ export function planPlayback(before: BoardDoc, after: BoardDoc, order: readonly 
     t += (fly + act) * overlap;
   }
   if (rushed) {
-    const at = Math.max(t, steps[steps.length - 1].act);
+    const at = Math.max(t, steps.at(-1)!.act);
     for (const d of drafts.slice(steps.length)) steps.push({ ...d, start: at, act: at + FLY_S * scale, end: at + FLY_S * scale + RUSH_S });
   }
   const total = steps.reduce((m, s) => Math.max(m, s.end), 0);
