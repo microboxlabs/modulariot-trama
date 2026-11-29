@@ -36,6 +36,12 @@ export type LiveNode = BoardNode & { kind: "live"; queryId: string; view: LiveVi
 export const isLive = (n: BoardNode | undefined): n is LiveNode =>
   !!n && n.kind === "live" && typeof n.queryId === "string" && !!n.view;
 
+/** Same reference, same key: nodes and boards that read the same rows share one run. */
+export function queryKey(q: Pick<BoardQuery, "connectionId" | "operationId" | "parameters">): string {
+  const params = Object.keys(q.parameters).sort().map((k) => [k, q.parameters[k]]);
+  return JSON.stringify([q.connectionId, q.operationId, params]);
+}
+
 export const MIN_REFRESH_S = 10;
 export const MAX_REFRESH_S = 86_400;
 export const DEFAULT_REFRESH_S = 30;

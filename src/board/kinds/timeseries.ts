@@ -1,8 +1,6 @@
 import { bisector, extent } from "d3-array";
 import { scaleLinear, scaleTime } from "d3-scale";
 import { line } from "d3-shape";
-import { timeFormatDefaultLocale, type TimeLocaleDefinition } from "d3-time-format";
-import esES from "d3-time-format/locale/es-ES";
 import { z } from "zod";
 import { decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { approach, clamp, easeOutCubic } from "../motion";
@@ -10,7 +8,15 @@ import { THEME } from "../../theme";
 import { fit, font, message, seriesColor, sparkline } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
-timeFormatDefaultLocale(esES as unknown as TimeLocaleDefinition);
+const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const withSeconds = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const dayMonth = new Intl.DateTimeFormat("es", { day: "numeric", month: "short" });
+
+/** Axis label: the date at midnight, seconds only when the tick has them. */
+function tickLabel(d: Date): string {
+  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) return dayMonth.format(d);
+  return d.getSeconds() ? withSeconds.format(d) : hourMinute.format(d);
+}
 
 const spec = z.strictObject({
   time: z.string().min(1),
@@ -246,8 +252,11 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   const ticks = x.ticks(Math.max(2, Math.floor(box.w / 90)));
-  const label = x.tickFormat();
-  for (const tk of ticks) ctx.fillText(label(tk), x(tk), box.y + box.h + 6);
+  for (const tk of ticks) {
+    const text = tickLabel(tk);
+    const half = ctx.measureText(text).width / 2;
+    ctx.fillText(text, clamp(x(tk), box.x + half, box.x + box.w + PAD.right - 4 - half), box.y + box.h + 6);
+  }
   ctx.textAlign = "left";
 
   if (legend) {
@@ -283,9 +292,10 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
       ctx.fill();
       return;
     }
+    const gap = Math.max(sr.gap, (2.5 * (m.x.hi - m.x.lo)) / columns);
     const withBreaks: (Point | null)[] = [];
     pts.forEach((p, j) => {
-      if (j > 0 && p.t - pts[j - 1].t > sr.gap) withBreaks.push(null);
+      if (j > 0 && p.t - pts[j - 1].t > gap) withBreaks.push(null);
       withBreaks.push(p);
     });
     ctx.beginPath();

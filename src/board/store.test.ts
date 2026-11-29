@@ -120,3 +120,33 @@ describe("board versions", () => {
     expect(() => parseBoard(JSON.stringify({ ...emptyBoard(), version: 5 }))).toThrow();
   });
 });
+
+describe("live nodes and undo", () => {
+  it("undoes a deletion that also dropped the node's query, and a view change", async () => {
+    const { dropUnusedQueries } = await import("./document");
+    const store = new BoardStore(emptyBoard());
+    const view = { kind: "indicator", spec: { value: "v" } };
+    store.edit((d) => {
+      d.queries.q1 = { connectionId: "c", operationId: "o", parameters: {}, refresh: { everySeconds: 30 } };
+      d.nodes.n1 = { id: "n1", kind: "live", x: 0, y: 0, w: 260, h: 180, z: 1, spec: {}, queryId: "q1", view };
+    });
+    store.edit((d) => {
+      d.nodes.n1.view = { kind: "timeseries", spec: { time: "t", value: "v" } };
+    });
+    store.edit((d) => {
+      delete d.nodes.n1;
+      dropUnusedQueries(d);
+    });
+    expect(store.get().queries).toEqual({});
+    store.undo();
+    expect(store.get().queries.q1).toBeDefined();
+    expect(store.get().nodes.n1.view?.kind).toBe("timeseries");
+    store.undo();
+    expect(store.get().nodes.n1.view).toEqual(view);
+    store.edit((d) => {
+      d.queries.q1.refresh.everySeconds = 60;
+    });
+    store.undo();
+    expect(store.get().queries.q1.refresh.everySeconds).toBe(30);
+  });
+});

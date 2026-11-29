@@ -136,3 +136,33 @@ describe("clipboard", () => {
     expect(doc.nodes.a.x).toBe(a.x);
   });
 });
+
+describe("live nodes on the clipboard", () => {
+  const withLive = () => {
+    const doc = emptyBoard();
+    doc.queries.q1 = { connectionId: "c", operationId: "o", parameters: {}, refresh: { everySeconds: 30 } };
+    doc.nodes.n_live = { id: "n_live", kind: "live", x: 0, y: 0, w: 300, h: 200, z: 1, spec: {}, queryId: "q1", view: { kind: "indicator", spec: { value: "v" } } };
+    return doc;
+  };
+
+  it("keeps the shared query when pasted on the same board", () => {
+    const doc = withLive();
+    const clip = copySelection(doc, ["n_live"]);
+    expect(clip.queries).toEqual({ q1: doc.queries.q1 });
+    const pasted = instantiate(clip, 24, 24, 1, doc);
+    expect(pasted.queries).toEqual({});
+    expect(pasted.nodes[0].queryId).toBe("q1");
+  });
+
+  it("copies the query to another board, under a new id when that id means something else there", () => {
+    const clip = copySelection(withLive(), ["n_live"]);
+    const empty = emptyBoard();
+    expect(instantiate(clip, 0, 0, 0, empty).queries).toEqual({ q1: clip.queries.q1 });
+    const other = emptyBoard();
+    other.queries.q1 = { connectionId: "x", operationId: "y", parameters: {}, refresh: { everySeconds: 10 } };
+    const pasted = instantiate(clip, 0, 0, 0, other);
+    const [id] = Object.keys(pasted.queries);
+    expect(id).not.toBe("q1");
+    expect(pasted.nodes[0].queryId).toBe(id);
+  });
+});

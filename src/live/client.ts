@@ -1,4 +1,4 @@
-import { isLive, type BoardDoc, type BoardQuery } from "../board/document";
+import { isLive, queryKey, type BoardDoc, type BoardQuery } from "../board/document";
 import { browserTransport } from "./browser";
 import type { Reading } from "./data";
 
@@ -54,11 +54,7 @@ export interface LiveTransport {
   listen(fn: (u: LiveUpdate) => void): Promise<() => void>;
 }
 
-/** Same reference, same key: nodes and boards that read the same rows share one run. */
-export function queryKey(q: Pick<BoardQuery, "connectionId" | "operationId" | "parameters">): string {
-  const params = Object.keys(q.parameters).sort().map((k) => [k, q.parameters[k]]);
-  return JSON.stringify([q.connectionId, q.operationId, params]);
-}
+export { queryKey };
 
 /** A live state turns late once it misses two and a half intervals. */
 export function shownStatus(s: QueryState | undefined, now = Date.now()): LiveStatus {
