@@ -87,8 +87,11 @@ class Script {
   }
 }
 
-async function sqlConnection(): Promise<string> {
+/** The simulated connection `id` when it exists, else the first SQL one. */
+async function sqlConnection(id?: string): Promise<string> {
   const list = await localServer().listConnections();
+  const named = list.find((c) => c.id === id);
+  if (named) return named.id;
   const sql = list.find((c) => kindOfConnection(c) === "SQL") ?? list[0];
   if (!sql) throw new Error("No hay conexiones simuladas");
   return sql.id;
@@ -138,7 +141,7 @@ async function run(deps: Deps, s: Script, many: boolean) {
   await s.call("live_node_read", { boardId: s.board, nodeId: v });
   await s.think(700);
   await s.patch([{ op: "update_node", id: note, x: x + 900, y: y + 40 }, { op: "update_query", id: created.q, everySeconds: 60 }]);
-  await d3Views(s, connectionId, x, y + 420);
+  await d3Views(s, await sqlConnection("sim-sensores"), x, y + 420);
   if (many) await burst(s, x, y + 1100);
   deps.presence.session(AGENT, { status: "done", app: "claude-code", text: null });
 }
