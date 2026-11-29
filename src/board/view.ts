@@ -1546,18 +1546,24 @@ export class BoardView {
     else {
       this.lastTick = 0;
       if (this.agents.slow && !this.trailTimer) this.trailTimer = window.setTimeout(this.trailFrame, TRAIL_FRAME_MS);
-      if (this.flowNeed === "idle" && !this.flowTimer) {
-        const ms = this.idleFlow.delayMs(t);
-        if (ms !== null) this.flowTimer = window.setTimeout(this.idleFrame, ms);
-      }
+      this.scheduleIdle(t);
     }
+  }
+
+  private scheduleIdle(t: number) {
+    if (this.flowNeed !== "idle" || this.flowTimer) return;
+    const ms = this.idleFlow.delayMs(t);
+    if (ms !== null) this.flowTimer = window.setTimeout(this.idleFrame, ms);
   }
 
   /** Idle edge flow runs while the window is shown and someone used it or a reading arrived lately. */
   private watchPresence() {
     const opts = { signal: this.abort.signal };
     const wake = () => {
-      if (document.visibilityState === "visible" && this.idleFlow.wake(now())) this.restartIdle();
+      if (document.visibilityState !== "visible") return;
+      const t = now();
+      if (this.idleFlow.wake(t)) this.restartIdle();
+      else this.scheduleIdle(t);
     };
     const sleep = () => {
       this.idleFlow.sleep();
