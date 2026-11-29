@@ -157,7 +157,7 @@ export class AgentDispatcher {
       case "board_list": {
         const list = await this.host.list();
         const open = this.host.current()?.get();
-        const boards = list.map((b) => (open && b.id === open.id ? summarize(open) : b));
+        const boards = list.map((b) => (b.id === open?.id ? summarize(open) : b));
         const { name, path } = this.host.project();
         return { project: { name, path }, openBoardId: open?.id ?? null, boards };
       }
