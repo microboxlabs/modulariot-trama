@@ -1,37 +1,81 @@
 // A dashboard server as Trama uses it: connections, credentials and operations.
-// Requests go through the native side; the webview never sees a secret.
+// Requests go through the native side; the webview never sees a stored secret.
 import { isDesktop } from "../storage/storage";
+import { simulatedServer } from "./simulated";
 
-export type DataSourceKind = "POSTGREST" | "BIGQUERY";
+export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY";
 
 export type CredentialInput =
   | { kind: "NONE" }
-  | { kind: "BEARER"; token: string }
-  | { kind: "API_KEY_HEADER"; header: string; value: string }
-  | { kind: "API_KEY_QUERY"; param: string; value: string }
-  | { kind: "BASIC"; username: string; password: string }
-  | { kind: "SERVICE_ACCOUNT"; projectId: string; clientEmail: string; privateKey: string };
+  | { kind: "USERNAME_PASSWORD"; username: string; password?: string }
+  | { kind: "BEARER"; token?: string }
+  | { kind: "CUSTOM_HEADER"; header: string; value?: string }
+  | { kind: "API_KEY_HEADER"; header: string; value?: string }
+  | { kind: "API_KEY_QUERY"; param: string; value?: string }
+  | { kind: "BASIC"; username: string; password?: string }
+  | { kind: "OAUTH2_CLIENT_CREDENTIALS"; tokenUrl: string; clientId: string; clientSecret?: string; scope?: string; clientAuth?: "basic" | "body" }
+  | { kind: "SERVICE_ACCOUNT"; projectId: string; clientEmail: string; privateKey?: string }
+  | { kind: "SSH_KEY"; username: string; privateKey?: string; passphrase?: string };
 
 export type CredentialKind = CredentialInput["kind"];
+export type Origin = "local" | "remote";
+export type HealthState = "active" | "untested" | "failing";
+export type Stage = "config" | "credential" | "dns" | "tcp" | "tls" | "auth" | "http" | "query" | "limit";
+
+export interface Problem {
+  at: string;
+  stage: Stage;
+  message: string;
+  code?: string;
+  status?: number;
+  detail?: string;
+  operation?: string;
+}
+
+export interface Health {
+  state: HealthState;
+  lastTestAt?: string;
+  lastTestOk?: boolean;
+  lastUsedAt?: string;
+  lastUsedBy?: string;
+  lastUsedBoard?: string;
+  useCount: number;
+  lastError?: Problem;
+}
 
 export interface CredentialSummary {
   ref: string;
+  name: string;
   kind: CredentialKind;
   preview?: string;
+  fields?: Record<string, string>;
   updatedAt: string;
+  health?: Health;
+}
+
+/** A credential as the list shows it: its summary, who uses it and where it lives. */
+export interface Credential extends CredentialSummary {
+  status: HealthState;
+  usedBy: { id: string; name: string }[];
+  origin: Origin;
 }
 
 export interface ConnectionTest {
   testable: boolean;
   success: boolean;
   status?: number;
+  stage?: Stage;
+  code?: string;
+  detail?: string;
   testedAt: string;
   message: string;
 }
 
-export type ConnectionStatus = "ok" | "missing_credential" | "test_failed";
+export type ConnectionStatus = HealthState | "missing_credential";
 
-/** The server's datasource, the summary of its credential, and a status. */
+export type Settings = Record<string, string | number>;
+
+/** The server's datasource, the summary of its credential, a status and its origin. */
 export interface Connection {
   id: string;
   name: string;
@@ -39,14 +83,21 @@ export interface Connection {
   description?: string;
   isActive: boolean;
   target: string;
+  settings?: Settings;
   credentialRef?: string;
   updatedAt: string;
   credential: CredentialSummary | null;
   status: ConnectionStatus;
-  lastTest?: ConnectionTest;
+  health: Health;
+  origin: Origin;
 }
 
-export type CredentialChange = { mode: "keep" } | { mode: "none" } | { mode: "set"; value: CredentialInput };
+export type CredentialChange =
+  | { mode: "keep" }
+  | { mode: "none" }
+  | { mode: "pending" }
+  | { mode: "use"; ref: string }
+  | { mode: "set"; value: CredentialInput; name?: string };
 
 export interface ConnectionDraft {
   id?: string;
@@ -54,7 +105,8 @@ export interface ConnectionDraft {
   type: DataSourceKind;
   description?: string;
   isActive?: boolean;
-  target: string;
+  target?: string;
+  settings?: Settings;
   credential: CredentialChange;
 }
 
@@ -68,13 +120,16 @@ export interface OperationParameter {
   const?: ParameterValue;
 }
 
+export type OperationKind = "HTTP_GET" | "SQL";
+
 /** The operation body (dashboard-core CONTRACT.md). */
 export interface OperationInput {
   name: string;
-  kind: "HTTP_GET";
+  kind: OperationKind;
   description?: string;
   isActive?: boolean;
-  path: string;
+  path?: string;
+  statement?: string;
   parameters?: OperationParameter[];
   isolation?: { credentialScoped?: true; tenantParameter?: string };
 }
@@ -94,16 +149,47 @@ export interface RunPreview {
   truncated: boolean;
 }
 
+export interface ActivityEvent {
+  at: string;
+  event: "created" | "updated" | "test" | "run" | "token";
+  by: string;
+  board?: string;
+  ok: boolean;
+  operation?: string;
+  stage?: Stage;
+  message?: string;
+}
+
+export type Subject = "connection" | "credential";
+
+/** The credential to test an unsaved connection with. */
+export type DraftCredential = null | { ref: string } | (CredentialInput & { name?: string });
+
 export interface DashboardServer {
   listConnections(): Promise<Connection[]>;
   saveConnection(draft: ConnectionDraft): Promise<Connection>;
   deleteConnection(id: string): Promise<void>;
   testConnection(id: string): Promise<ConnectionTest>;
+  testDraft(draft: ConnectionDraft, credential: DraftCredential): Promise<ConnectionTest>;
+  listCredentials(): Promise<Credential[]>;
+  /** Creates under a new ref when `ref` is undefined. Omitted secret fields keep their stored value. */
+  saveCredential(ref: string | undefined, value: CredentialInput & { name: string }): Promise<Credential>;
+  deleteCredential(ref: string): Promise<void>;
+  testCredential(ref: string): Promise<ConnectionTest>;
+  activity(subject: Subject, id: string): Promise<ActivityEvent[]>;
   listOperations(connectionId: string): Promise<Operation[]>;
   /** Creates under a new id when `id` is undefined. */
   saveOperation(connectionId: string, id: string | undefined, input: OperationInput): Promise<Operation>;
   deleteOperation(connectionId: string, id: string): Promise<void>;
   runOperation(connectionId: string, id: string, parameters: Record<string, ParameterValue>, limit?: number): Promise<RunPreview>;
+}
+
+/** The datasource body of a draft, as dashboard-core takes it. */
+export function datasourceBody(d: ConnectionDraft): Record<string, unknown> {
+  const body: Record<string, unknown> = { name: d.name, type: d.type, isActive: d.isActive ?? true };
+  if (d.target) body.target = d.target;
+  if (d.settings) body.settings = d.settings;
+  return body;
 }
 
 function nativeServer(server: string): DashboardServer {
@@ -116,6 +202,12 @@ function nativeServer(server: string): DashboardServer {
     saveConnection: (input) => call("dashboard_connection_save", { input }),
     deleteConnection: (id) => call("dashboard_connection_delete", { id }),
     testConnection: (id) => call("dashboard_connection_test", { id }),
+    testDraft: (draft, credential) => call("dashboard_connection_test_draft", { body: datasourceBody(draft), credential }),
+    listCredentials: () => call("dashboard_credentials"),
+    saveCredential: (reference, value) => call("dashboard_credential_save", { reference: reference ?? null, value }),
+    deleteCredential: (reference) => call("dashboard_credential_delete", { reference }),
+    testCredential: (reference) => call("dashboard_credential_test", { reference }),
+    activity: (subject, id) => call("dashboard_activity", { subject, id }),
     listOperations: (connectionId) => call("dashboard_operations", { connectionId }),
     saveOperation: (connectionId, id, input) => call("dashboard_operation_save", { connectionId, id: id ?? null, input }),
     deleteOperation: (connectionId, id) => call("dashboard_operation_delete", { connectionId, id }),
@@ -123,119 +215,11 @@ function nativeServer(server: string): DashboardServer {
   };
 }
 
-function preview(input: CredentialInput): string | undefined {
-  switch (input.kind) {
-    case "NONE":
-      return undefined;
-    case "BASIC":
-      return input.username;
-    case "SERVICE_ACCOUNT":
-      return input.clientEmail;
-    case "BEARER":
-      return input.token.length < 12 ? undefined : `…${input.token.slice(-4)}`;
-    default:
-      return input.value.length < 12 ? undefined : `…${input.value.slice(-4)}`;
-  }
-}
-
-/** In-memory stand-in for the browser build, which has no native side. */
-export function simulatedServer(): DashboardServer {
-  const rows = new Map<string, Connection>();
-  const ops = new Map<string, Operation>();
-  let n = 0;
-  return {
-    async listConnections() {
-      return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name));
-    },
-    async saveConnection(d) {
-      if (d.type === "POSTGREST" && !/^https:\/\//.test(d.target)) {
-        throw new Error("A PostgREST datasource target must use https");
-      }
-      const old = d.id ? rows.get(d.id) : undefined;
-      const id = old?.id ?? `sim-${++n}`;
-      let credential = old?.credential ?? null;
-      let credentialRef = old?.credentialRef ?? (d.id ? undefined : `trama-${id}`);
-      if (d.credential.mode === "none") {
-        credential = null;
-        credentialRef = undefined;
-      } else if (d.credential.mode === "set") {
-        credentialRef ??= `trama-${id}`;
-        const now = new Date().toISOString();
-        credential = { ref: credentialRef, kind: d.credential.value.kind, preview: preview(d.credential.value), updatedAt: now };
-      }
-      const row: Connection = {
-        id,
-        name: d.name,
-        type: d.type,
-        description: d.description,
-        isActive: d.isActive ?? true,
-        target: d.target,
-        credentialRef,
-        updatedAt: new Date().toISOString(),
-        credential,
-        status: credentialRef && !credential ? "missing_credential" : "ok",
-      };
-      rows.set(id, row);
-      return row;
-    },
-    async deleteConnection(id) {
-      rows.delete(id);
-      for (const [k, o] of ops) if (o.connectionId === id) ops.delete(k);
-    },
-    async testConnection(id) {
-      const row = rows.get(id);
-      const success = !!row && row.status !== "missing_credential";
-      const test: ConnectionTest = {
-        testable: true,
-        success,
-        status: success ? 200 : 401,
-        testedAt: new Date().toISOString(),
-        message: success ? "The target answered" : "The target refused the credential",
-      };
-      if (row) rows.set(id, { ...row, lastTest: test, status: success ? "ok" : row.status === "ok" ? "test_failed" : row.status });
-      return test;
-    },
-    async listOperations(connectionId) {
-      return [...ops.values()].filter((o) => o.connectionId === connectionId).sort((a, b) => a.name.localeCompare(b.name));
-    },
-    async saveOperation(connectionId, id, input) {
-      if (!rows.has(connectionId)) throw new Error("Datasource not found");
-      if (!input.name.trim()) throw new Error('"name" must be a non-empty string of at most 200 characters');
-      if (!/^[A-Za-z0-9_.~-]+(\/[A-Za-z0-9_.~-]+)*$/.test(input.path.replace(/^\//, "")) || /(^|\/)\.\.?(\/|$)/.test(input.path)) {
-        throw new Error('"path" must be a relative path such as rpc/trips_by_day');
-      }
-      const op: Operation = {
-        isActive: true,
-        parameters: [],
-        isolation: { credentialScoped: true },
-        ...input,
-        path: input.path.replace(/^\//, ""),
-        id: id ?? `op-${++n}`,
-        connectionId,
-        updatedAt: new Date().toISOString(),
-      };
-      ops.set(`${connectionId}/${op.id}`, op);
-      return op;
-    },
-    async deleteOperation(connectionId, id) {
-      ops.delete(`${connectionId}/${id}`);
-    },
-    async runOperation(connectionId, id, parameters, limit = 50) {
-      const op = ops.get(`${connectionId}/${id}`);
-      if (!op) throw new Error("Operation not found");
-      const missing = op.parameters.find((p) => p.required && p.const === undefined && parameters[p.name] === undefined);
-      if (missing) throw new Error(`"${missing.name}" is required`);
-      const all = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
-      return { columns: Object.keys(all[0]), rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
-    },
-  };
-}
-
 let local: DashboardServer | null = null;
 
 /** The dashboard server that runs inside Trama on this computer. */
 export function localServer(): DashboardServer {
-  local ??= isDesktop() ? nativeServer("local") : simulatedServer();
+  local ??= isDesktop() ? nativeServer("local") : simulatedServer({ fixtures: true });
   return local;
 }
 
