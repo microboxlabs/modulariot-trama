@@ -98,6 +98,7 @@ export interface Roles {
   lat?: string;
   lon?: string;
   heading?: string;
+  end?: string;
 }
 
 const NAMES = {

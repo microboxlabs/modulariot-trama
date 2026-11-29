@@ -178,6 +178,40 @@ const posiciones: Generator = (now) => {
   return rows;
 };
 
+/** 30 pressure sensors over the last 120 steps; a few build up and release. */
+const presionPorSensor: Generator = (now) => {
+  const end = stepOf(now);
+  const rows: Row[] = [];
+  for (let i = end - 119; i <= end; i++) {
+    for (let s = 0; s < 30; s++) {
+      const surge = s % 7 === 3 ? Math.max(0, 30 * Math.sin((i + s * 11) / 14)) : 0;
+      const v = 48 + 14 * Math.sin(i / (9 + (s % 5)) + s * 0.8) + 4 * noise(i * 30 + s) + surge;
+      rows.push({ ts: iso(i), sensor: `P-${String(s + 1).padStart(2, "0")}`, presion: v.toFixed(1) });
+    }
+  }
+  return rows;
+};
+
+const UNIT_STATES = ["en ruta", "en ruta", "en ruta", "en ruta", "en carga", "en ruta", "detenido", "en ruta", "en carga", "sin señal"];
+const SLOT_MS = 300_000;
+
+/** 40 vehicles and their state changes over the last three hours, one row per change. */
+const estadosUnidad: Generator = (now) => {
+  const rows: Row[] = [];
+  const last = Math.floor(now / SLOT_MS);
+  const first = last - Math.ceil(10_800_000 / SLOT_MS);
+  for (let u = 0; u < 40; u++) {
+    for (let k = first; k <= last; k++) {
+      if (k !== first && noise(u * 97 + k) < 0.45) continue;
+      const at = k * SLOT_MS + Math.floor((noise(u * 13 + k * 7) + 1) * 0.45 * SLOT_MS);
+      if (at > now) continue;
+      const pick = Math.floor((noise(u * 31 + k * 3) + 1) * 5) % UNIT_STATES.length;
+      rows.push({ unidad: `V-${String(201 + u)}`, desde: new Date(at).toISOString(), estado: UNIT_STATES[pick] });
+    }
+  }
+  return rows;
+};
+
 export const VIEW_GENERATORS: Record<string, Generator> = {
   unidades,
   pedidos_zona: pedidosPorZona,
@@ -188,6 +222,8 @@ export const VIEW_GENERATORS: Record<string, Generator> = {
   inventario,
   estado_equipos: estadoEquipos,
   posiciones_flota: posiciones,
+  presion_sensor: presionPorSensor,
+  estados_unidad: estadosUnidad,
 };
 
 export const VIEW_TABLES: Record<string, RegExp> = {
@@ -200,6 +236,8 @@ export const VIEW_TABLES: Record<string, RegExp> = {
   inventario: /from\s+inventario\b/,
   estado_equipos: /from\s+estado_equipos\b/,
   posiciones_flota: /from\s+posiciones_flota\b/,
+  presion_sensor: /from\s+presion_por_sensor\b/,
+  estados_unidad: /from\s+estados_por_unidad\b/,
 };
 
 const column = (name: string, type: string) => ({ name, type });
@@ -215,6 +253,8 @@ export const VIEW_SCHEMA = [
   { name: "inventario", kind: "table" as const, columns: [column("bodega", "text"), column("categoria", "text"), column("producto", "text"), column("unidades", "integer")] },
   { name: "estado_equipos", kind: "view" as const, columns: [column("equipo", "text"), column("area", "text"), column("carga", "integer"), column("estado", "text"), column("ts", T)] },
   { name: "posiciones_flota", kind: "view" as const, columns: [column("unidad", "text"), column("lat", "double precision"), column("lon", "double precision"), column("velocidad", "integer"), column("estado", "text"), column("ts", T)] },
+  { name: "presion_por_sensor", kind: "view" as const, columns: [column("ts", T), column("sensor", "text"), column("presion", "numeric(6,1)")] },
+  { name: "estados_por_unidad", kind: "view" as const, columns: [column("unidad", "text"), column("desde", T), column("estado", "text")] },
 ];
 
 /** Stored operations of the sensor connection, one per table above. */
@@ -228,4 +268,6 @@ export const VIEW_OPERATIONS: [id: string, name: string, statement: string][] = 
   ["inventario", "Inventario por bodega", "select bodega, categoria, producto, unidades\nfrom inventario"],
   ["estado_equipos", "Estado de equipos", "select equipo, area, carga, estado, ts\nfrom estado_equipos"],
   ["posiciones_flota", "Posiciones de la flota", "select unidad, lat, lon, velocidad, estado, ts\nfrom posiciones_flota"],
+  ["presion_sensor", "Presión por sensor", "select ts, sensor, presion\nfrom presion_por_sensor\norder by ts"],
+  ["estados_unidad", "Estados por unidad", "select unidad, desde, estado\nfrom estados_por_unidad\norder by desde"],
 ];
