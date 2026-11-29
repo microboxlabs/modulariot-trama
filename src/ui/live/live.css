@@ -35,6 +35,9 @@
 .qn-every input { width: 64px; flex: none; }
 .qn-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .qn-actions button { margin: 0; height: 28px; padding: 0 10px; font-size: 12px; }
+.qnode .primary { background: var(--inverse); color: var(--onInverse); transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.qnode .primary:hover { filter: none; opacity: 0.88; }
+.qnode .primary:disabled { opacity: 0.45; }
 .qn-status { margin: 0; font-size: 11.5px; color: var(--muted); }
 .qn-ops { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow: auto; }
 .qn-ops button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 5px 8px; border-radius: 7px; text-align: left; }
