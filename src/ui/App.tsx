@@ -818,22 +818,28 @@ function Workspace({
   }, [store, storage, refresh]);
 
   useEffect(() => {
+    const attachSelected = () => {
+      const ids = viewRef.current?.selectedIds() ?? [];
+      if (!can(mode, "attach") || !ids.length) return false;
+      attach(ids.map((nodeId) => ({ nodeId })));
+      return true;
+    };
+    const toggleChrome = (key: string) => {
+      if (key === "e") toggleMode();
+      else setFullscreen(!fullscreen);
+    };
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (isAttachKey(e)) {
-        const ids = viewRef.current?.selectedIds() ?? [];
-        if (!can(mode, "attach") || !ids.length) return;
-        e.preventDefault();
-        attach(ids.map((nodeId) => ({ nodeId })));
+        if (attachSelected()) e.preventDefault();
         return;
       }
       if (mod && e.shiftKey && !e.altKey && (key === "e" || key === "f")) {
         e.preventDefault();
-        if (key === "e") toggleMode();
-        else setFullscreen(!fullscreen);
+        toggleChrome(key);
         return;
       }
       const run = boardShortcut(e, key, mod, { palette: () => setPalette({}), undo, redo, view: viewRef.current });
