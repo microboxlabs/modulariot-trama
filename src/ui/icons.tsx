@@ -10,6 +10,12 @@ const line = {
   "aria-hidden": true,
 };
 
+export const HomeIcon = () => (
+  <svg {...line} width={18} height={18}>
+    <path d="m1.5 7 6.5-5.5L14.5 7M3.2 5.6V14h3.2V9.5h3.2V14h3.2V5.6" />
+  </svg>
+);
+
 export const SparkIcon = () => (
   <svg {...line}>
     <path d="M8 2.5 9.3 6.7 13.5 8l-4.2 1.3L8 13.5 6.7 9.3 2.5 8l4.2-1.3z" />

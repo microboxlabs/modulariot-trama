@@ -20,6 +20,7 @@ import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Shortcuts } from "./Shortcuts";
+import { HomeIcon } from "./icons";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -466,6 +467,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
         onPointerLeave={() => setPeeking(false)}
       >
         <h2 className="sidebar-heading" aria-label="Inicio">
+          <HomeIcon />
           {expanded && "Inicio"}
           {changed.size > 0 && <span className="change-badge" title={`${changed.size} pizarras con cambios`}>{changed.size}</span>}
         </h2>

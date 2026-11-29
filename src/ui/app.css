@@ -721,7 +721,10 @@ kbd {
 }
 
 .change-badge { display: inline-block; border-radius: 12px; padding: 2px 6px; color: var(--accentText); background: var(--accentRing); font-size: 11px; font-weight: 600; }
-.sidebar-heading { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin: 4px 16px; color: var(--muted); font-size: 12px; }
+.sidebar-heading { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 4px 18px; color: var(--muted); font-size: 12px; }
+.sidebar-heading > svg { flex: none; }
+.sidebar-heading .change-badge { margin-left: auto; }
+.app[data-sidebar-open="false"] .sidebar-heading .change-badge { position: absolute; left: 12px; top: -2px; font-size: 10px; padding: 1px 4px; }
 .sidebar-label { margin: 12px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .sidebar-create, .recent-board { display: flex; align-items: center; gap: 8px; text-align: left; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 .sidebar-create { margin: 0 8px 8px; }
