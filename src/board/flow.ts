@@ -10,7 +10,15 @@ const BURST_GAP_S = 0.08;
 const BURST_S = 1.1;
 const BURSTS_KEPT = 2;
 const IDLE_DOTS = 2;
-const IDLE_PERIOD_S = 6;
+/** A pass of idle dots starts this often while someone is around. */
+export const IDLE_EVERY_S = 20;
+const IDLE_TRAVEL_S = 3;
+const IDLE_GAP_S = 0.6;
+const IDLE_SPREAD_S = 1;
+export const IDLE_PASS_S = IDLE_SPREAD_S + IDLE_GAP_S * (IDLE_DOTS - 1) + IDLE_TRAVEL_S;
+/** Idle passes stop this long after the last input, focus or new reading. */
+export const AWAKE_S = 60;
+const IDLE_FRAME_MS = 33;
 const HIGHLIGHT_S = 0.9;
 /** At most this many dots on one edge at a time. */
 export const MAX_DOTS = BURST_DOTS * BURSTS_KEPT + IDLE_DOTS;
@@ -35,13 +43,13 @@ export class FlowClock {
   private readonly seen = new Map<string, string>();
   private readonly bursts = new Map<string, Float64Array>();
 
-  /** Records the reading time of a query; a new one after the first starts a burst at `t`. */
-  note(queryId: string, readingAt: string | undefined, t: number) {
-    if (!readingAt) return;
+  /** Records the reading time of a query; a new one after the first starts a burst at `t` and returns true. */
+  note(queryId: string, readingAt: string | undefined, t: number): boolean {
+    if (!readingAt) return false;
     const before = this.seen.get(queryId);
-    if (before === readingAt) return;
+    if (before === readingAt) return false;
     this.seen.set(queryId, readingAt);
-    if (before === undefined) return;
+    if (before === undefined) return false;
     let ring = this.bursts.get(queryId);
     if (!ring) {
       ring = new Float64Array(BURSTS_KEPT).fill(-Infinity);
@@ -49,6 +57,7 @@ export class FlowClock {
     }
     ring[1] = ring[0];
     ring[0] = t;
+    return true;
   }
 
   /** Start times of the latest bursts of a query, newest first. */
@@ -95,8 +104,46 @@ export function phaseOf(id: string): number {
   return (h % 997) / 997;
 }
 
+/** When idle dots pass: a short pass every IDLE_EVERY_S, the first one at wake, none while asleep. */
+export class IdleFlow {
+  private origin = 0;
+  private awakeUntil = -Infinity;
+
+  /** Keeps passes going for AWAKE_S more; returns true when it was asleep, so a pass starts now. */
+  wake(t: number): boolean {
+    const asleep = t >= this.awakeUntil;
+    if (asleep) this.origin = t;
+    this.awakeUntil = t + AWAKE_S;
+    return asleep;
+  }
+
+  sleep() {
+    this.awakeUntil = -Infinity;
+  }
+
+  private cycleStart(t: number): number {
+    return t - ((t - this.origin) % IDLE_EVERY_S);
+  }
+
+  /** Seconds since the current pass started, or -1 between passes and while asleep. */
+  passTime(t: number): number {
+    const start = this.cycleStart(t);
+    if (start >= this.awakeUntil) return -1;
+    return t - start < IDLE_PASS_S ? t - start : -1;
+  }
+
+  /** Milliseconds until the next idle frame, or null when none comes before the next wake. */
+  delayMs(t: number): number | null {
+    if (this.passTime(t) >= 0) return IDLE_FRAME_MS;
+    const next = this.cycleStart(t) + IDLE_EVERY_S;
+    return next < this.awakeUntil ? Math.ceil((next - t) * 1000) : null;
+  }
+}
+
 export interface FlowFrame {
   t: number;
+  /** Seconds into the current idle pass, -1 when no idle dots show. */
+  pass: number;
   px: number;
   reduced: boolean;
   night: boolean;
@@ -123,17 +170,24 @@ function burstDots(ctx: CanvasRenderingContext2D, r: Route, reversed: boolean, b
   return moving;
 }
 
+/** Position in [0, 1) of idle dot `i` on an edge `pass` seconds into a pass, or -1 while it is not on the edge. */
+export function idleDotAt(pass: number, i: number, phase: number): number {
+  if (pass < 0) return -1;
+  const k = (pass - phase * IDLE_SPREAD_S - i * IDLE_GAP_S) / IDLE_TRAVEL_S;
+  return k >= 0 && k < 1 ? k : -1;
+}
+
 /**
- * Dots travelling from the query node to the view: bursts after readings, a
- * slow idle flow while live. Returns what it still needs to animate.
+ * Dots travelling from the query node to the view: bursts after readings,
+ * idle passes while live. Returns what it still needs to animate.
  */
 export function drawDots(ctx: CanvasRenderingContext2D, r: Route, reversed: boolean, mode: FlowMode, bursts: Float64Array | undefined, phase: number, f: FlowFrame): FlowNeed {
   if (f.reduced || mode === "dim") return "none";
   const moving = !!bursts && burstDots(ctx, r, reversed, bursts, f);
   if (mode === "live") {
     for (let i = 0; i < IDLE_DOTS; i++) {
-      const k = (f.t / IDLE_PERIOD_S + i / IDLE_DOTS + phase) % 1;
-      dot(ctx, r, k, reversed, Math.sin(k * Math.PI) * 0.55, f.px, f.night);
+      const k = idleDotAt(f.pass, i, phase);
+      if (k >= 0) dot(ctx, r, k, reversed, Math.sin(k * Math.PI) * 0.55, f.px, f.night);
     }
   }
   if (moving) return "burst";
