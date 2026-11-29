@@ -30,6 +30,7 @@ const TOOL_TEXT: Record<string, string> = {
   board_open: "Abrió una pizarra",
   board_snapshot: "Revisando cómo quedó",
   board_patch: "Editando",
+  board_share_status: "Revisando si está compartida",
   board_create: "Creando una pizarra",
   board_delete: "Eliminando una pizarra",
 };

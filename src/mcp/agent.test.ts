@@ -51,6 +51,17 @@ const ok = (r: Reply) => {
 const code = (r: Reply) => ("error" in r ? r.error.code : "ok");
 
 describe("AgentDispatcher", () => {
+  it("reads whether a board is shared, never more", async () => {
+    const { host } = fakeHost();
+    const d = new AgentDispatcher(host);
+    const created = ok(await d.handle({ tool: "board_create", args: { title: "Ideas" }, client: "claude-code" }));
+    const id = created.boardId as string;
+    expect(ok(await d.handle({ tool: "board_share_status", args: { boardId: id }, client: "claude-code" }))).toEqual({ boardId: id, shared: false });
+    const shared = new AgentDispatcher({ ...host, shareStatus: async () => ({ shareId: "S", url: "https://x/S", access: "enlace", invites: 2, version: 3, updatedAt: "t" }) });
+    expect(ok(await shared.handle({ tool: "board_share_status", args: { boardId: id }, client: "claude-code" }))).toMatchObject({ shared: true, shareId: "S", access: "enlace", version: 3 });
+    for (const tool of ["share_publish", "board_unshare", "share_access"]) expect(code(await d.handle({ tool, args: { boardId: id }, client: "claude-code" }))).toBe("unknown_tool");
+  });
+
   it("creates, patches and reads a board shown in the window", async () => {
     const { host, edits, shown } = fakeHost();
     const d = new AgentDispatcher(host);

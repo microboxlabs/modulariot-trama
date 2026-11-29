@@ -64,6 +64,7 @@ const READS: Record<string, string> = {
   board_get: "leyendo la pizarra",
   board_snapshot: "revisando cómo quedó",
   board_open: "abriendo una pizarra",
+  board_share_status: "revisando si está compartida",
   connection_types: "mirando las conexiones",
   credential_list: "mirando las credenciales",
   connection_list: "mirando las conexiones",

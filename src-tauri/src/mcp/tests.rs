@@ -41,6 +41,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "live_node_read",
             "board_snapshot",
             "board_focus",
+            "board_share_status",
             "connection_types",
             "credential_list",
             "connection_list",

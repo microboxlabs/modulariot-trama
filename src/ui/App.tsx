@@ -32,6 +32,9 @@ import { Shortcuts } from "./Shortcuts";
 import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
 import { Sharing } from "../sharing/session";
 import { ShareDialog } from "./sharing/ShareDialog";
+import { SharedExplorer, SharedSidebar } from "./sharing/SharedExplorer";
+import { SharedView } from "./sharing/SharedView";
+import type { ListScope, ShareListItem } from "../sharing/contract";
 import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { LiveClient } from "../live/client";
 import { createTransport } from "../live/transport";
@@ -46,6 +49,7 @@ import { isAttachKey, isPaletteKey } from "./live/keys";
 import { newView } from "../board/kinds/fit";
 import type { Point } from "../board/geometry";
 import { TramaMark } from "./Logo";
+import { openExternal } from "./external";
 
 const noSubscribe = () => () => {};
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -374,6 +378,9 @@ function Workspace({
   }, [sharing, auth.state.status]);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [sharingOpen, setSharingOpen] = useState(false);
+  const sharingState = useSyncExternalStore(sharing.subscribe, sharing.get);
+
+  const [sharedPane, setSharedPane] = useState<{ kind: "list"; scope: ListScope } | { kind: "board"; item: ShareListItem; from: ListScope } | null>(null);
   const apps = useMemo(() => new AiApps(createAppsBackend()), []);
   useEffect(() => {
     apps.setLoginRunner(async (id) => {
@@ -417,6 +424,7 @@ function Workspace({
   }, [viewing]);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
+  useEffect(() => setSharedPane(null), [doc?.id]);
   const [attached, setAttached] = useState<NodeRef[]>([]);
   const attachedRef = useRef(attached);
   attachedRef.current = attached;
@@ -668,6 +676,11 @@ function Workspace({
         onCall: (agent, tool) => activity.call(agent, tool),
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         liveRead: (query) => live.read(query),
+        shareStatus: async (boardId) => {
+          if (sharing.get().status !== "ready" || !sharing.api) return null;
+          const s = await sharing.api.shareOf(boardId);
+          return s && { shareId: s.id, url: s.url, access: s.access.general, invites: s.access.invites, version: s.version, updatedAt: s.updatedAt };
+        },
         onEdit: ({ agent, boardId, summary, touched, playback }) => {
           activity.edit(agent, boardId, summary);
           const view = viewRef.current;
@@ -683,7 +696,7 @@ function Workspace({
           presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing],
   );
 
   const removeProject = async (folder: Project) => {
@@ -946,6 +959,24 @@ function Workspace({
     return () => cancelAnimationFrame(frame);
   }, [noteTarget, store]);
 
+  const openShared = async (item: ShareListItem, scope: ListScope) => {
+    if (scope === "mine" && item.boardId) {
+      if (boards.some((b) => b.id === item.boardId)) {
+        setSharedPane(null);
+        await open(item.boardId);
+        return;
+      }
+      const other = projects.find((p) => otherBoards[p.id]?.some((b) => b.id === item.boardId));
+      if (other) {
+        await flushRef.current();
+        onOpenProject(other.id, item.boardId);
+        return;
+      }
+    }
+    setSharedPane({ kind: "board", item, from: scope });
+  };
+  const sharedInfo = sharingState.status === "ready" || sharingState.status === "signedOut" ? sharingState.info : null;
+
   const allFolders = projects.map((folder) => ({ folder, list: folder.id === project.id ? boards : otherBoards[folder.id] }));
   const folders = allFolders.map(({ folder, list }) => ({ folder, list: list?.filter(isActiveBoard) ?? list }));
   const favoriteBoards = folders.flatMap(({ folder, list }) => (list ?? [])
@@ -1055,6 +1086,7 @@ function Workspace({
                 </div>
               </section>
             )}
+            <SharedSidebar sharing={sharing} onOpen={(item, scope) => void openShared(item, scope)} onAll={(scope) => setSharedPane({ kind: "list", scope })} />
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
@@ -1256,6 +1288,24 @@ function Workspace({
                 .then(() => sessionStarted(app), (e) => setToast(e instanceof Error ? e.message : String(e)));
             }}
           />
+        )}
+
+        {sharedPane?.kind === "list" && (
+          <SharedExplorer sharing={sharing} initial={sharedPane.scope} onOpen={(item, scope) => void openShared(item, scope)}
+            onSignIn={() => void auth.signIn()} onClose={() => setSharedPane(null)} />
+        )}
+        {sharedPane?.kind === "board" && sharing.api && (
+          <div className="shared-pane">
+            <SharedView api={sharing.api} shareId={sharedPane.item.id} info={sharedInfo} session={0}
+              signIn={() => <p className="shared-muted">Tu sesión venció. Inicia sesión de nuevo desde la barra lateral.</p>}
+              actions={
+                <>
+                  <button type="button" className="text-button" onClick={() => navigator.clipboard.writeText(sharedPane.item.url).then(() => setToast("Enlace copiado"), () => setToast("No se pudo copiar el enlace."))}>Copiar enlace</button>
+                  <button type="button" className="text-button" onClick={() => openExternal(sharedPane.item.url)}>Abrir en el navegador</button>
+                  <button type="button" className="text-button" onClick={() => setSharedPane({ kind: "list", scope: sharedPane.from })}>Volver</button>
+                </>
+              } />
+          </div>
         )}
 
         {toast && (

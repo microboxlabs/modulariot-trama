@@ -379,6 +379,17 @@ pub fn all() -> Vec<Tool> {
             true,
         ),
         tool(
+            "board_share_status",
+            "Read whether a board of the open project is shared: shared (false when it is not, or when sharing is not set up or the person has no session), and when shared its shareId, url, access (solo_yo, organizacion or enlace), invites (count), version and updatedAt. Read-only: publishing, changing access and unsharing are done by the person in Trama.",
+            json!({
+                "type": "object",
+                "properties": { "boardId": { "type": "string", "description": BOARD_ID } },
+                "required": ["boardId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
             "connection_types",
             "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested and its operation kind (HTTP_GET or SQL). Also lists credential kinds and their fields, secret fields marked.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),

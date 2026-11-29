@@ -55,6 +55,23 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 
 Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `TRAMA_TEST_LIVE_PG=1` with `initdb`, `pg_ctl` and `psql` on `PATH` to run the tests that read rows from a temporary PostgreSQL.
 
+**Sharing from the app, locally.** Build the web viewer, run the server with it, and point the app at the server:
+
+```sh
+pnpm exec vite build --config vite.viewer.config.ts
+TRAMA_SECRET_KEY_FILE=/tmp/trama-key TRAMA_ALLOW_NETWORKS=127.0.0.0/8 TRAMA_CORS_ORIGINS=http://localhost:1420,tauri://localhost \
+  TRAMA_STATIC_DIR=dist-viewer cargo run --manifest-path src-tauri/Cargo.toml -p trama-server -- --dev-auth --data-dir /tmp/trama-server
+TRAMA_PUBLIC_SHARING_URL=http://127.0.0.1:8787 pnpm tauri dev
+```
+
+| Piece | What it does |
+| --- | --- |
+| `TRAMA_PUBLIC_SHARING_URL` | Sharing server of the app build. Without it the Compartir dialog says none is configured. |
+| `--dev-auth` with a development build | The dialog offers "Entrar en desarrollo", a token from the server's `/dev/token`. |
+| `TRAMA_ALLOW_NETWORKS` | Lets a connection to a database on this computer be published. |
+| `pnpm dev:viewer` | The viewer on port 1430, forwarding `/api` to the server on 8787. |
+| `pnpm dev` (browser build) | Publishes through a dev-only path over the simulated connections; the app publishes from Rust. |
+
 Not ready for production:
 
 - One replica only: SQLite and files on one volume, pollers and tickets in memory.

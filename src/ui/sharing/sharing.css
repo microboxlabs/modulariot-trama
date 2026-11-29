@@ -107,3 +107,33 @@ span.share-muted { margin: 0; }
 .shared-gate-card .signin { padding: 0 14px; align-self: flex-start; }
 .shared-query .qn-read-title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
 @media (max-width: 640px) { .shared-owner { display: none; } }
+
+.shared-pane { position: absolute; inset: 0; z-index: 8; background: var(--canvas); }
+.shared-explorer { display: flex; flex-direction: column; overflow: hidden; }
+.shared-explorer-head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
+.shared-explorer-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.shared-tabs { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--hover); }
+.shared-tabs button { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; color: var(--muted); }
+.shared-tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.shared-search { margin-left: auto; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--card); box-shadow: inset 0 0 0 1px var(--lineStrong); color: var(--muted); }
+.shared-search input { border: 0; outline: 0; background: transparent; color: var(--ink); font: 13px var(--font); width: 180px; user-select: text; -webkit-user-select: text; }
+.shared-search:focus-within { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
+.shared-explorer-body { flex: 1; overflow: auto; padding: 20px; }
+.shared-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.shared-card { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 10px; border-radius: 12px; text-align: left; background: var(--card); box-shadow: 0 0 0 1px var(--line); transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.shared-card:hover { box-shadow: var(--float); }
+.shared-card:active { transform: scale(0.99); }
+.shared-card-thumb { width: 100%; aspect-ratio: 8 / 5; object-fit: cover; border-radius: 8px; background: var(--canvas); box-shadow: 0 0 0 1px var(--line); margin-bottom: 6px; }
+.shared-card-thumb.empty { display: block; }
+.shared-card-title { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shared-badge { align-self: flex-start; margin-top: 4px; padding: 1px 8px; border-radius: 9px; font-size: 11px; color: var(--muted); background: var(--hover); }
+.shared-more { display: block; margin: 20px auto 0; }
+.shared-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.shared-empty .signin { padding: 0 14px; }
+.shared-side { margin-top: 8px; }
+.shared-side-group { display: flex; flex-direction: column; gap: 1px; margin-bottom: 4px; }
+.shared-side-heading { align-self: flex-start; font-size: 11.5px; color: var(--faint); padding: 4px 10px 2px; border-radius: 6px; }
+.shared-side-heading:hover { color: var(--ink); background: var(--hover); }
+.shared-side-item .item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shared-side .link { align-self: flex-start; margin-left: 4px; }
+.shared-pane .shared-head .text-button { white-space: nowrap; }

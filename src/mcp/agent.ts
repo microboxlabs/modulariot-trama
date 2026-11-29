@@ -55,6 +55,17 @@ export interface AgentHost {
   connections(): Promise<{ id: string; kind?: QueryKind }[]>;
   /** Latest state and rows of a query, live or cached. */
   liveRead(query: BoardQuery): Promise<QueryState | null>;
+  /** The board's share on the sharing server, null when not shared or when sharing is unavailable. Read-only. */
+  shareStatus?(boardId: string): Promise<ShareStatus | null>;
+}
+
+export interface ShareStatus {
+  shareId: string;
+  url: string;
+  access: string;
+  invites: number;
+  version: number;
+  updatedAt: string;
 }
 
 export const SAMPLE_ROWS = 50;
@@ -239,6 +250,12 @@ export class AgentDispatcher {
         return this.snapshot(args);
       case "board_focus":
         return this.focus(args);
+      case "board_share_status": {
+        const id = boardId(args);
+        await this.read(id);
+        const share = (await this.host.shareStatus?.(id).catch(() => null)) ?? null;
+        return share ? { boardId: id, shared: true, ...share } : { boardId: id, shared: false };
+      }
       default:
         throw new ToolError(fail("unknown_tool", `Trama has no tool named ${name}.`));
     }

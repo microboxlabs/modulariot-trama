@@ -55,6 +55,14 @@ export class Sharing {
 
   get = () => this.state;
 
+  /** Bumped after this app publishes, unpublishes or changes access, so lists load again. */
+  revision = 0;
+
+  touch() {
+    this.revision++;
+    this.listeners.forEach((fn) => fn());
+  }
+
   token(): string | null {
     if (this.dev && this.dev.expiresAt <= Date.now()) this.dev = null;
     return this.dev?.accessToken ?? this.sessionToken();

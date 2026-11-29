@@ -179,6 +179,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       });
       setShare(next);
       setPublished(doc);
+      sharing.touch();
       setPhase({ kind: "done", share: next, first: !republish });
     } catch (e) {
       const planned = e instanceof ShareError ? withServerProblem(p, e) : p;
@@ -223,7 +224,10 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       setAccess(next);
       return;
     }
-    void run(async () => setShare(await api.setAccess(share.id, next)));
+    void run(async () => {
+      setShare(await api.setAccess(share.id, next));
+      sharing.touch();
+    });
   };
 
   const head = (
@@ -268,6 +272,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
             await api!.unpublish(share.id);
             setShare(null);
             setPublished(null);
+            sharing.touch();
             setPhase({ kind: "idle" });
             onToast("La pizarra ya no está compartida");
           })}>Dejar de compartir</button>
