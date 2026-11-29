@@ -105,45 +105,56 @@ async function run(deps: Deps, s: Script, many: boolean) {
   const c = deps.view()?.center() ?? { x: 0, y: 0 };
   const x = Math.round(c.x - 380);
   const y = Math.round(c.y - 160);
-  const connectionId = await sqlConnection();
+  const connectionId = await sqlConnection("sim-sensores");
   await s.think();
-  await s.call("board_focus", { boardId: s.board, region: { x, y, w: 760, h: 320 }, note: "Preparo una consulta de viajes" });
+  await s.call("board_focus", { boardId: s.board, region: { x, y, w: 760, h: 320 }, note: "Preparo una consulta de pedidos" });
   await s.think(700);
   await s.call("connection_schema", { connectionId }, true);
   await s.think(600);
   const made = await s.patch([
-    { op: "add_query", ref: "q", connectionId, statement: "select day, trips from trips_by_day", title: "Viajes por día" },
+    { op: "add_query", ref: "q", connectionId, statement: "select ts, pedidos from pedidos_por_intervalo", title: "Pedidos por intervalo" },
     { op: "add_node", ref: "qn", kind: "query", x, y, queryId: "q" },
   ]);
   const created = made.created as Record<string, string>;
   const qn = created.qn;
   await s.think();
-  await s.patch([{ op: "update_query", id: created.q, statement: "select day as ts, trips as valor\nfrom trips_by_day\norder by day" }]);
+  await s.patch([{ op: "update_query", id: created.q, statement: "select ts, pedidos\nfrom pedidos_por_intervalo\norder by ts" }]);
   await s.think(500);
-  await s.call("query_run", { connectionId, statement: "select day as ts, trips as valor\nfrom trips_by_day\norder by day" }, true);
+  await s.call("query_run", { connectionId, statement: "select ts, pedidos\nfrom pedidos_por_intervalo\norder by ts" }, true);
   await sleep(500);
   const views = await s.patch([
-    { op: "add_node", ref: "v", kind: "live", x: x + 380, y: y - 40, w: 360, h: 220, view: { kind: "timeseries", spec: { time: "ts", value: "valor", label: "Serie" } } },
+    { op: "add_node", ref: "v", kind: "live", x: x + 380, y: y - 40, w: 360, h: 220, view: { kind: "timeseries", spec: { time: "ts", value: "pedidos", label: "Pedidos" } } },
     { op: "add_edge", from: qn, to: "v" },
   ]);
   const v = (views.created as Record<string, string>).v;
   await s.think();
   const noted = await s.patch([
-    { op: "add_node", ref: "n", x: x + 380, y: y + 220, text: "Los viajes bajan los domingos; revisar turnos." },
+    { op: "add_node", ref: "n", x: x + 380, y: y + 220, text: "Los pedidos bajan de noche; revisar turnos." },
     { op: "add_edge", from: v, to: "n" },
   ]);
   const note = (noted.created as Record<string, string>).n;
   await s.think();
   await s.patch([{ op: "update_node", id: v, w: 480, h: 260 }]);
   await s.think(700);
-  await s.patch([{ op: "update_node", id: v, view: { kind: "indicator", spec: { value: "valor", time: "ts", label: "Viajes" } } }]);
+  await s.patch([{ op: "update_node", id: v, view: { kind: "indicator", spec: { value: "pedidos", time: "ts", label: "Pedidos" } } }]);
   await s.think(600);
   await s.call("live_node_read", { boardId: s.board, nodeId: v });
   await s.think(700);
   await s.patch([{ op: "update_node", id: note, x: x + 900, y: y + 40 }, { op: "update_query", id: created.q, everySeconds: 60 }]);
-  await d3Views(s, await sqlConnection("sim-sensores"), x, y + 420);
+  await d3Views(s, connectionId, x, y + 420);
   if (many) await burst(s, x, y + 1100);
+  await warnBrokenViews(s);
   deps.presence.session(AGENT, { status: "done", app: "claude-code", text: null });
+}
+
+/** Logs live views whose spec names columns their query lacks, so the script never leaves a broken board. */
+async function warnBrokenViews(s: Script) {
+  const got = await s.call("board_get", { boardId: s.board });
+  const nodes = Object.values((got.board as { nodes: Record<string, { id: string; kind: string }> }).nodes);
+  for (const n of nodes.filter((x) => x.kind === "live")) {
+    const read = await s.call("live_node_read", { boardId: s.board, nodeId: n.id, limit: 1 });
+    if (String(read.summary).includes("falta la columna")) console.warn("simulated agent left a broken view:", read.summary);
+  }
 }
 
 /** A map and a state matrix on their own queries: created, configured and resized. */

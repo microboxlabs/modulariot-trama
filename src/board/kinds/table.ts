@@ -2,7 +2,7 @@ import { z } from "zod";
 import { cellText, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -547,7 +547,7 @@ function drawStrip(m: TableModel, s: TableSpec, f: Frame, ctx: CanvasRenderingCo
 
 function draw(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.rows.size && !m.marks.size) {

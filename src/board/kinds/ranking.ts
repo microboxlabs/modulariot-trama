@@ -3,7 +3,7 @@ import type { Reading } from "../../live/data";
 import { cellText } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { compact, full, num, withUnit } from "./format";
 import { detail, Glide, Marks, progress, type Mark } from "./marks";
 import { decimalsIn, latestByKey, missingColumn } from "./rows";
@@ -222,7 +222,7 @@ function tipOf(m: RankingModel, s: RankingSpec, key: string): Tip | null {
 
 function draw(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.entries.size && !m.bars.size) {

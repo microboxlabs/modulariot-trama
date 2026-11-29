@@ -1,7 +1,7 @@
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
-import { farTitle, fit, font, legend, measureCtx, message, noise, sampleReading, tooltip, type TipLine } from "./draw";
+import { farTitle, fit, font, legend, measureCtx, message, noise, sampleReading, tooltip, type TipLine, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
 import { timeAxis } from "./timeaxis";
 import { detail, Glide, Marks, progress } from "./marks";
@@ -395,7 +395,7 @@ function drawChrome(ctx: CanvasRenderingContext2D, m: TimelineModel, s: Timeline
 
 function draw(ctx: CanvasRenderingContext2D, m: TimelineModel, s: TimelineSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.lanes.size && !m.rows.size) {

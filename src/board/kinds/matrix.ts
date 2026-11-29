@@ -3,7 +3,7 @@ import { interpolateRgb } from "d3-interpolate";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { OTHERS, sequential, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, haloText, legend, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, legend, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
 import { info, type MatrixSpec } from "./matrix.info";
 import { detail, MOVE_S, progress } from "./marks";
@@ -581,7 +581,7 @@ function drawHover(ctx: CanvasRenderingContext2D, m: MatrixModel, s: MatrixSpec,
 
 function draw(ctx: CanvasRenderingContext2D, m: MatrixModel, s: MatrixSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.cells.size) {

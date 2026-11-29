@@ -4,7 +4,7 @@ import { scaleLinear } from "d3-scale";
 import type { Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type Rule, type State } from "./color";
-import { cornerNote, farTitle, fit, font, legend, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, fit, font, legend, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { compact, full, num, withUnit } from "./format";
 import { detail, Glide, progress } from "./marks";
 import { decimalsIn, latestByKey, missingColumn } from "./rows";
@@ -428,7 +428,7 @@ function drawNear(ctx: CanvasRenderingContext2D, m: BeeswarmModel, s: BeeswarmSp
 
 function draw(ctx: CanvasRenderingContext2D, m: BeeswarmModel, s: BeeswarmSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.dots.size && !m.leaving.length) {

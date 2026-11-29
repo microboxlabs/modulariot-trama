@@ -1,7 +1,7 @@
 import { toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { diverging, sequential } from "./color";
-import { farTitle, fit, font, haloText, message, noise, sampleReading, tooltip } from "./draw";
+import { farTitle, fit, font, haloText, message, noise, sampleReading, tooltip, missingMessage } from "./draw";
 import { compact, full, num, withUnit } from "./format";
 import { info, type HorizonSpec } from "./horizon.info";
 import { timeAxis } from "./timeaxis";
@@ -340,7 +340,7 @@ function drawRows(ctx: CanvasRenderingContext2D, m: HorizonModel, s: HorizonSpec
 
 function draw(ctx: CanvasRenderingContext2D, m: HorizonModel, s: HorizonSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.lanes.size && !m.rows.size) {

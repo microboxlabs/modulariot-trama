@@ -362,18 +362,50 @@ export class BoardView {
         y1 = Math.max(y1, n.y + n.h);
       }
       const pad = 80;
-      k = clamp(Math.min((this.w - pad * 2) / (x1 - x0), (this.h - pad * 2) / (y1 - y0)), MIN_K, 1);
+      k = clamp(Math.min((this.w - pad * 2) / (x1 - x0), (this.visibleH() - pad * 2) / (y1 - y0)), MIN_K, 1);
       cx = (x0 + x1) / 2;
       cy = (y0 + y1) / 2;
     }
+    this.aim(k, cx, cy, animate && !!this.w);
+  }
+
+  /** Overlays over the board in screen pixels: the title chip at the top, the composer and controls at the bottom. */
+  private insets(): { top: number; bottom: number } {
+    const stage = this.canvas.closest(".stage");
+    if (!stage) return { top: 0, bottom: 0 };
+    const c = this.canvas.getBoundingClientRect();
+    let top = 0;
+    let bottom = 0;
+    for (const el of stage.querySelectorAll(":scope > .title")) {
+      const r = el.getBoundingClientRect();
+      if (r.height) top = Math.max(top, r.bottom - c.top);
+    }
+    for (const el of stage.querySelectorAll(":scope > .dock, :scope > .zoom")) {
+      const r = el.getBoundingClientRect();
+      if (r.height) bottom = Math.max(bottom, c.bottom - r.top);
+    }
+    const most = this.h * 0.35;
+    return { top: clamp(top, 0, most), bottom: clamp(bottom, 0, most) };
+  }
+
+  /** Height of the board not covered by the title chip, the composer and the controls. */
+  private visibleH(): number {
+    const { top, bottom } = this.insets();
+    return this.h - top - bottom;
+  }
+
+  /** Puts world point (cx, cy) at zoom k in the middle of the visible area, gliding there unless `animate` is false. */
+  private aim(k: number, cx: number, cy: number, animate = true) {
+    const { top, bottom } = this.insets();
+    const dy = (top - bottom) / 2;
     this.zoomTarget = null;
     this.vel = { x: 0, y: 0 };
-    if (animate && !this.reduced && this.w) {
+    if (animate && !this.reduced) {
       const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / this.cam.k], [cx, cy, this.w / k], now());
+      this.flight = planFlight([from.x, from.y, this.w / this.cam.k], [cx, cy - dy / k, this.w / k], now());
     } else {
       this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
+      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 + dy - cy * k };
       this.onZoom(Math.round(k * 100));
     }
     this.invalidate();
@@ -394,27 +426,17 @@ export class BoardView {
     const box = bounds(ids.map((id) => nodes[id]).filter((n): n is BoardNode => !!n));
     if (!box) return;
     const k0 = this.cam.k;
-    const view = { x: -this.cam.x / k0, y: -this.cam.y / k0, w: this.w / k0, h: this.h / k0 };
+    const { top, bottom } = this.insets();
+    const visH = this.h - top - bottom;
+    const view = { x: -this.cam.x / k0, y: (top - this.cam.y) / k0, w: this.w / k0, h: visH / k0 };
     const m = FOLLOW_PAD / k0;
     const inside =
       box.x >= view.x + m && box.y >= view.y + m && box.x + box.w <= view.x + view.w - m && box.y + box.h <= view.y + view.h - m;
     if (inside) return;
     const all = bounds([box, ...this.visibleNodes()]) ?? box;
-    const target = all.w * k0 <= this.w - FOLLOW_PAD * 2 && all.h * k0 <= this.h - FOLLOW_PAD * 2 ? all : box;
-    const k = clamp(Math.min(k0, (this.w - FOLLOW_PAD * 2) / target.w, (this.h - FOLLOW_PAD * 2) / target.h), MIN_K, 1);
-    const cx = target.x + target.w / 2;
-    const cy = target.y + target.h / 2;
-    this.zoomTarget = null;
-    this.vel = { x: 0, y: 0 };
-    if (this.reduced) {
-      this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
-      this.onZoom(Math.round(k * 100));
-    } else {
-      const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / k0], [cx, cy, this.w / k], now());
-    }
-    this.invalidate();
+    const target = all.w * k0 <= this.w - FOLLOW_PAD * 2 && all.h * k0 <= visH - FOLLOW_PAD * 2 ? all : box;
+    const k = clamp(Math.min(k0, (this.w - FOLLOW_PAD * 2) / target.w, (visH - FOLLOW_PAD * 2) / target.h), MIN_K, 1);
+    this.aim(k, target.x + target.w / 2, target.y + target.h / 2);
   }
 
   revealNote(id: string) {
@@ -542,29 +564,18 @@ export class BoardView {
     if (!this.w) return;
     const k0 = this.cam.k;
     const pad = FOLLOW_EDGE;
-    const fitK = Math.min((this.w - pad * 2) / r.w, (this.h - pad * 2) / r.h);
+    const { top, bottom } = this.insets();
+    const fitK = Math.min((this.w - pad * 2) / r.w, (this.h - top - bottom - pad * 2) / r.h);
     const sx = this.cam.x + r.x * k0;
     const sy = this.cam.y + r.y * k0;
-    const inside = sx >= pad && sy >= pad && sx + r.w * k0 <= this.w - pad && sy + r.h * k0 <= this.h - pad;
+    const inside = sx >= pad && sy >= top + pad && sx + r.w * k0 <= this.w - pad && sy + r.h * k0 <= this.h - bottom - pad;
     const small = r.w * k0 < FOLLOW_SMALL_PX && r.h * k0 < FOLLOW_SMALL_PX;
     if (inside && !small && !always) return;
     let k = k0;
     if (fitK < k0) k = fitK;
     else if (small) k = Math.min(1, k0 * 2, fitK);
     k = clamp(k, MIN_K, MAX_K);
-    const cx = r.x + r.w / 2;
-    const cy = r.y + r.h / 2;
-    this.zoomTarget = null;
-    this.vel = { x: 0, y: 0 };
-    if (this.reduced) {
-      this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
-      this.onZoom(Math.round(k * 100));
-    } else {
-      const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / k0], [cx, cy, this.w / k], now());
-    }
-    this.invalidate();
+    this.aim(k, r.x + r.w / 2, r.y + r.h / 2);
   }
 
   private followAgent() {
@@ -701,20 +712,8 @@ export class BoardView {
     if (!n || !this.w) return;
     const fits = n.w * this.cam.k <= this.w - 80 && n.h * this.cam.k <= this.h - 80;
     if (!always && this.cam.k >= 0.85 && fits) return;
-    const k = clamp(Math.min(1, (this.w - 120) / n.w, (this.h - 120) / n.h), READABLE_K, 1);
-    const cx = n.x + n.w / 2;
-    const cy = n.y + n.h / 2;
-    this.zoomTarget = null;
-    this.vel = { x: 0, y: 0 };
-    if (this.reduced) {
-      this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
-      this.onZoom(Math.round(k * 100));
-    } else {
-      const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / this.cam.k], [cx, cy, this.w / k], now());
-    }
-    this.invalidate();
+    const k = clamp(Math.min(1, (this.w - 120) / n.w, (this.visibleH() - 120) / n.h), READABLE_K, 1);
+    this.aim(k, n.x + n.w / 2, n.y + n.h / 2);
   }
 
   /** The drawing state of a live node, with its parsed spec and model. */

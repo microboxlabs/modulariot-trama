@@ -2,7 +2,7 @@ import { sankey as d3Sankey, sankeyJustify, sankeyLeft, type SankeyGraph } from 
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, haloText, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
 import { detail, Marks, type Mark } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -467,7 +467,7 @@ function omittedNote(m: SankeyModel): string | null {
 
 function draw(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.flows.length && !m.nodeMarks.size) {

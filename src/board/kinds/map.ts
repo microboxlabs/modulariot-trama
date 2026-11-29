@@ -6,7 +6,7 @@ import { THEME } from "../../theme";
 import type { Atlas } from "./atlas";
 import { notifyKindsChanged } from "./index";
 import { STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
 import { info, type MapSpec } from "./map.info";
 import { detail, Glide, progress, type Detail } from "./marks";
@@ -630,7 +630,7 @@ function moving(m: MapModel, f: Frame): boolean {
 
 function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.ents.size) {

@@ -2,7 +2,7 @@ import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY
 import { cellText, toNumber, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, haloText, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { compact, num, withUnit } from "./format";
 import { detail, Glide, progress } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -510,7 +510,7 @@ function capNote(m: GraphModel): string | null {
 
 function draw(ctx: CanvasRenderingContext2D, m: GraphModel, s: GraphSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.nodes.size && !m.leavingNodes.length) {

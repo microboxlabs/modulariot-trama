@@ -2,7 +2,7 @@ import { hierarchy, treemap, treemapSquarify, type HierarchyNode, type Hierarchy
 import { toNumber, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, OTHERS, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
 import { detail, Glide, Marks, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -390,7 +390,7 @@ function drawTip(ctx: CanvasRenderingContext2D, p: Paint) {
 
 function draw(ctx: CanvasRenderingContext2D, m: TreemapModel, s: TreemapSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   const d = detail(f);
