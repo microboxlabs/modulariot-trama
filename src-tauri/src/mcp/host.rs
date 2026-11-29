@@ -29,7 +29,7 @@ struct CallEvent<'a> {
 }
 
 /// Runs one call between its start and end presence events.
-pub(crate) async fn traced<Fut: Future<Output = Reply>>(start: Option<Presence>, notify: impl Fn(&Presence), run: Fut) -> Reply {
+pub async fn traced<Fut: Future<Output = Reply>>(start: Option<Presence>, notify: impl Fn(&Presence), run: Fut) -> Reply {
     if let Some(p) = &start {
         notify(p);
     }
