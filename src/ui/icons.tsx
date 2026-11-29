@@ -221,3 +221,40 @@ export const ShrinkIcon = () => (
     <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" />
   </svg>
 );
+
+export const ShareIcon = () => (
+  <svg {...line}>
+    <path d="M8 10V2.5M5 5.2 8 2.3l3 2.9M3.5 8.5v4.5h9V8.5" />
+  </svg>
+);
+
+export const LinkIcon = () => (
+  <svg {...line}>
+    <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8" />
+  </svg>
+);
+
+export const LockIcon = () => (
+  <svg {...line}>
+    <path d="M4.5 7V5.2a3.5 3.5 0 0 1 7 0V7M3.5 7h9v6.5h-9z" />
+  </svg>
+);
+
+export const BuildingIcon = () => (
+  <svg {...line}>
+    <path d="M3 13.5V3h6.5v10.5M9.5 6.5h3.5v7M1.8 13.5h12.4M5.2 5.5h2M5.2 8h2M5.2 10.5h2" />
+  </svg>
+);
+
+export const GlobeIcon = () => (
+  <svg {...line}>
+    <circle cx="8" cy="8" r="5.8" />
+    <path d="M2.2 8h11.6M8 2.2c1.7 1.7 2.4 3.7 2.4 5.8S9.7 12.1 8 13.8M8 2.2C6.3 3.9 5.6 5.9 5.6 8s.7 4.1 2.4 5.8" />
+  </svg>
+);
+
+export const CopyLinkIcon = () => (
+  <svg {...line}>
+    <path d="M5.5 5.5h7v7h-7zM3.5 10.5v-7h7" />
+  </svg>
+);

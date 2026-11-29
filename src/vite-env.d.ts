@@ -3,6 +3,7 @@ interface ImportMetaEnv {
   readonly MIOT_LOGIN_URL: string;
   readonly MIOT_OAUTH_TOKEN_URL: string;
   readonly VITE_MAPBOX_TOKEN?: string;
+  readonly TRAMA_PUBLIC_SHARING_URL?: string;
 }
 
 declare const __APP_VERSION__: string;

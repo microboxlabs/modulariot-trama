@@ -29,9 +29,12 @@ import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
-import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon } from "./icons";
+import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
+import { Sharing } from "../sharing/session";
+import { ShareDialog } from "./sharing/ShareDialog";
 import { FullscreenControl, useFullscreen } from "./Fullscreen";
-import { createTransport, LiveClient } from "../live/client";
+import { LiveClient } from "../live/client";
+import { createTransport } from "../live/transport";
 import { localServer } from "../dashboard/server";
 import { emptyQuery, resolveLegacy } from "../board/query";
 import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
@@ -365,6 +368,12 @@ function Workspace({
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
+  const sharing = useMemo(() => Sharing.fromEnv(auth.accessToken), [auth.accessToken]);
+  useEffect(() => {
+    if (auth.state.status !== "loading" && auth.state.status !== "pending") void sharing.load();
+  }, [sharing, auth.state.status]);
+  const shareButton = useRef<HTMLButtonElement>(null);
+  const [sharingOpen, setSharingOpen] = useState(false);
   const apps = useMemo(() => new AiApps(createAppsBackend()), []);
   useEffect(() => {
     apps.setLoginRunner(async (id) => {
@@ -1069,6 +1078,10 @@ function Workspace({
           {doc?.archivedAt && <span className="state">Archivada</span>}
           {viewing && <span className="state">Modo vista</span>}
           <span className="title-actions">
+            <button ref={shareButton} className="icon" onClick={() => setSharingOpen((o) => !o)} aria-haspopup="dialog" aria-expanded={sharingOpen}
+              aria-label="Compartir" title="Compartir">
+              <ShareIcon />
+            </button>
             <button className="icon" onClick={toggleMode} aria-pressed={viewing} aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
               aria-label={viewing ? "Editar" : "Modo vista"} title={viewing ? `Editar (${SHORTCUT_MODE})` : `Modo vista (${SHORTCUT_MODE})`}>
               {viewing ? <PencilIcon /> : <EyeIcon />}
@@ -1295,6 +1308,13 @@ function Workspace({
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
+      {sharingOpen && doc && shareButton.current && (
+        <ShareDialog anchor={shareButton.current} sharing={sharing} auth={auth} doc={doc} assets={assets} live={live} view={viewRef.current}
+          onClose={() => setSharingOpen(false)} onToast={setToast} onOpenConnections={() => {
+            setSharingOpen(false);
+            openConnections();
+          }} />
+      )}
       {palette && !viewing && <ComponentPalette request={palette} onPick={(e) => placeComponent(palette, e)} onClose={() => setPalette(null)} />}
       {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
