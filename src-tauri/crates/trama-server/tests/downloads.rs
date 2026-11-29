@@ -313,7 +313,8 @@ async fn size_caps_stop_uploads_and_leave_no_partial_file() {
     let (running, base) = start(c).await;
     let ci = Ci::new(&base);
     let mb = 1024 * 1024;
-    assert_eq!(ci.put("0.1.0", "a.dmg", vec![0; mb + 1], Some(TOKEN)).await, StatusCode::PAYLOAD_TOO_LARGE);
+    let res = ci.http.put(format!("{base}/api/admin/downloads/0.1.0/a.dmg")).bearer_auth(TOKEN).body(vec![0u8; mb + 1]).send().await;
+    assert!(res.map(|r| r.status() == StatusCode::PAYLOAD_TOO_LARGE).unwrap_or(true), "the server may reset the connection before the client sends the whole body");
     let stream = futures_util::stream::iter((0..20).map(|_| Ok::<_, std::io::Error>(vec![0u8; 100_000])));
     let res = ci.http.put(format!("{base}/api/admin/downloads/0.1.0/b.dmg")).bearer_auth(TOKEN).body(reqwest::Body::wrap_stream(stream)).send().await;
     assert!(res.map(|r| r.status() == StatusCode::PAYLOAD_TOO_LARGE).unwrap_or(true), "a streamed body without length is cut at the cap");
