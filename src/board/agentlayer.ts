@@ -84,11 +84,16 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** The part of a curve from its start to `t`, in a shared scratch route (de Casteljau). */
 export function partialRoute(r: Route, t: number): Route {
   const { p0, c0, c1, p1 } = r;
-  const ax = lerp(p0.x, c0.x, t), ay = lerp(p0.y, c0.y, t);
-  const bx = lerp(c0.x, c1.x, t), by = lerp(c0.y, c1.y, t);
-  const cx = lerp(c1.x, p1.x, t), cy = lerp(c1.y, p1.y, t);
-  const dx = lerp(ax, bx, t), dy = lerp(ay, by, t);
-  const ex = lerp(bx, cx, t), ey = lerp(by, cy, t);
+  const ax = lerp(p0.x, c0.x, t);
+  const ay = lerp(p0.y, c0.y, t);
+  const bx = lerp(c0.x, c1.x, t);
+  const by = lerp(c0.y, c1.y, t);
+  const cx = lerp(c1.x, p1.x, t);
+  const cy = lerp(c1.y, p1.y, t);
+  const dx = lerp(ax, bx, t);
+  const dy = lerp(ay, by, t);
+  const ex = lerp(bx, cx, t);
+  const ey = lerp(by, cy, t);
   SCRATCH.p0.x = p0.x;
   SCRATCH.p0.y = p0.y;
   SCRATCH.c0.x = ax;
