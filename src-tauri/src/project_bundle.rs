@@ -290,7 +290,7 @@ fn check_board(file: &Path, relative: &Path) -> Result<()> {
             )
         })?;
     if header.format != "miot-board"
-        || !(3..=4).contains(&header.version)
+        || !(3..=5).contains(&header.version)
         || relative
             .file_stem()
             .is_none_or(|stem| stem != header.id.as_str())
@@ -358,10 +358,12 @@ mod tests {
     fn accepts_boards_with_queries() {
         let test = TempDir::new().unwrap();
         let file = test.path().join("b_live.json");
-        let v4 = serde_json::json!({ "format": "miot-board", "version": 4, "id": "b_live", "title": "Planta", "queries": {} });
-        std::fs::write(&file, v4.to_string()).unwrap();
-        assert!(check_board(&file, Path::new("b_live.json")).is_ok());
-        std::fs::write(&file, serde_json::json!({ "format": "miot-board", "version": 5, "id": "b_live" }).to_string()).unwrap();
+        for version in [4, 5] {
+            let doc = serde_json::json!({ "format": "miot-board", "version": version, "id": "b_live", "title": "Planta", "queries": {} });
+            std::fs::write(&file, doc.to_string()).unwrap();
+            assert!(check_board(&file, Path::new("b_live.json")).is_ok());
+        }
+        std::fs::write(&file, serde_json::json!({ "format": "miot-board", "version": 6, "id": "b_live" }).to_string()).unwrap();
         assert!(check_board(&file, Path::new("b_live.json")).is_err());
     }
 
