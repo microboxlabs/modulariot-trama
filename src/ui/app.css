@@ -689,6 +689,33 @@ kbd {
 .composer-menu { left: 0; right: auto; width: 260px; bottom: calc(100% + 10px); transform-origin: bottom left; }
 .composer-menu.wide { width: 340px; max-height: 50vh; overflow: auto; }
 .composer-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 2px 4px 0; list-style: none; max-height: 120px; overflow: auto; }
+.composer.has-nodes { border-radius: 22px; }
+.node-cards { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 2px 2px 0; list-style: none; max-height: 260px; overflow: auto; }
+.node-card { position: relative; flex: none; }
+.node-card-open {
+  display: flex; flex-direction: column; align-items: stretch; width: 120px; height: 120px; padding: 0; overflow: hidden;
+  border-radius: 14px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line); text-align: left; cursor: pointer;
+  transition: box-shadow var(--fast) var(--ease);
+}
+.node-card-open:hover { box-shadow: inset 0 0 0 1px var(--lineStrong); }
+.node-card-thumb { display: block; flex: none; }
+.node-card-title { flex: 1; min-height: 0; padding: 7px 9px 0; border-top: 1px solid var(--line); font-size: 11.5px; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-card-x {
+  position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center;
+  background: var(--card); color: var(--muted); box-shadow: 0 0 0 1px var(--line), 0 1px 3px var(--shadow); font-size: 14px; line-height: 1;
+  opacity: 0; transition: opacity var(--fast) var(--ease);
+}
+.node-card:hover .node-card-x, .node-card-x:focus-visible { opacity: 1; }
+.node-card-x:hover { color: var(--ink); }
+.node-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.session-bar.answer .node-chips { padding: 0 0 2px 26px; }
+.node-chip {
+  display: inline-flex; align-items: center; height: 22px; max-width: 180px; padding: 0 8px; border-radius: 11px;
+  background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); font-size: 11.5px; color: var(--ink);
+}
+.node-chip:hover:not(:disabled) { background: var(--active); }
+.node-chip:disabled { color: var(--faint); text-decoration: line-through; cursor: default; }
+.node-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-note { font-size: 12px; color: var(--muted); padding: 0 10px; }
 .composer-alert {
   display: flex; align-items: center; gap: 8px; margin: 0 0 2px; padding: 8px 8px 8px 12px; border-radius: 18px;

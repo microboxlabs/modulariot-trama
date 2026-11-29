@@ -95,13 +95,22 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `treemap` | parts of a whole in two or three levels; click a group to zoom in | `category`* (group), `key`* (item), `value`*, `parent` (outer level), `state` | `rules` | 480 × 360 |
 | `sankey` | volumes moving between stages (rows are source → target links) | `source`*, `target`*, `value`* | `particles` (default true), `align` (`justify`, `left`) | 560 × 340 |
 | `graph` | entities and their relations (rows are links) | `source`*, `target`*, `value` (link weight), `category` (group of the source node) | `labels` (`auto`, `none`) | 520 × 400 |
-| `table` | the rows themselves, sorted, with changes flagged | `key` (row id), `value` (column the rules colour) | `columns` (list or null for all, at most 12), `sort` (column), `desc` (default true), `rules` | 520 × 320 |
+| `table` | the rows themselves, sorted, with changes flagged | `key` (row id), `value` (column the rules colour) | `columns` (list or null for all, at most 12), `sort` (column), `desc` (default true), `rules`, `formats`, `actions` (see below) | 520 × 320 |
 | `matrix` | hundreds to thousands of units at a glance: which are in trouble now; each unit keeps its cell, changed cells pulse | `key`* (one cell per unit), `state` (text such as "crítico", "aviso", "ok"), `value`, `category` (group band), `time` (latest row per key) | `rules` (states from `value`) | 520 × 340 |
 | `map` | units with a position (vehicles, sensors) that move between readings; schematic map, no tiles | `key`* (unit), `lat`*, `lon`* (decimal degrees), `time` (orders several rows of one unit into its path), `state` (text such as "en ruta", "detenido", "sin señal"), `value`, `heading` (degrees from north) | `trail` (past positions drawn, 0 to 30, default 10), `outline` (`auto` country outlines when the area spans about 200 km or more, `none`), `rules` (only to give states from `value` when there is no `state` column; omit it otherwise) | 560 × 380 |
 | `horizon` | many series over time (10 to 60 sensors) in little height; spot which one rose and when | `time`*, `value`*, `series`* (one row each) | `bands` (2 to 4, default 3; each band is one more fold of the shared scale), `sort` (`name`, `value` = latest value first) | 520 × 340 |
 | `timeline` | what happened to each unit over the last hours: state intervals per lane (rows are state changes) | `key`* (one lane per unit), `time`* (start of the state), `end` (end time; without it a state lasts until the unit's next row, the last one until the reading), `state` (text such as "en ruta", "detenido", "crítico"), `value` (with `rules`) | `window` (`auto` all rows, `1h`, `6h`, `24h`), `sort` (`name`, `state` = critical first), `rules` | 560 × 320 |
 
 `rules` is a list of up to 6 value ranges that give a state, first match wins: `[{"min": 8, "max": null, "state": "critico"}, {"min": 6, "max": 8, "state": "aviso"}]` (`min` inclusive, `max` exclusive, `state` one of `ok`, `aviso`, `critico`). Marks in a state take its colour; the rest stay neutral.
+
+`table` also takes:
+
+| Field | Value |
+| --- | --- |
+| `formats` | Up to 12 `{ "column", "rules", "display", "tone" }`, one per column. `rules` (same shape as above) tints the cell and puts a state dot in it. `display`: `text` (default) or `bar`, a bar in the cell scaled from 0 to the column's largest value. `tone: true` gives each distinct value of a text column its own colour from the palette, as a pill. |
+| `actions` | Up to 4 actions shown on the hovered row: `{ "label", "kind": "open_url", "url" }` opens a link, `{ "label", "kind": "copy", "text" }` copies a text. `{column}` in `url` or `text` takes that cell's value (URL-encoded in `url`). `url` must start with `https://` or `http://`. Labels are what the person reads; write them in their language. |
+
+Example: `"formats": [{"column": "temperatura", "rules": [{"min": 8, "max": null, "state": "critico"}], "display": "bar"}, {"column": "zona", "tone": true}], "actions": [{"label": "Abrir ficha", "kind": "open_url", "url": "https://example.com/unidades/{unidad}"}]`. While the board is in edit mode each row's menu also offers "Agregar fila a la conversación" when `key` is set; it attaches the node with that row (see Attached nodes).
 
 Large readings are capped and the node says so: `ranking` shows `limit` entities, `beeswarm` 2,000 dots (every flagged one kept), `heatmap` 60 rows × 120 columns, `stream` 5 series plus "Otros" and 240 time points, `treemap` 600 items, `sankey` 150 links, `graph` 400 nodes and 1,500 links, `table` the rows that fit, sorted, `matrix` 4,000 cells in 12 groups (smaller groups fold into "Otros"), `map` 3,000 units (flagged ones kept; rows without a valid position are counted), `horizon` 60 series × 600 points, `timeline` 150 lanes and the latest 5,000 intervals.
 
@@ -116,6 +125,29 @@ Steps:
 States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value.
+
+## Attached nodes
+
+The person can attach board nodes to a message. The message then starts with one block:
+
+```
+<trama-nodes board="b_1a2b3c4d5e6f">
+<node id="n_…" kind="live" view="table" query="q_…" title="Unidades refrigeradas" row-column="unidad" row-key="U-104"/>
+<node id="n_…" kind="note" title="Revisar la carga de la sala 3"/>
+</trama-nodes>
+```
+
+| Attribute | Value |
+| --- | --- |
+| `board` | The board the nodes belong to. |
+| `id` | The node id. |
+| `kind` | `note`, `query` or `live`. |
+| `view` | Live nodes: the view kind. |
+| `query` | Query nodes: the query they hold. Live nodes: the query that feeds them; absent when none does. |
+| `title` | The note's first line, the query title or the view label, as the person sees it. |
+| `row-column`, `row-key` | Present when the person attached one row of a table: the key column and that row's value. |
+
+The block holds no rows. Read the nodes with `board_get` and the data with `live_node_read` on the node id; for a row, find it by `row-column` = `row-key` in the rows. The person's words follow the block; they usually ask about these nodes.
 
 ## Connections
 

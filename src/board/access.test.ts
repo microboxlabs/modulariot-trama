@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { allowedEntries, can, keyAction, type BoardAction } from "./access";
 import { boardStatus } from "../live/client";
 
-const EDITS: BoardAction[] = ["move", "resize", "connect", "delete", "add", "paste", "editText", "editQuery", "editView", "undo"];
+const EDITS: BoardAction[] = ["move", "resize", "connect", "delete", "add", "paste", "editText", "editQuery", "editView", "attach", "undo"];
 const READS: BoardAction[] = ["select", "navigate", "interact", "expand", "refresh", "copy"];
 
 describe("view mode", () => {
@@ -27,6 +27,8 @@ describe("view mode", () => {
       expect(refused(key, mod, code), key).toBe(false);
     }
     expect(keyAction({ key: "k", mod: true })).toBeNull();
+    expect(keyAction({ key: "l", mod: true, shift: true })).toBe("attach");
+    expect(keyAction({ key: "l", mod: true })).toBeNull();
   });
 
   it("drops the menu entries that edit and the separators they leave", () => {

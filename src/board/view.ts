@@ -6,6 +6,7 @@ import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VI
 import { drawLive, lodAt, syncEntry, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
+import type { NodeAction } from "./kinds/types";
 import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
@@ -98,6 +99,8 @@ const SPLASH_BLOTS = 7;
 const FLOW_MIN_K = 0.15;
 const DASH = [4, 4];
 const NO_DASH: number[] = [];
+/** Thumbnails draw at least at this zoom's detail, so a small one shows the far view and not blocks. */
+const THUMB_MIN_K = 0.36;
 
 interface Feed {
   queryId: string;
@@ -243,12 +246,15 @@ export class BoardView {
   private mode: BoardMode = "edit";
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
-  /** A query or view node asked for its menu (right click) at client coordinates. */
+  /** A node asked for its menu (right click) at client coordinates; it stays in the selection. */
   onNodeMenu: ((id: string, x: number, y: number) => void) | null = null;
   /** The empty board asked for its menu (right click) at a world point and client coordinates. */
   onBoardMenu: ((at: Point, x: number, y: number) => void) | null = null;
   /** Something asked for the component palette, for views of one query node or for a place on the board. */
   onPalette: ((request: { viewsOnly?: boolean; queryNodeId?: string; at?: Point }) => void) | null = null;
+  /** A click on a view asked for an action outside the canvas, at client coordinates. */
+  onNodeAction: ((id: string, action: NodeAction, x: number, y: number) => void) | null = null;
+  private downClient = { x: 0, y: 0 };
   /** A view node was double-clicked or opened with Enter. */
   onNodeOpen: ((id: string) => void) | null = null;
   /** Connection name and type by id; null when the id does not exist here, undefined while unknown. */
@@ -741,6 +747,35 @@ export class BoardView {
     return this.entries.get(id);
   }
 
+  selectedIds(): string[] {
+    return [...this.selected].filter((id) => this.store.get().nodes[id]);
+  }
+
+  /** Draws node `id` fitted and centred in a `w` × `h` box of `target`'s current transform, at the detail that size gives. */
+  drawThumb(target: CanvasRenderingContext2D, id: string, w: number, h: number, dpr: number): boolean {
+    const n = this.store.get().nodes[id];
+    if (!n) return false;
+    const s = Math.min(w / n.w, h / n.h);
+    const saved = { ctx: this.ctx, k: this.cam.k, dpr: this.dpr, hovered: this.hovered };
+    this.ctx = target;
+    this.cam.k = Math.max(s, THUMB_MIN_K);
+    this.dpr = dpr;
+    this.hovered = null;
+    try {
+      target.save();
+      target.translate((w - n.w * s) / 2, (h - n.h * s) / 2);
+      target.scale(s, s);
+      this.drawNode(n, n.w, n.h, 1 / s, 0, 0);
+      target.restore();
+    } finally {
+      this.ctx = saved.ctx;
+      this.cam.k = saved.k;
+      this.dpr = saved.dpr;
+      this.hovered = saved.hovered;
+    }
+    return true;
+  }
+
   select(id: string) {
     if (!this.store.get().nodes[id]) return;
     this.selectOnly([id]);
@@ -1012,8 +1047,7 @@ export class BoardView {
           if (this.can("add")) this.onBoardMenu?.(at, e.clientX, e.clientY);
           return;
         }
-        if (!(isLive(hit) || isQueryNode(hit))) return;
-        this.selectOnly([hit.id]);
+        if (!this.selected.has(hit.id)) this.selectOnly([hit.id]);
         this.invalidate();
         this.onNodeMenu?.(hit.id, e.clientX, e.clientY);
       },
@@ -1097,6 +1131,7 @@ export class BoardView {
     const p = this.local(e);
     const w = this.toWorld(p.x, p.y);
     this.down = p;
+    this.downClient = { x: e.clientX, y: e.clientY };
     c.setPointerCapture(e.pointerId);
 
     const agent = e.button === 0 ? this.agents.indicatorAt(p, now()) : null;
@@ -1493,7 +1528,7 @@ export class BoardView {
     const a = n ? this.anim.get(n.id) : undefined;
     if (!n || !e?.kind || !e.spec || !e.reading || !a || !this.pointer || lodAt(this.cam.k) !== "near") return null;
     const p = { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p };
-    const frame = { w: n.w, h: n.h, body: { x: 0, y: 32, w: n.w, h: n.h - 32 }, px: 1 / this.cam.k, lod: "near" as const, t: now(), dt: 0, reduced: this.reduced, hover: p };
+    const frame = { w: n.w, h: n.h, body: { x: 0, y: 32, w: n.w, h: n.h - 32 }, px: 1 / this.cam.k, lod: "near" as const, t: now(), dt: 0, reduced: this.reduced, hover: p, edit: this.can("attach") };
     return { n, e: e as Required<Pick<LiveEntry, "kind" | "spec">> & LiveEntry, p, frame };
   }
 
@@ -1519,7 +1554,9 @@ export class BoardView {
 
   private clickLive(id: string) {
     const lf = this.liveFrame(id);
-    if (lf?.e.kind.click?.(lf.e.model, lf.e.spec, lf.frame, lf.p)) this.invalidate();
+    const r = lf?.e.kind.click?.(lf.e.model, lf.e.spec, lf.frame, lf.p);
+    if (r === true) this.invalidate();
+    else if (r) this.onNodeAction?.(id, r, this.downClient.x, this.downClient.y);
   }
 
   /** Redraws when the pointer moves onto another point of a hovered live node. */
@@ -1919,7 +1956,7 @@ export class BoardView {
       this.entries.set(n.id, entry);
       const a = this.anim.get(n.id);
       const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
-      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source };
+      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach") };
       if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
       return;
     }

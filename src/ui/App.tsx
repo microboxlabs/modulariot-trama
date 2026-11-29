@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import { can, keyAction, type BoardMode } from "../board/access";
+import { addRefs, describeRef, liveRefs, MAX_ATTACHED, type NodeRef, type RefInfo } from "../board/attach";
+import { withoutRef, type DrawNode } from "./NodeAttachments";
 import type { BoardView, PerfStats } from "../board/view";
 import { AiApps, APPS, agentForApp, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
@@ -36,7 +38,7 @@ import { RemapDialog } from "./live/RemapDialog";
 import { ViewDialog } from "./live/ViewDialog";
 import { ComponentPalette, type PaletteState } from "./live/ComponentPalette";
 import { NOTE_ID, type PaletteEntry } from "./live/palette";
-import { isPaletteKey } from "./live/keys";
+import { isAttachKey, isPaletteKey } from "./live/keys";
 import { newView } from "../board/kinds/fit";
 import type { Point } from "../board/geometry";
 import { TramaMark } from "./Logo";
@@ -404,6 +406,30 @@ function Workspace({
   }, [viewing]);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
+  const [attached, setAttached] = useState<NodeRef[]>([]);
+  const attachedRef = useRef(attached);
+  attachedRef.current = attached;
+  const [sentNodes, setSentNodes] = useState<RefInfo[]>([]);
+  useEffect(() => setAttached([]), [doc?.id]);
+  useEffect(() => {
+    if (doc) setAttached((cur) => {
+      const next = liveRefs(doc, cur);
+      return next.length === cur.length ? cur : next;
+    });
+  }, [doc]);
+  const attachedNodes = useMemo(() => (doc ? attached.map((ref) => ({ ref, info: describeRef(doc, ref) })) : []), [doc, attached]);
+  const attach = useCallback((refs: NodeRef[]) => {
+    const r = addRefs(attachedRef.current, refs);
+    attachedRef.current = r.list;
+    setAttached(r.list);
+    if (r.dropped) setToast(`Puedes adjuntar hasta ${MAX_ATTACHED} nodos por mensaje.`);
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer-field")?.focus());
+  }, []);
+  const drawNode = useCallback<DrawNode>((ctx, id, w, h, dpr) => viewRef.current?.drawThumb(ctx, id, w, h, dpr) ?? false, []);
+  const focusNode = useCallback((id: string) => {
+    viewRef.current?.select(id);
+    viewRef.current?.flyToNodes([id]);
+  }, []);
   const visibleBoard = doc?.id;
   const live = useMemo(() => LiveClient.create(createTransport(desktop), () => localServer().listConnections()), [desktop]);
   useEffect(() => () => live.dispose(), [live]);
@@ -792,15 +818,28 @@ function Workspace({
   }, [store, storage, refresh]);
 
   useEffect(() => {
+    const attachSelected = () => {
+      const ids = viewRef.current?.selectedIds() ?? [];
+      if (!can(mode, "attach") || !ids.length) return false;
+      attach(ids.map((nodeId) => ({ nodeId })));
+      return true;
+    };
+    const toggleChrome = (key: string) => {
+      if (key === "e") toggleMode();
+      else setFullscreen(!fullscreen);
+    };
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
+      if (isAttachKey(e)) {
+        if (attachSelected()) e.preventDefault();
+        return;
+      }
       if (mod && e.shiftKey && !e.altKey && (key === "e" || key === "f")) {
         e.preventDefault();
-        if (key === "e") toggleMode();
-        else setFullscreen(!fullscreen);
+        toggleChrome(key);
         return;
       }
       const run = boardShortcut(e, key, mod, { palette: () => setPalette({}), undo, redo, view: viewRef.current });
@@ -812,7 +851,7 @@ function Workspace({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, mode, toggleMode, fullscreen, setFullscreen]);
+  }, [undo, redo, mode, toggleMode, fullscreen, setFullscreen, attach]);
 
   useEffect(() => {
     if (!stats) return;
@@ -1008,7 +1047,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} />}
+        {store && <BoardCanvas store={store} live={live} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -1124,6 +1163,9 @@ function Workspace({
               onContinue={(app) => void startSession(app, "continue").catch(reportSessionError)}
               onRetry={(app) => void startSession(app, "new").catch(reportSessionError)}
               onNew={setNewSession}
+              sent={sentNodes}
+              nodeExists={(id) => !!doc?.nodes[id]}
+              onFocusNode={focusNode}
             />
           )}
           <Composer
@@ -1169,6 +1211,14 @@ function Workspace({
               void session
                 .start(app, null, "new", { resume: id })
                 .then(() => (sessionStarted(app), setPanel(true)), (e) => setToast(e instanceof Error ? e.message : String(e)));
+            }}
+            nodes={attachedNodes}
+            drawNode={drawNode}
+            onRemoveNode={(ref) => setAttached((cur) => withoutRef(cur, ref))}
+            onFocusNode={focusNode}
+            onNodesSent={(sent) => {
+              setSentNodes(sent);
+              setAttached([]);
             }}
           />
         </div>

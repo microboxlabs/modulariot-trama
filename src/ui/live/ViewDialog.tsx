@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { isLive, type LiveNode } from "../../board/document";
 import { KINDS, keysOf, kindOf, mapSpec, parseSpec } from "../../board/kinds";
 import { STATE_LABEL, type Rule } from "../../board/kinds/color";
+import type { ColumnFormat, RowAction } from "../../board/kinds/table";
 import type { OptionDef, RoleDef } from "../../board/kinds/types";
 import { sourceOf } from "../../board/query";
 import type { BoardStore } from "../../board/store";
@@ -71,7 +72,7 @@ const numberOrNull = (s: string) => (s.trim() === "" || Number.isNaN(Number(s)) 
 /** Value ranges that colour marks by state; first match wins. */
 let ruleIds = 0;
 
-function RulesField({ rules, onChange }: Readonly<{ rules: Rule[]; onChange: (r: Rule[]) => void }>) {
+function RulesField({ rules, onChange, legend = "Estados por valor" }: Readonly<{ rules: Rule[]; onChange: (r: Rule[]) => void; legend?: string }>) {
   const [ids, setIds] = useState(() => rules.map(() => ++ruleIds));
   const set = (i: number, patch: Partial<Rule>) => onChange(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const remove = (i: number) => {
@@ -84,7 +85,7 @@ function RulesField({ rules, onChange }: Readonly<{ rules: Rule[]; onChange: (r:
   };
   return (
     <fieldset className="rules">
-      <legend>Estados por valor</legend>
+      <legend>{legend}</legend>
       {rules.length === 0 && <p className="live-probe">Sin reglas: los valores usan los colores de la vista.</p>}
       {rules.map((r, i) => (
         <div className="rule" key={ids[i]}>
@@ -97,6 +98,99 @@ function RulesField({ rules, onChange }: Readonly<{ rules: Rule[]; onChange: (r:
         </div>
       ))}
       {rules.length < 6 && <button type="button" className="rule-add" onClick={add}>Agregar regla</button>}
+    </fieldset>
+  );
+}
+
+let itemIds = 0;
+
+/** Stable React keys for a list edited in place. */
+function useIds(n: number) {
+  const [ids, setIds] = useState(() => Array.from({ length: n }, () => ++itemIds));
+  return {
+    ids,
+    add: () => setIds((x) => [...x, ++itemIds]),
+    remove: (i: number) => setIds((x) => x.filter((_, j) => j !== i)),
+  };
+}
+
+function FormatsField({ formats, columns, onChange }: Readonly<{ formats: ColumnFormat[]; columns: ColumnProfile[]; onChange: (f: ColumnFormat[]) => void }>) {
+  const { ids, add, remove } = useIds(formats.length);
+  const set = (i: number, patch: Partial<ColumnFormat>) => onChange(formats.map((f, j) => (j === i ? { ...f, ...patch } : f)));
+  const free = columns.filter((c) => !formats.some((f) => f.column === c.name));
+  return (
+    <fieldset className="rules">
+      <legend>Formato por columna</legend>
+      {formats.length === 0 && <p className="live-probe">Colorea las celdas de una columna por valor, con barras o con un color por categoría.</p>}
+      {formats.map((f, i) => {
+        const numeric = columns.find((c) => c.name === f.column)?.type === "number";
+        return (
+          <div className="column-format" key={ids[i]}>
+            <div className="rule">
+              <select aria-label="Columna" value={f.column} onChange={(e) => {
+                const type = columns.find((c) => c.name === e.target.value)?.type;
+                set(i, { column: e.target.value, tone: type !== "number", display: type === "number" ? f.display : "text" });
+              }}>
+                {[...columns.filter((c) => c.name === f.column || free.includes(c)), ...(columns.some((c) => c.name === f.column) ? [] : [{ name: f.column }])].map((c) => (
+                  <option key={c.name} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+              <select aria-label="Mostrar" value={f.display} disabled={!numeric} onChange={(e) => set(i, { display: e.target.value as ColumnFormat["display"] })}>
+                <option value="text">Número</option>
+                <option value="bar">Barra</option>
+              </select>
+              <label className="check">
+                <input type="checkbox" checked={f.tone} onChange={(e) => set(i, { tone: e.target.checked })} />
+                <span>Color por categoría</span>
+              </label>
+              <button type="button" className="rule-remove" aria-label={`Quitar formato de ${f.column}`} onClick={() => {
+                remove(i);
+                onChange(formats.filter((_, j) => j !== i));
+              }}>×</button>
+            </div>
+            {numeric && <RulesField legend={`Estados de ${f.column}`} rules={f.rules} onChange={(rules) => set(i, { rules })} />}
+          </div>
+        );
+      })}
+      {formats.length < 12 && free.length > 0 && (
+        <button type="button" className="rule-add" onClick={() => {
+          add();
+          onChange([...formats, { column: free[0].name, rules: [], display: "text", tone: free[0].type !== "number" }]);
+        }}>Agregar formato</button>
+      )}
+    </fieldset>
+  );
+}
+
+function ActionsField({ actions, onChange }: Readonly<{ actions: RowAction[]; onChange: (a: RowAction[]) => void }>) {
+  const { ids, add, remove } = useIds(actions.length);
+  const set = (i: number, next: RowAction) => onChange(actions.map((a, j) => (j === i ? next : a)));
+  const templateOf = (a: RowAction) => (a.kind === "open_url" ? a.url : a.text);
+  const withTemplate = (a: RowAction, kind: RowAction["kind"], value: string): RowAction =>
+    kind === "open_url" ? { label: a.label, kind, url: value } : { label: a.label, kind, text: value };
+  return (
+    <fieldset className="rules">
+      <legend>Acciones por fila</legend>
+      <p className="live-probe">Usa {"{columna}"} para poner el valor de la fila. Los enlaces deben empezar con https:// o http://.</p>
+      {actions.map((a, i) => (
+        <div className="rule row-action" key={ids[i]}>
+          <input aria-label="Nombre de la acción" placeholder="Nombre" maxLength={40} value={a.label} onChange={(e) => set(i, { ...a, label: e.target.value })} />
+          <select aria-label="Tipo de acción" value={a.kind} onChange={(e) => set(i, withTemplate(a, e.target.value as RowAction["kind"], templateOf(a)))}>
+            <option value="open_url">Abrir enlace</option>
+            <option value="copy">Copiar texto</option>
+          </select>
+          <input aria-label={a.kind === "open_url" ? "Enlace" : "Texto"} placeholder={a.kind === "open_url" ? "https://…/{columna}" : "{columna}"} maxLength={500}
+            value={templateOf(a)} onChange={(e) => set(i, withTemplate(a, a.kind, e.target.value))} />
+          <button type="button" className="rule-remove" aria-label="Quitar acción" onClick={() => {
+            remove(i);
+            onChange(actions.filter((_, j) => j !== i));
+          }}>×</button>
+        </div>
+      ))}
+      {actions.length < 4 && <button type="button" className="rule-add" onClick={() => {
+        add();
+        onChange([...actions, { label: "", kind: "open_url", url: "" }]);
+      }}>Agregar acción</button>}
     </fieldset>
   );
 }
@@ -132,7 +226,9 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
     for (const r of kind.roles) raw[r.id] = values[r.id] ?? (r.required ? undefined : null);
     const parsed = parseSpec(kindId, raw);
     if ("problem" in parsed) {
-      setProblem(kind.roles.some((r) => r.required && !values[r.id]) ? "Elige las columnas que pide la vista." : parsed.problem);
+      if (kind.roles.some((r) => r.required && !values[r.id])) setProblem("Elige las columnas que pide la vista.");
+      else if (parsed.problem.startsWith("actions")) setProblem("Cada acción necesita un nombre y un enlace que empiece con https:// o http://, o un texto para copiar.");
+      else setProblem(parsed.problem);
       return;
     }
     store.edit((d) => {
@@ -143,8 +239,9 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
   };
 
   const roleRow = kind.roles.length % 3 === 0 ? "row three" : "row";
-  const parsedDefaults = parseSpec(kindId, values);
-  const current: Values = "spec" in parsedDefaults ? { ...parsedDefaults.spec, ...values } : values;
+  const parsedValues = parseSpec(kindId, values);
+  const defaults = "spec" in parsedValues ? parsedValues : parseSpec(kindId, {});
+  const current: Values = "spec" in defaults ? { ...defaults.spec, ...values } : values;
 
   return (
     <Modal label="Vista" className="sheet live-dialog" onClose={onClose}>
@@ -172,6 +269,8 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
           </div>
         )}
         {keys.has("rules") && <RulesField rules={(current.rules as Rule[] | undefined) ?? []} onChange={(r) => set("rules", r)} />}
+        {keys.has("formats") && <FormatsField formats={(current.formats as ColumnFormat[] | undefined) ?? []} columns={columns} onChange={(f) => set("formats", f)} />}
+        {keys.has("actions") && <ActionsField actions={(current.actions as RowAction[] | undefined) ?? []} onChange={(a) => set("actions", a)} />}
         <div className="row">
           <label>
             <span>Etiqueta</span>

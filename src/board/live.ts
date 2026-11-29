@@ -89,6 +89,7 @@ export interface LiveDraw {
   hover: { x: number; y: number } | null;
   /** No query node feeds the view. */
   unbound?: boolean;
+  edit?: boolean;
 }
 
 export function lodAt(k: number): Lod {
@@ -98,7 +99,7 @@ export function lodAt(k: number): Lod {
 export function frameOf(o: LiveDraw): Frame {
   const lod = lodAt(o.k);
   const body = lod === "near" ? { x: 0, y: HEADER_H, w: o.w, h: o.h - HEADER_H } : { x: 0, y: 0, w: o.w, h: o.h };
-  return { w: o.w, h: o.h, body, px: o.px, lod, t: o.t, dt: o.dt, reduced: o.reduced, hover: lod === "near" ? o.hover : null };
+  return { w: o.w, h: o.h, body, px: o.px, lod, t: o.t, dt: o.dt, reduced: o.reduced, hover: lod === "near" ? o.hover : null, edit: o.edit };
 }
 
 function dot(ctx: CanvasRenderingContext2D, status: LiveStatus, x: number, y: number, r: number, o: LiveDraw, changedAt: number): boolean {
