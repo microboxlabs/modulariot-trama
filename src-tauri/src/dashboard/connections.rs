@@ -3,7 +3,7 @@
 
 use super::client::{Actor, CredentialSummary, DashboardClient, DataSource, Error, ErrorKind};
 use super::random_ref;
-use dashboard_core::{ConnectionTest, DataSourceKind, Health, State, Subject};
+use dashboard_core::{ConnectionTest, DataSourceKind, Health, PoolState, State, Subject};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -19,6 +19,9 @@ pub struct Connection {
     pub status: &'static str,
     pub health: Health,
     pub origin: &'static str,
+    /// Connections of its pool in this app; absent until the connection first runs a query.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<PoolState>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -91,18 +94,24 @@ fn state_name(s: State) -> &'static str {
     }
 }
 
-pub fn compose(ds: DataSource, creds: &[CredentialSummary], health: &HashMap<String, Health>, origin: &'static str) -> Connection {
+pub fn compose(ds: DataSource, creds: &[CredentialSummary], health: &HashMap<String, Health>, origin: &'static str, pool: Option<PoolState>) -> Connection {
     let credential = ds.credential_ref.as_ref().and_then(|r| creds.iter().find(|c| &c.reference == r).cloned());
     let health = health.get(&ds.id).cloned().unwrap_or_default();
     let required = ds.kind.spec().credential_required;
     let status = if (ds.credential_ref.is_some() || required) && credential.is_none() { "missing_credential" } else { state_name(health.state) };
-    Connection { datasource: ds, credential, status, health, origin }
+    Connection { datasource: ds, credential, status, health, origin, pool }
 }
 
 pub fn list(client: &DashboardClient) -> Result<Vec<Connection>, Error> {
     let (sources, creds) = (client.datasources()?, client.credentials()?);
     let health = client.health_all(Subject::Connection)?;
-    let mut out: Vec<_> = sources.into_iter().map(|ds| compose(ds, &creds, &health, client.origin)).collect();
+    let mut out: Vec<_> = sources
+        .into_iter()
+        .map(|ds| {
+            let pool = client.pool_state(&ds.id);
+            compose(ds, &creds, &health, client.origin, pool)
+        })
+        .collect();
     out.sort_by_key(|c| c.datasource.name.to_lowercase());
     Ok(out)
 }

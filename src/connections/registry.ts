@@ -4,7 +4,7 @@
 // Rust test keeps equal to the Rust table.
 import type { CredentialKind, DataSourceKind } from "../dashboard/server";
 
-export type FieldType = "url" | "dataset" | "host" | "port" | "text" | "path" | "choice";
+export type FieldType = "url" | "dataset" | "host" | "port" | "text" | "path" | "choice" | "integer";
 
 export interface TypeField {
   key: string;
@@ -12,6 +12,11 @@ export interface TypeField {
   required: boolean;
   default?: string | number;
   choices?: string[];
+  /** Bounds of an integer field. */
+  min?: number;
+  max?: number;
+  /** Fields of a section are shown apart from the main ones. */
+  section?: "pool";
   label: string;
   placeholder?: string;
   hint?: string;
@@ -69,12 +74,21 @@ export function sendsPlaintext(settings: Record<string, string | number> | undef
   return typeof host === "string" && host.trim() !== "" && PLAINTEXT_TLS.has(String(settings?.tls)) && !isLoopbackHost(host);
 }
 
+/** Pool settings of the PostgreSQL, MySQL and MariaDB types. */
+export const POOL_FIELDS: TypeField[] = [
+  { key: "poolMaxConnections", type: "integer", required: false, default: 2, min: 1, max: 16, section: "pool", label: "Máximo de conexiones", hint: "Consultas a la vez sobre esta base; las demás esperan en cola." },
+  { key: "poolAcquireSeconds", type: "integer", required: false, default: 10, min: 1, max: 120, section: "pool", label: "Espera por una conexión (s)", hint: "Si todas siguen ocupadas pasado este tiempo, la consulta vuelve a la cola." },
+  { key: "poolIdleSeconds", type: "integer", required: false, default: 60, min: 10, max: 3600, section: "pool", label: "Cierre por inactividad (s)", hint: "Una conexión sin uso se cierra después de este tiempo." },
+  { key: "poolLifetimeSeconds", type: "integer", required: false, default: 1800, min: 60, max: 86400, section: "pool", label: "Vida máxima (s)", hint: "Cada conexión se reemplaza por una nueva pasado este tiempo." },
+];
+
 const sqlFields = (port: number, databaseRequired: boolean, dbPlaceholder: string, tls: string[]): TypeField[] => [
   { key: "host", type: "host", required: true, label: "Servidor", placeholder: "db.ejemplo.com" },
   { key: "port", type: "port", required: false, default: port, label: "Puerto" },
   { key: "database", type: "text", required: databaseRequired, label: "Base de datos", placeholder: dbPlaceholder },
   { key: "tls", type: "choice", required: false, default: tls.at(-1), choices: tls, label: "Modo TLS" },
   { key: "caCert", type: "path", required: false, label: "Certificado de la CA", placeholder: "/ruta/ca.pem" },
+  ...POOL_FIELDS,
 ];
 
 const LOGIN: CredentialKind[] = ["USERNAME_PASSWORD"];

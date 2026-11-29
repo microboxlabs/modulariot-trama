@@ -102,13 +102,14 @@ A query (`queries` in the board) keeps its own text on one connection of this co
 | `path` | HTTP_GET: path relative to the connection URL. |
 | `parameters` | List of `{name, type, required?, value?}` in binding order: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB, SQLite), query parameters (HTTP_GET). |
 | `refresh.everySeconds` | 10 to 86400, default 30. |
+| `refresh.timeoutSeconds` | Time limit of one run, 5 to 120, default 20. `timeoutSeconds` in `add_query` and `update_query`. |
 | `title`, `paused` | Optional. |
 
 A query never holds a URL with credentials or a secret.
 
 Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`) show its rows: an edge between the query node and a live node, in either direction, feeds that live node. One query node can feed several live nodes; a live node has one source, and a new edge from another query node replaces the old one. Removing a query node removes its query; its live nodes show "sin consulta".
 
-Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once.
+Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once. A connection runs as many board queries at once as its `poolMaxConnections` (default 2), and Trama runs at most six in all; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
 
 Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`; most take `unit` and `decimals` (0 to 6 or null).
 
@@ -184,13 +185,14 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | Type | Where | Operations |
 |---|---|---|
 | `POSTGREST` | `target`: https base URL of a PostgREST API | `HTTP_GET` |
-| `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert` | `SQL` |
+| `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert`, pool fields | `SQL` |
 | `SQLITE` | a file the person picks | `SQL` |
 | `BIGQUERY` | `target`: `project.dataset` | none yet |
 | `MAPBOX` | nothing; one per computer, holds the public map token | none: it gives `map` views their `basemap` tiles |
 
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
 - `connection_list` shows `status`: `active`, `untested`, `failing` (see `lastError.stage`: `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `config`, `credential`) or `missing_credential`.
+- Each database connection has its own pool of connections. `settings` may set `poolMaxConnections` (1 to 16, default 2: also how many board queries run at once on it; the others wait as `queued`), `poolAcquireSeconds` (1 to 120, default 10), `poolIdleSeconds` (10 to 3600, default 60) and `poolLifetimeSeconds` (60 to 86400, default 1800). Keep the defaults unless the person asks. `connection_list` shows `pool`: `inUse`, `idle`, `max`, `waiting`.
 - `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, tell the person to open Trama › Conexiones and pick or create it there.
 - `connection_test` checks the connection with its stored credential.
 - A `map` view with a `basemap` other than `esquematico` needs a `MAPBOX` connection in `connection_list`. Without one it draws the schematic map and asks the person for the token. The token never reaches you.
@@ -205,7 +207,7 @@ An operation is a stored read-only request under a connection. Boards do not use
 - `query_run` runs a statement or path that is not stored, with the same rules. Parameters are board parameters with their `value`.
 - `operation_run` runs one with parameter values. It returns `columns`, up to `limit` `rows` (default 50), `rowCount` and `truncated`. Pass `boardId` so the person sees which board used it.
 
-SQL runs inside a read-only transaction (SQLite: a read-only file); the database refuses writes, DDL and a second statement. Numbers and booleans come as JSON numbers and booleans, decimals and dates as text, bytes are refused (cast them). Runs stop at 20 seconds, 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
+SQL runs inside a read-only transaction (SQLite: a read-only file); the database refuses writes, DDL and a second statement. Numbers and booleans come as JSON numbers and booleans, decimals and dates as text, bytes are refused (cast them). Runs stop at 20 seconds (a board query's `timeoutSeconds` or `query_run`'s `timeoutSeconds`, up to 120), 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
 
 No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 
@@ -236,4 +238,4 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Ask the person to fix it in Trama › Conexiones. |
 | `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text, `position` (PostgreSQL) the 1-based character in the statement where it failed. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
 | `limit_exceeded` | The answer passed a time, row, size or column limit. | Narrow the operation with parameters or a `select` const. |
-| `busy` | 8 operations are already running. | Retry in a moment. |
+| `busy` | 8 operations are already running, or every connection of the pool stayed in use. | Retry in a moment, or raise `poolMaxConnections` if the person agrees. |

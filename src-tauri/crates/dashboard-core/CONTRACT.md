@@ -23,9 +23,9 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `id` | Fields | Credential kinds | Test | Operations |
 | --- | --- | --- | --- | --- |
 | `POSTGREST` | `target` | `NONE`, `BEARER`, `API_KEY_HEADER`, `API_KEY_QUERY`, `BASIC`, `CUSTOM_HEADER`, `OAUTH2_CLIENT_CREDENTIALS` | `GET target` | `HTTP_GET` |
-| `POSTGRESQL` | `host`, `port` (5432), `database` (required), `tls`, `caCert` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
-| `MYSQL` | `host`, `port` (3306), `database`, `tls`, `caCert` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
-| `MARIADB` | `host`, `port` (3306), `database`, `tls`, `caCert` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `POSTGRESQL` | `host`, `port` (5432), `database` (required), `tls`, `caCert`, pool fields | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `MYSQL` | `host`, `port` (3306), `database`, `tls`, `caCert`, pool fields | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `MARIADB` | `host`, `port` (3306), `database`, `tls`, `caCert`, pool fields | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
 | `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
 | `BIGQUERY` | `target` | `SERVICE_ACCOUNT`, `BEARER` (required) | none | none |
 | `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
@@ -42,6 +42,12 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `tls` | The engine's TLS mode, table below. Default: full verification. |
 | `caCert` | Optional. Absolute path of a PEM file of CA certificates, read at connect time. Used to check the server certificate instead of the system roots. |
 | `path` | Absolute path of an existing SQLite file. |
+| `poolMaxConnections` | 1 to 16, default 2. Connections the pool opens at most; also the runs the board starts at once on the connection. |
+| `poolAcquireSeconds` | 1 to 120, default 10. Longest wait for a free connection, connecting included. |
+| `poolIdleSeconds` | 10 to 3600, default 60. An unused connection closes after this, checked every `min(idle, lifetime)`. |
+| `poolLifetimeSeconds` | 60 to 86400, default 1800. A connection older than this closes when it comes back. |
+
+Pool fields are whole numbers in field section `pool`. A datasource stored without them reads the defaults.
 
 Derived `target`: `host:port/database`, `host:port`, or the path.
 
@@ -122,7 +128,7 @@ Kept per datasource and per credential in `datasource_state` and `datasource_act
 | Field | Type | Rule |
 | --- | --- | --- |
 | `at` | ISO-8601 | |
-| `stage` | `config`, `credential`, `dns`, `tcp`, `tls`, `auth`, `http`, `query` or `limit` | |
+| `stage` | `config`, `credential`, `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `limit` or `timeout` | |
 | `message` | string | Fixed text. |
 | `code` | string | Optional. SQLSTATE, MySQL error number, SQLite extended code or OAuth `error`. |
 | `status` | integer | Optional. HTTP status. |
@@ -212,8 +218,9 @@ Datasources of type `BIGQUERY` cannot hold or run operations.
 
 | Part | Value |
 | --- | --- |
-| Connection | A new one per run or test, closed after. PostgreSQL ignores `~/.pgpass`; `PGHOSTADDR` in the environment fails the run. |
-| Read-only | PostgreSQL: `START TRANSACTION READ ONLY` and `SET LOCAL statement_timeout`. MySQL and MariaDB: `SET SESSION TRANSACTION READ ONLY`, the session statement timeout (`max_execution_time` / `max_statement_time`), then `START TRANSACTION READ ONLY`. Ends with `ROLLBACK`. SQLite: opened `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only`, no `ATTACH`, and a statement SQLite reports as writing is refused. |
+| Connection | Runs and schema reads take one from the datasource's pool, opened on first use with no connection kept open (`min 0`) and checked before each use. A test opens a new one and closes it. PostgreSQL ignores `~/.pgpass`; `PGHOSTADDR` in the environment fails the run. |
+| Pool | One per datasource, in memory. Closed and opened again on the next run when the datasource or its credential is saved or removed, when a run fails at stage `dns`, `tcp`, `tls`, `auth` or `config`, and closed on exit. A connection goes back only after the transaction ended; after a timeout, a row or size limit, or an error without an engine code it is closed instead. |
+| Read-only | PostgreSQL: `START TRANSACTION READ ONLY` and `SET LOCAL statement_timeout`. MySQL and MariaDB: `SET SESSION TRANSACTION READ ONLY`, the session statement timeout (`max_execution_time` / `max_statement_time`), then `START TRANSACTION READ ONLY`, set again on every run. Ends with `ROLLBACK`. SQLite: opened `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only`, no `ATTACH`, and a statement SQLite reports as writing is refused. |
 | One statement | PostgreSQL and MySQL prepare the statement, which refuses a second one. SQLite refuses a tail after the first. |
 | Parameters | Bound in declaration order as driver parameters: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB), `?1, ?2…` or `?` (SQLite). A missing optional parameter binds `NULL`. Numbers bind as 64-bit integers when whole, else as doubles; PostgreSQL may need a cast, such as `$1::date`. |
 
@@ -260,7 +267,7 @@ A query is active and has the default isolation. Its run takes the same run inpu
 
 | Limit | Value |
 | --- | --- |
-| Time | 20 seconds, request and body (SQL: connect, run and read) |
+| Time | 20 seconds by default, up to 120 (`RunLimits.timeout`), request and body (SQL: the server's statement timeout, plus 5 seconds to connect) |
 | Rows | 5,000 |
 | Size | 2 MiB of JSON, counted while reading |
 | Columns per row | 100 |
@@ -278,8 +285,8 @@ A query is active and has the default isolation. Its run takes the same run inpu
 | `unsupported` | The datasource type cannot run operations here. |
 | `credential` | The named credential is missing or cannot be sent. |
 | `upstream` | The target refused, redirected, or did not answer rows. `status` holds its HTTP status, `stage` where it failed. |
-| `limit` | A time, row, size or column limit was exceeded. |
-| `busy` | 8 runs are already in progress. |
+| `limit` | A row, size or column limit was exceeded (stage `limit`), or the time limit (stage `timeout`, with the engine's code when the server stopped the statement). |
+| `busy` | 8 runs are already in progress, or every connection of the pool stayed in use for `poolAcquireSeconds`. Not recorded as a use. A pool that cannot open a connection in that time is `upstream` at stage `tcp`. |
 | `conflict` | The credential is still named by datasources. |
 
 Messages never contain the credential or the body the target sent. A database's own error text goes in `detail`, with secrets removed.

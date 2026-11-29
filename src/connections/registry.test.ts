@@ -11,7 +11,7 @@ describe("registry mirror", () => {
       credentials: t.credentials,
       credentialRequired: t.credentialRequired,
       operation: t.operation,
-      fields: t.fields.map((f) => ({ key: f.key, type: f.type, required: f.required, default: f.default, choices: f.choices })),
+      fields: t.fields.map((f) => ({ key: f.key, type: f.type, required: f.required, default: f.default, choices: f.choices, min: f.min, max: f.max, section: f.section })),
     }));
     const theirs = snapshot.types.map((t) => ({
       id: t.id,
@@ -19,7 +19,16 @@ describe("registry mirror", () => {
       credentials: t.credentials,
       credentialRequired: t.credentialRequired,
       operation: "operation" in t ? t.operation : undefined,
-      fields: t.fields.map((f) => ({ key: f.key, type: f.type, required: f.required, default: "default" in f ? f.default : undefined, choices: "choices" in f ? f.choices : undefined })),
+      fields: t.fields.map((f) => ({
+        key: f.key,
+        type: f.type,
+        required: f.required,
+        default: "default" in f ? f.default : undefined,
+        choices: "choices" in f ? f.choices : undefined,
+        min: "min" in f ? f.min : undefined,
+        max: "max" in f ? f.max : undefined,
+        section: "section" in f ? f.section : undefined,
+      })),
     }));
     expect(ours).toEqual(theirs);
   });

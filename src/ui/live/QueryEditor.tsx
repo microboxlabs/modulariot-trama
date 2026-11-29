@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
+import { DEFAULT_TIMEOUT_S, MAX_REFRESH_S, MAX_TIMEOUT_S, MIN_REFRESH_S, MIN_TIMEOUT_S, queryKey, timeoutOf, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
 import { fitView } from "../../board/kinds/fit";
 import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
 import { localServer, type Connection } from "../../dashboard/server";
-import { errorText, shownStatus, STATUS_LABEL, toFailure, type LiveClient, type LiveFailure, type QueryState } from "../../live/client";
+import { errorText, runText, shownStatus, STATUS_LABEL, toFailure, type LiveClient, type LiveFailure, type QueryState } from "../../live/client";
 import { ago, cellText, profile, type Reading } from "../../live/data";
 import { ServiceMark, StatusIcon } from "../connections/marks";
 import { compatible, operationsOf } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
 import { SqlField } from "./SqlField";
-import { differs, draftOf, drafts, partsOf, rowKey, sameDraft, type Draft, type ParamRow } from "./draft";
+import { draftOf, drafts, partsOf, rowKey, sameDraft, type Draft, type ParamRow } from "./draft";
 
 const PROBE_ROWS = 200;
 const SHOWN_ROWS = 5;
@@ -178,8 +178,10 @@ function scheduleText(query: BoardQuery, state: QueryState | undefined, now: num
   const status = shownStatus(state, now);
   const parts = [STATUS_LABEL[status]];
   if (state?.readingAt) parts.push(`lectura ${ago(Date.parse(state.readingAt), now)}${state.origin === "cache" ? " (guardada)" : ""}`);
+  const run = runText(state, now);
+  if (run) parts.push(run);
   const next = state?.nextRunAt ? Math.max(0, Math.round((Date.parse(state.nextRunAt) - now) / 1000)) : null;
-  if (next !== null && status !== "cargando") parts.push(`próxima en ${next} s`);
+  if (next !== null && status !== "cargando" && !state?.runningSince) parts.push(`próxima en ${next} s`);
   return parts.join(" · ");
 }
 
@@ -196,11 +198,13 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const [probe, setProbe] = useState<Probe>({ busy: false });
   const [picking, setPicking] = useState(false);
   const [every, setEvery] = useState(String(query.refresh.everySeconds));
+  const [limit, setLimit] = useState(String(timeoutOf(query)));
   const connections = live.connections;
   const connection = connections?.find((c) => c.id === query.connectionId);
   const committed = useRef(query);
 
   useEffect(() => setEvery(String(query.refresh.everySeconds)), [query.refresh.everySeconds]);
+  useEffect(() => setLimit(String(timeoutOf(query))), [query.refresh.timeoutSeconds]);
   useEffect(() => {
     // Undo, redo or the agent changed the text: the editor follows unless the person has unsaved typing.
     const before = committed.current;
@@ -234,11 +238,10 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
     const next: BoardQuery = { ...query, ...parts };
     setProbe((p) => ({ ...p, busy: true }));
     localServer()
-      .runQuery(query.connectionId, queryBody(next), valuesOf(next), PROBE_ROWS)
+      .runQuery(query.connectionId, queryBody(next), valuesOf(next), PROBE_ROWS, { timeoutSeconds: timeoutOf(query), liveKey: queryKey(next) })
       .then((r) => {
         const reading: Reading = { ...r, at: new Date().toISOString() };
         setProbe({ busy: false, reading });
-        const changed = differs(query, parts);
         store.edit((d) => {
           const q = d.queries[queryId];
           if (!q) return;
@@ -252,7 +255,6 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
           }
         });
         drafts.delete(nodeId);
-        if (!changed) live.refresh(queryId);
       })
       .catch((e: unknown) => setProbe({ busy: false, error: toFailure(e), text: draft.text }));
   };
@@ -263,6 +265,18 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
     const v = Math.min(MAX_REFRESH_S, Math.max(MIN_REFRESH_S, n));
     setEvery(String(v));
     if (v !== query.refresh.everySeconds) edit((q) => (q.refresh.everySeconds = v));
+  };
+
+  const commitLimit = () => {
+    const n = Math.round(Number(limit));
+    if (!Number.isFinite(n)) return setLimit(String(timeoutOf(query)));
+    const v = Math.min(MAX_TIMEOUT_S, Math.max(MIN_TIMEOUT_S, n));
+    setLimit(String(v));
+    if (v === timeoutOf(query)) return;
+    edit((q) => {
+      if (v === DEFAULT_TIMEOUT_S) delete q.refresh.timeoutSeconds;
+      else q.refresh.timeoutSeconds = v;
+    });
   };
 
   const pick = (op: StoredOperation) => {
@@ -297,6 +311,11 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
         <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
         <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
         <span>s (mínimo {MIN_REFRESH_S})</span>
+      </div>
+      <div className="qn-row qn-every">
+        <label htmlFor={`qt-${nodeId}`}>Límite de tiempo</label>
+        <input id={`qt-${nodeId}`} inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} onBlur={commitLimit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+        <span>s (hasta {MAX_TIMEOUT_S})</span>
       </div>
       <div className="qn-actions">
         <button className="primary small" disabled={probe.busy || !connection} onClick={run} title="⌘↵">{probe.busy ? "Ejecutando…" : "Ejecutar"}</button>
@@ -339,7 +358,7 @@ export function QueryReader({ live, queryId, query, state }: Readonly<{ live: Li
       <div className="qn-actions">
         <button className="secondary small" disabled={!connection} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
       </div>
-      <p className="qn-status">Cada {query.refresh.everySeconds} s · {scheduleText(query, state, now)}</p>
+      <p className="qn-status">Cada {query.refresh.everySeconds} s · límite {timeoutOf(query)} s · {scheduleText(query, state, now)}</p>
       {state?.error && <ErrorBox error={state.error} statement={query.statement ?? ""} />}
       {state?.reading && <Preview reading={state.reading} live />}
     </div>

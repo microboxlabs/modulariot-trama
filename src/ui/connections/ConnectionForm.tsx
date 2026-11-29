@@ -31,9 +31,14 @@ function initialValues(type: ConnectionType, existing?: Connection): Fields {
 }
 
 function settingValue(f: TypeField, raw: string): string | number | null {
-  if (f.type !== "port") return raw;
-  const port = Number(raw);
-  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+  if (f.type !== "port" && f.type !== "integer") return raw;
+  const n = Number(raw);
+  const [min, max] = f.type === "port" ? [1, 65535] : [f.min ?? 0, f.max ?? Number.MAX_SAFE_INTEGER];
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+function rangeMessage(f: TypeField): string {
+  return f.type === "port" ? "El puerto va de 1 a 65535." : `«${f.label}» va de ${f.min} a ${f.max}.`;
 }
 
 /** The type's fields as `target` or `settings`, or a message about the first bad one. */
@@ -50,7 +55,7 @@ export function locationFrom(type: ConnectionType, values: Fields): { target?: s
       continue;
     }
     const value = settingValue(f, raw);
-    if (value === null) return "El puerto va de 1 a 65535.";
+    if (value === null) return rangeMessage(f);
     settings[f.key] = value;
   }
   return type.fields.some((f) => f.key !== "target") ? { settings } : { target };
@@ -78,7 +83,7 @@ function FieldInput({ field, value, onChange }: { field: TypeField; value: strin
     <div className="field-row">
       <input
         className={field.type === "text" ? undefined : "mono"}
-        inputMode={field.type === "port" ? "numeric" : undefined}
+        inputMode={field.type === "port" || field.type === "integer" ? "numeric" : undefined}
         placeholder={field.placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -190,6 +195,21 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
     setTest(null);
   };
 
+  const main = type.fields.filter((f) => !f.section);
+  const pool = type.fields.filter((f) => f.section === "pool");
+  const field = (f: TypeField) =>
+    f.key === "caCert" && !verifiesCertificate(values.tls) ? null : (
+      <label key={f.key} className={`conn-field f-${f.key}`}>
+        <span>
+          {f.label}
+          {!f.required && f.default === undefined ? " (opcional)" : ""}
+        </span>
+        <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
+        {f.key === "tls" && TLS_HINT[values.tls] && <span className="conn-hint">{TLS_HINT[values.tls]}</span>}
+        {f.section && f.hint && <span className="conn-hint">{f.hint}</span>}
+      </label>
+    );
+
   return (
     <form
       className="conn-editor"
@@ -217,25 +237,22 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
         </div>
       </div>
 
-      <div className={type.fields.length > 1 ? "field-grid" : undefined}>
-        {type.fields.map((f) =>
-          f.key === "caCert" && !verifiesCertificate(values.tls) ? null : (
-            <label key={f.key} className={`conn-field f-${f.key}`}>
-              <span>
-                {f.label}
-                {!f.required && f.default === undefined ? " (opcional)" : ""}
-              </span>
-              <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
-              {f.key === "tls" && TLS_HINT[values.tls] && <span className="conn-hint">{TLS_HINT[values.tls]}</span>}
-            </label>
-          ),
-        )}
+      <div className={main.length > 1 ? "field-grid" : undefined}>
+        {main.map(field)}
         {sendsPlaintext(values) && (
           <p className="conn-warn f-wide" role="note">
             Con {values.tls}, la contraseña puede viajar sin cifrar hasta {values.host.trim()}. Usa {type.id === "POSTGRESQL" ? "require o verify-full" : "required o verify-identity"} si el servidor tiene TLS.
           </p>
         )}
       </div>
+
+      {pool.length > 0 && (
+        <details className="conn-advanced">
+          <summary>Avanzado · Pool de conexiones</summary>
+          <p className="conn-hint">Trama abre conexiones a esta base cuando una consulta las necesita y las reutiliza. Estos valores limitan cuántas abre y cuánto tiempo las mantiene.</p>
+          <div className="field-grid">{pool.map(field)}</div>
+        </details>
+      )}
 
       {accepted.length > 0 && (
         <div className="conn-field">

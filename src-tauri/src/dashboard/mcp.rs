@@ -76,6 +76,9 @@ pub fn view(c: &Connection) -> Value {
     if let Some(desc) = &d.description {
         v["description"] = desc.clone().into();
     }
+    if let Some(p) = &c.pool {
+        v["pool"] = json!(p);
+    }
     if let Some(at) = &c.health.last_used_at {
         v["lastUsedAt"] = at.clone().into();
         v["lastUsedBy"] = c.health.last_used_by.clone().into();
@@ -158,7 +161,7 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
         "operation_list" => &["connectionId"],
         "operation_save" => &["connectionId", "id", "name", "kind", "description", "isActive", "path", "statement", "parameters", "isolation"],
         "operation_run" => &["connectionId", "operationId", "parameters", "limit", "boardId"],
-        "query_run" => &["connectionId", "kind", "statement", "path", "parameters", "limit", "boardId"],
+        "query_run" => &["connectionId", "kind", "statement", "path", "parameters", "limit", "timeoutSeconds", "boardId"],
         "connection_schema" => &["connectionId", "schema", "table", "refresh"],
         _ => &[],
     };
@@ -391,6 +394,13 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
         Ok(l) => l,
         Err(r) => return r,
     };
+    let timeout = match args.get("timeoutSeconds") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64() {
+            Some(n) if (crate::live::MIN_TIMEOUT_S..=crate::live::MAX_TIMEOUT_S).contains(&n) => Some(n),
+            _ => return invalid(&format!("timeoutSeconds must be an integer from {} to {}", crate::live::MIN_TIMEOUT_S, crate::live::MAX_TIMEOUT_S)),
+        },
+    };
     let kind = match kind {
         Some(k) => k,
         None => match client.datasource(&connection) {
@@ -412,7 +422,7 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
     }
     body.insert("parameters".into(), declared.into());
     let actor = Actor::agent(client_name, board);
-    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), &actor).await {
+    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), crate::live::limits(timeout), &actor).await {
         Ok(result) => json!({ "ok": super::preview(result, limit) }),
         Err(e) => operation_error(e),
     }

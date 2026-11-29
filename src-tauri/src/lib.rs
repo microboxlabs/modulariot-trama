@@ -131,6 +131,9 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             app.state::<sessions::Sessions>().stop_all();
             mcp::host::stop();
+            if let Ok(client) = app.state::<dashboard::Dashboard>().local.opened() {
+                tauri::async_runtime::block_on(async { tokio::time::timeout(std::time::Duration::from_secs(2), client.close_pools()).await.ok() });
+            }
         }
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = event {

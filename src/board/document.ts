@@ -26,7 +26,8 @@ export interface BoardQuery {
   /** HTTP_GET only, relative to the connection URL. */
   path?: string;
   parameters: QueryParameter[];
-  refresh: { everySeconds: number };
+  /** `timeoutSeconds`: the time limit of one run, DEFAULT_TIMEOUT_S when absent. */
+  refresh: { everySeconds: number; timeoutSeconds?: number };
   title?: string;
   paused?: boolean;
   /** A v4 query whose stored operation has not been copied in yet. */
@@ -68,6 +69,11 @@ export function queryKey(q: Pick<BoardQuery, "connectionId" | "kind" | "statemen
 export const MIN_REFRESH_S = 10;
 export const MAX_REFRESH_S = 86_400;
 export const DEFAULT_REFRESH_S = 30;
+export const MIN_TIMEOUT_S = 5;
+export const MAX_TIMEOUT_S = 120;
+export const DEFAULT_TIMEOUT_S = 20;
+
+export const timeoutOf = (q: Pick<BoardQuery, "refresh">): number => q.refresh.timeoutSeconds ?? DEFAULT_TIMEOUT_S;
 
 export interface BoardEdge {
   id: string;

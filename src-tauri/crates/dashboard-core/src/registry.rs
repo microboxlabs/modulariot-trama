@@ -14,6 +14,7 @@ pub enum FieldType {
     Text,
     Path,
     Choice,
+    Integer,
 }
 
 #[derive(Serialize, Clone, Copy, Debug)]
@@ -21,6 +22,7 @@ pub enum FieldType {
 pub enum FieldDefault {
     Port(u16),
     Text(&'static str),
+    Integer(u32),
 }
 
 #[derive(Serialize, Clone, Copy, Debug)]
@@ -33,6 +35,14 @@ pub struct Field {
     pub default: Option<FieldDefault>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub choices: &'static [&'static str],
+    /// Bounds of an `Integer` field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    /// Fields of one section are shown together, apart from the main ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<&'static str>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,21 +74,36 @@ const PG_TLS: &[&str] = &["disable", "allow", "prefer", "require", "verify-ca", 
 const MYSQL_TLS: &[&str] = &["disabled", "preferred", "required", "verify-ca", "verify-identity"];
 
 const fn f(key: &'static str, kind: FieldType, required: bool) -> Field {
-    Field { key, kind, required, default: None, choices: &[] }
+    Field { key, kind, required, default: None, choices: &[], min: None, max: None, section: None }
 }
 
-const fn sql_fields(port: u16, database_required: bool, tls: &'static [&'static str]) -> [Field; 5] {
+/// Pool settings of the PostgreSQL, MySQL and MariaDB types: (key, default, min, max).
+pub const POOL_MAX: (&str, u32, u32, u32) = ("poolMaxConnections", 2, 1, 16);
+pub const POOL_ACQUIRE: (&str, u32, u32, u32) = ("poolAcquireSeconds", 10, 1, 120);
+pub const POOL_IDLE: (&str, u32, u32, u32) = ("poolIdleSeconds", 60, 10, 3600);
+pub const POOL_LIFETIME: (&str, u32, u32, u32) = ("poolLifetimeSeconds", 1800, 60, 86_400);
+
+const fn pool(field: (&'static str, u32, u32, u32)) -> Field {
+    let (key, default, min, max) = field;
+    Field { key, kind: FieldType::Integer, required: false, default: Some(FieldDefault::Integer(default)), choices: &[], min: Some(min), max: Some(max), section: Some("pool") }
+}
+
+const fn sql_fields(port: u16, database_required: bool, tls: &'static [&'static str]) -> [Field; 9] {
     [
         f("host", FieldType::Host, true),
-        Field { key: "port", kind: FieldType::Port, required: false, default: Some(FieldDefault::Port(port)), choices: &[] },
+        Field { default: Some(FieldDefault::Port(port)), ..f("port", FieldType::Port, false) },
         f("database", FieldType::Text, database_required),
-        Field { key: "tls", kind: FieldType::Choice, required: false, default: Some(FieldDefault::Text(tls[tls.len() - 1])), choices: tls },
+        Field { default: Some(FieldDefault::Text(tls[tls.len() - 1])), choices: tls, ..f("tls", FieldType::Choice, false) },
         f("caCert", FieldType::Path, false),
+        pool(POOL_MAX),
+        pool(POOL_ACQUIRE),
+        pool(POOL_IDLE),
+        pool(POOL_LIFETIME),
     ]
 }
 
-const PG_FIELDS: [Field; 5] = sql_fields(5432, true, PG_TLS);
-const MYSQL_FIELDS: [Field; 5] = sql_fields(3306, false, MYSQL_TLS);
+const PG_FIELDS: [Field; 9] = sql_fields(5432, true, PG_TLS);
+const MYSQL_FIELDS: [Field; 9] = sql_fields(3306, false, MYSQL_TLS);
 const LOGIN: &[CredentialKind] = &[CredentialKind::UsernamePassword];
 const HTTP: &[CredentialKind] = &[
     CredentialKind::None,

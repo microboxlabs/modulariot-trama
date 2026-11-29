@@ -2,7 +2,7 @@
 //! tenant to act in. Bodies are the server's JSON; only summaries come back.
 
 pub use dashboard_core::{Actor, CredentialSummary, DataSource, Error, ErrorKind};
-use dashboard_core::{ConnectionTest, Event, Health, Operation, QueryResult, RunLimits, Schema, Store, Subject};
+use dashboard_core::{ConnectionTest, Event, Health, Operation, PoolState, QueryResult, RunLimits, Schema, Store, Subject};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -73,6 +73,18 @@ impl DashboardClient {
         self.store.test_credential(&self.tenant, reference, actor).await
     }
 
+    pub fn pool_state(&self, id: &str) -> Option<PoolState> {
+        self.store.pool_state(&self.tenant, id)
+    }
+
+    pub fn concurrency(&self, id: &str) -> usize {
+        self.store.concurrency(&self.tenant, id)
+    }
+
+    pub async fn close_pools(&self) {
+        self.store.close_pools().await;
+    }
+
     pub fn health_all(&self, subject: Subject) -> Result<std::collections::HashMap<String, Health>, Error> {
         self.store.health_all(&self.tenant, subject)
     }
@@ -102,8 +114,8 @@ impl DashboardClient {
     }
 
     /// `query` is a query body: kind, statement or path, declared parameters and an optional title.
-    pub async fn run_query(&self, connection: &str, query: &Value, parameters: &Value, actor: &Actor) -> Result<QueryResult, Error> {
-        self.store.run_query(&self.tenant, connection, query, parameters, RunLimits::default(), actor).await
+    pub async fn run_query(&self, connection: &str, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult, Error> {
+        self.store.run_query(&self.tenant, connection, query, parameters, limits, actor).await
     }
 
     /// Tables, views and columns of a SQL connection; cached unless `refresh`.

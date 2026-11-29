@@ -9,20 +9,24 @@ pub mod poller;
 mod tests;
 
 use crate::dashboard::{preview, Dashboard, LOCAL};
-use dashboard_core::{Actor, Error, ErrorKind, Stage, MAX_ROWS};
+use dashboard_core::{Actor, Error, ErrorKind, RunLimits, Stage, MAX_ROWS, MAX_TIMEOUT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 pub const MIN_INTERVAL_S: u64 = 10;
 pub const MAX_INTERVAL_S: u64 = 86_400;
+pub const DEFAULT_TIMEOUT_S: u64 = 20;
+pub const MIN_TIMEOUT_S: u64 = 5;
+pub const MAX_TIMEOUT_S: u64 = MAX_TIMEOUT.as_secs();
 pub const EVENT: &str = "live-update";
 const ACTOR: &str = "Nodo vivo";
 const MAX_QUERIES: usize = 200;
-const MAX_KEY: usize = 4096;
+pub const MAX_KEY: usize = 4096;
 
 /// A declared parameter of a board query and the value the board binds to it.
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
@@ -85,6 +89,8 @@ pub struct Watched {
     #[serde(flatten)]
     pub query: Query,
     pub every_seconds: u64,
+    #[serde(default)]
+    pub timeout_seconds: Option<u64>,
     /// Its query node or a view of it is in the viewport.
     pub visible: bool,
     /// Kept in the board document.
@@ -171,6 +177,7 @@ pub struct Update {
     pub status: Status,
     pub paused: bool,
     pub every_seconds: u64,
+    pub timeout_seconds: u64,
     pub origin: Origin,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reading: Option<Reading>,
@@ -183,6 +190,18 @@ pub struct Update {
     pub next_run_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<Failure>,
+    /// Start of the run in progress.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running_since: Option<String>,
+    /// Waiting for a free slot on its connection.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
+}
+
+/// The run limits of a query that asks for `timeout_seconds`, within 5 to 120 s.
+pub fn limits(timeout_seconds: Option<u64>) -> RunLimits {
+    let s = timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_S).clamp(MIN_TIMEOUT_S, MAX_TIMEOUT_S);
+    RunLimits { timeout: Duration::from_secs(s), ..RunLimits::default() }
 }
 
 pub fn now() -> String {
@@ -207,7 +226,11 @@ pub type RunFuture = Pin<Box<dyn Future<Output = Result<Reading, Error>> + Send>
 
 /// Runs one query once. The dashboard store is the only implementation; tests use the same one.
 pub trait Source: Send + Sync + 'static {
-    fn run(&self, query: &Query, board: &BoardRef) -> RunFuture;
+    fn run(&self, query: &Query, board: &BoardRef, limits: RunLimits) -> RunFuture;
+    /// Queries the connection runs at once: the size of its pool.
+    fn concurrency(&self, _connection_id: &str) -> usize {
+        dashboard_core::DEFAULT_CONCURRENCY
+    }
     /// False while the window is hidden or minimised.
     fn window_visible(&self) -> bool {
         true
@@ -226,6 +249,8 @@ pub trait Transport: Send + Sync {
     fn refresh(&self, key: &str);
     /// The latest state with its reading, from memory or the cache.
     fn read(&self, key: &str) -> Option<Update>;
+    /// A reading of `key` that ran elsewhere, such as the query editor.
+    fn seed(&self, key: &str, reading: Reading);
 }
 
 pub fn check(request: &WatchRequest) -> Result<(), String> {
@@ -238,24 +263,31 @@ pub fn check(request: &WatchRequest) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn run_on(dashboard: &Dashboard, query: &Query, board: &BoardRef) -> Result<Reading, Error> {
+pub fn reading_of(result: dashboard_core::QueryResult) -> Reading {
+    let p = preview(result, MAX_ROWS);
+    Reading { columns: p.columns, rows: p.rows, at: now(), row_count: p.row_count, truncated: p.truncated }
+}
+
+pub async fn run_on(dashboard: &Dashboard, query: &Query, board: &BoardRef, limits: RunLimits) -> Result<Reading, Error> {
     let client = dashboard.client(LOCAL).map_err(|e| Error::new(ErrorKind::Storage, e))?;
     let actor = Actor::agent(ACTOR, Some(board.title.clone()).filter(|t| !t.is_empty()));
     let (body, values) = query.body();
-    let result = client.run_query(&query.connection_id, &body, &values, &actor).await?;
-    let p = preview(result, MAX_ROWS);
-    Ok(Reading { columns: p.columns, rows: p.rows, at: now(), row_count: p.row_count, truncated: p.truncated })
+    Ok(reading_of(client.run_query(&query.connection_id, &body, &values, limits, &actor).await?))
 }
 
 struct AppSource<R: Runtime>(AppHandle<R>);
 
 impl<R: Runtime> Source for AppSource<R> {
-    fn run(&self, query: &Query, board: &BoardRef) -> RunFuture {
+    fn run(&self, query: &Query, board: &BoardRef, limits: RunLimits) -> RunFuture {
         let (app, query, board) = (self.0.clone(), query.clone(), board.clone());
         Box::pin(async move {
             let Some(state) = app.try_state::<Dashboard>() else { return Err(Error::new(ErrorKind::Storage, "Trama is starting")) };
-            run_on(&state, &query, &board).await
+            run_on(&state, &query, &board, limits).await
         })
+    }
+
+    fn concurrency(&self, connection_id: &str) -> usize {
+        self.0.try_state::<Dashboard>().and_then(|d| d.client(LOCAL).ok()).map_or(dashboard_core::DEFAULT_CONCURRENCY, |c| c.concurrency(connection_id))
     }
 
     fn window_visible(&self) -> bool {

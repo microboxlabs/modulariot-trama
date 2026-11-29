@@ -18,6 +18,7 @@ export const STAGE_LABEL: Record<Stage, string> = {
   http: "HTTP",
   query: "Consulta",
   limit: "Límite",
+  timeout: "Tiempo",
 };
 
 const STAGE_LINE: Record<Stage, string> = {
@@ -29,7 +30,8 @@ const STAGE_LINE: Record<Stage, string> = {
   auth: "Rechazó la credencial",
   http: "Respondió con un error",
   query: "Rechazó la consulta",
-  limit: "Pasó un límite de tiempo o tamaño",
+  limit: "Pasó un límite de filas o tamaño",
+  timeout: "No terminó dentro del límite de tiempo",
 };
 
 const EVENT_LABEL: Record<ActivityEvent["event"], string> = {
@@ -120,4 +122,15 @@ export function credentialMatches(c: Credential, query: string): boolean {
 
 export function typeMatches(t: { label: string; keywords: string; blurb: string }, query: string): boolean {
   return matches(query, [t.label, t.keywords, t.blurb]);
+}
+
+/** «1 en uso · 1 inactiva · máximo 2», with those waiting; the settings when no pool is open. */
+export function poolLine(c: Connection): string {
+  const max = Number(c.settings?.poolMaxConnections ?? 2);
+  const idle = Number(c.settings?.poolIdleSeconds ?? 60);
+  const p = c.pool;
+  if (!p || p.inUse + p.idle + p.waiting === 0) return `ninguna abierta · máximo ${max} · se cierran tras ${idle} s sin uso`;
+  const parts = [`${p.inUse} en uso`, `${p.idle} ${p.idle === 1 ? "inactiva" : "inactivas"}`, `máximo ${p.max}`];
+  if (p.waiting) parts.push(`${p.waiting} en espera`);
+  return parts.join(" · ");
 }

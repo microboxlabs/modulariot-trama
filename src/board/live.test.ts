@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { frameOf, layoutScale, levelOf, tileBox, type Level } from "./live";
+import type { QueryState } from "../live/client";
+import { frameOf, layoutScale, levelOf, tileBox, waitingLines, type Level } from "./live";
 
 const zooms = (w: number, h: number, ks: number[]) => {
   let prev: Level | undefined;
@@ -49,5 +50,23 @@ describe("near layout", () => {
     const far = tileBox("far", 900, 600, 0.2);
     expect(far.y).toBeGreaterThan(0);
     expect(far.y + far.h).toBe(600);
+  });
+});
+
+describe("waitingLines", () => {
+  const at = Date.parse("2026-11-29T10:00:00Z");
+  const base: QueryState = { key: "k", status: "cargando", paused: false, everySeconds: 30, timeoutSeconds: 20, origin: "none" };
+  const timeout = { at: "", kind: "limit", stage: "timeout", message: "The statement did not finish within 20 seconds" };
+
+  it("says a view waits for a run with its elapsed time, or in line", () => {
+    expect(waitingLines("cargando", base, at)).toEqual(["Cargando…"]);
+    expect(waitingLines("cargando", { ...base, runningSince: new Date(at - 14_000).toISOString() }, at)).toEqual(["Consultando… 14 s"]);
+    expect(waitingLines("cargando", { ...base, queued: true }, at)).toEqual(["En cola…"]);
+  });
+
+  it("keeps a timeout and how to raise it while the next run goes", () => {
+    const failed = { ...base, status: "error" as const, error: timeout };
+    expect(waitingLines("error", failed, at)).toEqual(["La consulta no terminó en 20 s", "Sube el límite de tiempo en el nodo de consulta, hasta 120 s"]);
+    expect(waitingLines("error", { ...failed, runningSince: new Date(at - 8_000).toISOString() }, at)).toEqual(["La consulta no terminó en 20 s", "Consultando… 8 s"]);
   });
 });
