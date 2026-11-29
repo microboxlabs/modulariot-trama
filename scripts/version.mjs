@@ -61,7 +61,7 @@ export function set(root, version) {
   if (!SEMVER.test(version)) throw new Error(`"${version}" is not X.Y.Z`);
   const pkgPath = join(root, "package.json");
   const pkg = read(root, "package.json");
-  writeFileSync(pkgPath, pkg.replace(/^([^\S\n\r\u2028\u2029]*"version":\s*")[^"]+(")/m, `$1${version}$2`));
+  writeFileSync(pkgPath, pkg.replace(/^([\t\v\f \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]*"version":\s*")[^"]+(")/m, `$1${version}$2`));
   for (const { manifest } of crates) {
     const toml = read(root, manifest);
     const next = toml.replace(/^(\[package\]\n[\s\S]*?^version = ")[^"]+(")/m, `$1${version}$2`);

@@ -55,13 +55,30 @@ export function classify(issue) {
   return "otros";
 }
 
+/** Replaces Markdown links `[label](url)` with their label. */
+export function unlink(text) {
+  let out = "";
+  let from = 0;
+  let open = text.indexOf("[");
+  while (open !== -1) {
+    const close = text.indexOf("]", open + 1);
+    if (close === -1) break;
+    const end = text[close + 1] === "(" ? text.indexOf(")", close + 2) : close;
+    if (end === -1) break;
+    if (close > open + 1 && end > close + 2) {
+      out += text.slice(from, open) + text.slice(open + 1, close);
+      from = end + 1;
+    }
+    open = text.indexOf("[", Math.max(close, from));
+  }
+  return out + text.slice(from);
+}
+
 /** First paragraph of the issue body (the bot puts the PR summary there), without links or numbers. */
 export function summary(body, max = 320) {
   const intro = (body ?? "").replaceAll("\r\n", "\n").split(/\n#{1,6}\s/)[0];
   const paragraph = intro.split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !p.startsWith("<!--")) ?? "";
-  let text = paragraph
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/\[([^\]]+)\]\([^)]+\)|\[[^\]]*/g, (m, label) => label ?? m)
+  let text = unlink(paragraph.replace(/<!--[\s\S]*?-->/g, ""))
     .replace(/(?<!\s)\s*\((?:[\w.-]+\/[\w.-]+)?#\d+\)/g, "")
     .replace(/https?:\/\/\S+/g, "")
     .replace(/(^|\s)(?:[\w.-]+\/[\w.-]+)?#\d+\b/g, "$1")
