@@ -48,8 +48,8 @@ export interface SankeyModel {
 }
 
 export const MAX_LINKS = 150;
-const PARTICLE_S = 8;
-const PARTICLE_FADE_S = 1;
+const PARTICLE_S = 4;
+const PARTICLE_FADE_S = 0.8;
 
 const linkKey = (f: Pick<Flow, "source" | "target">) => `${f.source}→${f.target}`;
 
@@ -298,12 +298,33 @@ function drawNodes(ctx: CanvasRenderingContext2D, m: SankeyModel, hover: string 
   ctx.globalAlpha = 1;
 }
 
-function drawLabel(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, n: Mark<NodeV>) {
+/** Left edges of the node columns, left to right. */
+function columnsOf(m: SankeyModel): number[] {
+  const xs = new Set<number>();
+  for (const n of m.nodeMarks.all()) if (n.phase !== "exit") xs.add(Math.round(n.to.x0));
+  return [...xs].sort((a, b) => a - b);
+}
+
+/** Width a label may take: up to the next column, or half the gap when the next column labels toward it. */
+function labelRoom(cols: number[], box: Box, n: Mark<NodeV>, left: boolean): number {
+  const w = n.v.x1 - n.v.x0;
+  if (left) {
+    const prev = cols.filter((c) => c < Math.round(n.to.x0) - 1).at(-1);
+    return prev === undefined ? n.v.x0 - box.x - 6 : (n.v.x0 - prev - w) / 2 - 6;
+  }
+  const next = cols.find((c) => c > Math.round(n.to.x0) + 1);
+  if (next === undefined) return box.x + box.w - n.v.x1 - 6;
+  const last = next === cols.at(-1) && next > box.x + box.w / 2;
+  const gap = next - n.v.x1 - 6;
+  return last ? gap / 2 - 4 : gap - 6;
+}
+
+function drawLabel(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, n: Mark<NodeV>, cols: number[]) {
   const h = n.v.y1 - n.v.y0;
   const left = !!m.nodes.get(n.key)?.last && n.v.x0 > box.x + box.w / 2;
   const x = left ? n.v.x0 - 6 : n.v.x1 + 6;
   const cy = (n.v.y0 + n.v.y1) / 2;
-  const room = left ? x - box.x : box.x + box.w - x;
+  const room = Math.max(24, labelRoom(cols, box, n, left));
   const showValue = near && h >= 6;
   ctx.textAlign = left ? "right" : "left";
   ctx.font = font(11, 600);
@@ -318,10 +339,11 @@ function drawLabel(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec,
 
 function drawLabels(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, hover: string | null) {
   ctx.textBaseline = "middle";
+  const cols = columnsOf(m);
   for (const n of m.nodeMarks.all()) {
     if (!near && n.v.y1 - n.v.y0 < 12) continue;
     ctx.globalAlpha = n.alpha * (lit(hover, { node: n.key }) ? 1 : 0.35);
-    drawLabel(ctx, m, s, box, near, n);
+    drawLabel(ctx, m, s, box, near, n, cols);
   }
   ctx.globalAlpha = 1;
   ctx.textAlign = "left";
