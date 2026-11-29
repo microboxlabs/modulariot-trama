@@ -37,6 +37,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "board_create",
             "board_open",
             "board_patch",
+            "board_delete",
             "board_snapshot",
             "connection_types",
             "credential_list",
@@ -48,6 +49,8 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "operation_run"
         ]
     );
+    let delete = tools.iter().find(|tool| tool.name == "board_delete").unwrap();
+    assert_eq!(delete.annotations.as_ref().unwrap().destructive_hint, Some(true));
     let res = client
         .read_resource(ReadResourceRequestParams::new("trama://reference"))
         .await
@@ -98,7 +101,7 @@ async fn app_errors_become_structured_tool_errors() {
 #[tokio::test]
 async fn unknown_tools_are_rejected_before_reaching_the_app() {
     let client = connect(|_| panic!("must not forward")).await;
-    let r = client.call_tool(CallToolRequestParams::new("board_delete")).await.unwrap();
+    let r = client.call_tool(CallToolRequestParams::new("board_unknown")).await.unwrap();
     assert_eq!(r.is_error, Some(true));
     assert_eq!(r.structured_content.unwrap()["error"]["code"], "unknown_tool");
 }
