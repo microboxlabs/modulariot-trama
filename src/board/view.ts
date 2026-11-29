@@ -9,7 +9,7 @@ import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpan
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
-import { drawDots, FlowClock, flowMode, highlight, moreUrgent, phaseOf, type FlowMode, type FlowNeed } from "./flow";
+import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, type FlowMode, type FlowNeed } from "./flow";
 import {
   CORNERS,
   SIDES,
@@ -94,7 +94,6 @@ const DROP_FROM = 80;
 const DROP_S = 0.9;
 const SPLASH_S = 0.55;
 const SPLASH_BLOTS = 7;
-const IDLE_FRAME_MS = 33;
 const FLOW_MIN_K = 0.15;
 const DASH = [4, 4];
 const NO_DASH: number[] = [];
@@ -235,9 +234,10 @@ export class BoardView {
   private flowNeed: FlowNeed = "none";
   private flowClock = new FlowClock();
   private flowTimer = 0;
+  private idleFlow = new IdleFlow();
   private feeds: { doc: BoardDoc | null; list: BoardEdge[]; byEdge: Map<string, Feed> } = { doc: null, list: [], byEdge: new Map() };
   private flows = { doc: null as BoardDoc | null, version: -1, second: -1, byQuery: new Map<string, FlowMode>() };
-  private flowFrame = { t: 0, px: 1, reduced: false, night: false };
+  private flowFrame = { t: 0, pass: -1, px: 1, reduced: false, night: false };
   private routes = new Map<string, CachedRoute>();
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
@@ -289,6 +289,7 @@ export class BoardView {
     this.resizeObserver.observe(canvas);
     this.resize();
     this.listen();
+    this.watchPresence();
     this.setStore(store);
   }
 
@@ -1545,8 +1546,39 @@ export class BoardView {
     else {
       this.lastTick = 0;
       if (this.agents.slow && !this.trailTimer) this.trailTimer = window.setTimeout(this.trailFrame, TRAIL_FRAME_MS);
-      if (this.flowNeed === "idle" && !this.flowTimer) this.flowTimer = window.setTimeout(this.idleFrame, IDLE_FRAME_MS);
+      this.scheduleIdle(t);
     }
+  }
+
+  private scheduleIdle(t: number) {
+    if (this.flowNeed !== "idle" || this.flowTimer) return;
+    const ms = this.idleFlow.delayMs(t);
+    if (ms !== null) this.flowTimer = window.setTimeout(this.idleFrame, ms);
+  }
+
+  /** Idle edge flow runs while the window is shown and someone used it or a reading arrived lately. */
+  private watchPresence() {
+    const opts = { signal: this.abort.signal };
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      const t = now();
+      if (this.idleFlow.wake(t)) this.restartIdle();
+      else this.scheduleIdle(t);
+    };
+    const sleep = () => {
+      this.idleFlow.sleep();
+      this.restartIdle();
+    };
+    for (const type of ["pointermove", "pointerdown", "wheel", "keydown", "focus"]) window.addEventListener(type, wake, { ...opts, passive: true });
+    window.addEventListener("blur", sleep, opts);
+    document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? wake() : sleep()), opts);
+    if (document.hasFocus()) wake();
+  }
+
+  private restartIdle() {
+    clearTimeout(this.flowTimer);
+    this.flowTimer = 0;
+    this.invalidate();
   }
 
   private readonly trailFrame = () => {
@@ -1892,7 +1924,7 @@ export class BoardView {
     for (const id of Object.keys(doc.queries)) {
       const state = this.live?.state(id);
       f.byQuery.set(id, flowMode(shownStatus(state), !!doc.queries[id].paused));
-      this.flowClock.note(id, state?.readingAt ?? state?.reading?.at, t);
+      if (this.flowClock.note(id, state?.readingAt ?? state?.reading?.at, t) && document.visibilityState === "visible") this.idleFlow.wake(t);
     }
   }
 
@@ -1929,6 +1961,7 @@ export class BoardView {
     this.syncFlows(t);
     const frame = this.flowFrame;
     frame.t = t;
+    frame.pass = this.idleFlow.passTime(t);
     frame.px = px;
     frame.reduced = this.reduced;
     frame.night = document.documentElement.dataset.theme === "night";
