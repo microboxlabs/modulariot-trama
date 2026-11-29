@@ -24,11 +24,16 @@ async function setWindowFullscreen(on: boolean) {
 export function useFullscreen(): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(false);
   const seen = useRef(false);
+  const request = useRef(0);
 
   const change = useCallback((next: boolean) => {
+    const id = ++request.current;
     seen.current = false;
     setOn(next);
-    setWindowFullscreen(next).catch((e: unknown) => console.warn("fullscreen", e));
+    setWindowFullscreen(next).catch((e: unknown) => {
+      console.warn("fullscreen", e);
+      if (next && id === request.current) setOn(false);
+    });
   }, []);
 
   useEffect(() => {
@@ -56,8 +61,12 @@ export function useFullscreen(): [boolean, (on: boolean) => void] {
     void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
       const w = getCurrentWindow();
       const stop = await w.onResized(() => void w.isFullscreen().then(check));
-      if (alive) off = stop;
-      else stop();
+      if (!alive) {
+        stop();
+        return;
+      }
+      off = stop;
+      check(await w.isFullscreen());
     });
     return () => {
       alive = false;
@@ -82,9 +91,15 @@ interface Props {
 /** The corner control in full screen: board title, live state, view or edit, and leave. It fades when the pointer rests. */
 export function FullscreenControl({ title, live, queries, viewing, onMode, onExit }: Readonly<Props>) {
   useSyncExternalStore(live.subscribe, () => live.version);
-  const status = boardStatus(Object.entries(queries).map(([id, q]) => ({ paused: !!q.paused, status: shownStatus(live.state(id)) })));
+  const [now, setNow] = useState(Date.now);
+  const status = boardStatus(Object.entries(queries).map(([id, q]) => ({ paused: !!q.paused, status: shownStatus(live.state(id), now) })));
   const [shown, setShown] = useState(true);
   const timer = useRef(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     const wake = () => {
