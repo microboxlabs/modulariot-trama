@@ -430,24 +430,52 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   }
 }
 
+/** Key and value of the first rows in large type, the count beside the title, and a strip of the rest. */
 function drawFar(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame) {
-  const top = farTitle(ctx, kind.title(s), f);
+  const top = farTitle(ctx, `${kind.title(s)} · ${num(m.total)} filas`, f);
   const pad = Math.max(10, f.h * 0.06);
-  const size = Math.max(12, Math.min(f.h * 0.16, f.w * 0.12));
-  ctx.font = font(size, 650);
-  ctx.fillStyle = THEME.ink;
-  ctx.textBaseline = "top";
-  ctx.fillText(fit(ctx, `${num(m.total)} filas`, f.w - pad * 2), pad, top);
-  const y0 = top + size * 1.3;
-  const h = f.h - pad - y0;
-  if (h <= 4 || !m.order.length) return;
-  const n = Math.min(m.order.length, Math.floor(h / Math.max(f.px, 1)));
-  const step = h / n;
+  const w = f.w - pad * 2;
+  const rowH = Math.max(f.h * 0.12, 16 * f.px);
+  const room = f.h - pad - top;
+  const shown = Math.min(m.order.length, Math.max(0, Math.floor((room * 0.7) / rowH)));
+  const ki = Math.max(0, s.key ? m.cols.findIndex((c) => c.name === s.key) : 0);
+  const vi = s.value ? m.cols.findIndex((c) => c.name === s.value) : -1;
+  ctx.textBaseline = "middle";
+  ctx.font = font(rowH * 0.62, 600);
+  for (let i = 0; i < shown; i++) {
+    const row = m.rows.get(m.order[i])!;
+    const y = top + i * rowH + rowH / 2;
+    let x = pad;
+    if (row.state) {
+      ctx.fillStyle = stateColor(row.state);
+      ctx.beginPath();
+      ctx.arc(x + rowH * 0.15, y, rowH * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      x += rowH * 0.5;
+    }
+    ctx.fillStyle = THEME.ink;
+    ctx.textAlign = "left";
+    ctx.fillText(fit(ctx, cellLabel(m, s, row, ki), w * 0.55), x, y);
+    if (vi >= 0) {
+      ctx.textAlign = "right";
+      ctx.fillText(fit(ctx, cellLabel(m, s, row, vi), w * 0.4), pad + w, y);
+    }
+  }
+  ctx.textAlign = "left";
+  drawStrip(m, s, f, ctx, { x: pad, y: top + shown * rowH + rowH * 0.3, w, h: f.h - pad - (top + shown * rowH + rowH * 0.3) }, shown);
+}
+
+/** One thin line per remaining row, coloured by state when rules exist. */
+function drawStrip(m: TableModel, s: TableSpec, f: Frame, ctx: CanvasRenderingContext2D, box: { x: number; y: number; w: number; h: number }, from: number) {
+  const left = m.order.length - from;
+  if (box.h <= 4 || left <= 0) return;
+  const n = Math.min(left, Math.floor(box.h / Math.max(f.px, 1)));
+  const step = box.h / n;
   const rules = s.value && s.rules.length;
   for (let i = 0; i < n; i++) {
-    const row = m.rows.get(m.order[i])!;
-    ctx.fillStyle = rules && row.state ? stateColor(row.state) : `rgba(${THEME.strokeRgb},0.22)`;
-    ctx.fillRect(pad, y0 + i * step, f.w - pad * 2, Math.max(f.px, step * 0.6));
+    const row = m.rows.get(m.order[from + i])!;
+    ctx.fillStyle = rules && row.state ? stateColor(row.state) : `rgba(${THEME.strokeRgb},0.16)`;
+    ctx.fillRect(box.x, box.y + i * step, box.w, Math.max(f.px, step * 0.6));
   }
 }
 
