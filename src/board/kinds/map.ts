@@ -5,13 +5,14 @@ import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/d
 import { THEME } from "../../theme";
 import type { Atlas } from "./atlas";
 import { notifyKindsChanged } from "./index";
-import { STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
+import { cellCols, cellRow, type CellCol } from "./cells";
+import { KeyColors, STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
 import { info, type MapSpec } from "./map.info";
 import { detail, Glide, progress, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
-import type { Frame, LiveKind, Underlay } from "./types";
+import type { DetailCard, DetailRow, Frame, LiveKind, Underlay } from "./types";
 
 type LonLat = [number, number];
 type Project = (ll: LonLat) => [number, number] | null;
@@ -33,7 +34,14 @@ interface Ent {
   t: number | null;
   bornAt: number;
   goneAt: number | null;
+  /** The unit's latest row, for its detail card. */
+  row: Row;
 }
+
+type Camera = [number, number, number, number];
+
+/** What the camera centres on instead of every unit: the selected unit, or an area such as a cluster's. */
+type Focus = { kind: "unit"; key: string } | { kind: "box"; box: Camera };
 
 interface Drawn {
   key: string;
@@ -55,6 +63,14 @@ export interface MapModel {
   missing: string | null;
   /** Where the "no token" hint was drawn in the last frame. */
   hint: Box | null;
+  /** Unit whose detail card is open. */
+  sel: string | null;
+  focus: Focus | null;
+  /** Latitude span that shows every unit, for the focus zoom. */
+  span: number;
+  cols: CellCol[];
+  /** Colour per distinct value of each toned column, kept across readings. */
+  tones: Map<string, KeyColors>;
 }
 
 export const MAX_UNITS = 3000;
@@ -67,6 +83,8 @@ const MIN_SPAN = 0.02;
 /** Data spans of at least this many degrees show country outlines. */
 const OUTLINE_SPAN = 2;
 const SEVERITY: Record<State, number> = { critico: 3, aviso: 2, ok: 1 };
+/** Latitude span the camera shows around a selected unit, about 6 km. */
+const FOCUS_SPAN = 0.06;
 
 let atlas: Atlas | null = null;
 let atlasLoad: Promise<void> | null = null;
@@ -82,7 +100,7 @@ function loadAtlas() {
 }
 
 function empty(missing: string | null): MapModel {
-  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], missing, hint: null };
+  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], missing, hint: null, sel: null, focus: null, span: 1, cols: [], tones: new Map() };
 }
 
 interface Fix {
@@ -178,6 +196,7 @@ function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, an
     t: null,
     bornAt: animate ? t : -Infinity,
     goneAt: null,
+    row: last.row,
   };
   if (old) {
     moveEnt(e, fixes, s.trail, t, animate);
@@ -191,6 +210,7 @@ function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, an
   e.stateText = st.text;
   e.heading = headingOf(e, last.row, s);
   e.t = last.t;
+  e.row = last.row;
   return e;
 }
 
@@ -205,7 +225,21 @@ function capped(byKey: Map<string, Fix[]>, s: MapSpec): [string, Fix[]][] {
   return list.toSorted((a, b) => rank(b) - rank(a) || a[0].localeCompare(b[0])).slice(0, MAX_UNITS);
 }
 
-/** Target extent: refits only when units leave the shown area or gather in a much smaller part of it. */
+/** The area the focus asks for: a box around the selected unit at most FOCUS_SPAN tall, or the focus box. */
+function focusBox(m: MapModel): Camera | null {
+  const f = m.focus;
+  if (!f) return null;
+  if (f.kind === "box") return f.box;
+  const e = m.ents.get(f.key);
+  if (!e || e.goneAt !== null) return null;
+  const [lon, lat] = e.pos;
+  const half = Math.min(FOCUS_SPAN, m.span) / 2;
+  const cos = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const halfLon = (half * 1.6) / cos;
+  return [lon - halfLon, lat - half, lon + halfLon, lat + half];
+}
+
+/** Target extent: the focus when there is one; otherwise refits only when units leave the shown area or gather in a much smaller part of it. */
 function refit(m: MapModel, snap: boolean) {
   let w = Infinity, e = -Infinity, so = Infinity, n = -Infinity;
   for (const u of m.ents.values()) {
@@ -221,6 +255,13 @@ function refit(m: MapModel, snap: boolean) {
   const latSpan = Math.max(MIN_SPAN, n - so, ((e - w) * cos) / 1.6);
   const lonSpan = Math.max(MIN_SPAN / cos, e - w);
   const box = { w: (w + e) / 2 - lonSpan * 0.56, e: (w + e) / 2 + lonSpan * 0.56, s: midLat - latSpan * 0.56, n: midLat + latSpan * 0.56 };
+  m.span = box.n - box.s;
+  const focus = focusBox(m);
+  if (focus) {
+    m.lon.to(focus[0], focus[2], snap);
+    m.lat.to(focus[1], focus[3], snap);
+    return;
+  }
   const inside = w >= m.lon.tlo && e <= m.lon.thi && so >= m.lat.tlo && n <= m.lat.thi;
   const small = box.e - box.w < (m.lon.thi - m.lon.tlo) * 0.45 && box.n - box.s < (m.lat.thi - m.lat.tlo) * 0.45;
   if (snap || !inside || small) {
@@ -261,8 +302,23 @@ function update(prev: MapModel | null, r: Reading, s: MapSpec, t: number): MapMo
   m.skipped = skipped;
   m.decimals = s.decimals ?? (s.value ? decimalsIn(r.rows, s.value) : 0);
   m.range = valueRange(m);
+  m.cols = cellCols(r);
+  toneColumns(m, r, s);
+  if (m.focus?.kind === "unit" && !m.ents.get(m.focus.key)) m.focus = null;
   refit(m, fresh);
   return m;
+}
+
+function toneColumns(m: MapModel, r: Reading, s: MapSpec) {
+  for (const f of s.formats) {
+    if (!f.tone) continue;
+    let tones = m.tones.get(f.column);
+    if (!tones) {
+      tones = new KeyColors();
+      m.tones.set(f.column, tones);
+    }
+    for (const v of [...new Set(r.rows.map((row) => cellText(row[f.column])))].sort((a, b) => a.localeCompare(b, "es"))) tones.slot(v);
+  }
 }
 
 function colorOf(m: MapModel, s: MapSpec, e: Ent): string {
@@ -361,7 +417,7 @@ function marksOf(m: MapModel, s: MapSpec, p: Project, f: Frame): Mark[] {
     const xy = p(posAt(e, f.t, f.reduced));
     if (xy) out.push({ e, x: xy[0], y: xy[1], a, color: colorOf(m, s, e) });
   }
-  const sev = (k: Mark) => (k.e.state ? SEVERITY[k.e.state] : 0);
+  const sev = (k: Mark) => (k.e.key === m.sel ? 9 : k.e.state ? SEVERITY[k.e.state] : 0);
   return out.sort((a, b) => sev(a) - sev(b));
 }
 
@@ -426,6 +482,19 @@ function drawUnit(ctx: CanvasRenderingContext2D, k: Mark, r: number, f: Frame, a
   } else ctx.arc(k.x, k.y, r, 0, Math.PI * 2);
   ctx.stroke();
   ctx.fill();
+}
+
+/** The amber ring of the unit whose card is open. */
+function drawSelection(ctx: CanvasRenderingContext2D, k: Mark, r: number, f: Frame) {
+  ctx.globalAlpha = k.a;
+  ctx.strokeStyle = THEME.card;
+  ctx.lineWidth = Math.max(3 * f.px, r * 0.9);
+  ctx.beginPath();
+  ctx.arc(k.x, k.y, r * 2.3, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = THEME.accent;
+  ctx.lineWidth = Math.max(1.6 * f.px, r * 0.45);
+  ctx.stroke();
 }
 
 interface Cluster {
@@ -656,12 +725,13 @@ function tileNote(ctx: CanvasRenderingContext2D, text: string, box: Box) {
 
 const inside = (b: Box | null, p: { x: number; y: number }) => !!b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
-function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame): { busy: boolean; r: number } {
+function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame, sel: string | null): { busy: boolean; r: number } {
   const r = (level === "near" ? 4 : 3.2) * Math.max(1, f.px * 0.9);
   const arrows = marks.length <= (level === "near" ? 150 : 60);
   let busy = false;
   for (const k of marks) {
     if (drawPulse(ctx, k, r, f)) busy = true;
+    if (k.e.key === sel) drawSelection(ctx, k, r, f);
     drawUnit(ctx, k, r, f, arrows);
   }
   return { busy, r };
@@ -700,7 +770,7 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   if (level === "far") drawClusters(ctx, marks, f);
   else {
     drawTrails(ctx, marks, s, p, f);
-    const out = drawMarks(ctx, marks, level, f);
+    const out = drawMarks(ctx, marks, level, f, m.sel);
     busy ||= out.busy;
     if (level === "near") drawLabels(ctx, marks, out.r, box);
   }
@@ -713,9 +783,51 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   } else tileNote(ctx, footNote(m, true), box);
   m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
   const hover = level === "far" ? null : hoverKey(m, f.hover, f);
-  const tip = hover ? tipOf(m, s, hover.key) : null;
+  const tip = hover && hover.key !== m.sel ? tipOf(m, s, hover.key) : null;
   if (hover && tip) tooltip(ctx, tip, hover, f.body);
   return busy || glide || moving(m, f);
+}
+
+/** Columns a card lists: the spec's, or every column but the position, the key it is titled by and the state its pill shows. */
+function detailColumns(m: MapModel, s: MapSpec): string[] {
+  if (s.detail.columns) return s.detail.columns;
+  const skip = new Set([s.lat, s.lon, s.state, s.name ?? s.key]);
+  return m.cols.map((c) => c.name).filter((c) => !skip.has(c)).slice(0, 12);
+}
+
+function detailRow(m: MapModel, s: MapSpec, e: Ent, name: string, now: number): DetailRow {
+  const col = m.cols.find((c) => c.name === name);
+  const v = e.row[name];
+  const value = name === s.value;
+  const row = cellRow(name, v, col, { unit: value ? s.unit : "", decimals: value ? s.decimals : null, relative: name === s.time, now });
+  const fmt = s.formats.find((x) => x.column === name);
+  const st = fmt?.rules.length ? stateOfValue(toNumber(v), fmt.rules) : null;
+  if (st) return { ...row, color: stateColor(st), title: [STATE_LABEL[st], row.title].filter(Boolean).join(" · ") };
+  const tones = fmt?.tone ? m.tones.get(name) : undefined;
+  if (tones && row.value !== "—") return { ...row, color: tones.color(cellText(v)) };
+  return row;
+}
+
+export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolean; now: number }): DetailCard | null {
+  const e = m.ents.get(key);
+  if (!e) return null;
+  const stateLabel = e.stateText || (e.state ? STATE_LABEL[e.state] : "");
+  return {
+    key,
+    title: s.name ? keyText(e.row[s.name]) : e.key,
+    state: stateLabel ? { label: stateLabel, color: colorOf(m, s, e) } : null,
+    rows: detailColumns(m, s).map((c) => detailRow(m, s, e, c, o.now)),
+    gone: e.goneAt !== null,
+    actions: [],
+    lookup: s.detail.lookup,
+  };
+}
+
+function select(m: MapModel, key: string | null) {
+  m.sel = key;
+  if (key) m.focus = { kind: "unit", key };
+  else if (m.focus?.kind === "unit") m.focus = null;
+  refit(m, false);
 }
 
 const ROUTES: LonLat[][] = [
@@ -751,7 +863,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
-    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false },
+    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, name: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], detail: { columns: null, lookup: null } },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
@@ -759,11 +871,28 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     return hoverKey(m, p, f)?.key ?? null;
   },
   click(m, _s, f, p) {
-    return f.lod === "near" && inside(m.hint, p) ? { kind: "open_connections" } : false;
+    if (f.lod === "near" && inside(m.hint, p)) return { kind: "open_connections" };
+    if (m.missing || detail(f) === "far") return false;
+    const hit = hoverKey(m, p, f);
+    if (hit) {
+      select(m, hit.key);
+      return { kind: "detail", key: hit.key };
+    }
+    if (m.focus?.kind === "box") {
+      m.focus = null;
+      refit(m, false);
+    }
+    return false;
   },
   camera(m) {
     if (m.missing || !m.ents.size) return null;
     return [m.lon.tlo, m.lat.tlo, m.lon.thi, m.lat.thi];
+  },
+  select: (m, _s, key) => select(m, key),
+  detail: detailOf,
+  anchor(m, key) {
+    const d = m.drawn.find((x) => x.key === key);
+    return d ? { x: d.x, y: d.y } : null;
   },
   summary(m, s) {
     const name = `Mapa «${info.title(s)}»`;

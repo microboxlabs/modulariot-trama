@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatsSchema } from "./actions";
 import { rulesSchema } from "./color";
 import type { KindInfo } from "./types";
 
@@ -18,6 +19,17 @@ export const BASEMAPS: { id: BasemapId; label: string; icon: string }[] = [
 
 export const TRAFFIC = { label: "Tránsito", icon: "M5.5 2.5h5v11h-5zM8 4.6v.01M8 8v.01M8 11.4v.01" };
 
+const column = z.string().min(1);
+
+export const detailSchema = z
+  .strictObject({
+    columns: z.array(column).min(1).max(12).nullable().default(null),
+    lookup: z.strictObject({ query: z.string().min(1).max(128), parameter: z.string().min(1).max(128) }).nullable().default(null),
+  })
+  .default({ columns: null, lookup: null });
+
+export type MapDetail = z.output<typeof detailSchema>;
+
 const spec = z.strictObject({
   key: z.string().min(1),
   lat: z.string().min(1),
@@ -26,6 +38,7 @@ const spec = z.strictObject({
   state: z.string().min(1).nullable().default(null),
   value: z.string().min(1).nullable().default(null),
   heading: z.string().min(1).nullable().default(null),
+  name: z.string().min(1).nullable().default(null),
   label: z.string().max(80).default(""),
   unit: z.string().max(16).default(""),
   decimals: z.number().int().min(0).max(6).nullable().default(null),
@@ -34,6 +47,8 @@ const spec = z.strictObject({
   outline: z.enum(["auto", "none"]).default("auto"),
   basemap: z.enum(BASEMAP_IDS).default("esquematico"),
   traffic: z.boolean().default(false),
+  formats: formatsSchema,
+  detail: detailSchema,
 });
 
 export type MapSpec = z.output<typeof spec>;
@@ -52,6 +67,7 @@ export const info: KindInfo<MapSpec> = {
     { id: "state", label: "Estado (texto)", type: "text", required: false, auto: true },
     { id: "value", label: "Valor", type: "number", required: false },
     { id: "heading", label: "Rumbo (grados)", type: "number", required: false, auto: true },
+    { id: "name", label: "Nombre en la ficha", type: "text", required: false },
   ],
   options: [
     { id: "trail", label: "Largo de la estela (lecturas)", type: "number", min: 0, max: 30 },

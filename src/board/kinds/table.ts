@@ -6,25 +6,12 @@ import { categorical, KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfVa
 import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
+import { actionItems, actionsSchema, actionUrl, fillTemplate, formatsSchema, type ActionItem, type ColumnFormat, type RowAction } from "./actions";
 import { decimalsIn, keyText, missingColumn } from "./rows";
-import type { Frame, LiveKind, NodeAction } from "./types";
+import type { Frame, LiveKind } from "./types";
 
-const formatSchema = z.strictObject({
-  column: z.string().min(1),
-  rules: rulesSchema,
-  display: z.enum(["text", "bar"]).default("text"),
-  tone: z.boolean().default(false),
-});
-
-const label = z.string().trim().min(1).max(40);
-const template = z.string().trim().min(1).max(500);
-const actionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ label, kind: z.literal("open_url"), url: template.regex(/^https?:\/\/[^\s]/i, "url must start with http:// or https://") }),
-  z.strictObject({ label, kind: z.literal("copy"), text: template }),
-]);
-
-export type ColumnFormat = z.output<typeof formatSchema>;
-export type RowAction = z.output<typeof actionSchema>;
+export type { ColumnFormat, RowAction };
+export { actionUrl, fillTemplate };
 
 const spec = z.strictObject({
   key: z.string().min(1).nullable().default(null),
@@ -36,8 +23,8 @@ const spec = z.strictObject({
   unit: z.string().max(16).default(""),
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   rules: rulesSchema,
-  formats: z.array(formatSchema).max(12).default([]),
-  actions: z.array(actionSchema).max(4).default([]),
+  formats: formatsSchema,
+  actions: actionsSchema,
 });
 
 export type TableSpec = z.output<typeof spec>;
@@ -235,51 +222,11 @@ function extentsOf(rows: readonly Row[], s: TableSpec, cols: Col[]): Map<string,
   return out;
 }
 
-/** `tpl` with each `{column}` replaced by that cell; null when a column is not in the row. */
-export function fillTemplate(tpl: string, row: Row, encode: boolean): string | null {
-  let missing = false;
-  const out = tpl.replace(/\{([^{}]+)\}/g, (_, name: string) => {
-    if (!(name in row)) {
-      missing = true;
-      return "";
-    }
-    const text = cellText(row[name]);
-    return encode ? encodeURIComponent(text) : text;
-  });
-  return missing ? null : out;
-}
-
-/** The URL an open_url action opens for `row`, or null when it is not an http(s) URL. */
-export function actionUrl(tpl: string, row: Row): string | null {
-  const filled = fillTemplate(tpl, row, true);
-  if (!filled) return null;
-  try {
-    const url = new URL(filled);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-function actionOf(a: RowAction, row: Row): NodeAction | null {
-  if (a.kind === "open_url") {
-    const url = actionUrl(a.url, row);
-    return url ? { kind: "open_url", url } : null;
-  }
-  const text = fillTemplate(a.text, row, false);
-  return text === null ? null : { kind: "copy", text };
-}
-
 const ATTACH_ROW = "Agregar fila a la conversación";
 
 /** The actions of a row: the declared ones, then attaching the row while the board takes edits and has a key column. */
-export function rowActions(s: TableSpec, row: TRow, f: Frame): { label: string; action: NodeAction | null; hint?: string }[] {
-  const out: { label: string; action: NodeAction | null; hint?: string }[] = s.actions.map((a) => {
-    const action = actionOf(a, row.row);
-    return { label: a.label, action, hint: action ? undefined : "Falta una columna o el enlace no es válido" };
-  });
-  if (f.edit && s.key) out.push({ label: ATTACH_ROW, action: { kind: "attach_row", column: s.key, key: keyText(row.row[s.key]) } });
-  return out;
+export function rowActions(s: TableSpec, row: TRow, f: Frame): ActionItem[] {
+  return actionItems(s.actions, row.row, s.key, f.edit, ATTACH_ROW);
 }
 
 const actionCount = (s: TableSpec, f: Frame) => s.actions.length + (f.edit && s.key ? 1 : 0);

@@ -16,6 +16,7 @@ import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
 import { compatible } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
+import { MarkCards, useMarkCards } from "./MarkCard";
 import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
@@ -122,14 +123,17 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
   const [layersMenu, setLayersMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const cards = useMarkCards(view);
+  const { take } = cards;
 
   const runAction = useCallback((id: string, a: NodeAction, x: number, y: number) => {
+    if (take(id, a)) return;
     if (a.kind === "open_url") openExternal(a.url);
     else if (a.kind === "copy") navigator.clipboard.writeText(a.text).then(() => onToast("Copiado"), () => onToast("No se pudo copiar."));
     else if (a.kind === "attach_row") onAttach([{ nodeId: id, row: { column: a.column, key: a.key } }]);
     else if (a.kind === "open_connections") onOpenConnections();
-    else setActionMenu({ id, x, y, items: a.items });
-  }, [onAttach, onToast, onOpenConnections]);
+    else if (a.kind === "menu") setActionMenu({ id, x, y, items: a.items });
+  }, [onAttach, onToast, onOpenConnections, take]);
 
   useEffect(() => {
     if (mode === "view") setBoardMenu(null);
@@ -242,6 +246,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
               </button>
             </div>
           ))}
+          <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} />
         </>,
         overlay,
       )}

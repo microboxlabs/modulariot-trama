@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { isLive, type LiveNode } from "../../board/document";
 import { KINDS, keysOf, kindOf, mapSpec, parseSpec } from "../../board/kinds";
 import { STATE_LABEL, type Rule } from "../../board/kinds/color";
-import type { ColumnFormat, RowAction } from "../../board/kinds/table";
+import type { ColumnFormat, RowAction } from "../../board/kinds/actions";
 import type { OptionDef, RoleDef } from "../../board/kinds/types";
 import { sourceOf } from "../../board/query";
 import type { BoardStore } from "../../board/store";

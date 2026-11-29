@@ -14,7 +14,8 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
-  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, ...over,
+  name: null,
+  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], detail: { columns: null, lookup: null }, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -137,5 +138,46 @@ describe("map", () => {
     map.draw(fakeCtx(), m, s, frame());
     expect(m.hint).toBeNull();
     expect(map.click!(m, s, frame(), p)).toBe(false);
+  });
+
+  it("opens a unit's card on click, selects it and centres the camera on it", () => {
+    const s = spec({ state: "e", value: "v", unit: "km/h" });
+    const m = map.update(null, reading([at("A", -33, -70, { e: "en ruta", v: "42.5" }), at("B", -34, -71, { e: "aviso", v: "10" })]), s, 0);
+    map.draw(fakeCtx(), m, s, frame());
+    const a = m.drawn.find((d) => d.key === "A")!;
+    expect(map.click!(m, s, frame(), { x: a.x + 2, y: a.y })).toEqual({ kind: "detail", key: "A" });
+    expect(m.sel).toBe("A");
+    expect(map.anchor!(m, "A")).toEqual({ x: a.x, y: a.y });
+    const [w, so, e, n] = map.camera!(m)!;
+    expect(n - so).toBeCloseTo(0.06, 3);
+    expect((w + e) / 2).toBeCloseTo(-70, 3);
+    map.select!(m, s, null);
+    expect(m.sel).toBeNull();
+    expect(map.camera!(m)![3] - map.camera!(m)![1]).toBeGreaterThan(1);
+  });
+
+  it("lists the row's columns on the card with the table's formatting", () => {
+    const s = spec({ state: "e", value: "v", unit: "km/h", time: "ts", formats: [{ column: "v", rules: [{ min: 40, max: null, state: "critico" }], display: "bar", tone: false }] });
+    const now = Date.parse("2026-11-29T10:05:00Z");
+    const m = map.update(null, reading([at("A", -33, -70, { e: "en ruta", v: "42.5", ts: "2026-11-29T10:03:00Z", prov: "GPS-1" })]), s, 0);
+    const card = map.detail!(m, s, "A", { edit: false, now })!;
+    expect(card.title).toBe("A");
+    expect(card.state?.label).toBe("en ruta");
+    expect(card.rows.map((r) => r.label)).toEqual(["v", "ts", "prov"]);
+    expect(card.rows[1]).toMatchObject({ value: "hace 2 min" });
+    expect(card.rows[1].title).toBeTruthy();
+    expect(card.rows[0]).toMatchObject({ value: "42,5 km/h", title: "Crítico" });
+    expect(card.rows[0].color).toBeTruthy();
+    const named = map.detail!(m, spec({ ...s, name: "prov", detail: { columns: ["u", "lat"], lookup: null } }), "A", { edit: false, now })!;
+    expect(named.title).toBe("GPS-1");
+    expect(named.rows.map((r) => [r.label, r.value])).toEqual([["u", "A"], ["lat", "−33"]]);
+  });
+
+  it("keeps a unit's last facts and marks them gone once it leaves the data", () => {
+    const m = map.update(null, reading([at("A", -33, -70), at("B", -34, -71)]), spec(), 0);
+    map.select!(m, spec(), "B");
+    map.update(m, reading([at("A", -33, -70)]), spec(), 10);
+    expect(map.detail!(m, spec(), "B", { edit: false, now: 0 })!.gone).toBe(true);
+    expect(map.detail!(m, spec(), "Z", { edit: false, now: 0 })).toBeNull();
   });
 });
