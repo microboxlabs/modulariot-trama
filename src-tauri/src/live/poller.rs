@@ -3,7 +3,7 @@
 //! after failures.
 
 use super::cache::Cache;
-use super::{classify, iso, now, BoardRef, Failure, Origin, Query, Reading, Sink, Source, Status, Transport, Update, WatchRequest, MAX_INTERVAL_S};
+use super::{classify, iso, BoardRef, Failure, Origin, Query, Reading, Sink, Source, Status, Transport, Update, WatchRequest, MAX_INTERVAL_S};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -40,6 +40,7 @@ struct Shared {
     reading_at: Option<String>,
     last_run_at: Option<String>,
     next_run_at: Option<String>,
+    ran: Option<SystemTime>,
     error: Option<Failure>,
     failures: u32,
     written: Option<Instant>,
@@ -123,7 +124,9 @@ impl Inner {
         }
         let result = self.source.run(&cfg.query, &cfg.board).await;
         let mut s = lock(shared);
-        s.last_run_at = Some(now());
+        let ran = SystemTime::now();
+        s.ran = Some(ran);
+        s.last_run_at = Some(iso(ran));
         let changed = match result {
             Ok(reading) => {
                 let hash = digest(&reading);
@@ -213,16 +216,21 @@ impl Transport for Poller {
         let mut fresh = Vec::new();
         for (key, cfg) in wanted {
             if let Some(e) = entries.get(&key) {
-                let was_paused = e.tx.borrow().paused;
+                let (was_paused, was_every) = (e.tx.borrow().paused, e.tx.borrow().every);
+                let (paused, every) = (cfg.paused, cfg.every);
                 e.tx.send_if_modified(|c| {
                     let differs = *c != cfg;
                     if differs {
-                        *c = cfg;
+                        *c = cfg.clone();
                     }
                     differs
                 });
-                if was_paused != e.tx.borrow().paused {
-                    self.inner.sink.send(&view(&key, &lock(&e.shared), Some(&e.tx.borrow()), false));
+                if was_paused != paused || was_every != every {
+                    let mut s = lock(&e.shared);
+                    if let Some(ran) = s.ran {
+                        s.next_run_at = Some(iso(ran + backoff(every, s.failures)));
+                    }
+                    self.inner.sink.send(&view(&key, &s, Some(&cfg), false));
                 }
                 continue;
             }
