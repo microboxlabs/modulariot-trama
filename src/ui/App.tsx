@@ -389,20 +389,6 @@ function Workspace({
       fail(error);
     }
   };
-  const removeProject = async (folder: Project) => {
-    const active = folder.id === project.id;
-    const resumeEdits = active ? storeRef.current?.pauseEdits() : undefined;
-    let removed = false;
-    try {
-      if (active && !await flushRef.current()) return false;
-      await onRemoveProject(folder.id);
-      removed = true;
-      setBoardPreview(null);
-      return true;
-    } finally {
-      if (!removed) resumeEdits?.();
-    }
-  };
   useEffect(() => {
     if (!projectsDesktop) return;
     const subscription = listenForProjectFiles(importProject, fail).catch(fail);
@@ -557,6 +543,25 @@ function Workspace({
       }),
     [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects],
   );
+
+  const removeProject = async (folder: Project) => {
+    const active = folder.id === project.id;
+    if (active) await dispatcher.pause();
+    const resumeEdits = active ? storeRef.current?.pauseEdits() : undefined;
+    let removed = false;
+    try {
+      if (active && !await flushRef.current()) return false;
+      await onRemoveProject(folder.id);
+      removed = true;
+      setBoardPreview(null);
+      return true;
+    } finally {
+      if (active && !removed) {
+        resumeEdits?.();
+        dispatcher.resume();
+      }
+    }
+  };
 
   useEffect(() => {
     if (!desktop) return;

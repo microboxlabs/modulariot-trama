@@ -94,6 +94,9 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 |---|---|---|
 | `trama_not_running` | The Trama app is not open. | Ask the person to open Trama, then retry. |
 | `wrong_project` | You run inside another Trama project than the one open in the window. `openProject` names it. | Ask the person to open your project in Trama; do not edit the other one. |
+| `no_project` | Trama has no open project. | Ask the person to open a project. |
+| `project_removed` | Trama no longer lists your project. | Ask the person to reopen its folder. |
+| `project_busy` | Trama is removing the project. | Wait for removal to finish. |
 | `not_ready` | The window is still loading. | Wait a second and retry. |
 | `board_not_found` | No board has that id. | Call `board_list`. |
 | `revision_conflict` | The board changed since your `revision`. `currentRevision` is included. | `board_get`, re-plan, retry. |

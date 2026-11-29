@@ -74,14 +74,15 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNe
   }
 
   if (s.status === "ended") {
+    const action = s.crashed ? { label: "Reintentar", run: onRetry } : { label: "Crear sesión…", run: onNew };
     return (
       <div className="session-bar ended" role="alert">
         <AppMark id={s.app} size={18} />
         <span className="session-bar-text">
           {s.crashed ? `${name} se cerró con un error (código ${s.code}).` : `La sesión de ${name} terminó.`}
         </span>
-        <button className="secondary small" onClick={() => (s.crashed ? onRetry : onNew)(s.app)}>
-          {s.crashed ? "Reintentar" : "Crear sesión…"}
+        <button className="secondary small" onClick={() => action.run(s.app)}>
+          {action.label}
         </button>
         {show}
       </div>

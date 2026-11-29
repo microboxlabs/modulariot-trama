@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { autoUpdate, flip, FloatingPortal, hide, offset, shift, useFloating } from "@floating-ui/react";
 import type { Project } from "../projects/projects";
 import { CloseIcon, ExportIcon, FolderIcon, ListIcon, MoreIcon, PinIcon, PlusIcon } from "./icons";
@@ -19,6 +19,7 @@ interface Layout {
 
 const LAYOUT_KEY = "trama:project-folders";
 const EMPTY_LAYOUT: Layout = { pinned: [], sections: [], sectionByFolder: {} };
+const folderActionId = (id: string) => `folder-actions-${id}`;
 
 function readLayout(): Layout {
   try {
@@ -53,6 +54,7 @@ export function ProjectFolders({
   const [menu, setMenu] = useState<{ project: Project; anchor: HTMLButtonElement } | null>(null);
   const [newSectionFor, setNewSectionFor] = useState<Project | null>(null);
   const [removeProject, setRemoveProject] = useState<Project | null>(null);
+  const focusAfterMove = useRef<string | null>(null);
 
   useEffect(() => {
     try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* local preference */ }
@@ -60,29 +62,41 @@ export function ProjectFolders({
   useEffect(() => {
     if (!visible) setMenu(null);
   }, [visible]);
+  useLayoutEffect(() => {
+    const id = focusAfterMove.current;
+    if (!id) return;
+    focusAfterMove.current = null;
+    document.getElementById(folderActionId(id))?.focus();
+  }, [layout]);
 
   const closeMenu = (refocus: boolean) => {
     if (refocus) menu?.anchor.focus();
     setMenu(null);
   };
   const move = (project: Project, section: string) => {
+    focusAfterMove.current = project.id;
     setLayout((previous) => ({
-      ...previous, sectionByFolder: { ...previous.sectionByFolder, [project.id]: section },
+      ...previous,
+      pinned: previous.pinned.filter((id) => id !== project.id),
+      sectionByFolder: { ...previous.sectionByFolder, [project.id]: section },
     }));
-    if (section) setFolderExpanded(section, true);
+    setFolderExpanded(section, true);
   };
   const createSection = (project: Project, name: string) => {
     if (layout.sections.some((section) => section.name.localeCompare(name, "es", { sensitivity: "accent" }) === 0)
       || name.toLocaleLowerCase("es") === "fijados") throw new Error("Ya existe una sección con ese nombre.");
     const section = { id: `section-${crypto.randomUUID()}`, name };
+    focusAfterMove.current = project.id;
     setLayout((previous) => ({
       ...previous,
+      pinned: previous.pinned.filter((id) => id !== project.id),
       sections: [...previous.sections, section],
       sectionByFolder: { ...previous.sectionByFolder, [project.id]: section.id },
     }));
   };
   const pin = (project: Project) => {
     const pinned = layout.pinned.includes(project.id);
+    focusAfterMove.current = project.id;
     setLayout((previous) => ({
       ...previous,
       pinned: pinned ? previous.pinned.filter((id) => id !== project.id) : [project.id, ...previous.pinned],
@@ -106,7 +120,7 @@ export function ProjectFolders({
               <span>{project.name}</span>
             </button>
           </h4>
-          <button type="button" className="icon folder-action" title="Acciones de carpeta"
+          <button id={folderActionId(project.id)} type="button" className="icon folder-action" title="Acciones de carpeta"
             aria-label={`Acciones de ${project.name}`} aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={(event) => setMenu(menuOpen ? null : { project, anchor: event.currentTarget })}>
             <MoreIcon />

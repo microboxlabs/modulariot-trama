@@ -29,7 +29,32 @@ interface Props {
 
 const shortcutLabels: Record<string, string> = { ArrowLeft: "←", ArrowRight: "→", Enter: "↵" };
 
-export const menuNumber = (index: number) => index < 9 ? String(index + 1) : "Enter";
+export const menuNumber = (index: number) => String((index + 1) % 10);
+
+function moveFocus(buttons: HTMLButtonElement[], key: string) {
+  const active = document.activeElement;
+  const index = active instanceof HTMLButtonElement ? buttons.indexOf(active) : -1;
+  const last = buttons.length - 1;
+  let next: number;
+  switch (key) {
+    case "ArrowDown": next = index === last ? 0 : index + 1; break;
+    case "ArrowUp": next = index <= 0 ? last : index - 1; break;
+    case "Home": next = 0; break;
+    case "End": next = last; break;
+    default: return false;
+  }
+  buttons[next]?.focus();
+  return true;
+}
+
+function runShortcut(event: React.KeyboardEvent, buttons: HTMLButtonElement[]) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || event.key === "Enter") return;
+  const key = event.key.toLowerCase();
+  const match = buttons.find((button) => button.getAttribute("aria-keyshortcuts")?.toLowerCase() === key);
+  if (!match) return;
+  event.preventDefault();
+  if (!event.repeat) match.click();
+}
 
 /** A popover menu: arrows, Home/End and Escape; closes on outside pointer and returns focus to its trigger. */
 export function Menu({ label, items, onClose, className = "", anchor, focusOnOpen = true, dismissOutside = true, onEscape }: Readonly<Props>) {
@@ -55,32 +80,25 @@ export function Menu({ label, items, onClose, className = "", anchor, focusOnOpe
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     e.stopPropagation();
-    const list = [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
-    if (!list.length) return;
-    const i = list.findIndex((button) => button === document.activeElement);
-    const go = (n: number) => {
+    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
+    if (!buttons.length) return;
+    if (moveFocus(buttons, e.key)) {
       e.preventDefault();
-      list[(n + list.length) % list.length]?.focus();
-    };
-    if (e.key === "ArrowDown") go(i + 1);
-    else if (e.key === "ArrowUp") go(i - 1);
-    else if (e.key === "Home") go(0);
-    else if (e.key === "End") go(list.length - 1);
-    else if (e.key === "Escape" || e.key === "Tab") {
-      if (e.key === "Escape") e.preventDefault();
-      if (e.key === "Escape" && onEscape) onEscape();
-      else onClose(e.key === "Escape");
+    } else if (e.key === "Tab") {
+      onClose(false);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (onEscape) onEscape();
+      else onClose(true);
     } else if (e.key === "ArrowLeft" && onEscape) {
       e.preventDefault();
       onEscape();
-    } else if (e.key === "ArrowRight" && list[i]?.getAttribute("aria-haspopup") === "menu") {
-      e.preventDefault();
-      list[i].click();
-    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing && e.key !== "Enter") {
-      const match = list.find((button) => button.getAttribute("aria-keyshortcuts")?.toLowerCase() === e.key.toLowerCase());
-      if (!match) return;
-      e.preventDefault();
-      if (!e.repeat) match.click();
+    } else {
+      const current = document.activeElement;
+      if (e.key === "ArrowRight" && current instanceof HTMLButtonElement && current.getAttribute("aria-haspopup") === "menu") {
+        e.preventDefault();
+        current.click();
+      } else runShortcut(e, buttons);
     }
   };
 

@@ -58,10 +58,13 @@ export function Modal({ label, className = "", description, action, onClose, chi
       close();
     } else if (e.key === "Tab" && ref.current) {
       const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.getClientRects().length);
-      if (!items.length) return;
+      e.preventDefault();
+      if (!items.length) {
+        ref.current.focus();
+        return;
+      }
       const i = items.indexOf(document.activeElement as HTMLElement);
       const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : i === items.length - 1 ? 0 : i + 1;
-      e.preventDefault();
       items[next].focus();
     }
   };

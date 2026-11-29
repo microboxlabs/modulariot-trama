@@ -32,6 +32,32 @@ pub struct Registry {
     pub current: Option<String>,
     #[serde(default)]
     initialized: bool,
+    #[serde(default)]
+    removed_projects: Vec<Project>,
+}
+
+impl Registry {
+    fn current_project(&self) -> Option<&Project> {
+        let id = self.current.as_ref()?;
+        self.projects.iter().find(|project| &project.id == id)
+    }
+
+    fn most_recent_available(&self) -> Option<String> {
+        self.projects.iter().filter(|project| project.path.is_dir())
+            .max_by_key(|project| project.last_opened).map(|project| project.id.clone())
+    }
+
+    fn activate(&mut self, id: &str) -> Result<Project, String> {
+        let project = self.projects.iter_mut().find(|project| project.id == id).ok_or("Proyecto desconocido.")?;
+        if !project.path.is_dir() {
+            return Err(format!("La carpeta {} ya no existe.", project.path.display()));
+        }
+        ensure_layout(&project.path, &project.name)?;
+        project.last_opened = now();
+        self.current = Some(project.id.clone());
+        self.initialized = true;
+        Ok(project.clone())
+    }
 }
 
 fn now() -> u64 {
@@ -156,6 +182,22 @@ impl Projects {
         self.state.lock().unwrap().clone()
     }
 
+    pub(crate) fn board_call_block(&self, cwd: Option<&Path>) -> Option<(&'static str, String)> {
+        let registry = self.state.lock().unwrap();
+        if registry.initialized && registry.current.is_none() {
+            return Some(("no_project", "No project is open in Trama. Ask the person to open a project.".into()));
+        }
+        let cwd = cwd?;
+        let registered = registry.projects.iter().map(|project| (project, false));
+        let removed = registry.removed_projects.iter().map(|project| (project, true));
+        let (project, was_removed) = registered.chain(removed).filter(|(project, _)| cwd.starts_with(&project.path))
+            .max_by_key(|(project, _)| project.path.components().count())?;
+        was_removed.then(|| ("project_removed", format!(
+            "The project \"{}\" was removed from Trama. Ask the person to open its folder again.",
+            project.name,
+        )))
+    }
+
     pub fn root(&self, id: &str) -> Result<PathBuf, String> {
         self.state
             .lock()
@@ -173,26 +215,27 @@ impl Projects {
         if !path.is_dir() {
             return Err("No es una carpeta.".into());
         }
-        let mut r = self.state.lock().unwrap();
-        let project = match r.projects.iter_mut().find(|p| p.path == path) {
-            Some(p) => {
-                p.last_opened = now();
-                p.clone()
-            }
+        let mut registry = self.state.lock().unwrap();
+        let mut next = registry.clone();
+        let id = match next.projects.iter().find(|p| p.path == path) {
+            Some(p) => p.id.clone(),
             None => {
-                let name = name
-                    .map(str::to_string)
-                    .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Proyecto".into()));
-                ensure_layout(&path, &name)?;
-                let p = Project { id: new_id(), name, path: path.clone(), last_opened: now() };
-                r.projects.push(p.clone());
-                p
+                let project = if let Some(index) = next.removed_projects.iter().position(|p| p.path == path) {
+                    next.removed_projects.remove(index)
+                } else {
+                    let name = name.map(str::to_string).unwrap_or_else(|| {
+                        path.file_name().map_or_else(|| "Proyecto".into(), |file| file.to_string_lossy().into_owned())
+                    });
+                    Project { id: new_id(), name, path, last_opened: 0 }
+                };
+                let id = project.id.clone();
+                next.projects.push(project);
+                id
             }
         };
-        ensure_layout(&project.path, &project.name)?;
-        r.current = Some(project.id.clone());
-        r.initialized = true;
-        self.save(&r)?;
+        let project = next.activate(&id)?;
+        self.save(&next)?;
+        *registry = next;
         Ok(project)
     }
 
@@ -208,28 +251,24 @@ impl Projects {
     }
 
     pub fn open(&self, id: &str) -> Result<Project, String> {
-        let mut r = self.state.lock().unwrap();
-        let p = r.projects.iter_mut().find(|p| p.id == id).ok_or("Proyecto desconocido.")?;
-        if !p.path.is_dir() {
-            return Err(format!("La carpeta {} ya no existe.", p.path.display()));
-        }
-        p.last_opened = now();
-        let p = p.clone();
-        r.current = Some(p.id.clone());
-        self.save(&r)?;
-        drop(r);
-        ensure_layout(&p.path, &p.name)?;
-        Ok(p)
+        let mut registry = self.state.lock().unwrap();
+        let mut next = registry.clone();
+        let project = next.activate(id)?;
+        self.save(&next)?;
+        *registry = next;
+        Ok(project)
     }
 
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let mut registry = self.state.lock().unwrap();
         let index = registry.projects.iter().position(|p| p.id == id).ok_or("Proyecto desconocido.")?;
         let mut next = registry.clone();
-        next.projects.remove(index);
+        next.removed_projects.push(next.projects.remove(index));
         if next.current.as_deref() == Some(id) {
-            next.current = next.projects.iter().filter(|p| p.path.is_dir())
-                .max_by_key(|p| p.last_opened).map(|p| p.id.clone());
+            next.current = None;
+            if let Some(replacement) = next.most_recent_available() {
+                next.activate(&replacement)?;
+            }
         }
         next.initialized = true;
         self.save(&next)?;
@@ -238,18 +277,21 @@ impl Projects {
     }
 
     pub fn restore_current(&self, parent: &Path) -> Result<(), String> {
-        let r = self.snapshot();
-        if let Some(p) = r.current.as_ref().and_then(|id| r.projects.iter().find(|p| &p.id == id)) {
-            if p.path.is_dir() {
-                return self.open(&p.id).map(drop);
+        let mut registry = self.state.lock().unwrap();
+        let available = registry.current_project().filter(|project| project.path.is_dir())
+            .map(|project| project.id.clone()).or_else(|| registry.most_recent_available());
+        if available.is_some() || registry.initialized {
+            let mut next = registry.clone();
+            if let Some(id) = available {
+                next.activate(&id)?;
+            } else {
+                next.current = None;
             }
-        }
-        if let Some(p) = r.projects.iter().filter(|p| p.path.is_dir()).max_by_key(|p| p.last_opened) {
-            return self.open(&p.id).map(drop);
-        }
-        if r.initialized && r.current.is_none() {
+            self.save(&next)?;
+            *registry = next;
             return Ok(());
         }
+        drop(registry);
         let path = parent.join(DEFAULT_NAME);
         std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
         self.add(&path, Some(DEFAULT_NAME)).map(drop)
@@ -301,8 +343,9 @@ pub struct ProjectsState {
 }
 
 fn state_of(p: &Projects) -> ProjectsState {
-    let Registry { mut projects, current, .. } = p.snapshot();
-    let current = current.and_then(|id| projects.iter().find(|project| project.id == id).cloned());
+    let snapshot = p.snapshot();
+    let current = snapshot.current_project().cloned();
+    let mut projects = snapshot.projects;
     projects.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
     ProjectsState { projects, current }
 }
@@ -626,6 +669,9 @@ mod tests {
 
         reg.remove(&second.id).unwrap();
         assert_eq!(state_of(&reg).current.unwrap().id, third.id);
+        assert!(reg.root(&second.id).is_err());
+        assert_eq!(reg.board_call_block(Some(&second.path.join(WORK))).unwrap().0, "project_removed");
+        assert!(reg.board_call_block(Some(&third.path)).is_none());
         reg.remove(&third.id).unwrap();
         assert_eq!(state_of(&reg).current.unwrap().id, initial.id);
         reg.remove(&initial.id).unwrap();
@@ -634,7 +680,34 @@ mod tests {
         reopened.restore_current(parent).unwrap();
         let state = state_of(&reopened);
         assert!(state.projects.is_empty() && state.current.is_none());
+        assert_eq!(reopened.board_call_block(None).unwrap().0, "no_project");
         assert_eq!(std::fs::read_to_string(board).unwrap(), "keep");
-        assert_eq!(reopened.add(&initial.path, None).unwrap().path, initial.path);
+        assert_eq!(reopened.add(&initial.path, None).unwrap().id, initial.id);
+        assert!(reopened.board_call_block(Some(&initial.path)).is_none());
+    }
+
+    #[test]
+    fn prepares_replacement_and_does_not_restore_a_removed_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path();
+        let file = parent.join("projects.json");
+        let reg = Projects::load(file.clone());
+        reg.restore_current(parent).unwrap();
+        let initial = state_of(&reg).current.unwrap();
+        let replacement = reg.create(parent, "Externo").unwrap();
+        reg.open(&initial.id).unwrap();
+        std::fs::remove_dir(replacement.path.join(BOARDS)).unwrap();
+
+        reg.remove(&initial.id).unwrap();
+        assert_eq!(state_of(&reg).current.unwrap().id, replacement.id);
+        assert!(replacement.path.join(BOARDS).is_dir());
+
+        std::fs::rename(&replacement.path, parent.join("Desconectado")).unwrap();
+        let reopened = Projects::load(file);
+        reopened.restore_current(parent).unwrap();
+        let state = state_of(&reopened);
+        assert!(state.current.is_none());
+        assert_eq!(state.projects[0].id, replacement.id);
+        assert!(initial.path.is_dir());
     }
 }
