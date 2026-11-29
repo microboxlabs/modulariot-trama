@@ -34,11 +34,8 @@ export function useFullscreen(): [boolean, (on: boolean) => void] {
   useEffect(() => {
     if (!on) return;
     const check = (full: boolean) => {
-      if (full) seen.current = true;
-      else if (seen.current) {
-        seen.current = false;
-        setOn(false);
-      }
+      if (seen.current && !full) setOn(false);
+      seen.current = full;
     };
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
