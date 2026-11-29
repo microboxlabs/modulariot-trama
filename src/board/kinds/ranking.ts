@@ -227,7 +227,7 @@ const CITIES = ["Norte", "Centro", "Sur", "Puerto", "Valle", "Costa", "Cordiller
 export const kind: LiveKind<RankingSpec, RankingModel> = {
   id: "ranking",
   label: "Ranking vivo",
-  category: "Comparación",
+  category: "Estado",
   description: "Barras ordenadas que cambian de puesto al llegar cada lectura",
   sample: (step = 0) => ({
     reading: sampleReading(CITIES.map((zona, i) => ({ zona, pedidos: Math.round(120 + 70 * Math.sin(i * 1.3 + step * 0.45 * (1 + (i % 3) * 0.3)) + 15 * noise(i + step)) }))),

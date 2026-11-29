@@ -481,7 +481,7 @@ const SAMPLE_RULES: Rule[] = [
 export const kind: LiveKind<BeeswarmSpec, BeeswarmModel> = {
   id: "beeswarm",
   label: "Enjambre",
-  category: "Distribución",
+  category: "Estado",
   description: "Un punto por elemento sobre su valor; se ve quién está fuera de rango ahora",
   sample: (step = 0) => ({
     reading: sampleReading(

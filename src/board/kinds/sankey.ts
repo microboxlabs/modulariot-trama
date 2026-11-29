@@ -495,7 +495,7 @@ function sampleRowsAt(step: number) {
 export const kind: LiveKind<SankeySpec, SankeyModel> = {
   id: "sankey",
   label: "Flujo",
-  category: "Flujos",
+  category: "Flujos y relaciones",
   description: "Volúmenes que pasan entre etapas; los enlaces engrosan y los nodos se reordenan con cada lectura",
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),

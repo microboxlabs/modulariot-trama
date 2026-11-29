@@ -565,7 +565,7 @@ function sampleRowsAt(step: number): Record<string, unknown>[] {
 export const kind: LiveKind<GraphSpec, GraphModel> = {
   id: "graph",
   label: "Red",
-  category: "Relaciones",
+  category: "Flujos y relaciones",
   description: "Entidades y sus relaciones: los nodos llegan, se enlazan y se acomodan",
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
