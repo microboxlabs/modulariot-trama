@@ -23,9 +23,10 @@ function fakeHost() {
     },
     save: async (doc) => void disk.set(doc.id, doc),
     remove: async (id, verify) => {
-      await verify();
+      verify(disk.get(id) ?? null);
       disk.delete(id);
       if (shown?.get().id === id) shown = null;
+      return true;
     },
     open: async (id) => (shown = new BoardStore(disk.get(id)!)),
     show: async (doc) => {
@@ -128,6 +129,19 @@ describe("AgentDispatcher", () => {
     expect(ok(await remove(revision(board)))).toEqual({ boardId: board.id, deleted: true });
     expect(code(await remove(revision(board)))).toBe("board_not_found");
     expect([...disk.keys()]).toEqual([other.id]);
+  });
+
+  it("preserves a newer saved board when the open board has an older revision", async () => {
+    const { host, disk } = fakeHost();
+    const doc = emptyBoard("Abierta");
+    await host.show(doc);
+    const stored = { ...doc, title: "Guardada por otro editor" };
+    disk.set(doc.id, stored);
+    const result = await new AgentDispatcher(host).handle({
+      tool: "board_delete", args: { boardId: doc.id, ifMatch: revision(doc) }, client: "x",
+    });
+    expect(result).toEqual({ error: expect.objectContaining({ code: "revision_conflict", currentRevision: revision(stored) }) });
+    expect(disk.get(doc.id)).toEqual(stored);
   });
 
   it("returns every invalid operation and changes nothing", async () => {

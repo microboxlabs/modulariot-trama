@@ -295,7 +295,7 @@ function Workspace({
   const [title, setTitle] = useState("");
   useEffect(() => setTitle(doc?.title ?? ""), [doc?.title]);
 
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
   const refreshVersion = useRef(0);
   const refresh = useCallback(async () => {
     const version = ++refreshVersion.current;
@@ -320,12 +320,14 @@ function Workspace({
   const show = useCallback((next: BoardStore) => {
     storeRef.current = next;
     setStore(next);
+    setSaved(true);
     return next;
   }, []);
 
   const openBoard = useCallback(
     async (id: string) => {
       if (storeRef.current?.get().id === id) return storeRef.current;
+      if (deletingBoards.current.has(id)) throw new Error("La pizarra se está eliminando.");
       await flushRef.current();
       return show(new BoardStore(await storage.load(id)));
     },
@@ -346,15 +348,28 @@ function Workspace({
   const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
   const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
 
-  const removeBoard = useCallback(async (id: string, verify?: () => Promise<void>) => {
+  const refreshAfterDeletion = useCallback(async (wasOpen: boolean) => {
+    const list = await refresh();
+    if (!wasOpen || storeRef.current) return;
+    if (list.length) await openBoard(list[0].id);
+    else await showNew(emptyBoard());
+  }, [refresh, openBoard, showNew]);
+
+  const removeBoard = useCallback(async (id: string, verify?: (stored: BoardDoc | null) => void) => {
     if (deletingBoards.current.has(id)) throw new Error("La pizarra ya se está eliminando.");
+    const current = storeRef.current;
+    const isOpen = current?.get().id === id;
+    const resumeSave = isOpen ? flushRef.current : undefined;
+    const discardSave = isOpen ? discardRef.current : undefined;
+    const resumeEdits = isOpen ? current.pauseEdits() : undefined;
     deletingBoards.current.add(id);
     let removed = false;
     try {
-      if (storeRef.current?.get().id === id) await flushRef.current();
-      await verify?.();
-      await storage.remove(id);
+      await resumeSave?.();
+      const deleted = await storage.remove(id, verify);
+      if (!deleted) return false;
       removed = true;
+      discardSave?.();
       const wasOpen = storeRef.current?.get().id === id;
       if (wasOpen) {
         discardRef.current();
@@ -362,16 +377,16 @@ function Workspace({
         setStore(null);
       }
       setBoards((list) => list.filter((board) => board.id !== id));
-      const list = await refresh();
-      if (wasOpen && !storeRef.current) {
-        if (list.length) await openBoard(list[0].id);
-        else await showNew(emptyBoard());
-      }
+      await refreshAfterDeletion(wasOpen).catch(fail);
+      return true;
     } finally {
       deletingBoards.current.delete(id);
-      if (!removed && storeRef.current?.get().id === id) void flushRef.current();
+      if (!removed) {
+        resumeEdits?.();
+        void resumeSave?.();
+      }
     }
-  }, [storage, refresh, openBoard, showNew]);
+  }, [storage, refreshAfterDeletion, fail]);
 
   const createInFolder = async (folder: Project) => {
     if (folder.id === project.id) {

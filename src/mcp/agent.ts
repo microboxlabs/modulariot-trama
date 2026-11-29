@@ -39,7 +39,7 @@ export interface AgentHost {
   current(): BoardStore | null;
   load(id: string): Promise<BoardDoc>;
   save(doc: BoardDoc): Promise<void>;
-  remove(id: string, verify: () => Promise<void>): Promise<void>;
+  remove(id: string, verify: (stored: BoardDoc | null) => void): Promise<boolean>;
   /** Shows the board in the window and returns its live store. */
   open(id: string): Promise<BoardStore>;
   /** Saves and shows a new board. */
@@ -66,6 +66,24 @@ function boardId(args: Record<string, unknown>): string {
     throw new ToolError(fail("invalid_arguments", "boardId must be a board id from board_list or board_create."));
   }
   return id;
+}
+
+function expectedRevision(args: Record<string, unknown>): string {
+  if (typeof args.ifMatch !== "string") {
+    throw new ToolError(fail("invalid_arguments", "ifMatch is required: pass the revision from board_get."));
+  }
+  return args.ifMatch;
+}
+
+const missingBoard = (id: string) => new ToolError(fail("board_not_found", `No board with id ${id}. Call board_list.`));
+
+const revisionConflict = (currentRevision: string) => new ToolError(
+  fail("revision_conflict", "The board changed since that revision. Call board_get and plan again.", { currentRevision }),
+);
+
+function checkRevision(doc: BoardDoc, expected: string) {
+  const current = revision(doc);
+  if (expected !== current) throw revisionConflict(current);
 }
 
 function title(args: Record<string, unknown>): string {
@@ -127,25 +145,15 @@ export class AgentDispatcher {
   private async read(id: string): Promise<BoardDoc> {
     const live = this.host.current();
     if (live?.get().id === id) return live.get();
+    return this.readStored(id);
+  }
+
+  private async readStored(id: string): Promise<BoardDoc> {
     try {
       return await this.host.load(id);
     } catch {
-      throw new ToolError(fail("board_not_found", `No board with id ${id}. Call board_list.`));
+      throw missingBoard(id);
     }
-  }
-
-  private async atRevision(id: string, ifMatch: unknown): Promise<BoardDoc> {
-    if (typeof ifMatch !== "string") {
-      throw new ToolError(fail("invalid_arguments", "ifMatch is required: pass the revision from board_get."));
-    }
-    const doc = await this.read(id);
-    const current = revision(doc);
-    if (ifMatch !== current) {
-      throw new ToolError(
-        fail("revision_conflict", "The board changed since that revision. Call board_get and plan again.", { currentRevision: current }),
-      );
-    }
-    return doc;
   }
 
   private async tool(name: string, args: Record<string, unknown>, agent: string): Promise<unknown> {
@@ -180,12 +188,8 @@ export class AgentDispatcher {
       }
       case "board_patch":
         return this.patch(args, agent);
-      case "board_delete": {
-        const id = boardId(args);
-        await this.host.remove(id, async () => { await this.atRevision(id, args.ifMatch); });
-        this.host.onEdit({ agent, boardId: id, summary: "Eliminó una pizarra", touched: [] });
-        return { boardId: id, deleted: true };
-      }
+      case "board_delete":
+        return this.deleteBoard(args, agent);
       case "board_snapshot": {
         const doc = await this.read(boardId(args));
         const r = args.region as Record<string, unknown> | undefined;
@@ -205,9 +209,25 @@ export class AgentDispatcher {
     }
   }
 
+  private async deleteBoard(args: Record<string, unknown>, agent: string) {
+    const id = boardId(args);
+    const expected = expectedRevision(args);
+    const deleted = await this.host.remove(id, (stored) => {
+      if (!stored) throw missingBoard(id);
+      checkRevision(stored, expected);
+      const live = this.host.current()?.get();
+      if (live?.id === id) checkRevision(live, expected);
+    });
+    if (!deleted) throw revisionConflict(revision(await this.readStored(id)));
+    this.host.onEdit({ agent, boardId: id, summary: "Eliminó una pizarra", touched: [] });
+    return { boardId: id, deleted: true };
+  }
+
   private async patch(args: Record<string, unknown>, agent: string) {
     const id = boardId(args);
-    const doc = await this.atRevision(id, args.ifMatch);
+    const expected = expectedRevision(args);
+    const doc = await this.read(id);
+    checkRevision(doc, expected);
     const planned = planPatch(doc, args.ops);
     if ("problems" in planned) {
       throw new ToolError(
