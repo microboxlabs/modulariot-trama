@@ -122,6 +122,7 @@ pub enum EventKind {
     Test,
     Run,
     Token,
+    Schema,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

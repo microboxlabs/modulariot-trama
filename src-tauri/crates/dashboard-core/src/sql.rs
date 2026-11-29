@@ -265,14 +265,30 @@ macro_rules! bind_all {
     }};
 }
 
+async fn pg_begin(conn: &mut PgConnection, timeout: Duration, secrets: &[&str]) -> Result<()> {
+    sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
+    let ms = timeout.as_millis();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET LOCAL statement_timeout = {ms}"))).execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
+    Ok(())
+}
+
+async fn mysql_begin(engine: Engine, conn: &mut MySqlConnection, timeout: Duration, secrets: &[&str]) -> Result<()> {
+    sqlx::raw_sql("SET SESSION TRANSACTION READ ONLY").execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
+    let limit = match engine {
+        Engine::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64()),
+        _ => format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
+    };
+    let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(limit)).execute(&mut *conn).await;
+    sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
+    Ok(())
+}
+
 async fn pg_run(ep: &Endpoint, login: &Login<'_>, st: Option<&Statement>, limits: &RunLimits) -> Result<QueryResult> {
     let secrets = [login.password];
     let options = pg_options(ep, login)?;
     let mut conn = PgConnection::connect_with(&options).await.map_err(|e| classify(e, &secrets, true))?;
     let result = async {
-        sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
-        let ms = limits.timeout.as_millis();
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET LOCAL statement_timeout = {ms}"))).execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+        pg_begin(&mut conn, limits.timeout, &secrets).await?;
         let Some(st) = st else {
             sqlx::raw_sql("SELECT 1").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
             return Ok(QueryResult { rows: vec![] });
@@ -304,13 +320,7 @@ async fn mysql_run(engine: Engine, ep: &Endpoint, login: &Login<'_>, st: Option<
     let secrets = [login.password];
     let mut conn = MySqlConnection::connect_with(&mysql_options(ep, login)).await.map_err(|e| classify(e, &secrets, true))?;
     let result = async {
-        sqlx::raw_sql("SET SESSION TRANSACTION READ ONLY").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
-        let timeout = match engine {
-            Engine::Mariadb => format!("SET SESSION max_statement_time = {}", limits.timeout.as_secs_f64()),
-            _ => format!("SET SESSION max_execution_time = {}", limits.timeout.as_millis()),
-        };
-        let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(timeout)).execute(&mut conn).await;
-        sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+        mysql_begin(engine, &mut conn, limits.timeout, &secrets).await?;
         let Some(st) = st else {
             sqlx::raw_sql("SELECT 1").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
             return Ok(QueryResult { rows: vec![] });
@@ -353,6 +363,130 @@ pub async fn run(engine: Engine, ep: &Endpoint, login: &Login<'_>, st: Option<&S
     }
 }
 
+// ---- catalog
+
+/// One column of a table or view; `column` is None for a table without columns.
+pub(crate) struct CatalogRow {
+    pub schema: String,
+    pub table: String,
+    pub kind: String,
+    pub column: Option<String>,
+    pub ty: Option<String>,
+}
+
+pub(crate) struct Catalog {
+    pub default_schema: Option<String>,
+    pub rows: Vec<CatalogRow>,
+}
+
+type RawRow = (String, String, String, Option<String>, Option<String>);
+
+fn catalog_rows(raw: Vec<RawRow>) -> Vec<CatalogRow> {
+    raw.into_iter().map(|(schema, table, kind, column, ty)| CatalogRow { schema, table, kind, column, ty }).collect()
+}
+
+const PG_CATALOG: &str = "SELECT n.nspname::text, c.relname::text,
+       CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END,
+       a.attname::text, format_type(a.atttypid, a.atttypmod)
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
+   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+   AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'
+   AND has_schema_privilege(n.oid, 'USAGE')
+ ORDER BY n.nspname, c.relname, a.attnum
+ LIMIT $1";
+
+const MYSQL_CATALOG: &str = "SELECT CAST(t.TABLE_SCHEMA AS CHAR), CAST(t.TABLE_NAME AS CHAR),
+       CASE WHEN t.TABLE_TYPE = 'VIEW' THEN 'view' ELSE 'table' END,
+       CAST(c.COLUMN_NAME AS CHAR), CAST(c.COLUMN_TYPE AS CHAR)
+  FROM information_schema.TABLES t
+  LEFT JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME
+ WHERE (DATABASE() IS NULL AND t.TABLE_SCHEMA NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys'))
+    OR t.TABLE_SCHEMA = DATABASE()
+ ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION
+ LIMIT ?";
+
+const SQLITE_CATALOG: &str = "SELECT 'main', s.name, CASE s.type WHEN 'view' THEN 'view' ELSE 'table' END, p.name, p.type
+  FROM sqlite_schema s
+  LEFT JOIN pragma_table_info(s.name) p
+ WHERE s.type IN ('table', 'view') AND s.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+ ORDER BY s.name, p.cid
+ LIMIT ?1";
+
+/// Reads up to `max_rows` catalog rows in a read-only transaction within `timeout`.
+pub(crate) async fn catalog(engine: Engine, ep: &Endpoint, login: &Login<'_>, max_rows: usize, timeout: Duration) -> Result<Catalog> {
+    crate::test_connection::lookup(&ep.host, ep.port, timeout).await?;
+    let secrets = [login.password];
+    let n = i64::try_from(max_rows).unwrap_or(i64::MAX);
+    let work = async {
+        match engine {
+            Engine::Postgres => {
+                let mut conn = PgConnection::connect_with(&pg_options(ep, login)?).await.map_err(|e| classify(e, &secrets, true))?;
+                let result = async {
+                    pg_begin(&mut conn, timeout, &secrets).await?;
+                    let default_schema: Option<String> = sqlx::query_scalar("SELECT current_schema()::text").fetch_one(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+                    let raw: Vec<RawRow> = sqlx::query_as(PG_CATALOG).bind(n).fetch_all(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+                    Ok(Catalog { default_schema, rows: catalog_rows(raw) })
+                }
+                .await;
+                let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
+                let _ = conn.close().await;
+                result
+            }
+            Engine::Mysql | Engine::Mariadb => {
+                let mut conn = MySqlConnection::connect_with(&mysql_options(ep, login)).await.map_err(|e| classify(e, &secrets, true))?;
+                let result = async {
+                    mysql_begin(engine, &mut conn, timeout, &secrets).await?;
+                    let default_schema: Option<String> =
+                        sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)").fetch_one(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+                    let raw: Vec<RawRow> = sqlx::query_as(MYSQL_CATALOG).bind(n).fetch_all(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+                    Ok(Catalog { default_schema, rows: catalog_rows(raw) })
+                }
+                .await;
+                let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
+                let _ = conn.close().await;
+                result
+            }
+        }
+    };
+    match tokio::time::timeout(timeout, work).await {
+        Ok(r) => r,
+        Err(_) => Err(limit("The database did not answer within the time limit")),
+    }
+}
+
+fn sqlite_catalog_rows(conn: &rusqlite::Connection, max_rows: usize) -> Result<Vec<CatalogRow>> {
+    let mut stmt = conn.prepare(SQLITE_CATALOG).map_err(|e| sqlite_error(e, false))?;
+    let n = i64::try_from(max_rows).unwrap_or(i64::MAX);
+    let rows = stmt
+        .query_map([n], |r| Ok(CatalogRow { schema: r.get(0)?, table: r.get(1)?, kind: r.get(2)?, column: r.get(3)?, ty: r.get(4)? }))
+        .map_err(|e| sqlite_error(e, false))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| sqlite_error(e, false))?;
+    Ok(rows)
+}
+
+/// The tables and columns of a SQLite file, opened read-only.
+pub(crate) async fn sqlite_catalog(path: &str, max_rows: usize, timeout: Duration) -> Result<Catalog> {
+    let conn = sqlite_open(path)?;
+    let interrupt = conn.get_interrupt_handle();
+    let job = tokio::task::spawn_blocking(move || sqlite_catalog_rows(&conn, max_rows));
+    tokio::pin!(job);
+    match tokio::time::timeout(timeout, &mut job).await {
+        Ok(joined) => {
+            let rows = joined.map_err(|_| Error::new(ErrorKind::Upstream, "SQLite stopped unexpectedly").at(Stage::Query))??;
+            Ok(Catalog { default_schema: Some("main".into()), rows })
+        }
+        Err(_) => {
+            interrupt.interrupt();
+            let _ = job.await;
+            Err(limit("SQLite did not answer within the time limit"))
+        }
+    }
+}
+
 // ---- SQLite
 
 fn sqlite_error(e: rusqlite::Error, opening: bool) -> Error {
@@ -370,7 +504,7 @@ fn sqlite_error(e: rusqlite::Error, opening: bool) -> Error {
     }
 }
 
-fn sqlite_open(path: &str) -> Result<rusqlite::Connection> {
+pub(crate) fn sqlite_open(path: &str) -> Result<rusqlite::Connection> {
     use rusqlite::OpenFlags;
     let file = std::path::Path::new(path);
     if !file.is_file() {
