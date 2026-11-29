@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
-import { AiApps, APPS, appInfo, createAppsBackend, unusable } from "../ai/apps";
+import { AiApps, APPS, agentForApp, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
@@ -14,7 +14,8 @@ import { Session } from "../session/session";
 import { SessionBar } from "./SessionBar";
 import { SessionPanel } from "./SessionPanel";
 import type { AppId } from "../ai/apps";
-import { AgentStatus } from "./AgentStatus";
+import { AgentElsewhere, AgentStatus } from "./AgentStatus";
+import { PresenceHub, listenForPresence } from "../agent/presence";
 import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
 import { BoardCanvas } from "./BoardCanvas";
@@ -366,6 +367,9 @@ function Workspace({
   const storeRef = useRef<BoardStore | null>(null);
   const celebrateNext = useRef(false);
   const activity = useMemo(() => new ActivityLog(), []);
+  const presence = useMemo(() => new PresenceHub(() => storeRef.current?.get() ?? null), []);
+  useEffect(() => () => presence.dispose(), [presence]);
+  const [following, setFollowing] = useState(true);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const visibleBoard = doc?.id;
@@ -592,23 +596,22 @@ function Workspace({
         onCall: (agent, tool) => activity.call(agent, tool),
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         liveRead: (query) => live.read(query),
-        onEdit: ({ agent, boardId, summary, touched }) => {
+        onEdit: ({ agent, boardId, summary, touched, playback }) => {
           activity.edit(agent, boardId, summary);
-          if (!touched.length) return;
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              const view = viewRef.current;
-              if (!view || storeRef.current?.get().id !== boardId) return;
-              if (celebrateNext.current) {
-                celebrateNext.current = false;
-                view.celebrate(touched[0]);
-              } else view.follow(touched);
-              view.pointAgent(activity.get()?.agent ?? agent, touched);
-            }),
-          );
+          const view = viewRef.current;
+          const shown = !!view && storeRef.current?.get().id === boardId;
+          let text = summary;
+          if (shown && celebrateNext.current && touched.length) {
+            celebrateNext.current = false;
+            requestAnimationFrame(() => requestAnimationFrame(() => viewRef.current?.celebrate(touched[0])));
+          } else if (shown && playback) {
+            const pb = view.playAgent(agent, playback.before, playback.order, summary);
+            if (pb.steps.length === 1) text = pb.steps[0].done[0].toUpperCase() + pb.steps[0].done.slice(1);
+          }
+          presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence],
   );
 
   const removeProject = async (folder: Project) => {
@@ -629,6 +632,39 @@ function Workspace({
       }
     }
   };
+
+  useEffect(() => {
+    if (!desktop) return;
+    let off = () => {};
+    let gone = false;
+    listenForPresence(presence).then(
+      (unlisten) => {
+        if (gone) unlisten();
+        else off = unlisten;
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+      off();
+    };
+  }, [desktop, presence]);
+
+  useEffect(() => {
+    if (sessionState.status !== "off") presence.session(agentForApp(sessionState.app), sessionState);
+  }, [presence, sessionState]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || desktop) return;
+    let stop = () => {};
+    import("../agent/simulated").then(
+      (m) => {
+        stop = m.installSimulatedAgent({ dispatcher, presence, view: () => viewRef.current });
+      },
+      () => {},
+    );
+    return () => stop();
+  }, [desktop, dispatcher, presence]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -948,7 +984,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} />}
+        {store && <BoardCanvas store={store} live={live} presence={presence} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -1016,7 +1052,30 @@ function Workspace({
         )}
 
         <div className="dock">
-          {!showOnboarding && sessionState.status === "off" && <AgentStatus activity={activity} store={store} onUndo={undo} />}
+          {!showOnboarding && (
+            <AgentElsewhere
+              presence={presence}
+              boardId={doc?.id ?? null}
+              boards={boards}
+              following={following}
+              onOpen={(id) => openBoard(id).catch(fail)}
+            />
+          )}
+          {!showOnboarding && (
+            <AgentStatus
+              activity={activity}
+              presence={presence}
+              store={store}
+              compact={sessionState.status !== "off"}
+              following={following}
+              onFollow={setFollowing}
+              onUndo={undo}
+              onPick={(entry) => {
+                if (entry.boardId === doc?.id) viewRef.current?.flyToNodes(entry.ids);
+                else openBoard(entry.boardId).catch(fail);
+              }}
+            />
+          )}
           {!showOnboarding && (
             <SessionBar
               session={session}
