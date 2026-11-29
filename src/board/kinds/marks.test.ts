@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rulesSchema, stateOfText, stateOfValue, KeyColors, OTHERS, CATEGORY_SLOTS } from "./color";
+import { rulesSchema, stateMapSchema, stateOfText, stateOfValue, KeyColors, OTHERS, CATEGORY_SLOTS } from "./color";
 import { compact, num } from "./format";
 import { detail, Glide, Marks, MOVE_S } from "./marks";
 
@@ -75,7 +75,11 @@ describe("states and colours", () => {
   });
 
   it("reads states from text cells", () => {
-    expect(["Crítico", "warning", "En ruta", "otro", 3].map(stateOfText)).toEqual(["critico", "aviso", "ok", null, null]);
+    expect(["Crítico", "warning", "En ruta", "otro", 3].map((v) => stateOfText(v))).toEqual(["critico", "aviso", "ok", null, null]);
+    const map = stateMapSchema.parse([{ value: "Sin Senal", state: "inactivo" }, { value: "3", state: "aviso" }, { value: "en ruta", state: "critico" }]);
+    expect(["sin señal", "SIN SEÑAL", 3, "En ruta", "crítico", "otro"].map((v) => stateOfText(v, map))).toEqual(["inactivo", "inactivo", "aviso", "critico", "critico", null]);
+    expect(() => stateMapSchema.parse([{ value: "x", state: "gris" }])).toThrow();
+    expect(rulesSchema.parse([{ min: 0, state: "inactivo" }])[0].state).toBe("inactivo");
   });
 
   it("keeps a key's slot across readings and folds keys past the palette", () => {

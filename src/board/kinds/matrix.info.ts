@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { rulesSchema } from "./color";
+import { rulesSchema, stateMapSchema } from "./color";
 import type { KindInfo } from "./types";
 
 const spec = z.strictObject({
@@ -12,6 +12,7 @@ const spec = z.strictObject({
   unit: z.string().max(16).default(""),
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   rules: rulesSchema,
+  states: stateMapSchema,
 });
 
 export type MatrixSpec = z.output<typeof spec>;

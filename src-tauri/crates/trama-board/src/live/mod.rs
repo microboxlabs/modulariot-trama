@@ -243,6 +243,47 @@ pub trait Transport: Send + Sync {
     fn read(&self, key: &str) -> Option<Update>;
     /// A reading of `key` that ran elsewhere, such as the query editor.
     fn seed(&self, key: &str, reading: Reading);
+    /// Runs `query` once, outside the schedule, with the same pools, limits and audit; recent answers are reused.
+    fn lookup(&self, _query: Query, _board: BoardRef, _timeout_seconds: Option<u64>) -> RunFuture {
+        Box::pin(async { Err(Error::new(ErrorKind::Unsupported, "Lookups do not run here")) })
+    }
+}
+
+/// Text of a key cell as the board shows it: strings as they are, other values as JSON, empty as "—".
+pub fn key_text(v: Option<&Value>) -> String {
+    let text = match v {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() { "—".into() } else { trimmed.into() }
+}
+
+/// True when a row of `reading` has `key` in `column`.
+pub fn has_key(reading: &Reading, column: &str, key: &str) -> bool {
+    key != "—" && reading.rows.iter().any(|r| key_text(r.get(column)) == key)
+}
+
+/// `query` with parameter `name` bound to `raw`, read as the parameter's declared type. The board's stored value is not changed.
+pub fn with_value(query: &Query, name: &str, raw: &str) -> Result<Query, String> {
+    let mut q = query.clone();
+    let p = q.parameters.iter_mut().find(|p| p.name == name).ok_or_else(|| format!("The query has no parameter {name}"))?;
+    let value = match p.kind.as_str() {
+        "string" => Value::String(raw.into()),
+        "number" => match raw.trim().parse::<i64>() {
+            Ok(i) => Value::from(i),
+            Err(_) => raw.trim().parse::<f64>().ok().and_then(serde_json::Number::from_f64).map(Value::Number).ok_or("The key is not a number")?,
+        },
+        "boolean" => match raw.trim() {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => return Err("The key is not true or false".into()),
+        },
+        other => return Err(format!("Parameters of type {other} cannot take a key")),
+    };
+    p.value = Some(value);
+    Ok(q)
 }
 
 pub fn check(request: &WatchRequest) -> Result<(), String> {
@@ -284,3 +325,44 @@ pub fn reading_of(result: QueryResult) -> Reading {
     Reading { columns: p.columns, rows: p.rows, at: now(), row_count: p.row_count, truncated: p.truncated }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn query() -> Query {
+        let p = |name: &str, kind: &str, value: Value| Parameter { name: name.into(), kind: kind.into(), required: true, value: Some(value) };
+        Query {
+            connection_id: "c".into(),
+            kind: "SQL".into(),
+            statement: Some("select 1".into()),
+            path: None,
+            parameters: vec![p("unidad", "string", json!("U-1")), p("n", "number", json!(1)), p("b", "boolean", json!(false))],
+            title: None,
+        }
+    }
+
+    #[test]
+    fn binds_a_key_to_one_parameter_by_its_type() {
+        let q = query();
+        let u = with_value(&q, "unidad", "C-205").unwrap();
+        assert_eq!(u.parameters[0].value, Some(json!("C-205")));
+        assert_eq!(q.parameters[0].value, Some(json!("U-1")), "the stored query keeps its value");
+        assert_eq!(u.parameters[1..], q.parameters[1..]);
+        assert_eq!(with_value(&q, "n", "42").unwrap().parameters[1].value, Some(json!(42)));
+        assert_eq!(with_value(&q, "n", "4.5").unwrap().parameters[1].value, Some(json!(4.5)));
+        assert!(with_value(&q, "n", "C-205").is_err());
+        assert_eq!(with_value(&q, "b", "true").unwrap().parameters[2].value, Some(json!(true)));
+        assert!(with_value(&q, "otro", "x").is_err());
+    }
+
+    #[test]
+    fn finds_keys_as_the_board_shows_them() {
+        let r = Reading { columns: vec!["u".into()], rows: vec![json!({ "u": " C-201 " }).as_object().unwrap().clone(), json!({ "u": 7 }).as_object().unwrap().clone(), json!({ "u": null }).as_object().unwrap().clone()], at: now(), row_count: 3, truncated: false };
+        assert!(has_key(&r, "u", "C-201"));
+        assert!(has_key(&r, "u", "7"));
+        assert!(!has_key(&r, "u", "—"), "an empty cell is no key");
+        assert!(!has_key(&r, "u", "C-999"));
+        assert!(!has_key(&r, "v", "C-201"));
+    }
+}

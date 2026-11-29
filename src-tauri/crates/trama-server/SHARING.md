@@ -138,6 +138,7 @@ People outside the organisation are invited to it in the platform. Without that,
 | `GET /api/view/{id}/assets/{name}` | viewer | `200` image |
 | `POST /api/view/{id}/ticket` | viewer | `200 {"ticket","expiresInSeconds":60}` |
 | `GET /api/view/{id}/events[?ticket=]` | viewer | `200 text/event-stream` |
+| `POST /api/view/{id}/lookup` | viewer | `200 {"columns", "row", "at"}` |
 | `POST /dev/token` | dev | `200 {"accessToken","expiresIn":3600}` |
 
 Shapes are the TypeScript interfaces of the same name in `src/sharing/contract.ts`.
@@ -240,9 +241,22 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
 
-A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS` (default 20, below the usual 60 s proxy idle timeout). The response carries `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and is never compressed. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them.
+A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS` (default 20, below the usual 60 s proxy idle timeout). The response carries `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and is never compressed. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them. The one exception is the map lookup below, which binds a key the map already shows.
 
 One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings stay in memory only.
+
+### `POST /api/view/{id}/lookup`
+
+Body `{"node", "key"}`. Runs the lookup of map node `node` (`detail.lookup` in its spec) for the unit `key`, and returns the query's columns and its first row (`null` without rows). The server refuses the request unless all of these hold:
+
+| Check | Error |
+| --- | --- |
+| At most `TRAMA_LOOKUPS_PER_MINUTE` lookups per viewer of the share; anonymous viewers of a link share share one budget | `429 rate_limited` |
+| `node` is a map of the current version whose lookup query exists and declares the parameter | `404 not_found` |
+| A viewer holds the event stream, so the map's query has a reading | `409 not_live` |
+| `key` is in the map's `key` column of that latest reading, and fits the parameter's type | `422 key_not_shown` |
+
+The query runs as published with only that parameter bound to `key`, on the share's poller: same pools, `timeoutSeconds` and audit (`Compartir`). Answers are reused for 30 s per query and value. Each call is recorded as `lookup`. A failed run answers `502 lookup_failed` with the fixed texts of `update` errors.
 
 ### `POST /dev/token`
 
@@ -256,11 +270,12 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | `unauthenticated`, `ticket_invalid` | 401 |
 | `forbidden`, `not_member` | 403 |
 | `not_found` | 404 |
-| `already_shared` | 409 |
+| `already_shared`, `not_live` | 409 |
 | `body_too_large` | 413 |
-| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `private_address`, `host_unresolvable`, `asset_missing`, `too_many_invites`, `invitee_not_member` | 422 |
+| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `private_address`, `host_unresolvable`, `asset_missing`, `too_many_invites`, `invitee_not_member`, `key_not_shown` | 422 |
 | `rate_limited` | 429 |
 | `internal` | 500 |
+| `lookup_failed` | 502 |
 | `directory_unavailable` | 503 |
 
 Publish errors about one connection or credential carry `details.connectionId` or `details.credentialRef`.
@@ -274,6 +289,7 @@ Publish errors about one connection or credential carry `details.connectionId` o
 | Thumbnail | 1 MiB |
 | Requests per client address | `TRAMA_RATE_PER_IP` per second, bursts of 3×. See Client address. |
 | Writes per user | `TRAMA_WRITES_PER_MINUTE` (publish, images, access, invites, unpublish) |
+| Map lookups per viewer and share | `TRAMA_LOOKUPS_PER_MINUTE` (default 30) |
 
 ### Client address
 

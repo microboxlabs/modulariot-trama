@@ -78,7 +78,7 @@ export function SharedBoard({ api, view, onView, onFeed, onZoom, onToast, boardR
 
   useEffect(() => {
     const v = new BoardView(canvasRef.current!, store, onZoom);
-    const layer = new BasemapLayer(basemapRef.current!, canvasRef.current!, (now) => (now ? v.drawNow() : v.redraw()), (c) => v.hoverAt(c));
+    const layer = new BasemapLayer(basemapRef.current!, canvasRef.current!, (now) => (now ? v.drawNow() : v.redraw()), (c) => v.hoverAt(c), (c) => v.clickAt(c));
     v.setBasemaps(layer);
     v.setOverlay(overlayRef.current);
     v.setLive(client);

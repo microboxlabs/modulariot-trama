@@ -99,6 +99,7 @@ export interface Roles {
   lon?: string;
   heading?: string;
   end?: string;
+  name?: string;
 }
 
 const NAMES = {

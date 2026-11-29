@@ -61,6 +61,7 @@ pub struct App {
     pub policy: AddressPolicy,
     pub writes: DefaultKeyedRateLimiter<String>,
     pub downloads: Option<Arc<Downloads>>,
+    pub lookups: DefaultKeyedRateLimiter<String>,
     pub shutdown: watch::Receiver<bool>,
 }
 
@@ -132,8 +133,10 @@ impl App {
         };
         let per_minute = NonZeroU32::new(config.writes_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
         let hub = Hub::new(store.clone(), config.grace(), tokio::runtime::Handle::current());
+        let lookups = NonZeroU32::new(config.lookups_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
         Ok(Arc::new(Self {
             writes: RateLimiter::keyed(Quota::per_minute(per_minute)),
+            lookups: RateLimiter::keyed(Quota::per_minute(lookups)),
             hub,
             downloads,
             store,
@@ -225,7 +228,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/view/{id}/thumbnail", get(api::view_thumbnail))
         .route("/api/view/{id}/assets/{name}", get(api::view_asset))
         .route("/api/view/{id}/ticket", post(api::ticket))
-        .route("/api/view/{id}/events", get(api::events));
+        .route("/api/view/{id}/events", get(api::events))
+        .route("/api/view/{id}/lookup", post(api::lookup));
     if app.dev.is_some() {
         api = api.route("/dev/token", post(api::dev_token));
     }

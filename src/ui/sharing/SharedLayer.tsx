@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { isLive, isQueryNode, type QueryNode } from "../../board/document";
 import type { NodeAction } from "../../board/kinds/types";
@@ -10,6 +10,7 @@ import type { BoardView } from "../../board/view";
 import { shownStatus, STATUS_LABEL, type LiveClient } from "../../live/client";
 import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
+import { MarkCards, useMarkCards, type RunLookup } from "../live/MarkCard";
 import "../live/live.css";
 
 interface Props {
@@ -54,11 +55,19 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
 
+  const cards = useMarkCards(view);
+  const { take } = cards;
+  const lookup = useMemo(() => ({
+    run: ((nodeId, l, key, signal) => live.lookup(l.query, l.parameter, nodeId, key, signal)) as RunLookup,
+    title: (queryId: string) => queryTitle(store.get().queries[queryId]),
+  }), [live, store]);
+
   const runAction = useCallback((id: string, a: NodeAction, x: number, y: number) => {
+    if (take(id, a)) return;
     if (a.kind === "open_url") openExternal(a.url);
     else if (a.kind === "copy") navigator.clipboard.writeText(a.text).then(() => onToast("Copiado"), () => onToast("No se pudo copiar."));
     else if (a.kind === "menu") setActionMenu({ id, x, y, items: a.items.filter((it) => !it.action || it.action.kind === "open_url" || it.action.kind === "copy") });
-  }, [onToast]);
+  }, [onToast, take]);
 
   useEffect(() => {
     view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
@@ -80,7 +89,13 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
 
   return (
     <>
-      {createPortal(queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />), overlay)}
+      {createPortal(
+        <>
+          {queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />)}
+          <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} lookup={lookup} />
+        </>,
+        overlay,
+      )}
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 120) }}>
           <Menu label="Consulta" items={items} onClose={() => setMenu(null)} />
