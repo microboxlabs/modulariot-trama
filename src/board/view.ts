@@ -215,6 +215,8 @@ export class BoardView {
   private resizeObserver: ResizeObserver;
   private abort = new AbortController();
   private lastInput = -Infinity;
+  /** When a trackpad wheel last moved the board, so a pan that crosses a scrolling node keeps panning. */
+  private panWheelAt = -Infinity;
   private agents: AgentLayer;
   private following = true;
   private followSeq = 0;
@@ -1047,14 +1049,15 @@ export class BoardView {
     let lines = 1;
     if (e.deltaMode === 1) lines = 33;
     else if (e.deltaMode === 2) lines = this.h;
-    if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && this.scrollLive(e.deltaY * lines)) return;
+    const trackpad = e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
+    if (!e.ctrlKey && !e.metaKey && this.scrollsNode(e, trackpad) && this.scrollLive(e.deltaY * lines)) return;
     this.manualCamera();
     this.lastInput = now();
     const p = this.local(e);
-    const trackpad = e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
     if (e.ctrlKey || e.metaKey) {
       this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * lines * 0.0105));
     } else if (trackpad) {
+      this.panWheelAt = now();
       this.stopCamera();
       this.cam.x -= e.deltaX;
       this.cam.y -= e.deltaY;
@@ -1442,6 +1445,16 @@ export class BoardView {
   }
 
   /** Scrolls the hovered live node's content when its kind scrolls; false when the board should move instead. */
+  /**
+   * A vertical trackpad scroll over a node scrolls it unless the board was just panning;
+   * a mouse wheel zooms the board unless the hovered node is selected.
+   */
+  private scrollsNode(e: WheelEvent, trackpad: boolean): boolean {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return false;
+    if (trackpad) return now() - this.panWheelAt > 0.25;
+    return !!this.hovered && this.selected.has(this.hovered);
+  }
+
   private scrollLive(dy: number): boolean {
     const lf = this.hovered ? this.liveFrame(this.hovered) : null;
     if (!lf?.e.kind.scroll || this.gesture.kind !== "none") return false;
