@@ -96,10 +96,11 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `sankey` | volumes moving between stages (rows are source → target links) | `source`*, `target`*, `value`* | `particles` (default true), `align` (`justify`, `left`) | 560 × 340 |
 | `graph` | entities and their relations (rows are links) | `source`*, `target`*, `value` (link weight), `category` (group of the source node) | `labels` (`auto`, `none`) | 520 × 400 |
 | `table` | the rows themselves, sorted, with changes flagged | `key` (row id), `value` (column the rules colour) | `columns` (list or null for all, at most 12), `sort` (column), `desc` (default true), `rules` | 520 × 320 |
+| `matrix` | hundreds to thousands of units at a glance: which are in trouble now; each unit keeps its cell, changed cells pulse | `key`* (one cell per unit), `state` (text such as "crítico", "aviso", "ok"), `value`, `category` (group band), `time` (latest row per key) | `rules` (states from `value`) | 520 × 340 |
 
 `rules` is a list of up to 6 value ranges that give a state, first match wins: `[{"min": 8, "max": null, "state": "critico"}, {"min": 6, "max": 8, "state": "aviso"}]` (`min` inclusive, `max` exclusive, `state` one of `ok`, `aviso`, `critico`). Marks in a state take its colour; the rest stay neutral.
 
-Large readings are capped and the node says so: `ranking` shows `limit` entities, `beeswarm` 2,000 dots (every flagged one kept), `heatmap` 60 rows × 120 columns, `stream` 5 series plus "Otros" and 240 time points, `treemap` 600 items, `sankey` 150 links, `graph` 400 nodes and 1,500 links, `table` the rows that fit, sorted.
+Large readings are capped and the node says so: `ranking` shows `limit` entities, `beeswarm` 2,000 dots (every flagged one kept), `heatmap` 60 rows × 120 columns, `stream` 5 series plus "Otros" and 240 time points, `treemap` 600 items, `sankey` 150 links, `graph` 400 nodes and 1,500 links, `table` the rows that fit, sorted, `matrix` 4,000 cells in 12 groups (smaller groups fold into "Otros").
 
 Column roles name columns of the query's rows; numbers that arrive as text ("12.50") and ISO dates are read as such. Unknown spec fields are refused. Changing `view.kind` with `update_node` keeps the fields both kinds have.
 
