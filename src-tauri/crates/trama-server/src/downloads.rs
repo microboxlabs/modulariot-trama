@@ -468,6 +468,14 @@ fn installer_of(files: &BTreeMap<String, Entry>) -> Option<String> {
     files.keys().find(|n| n.ends_with(".dmg")).cloned()
 }
 
+/// Writes the manifest, moves the staged version into place and makes it current.
+fn place_version(d: &Downloads, staging: &FsPath, target: &FsPath, manifest: &[u8], version: &str, installer: Option<String>) -> io::Result<()> {
+    write_atomic(staging, "manifest.json", manifest)?;
+    std::fs::rename(staging, target)?;
+    sync_dir(&d.root.join("versions"))?;
+    d.switch(version, installer)
+}
+
 /// The archive each platform of latest.json points at must be a file of this version.
 fn check_latest(path: &FsPath, version: &str, files: &BTreeMap<String, String>) -> Result<(), String> {
     let text = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -544,13 +552,7 @@ pub async fn publish(State(app): State<Arc<App>>, Path(version): Path<String>, r
     let done = match serde_json::to_vec_pretty(&manifest) {
         Ok(bytes) => {
             let (d, version) = (d.clone(), version.clone());
-            blocking(move || {
-                write_atomic(&staging, "manifest.json", &bytes)?;
-                std::fs::rename(&staging, &target)?;
-                sync_dir(&d.root.join("versions"))?;
-                d.switch(&version, installer)
-            })
-            .await
+            blocking(move || place_version(&d, &staging, &target, &bytes, &version, installer)).await
         }
         Err(e) => Err(io::Error::other(e)),
     };
