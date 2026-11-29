@@ -409,7 +409,7 @@ function drawFar(ctx: CanvasRenderingContext2D, m: BeeswarmModel, s: BeeswarmSpe
   const pad = Math.max(10, f.h * 0.06);
   const size = Math.max(12, Math.min(f.h * 0.13, f.w * 0.07, 64));
   ctx.font = font(size, 650);
-  ctx.fillStyle = m.counts.critico ? THEME.danger : THEME.ink;
+  ctx.fillStyle = m.counts.critico ? stateColor("critico") : THEME.ink;
   ctx.textBaseline = "top";
   ctx.fillText(fit(ctx, flaggedLine(m), f.w - pad * 2), pad, y);
   y += size * 1.35;

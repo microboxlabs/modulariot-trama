@@ -16,7 +16,10 @@ export interface PaletteEntry {
   view: boolean;
   /** World size the preview shows. */
   size: { w: number; h: number };
-  draw(ctx: CanvasRenderingContext2D, scale: number, t?: { t: number; dt: number }): boolean | void;
+  /** Notes and queries: drawn at `size`, scaled by `scale`. */
+  draw?(ctx: CanvasRenderingContext2D, scale: number): void;
+  /** Views: drawn to fill a preview of `area` CSS pixels; with `t` they animate. */
+  fill?(ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }): boolean;
   /** Moves the preview to its next sample reading; only views have it. */
   advance?(t: number): void;
 }
@@ -70,17 +73,23 @@ function advanceKind(k: AnyKind, t: number) {
   m.model = k.update(m.model, k.sample(m.step).reading, m.spec, t);
 }
 
-/** Draws the sample; with `t` it animates and returns true while it moves. */
-function drawKind(k: AnyKind, ctx: CanvasRenderingContext2D, scale: number, t?: { t: number; dt: number }): boolean {
+/** Width in world units a view preview is laid out at; the preview scales it to the card. */
+const PREVIEW_WORLD_W = 300;
+
+/** Draws the sample filling a `w` × `h` preview; with `t` it animates and returns true while it moves. */
+function drawKind(k: AnyKind, ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }): boolean {
   const { model, spec } = sampleOf(k);
-  const { w, h } = k.size;
-  const frame: Frame = { w, h, body: { x: 0, y: 0, w, h }, px: 1 / scale, lod: "far", t: t?.t ?? 1e6, dt: t?.dt ?? 0, reduced: !t, hover: null };
+  const scale = area.w / PREVIEW_WORLD_W;
+  const w = PREVIEW_WORLD_W;
+  const h = area.h / scale;
+  ctx.scale(scale, scale);
+  const frame: Frame = { w, h, body: { x: 0, y: 0, w, h }, px: 1 / scale, lod: "near", t: t?.t ?? 1e6, dt: t?.dt ?? 0, reduced: !t, hover: null };
   return k.draw(ctx, model, spec, frame);
 }
 
 export const PALETTE: PaletteEntry[] = [
   { id: QUERY_ID, label: "Consulta", description: "Una consulta sola, sin vista", category: "Consulta", keywords: "sql query consulta datos", view: false, size: { w: 280, h: 56 }, draw: drawQuery },
-  ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, draw: (ctx: CanvasRenderingContext2D, scale: number, t?: { t: number; dt: number }) => drawKind(k, ctx, scale, t), advance: (t: number) => advanceKind(k, t) })),
+  ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, fill: (ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }) => drawKind(k, ctx, area, t), advance: (t: number) => advanceKind(k, t) })),
   { id: NOTE_ID, label: "Nota", description: "Texto libre en una tarjeta", category: "Texto", keywords: "nota texto note", view: false, size: { w: 220, h: 140 }, draw: drawNote },
 ];
 

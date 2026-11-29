@@ -6,7 +6,6 @@ import { Modal } from "../Modal";
 import { grouped, PALETTE, type PaletteEntry } from "./palette";
 import "../connections.css";
 
-const PREVIEW = { w: 168, h: 92 };
 /** Seconds between sample readings while a preview plays. */
 const PREVIEW_STEP_S = 1.6;
 
@@ -35,6 +34,22 @@ function whenVisible(el: Element, draw: () => void): () => void {
   };
 }
 
+/** A note or a query drawn whole and centred in the preview. */
+function drawFitted(ctx: CanvasRenderingContext2D, entry: PaletteEntry, area: { w: number; h: number }) {
+  const scale = Math.min((area.w - 24) / entry.size.w, (area.h - 20) / entry.size.h);
+  ctx.translate((area.w - entry.size.w * scale) / 2, (area.h - entry.size.h * scale) / 2);
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  ctx.roundRect(0, 0, entry.size.w, entry.size.h, 12);
+  ctx.fillStyle = THEME.canvas;
+  ctx.fill();
+  ctx.lineWidth = 1 / scale;
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.1)`;
+  ctx.stroke();
+  ctx.clip();
+  entry.draw?.(ctx, scale);
+}
+
 const reducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -48,28 +63,19 @@ function Preview({ entry }: Readonly<{ entry: PaletteEntry }>) {
     const canvas = ref.current!;
     const paint = (t?: { t: number; dt: number }) => {
       const dpr = window.devicePixelRatio || 1;
-      if (canvas.width !== PREVIEW.w * dpr) {
-        canvas.width = PREVIEW.w * dpr;
-        canvas.height = PREVIEW.h * dpr;
+      const area = { w: canvas.clientWidth || 188, h: canvas.clientHeight || 118 };
+      if (canvas.width !== Math.round(area.w * dpr) || canvas.height !== Math.round(area.h * dpr)) {
+        canvas.width = Math.round(area.w * dpr);
+        canvas.height = Math.round(area.h * dpr);
       }
       const ctx = canvas.getContext("2d")!;
-      const scale = Math.min((PREVIEW.w - 16) / entry.size.w, (PREVIEW.h - 12) / entry.size.h);
-      const ox = (PREVIEW.w - entry.size.w * scale) / 2;
-      const oy = (PREVIEW.h - entry.size.h * scale) / 2;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, PREVIEW.w, PREVIEW.h);
-      ctx.translate(ox, oy);
-      ctx.scale(scale, scale);
-      ctx.beginPath();
-      ctx.roundRect(0, 0, entry.size.w, entry.size.h, 12);
+      ctx.clearRect(0, 0, area.w, area.h);
       ctx.fillStyle = THEME.card;
-      ctx.fill();
-      ctx.lineWidth = 1 / scale;
-      ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.1)`;
-      ctx.stroke();
+      ctx.fillRect(0, 0, area.w, area.h);
       ctx.save();
-      ctx.clip();
-      entry.draw(ctx, scale, t);
+      if (entry.fill) entry.fill(ctx, area, t);
+      else drawFitted(ctx, entry, area);
       ctx.restore();
     };
     let drawn = false;
@@ -115,7 +121,7 @@ function Preview({ entry }: Readonly<{ entry: PaletteEntry }>) {
   }, [entry]);
   return (
     <span className="palette-preview" aria-hidden="true">
-      <canvas ref={ref} style={{ width: PREVIEW.w, height: PREVIEW.h }} />
+      <canvas ref={ref} />
     </span>
   );
 }
