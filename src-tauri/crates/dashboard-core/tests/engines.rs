@@ -62,6 +62,8 @@ async fn check_writes_refused(store: &Store, ds: &str) -> Vec<String> {
         let e = store.run_operation("local", ds, &id, &Value::Null, RunLimits::default(), &me()).await.unwrap_err();
         assert_eq!(e.stage, Some(Stage::Query), "{write}: {e:?}");
         codes.push(format!("{write} -> {:?} {:?}", e.code, e.detail));
+        let adhoc = store.run_query("local", ds, &json!({ "kind": "SQL", "statement": write }), &Value::Null, RunLimits::default(), &me()).await.unwrap_err();
+        assert_eq!(adhoc.stage, Some(Stage::Query), "query {write}: {adhoc:?}");
     }
     codes
 }
@@ -128,6 +130,12 @@ async fn postgres_reads_and_refuses_writes() {
     );
     assert_eq!(rows.rows[1]["price"], Value::Null);
     let injected = store.run_operation("local", &ds.id, "read", &json!({ "min": 0, "name": "x' OR '1'='1" }), RunLimits::default(), &me()).await.unwrap();
+    assert!(injected.rows.is_empty());
+    let query = json!({ "kind": "SQL", "statement": "SELECT id, name FROM t WHERE id >= $1 AND (name = $2 OR $2 IS NULL) ORDER BY id",
+                        "parameters": [{ "name": "min", "type": "number", "required": true }, { "name": "name", "type": "string" }] });
+    let adhoc = store.run_query("local", &ds.id, &query, &json!({ "min": 2 }), RunLimits::default(), &me()).await.unwrap();
+    assert_eq!(serde_json::to_value(&adhoc.rows).unwrap(), json!([{ "id": 2, "name": "dos" }]));
+    let injected = store.run_query("local", &ds.id, &query, &json!({ "min": 0, "name": "x' OR '1'='1" }), RunLimits::default(), &me()).await.unwrap();
     assert!(injected.rows.is_empty());
 
     let refused = check_writes_refused(&store, &ds.id).await;

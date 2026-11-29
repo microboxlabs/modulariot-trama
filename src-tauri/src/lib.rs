@@ -100,6 +100,7 @@ pub fn run() {
             dashboard::dashboard_operation_save,
             dashboard::dashboard_operation_delete,
             dashboard::dashboard_operation_run,
+            dashboard::dashboard_query_run,
             live::live_watch,
             live::live_refresh,
             live::live_pause,

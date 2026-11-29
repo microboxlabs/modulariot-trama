@@ -739,26 +739,45 @@ impl Store {
     /// object of declared parameter values, or null. The use is recorded
     /// under `actor` on the connection and its credential.
     pub async fn run_operation(&self, tenant: &str, datasource_id: &str, id: &str, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult> {
+        let load = || Ok(self.get_operation(tenant, datasource_id, id)?.ok_or_else(|| Error::not_found("Operation not found"))?.input);
+        self.run_with(tenant, datasource_id, parameters, limits, actor, load).await
+    }
+
+    /// Runs a query body (`operations::parse_query`) that is not stored, with
+    /// the same checks, limits and records as a stored operation.
+    pub async fn run_query(&self, tenant: &str, datasource_id: &str, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult> {
+        self.run_with(tenant, datasource_id, parameters, limits, actor, || operations::parse_query(query)).await
+    }
+
+    async fn run_with(
+        &self,
+        tenant: &str,
+        datasource_id: &str,
+        parameters: &Value,
+        limits: RunLimits,
+        actor: &Actor,
+        load: impl FnOnce() -> Result<OperationInput>,
+    ) -> Result<QueryResult> {
         let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
         let ds = self.datasource_or_404(tenant, datasource_id)?;
         if ds.kind.spec().operation.is_none() {
             return Err(Error::new(ErrorKind::Unsupported, format!("Running {} operations is not supported here yet", ds.kind.spec().label)));
         }
-        let op = self.get_operation(tenant, datasource_id, id)?.ok_or_else(|| Error::not_found("Operation not found"))?;
+        let op = load()?;
         let cred_ref = ds.credential_ref.clone();
         let result = async {
-            Self::operation_fits(&ds, op.input.kind)?;
+            Self::operation_fits(&ds, op.kind)?;
             if !ds.is_active {
                 return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
             }
-            if !op.input.is_active {
+            if !op.is_active {
                 return Err(Error::new(ErrorKind::Inactive, "The operation is not active"));
             }
             let cred = self.credential_for(tenant, &ds)?;
-            self.execute(tenant, &ds, cred.as_ref(), Some((&op.input, parameters)), limits).await
+            self.execute(tenant, &ds, cred.as_ref(), Some((&op, parameters)), limits).await
         }
         .await;
-        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.input.name), result.as_ref().err(), true)?;
+        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.name), result.as_ref().err(), true)?;
         result
     }
 }
@@ -891,6 +910,41 @@ mod tests {
         assert!(s.test_draft("a", &pg, &json!({ "kind": "BEARER", "token": "t" })).await.is_err());
         assert!(s.list_datasources("a").unwrap().is_empty() && s.list_credentials("a").unwrap().is_empty());
         assert!(s.health_all("a", Subject::Connection).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn queries_run_like_stored_operations() {
+        let s = store();
+        let dir = std::env::temp_dir().join(format!("trama-adhoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("d.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (id INTEGER, name TEXT); INSERT INTO t VALUES (1, 'uno'), (2, 'dos');").unwrap();
+        let ds = s
+            .create_datasource("a", &json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": file.to_str().unwrap() } }), &me())
+            .unwrap();
+        let read = json!({ "kind": "SQL", "title": "Por id", "statement": "select id, name from t where id >= ?1 order by id", "parameters": [{ "name": "min", "type": "number", "required": true }] });
+        let rows = s.run_query("a", &ds.id, &read, &json!({ "min": 2 }), RunLimits::default(), &me()).await.unwrap();
+        assert_eq!(serde_json::to_value(&rows.rows).unwrap(), json!([{ "id": 2, "name": "dos" }]));
+        let injected = s.run_query("a", &ds.id, &read, &json!({ "min": "0 or 1=1" }), RunLimits::default(), &me()).await.unwrap_err();
+        assert_eq!(injected.kind, ErrorKind::Invalid);
+        assert!(s.run_query("a", &ds.id, &read, &json!({}), RunLimits::default(), &me()).await.is_err());
+        assert!(s.run_query("a", &ds.id, &read, &json!({ "min": 1, "other": 1 }), RunLimits::default(), &me()).await.is_err());
+        let write = json!({ "kind": "SQL", "statement": "delete from t" });
+        assert_eq!(s.run_query("a", &ds.id, &write, &Value::Null, RunLimits::default(), &me()).await.unwrap_err().stage, Some(Stage::Query));
+        let http = json!({ "kind": "HTTP_GET", "path": "rpc/f" });
+        assert_eq!(s.run_query("a", &ds.id, &http, &Value::Null, RunLimits::default(), &me()).await.unwrap_err().kind, ErrorKind::Unsupported);
+        let two = json!({ "kind": "SQL", "statement": "select 1; select 2" });
+        assert!(s.run_query("a", &ds.id, &two, &Value::Null, RunLimits::default(), &me()).await.is_err());
+        let few = RunLimits { max_rows: 1, ..Default::default() };
+        let all = json!({ "kind": "SQL", "statement": "select * from t" });
+        assert_eq!(s.run_query("a", &ds.id, &all, &Value::Null, few, &me()).await.unwrap_err().kind, ErrorKind::Limit);
+        let log = s.activity("a", Subject::Connection, &ds.id).unwrap();
+        assert!(log.iter().any(|e| e.operation.as_deref() == Some("Por id") && e.ok));
+        assert!(log.iter().any(|e| e.operation.as_deref() == Some(operations::QUERY_NAME) && !e.ok));
+        let n: i64 = rusqlite::Connection::open(&file).unwrap().query_row("select count(*) from t", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

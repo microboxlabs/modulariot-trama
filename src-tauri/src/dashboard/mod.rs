@@ -234,3 +234,17 @@ pub async fn dashboard_operation_run(
     let result = client.run_operation(&connection_id, &id, &parameters, &Actor::person()).await.map_err(|e| e.message)?;
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }
+
+#[tauri::command]
+pub async fn dashboard_query_run(
+    state: State<'_>,
+    server: String,
+    connection_id: String,
+    query: Value,
+    parameters: Value,
+    limit: Option<usize>,
+) -> Result<RunPreview, String> {
+    let client = state.client(&server)?;
+    let result = client.run_query(&connection_id, &query, &parameters, &Actor::person()).await.map_err(|e| e.message)?;
+    Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
+}

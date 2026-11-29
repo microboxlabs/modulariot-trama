@@ -95,4 +95,9 @@ impl DashboardClient {
     pub async fn run_operation(&self, connection: &str, id: &str, parameters: &Value, actor: &Actor) -> Result<QueryResult, Error> {
         self.store.run_operation(&self.tenant, connection, id, parameters, RunLimits::default(), actor).await
     }
+
+    /// `query` is a query body: kind, statement or path, declared parameters and an optional title.
+    pub async fn run_query(&self, connection: &str, query: &Value, parameters: &Value, actor: &Actor) -> Result<QueryResult, Error> {
+        self.store.run_query(&self.tenant, connection, query, parameters, RunLimits::default(), actor).await
+    }
 }
