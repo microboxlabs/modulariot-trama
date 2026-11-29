@@ -49,7 +49,7 @@ export interface RankingModel {
   missing: string | null;
 }
 
-const MOVE_NOTE_S = 4;
+const MOVE_NOTE_S = 2.5;
 
 function empty(missing: string | null, limit: number): RankingModel {
   const off = limit + 0.6;
