@@ -139,7 +139,7 @@ export function progress(f: Pick<Frame, "t" | "reduced">, since: number, seconds
   return k >= 1 ? 1 : easeCubicOut(k);
 }
 
-/** "far" below the near zoom, "mid" while one screen pixel is still more than ~1.2 world units, else "near". */
+/** "far" outside the near level, "mid" while one screen pixel is still more than ~1.2 layout units, else "near". */
 export type Detail = "far" | "mid" | "near";
 
 export function detail(f: Pick<Frame, "lod" | "px">): Detail {

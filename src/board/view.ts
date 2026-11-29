@@ -3,7 +3,7 @@ import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
-import { drawLive, HEADER_H, lodAt, syncEntry, type LiveEntry } from "./live";
+import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
 import type { NodeAction } from "./kinds/types";
@@ -1371,8 +1371,10 @@ export class BoardView {
   /** A click on the body of a node that shows tiles hands the pointer to its map. */
   private activateMap(id: string, at: Point) {
     const a = this.anim.get(id);
-    if (!a || !this.basemaps?.holds(id) || at.y - a.y.p < HEADER_H) return;
-    this.basemaps.activate(id);
+    const maps = this.basemaps;
+    const box = maps?.boxOf(id);
+    if (!a || !maps || !box || at.y - a.y.p < box.y) return;
+    maps.activate(id);
   }
 
   private onUp() {
@@ -1589,10 +1591,12 @@ export class BoardView {
     const n = this.store.get().nodes[id];
     const e = n ? this.entries.get(n.id) : undefined;
     const a = n ? this.anim.get(n.id) : undefined;
-    if (!n || !e?.kind || !e.spec || !e.reading || !a || !this.pointer || lodAt(this.cam.k) !== "near") return null;
-    const p = { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p };
-    const frame = { w: n.w, h: n.h, body: { x: 0, y: 32, w: n.w, h: n.h - 32 }, px: 1 / this.cam.k, lod: "near" as const, t: now(), dt: 0, reduced: this.reduced, hover: p, edit: this.can("attach") };
-    return { n, e: e as Required<Pick<LiveEntry, "kind" | "spec">> & LiveEntry, p, frame };
+    if (!n || !e?.kind || !e.spec || !e.reading || !a || !this.pointer || e.level !== "near") return null;
+    const k = this.cam.k;
+    const g = layoutScale(e.level, k);
+    const at = { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p };
+    const frame = frameOf({ w: n.w, h: n.h, px: 1 / k, k, level: e.level, t: now(), dt: 0, reduced: this.reduced, hover: at, edit: this.can("attach") }, g);
+    return { n, e: e as Required<Pick<LiveEntry, "kind" | "spec">> & LiveEntry, p: frame.hover!, frame, g };
   }
 
   /** Scrolls the hovered live node's content when its kind scrolls; false when the board should move instead. */
@@ -1609,7 +1613,7 @@ export class BoardView {
   private scrollLive(dy: number): boolean {
     const lf = this.hovered ? this.liveFrame(this.hovered) : null;
     if (!lf?.e.kind.scroll || this.gesture.kind !== "none") return false;
-    if (!lf.e.kind.scroll(lf.e.model, lf.e.spec, lf.frame, dy / this.cam.k)) return false;
+    if (!lf.e.kind.scroll(lf.e.model, lf.e.spec, lf.frame, dy / this.cam.k / lf.g)) return false;
     this.lastInput = now();
     this.invalidate();
     return true;
@@ -2063,9 +2067,10 @@ export class BoardView {
       this.entries.set(n.id, entry);
       const a = this.anim.get(n.id);
       const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
-      const near = lodAt(cam.k) === "near";
-      const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, { x: 0, y: HEADER_H, w, h: h - HEADER_H }, near);
-      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
+      const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
+      if (!this.thumbing) entry.level = level;
+      const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
+      const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
       if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
       return;
     }

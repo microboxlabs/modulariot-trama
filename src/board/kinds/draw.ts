@@ -148,7 +148,12 @@ export function farTitle(ctx: CanvasRenderingContext2D, text: string, f: { w: nu
   ctx.fillStyle = THEME.muted;
   ctx.textBaseline = "top";
   ctx.fillText(fit(ctx, text, f.w - pad * 2 - size), pad, pad);
-  return pad + size * 1.45;
+  return farTitleH(f.h);
+}
+
+/** Height farTitle takes in a node `h` tall. */
+export function farTitleH(h: number): number {
+  return Math.max(10, h * 0.06) + clampTo(h * 0.09, 10, 40) * 1.45;
 }
 
 /** A row of swatches and names; returns its height. */

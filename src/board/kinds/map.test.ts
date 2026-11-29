@@ -114,7 +114,10 @@ describe("map", () => {
     const s = spec({ basemap: "calles" });
     const m = map.update(null, reading([at("A", -33, -70), at("B", -34, -71)]), s, 0);
     const project = ([lon, lat]: [number, number]): [number, number] => [100 + (lon + 71) * 100, 200 + (lat + 34) * 100];
-    map.draw(fakeCtx(), m, s, frame({ underlay: { kind: "tiles", project } }));
+    const box = { x: 0, y: 32, w: 560, h: 348 };
+    map.draw(fakeCtx(), m, s, frame({ underlay: { kind: "tiles", box, project } }));
+    expect(m.drawn.find((d) => d.key === "A")).toMatchObject({ x: 200, y: 300 });
+    map.draw(fakeCtx(), m, s, frame({ lod: "far", px: 3, underlay: { kind: "tiles", box: { x: 0, y: 60, w: 560, h: 320 }, project } }));
     expect(m.drawn.find((d) => d.key === "A")).toMatchObject({ x: 200, y: 300 });
     const [w, so, e, n] = map.camera!(m)!;
     expect(w).toBeLessThan(-71);

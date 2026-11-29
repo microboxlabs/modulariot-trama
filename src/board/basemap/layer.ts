@@ -103,23 +103,24 @@ export class BasemapLayer {
     this.onChange(false);
   }
 
-  /** While drawing a live node in near view: the tiles to draw over, or why there are none. */
-  underlay(id: string, entry: LiveEntry, body: Box, near: boolean): Underlay | undefined {
+  /** While drawing a live node that is not a tile: the tiles to draw over in `body`, or why there are none. */
+  underlay(id: string, entry: LiveEntry, body: Box, shown: boolean): Underlay | undefined {
     if (entry.view.kind !== "map" || !entry.spec) return undefined;
     const spec = entry.spec as MapSpec;
     const style = styleUrl(spec.basemap, night());
     let away: Seen["away"];
     if (!style) away = "schematic";
-    else if (!near) away = "far";
+    else if (!shown) away = "far";
     const camera = entry.model ? (entry.kind?.camera?.(entry.model) ?? null) : null;
-    this.frame.set(id, { style, traffic: spec.traffic, camera, body, wanted: !!style && near && !!this.token, away });
-    if (!style || !near) return undefined;
+    this.frame.set(id, { style, traffic: spec.traffic, camera, body, wanted: !!style && shown && !!this.token, away });
+    if (!style || !shown) return undefined;
     if (!this.token) return { kind: "no_token" };
     const live = this.alive.get(id);
     if (!live?.ready || !live.shown) return undefined;
     live.body = body;
     return {
       kind: "tiles",
+      box: body,
       project: ([lon, lat]) => {
         const p = live.map.project([lon, lat]);
         return [body.x + (p.x * body.w) / live.cw, body.y + (p.y * body.h) / live.ch];
@@ -130,6 +131,12 @@ export class BasemapLayer {
   /** True when node `id` shows tiles, so the board draws it without hover lift or tilt. */
   holds(id: string): boolean {
     return !!this.alive.get(id)?.shown;
+  }
+
+  /** The node-local box the tiles of node `id` fill, while it shows them. */
+  boxOf(id: string): Box | null {
+    const live = this.alive.get(id);
+    return live?.shown ? live.body : null;
   }
 
   /** After the board drew a frame: keeps the maps within budget and places them under their nodes. */

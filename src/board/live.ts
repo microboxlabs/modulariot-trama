@@ -3,13 +3,19 @@ import { ago, type Reading } from "../live/data";
 import { THEME } from "../theme";
 import type { LiveNode, LiveView } from "./document";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
-import { fit, font, message } from "./kinds/draw";
+import { farTitleH, fit, font, message } from "./kinds/draw";
 import type { Frame, Lod, Underlay } from "./kinds/types";
 import { clamp, easeOutCubic } from "./motion";
 
 export const HEADER_H = 32;
-/** Below this zoom a live node shows its far view. */
-export const NEAR_K = 0.6;
+/** Zoom at which 12-unit text is 9 px on screen; below it a near view lays out as if seen at this zoom. */
+export const TEXT_K = 0.75;
+/** On-screen size in CSS px a near layout needs; a node smaller than this at TEXT_K needs its size at TEXT_K. */
+const NEAR_PX = { w: 260, h: 180 };
+/** Shorter on-screen side under which a view draws as blocks. */
+const TILE_PX = 90;
+/** Thresholds move by this fraction away from the current level, so a node at one does not flicker. */
+const BAND = 0.06;
 const PULSE_S = 0.9;
 
 /** The drawing state of one live node, rebuilt when its view changes and updated when its rows do. */
@@ -25,6 +31,8 @@ export interface LiveEntry {
   model: unknown;
   /** Seconds when the rows last changed. */
   changedAt: number;
+  /** Level drawn last, for hysteresis. */
+  level?: Level;
 }
 
 export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number): LiveEntry {
@@ -83,6 +91,7 @@ export interface LiveDraw {
   h: number;
   px: number;
   k: number;
+  level: Level;
   t: number;
   dt: number;
   reduced: boolean;
@@ -93,14 +102,57 @@ export interface LiveDraw {
   underlay?: Underlay;
 }
 
-export function lodAt(k: number): Lod {
-  return k >= NEAR_K ? "near" : "far";
+/** "near": full layout with header; "far": title and summary; "tile": blocks and the state dot. */
+export type Level = "tile" | "far" | "near";
+
+/** Level of a `w` x `h` node at zoom `k`, from its size on screen; `prev` adds hysteresis. */
+export function levelOf(w: number, h: number, k: number, prev?: Level): Level {
+  const sw = w * k;
+  const sh = h * k;
+  const band = (held: boolean) => (prev === undefined ? 1 : held ? 1 - BAND : 1 + BAND);
+  const m = band(prev === "near");
+  if (sw >= Math.min(NEAR_PX.w, w * TEXT_K) * m && sh >= Math.min(NEAR_PX.h, h * TEXT_K) * m) return "near";
+  return Math.min(sw, sh) >= TILE_PX * band(prev !== "tile") ? "far" : "tile";
 }
 
-export function frameOf(o: LiveDraw): Frame {
-  const lod = lodAt(o.k);
-  const body = lod === "near" ? { x: 0, y: HEADER_H, w: o.w, h: o.h - HEADER_H } : { x: 0, y: 0, w: o.w, h: o.h };
-  return { w: o.w, h: o.h, body, px: o.px, lod, t: o.t, dt: o.dt, reduced: o.reduced, hover: lod === "near" ? o.hover : null, edit: o.edit, underlay: lod === "near" ? o.underlay : undefined };
+/** World units per layout unit: above 1 when a near view lays out larger so its text stays legible. */
+export function layoutScale(level: Level, k: number): number {
+  return level === "near" && k < TEXT_K ? TEXT_K / k : 1;
+}
+
+/** Where tiles go under a map node at `level`, in world units: the body in near view, below the title in far view. */
+export function tileBox(level: Level, w: number, h: number, k: number): Box {
+  if (level !== "near") {
+    const top = farTitleH(h);
+    return { x: 0, y: top, w, h: h - top };
+  }
+  const head = HEADER_H * layoutScale(level, k);
+  return { x: 0, y: head, w, h: h - head };
+}
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/** The frame a kind draws into, in layout units; `g` is layoutScale. */
+export function frameOf(o: LiveDraw, g = layoutScale(o.level, o.k)): Frame {
+  const lod: Lod = o.level === "near" ? "near" : "far";
+  const w = o.w / g;
+  const h = o.h / g;
+  const body = lod === "near" ? { x: 0, y: HEADER_H, w, h: h - HEADER_H } : { x: 0, y: 0, w, h };
+  const hover = lod === "near" && o.hover ? { x: o.hover.x / g, y: o.hover.y / g } : null;
+  return { w, h, body, px: o.px / g, lod, t: o.t, dt: o.dt, reduced: o.reduced, hover, edit: o.edit, underlay: o.level === "tile" ? undefined : scaled(o.underlay, g) };
+}
+
+function scaled(u: Underlay | undefined, g: number): Underlay | undefined {
+  if (u?.kind !== "tiles" || g === 1) return u;
+  const b = u.box;
+  return {
+    kind: "tiles",
+    box: { x: b.x / g, y: b.y / g, w: b.w / g, h: b.h / g },
+    project: (ll) => {
+      const [x, y] = u.project(ll);
+      return [x / g, y / g];
+    },
+  };
 }
 
 function dot(ctx: CanvasRenderingContext2D, status: LiveStatus, x: number, y: number, r: number, o: LiveDraw, changedAt: number): boolean {
@@ -180,10 +232,21 @@ function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
 
 /** Draws a live node's content over its card; returns true while it animates. */
 export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: QueryState | undefined, o: LiveDraw): boolean {
-  const f = frameOf(o);
   const status = shownStatus(state);
   if (status === "sin_conexion" || o.unbound) dashedBorder(ctx, o);
-  if (o.k * 12 < 4) return drawTiny(ctx, status, o, e.changedAt);
+  if (o.level === "tile") return drawTiny(ctx, status, o, e.changedAt);
+  const g = layoutScale(o.level, o.k);
+  if (g === 1) return drawScaled(ctx, e, status, state, o, frameOf(o, g));
+  ctx.save();
+  ctx.scale(g, g);
+  try {
+    return drawScaled(ctx, e, status, state, { ...o, w: o.w / g, h: o.h / g, px: o.px / g }, frameOf(o, g));
+  } finally {
+    ctx.restore();
+  }
+}
+
+function drawScaled(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw, f: Frame): boolean {
   if (o.unbound) {
     message(ctx, "Sin consulta: conecta un nodo de consulta", 0, 0, o.w, o.h, f.lod === "far" ? clamp(o.h * 0.08, 12, 32) : 12);
     return false;
@@ -227,7 +290,8 @@ function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatu
 
 /** Clears the body to transparent so the tiled map under the canvas shows through. */
 function punch(ctx: CanvasRenderingContext2D, f: Frame) {
-  const { x, y, w, h } = f.body;
+  if (f.underlay?.kind !== "tiles") return;
+  const { x, y, w, h } = f.underlay.box;
   ctx.save();
   ctx.globalCompositeOperation = "destination-out";
   ctx.fillStyle = "#000";

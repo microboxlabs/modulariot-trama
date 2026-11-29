@@ -285,8 +285,11 @@ interface Box {
   h: number;
 }
 
-function boxOf(ctx: CanvasRenderingContext2D, s: MapSpec, f: Frame, tiles: boolean): Box {
-  if (tiles) return { ...f.body };
+function boxOf(ctx: CanvasRenderingContext2D, s: MapSpec, f: Frame, tiles: Tiles | null): Box {
+  if (tiles) {
+    if (f.lod === "far") farTitle(ctx, info.title(s), f);
+    return { ...tiles.box };
+  }
   if (f.lod === "far") {
     const top = farTitle(ctx, info.title(s), f);
     const pad = Math.max(10, f.h * 0.04);
@@ -586,6 +589,12 @@ function stateCounts(m: MapModel): Map<State, number> {
 /** Live units and, when any, how many are in each flagged state, bottom left in far view. */
 const farCountSize = (h: number, px: number) => Math.max(11 * px, Math.min(h * 0.07, 30));
 
+/** Over tiles the counts go top left, clear of the logo and attribution at the bottom. */
+function countsBox(box: Box, f: Frame): Box {
+  const pad = Math.max(10, f.h * 0.04);
+  return { x: box.x + pad, y: box.y, w: box.w, h: pad - farCountSize(f.h, f.px) * 0.2 };
+}
+
 function farCounts(ctx: CanvasRenderingContext2D, m: MapModel, box: Box, f: Frame) {
   const size = farCountSize(f.h, f.px);
   ctx.font = font(size, 650);
@@ -675,10 +684,10 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
     message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
-  const tiles: Tiles | null = f.underlay?.kind === "tiles" && f.lod === "near" ? f.underlay : null;
+  const tiles: Tiles | null = f.underlay?.kind === "tiles" ? f.underlay : null;
   const glide = !tiles && (m.lon.step(f, 3.5) || m.lat.step(f, 3.5));
   const level = detail(f);
-  const box = boxOf(ctx, s, f, !!tiles);
+  const box = boxOf(ctx, s, f, tiles);
   const geo = tiles ? null : projectionOf(m, box);
   const p: Project = tiles ? tiles.project : (ll) => geo!(ll);
   ctx.save();
@@ -697,7 +706,7 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   }
   ctx.restore();
   ctx.globalAlpha = 1;
-  if (level === "far") farCounts(ctx, m, box, f);
+  if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
   else if (geo) {
     scaleBar(ctx, geo, box, f);
     cornerNote(ctx, footNote(m, false), f);

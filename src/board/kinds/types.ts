@@ -42,8 +42,8 @@ export interface Frame {
   underlay?: Underlay;
 }
 
-/** `tiles`: projects longitude and latitude to node-local units. `no_token`: tiles were asked for and no token exists. */
-export type Underlay = { kind: "tiles"; project(lonLat: [number, number]): [number, number] } | { kind: "no_token" };
+/** `tiles`: the map's box and a projection of longitude and latitude, in node-local units. `no_token`: tiles were asked for and no token exists. */
+export type Underlay = { kind: "tiles"; box: { x: number; y: number; w: number; h: number }; project(lonLat: [number, number]): [number, number] } | { kind: "no_token" };
 
 /** Something a click on a view asks the app to do outside the canvas. */
 export type NodeAction =
