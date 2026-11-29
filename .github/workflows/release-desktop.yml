@@ -16,7 +16,7 @@ concurrency:
 env:
   NODE_VERSION: "24.22.1"
   PNPM_VERSION: "12.23.0"
-  DOWNLOAD_BASE_URL: ${{ vars.TRAMA_DOWNLOAD_BASE_URL || 'https://trama.modulariot.com/downloads' }}
+  DOWNLOAD_BASE_URL: ${{ vars.TRAMA_DOWNLOAD_BASE_URL || 'https://trama.modulariot.com/downloads/{version}' }}
   UPDATE_ENDPOINT: ${{ vars.TRAMA_UPDATE_ENDPOINT }}
   PUBKEY_PLACEHOLDER: TRAMA_UPDATER_PUBLIC_KEY_PLACEHOLDER
 
