@@ -810,7 +810,7 @@ export class BoardView {
       "wheel",
       (e) => {
         const inside = e.target instanceof Element ? e.target.closest("[data-scroll]") : null;
-        if (inside && !e.ctrlKey && !e.metaKey && inside.scrollHeight > inside.clientHeight) return;
+        if (inside && !e.ctrlKey && !e.metaKey && scrollsAlong(inside, e)) return;
         this.wheel(e);
       },
       { passive: false, signal: this.abort.signal },
@@ -1717,4 +1717,9 @@ export class BoardView {
       ctx.globalAlpha = 1;
     }
   }
+}
+
+function scrollsAlong(el: Element, e: WheelEvent): boolean {
+  const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+  return horizontal ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight;
 }

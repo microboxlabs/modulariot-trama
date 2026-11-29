@@ -45,7 +45,7 @@
 .qn-error pre { margin: 0; max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; user-select: text; -webkit-user-select: text; }
 .qn-preview { display: flex; flex-direction: column; gap: 4px; }
 .qn-preview-head { font-size: 11px; color: var(--muted); }
-.qn-table-wrap { overflow: auto; max-height: 150px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line); }
+.qn-table-wrap { overflow: auto; overscroll-behavior: contain; max-height: 150px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line); }
 .qn-table { border-collapse: collapse; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; }
 .qn-table th, .qn-table td { padding: 3px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
 .qn-table th { position: sticky; top: 0; background: var(--panel); font-weight: 600; }
