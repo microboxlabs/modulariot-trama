@@ -47,6 +47,53 @@ function derivedTarget(type: string, target: string | undefined, s: Settings | u
   return s.database ? `${s.host}:${port}/${s.database}` : `${s.host}:${port}`;
 }
 
+/** Deterministic noise in [-1, 1] for a time step, so a reading repeats the rows it already showed. */
+function noise(n: number): number {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+const STEP_MS = 10_000;
+
+type Generator = (now: number) => Record<string, unknown>[];
+
+/** Rows that grow by one point every 10 s, like a table receiving readings. */
+const GENERATORS: Record<string, Generator> = {
+  "sim-sensores/temperatura": (now) => {
+    const end = Math.floor(now / STEP_MS);
+    const rows: Record<string, unknown>[] = [];
+    for (let i = end - 90; i <= end; i++) {
+      const ts = new Date(i * STEP_MS).toISOString();
+      rows.push({ ts, sala: "Sala A", temperatura: (21 + 1.6 * Math.sin(i / 14) + 0.25 * noise(i)).toFixed(2) });
+      if (i % 9 !== 4) rows.push({ ts, sala: "Sala B", temperatura: (19.5 + 1.1 * Math.cos(i / 11) + 0.3 * noise(i + 7)).toFixed(2) });
+    }
+    return rows;
+  },
+  "sim-sensores/pedidos": (now) => {
+    const end = Math.floor(now / STEP_MS);
+    return Array.from({ length: 30 }, (_, k) => {
+      const i = end - 29 + k;
+      return { ts: new Date(i * STEP_MS).toISOString(), pedidos: Math.round(140 + 25 * Math.sin(i / 20) + 6 * noise(i)) };
+    });
+  },
+  "sim-sensores/carga": (now) => {
+    const end = Math.floor(now / STEP_MS);
+    return Array.from({ length: 5000 }, (_, k) => {
+      const i = end - 4999 + k;
+      const gap = i % 700 > 680;
+      return { minuto: new Date(i * STEP_MS).toISOString(), kw: gap ? null : (420 + 80 * Math.sin(i / 300) + 30 * Math.sin(i / 17) + 12 * noise(i)).toFixed(1) };
+    });
+  },
+};
+
+function offline(): boolean {
+  try {
+    return localStorage.getItem("trama:sim-offline") === "1";
+  } catch {
+    return false;
+  }
+}
+
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const fresh = (): Health => ({ state: "untested", useCount: 0 });
 
@@ -186,6 +233,23 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       { at: ago(90), event: "test", by: "usuario", ok: false, stage: "auth", message: "The database refused the user or password" },
       { at: ago(60 * 26), event: "run", by: "usuario", ok: true, operation: "Ventas del mes" },
     ]);
+    putCredential("sim-planta", { name: "Lector planta", kind: "USERNAME_PASSWORD", username: "lector_planta", password: "simulada" });
+    creds.get("sim-planta")!.status = "active";
+    add({
+      id: "sim-sensores",
+      name: "Sensores planta",
+      type: "POSTGRESQL",
+      target: "planta.example.com:5432/sensores",
+      settings: { host: "planta.example.com", port: 5432, database: "sensores", tls: "verify-full" },
+      credentialRef: "sim-planta",
+      origin: "local",
+      health: { state: "active", lastTestAt: ago(20), lastTestOk: true, useCount: 0 },
+    });
+    const sensor = (id: string, name: string, statement: string) =>
+      ops.set(`sim-sensores/${id}`, { id, connectionId: "sim-sensores", name, kind: "SQL", statement, parameters: [], isActive: true, isolation: { credentialScoped: true }, updatedAt: ago(30) });
+    sensor("temperatura", "Temperatura por sala", "select ts, sala, temperatura\nfrom lecturas\nwhere ts > now() - interval '15 minutes'\norder by ts");
+    sensor("pedidos", "Pedidos en curso", "select ts, pedidos\nfrom pedidos_por_intervalo\norder by ts desc\nlimit 30");
+    sensor("carga", "Carga eléctrica (14 h)", "select minuto, kw\nfrom carga\norder by minuto");
     ops.set("sim-ventas/mes", {
       id: "mes",
       connectionId: "sim-ventas",
@@ -312,10 +376,15 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
         throw new Error("The database refused the statement");
       }
-      const all = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
+      const generate = GENERATORS[`${connectionId}/${id}`] as Generator | undefined;
+      if (generate && offline()) {
+        throw Object.assign(new Error("Could not reach the database"), { stage: "tcp", kind: "upstream" });
+      }
+      const all = generate ? generate(Date.now()) : Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
       const conn = rows.get(connectionId);
       if (conn) record(conn, true, "run", { operation: op.name });
-      return { columns: Object.keys(all[0]), rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
+      const columns = [...new Set(all.flatMap((r) => Object.keys(r)))];
+      return { columns, rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
     },
   };
 }
