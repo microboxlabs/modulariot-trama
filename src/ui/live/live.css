@@ -100,3 +100,18 @@
 .palette-preview { display: block; border-radius: 10px; background: var(--canvas); }
 .board-menu { position: fixed; z-index: 40; width: 240px; }
 .board-menu .menu { position: static; animation: pop-in var(--mid) var(--ease-out); transform-origin: top left; }
+
+.qn-code { min-width: 0; user-select: text; -webkit-user-select: text; }
+.qn-inline { padding: 0 2px; font-size: inherit; }
+.sql-kw { color: #8a4b0c; font-weight: 600; }
+.sql-type { color: #2f6f8f; }
+.sql-str { color: #2f6f45; }
+.sql-num { color: #7a3fb0; }
+.sql-comment { color: var(--faint); font-style: italic; }
+.sql-quoted { color: #13273d; }
+.sql-punct { color: var(--muted); }
+:root[data-theme="night"] .sql-kw { color: #f5ae55; }
+:root[data-theme="night"] .sql-type { color: #6bb8e3; }
+:root[data-theme="night"] .sql-str { color: #86d6a3; }
+:root[data-theme="night"] .sql-num { color: #b49cf0; }
+:root[data-theme="night"] .sql-quoted { color: #e8eff7; }

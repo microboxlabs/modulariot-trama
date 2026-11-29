@@ -7,10 +7,10 @@ import type { BoardView } from "../../board/view";
 import { localServer, type Connection } from "../../dashboard/server";
 import { errorText, shownStatus, STATUS_LABEL, toFailure, type LiveClient, type LiveFailure, type QueryState } from "../../live/client";
 import { ago, cellText, profile, type Reading } from "../../live/data";
-import { indent, placeholderHint } from "../Operations";
 import { ServiceMark, StatusIcon } from "../connections/marks";
 import { compatible, operationsOf } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
+import { SqlField } from "./SqlField";
 import { differs, draftOf, drafts, partsOf, rowKey, sameDraft, type Draft, type ParamRow } from "./draft";
 
 const PROBE_ROWS = 200;
@@ -31,6 +31,8 @@ interface Props {
 interface Probe {
   reading?: Reading;
   error?: LiveFailure;
+  /** The text that ran, for the error position. */
+  text?: string;
   busy: boolean;
 }
 
@@ -43,34 +45,18 @@ function useNow(ms = 1000) {
   return now;
 }
 
-function TextField({ query, connection, draft, onDraft, onRun }: Readonly<{ query: BoardQuery; connection: Connection | undefined; draft: Draft; onDraft: (d: Draft) => void; onRun: () => void }>) {
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+function TextField({ query, connection, draft, onDraft, onRun, failure }: Readonly<{ query: BoardQuery; connection: Connection | undefined; draft: Draft; onDraft: (d: Draft) => void; onRun: () => void; failure: LiveFailure | undefined }>) {
+  if (query.kind === "SQL") return <SqlField connection={connection} text={draft.text} onText={(text) => onDraft({ ...draft, text })} onRun={onRun} failure={failure} />;
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       onRun();
-      return;
     }
-    if (e.key !== "Tab" || !(e.currentTarget instanceof HTMLTextAreaElement)) return;
-    e.preventDefault();
-    const el = e.currentTarget;
-    const next = indent(el.value, el.selectionStart, el.selectionEnd, e.shiftKey);
-    onDraft({ ...draft, text: next.text });
-    requestAnimationFrame(() => el.setSelectionRange(next.start, next.end));
   };
-  if (query.kind === "HTTP_GET") {
-    return (
-      <label className="qn-field">
-        <span>Ruta GET{connection ? `, relativa a ${connection.target}` : ""}</span>
-        <input className="mono" value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder="rpc/viajes_por_dia" />
-      </label>
-    );
-  }
   return (
     <label className="qn-field">
-      <span>Consulta SQL, una sola, de lectura</span>
-      <textarea className="mono qn-sql" data-scroll="" rows={7} value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} onKeyDown={onKeyDown}
-        spellCheck={false} autoCapitalize="off" placeholder="select ts, valor from lecturas order by ts" data-query-text="" />
-      <span className="qn-hint">Parámetros: {connection ? placeholderHint(connection.type) : "$1 o ?"}. ⌘↵ ejecuta.</span>
+      <span>Ruta GET{connection ? `, relativa a ${connection.target}` : ""}</span>
+      <input className="mono" value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder="rpc/viajes_por_dia" data-query-text="" />
     </label>
   );
 }
@@ -124,9 +110,17 @@ function Preview({ reading, live }: Readonly<{ reading: Reading; live: boolean }
   );
 }
 
-function ErrorBox({ error }: Readonly<{ error: LiveFailure }>) {
+/** Line and column of a 1-based character position in `statement`. */
+export function lineColumn(statement: string, position: number): { line: number; column: number } {
+  const before = [...statement].slice(0, position - 1).join("");
+  const lines = before.split("\n");
+  return { line: lines.length, column: [...lines.at(-1)!].length + 1 };
+}
+
+function ErrorBox({ error, statement }: Readonly<{ error: LiveFailure; statement: string }>) {
   const [copied, setCopied] = useState(false);
-  const text = errorText(error);
+  const where = error.position ? lineColumn(statement, error.position) : null;
+  const text = where ? `${errorText(error)}\nlínea ${where.line}, columna ${where.column}` : errorText(error);
   return (
     <div className="qn-error" role="alert">
       <pre data-scroll="">{text}</pre>
@@ -260,7 +254,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
         drafts.delete(nodeId);
         if (!changed) live.refresh(queryId);
       })
-      .catch((e: unknown) => setProbe({ busy: false, error: toFailure(e) }));
+      .catch((e: unknown) => setProbe({ busy: false, error: toFailure(e), text: draft.text }));
   };
 
   const commitEvery = () => {
@@ -279,6 +273,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
 
   const shown = shownReading(probe, state);
   const failure = probe.error ?? (probe.reading ? undefined : state?.error);
+  const failedText = probe.error ? (probe.text ?? "") : (query.statement ?? "");
   const options = compatible(connections, query.kind);
 
   return (
@@ -292,7 +287,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
         <span>Nombre</span>
         <input value={draft.title} maxLength={200} placeholder="Opcional, por ejemplo Temperatura por sala" onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
       </label>
-      <TextField query={query} connection={connection} draft={draft} onDraft={setDraft} onRun={run} />
+      <TextField query={query} connection={connection} draft={draft} onDraft={setDraft} onRun={run} failure={failedText === draft.text ? failure : undefined} />
       <div className="qn-links">
         <button type="button" className="link" disabled={!connection} onClick={() => setPicking(!picking)}>{picking ? "Cerrar operaciones" : "Copiar desde operación guardada…"}</button>
       </div>
@@ -313,7 +308,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
         {dirty ? "Cambios sin ejecutar · la pizarra sigue con la última consulta que corrió · " : ""}
         {scheduleText(query, state, now)}
       </p>
-      {failure && <ErrorBox error={failure} />}
+      {failure && <ErrorBox error={failure} statement={failedText} />}
       {shown && <Preview reading={shown.reading} live={shown.live} />}
     </div>
   );

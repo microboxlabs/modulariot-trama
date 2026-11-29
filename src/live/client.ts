@@ -14,6 +14,8 @@ export interface LiveFailure {
   engineCode?: string;
   message: string;
   detail?: string;
+  /** 1-based character offset of the error in the statement, when the engine gives one. */
+  position?: number;
 }
 
 /** Any run failure as the editor shows it: the runtime's shape, or a plain error from the browser build. */
@@ -21,7 +23,7 @@ export function toFailure(e: unknown): LiveFailure {
   const at = new Date().toISOString();
   if (e && typeof e === "object" && typeof (e as LiveFailure).message === "string") {
     const f = e as Partial<LiveFailure> & { message: string };
-    return { at: f.at ?? at, kind: f.kind ?? "upstream", message: f.message, ...(f.stage ? { stage: f.stage } : {}), ...(f.status ? { status: f.status } : {}), ...(f.engineCode ? { engineCode: f.engineCode } : {}), ...(f.detail ? { detail: f.detail } : {}) };
+    return { at: f.at ?? at, kind: f.kind ?? "upstream", message: f.message, ...(f.stage ? { stage: f.stage } : {}), ...(f.status ? { status: f.status } : {}), ...(f.engineCode ? { engineCode: f.engineCode } : {}), ...(f.detail ? { detail: f.detail } : {}), ...(f.position ? { position: f.position } : {}) };
   }
   return { at, kind: "upstream", message: String(e) };
 }

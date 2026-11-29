@@ -4,6 +4,8 @@ import { simulatedServer } from "../../dashboard/simulated";
 import { compatible, operationsOf } from "./catalog";
 import { differs, draftOf, partsOf } from "./draft";
 import { metaLine } from "../../board/querynode";
+import { namespaceOf, offsetOfPosition } from "./sqlSchema";
+import { lineColumn } from "./QueryEditor";
 
 describe("stored operations for a query node", () => {
   it("lists an operation saved after the first read of the same connection", async () => {
@@ -49,5 +51,28 @@ describe("query node header", () => {
   it("says the age and rows belong to the last run while the text has unrun changes", () => {
     expect(metaLine(base)).toBe("Sensores · hace 5 s · 12 filas");
     expect(metaLine({ ...base, stale: true })).toBe("Sensores · última ejecución hace 5 s · 12 filas");
+  });
+});
+
+describe("SQL editor helpers", () => {
+  const schema = {
+    readAt: "", truncated: false, defaultSchema: "public",
+    schemas: [{ name: "miot_symptoms", tables: [{ name: "MiotSymptoms", kind: "table" as const, columns: [{ name: "Treatment", type: "text" }, { name: "id", type: "bigint" }] }] }],
+  };
+
+  it("quotes mixed-case names when they are inserted, per dialect", () => {
+    const ns = namespaceOf(schema, "POSTGRESQL") as unknown as Record<string, { self: { apply?: string }; children: Record<string, { self: { apply?: string }; children: { label: string; apply?: string }[] }> }>;
+    const table = ns.miot_symptoms.children.MiotSymptoms;
+    expect(ns.miot_symptoms.self.apply).toBeUndefined();
+    expect(table.self.apply).toBe('"MiotSymptoms"');
+    expect(table.children.map((c) => c.apply)).toEqual(['"Treatment"', undefined]);
+    const my = namespaceOf(schema, "MYSQL") as unknown as typeof ns;
+    expect(my.miot_symptoms.children.MiotSymptoms.self.apply).toBeUndefined();
+  });
+
+  it("finds PostgreSQL's 1-based character position in the text", () => {
+    expect(offsetOfPosition("select nope from t", 8)).toBe(7);
+    expect(offsetOfPosition("select '😀', nope", 14)).toBe(14);
+    expect(lineColumn("select 1,\n  nope", 13)).toEqual({ line: 2, column: 3 });
   });
 });

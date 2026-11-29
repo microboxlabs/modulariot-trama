@@ -10,8 +10,15 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@fabianlars/tauri-plugin-oauth": "^2.1.0",
     "@floating-ui/react": "^0.27.20",
+    "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "2.8.3",
     "@tauri-apps/plugin-http": "^2.9.0",

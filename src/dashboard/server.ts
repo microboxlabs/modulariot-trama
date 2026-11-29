@@ -174,6 +174,14 @@ export type Subject = "connection" | "credential";
 /** The credential to test an unsaved connection with. */
 export type DraftCredential = null | { ref: string } | (CredentialInput & { name?: string });
 
+/** Tables, views and columns of a SQL connection, as dashboard-core reads them. */
+export interface DbSchema {
+  readAt: string;
+  truncated: boolean;
+  defaultSchema: string | null;
+  schemas: { name: string; tables: { name: string; kind: "table" | "view"; columns: { name: string; type: string }[] }[] }[];
+}
+
 export interface DashboardServer {
   listConnections(): Promise<Connection[]>;
   saveConnection(draft: ConnectionDraft): Promise<Connection>;
@@ -193,6 +201,8 @@ export interface DashboardServer {
   runOperation(connectionId: string, id: string, parameters: Record<string, ParameterValue>, limit?: number): Promise<RunPreview>;
   /** Runs a query body that is not stored, with the same rules as a stored operation. */
   runQuery(connectionId: string, query: QueryInput, parameters: Record<string, ParameterValue>, limit?: number): Promise<RunPreview>;
+  /** Read-only schema of a SQL connection; kept for a while unless `refresh`. */
+  connectionSchema(connectionId: string, refresh?: boolean): Promise<DbSchema>;
 }
 
 /** The datasource body of a draft, as dashboard-core takes it. */
@@ -224,6 +234,7 @@ function nativeServer(server: string): DashboardServer {
     deleteOperation: (connectionId, id) => call("dashboard_operation_delete", { connectionId, id }),
     runOperation: (connectionId, id, parameters, limit) => call("dashboard_operation_run", { connectionId, id, parameters, limit: limit ?? null }),
     runQuery: (connectionId, query, parameters, limit) => call("dashboard_query_run", { connectionId, query, parameters, limit: limit ?? null }),
+    connectionSchema: (connectionId, refresh) => call("dashboard_connection_schema", { connectionId, refresh: refresh ?? null }),
   };
 }
 

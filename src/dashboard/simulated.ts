@@ -8,6 +8,7 @@ import type {
   Credential,
   CredentialInput,
   DashboardServer,
+  DbSchema,
   Health,
   Operation,
   Origin,
@@ -99,6 +100,31 @@ function offline(): boolean {
     return false;
   }
 }
+
+const column = (name: string, type: string) => ({ name, type });
+const SIM_SCHEMA: DbSchema = {
+  readAt: new Date().toISOString(),
+  truncated: false,
+  defaultSchema: "public",
+  schemas: [
+    {
+      name: "public",
+      tables: [
+        { name: "lecturas", kind: "table", columns: [column("ts", "timestamp with time zone"), column("sala", "text"), column("temperatura", "numeric(5,2)")] },
+        { name: "pedidos_por_intervalo", kind: "view", columns: [column("ts", "timestamp with time zone"), column("pedidos", "integer")] },
+        { name: "carga", kind: "table", columns: [column("minuto", "timestamp with time zone"), column("kw", "double precision")] },
+        { name: "ventas", kind: "table", columns: [column("dia", "date"), column("total", "numeric(12,2)")] },
+      ],
+    },
+    {
+      name: "miot_symptoms",
+      tables: [
+        { name: "treatment", kind: "table", columns: [column("id", "bigint"), column("symptom", "text"), column("started_at", "timestamp with time zone")] },
+        { name: "MiotSymptoms", kind: "table", columns: [column("id", "bigint"), column("Treatment", "character varying(64)")] },
+      ],
+    },
+  ],
+};
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const fresh = (): Health => ({ state: "untested", useCount: 0 });
@@ -292,6 +318,10 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
   const run = (connectionId: string, op: Pick<Operation, "name" | "kind" | "statement" | "path"> & { parameters: { name: string; required?: boolean; const?: unknown }[] }, parameters: Record<string, unknown>, limit: number) => {
     const missing = op.parameters.find((p) => p.required && p.const === undefined && parameters[p.name] === undefined);
     if (missing) throw new Error(`"${missing.name}" is required`);
+    const unknown = op.kind === "SQL" ? /\bnope\b/i.exec(op.statement ?? "") : null;
+    if (unknown) {
+      throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream", engineCode: "42703", detail: 'column "nope" does not exist', position: [...(op.statement ?? "").slice(0, unknown.index)].length + 1 });
+    }
     if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
       throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream" });
     }
@@ -415,6 +445,12 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       const op = ops.get(`${connectionId}/${id}`);
       if (!op) throw new Error("Operation not found");
       return run(connectionId, op, parameters, limit);
+    },
+    async connectionSchema(connectionId) {
+      const conn = rows.get(connectionId);
+      if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
+      if (typeOf(conn.type).operation !== "SQL") throw Object.assign(new Error("Only SQL connections have a schema"), { kind: "unsupported" });
+      return SIM_SCHEMA;
     },
     async runQuery(connectionId, query, parameters, limit = 50) {
       const conn = rows.get(connectionId);
