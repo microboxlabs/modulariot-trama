@@ -48,7 +48,8 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "operation_list",
             "operation_save",
             "operation_run",
-            "query_run"
+            "query_run",
+            "connection_schema"
         ]
     );
     let delete = tools.iter().find(|tool| tool.name == "board_delete").unwrap();

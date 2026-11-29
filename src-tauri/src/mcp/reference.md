@@ -119,6 +119,7 @@ An operation is a stored read-only request under a connection. Boards do not use
 
 - `operation_list` lists the operations of a connection.
 - `operation_save` creates or replaces one: `name` and `parameters`, each with `name`, `type` (`string`, `number`, `boolean`), optional `required` and optional `const` (a fixed value no run can change). `HTTP_GET` takes `path` relative to the connection URL (for example `rpc/trips_by_day`). `SQL` takes one `statement`; parameters bind in declaration order as `$1, $2…` (PostgreSQL) or `?` (MySQL, MariaDB, SQLite). Cast in PostgreSQL when needed (`$1::date`).
+- `connection_schema` lists the schemas, tables, views and columns with their types of a SQL connection. Call it before you write SQL, and use the names it returns (quote mixed-case names: `"MiotSymptoms"."Treatment"`). Filter with `schema` and `table` (substrings). It answers at most 300 tables and 3,000 columns; `truncated` says some were left out. The catalog is cached for 10 minutes; pass `refresh: true` after the person changed the database.
 - `query_run` runs a statement or path that is not stored, with the same rules. Parameters are board parameters with their `value`.
 - `operation_run` runs one with parameter values. It returns `columns`, up to `limit` `rows` (default 50), `rowCount` and `truncated`. Pass `boardId` so the person sees which board used it.
 
@@ -148,6 +149,6 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `inactive` | The connection or operation is switched off. | Tell the person. |
 | `not_supported` | The connection type cannot run this operation kind here (BigQuery, or `SQL` on PostgREST). | Use the type's operation kind. |
 | `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Ask the person to fix it in Trama › Conexiones. |
-| `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
+| `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text, `position` (PostgreSQL) the 1-based character in the statement where it failed. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
 | `limit_exceeded` | The answer passed a time, row, size or column limit. | Narrow the operation with parameters or a `select` const. |
 | `busy` | 8 operations are already running. | Retry in a moment. |

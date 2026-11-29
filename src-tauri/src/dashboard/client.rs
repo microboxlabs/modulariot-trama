@@ -2,7 +2,7 @@
 //! tenant to act in. Bodies are the server's JSON; only summaries come back.
 
 pub use dashboard_core::{Actor, CredentialSummary, DataSource, Error, ErrorKind};
-use dashboard_core::{ConnectionTest, Event, Health, Operation, QueryResult, RunLimits, Store, Subject};
+use dashboard_core::{ConnectionTest, Event, Health, Operation, QueryResult, RunLimits, Schema, Store, Subject};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -99,5 +99,10 @@ impl DashboardClient {
     /// `query` is a query body: kind, statement or path, declared parameters and an optional title.
     pub async fn run_query(&self, connection: &str, query: &Value, parameters: &Value, actor: &Actor) -> Result<QueryResult, Error> {
         self.store.run_query(&self.tenant, connection, query, parameters, RunLimits::default(), actor).await
+    }
+
+    /// Tables, views and columns of a SQL connection; cached unless `refresh`.
+    pub async fn schema(&self, connection: &str, refresh: bool, actor: &Actor) -> Result<Arc<Schema>, Error> {
+        self.store.connection_schema(&self.tenant, connection, refresh, actor).await
     }
 }
