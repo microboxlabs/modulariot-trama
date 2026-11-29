@@ -49,8 +49,18 @@ export function describeLive(n: LiveNode, state: QueryState | undefined, entry?:
   return e.kind.summary(e.model, e.spec) + tail;
 }
 
-const colorOf = (s: LiveStatus) =>
-  s === "vivo" ? THEME.ok : s === "atrasado" ? THEME.accent : s === "error" || s === "falta_credencial" ? THEME.danger : THEME.faint;
+function colorOf(s: LiveStatus): string {
+  if (s === "vivo") return THEME.ok;
+  if (s === "atrasado") return THEME.accent;
+  if (s === "error" || s === "falta_credencial") return THEME.danger;
+  return THEME.faint;
+}
+
+function waitingText(status: LiveStatus, state: QueryState | undefined): string {
+  if (status === "cargando") return "Cargando…";
+  if (status === "falta_credencial") return "Falta la credencial de la conexión";
+  return state?.error?.message ?? STATUS_LABEL[status];
+}
 
 export interface LiveDraw {
   w: number;
@@ -158,9 +168,7 @@ export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: Que
     return busy;
   }
   if (!e.reading) {
-    const text =
-      status === "cargando" ? "Cargando…" : status === "falta_credencial" ? "Falta la credencial de la conexión" : (state?.error?.message ?? STATUS_LABEL[status]);
-    message(ctx, text, f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12);
+    message(ctx, waitingText(status, state), f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12);
     return busy;
   }
   ctx.save();

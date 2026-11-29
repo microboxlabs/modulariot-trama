@@ -104,7 +104,7 @@ function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now
     const points = raw.map((p) => {
       const seen = known.get(p.t);
       const entering = !seen && !!prev && p.t > lastT;
-      const point: Point = { t: p.t, v: p.v, born: seen ? seen.born : entering ? now : -Infinity, from: seen ? seen.from : carry };
+      const point: Point = seen ? { ...seen, v: p.v } : { t: p.t, v: p.v, born: entering ? now : -Infinity, from: carry };
       if (p.v !== null) carry = p.v;
       return point;
     });
@@ -358,7 +358,7 @@ function draw(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSp
   }
   const movingX = stepDomain(m.x, f);
   const moving = stepDomain(m.y, f) || movingX;
-  const entering = !f.reduced && m.series.some((sr) => sr.points.length && f.t - sr.points[sr.points.length - 1].born < ENTER_S);
+  const entering = !f.reduced && m.series.some((sr) => f.t - (sr.points.at(-1)?.born ?? -Infinity) < ENTER_S);
   if (f.lod === "far") drawFar(ctx, m, s, f);
   else drawNear(ctx, m, s, f);
   return moving || entering;

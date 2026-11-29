@@ -27,14 +27,24 @@ function coerce(p: OperationParameter, raw: string): ParameterValue | undefined 
   return s;
 }
 
-const KindIcon = ({ d }: { d: string }) => (
+function describeProbe(chosen: boolean, noConnections: boolean, ready: boolean, probe: { reading?: Reading; error?: string; busy: boolean }): string {
+  if (!chosen) return noConnections ? "Primero crea una conexión y una operación en Ajustes › Conexiones." : "";
+  if (!ready) return "Completa los parámetros obligatorios.";
+  if (probe.busy) return "Probando la consulta…";
+  if (probe.error) return probe.error;
+  if (!probe.reading) return "";
+  const n = probe.reading.rowCount;
+  return `${n} ${n === 1 ? "fila" : "filas"} · ${probe.reading.columns.length} columnas`;
+}
+
+const KindIcon = ({ d }: Readonly<{ d: string }>) => (
   <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d={d} />
   </svg>
 );
 
 /** Connection, operation, view kind and column roles for a live node, on one short form. */
-export function LiveNodeDialog({ store, view, nodeId, onClose }: Props) {
+export function LiveNodeDialog({ store, view, nodeId, onClose }: Readonly<Props>) {
   const doc = store.get();
   const editing: LiveNode | undefined = nodeId && isLive(doc.nodes[nodeId]) ? (doc.nodes[nodeId] as LiveNode) : undefined;
   const editQuery = editing ? doc.queries[editing.queryId] : undefined;
@@ -144,19 +154,7 @@ export function LiveNodeDialog({ store, view, nodeId, onClose }: Props) {
   };
 
   const title = editing ? "Columnas y etiqueta" : "Nuevo nodo vivo";
-  const probeText = !operation
-    ? connections?.length === 0
-      ? "Primero crea una conexión y una operación en Ajustes › Conexiones."
-      : ""
-    : !ready
-      ? "Completa los parámetros obligatorios."
-      : probe.busy
-        ? "Probando la consulta…"
-        : probe.error
-          ? probe.error
-          : probe.reading
-            ? `${probe.reading.rowCount} ${probe.reading.rowCount === 1 ? "fila" : "filas"} · ${probe.reading.columns.length} columnas`
-            : "";
+  const probeText = describeProbe(!!operation, connections?.length === 0, ready, probe);
 
   return (
     <Modal label={title} className="sheet live-dialog" onClose={onClose}>

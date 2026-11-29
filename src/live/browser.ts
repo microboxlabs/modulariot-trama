@@ -19,7 +19,9 @@ interface Entry {
 function failureOf(e: unknown): { status: LiveStatus; error: LiveFailure } {
   const err = e as Error & { stage?: string; kind?: string };
   const stage = err.stage;
-  const status: LiveStatus = err.kind === "credential" ? "falta_credencial" : stage === "tcp" || stage === "dns" ? "sin_conexion" : "error";
+  let status: LiveStatus = "error";
+  if (err.kind === "credential") status = "falta_credencial";
+  else if (stage === "tcp" || stage === "dns") status = "sin_conexion";
   return { status, error: { at: new Date().toISOString(), kind: err.kind ?? "upstream", stage, message: err.message ?? String(e) } };
 }
 

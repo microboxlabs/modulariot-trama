@@ -40,7 +40,7 @@ interface Props {
 }
 
 /** The query under a live node: state, name and age collapsed; details, interval and actions expanded. */
-export function QueryChip({ node, query, state, connection, operation, expanded, onToggle, store, live }: Props) {
+export function QueryChip({ node, query, state, connection, operation, expanded, onToggle, store, live }: Readonly<Props>) {
   const now = useNow();
   const status = shownStatus(state, now);
   const name = operation?.name ?? query?.operationId ?? "Consulta";
@@ -72,6 +72,9 @@ export function QueryChip({ node, query, state, connection, operation, expanded,
   const declared = (operation?.parameters ?? []).filter((p) => p.const === undefined);
   const extra = Object.keys(query?.parameters ?? {}).filter((k) => !declared.some((p) => p.name === k));
   const next = state?.nextRunAt ? Math.max(0, Math.round((Date.parse(state.nextRunAt) - now) / 1000)) : null;
+  let schedule = "";
+  if (state?.paused) schedule = " · en pausa";
+  else if (next !== null && status !== "cargando") schedule = ` · próxima en ${next} s`;
 
   return (
     <div className={expanded ? "qchip open" : "qchip"} data-node={node.id} data-status={status} onKeyDown={(e) => e.stopPropagation()}
@@ -123,7 +126,7 @@ export function QueryChip({ node, query, state, connection, operation, expanded,
               {STATUS_LABEL[status]}
               {state?.readingAt && ` · lectura ${ago(Date.parse(state.readingAt), now)}`}
               {state?.origin === "cache" && " (guardada)"}
-              {state?.paused ? " · en pausa" : next !== null && status !== "cargando" ? ` · próxima en ${next} s` : ""}
+              {schedule}
             </dd>
           </dl>
           {state?.error && (

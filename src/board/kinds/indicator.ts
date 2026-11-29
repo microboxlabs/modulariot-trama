@@ -58,13 +58,20 @@ function update(prev: IndicatorModel | null, r: Reading, s: IndicatorSpec, now: 
 
 const withUnit = (text: string, s: IndicatorSpec) => (s.unit ? `${text} ${s.unit}` : text);
 
+const SIGNS: Record<string, [string, string]> = { "1": ["▲", "+"], "-1": ["▼", "−"], "0": ["=", "±"] };
+
+function changeColor(sign: number): string {
+  if (sign === 0) return THEME.faint;
+  return sign > 0 ? THEME.okText : THEME.danger;
+}
+
 function change(m: IndicatorModel): { text: string; sign: number } | null {
   if (m.value === null || m.previous === null) return null;
   const d = m.value - m.previous;
   const sign = Math.sign(d);
-  const abs = `${d > 0 ? "+" : d < 0 ? "−" : "±"}${formatNumber(Math.abs(d), m.decimals)}`;
+  const [arrow, plus] = SIGNS[String(sign)];
   const pct = m.previous !== 0 ? ` (${formatNumber((Math.abs(d) / Math.abs(m.previous)) * 100, 1)} %)` : "";
-  return { text: `${sign > 0 ? "▲" : sign < 0 ? "▼" : "="} ${abs}${pct}`, sign };
+  return { text: `${arrow} ${plus}${formatNumber(Math.abs(d), m.decimals)}${pct}`, sign };
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec, f: Frame): boolean {
@@ -117,7 +124,7 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
   if (c) {
     const cs = far ? clamp(size * 0.28, 10, 48) : 11.5;
     ctx.font = font(cs, 600);
-    ctx.fillStyle = c.sign === 0 ? THEME.faint : c.sign > 0 ? THEME.okText : THEME.danger;
+    ctx.fillStyle = changeColor(c.sign);
     ctx.fillText(fit(ctx, far ? c.text : `${c.text} vs. lectura anterior`, b.w - pad * 2), b.x + pad, y);
   }
   if (spark) {

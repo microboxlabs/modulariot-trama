@@ -20,14 +20,14 @@ interface Props {
   onToast: (message: string) => void;
 }
 
-function Chip(props: Omit<React.ComponentProps<typeof QueryChip>, "connection" | "operation"> & { connections: ReturnType<typeof useConnections>["list"] }) {
+function Chip(props: Readonly<Omit<React.ComponentProps<typeof QueryChip>, "connection" | "operation"> & { connections: ReturnType<typeof useConnections>["list"] }>) {
   const { connections, ...rest } = props;
   const ops = useOperations(props.query?.connectionId);
   return <QueryChip {...rest} connection={connections?.find((c) => c.id === props.query?.connectionId)} operation={ops?.find((o) => o.id === props.query?.operationId)} />;
 }
 
 /** Chips, the node menu and a text list of the live nodes of the open board. */
-export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Props) {
+export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   const { list: connections } = useConnections();

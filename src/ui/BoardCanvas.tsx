@@ -13,7 +13,7 @@ interface Props {
   onToast: (message: string) => void;
 }
 
-export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast }: Props) {
+export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<BoardView | null>(null);

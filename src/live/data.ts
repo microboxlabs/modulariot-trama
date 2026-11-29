@@ -68,7 +68,9 @@ export function profile(r: Pick<Reading, "columns" | "rows">): ColumnProfile[] {
       else if (toNumber(v) !== null) numbers++;
     }
     const most = (n: number) => filled > 0 && n / filled >= 0.8;
-    const type: ColumnType = most(times) ? "time" : most(numbers) ? "number" : "text";
+    let type: ColumnType = "text";
+    if (most(times)) type = "time";
+    else if (most(numbers)) type = "number";
     return { name, type, distinct: seen.size };
   });
 }
