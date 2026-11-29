@@ -66,7 +66,10 @@ fn classify(e: sqlx::Error, secrets: &[&str], connecting: bool) -> Error {
     let redact = |s: &str| crate::audit::redact(s, secrets);
     match e {
         sqlx::Error::Database(db) => {
-            let code = db.code().map(|c| c.to_string());
+            let code = match db.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>() {
+                Some(my) => Some(my.number().to_string()),
+                None => db.code().map(|c| c.to_string()),
+            };
             let auth = code.as_deref().is_some_and(|c| AUTH_CODES.contains(&c));
             let stage = if auth {
                 Stage::Auth
@@ -393,13 +396,13 @@ async fn acquire<DB: sqlx::Database>(pool: &sqlx::Pool<DB>, waiting: &Arc<Atomic
     }
 }
 
-/// The run's result; the connection goes back to the pool only after a clean end or an error the engine reported.
+/// The run's result; the connection goes back to the pool only after a clean end or an error the engine reported other than a timeout.
 fn settle<DB: sqlx::Database, T>(mut conn: PoolConnection<DB>, outcome: std::result::Result<Result<T>, tokio::time::error::Elapsed>, timeout: Duration) -> Result<T> {
     let result = match outcome {
         Ok(r) => r.map_err(|e| server_timeout(e, timeout)),
         Err(_) => Err(timed_out("The database", timeout)),
     };
-    if result.as_ref().is_err_and(|e| e.code.is_none()) {
+    if result.as_ref().is_err_and(|e| e.code.is_none() || e.stage == Some(Stage::Timeout)) {
         conn.close_on_drop();
     }
     result

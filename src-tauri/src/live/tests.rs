@@ -257,6 +257,7 @@ impl Cluster {
             .args(["-h", "127.0.0.1", "-p", &self.port.to_string(), "-U", "trama_test", "-d", "postgres", "-tAq", "-c", statement])
             .output()
             .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
@@ -368,6 +369,8 @@ struct Scripted {
     most: Mutex<HashMap<String, usize>>,
     limits: Mutex<Vec<Duration>>,
     busy_done: Mutex<bool>,
+    /// Pool size of every connection; 0 is the default.
+    size: Mutex<usize>,
 }
 
 impl Scripted {
@@ -409,6 +412,13 @@ impl Source for ScriptedSource {
             }
             Ok(super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": text }).as_object().unwrap().clone()], at: super::now(), row_count: 1, truncated: false })
         })
+    }
+
+    fn concurrency(&self, _: &str) -> usize {
+        match *self.0.size.lock().unwrap() {
+            0 => dashboard_core::DEFAULT_CONCURRENCY,
+            n => n,
+        }
     }
 }
 
@@ -498,6 +508,64 @@ async fn runs_wait_in_line_per_connection_and_never_overlap_on_one_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_smaller_pool_admits_no_new_run_until_the_runs_fit() {
+    let dir = temp("resize");
+    let (script, sink, poller) = scripted(&dir);
+    *script.size.lock().unwrap() = 2;
+    let (a, b, c, d) = (sql("e", "ok 800"), sql("e", "ok 801"), sql("e", "ok 802"), sql("e", "ok 803"));
+    poller.watch(many(&[("ka", &a), ("kb", &b), ("kc", &c)], None)).unwrap();
+    let queued = sink.until(0, "a queued run", |u| u.queued).await.key;
+    *script.size.lock().unwrap() = 1;
+    poller.watch(many(&[("ka", &a), ("kb", &b), ("kc", &c), ("kd", &d)], None)).unwrap();
+    for key in ["ka", "kb", "kc"].into_iter().filter(|k| *k != queued) {
+        sink.until(0, "the first runs", |u| u.key == key && u.status == Status::Vivo).await;
+    }
+    {
+        let now = script.now.lock().unwrap().get("conn:e").copied().unwrap_or(0);
+        script.most.lock().unwrap().insert("conn:e".into(), now);
+    }
+    for key in [queued.as_str(), "kd"] {
+        sink.until(0, "the queued runs", |u| u.key == key && u.status == Status::Vivo).await;
+    }
+    assert_eq!(script.most("conn:e"), 1, "one run at a time once the pool shrank");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_run_follows_edits_made_while_it_waited() {
+    let dir = temp("requeue");
+    let (script, sink, poller) = scripted(&dir);
+    *script.size.lock().unwrap() = 1;
+    let (a, b) = (sql("f", "ok 600"), sql("f", "ok 601"));
+    poller.watch(many(&[("ka", &a), ("kb", &b)], None)).unwrap();
+    let first = sink.until(0, "a queued run", |u| u.queued).await;
+    let (running, waiting) = if first.key == "ka" { ("kb", "ka") } else { ("ka", "kb") };
+    let watched = |paused_key: &str, every: u64| {
+        let node = |key: &str, q: &Query| Watched { key: key.into(), query: q.clone(), every_seconds: every, timeout_seconds: None, visible: true, paused: key == paused_key };
+        WatchRequest { board: board(), page_visible: true, queries: vec![node("ka", &a), node("kb", &b)] }
+    };
+    poller.watch(watched(waiting, 300)).unwrap();
+    let done = sink.until(0, "the running query's end", |u| u.key == running && u.status == Status::Vivo).await;
+    assert_eq!(done.every_seconds, 300, "the end of a run reports the interval set while it ran");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let paused_text = if waiting == "ka" { "ok 600" } else { "ok 601" };
+    assert_eq!(script.most(paused_text), 0, "a query paused while it waited does not start");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manual_refresh_of_a_paused_query_retries_after_a_busy_store() {
+    let dir = temp("busymanual");
+    let (_, sink, poller) = scripted(&dir);
+    poller.watch(watch_query("k1", &sql("c", "busy-once 0"), true, true)).unwrap();
+    poller.refresh("k1");
+    sink.until(0, "a queued run", |u| u.queued).await;
+    let live = sink.until(0, "the retried refresh", |u| u.status == Status::Vivo && rows(u) == 1).await;
+    assert!(live.paused && !live.queued);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_query_runs_with_its_own_time_limit_and_takes_a_reading_from_the_editor() {
     let dir = temp("limits");
     let (script, sink, poller) = scripted(&dir);
@@ -508,9 +576,15 @@ async fn a_query_runs_with_its_own_time_limit_and_takes_a_reading_from_the_edito
     poller.watch(many(&[("k1", &q)], Some(500))).unwrap();
     poller.refresh("k1");
     sink.until(0, "the clamped limit", |u| u.timeout_seconds == 120).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    for _ in 0..60 {
+        if script.limits.lock().unwrap().contains(&Duration::from_secs(120)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let limits = script.limits.lock().unwrap().clone();
     assert_eq!(limits[0], Duration::from_secs(90));
+    assert!(limits.contains(&Duration::from_secs(120)), "a run after the edit uses the clamped limit: {limits:?}");
     assert!(limits.iter().all(|l| *l <= Duration::from_secs(120)));
 
     let reading = super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "editor" }).as_object().unwrap().clone()], at: super::now(), row_count: 1, truncated: false };
