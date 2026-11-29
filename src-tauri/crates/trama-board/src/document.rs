@@ -1,0 +1,302 @@
+//! Checks a board document (`miot-board` v5, see `src/board/document.ts`) received
+//! from a client, and extracts what a server runs and serves from it.
+
+use crate::assets;
+use crate::live::{Parameter, Query, DEFAULT_TIMEOUT_S, MAX_INTERVAL_S, MAX_QUERIES, MAX_TIMEOUT_S, MIN_INTERVAL_S, MIN_TIMEOUT_S};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const FORMAT: &str = "miot-board";
+pub const VERSION: u64 = 5;
+pub const MAX_NODES: usize = 5_000;
+pub const MAX_EDGES: usize = 10_000;
+pub const MAX_FRAMES: usize = 1_000;
+pub const MAX_TITLE: usize = 200;
+pub const MAX_ID: usize = 128;
+const TOP: [&str; 11] = ["format", "version", "id", "title", "nodes", "edges", "frames", "queries", "createdAt", "updatedAt", "archivedAt"];
+
+/// Why a document was refused: `field` is a JSON path such as `queries.q_1.refresh`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Invalid {
+    pub field: String,
+    pub message: String,
+}
+
+fn invalid(field: impl Into<String>, message: impl Into<String>) -> Invalid {
+    Invalid { field: field.into(), message: message.into() }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoardQuery {
+    pub query: Query,
+    pub every_seconds: u64,
+    pub timeout_seconds: u64,
+    pub paused: bool,
+}
+
+/// A checked document and what it uses.
+#[derive(Debug, Clone)]
+pub struct Board {
+    pub id: String,
+    pub title: String,
+    pub queries: BTreeMap<String, BoardQuery>,
+    pub connection_ids: BTreeSet<String>,
+    pub assets: BTreeSet<String>,
+    pub has_map: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawRefresh {
+    every_seconds: f64,
+    #[serde(default)]
+    timeout_seconds: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawQuery {
+    connection_id: String,
+    kind: String,
+    #[serde(default)]
+    statement: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    parameters: Vec<Parameter>,
+    refresh: RawRefresh,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    paused: bool,
+    #[serde(default)]
+    legacy: Option<Value>,
+}
+
+pub fn is_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= MAX_ID && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.') && s.as_bytes()[0].is_ascii_alphanumeric()
+}
+
+fn object<'a>(doc: &'a Map<String, Value>, field: &str, max: usize) -> Result<&'a Map<String, Value>, Invalid> {
+    let map = doc.get(field).and_then(Value::as_object).ok_or_else(|| invalid(field, "Debe ser un objeto"))?;
+    if map.len() > max {
+        return Err(invalid(field, format!("Tiene más de {max} elementos")));
+    }
+    for key in map.keys() {
+        if !is_id(key) {
+            return Err(invalid(format!("{field}.{key}"), "Identificador no válido"));
+        }
+    }
+    Ok(map)
+}
+
+fn whole(n: f64, field: &str, min: u64, max: u64) -> Result<u64, Invalid> {
+    if n.fract() != 0.0 || n < min as f64 || n > max as f64 {
+        return Err(invalid(field, format!("Debe ser un entero de {min} a {max}")));
+    }
+    Ok(n as u64)
+}
+
+fn rect(item: &Map<String, Value>, field: &str) -> Result<(), Invalid> {
+    for k in ["x", "y", "w", "h"] {
+        if !item.get(k).and_then(Value::as_f64).is_some_and(f64::is_finite) {
+            return Err(invalid(format!("{field}.{k}"), "Debe ser un número"));
+        }
+    }
+    Ok(())
+}
+
+fn same_id(item: &Map<String, Value>, key: &str, field: &str) -> Result<(), Invalid> {
+    if item.get("id").and_then(Value::as_str) != Some(key) {
+        return Err(invalid(format!("{field}.id"), "Debe ser igual a su clave"));
+    }
+    Ok(())
+}
+
+fn query(key: &str, raw: &Value) -> Result<BoardQuery, Invalid> {
+    let field = format!("queries.{key}");
+    let q: RawQuery = serde_json::from_value(raw.clone()).map_err(|e| invalid(&field, format!("Consulta no válida: {e}")))?;
+    if q.legacy.is_some() {
+        return Err(invalid(&field, "La consulta guarda una operación antigua; ábrela en Trama para actualizarla"));
+    }
+    if !is_id(&q.connection_id) {
+        return Err(invalid(format!("{field}.connectionId"), "Identificador no válido"));
+    }
+    let every = whole(q.refresh.every_seconds, &format!("{field}.refresh.everySeconds"), MIN_INTERVAL_S, MAX_INTERVAL_S)?;
+    let timeout = match q.refresh.timeout_seconds {
+        Some(t) => whole(t, &format!("{field}.refresh.timeoutSeconds"), MIN_TIMEOUT_S, MAX_TIMEOUT_S)?,
+        None => DEFAULT_TIMEOUT_S,
+    };
+    for p in &q.parameters {
+        let fits = match (p.kind.as_str(), &p.value) {
+            (_, None) => true,
+            ("string", Some(Value::String(_))) | ("boolean", Some(Value::Bool(_))) => true,
+            ("number", Some(Value::Number(_))) => true,
+            _ => false,
+        };
+        if !fits {
+            return Err(invalid(format!("{field}.parameters.{}", p.name), "El valor no es del tipo declarado"));
+        }
+    }
+    let query = Query { connection_id: q.connection_id, kind: q.kind, statement: q.statement, path: q.path, parameters: q.parameters, title: q.title };
+    let (body, values) = query.body();
+    let op = dashboard_core::operations::parse_query(&body).map_err(|e| invalid(&field, e.message))?;
+    dashboard_core::operations::resolve_values(&op, &values).map_err(|e| invalid(&field, e.message))?;
+    Ok(BoardQuery { query, every_seconds: every, timeout_seconds: timeout, paused: q.paused })
+}
+
+/// `asset:<name>` references in a note's text. Text that only looks like one still counts.
+fn note_assets(text: &str, out: &mut BTreeSet<String>) {
+    for (i, _) in text.match_indices("asset:") {
+        let rest = &text[i + 6..];
+        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.')).unwrap_or(rest.len());
+        let name = rest[..end].trim_end_matches('.');
+        if assets::valid_name(name) {
+            out.insert(name.to_string());
+        }
+    }
+}
+
+pub fn check(doc: &Value) -> Result<Board, Invalid> {
+    let doc = doc.as_object().ok_or_else(|| invalid("", "El documento debe ser un objeto"))?;
+    if let Some(k) = doc.keys().find(|k| !TOP.contains(&k.as_str())) {
+        return Err(invalid(k.as_str(), "Campo desconocido"));
+    }
+    if doc.get("format").and_then(Value::as_str) != Some(FORMAT) || doc.get("version").and_then(Value::as_u64) != Some(VERSION) {
+        return Err(invalid("format", format!("Debe ser una pizarra {FORMAT} v{VERSION}")));
+    }
+    let id = doc.get("id").and_then(Value::as_str).filter(|s| is_id(s)).ok_or_else(|| invalid("id", "Identificador no válido"))?;
+    let title = doc.get("title").and_then(Value::as_str).ok_or_else(|| invalid("title", "Debe ser texto"))?;
+    if title.chars().count() > MAX_TITLE {
+        return Err(invalid("title", format!("Tiene más de {MAX_TITLE} caracteres")));
+    }
+    for k in ["createdAt", "updatedAt"] {
+        if !doc.get(k).is_some_and(Value::is_string) {
+            return Err(invalid(k, "Debe ser una fecha ISO-8601"));
+        }
+    }
+    let nodes = object(doc, "nodes", MAX_NODES)?;
+    let edges = object(doc, "edges", MAX_EDGES)?;
+    let frames = object(doc, "frames", MAX_FRAMES)?;
+    let raw_queries = object(doc, "queries", MAX_QUERIES)?;
+
+    let mut queries = BTreeMap::new();
+    for (key, raw) in raw_queries {
+        queries.insert(key.clone(), query(key, raw)?);
+    }
+    let mut used = BTreeSet::new();
+    let mut found = BTreeSet::new();
+    let mut has_map = false;
+    for (key, raw) in nodes {
+        let field = format!("nodes.{key}");
+        let n = raw.as_object().ok_or_else(|| invalid(&field, "Debe ser un objeto"))?;
+        same_id(n, key, &field)?;
+        rect(n, &field)?;
+        if !n.get("z").and_then(Value::as_f64).is_some_and(f64::is_finite) {
+            return Err(invalid(format!("{field}.z"), "Debe ser un número"));
+        }
+        let kind = n.get("kind").and_then(Value::as_str).ok_or_else(|| invalid(format!("{field}.kind"), "Debe ser texto"))?;
+        let spec = n.get("spec").and_then(Value::as_object).ok_or_else(|| invalid(format!("{field}.spec"), "Debe ser un objeto"))?;
+        match kind {
+            "query" => {
+                let q = n.get("queryId").and_then(Value::as_str).ok_or_else(|| invalid(format!("{field}.queryId"), "Falta la consulta"))?;
+                if !queries.contains_key(q) {
+                    return Err(invalid(format!("{field}.queryId"), "La consulta no existe en la pizarra"));
+                }
+                used.insert(q.to_string());
+            }
+            "live" => {
+                let view = n.get("view").and_then(Value::as_object).ok_or_else(|| invalid(format!("{field}.view"), "Falta la vista"))?;
+                let vk = view.get("kind").and_then(Value::as_str).ok_or_else(|| invalid(format!("{field}.view.kind"), "Debe ser texto"))?;
+                if !view.get("spec").is_some_and(Value::is_object) {
+                    return Err(invalid(format!("{field}.view.spec"), "Debe ser un objeto"));
+                }
+                has_map |= vk == "map";
+            }
+            "note" => {
+                if let Some(text) = spec.get("text").and_then(Value::as_str) {
+                    note_assets(text, &mut found);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (key, raw) in edges {
+        let field = format!("edges.{key}");
+        let e = raw.as_object().ok_or_else(|| invalid(&field, "Debe ser un objeto"))?;
+        same_id(e, key, &field)?;
+        for end in ["from", "to"] {
+            if !e.get(end).and_then(Value::as_str).is_some_and(|n| nodes.contains_key(n)) {
+                return Err(invalid(format!("{field}.{end}"), "El nodo no existe en la pizarra"));
+            }
+        }
+    }
+    for (key, raw) in frames {
+        let field = format!("frames.{key}");
+        let f = raw.as_object().ok_or_else(|| invalid(&field, "Debe ser un objeto"))?;
+        same_id(f, key, &field)?;
+        rect(f, &field)?;
+        if !f.get("title").is_some_and(Value::is_string) {
+            return Err(invalid(format!("{field}.title"), "Debe ser texto"));
+        }
+    }
+    if let Some(unused) = queries.keys().find(|k| !used.contains(*k)) {
+        return Err(invalid(format!("queries.{unused}"), "Ningún nodo de consulta la usa"));
+    }
+    let connection_ids = queries.values().map(|q| q.query.connection_id.clone()).collect();
+    Ok(Board { id: id.to_string(), title: title.to_string(), queries, connection_ids, assets: found, has_map })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn board() -> Value {
+        json!({
+            "format": "miot-board", "version": 5, "id": "b_1", "title": "Planta",
+            "createdAt": "2026-11-29T10:00:00Z", "updatedAt": "2026-11-29T10:00:00Z",
+            "nodes": {
+                "n_q": { "id": "n_q", "kind": "query", "x": 0, "y": 0, "w": 280, "h": 56, "z": 1, "spec": {}, "queryId": "q_1" },
+                "n_v": { "id": "n_v", "kind": "live", "x": 400, "y": 0, "w": 300, "h": 200, "z": 2, "spec": {}, "view": { "kind": "map", "spec": {} } },
+                "n_t": { "id": "n_t", "kind": "note", "x": 0, "y": 300, "w": 200, "h": 100, "z": 3, "spec": { "text": "![x](asset:0123456789abcdef0123456789abcdef.png)" } }
+            },
+            "edges": { "e_1": { "id": "e_1", "from": "n_q", "to": "n_v" } },
+            "frames": {},
+            "queries": { "q_1": { "connectionId": "c-1", "kind": "SQL", "statement": "select $1::int as v", "parameters": [{ "name": "p", "type": "number", "value": 2 }], "refresh": { "everySeconds": 30, "timeoutSeconds": 10 } } }
+        })
+    }
+
+    #[test]
+    fn extracts_queries_connections_assets_and_maps() {
+        let b = check(&board()).unwrap();
+        assert_eq!(b.title, "Planta");
+        assert_eq!(b.connection_ids.iter().collect::<Vec<_>>(), ["c-1"]);
+        assert_eq!(b.assets.iter().collect::<Vec<_>>(), ["0123456789abcdef0123456789abcdef.png"]);
+        assert!(b.has_map);
+        let q = &b.queries["q_1"];
+        assert_eq!((q.every_seconds, q.timeout_seconds, q.paused), (30, 10, false));
+    }
+
+    #[test]
+    fn refuses_broken_documents() {
+        let refused = |edit: &dyn Fn(&mut Value)| {
+            let mut doc = board();
+            edit(&mut doc);
+            check(&doc).unwrap_err().field
+        };
+        assert_eq!(refused(&|d| d["version"] = json!(4)), "format");
+        assert_eq!(refused(&|d| d["extra"] = json!(1)), "extra");
+        assert_eq!(refused(&|d| d["nodes"]["n_q"]["queryId"] = json!("q_x")), "nodes.n_q.queryId");
+        assert_eq!(refused(&|d| d["edges"]["e_1"]["to"] = json!("n_x")), "edges.e_1.to");
+        assert_eq!(refused(&|d| d["queries"]["q_1"]["refresh"]["everySeconds"] = json!(1)), "queries.q_1.refresh.everySeconds");
+        assert_eq!(refused(&|d| d["queries"]["q_1"]["refresh"]["timeoutSeconds"] = json!(500)), "queries.q_1.refresh.timeoutSeconds");
+        assert_eq!(refused(&|d| d["queries"]["q_1"]["legacy"] = json!({ "operationId": "o" })), "queries.q_1");
+        assert_eq!(refused(&|d| d["queries"]["q_1"]["statement"] = json!("")), "queries.q_1");
+        assert_eq!(refused(&|d| d["queries"]["q_1"]["parameters"][0]["value"] = json!("dos")), "queries.q_1.parameters.p");
+        assert_eq!(refused(&|d| d["queries"]["q_1"]["unknown"] = json!(true)), "queries.q_1");
+        assert_eq!(refused(&|d| d["queries"]["q_2"] = d["queries"]["q_1"].clone()), "queries.q_2");
+        assert_eq!(refused(&|d| d["nodes"]["n_q"]["x"] = json!("0")), "nodes.n_q.x");
+        assert_eq!(refused(&|d| d["nodes"]["../x"] = json!({})), "nodes.../x");
+    }
+}

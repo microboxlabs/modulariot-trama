@@ -5674,8 +5674,21 @@ dependencies = [
  "tauri-plugin-opener",
  "tempfile",
  "tokio",
+ "trama-board",
  "walkdir",
  "zip",
+]
+
+[[package]]
+name = "trama-board"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dashboard-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tokio",
 ]
 
 [[package]]

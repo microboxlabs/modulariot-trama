@@ -11,9 +11,9 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use client::Actor;
 use connections::{Connection, Credential, Guard, SaveInput};
-use dashboard_core::{ConnectionTest, Event, Operation, QueryResult, Store, Subject};
-use serde::Serialize;
-use serde_json::{json, Map, Value};
+use dashboard_core::{ConnectionTest, Event, Operation, Store, Subject};
+
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 pub const LOCAL: &str = "local";
@@ -121,29 +121,7 @@ fn subject(s: &str) -> Result<Subject, String> {
     }
 }
 
-/// The first `limit` rows of a run and the column names of all of them, in order of first appearance.
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct RunPreview {
-    pub columns: Vec<String>,
-    pub rows: Vec<Map<String, Value>>,
-    pub row_count: usize,
-    pub truncated: bool,
-}
-
-pub fn preview(result: QueryResult, limit: usize) -> RunPreview {
-    let mut columns: Vec<String> = Vec::new();
-    for row in &result.rows {
-        for key in row.keys() {
-            if !columns.contains(key) {
-                columns.push(key.clone());
-            }
-        }
-    }
-    let row_count = result.rows.len();
-    let rows: Vec<_> = result.rows.into_iter().take(limit).collect();
-    RunPreview { columns, truncated: rows.len() < row_count, rows, row_count }
-}
+use trama_board::live::{preview, RunPreview};
 
 type State<'a> = tauri::State<'a, Dashboard>;
 
@@ -271,12 +249,12 @@ pub async fn dashboard_query_run(
     timeout_seconds: Option<u64>,
     live_key: Option<String>,
     live: tauri::State<'_, crate::live::Live>,
-) -> Result<RunPreview, crate::live::Failure> {
-    let client = state.client(&server).map_err(|e| crate::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
-    let limits = crate::live::limits(timeout_seconds);
-    let result = client.run_query(&connection_id, &query, &parameters, limits, &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
-    if let Some(key) = live_key.filter(|k| !k.is_empty() && k.len() <= crate::live::MAX_KEY) {
-        live.0.seed(&key, crate::live::reading_of(result.clone()));
+) -> Result<RunPreview, trama_board::live::Failure> {
+    let client = state.client(&server).map_err(|e| trama_board::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let limits = trama_board::live::limits(timeout_seconds);
+    let result = client.run_query(&connection_id, &query, &parameters, limits, &Actor::person()).await.map_err(|e| trama_board::live::Failure::from_error(&e))?;
+    if let Some(key) = live_key.filter(|k| !k.is_empty() && k.len() <= trama_board::live::MAX_KEY) {
+        live.0.seed(&key, trama_board::live::reading_of(result.clone()));
     }
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }
@@ -287,8 +265,8 @@ pub async fn dashboard_connection_schema(
     server: String,
     connection_id: String,
     refresh: Option<bool>,
-) -> Result<dashboard_core::Schema, crate::live::Failure> {
-    let client = state.client(&server).map_err(|e| crate::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
-    let schema = client.schema(&connection_id, refresh.unwrap_or(false), &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
+) -> Result<dashboard_core::Schema, trama_board::live::Failure> {
+    let client = state.client(&server).map_err(|e| trama_board::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let schema = client.schema(&connection_id, refresh.unwrap_or(false), &Actor::person()).await.map_err(|e| trama_board::live::Failure::from_error(&e))?;
     Ok((*schema).clone())
 }

@@ -69,6 +69,7 @@ struct Inner {
     entries: Mutex<HashMap<String, Entry>>,
     slots: Mutex<HashMap<String, (usize, Arc<Semaphore>)>>,
     all: Arc<Semaphore>,
+    runtime: tokio::runtime::Handle,
 }
 
 pub struct Poller {
@@ -117,10 +118,15 @@ fn unwanted(rx: &watch::Receiver<Config>) -> bool {
 }
 
 impl Poller {
-    /// `min_s` is the shortest interval a query may ask for.
-    pub fn new(source: Arc<dyn Source>, sink: Arc<dyn Sink>, cache: Cache, min_s: u64) -> Self {
-        let inner = Inner { source, sink, cache, min_s, entries: Mutex::default(), slots: Mutex::default(), all: Arc::new(Semaphore::new(MAX_RUNNING)) };
+    /// `min_s` is the shortest interval a query may ask for. Query tasks run on `runtime`.
+    pub fn new(runtime: tokio::runtime::Handle, source: Arc<dyn Source>, sink: Arc<dyn Sink>, cache: Cache, min_s: u64) -> Self {
+        let inner = Inner { source, sink, cache, min_s, entries: Mutex::default(), slots: Mutex::default(), all: Arc::new(Semaphore::new(MAX_RUNNING)), runtime };
         Self { inner: Arc::new(inner) }
+    }
+
+    /// Queries with a task, including ones finishing a run after they stopped being watched.
+    pub fn tasks(&self) -> usize {
+        lock(&self.inner.entries).len()
     }
 }
 
@@ -216,7 +222,7 @@ impl Inner {
                 if changed || s.written.is_none_or(|w| w.elapsed() > REWRITE_AFTER) {
                     if let Some(r) = &s.reading {
                         if let Err(e) = self.cache.write(key, r) {
-                            eprintln!("Trama live cache: {e}");
+                            eprintln!("live cache: {e}");
                         }
                     }
                     s.written = Some(Instant::now());
@@ -348,7 +354,7 @@ impl Transport for Poller {
             fresh.push(view(&key, &lock(&shared), Some(&cfg), true));
             let (tx, rx) = watch::channel(cfg);
             let refresh = Arc::new(Notify::new());
-            tauri::async_runtime::spawn(self.inner.clone().run(key.clone(), rx, refresh.clone(), shared.clone(), last));
+            self.inner.runtime.spawn(self.inner.clone().run(key.clone(), rx, refresh.clone(), shared.clone(), last));
             entries.insert(key, Entry { tx, refresh, shared });
         }
         Ok(fresh)
@@ -373,7 +379,7 @@ impl Transport for Poller {
 
     fn seed(&self, key: &str, reading: Reading) {
         if let Err(e) = self.inner.cache.write(key, &reading) {
-            eprintln!("Trama live cache: {e}");
+            eprintln!("live cache: {e}");
         }
         let entries = lock(&self.inner.entries);
         let Some(e) = entries.get(key) else { return };

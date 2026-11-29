@@ -3,41 +3,12 @@
 
 use crate::attachments::Attachments;
 use crate::projects::{board_path, Projects, BOARDS};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-pub const MAX_BYTES: usize = 10 * 1024 * 1024;
-const EXTS: [&str; 5] = ["png", "jpg", "gif", "webp", "svg"];
-const HASH_LEN: usize = 32;
-
-/// The stored extension for these bytes, or None when they are not an image Trama shows.
-pub fn kind_of(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Some("png");
-    }
-    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        return Some("jpg");
-    }
-    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return Some("gif");
-    }
-    if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Some("webp");
-    }
-    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
-    let head = head.trim_start_matches('\u{feff}').trim_start();
-    if head.starts_with('<') && head.contains("<svg") {
-        return Some("svg");
-    }
-    None
-}
-
-pub fn valid_name(name: &str) -> bool {
-    let Some((stem, ext)) = name.split_once('.') else { return false };
-    stem.len() == HASH_LEN && stem.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) && EXTS.contains(&ext)
-}
+pub use trama_board::assets::{kind_of, valid_name, MAX_BYTES};
+use trama_board::assets::name_of;
 
 /// The asset folder of a board; refuses invalid board ids.
 pub fn dir(root: &Path, board: &str) -> Result<PathBuf, String> {
@@ -64,9 +35,7 @@ pub fn write(root: &Path, board: &str, bytes: &[u8]) -> Result<String, String> {
     if bytes.len() > MAX_BYTES {
         return Err(format!("La imagen pesa más de {} MB.", MAX_BYTES / 1_048_576));
     }
-    let ext = kind_of(bytes).ok_or("El archivo no es una imagen PNG, JPEG, WebP, GIF o SVG.")?;
-    let hash: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
-    let name = format!("{}.{ext}", &hash[..HASH_LEN]);
+    let name = name_of(bytes).ok_or("El archivo no es una imagen PNG, JPEG, WebP, GIF o SVG.")?;
     let path = file(root, board, &name)?;
     if path.is_file() {
         return Ok(name);

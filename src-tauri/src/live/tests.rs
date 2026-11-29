@@ -2,9 +2,10 @@
 //! always, and a throwaway PostgreSQL cluster when TRAMA_TEST_LIVE_PG=1 and
 //! `initdb`, `pg_ctl` and `psql` are on PATH.
 
-use super::cache::Cache;
-use super::poller::Poller;
-use super::{run_on, BoardRef, Origin, Query, RunFuture, Sink, Source, Status, Transport, Update, WatchRequest, Watched};
+use super::run_on;
+use trama_board::live::cache::Cache;
+use trama_board::live::poller::Poller;
+use trama_board::live::{BoardRef, Origin, Query, RunFuture, Sink, Source, Status, Transport, Update, WatchRequest, Watched};
 use crate::dashboard::client::Actor;
 use crate::dashboard::connections::{self, CredentialChange, SaveInput};
 use crate::dashboard::{Dashboard, Local};
@@ -108,7 +109,7 @@ async fn a_new_interval_is_sent_with_the_next_run_moved() {
     let conn = connection(&state, "SQLITE", json!({ "path": file.to_str().unwrap() }), CredentialChange::None);
     let query = sql(&conn, "select v from t");
     let sink = Arc::new(Collect::default());
-    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
     let every = |s: u64| {
         let mut r = watch_query("k1", &query, true, false);
         r.queries.iter_mut().for_each(|q| q.every_seconds = s);
@@ -145,7 +146,7 @@ async fn sqlite_query_streams_caches_and_keeps_data_when_it_fails() {
     let query = sql(&conn, "select ts, v from t order by ts");
 
     let sink = Arc::new(Collect::default());
-    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
     let first = poller.watch(watch_query("k1", &query, true, false)).unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!((first[0].status, first[0].origin, first[0].reading.is_none()), (Status::Cargando, Origin::None, true));
@@ -180,7 +181,7 @@ async fn sqlite_query_streams_caches_and_keeps_data_when_it_fails() {
     let kept = poller.read("k1").unwrap();
     assert_eq!((kept.status, rows(&kept)), (Status::Atrasado, 3), "rows from before stay, marked late");
 
-    let reopened = Poller::new(Arc::new(Direct(state.clone())), Arc::new(Collect::default()), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let reopened = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), Arc::new(Collect::default()), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
     let cached = reopened.watch(watch_query("k1", &query, false, false)).unwrap();
     assert_eq!((cached[0].status, cached[0].origin, rows(&cached[0])), (Status::Atrasado, Origin::Cache, 3));
 
@@ -197,7 +198,7 @@ async fn sqlite_query_streams_caches_and_keeps_data_when_it_fails() {
 fn cache_stays_within_its_limits() {
     let dir = temp("cache");
     let cache = Cache::new(dir.clone(), 1 << 20, 3);
-    let reading = |n: usize| super::Reading { columns: vec!["v".into()], rows: (0..n).map(|i| json!({ "v": i }).as_object().unwrap().clone()).collect(), at: super::now(), row_count: n, truncated: false };
+    let reading = |n: usize| trama_board::live::Reading { columns: vec!["v".into()], rows: (0..n).map(|i| json!({ "v": i }).as_object().unwrap().clone()).collect(), at: trama_board::live::now(), row_count: n, truncated: false };
     for i in 0..5 {
         cache.write(&format!("key-{i}"), &reading(i + 1)).unwrap();
         std::thread::sleep(Duration::from_millis(20));
@@ -304,7 +305,7 @@ async fn postgres_query_receives_rows_then_goes_offline_with_cached_data() {
 
     let sink = Arc::new(Collect::default());
     let cache_dir = dir.join("cache");
-    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(cache_dir.clone(), 1 << 20, 10), 1);
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), sink.clone(), Cache::new(cache_dir.clone(), 1 << 20, 10), 1);
     poller.watch(watch_query("k1", &query, true, false)).unwrap();
     let live = sink.until(0, "two rows", |u| u.status == Status::Vivo && rows(u) == 2).await;
     assert_eq!(number(&live.reading.as_ref().unwrap().rows[0]["valor"]), 20.10, "numeric arrives as text");
@@ -330,7 +331,7 @@ async fn postgres_query_receives_rows_then_goes_offline_with_cached_data() {
 
     let bound = Query {
         statement: Some("select valor from lecturas where valor > $1::numeric order by ts".into()),
-        parameters: vec![super::Parameter { name: "min".into(), kind: "number".into(), required: true, value: Some(json!(20.5)) }],
+        parameters: vec![trama_board::live::Parameter { name: "min".into(), kind: "number".into(), required: true, value: Some(json!(20.5)) }],
         ..query.clone()
     };
     let mark = sink.len();
@@ -407,7 +408,7 @@ impl Source for ScriptedSource {
                 e.stage = Some(dashboard_core::Stage::Timeout);
                 return Err(e);
             }
-            Ok(super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": text }).as_object().unwrap().clone()], at: super::now(), row_count: 1, truncated: false })
+            Ok(trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": text }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false })
         })
     }
 }
@@ -415,7 +416,7 @@ impl Source for ScriptedSource {
 fn scripted(dir: &Path) -> (Arc<Scripted>, Arc<Collect>, Poller) {
     let script = Arc::new(Scripted::default());
     let sink = Arc::new(Collect::default());
-    let poller = Poller::new(Arc::new(ScriptedSource(script.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(ScriptedSource(script.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
     (script, sink, poller)
 }
 
@@ -458,7 +459,7 @@ async fn a_busy_store_queues_the_run_without_counting_a_failure() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_or_failed_run_keeps_the_cached_rows() {
     let dir = temp("slowcache");
-    let reading = super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "antes" }).as_object().unwrap().clone()], at: "2026-11-29T08:00:00.000Z".into(), row_count: 1, truncated: false };
+    let reading = trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "antes" }).as_object().unwrap().clone()], at: "2026-11-29T08:00:00.000Z".into(), row_count: 1, truncated: false };
     Cache::new(dir.join("cache"), 1 << 20, 10).write("k1", &reading).unwrap();
     let (_, sink, poller) = scripted(&dir);
     let first = poller.watch(watch_query("k1", &sql("c", "timeout 600"), true, false)).unwrap();
@@ -513,7 +514,7 @@ async fn a_query_runs_with_its_own_time_limit_and_takes_a_reading_from_the_edito
     assert_eq!(limits[0], Duration::from_secs(90));
     assert!(limits.iter().all(|l| *l <= Duration::from_secs(120)));
 
-    let reading = super::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "editor" }).as_object().unwrap().clone()], at: super::now(), row_count: 1, truncated: false };
+    let reading = trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "editor" }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false };
     let mark = sink.len();
     poller.seed("k1", reading.clone());
     let seeded = sink.until(mark, "the editor's rows", |u| u.reading.as_ref().is_some_and(|r| r.rows[0]["v"] == "editor")).await;
@@ -539,7 +540,7 @@ async fn postgres_statement_stops_at_its_own_limit_and_leaves_no_backend() {
     let state = store(&dir);
     let conn = connection(&state, "POSTGRESQL", settings, credential);
     let sink = Arc::new(Collect::default());
-    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
     let fast = sql(&conn, "select 1 as v");
     let two = sql(&conn, "select 2 as v, pg_sleep(2)::text as z");
     let slow = sql(&conn, "select 3 as v, pg_sleep(30)::text as z");
@@ -578,7 +579,7 @@ async fn postgres_runs_reuse_a_pool_of_the_connection_size() {
     let conn = connection(&state, "POSTGRESQL", settings, credential);
     let client = state.client("local").unwrap();
     let sink = Arc::new(Collect::default());
-    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
     let q = |n: u32| sql(&conn, &format!("select {n} as v, pg_sleep(0.4)::text as z"));
     let (a, b, c, d) = (q(1), q(2), q(3), q(4));
     poller.watch(many(&[("a", &a), ("b", &b), ("c", &c), ("d", &d)], None)).unwrap();
