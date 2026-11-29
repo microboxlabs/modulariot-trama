@@ -1,15 +1,12 @@
 import { line } from "d3-shape";
 import { FONT, THEME } from "../../theme";
+import { categorical } from "./color";
 
 export const font = (size: number, weight = 500) => `${weight} ${size}px ${FONT}`;
 
-const EXTRA_DAY = ["#2f7fb0", "#8a5cc2"];
-const EXTRA_NIGHT = ["#6bb8e3", "#b49cf0"];
-
-export function seriesColor(i: number): string {
-  const night = document.documentElement.dataset.theme === "night";
-  const list = [THEME.brandInk, THEME.accent, THEME.ok, ...(night ? EXTRA_NIGHT : EXTRA_DAY)];
-  return list[i % list.length];
+/** Brand ink for a single series; the validated categorical palette when there are several. */
+export function seriesColor(i: number, count: number): string {
+  return count <= 1 ? THEME.brandInk : categorical(i);
 }
 
 /** Centered muted text, for empty and failed states. */
