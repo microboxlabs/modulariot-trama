@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { detectRoles, type Reading } from "../../live/data";
 import { info as beeswarm } from "./beeswarm.info";
 import { info as graph } from "./graph.info";
+import { info as matrix } from "./matrix.info";
 import { info as map } from "./map.info";
 import { kind as heatmap } from "./heatmap";
 import { kind as indicator } from "./indicator";
@@ -40,6 +41,7 @@ const SLOTS: Slot[] = [
   lazy(sankey, () => import("./sankey")),
   lazy(graph, () => import("./graph")),
   eager(table),
+  lazy(matrix, () => import("./matrix")),
   lazy(map, () => import("./map")),
 ];
 const byId = new Map(SLOTS.map((s) => [s.info.id, s]));

@@ -122,6 +122,23 @@ const inventario: Generator = (now) => {
   return rows;
 };
 
+const AREAS = ["Planta A", "Planta B", "Bodega", "Patio", "Oficinas", "Taller"];
+
+/** 1,200 devices in six areas; a few change state each step, a handful drop out and come back. */
+const estadoEquipos: Generator = (now) => {
+  const i = stepOf(now);
+  const rows: Row[] = [];
+  for (let d = 0; d < 1200; d++) {
+    if ((d * 13 + Math.floor(i / 7)) % 211 === 0) continue;
+    const load = 45 + 20 * Math.sin(i / 9 + d * 0.37) + 12 * noise(i * 1200 + d) + (d % 97 === 11 ? 30 : 0);
+    let estado = "normal";
+    if (load >= 84) estado = "crítico";
+    else if (load >= 72) estado = "aviso";
+    rows.push({ equipo: `EQ-${String(d + 1).padStart(4, "0")}`, area: AREAS[d % 6], carga: Math.round(load), estado, ts: iso(i) });
+  }
+  return rows;
+};
+
 const TOWNS: [number, number][] = [
   [-71.62, -33.04], [-70.65, -33.45], [-70.74, -34.17], [-71.24, -34.98], [-71.66, -35.43],
   [-72.1, -36.6], [-73.05, -36.83], [-72.33, -37.47], [-71.25, -32.4], [-70.6, -32.83],
@@ -169,6 +186,7 @@ export const VIEW_GENERATORS: Record<string, Generator> = {
   consumo_linea: consumo,
   lecturas_sensor: lecturasPorSensor,
   inventario,
+  estado_equipos: estadoEquipos,
   posiciones_flota: posiciones,
 };
 
@@ -180,6 +198,7 @@ export const VIEW_TABLES: Record<string, RegExp> = {
   consumo_linea: /from\s+consumo_por_linea\b/,
   lecturas_sensor: /from\s+lecturas_por_sensor\b/,
   inventario: /from\s+inventario\b/,
+  estado_equipos: /from\s+estado_equipos\b/,
   posiciones_flota: /from\s+posiciones_flota\b/,
 };
 
@@ -194,6 +213,7 @@ export const VIEW_SCHEMA = [
   { name: "consumo_por_linea", kind: "view" as const, columns: [column("ts", T), column("linea", "text"), column("kw", "numeric(8,1)")] },
   { name: "lecturas_por_sensor", kind: "view" as const, columns: [column("sensor", "text"), column("ts", T), column("valor", "numeric(6,1)")] },
   { name: "inventario", kind: "table" as const, columns: [column("bodega", "text"), column("categoria", "text"), column("producto", "text"), column("unidades", "integer")] },
+  { name: "estado_equipos", kind: "view" as const, columns: [column("equipo", "text"), column("area", "text"), column("carga", "integer"), column("estado", "text"), column("ts", T)] },
   { name: "posiciones_flota", kind: "view" as const, columns: [column("unidad", "text"), column("lat", "double precision"), column("lon", "double precision"), column("velocidad", "integer"), column("estado", "text"), column("ts", T)] },
 ];
 
@@ -206,5 +226,6 @@ export const VIEW_OPERATIONS: [id: string, name: string, statement: string][] = 
   ["consumo_linea", "Consumo por línea", "select ts, linea, kw\nfrom consumo_por_linea\norder by ts"],
   ["lecturas_sensor", "Lecturas por sensor", "select sensor, ts, valor\nfrom lecturas_por_sensor\norder by ts"],
   ["inventario", "Inventario por bodega", "select bodega, categoria, producto, unidades\nfrom inventario"],
+  ["estado_equipos", "Estado de equipos", "select equipo, area, carga, estado, ts\nfrom estado_equipos"],
   ["posiciones_flota", "Posiciones de la flota", "select unidad, lat, lon, velocidad, estado, ts\nfrom posiciones_flota"],
 ];
