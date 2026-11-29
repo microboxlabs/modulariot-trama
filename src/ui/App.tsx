@@ -340,12 +340,14 @@ function Workspace({
     const view = viewRef.current;
     setPalette(null);
     if (!view) return;
-    if (entry.id === NOTE_ID) return view.addNoteAt(request.at ?? view.center());
-    if (!entry.view) return void newLive(null, request.at);
+    if (entry.id === NOTE_ID) {
+      view.addNoteAt(request.at ?? view.center());
+      return;
+    }
     const source = request.queryNodeId ?? (request.at ? null : view.selectedQueryNode());
-    const node = source ? storeRef.current?.get().nodes[source] : undefined;
-    if (!node || !isQueryNode(node)) return void newLive(entry.id, request.at);
-    view.addView(node.id, newView(entry.id, live.state(node.queryId)?.reading));
+    const node = source && entry.view ? storeRef.current?.get().nodes[source] : undefined;
+    if (node && isQueryNode(node)) view.addView(node.id, newView(entry.id, live.state(node.queryId)?.reading));
+    else newLive(entry.view ? entry.id : null, request.at).catch((e: unknown) => console.error("palette", e));
   }, [live, newLive]);
   useEffect(() => {
     if (!boards.length) return;
