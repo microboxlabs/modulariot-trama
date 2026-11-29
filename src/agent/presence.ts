@@ -271,3 +271,9 @@ export class PresenceHub {
     this.listeners.clear();
   }
 }
+
+/** Feeds the hub with the native side's events; desktop only. */
+export async function listenForPresence(hub: PresenceHub): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<PresenceEvent>("agent-presence", (e) => hub.event(e.payload));
+}

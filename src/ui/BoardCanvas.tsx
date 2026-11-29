@@ -4,10 +4,14 @@ import { BoardView } from "../board/view";
 import type { LiveClient } from "../live/client";
 import { LiveLayer } from "./live/LiveLayer";
 import type { PaletteState } from "./live/ComponentPalette";
+import type { PresenceHub } from "../agent/presence";
 
 interface Props {
   store: BoardStore;
   live: LiveClient;
+  presence: PresenceHub;
+  following: boolean;
+  onFollowChange: (on: boolean) => void;
   onZoom: (percent: number) => void;
   viewRef: React.RefObject<BoardView | null>;
   onEditLive: (nodeId: string) => void;
@@ -15,7 +19,7 @@ interface Props {
   onPalette: (request: PaletteState) => void;
 }
 
-export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast, onPalette }: Readonly<Props>) {
+export function BoardCanvas({ store, live, presence, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<BoardView | null>(null);
@@ -38,6 +42,22 @@ export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast,
   useEffect(() => {
     if (view) view.onPalette = onPalette;
   }, [view, onPalette]);
+
+  useEffect(() => {
+    if (!view) return;
+    view.setPresence(presence);
+    const off = presence.subscribe(() => view.redraw());
+    return () => {
+      off();
+      view.setPresence(null);
+    };
+  }, [view, presence]);
+
+  useEffect(() => {
+    if (!view) return;
+    view.onFollowChange = onFollowChange;
+    view.setFollow(following);
+  }, [view, following, onFollowChange]);
 
   useEffect(() => {
     viewRef.current?.setStore(store);

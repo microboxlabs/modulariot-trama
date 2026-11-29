@@ -401,6 +401,9 @@ const AGENT_APPS: Record<string, AppId> = {
   Cursor: "cursor",
 };
 
+/** The display name `agentName` gives an app's MCP client. */
+export const agentForApp = (id: AppId): string => Object.keys(AGENT_APPS).find((name) => AGENT_APPS[name] === id) ?? appInfo(id).name;
+
 /** App for an agent display name from `agentName`, when it is one Trama knows. */
 export const appForAgent = (name: string): AppId | null => AGENT_APPS[name] ?? null;
 

@@ -345,7 +345,27 @@ kbd {
 .agent-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent-undo { height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; color: var(--ink); background: var(--hover); flex: none; }
 .agent-undo:hover { background: var(--active); }
-.agent-status:not(:has(.agent-undo)) { padding-right: 12px; }
+.agent-status { position: relative; padding: 0 4px 0 4px; }
+.agent-status.compact { align-self: flex-end; }
+.agent-main { display: flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 8px; border-radius: 14px; color: inherit; font: inherit; }
+.agent-main:hover { background: var(--hover); }
+.agent-follow { height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1px var(--line); flex: none; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
+.agent-follow:hover { background: var(--hover); color: var(--ink); }
+.agent-follow.on { color: var(--accentText); box-shadow: inset 0 0 0 1px var(--accentRing); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.agent-history {
+  position: absolute; left: 0; bottom: calc(100% + 8px); width: min(380px, calc(100vw - 32px));
+  margin: 0; padding: 6px; list-style: none; border-radius: 12px;
+  background: var(--card); box-shadow: var(--float); animation: rise-up var(--fast) var(--ease-out);
+}
+.agent-history.empty { padding: 10px 12px; color: var(--muted); }
+.agent-history button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 8px; text-align: left; font-size: 12.5px; color: var(--ink); }
+.agent-history button:hover { background: var(--hover); }
+.agent-history-when { color: var(--muted); white-space: nowrap; flex: none; }
+.agent-history-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-elsewhere {
+  align-self: center; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 10px; border-radius: 16px;
+  background: var(--card); box-shadow: var(--float); font-size: 12.5px; color: var(--ink); animation: rise-up var(--mid) var(--ease-out);
+}
 
 .toast {
   position: absolute; left: 50%; top: 60px; transform: translateX(-50%);

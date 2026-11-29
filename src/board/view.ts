@@ -1,4 +1,4 @@
-import { FONT, THEME, THEME_EVENT } from "../theme";
+import { THEME, THEME_EVENT } from "../theme";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
@@ -55,6 +55,9 @@ import {
   strokeRoute,
 } from "./paint";
 import type { BoardStore } from "./store";
+import { AgentLayer, strokePartial } from "./agentlayer";
+import { planPlayback, type Playback, type PlayStep } from "../agent/playback";
+import type { PresenceHub } from "../agent/presence";
 
 export interface PerfStats {
   renders: number;
@@ -84,9 +87,9 @@ const PASTE_STEP = 24;
 
 const FOLLOW_QUIET_S = 2.5;
 const FOLLOW_PAD = 120;
-const MARK_HOLD_S = 6;
-const MARK_FADE_S = 0.6;
-const MARK_BUSY_S = 2;
+const TRAIL_FRAME_MS = 120;
+const FOLLOW_EDGE = 60;
+const FOLLOW_SMALL_PX = 90;
 const DROP_FROM = 80;
 const DROP_S = 0.9;
 const SPLASH_S = 0.55;
@@ -152,15 +155,6 @@ interface Ghost {
   removedAt: number;
 }
 
-interface AgentMark {
-  label: string;
-  x: Spring1;
-  y: Spring1;
-  tx: number;
-  ty: number;
-  at: number;
-}
-
 interface TextLayout {
   key: string;
   lines: string[];
@@ -221,7 +215,12 @@ export class BoardView {
   private resizeObserver: ResizeObserver;
   private abort = new AbortController();
   private lastInput = -Infinity;
-  private mark: AgentMark | null = null;
+  private agents: AgentLayer;
+  private following = true;
+  private followSeq = 0;
+  private trailTimer = 0;
+  /** The person moved the camera, so the view stopped following the agent. */
+  onFollowChange: ((on: boolean) => void) | null = null;
   private drops = new Map<string, { at: number; landed: boolean }>();
   private splashes: { x: number; y: number; at: number }[] = [];
   private live: LiveClient | null = null;
@@ -261,12 +260,24 @@ export class BoardView {
     this.ctx = canvas.getContext("2d")!;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     this.reduced = motion.matches;
-    motion.addEventListener("change", (e) => (this.reduced = e.matches), {
+    motion.addEventListener("change", (e) => {
+      this.reduced = e.matches;
+      this.agents.reduced = e.matches;
+    }, {
       signal: this.abort.signal,
     });
     window.addEventListener(THEME_EVENT, () => this.invalidate(), { signal: this.abort.signal });
     const offLogo = onLogoLoad(() => this.invalidate());
     this.abort.signal.addEventListener("abort", offLogo);
+    this.agents = new AgentLayer(
+      {
+        rectOf: (id) => this.rectOf(id),
+        view: () => ({ x: this.cam.x, y: this.cam.y, k: this.cam.k, w: this.w, h: this.h }),
+        onAct: (step) => this.onAct(step),
+      },
+      () => this.invalidate(),
+    );
+    this.agents.reduced = this.reduced;
     this.editor = this.createEditor();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -285,7 +296,7 @@ export class BoardView {
     this.hoveredEdge = null;
     this.gesture = { kind: "none" };
     this.ghosts = [];
-    this.mark = null;
+    this.agents.clear();
     this.drops.clear();
     this.splashes = [];
     this.anim.clear();
@@ -305,6 +316,7 @@ export class BoardView {
     for (const id of Object.keys(doc.edges)) this.edgeBorn.set(id, this.reduced ? -Infinity : t + 0.2);
     this.unsubscribe = store.subscribe(() => {
       this.syncAnim();
+      if (this.agents.stale(this.store.get())) this.finishRuns(this.agents.fastForward(now()));
       this.invalidate();
     });
     this.fit(false);
@@ -327,6 +339,7 @@ export class BoardView {
     this.editor.remove();
     cancelAnimationFrame(this.raf);
     clearTimeout(this.flowTimer);
+    clearTimeout(this.trailTimer);
   }
 
   fit(animate = true) {
@@ -430,20 +443,131 @@ export class BoardView {
     this.invalidate();
   }
 
-  /** Shows a small labelled marker where the agent last worked. */
-  pointAgent(label: string, ids: string[]) {
-    const nodes = this.store.get().nodes;
-    const box = bounds(ids.map((id) => nodes[id]).filter((n): n is BoardNode => !!n));
-    if (!box) return;
-    const tx = box.x + box.w;
-    const ty = box.y + box.h;
-    const t = now();
-    if (!this.mark || this.reduced || t - this.mark.at > MARK_HOLD_S) {
-      this.mark = { label, x: { p: tx, v: 0 }, y: { p: ty, v: 0 }, tx, ty, at: t };
-    } else {
-      Object.assign(this.mark, { label, tx, ty, at: t });
+  /** The agents to draw, from the app's presence hub. */
+  setPresence(hub: PresenceHub | null) {
+    this.agents.setHub(hub);
+    this.invalidate();
+  }
+
+  /** Keeps the agent's work in view; the person moving the camera turns it off. */
+  setFollow(on: boolean) {
+    if (this.following === on) return;
+    this.following = on;
+    this.followSeq = on ? -1 : (this.agents.focus?.seq ?? 0);
+    this.onFollowChange?.(on);
+  }
+
+  private manualCamera() {
+    this.setFollow(false);
+  }
+
+  /**
+   * Plays an agent's patch back on the board, already applied to the store: each change
+   * is held at its old look until the agent's cursor reaches it, then tweened in.
+   */
+  playAgent(key: string, before: BoardDoc, order: string[], summary: string): Playback {
+    const after = this.store.get();
+    const pb = planPlayback(before, after, order, this.reduced);
+    const t0 = now();
+    const done = pb.steps.length === 1 ? pb.steps[0].done : summary;
+    this.finishRuns(this.agents.start(key, pb, t0, { before, after }, done));
+    for (const s of pb.steps) {
+      const at = t0 + s.act;
+      if (s.kind === "create" && s.nodeId) {
+        const a = this.anim.get(s.nodeId);
+        if (a) a.born = at;
+      } else if (s.kind === "delete") {
+        for (const g of this.ghosts) if (g.node.id === s.nodeId) g.removedAt = at;
+      } else if (s.kind === "connect" && s.edgeId) this.edgeBorn.set(s.edgeId, -Infinity);
     }
     this.invalidate();
+    return pb;
+  }
+
+  /** Playbacks cut short: everything they still held shows its final state now. */
+  private finishRuns(runs: { pb: Playback }[]) {
+    const t = now();
+    for (const r of runs) for (const s of r.pb.steps) this.settleStep(s, t);
+  }
+
+  private settleStep(s: PlayStep, t: number) {
+    if (s.kind === "create" && s.nodeId) {
+      const a = this.anim.get(s.nodeId);
+      if (a && a.born > t) a.born = t - ENTER_S;
+    } else if (s.kind === "delete") {
+      for (const g of this.ghosts) if (g.node.id === s.nodeId && g.removedAt > t) g.removedAt = t - EXIT_S;
+    }
+  }
+
+  /** A step's change started showing: flash a node's editor and keep it in view when following. */
+  private onAct(step: PlayStep) {
+    if (!step.nodeId) return;
+    if (step.pulse && this.overlay) {
+      const el = this.overlay.querySelector<HTMLElement>(`:scope > [data-node="${CSS.escape(step.nodeId)}"]`);
+      if (el && !this.reduced) {
+        el.classList.remove("agent-flash");
+        requestAnimationFrame(() => el.classList.add("agent-flash"));
+      }
+    }
+  }
+
+  /** Moves the camera to an agent's cursor. */
+  flyToAgent(key: string) {
+    const p = this.agents.cursorOf(key);
+    if (p) this.flyToRect({ x: p.x - 120, y: p.y - 80, w: 240, h: 160 }, true);
+  }
+
+  /** Moves the camera to some nodes, as when the person picks an entry of the agent's history. */
+  flyToNodes(ids: string[]) {
+    const nodes = this.store.get().nodes;
+    const box = bounds(ids.map((id) => nodes[id]).filter((n): n is BoardNode => !!n));
+    if (box) this.flyToRect(box, true);
+  }
+
+  /**
+   * Brings a rectangle into view with a gentle move: only when it is off screen or too small
+   * to read, never zooming in more than twice at once nor past 100 %.
+   */
+  private flyToRect(r: Rect, always: boolean) {
+    if (!this.w) return;
+    const k0 = this.cam.k;
+    const pad = FOLLOW_EDGE;
+    const fitK = Math.min((this.w - pad * 2) / r.w, (this.h - pad * 2) / r.h);
+    const sx = this.cam.x + r.x * k0;
+    const sy = this.cam.y + r.y * k0;
+    const inside = sx >= pad && sy >= pad && sx + r.w * k0 <= this.w - pad && sy + r.h * k0 <= this.h - pad;
+    const small = r.w * k0 < FOLLOW_SMALL_PX && r.h * k0 < FOLLOW_SMALL_PX;
+    if (inside && !small && !always) return;
+    let k = k0;
+    if (fitK < k0) k = fitK;
+    else if (small) k = Math.min(1, k0 * 2, fitK);
+    k = clamp(k, MIN_K, MAX_K);
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    this.zoomTarget = null;
+    this.vel = { x: 0, y: 0 };
+    if (this.reduced) {
+      this.flight = null;
+      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
+      this.onZoom(Math.round(k * 100));
+    } else {
+      const from = this.toWorld(this.w / 2, this.h / 2);
+      this.flight = planFlight([from.x, from.y, this.w / k0], [cx, cy, this.w / k], now());
+    }
+    this.invalidate();
+  }
+
+  private followAgent() {
+    const f = this.agents.focus;
+    if (!this.following || !f || f.seq === this.followSeq || this.interacting()) return;
+    this.followSeq = f.seq;
+    this.flyToRect(f.rect, false);
+  }
+
+  /** A node or ghost as drawn now. */
+  private rectOf(id: string): Rect | null {
+    const a = this.anim.get(id) ?? this.ghosts.find((g) => g.node.id === id)?.anim;
+    return a ? animRect(a) : null;
   }
 
   private visibleNodes(): BoardNode[] {
@@ -595,6 +719,7 @@ export class BoardView {
   }
 
   zoomBy(factor: number) {
+    this.manualCamera();
     this.zoomAt(this.w / 2, this.h / 2, factor);
   }
 
@@ -895,6 +1020,7 @@ export class BoardView {
 
   private gestureStart(e: Event) {
     e.preventDefault();
+    this.manualCamera();
     this.stopCamera();
     this.gestureK = this.cam.k;
   }
@@ -909,6 +1035,7 @@ export class BoardView {
 
   private wheel(e: WheelEvent) {
     e.preventDefault();
+    this.manualCamera();
     this.lastInput = now();
     const p = this.local(e);
     let lines = 1;
@@ -937,7 +1064,13 @@ export class BoardView {
     this.down = p;
     c.setPointerCapture(e.pointerId);
 
+    const agent = e.button === 0 ? this.agents.indicatorAt(p) : null;
+    if (agent) {
+      this.flyToAgent(agent);
+      return;
+    }
     if (e.button === 1 || (e.button === 0 && this.space)) {
+      this.manualCamera();
       this.gesture = { kind: "pan", x: p.x, y: p.y, t: performance.now() };
       c.style.cursor = "grabbing";
       return;
@@ -963,6 +1096,8 @@ export class BoardView {
 
     const node = topHit(this.sorted(), w);
     if (node) {
+      const cut = this.agents.cancel(node.id);
+      if (cut) this.settleStep(cut, now());
       if (e.shiftKey) {
         if (this.selected.has(node.id)) this.selected.delete(node.id);
         else this.selected.add(node.id);
@@ -1345,7 +1480,8 @@ export class BoardView {
     const t = now();
     let busy = this.stepCamera(dt, t);
     busy = this.stepNodes(dt, t) || busy;
-    busy = this.stepMark(dt, t) || busy;
+    busy = this.agents.step(dt, t) || busy;
+    this.followAgent();
     busy = this.stepDrops(t) || busy;
     const t0 = performance.now();
     this.draw(t);
@@ -1357,9 +1493,15 @@ export class BoardView {
     if (busy) this.invalidate();
     else {
       this.lastTick = 0;
+      if (this.agents.slow && !this.trailTimer) this.trailTimer = window.setTimeout(this.trailFrame, TRAIL_FRAME_MS);
       if (this.flowNeed === "idle" && !this.flowTimer) this.flowTimer = window.setTimeout(this.idleFrame, IDLE_FRAME_MS);
     }
   }
+
+  private readonly trailFrame = () => {
+    this.trailTimer = 0;
+    this.invalidate();
+  };
 
   private readonly idleFrame = () => {
     this.flowTimer = 0;
@@ -1397,7 +1539,7 @@ export class BoardView {
       return { rect: { x: s.x + g.dx, y: s.y + g.dy, w: n.w, h: n.h }, held: true };
     }
     if (g.kind === "resize" && g.id === n.id) return { rect: g.rect, held: true };
-    return { rect: n, held: false };
+    return { rect: this.agents.held(n.id, now()) ?? n, held: false };
   }
 
   private stepNodes(dt: number, t: number): boolean {
@@ -1477,60 +1619,6 @@ export class BoardView {
     ctx.globalAlpha = 1;
   }
 
-  private stepMark(dt: number, t: number): boolean {
-    const m = this.mark;
-    if (!m) return false;
-    if (t - m.at > MARK_HOLD_S + MARK_FADE_S) {
-      this.mark = null;
-      return true;
-    }
-    if (this.reduced) {
-      m.x = { p: m.tx, v: 0 };
-      m.y = { p: m.ty, v: 0 };
-    } else {
-      stepSpring(m.x, m.tx, SETTLE_SPRING, dt);
-      stepSpring(m.y, m.ty, SETTLE_SPRING, dt);
-    }
-    return true;
-  }
-
-  private drawMark(t: number) {
-    const m = this.mark;
-    if (!m) return;
-    const { ctx, cam, dpr } = this;
-    const fade = clamp((MARK_HOLD_S + MARK_FADE_S - (t - m.at)) / MARK_FADE_S, 0, 1);
-    const sx = cam.x + m.x.p * cam.k;
-    const sy = cam.y + m.y.p * cam.k;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = THEME.accent;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(sx + 4, sy + 13);
-    ctx.lineTo(sx + 7, sy + 8);
-    ctx.lineTo(sx + 13, sy + 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.font = `600 11.5px ${FONT}`;
-    const busy = !this.reduced && t - m.at < MARK_BUSY_S;
-    const tw = ctx.measureText(m.label).width + (busy ? 20 : 0);
-    ctx.beginPath();
-    ctx.roundRect(sx + 10, sy + 12, tw + 16, 22, 11);
-    ctx.fill();
-    ctx.fillStyle = THEME.onAccent;
-    ctx.textBaseline = "middle";
-    ctx.fillText(m.label, sx + 18, sy + 23.5);
-    if (busy) {
-      for (let i = 0; i < 3; i++) {
-        ctx.globalAlpha = fade * (0.35 + 0.65 * Math.max(0, Math.sin(t * 7 - i * 0.8)));
-        ctx.beginPath();
-        ctx.arc(sx + 10 + tw - 6 + i * 5, sy + 23, 1.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
-
   private settle(from: number, to: number, rate: number, dt: number, eps = 0.002) {
     if (this.reduced) return to;
     const next = approach(from, to, rate, dt);
@@ -1551,6 +1639,7 @@ export class BoardView {
 
     this.worldTransform();
     this.drawEdges(t);
+    this.agents.drawUnder(ctx, t, 1 / cam.k);
 
     const x0 = -cam.x / cam.k;
     const y0 = -cam.y / cam.k;
@@ -1586,7 +1675,9 @@ export class BoardView {
     this.drawPending();
     this.worldTransform();
     this.drawSplashes(t);
-    this.drawMark(t);
+    this.agents.drawOver(ctx, t, 1 / cam.k);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.agents.drawCursors(ctx, t);
   }
 
   private drawAnimated(n: BoardNode, a: Anim, alpha: number, scale: number, dragging: boolean) {
@@ -1608,7 +1699,7 @@ export class BoardView {
     if (a.rot) ctx.rotate(a.rot);
     ctx.scale(s * sx, s * sy);
     ctx.translate(-cw / 2, -ch / 2);
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = alpha * this.agents.alpha(n.id, now());
     this.drawNode(n, cw, ch, 1 / (this.cam.k * s), a.hover, a.sel);
     ctx.globalAlpha = 1;
   }
@@ -1702,7 +1793,7 @@ export class BoardView {
   /** A note's text, or grey bars in its place when it is too small to read. */
   private drawNote(n: BoardNode, w: number, h: number) {
     const { ctx, cam } = this;
-    const raw = typeof n.spec.text === "string" ? n.spec.text : "";
+    const raw = this.agents.typed(n.id, now()) ?? (typeof n.spec.text === "string" ? n.spec.text : "");
     const empty = raw.trim() === "";
     const { lines, widths } = this.layout(n, empty ? "Nota vacía" : raw, w, h);
     if (cam.k * FONT_PX < 5) {
@@ -1812,6 +1903,16 @@ export class BoardView {
     const mode = (feed && this.flows.byQuery.get(feed.queryId)) ?? "still";
     const glow = this.reduced ? highlight(bursts, t) : 0;
     this.ctx.globalAlpha = easeOutCubic(enter) * (mode === "dim" ? 0.55 : 1);
+    const shown = this.agents.edge(e.id, t);
+    if (shown < 1) {
+      if (shown > 0) {
+        this.ctx.strokeStyle = THEME.accent;
+        this.ctx.fillStyle = THEME.accent;
+        this.ctx.lineWidth = 1.5 * px;
+        strokePartial(this.ctx, r, shown, 7 * px);
+      }
+      return "burst";
+    }
     this.strokeEdge(e.id, r, mode, glow, px);
     let need: FlowNeed = glow > 0 ? "burst" : "none";
     if (feed && dots && enter >= 1) need = moreUrgent(need, drawDots(this.ctx, r, feed.reversed, mode, bursts, feed.phase, this.flowFrame));
