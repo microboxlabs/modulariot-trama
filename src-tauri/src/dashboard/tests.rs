@@ -1,5 +1,6 @@
 //! The local store end to end, against a fake PostgREST on loopback.
 
+use super::client::Actor;
 use super::connections::{self, CredentialChange, SaveInput};
 use super::{mcp, Dashboard, Local};
 use serde_json::{json, Value};
@@ -47,99 +48,126 @@ fn contains_secret(v: &Value) -> bool {
     v.to_string().contains(SECRET) || v.to_string().contains("SECRETVALUE")
 }
 
+fn input(id: Option<String>, target: &str, credential: CredentialChange) -> SaveInput {
+    SaveInput { id, name: "Flota".into(), kind: "POSTGREST".into(), description: None, is_active: true, target: Some(target.into()), settings: None, credential }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn connections_round_trip_without_leaking_the_secret() {
     let dir = std::env::temp_dir().join(format!("trama-dashboard-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let state = Dashboard {
-        local: Local::for_test(dir.clone(), "k".repeat(44)),
-        tests: Default::default(),
-    };
+    let state = Dashboard { local: Local::for_test(dir.clone(), "k".repeat(44)) };
     let port = fake_postgrest().await;
     let target = format!("http://127.0.0.1:{port}/rest/v1");
     let client = state.client("local").unwrap();
+    let guard = state.local.guard();
+    let me = Actor::person();
 
-    let saved = connections::save(&client, &state.tests, SaveInput {
-        id: None,
-        name: "Flota".into(),
-        kind: "POSTGREST".into(),
-        description: None,
-        is_active: true,
-        target: target.clone(),
-        credential: CredentialChange::Set { value: json!({ "kind": "BEARER", "token": SECRET }) },
-    })
-    .unwrap();
-    assert_eq!(saved.status, "ok");
+    let saved = connections::save(&client, &guard, input(None, &target, CredentialChange::Set { value: json!({ "kind": "BEARER", "token": SECRET }), name: None }), &me).unwrap();
+    assert_eq!((saved.status, saved.origin), ("untested", "local"));
     let summary = serde_json::to_value(&saved).unwrap();
     assert_eq!(summary["credential"]["kind"], "BEARER");
+    assert_eq!(summary["credential"]["name"], "Credencial de Flota");
     assert!(!contains_secret(&summary), "{summary}");
+    let cred_ref = saved.credential.as_ref().unwrap().reference.clone();
 
-    let test = connections::test(&client, &state.tests, &saved.datasource.id).await.unwrap();
+    let test = connections::test(&client, &saved.datasource.id, &me).await.unwrap();
     assert!(test.success, "{test:?}");
+    assert_eq!(connections::one(&client, &saved.datasource.id).unwrap().status, "active");
     files_without_secret(&dir);
 
-    let listed = mcp::call(&state, "connection_list", &json!({})).await;
-    assert_eq!(listed["ok"]["connections"][0]["status"], "ok", "{listed}");
-    assert!(!contains_secret(&listed));
+    let listed = mcp::call(&state, "connection_list", &json!({}), "Claude Code").await;
+    assert_eq!(listed["ok"]["connections"][0]["status"], "active", "{listed}");
+    assert_eq!(listed["ok"]["connections"][0]["credential"]["ref"], cred_ref.as_str());
+    let creds = mcp::call(&state, "credential_list", &json!({}), "Claude Code").await;
+    assert_eq!(creds["ok"]["credentials"][0]["usedBy"], json!(["Flota"]), "{creds}");
+    assert!(creds["ok"]["credentials"][0].get("preview").is_none());
+    let types = mcp::call(&state, "connection_types", &json!({}), "Claude Code").await;
+    assert_eq!(types["ok"]["types"][1]["id"], "POSTGRESQL");
+    for answer in [&listed, &creds, &types] {
+        assert!(!contains_secret(answer));
+    }
 
-    let refused = mcp::call(&state, "connection_create", &json!({ "name": "x", "type": "POSTGREST", "target": target, "token": SECRET })).await;
+    let refused = mcp::call(&state, "connection_create", &json!({ "name": "x", "type": "POSTGREST", "target": target, "token": SECRET }), "Claude Code").await;
     assert_eq!(refused["error"]["code"], "invalid_arguments");
+    let sqlite = mcp::call(&state, "connection_create", &json!({ "name": "x", "type": "SQLITE", "settings": { "path": "/tmp/x.db" } }), "Claude Code").await;
+    assert_eq!(sqlite["error"]["code"], "invalid_arguments");
 
-    let pending = mcp::call(&state, "connection_create", &json!({ "name": "Ventas", "type": "POSTGREST", "target": format!("{target}?apikey=abc") })).await;
+    let pending = mcp::call(&state, "connection_create", &json!({ "name": "Ventas", "type": "POSTGREST", "target": format!("{target}?apikey=abc") }), "Claude Code").await;
     assert_eq!(pending["ok"]["connection"]["status"], "missing_credential", "{pending}");
     assert_eq!(pending["ok"]["connection"]["target"], target);
     let pending_id = pending["ok"]["connection"]["id"].as_str().unwrap().to_string();
+    let shared = mcp::call(&state, "connection_create", &json!({ "name": "Ventas 2", "type": "POSTGREST", "target": target, "credentialRef": cred_ref }), "Claude Code").await;
+    assert_eq!(shared["ok"]["connection"]["credential"]["ref"], cred_ref.as_str(), "{shared}");
+    let shared_id = shared["ok"]["connection"]["id"].as_str().unwrap().to_string();
+    let db = mcp::call(&state, "connection_create", &json!({ "name": "Bodega", "type": "POSTGRESQL", "settings": { "host": "db.example.com", "database": "bodega" } }), "Claude Code").await;
+    assert_eq!((&db["ok"]["connection"]["status"], &db["ok"]["connection"]["target"]), (&json!("missing_credential"), &json!("db.example.com:5432/bodega")), "{db}");
+    let wrong = mcp::call(&state, "connection_create", &json!({ "name": "Mala", "type": "POSTGRESQL", "credentialRef": cred_ref, "settings": { "host": "db.example.com", "database": "b" } }), "Claude Code").await;
+    assert_eq!(wrong["error"]["code"], "invalid_connection", "{wrong}");
+
+    let in_use = connections::delete_credential(&client, &cred_ref).unwrap_err();
+    assert!(in_use.message.contains("Flota") && in_use.message.contains("Ventas 2"), "{}", in_use.message);
 
     let conn = saved.datasource.id.clone();
-    let refused = mcp::call(&state, "operation_save", &json!({ "connectionId": conn, "name": "x", "path": "x", "token": SECRET })).await;
+    let refused = mcp::call(&state, "operation_save", &json!({ "connectionId": conn, "name": "x", "path": "x", "token": SECRET }), "Claude Code").await;
     assert_eq!(refused["error"]["code"], "invalid_arguments", "{refused}");
     let op = mcp::call(
         &state,
         "operation_save",
         &json!({ "connectionId": conn, "id": "trips", "name": "Viajes", "path": "rpc/trips", "parameters": [{ "name": "day", "type": "string", "required": true }] }),
+        "Claude Code",
     )
     .await;
     assert_eq!(op["ok"]["operation"]["kind"], "HTTP_GET", "{op}");
-    let listed_ops = mcp::call(&state, "operation_list", &json!({ "connectionId": conn })).await;
+    let sql_on_http = mcp::call(&state, "operation_save", &json!({ "connectionId": conn, "name": "q", "kind": "SQL", "statement": "select 1" }), "Claude Code").await;
+    assert_eq!(sql_on_http["error"]["code"], "not_supported", "{sql_on_http}");
+    let listed_ops = mcp::call(&state, "operation_list", &json!({ "connectionId": conn }), "Claude Code").await;
     assert_eq!(listed_ops["ok"]["operations"][0]["id"], "trips", "{listed_ops}");
-    let missing = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips" })).await;
+    let missing = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips" }), "Claude Code").await;
     assert_eq!(missing["error"]["code"], "invalid_arguments", "{missing}");
-    let run = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "2026-01-01" } })).await;
+    let run = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "2026-01-01" }, "boardId": "b_1" }), "Claude Code").await;
     assert_eq!(run["ok"]["columns"], json!(["id"]), "{run}");
     assert_eq!(run["ok"]["rowCount"], 2);
     assert_eq!(run["ok"]["truncated"], false);
-    let one = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "x" }, "limit": 1 })).await;
+    let used = connections::one(&client, &conn).unwrap();
+    assert_eq!((used.health.last_used_by.as_deref(), used.health.last_used_board.as_deref()), (Some("Claude Code"), Some("b_1")));
+    let one = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "x" }, "limit": 1 }), "Claude Code").await;
     assert_eq!((one["ok"]["rows"].as_array().unwrap().len(), &one["ok"]["truncated"]), (1, &json!(true)));
-    let over = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "limit": 501 })).await;
+    let over = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "limit": 501 }), "Claude Code").await;
     assert_eq!(over["error"]["code"], "invalid_arguments");
     for answer in [&refused, &op, &listed_ops, &missing, &run, &one] {
         assert!(!contains_secret(answer), "{answer}");
     }
 
-    let wrong = connections::save(&client, &state.tests, SaveInput {
-        id: Some(saved.datasource.id.clone()),
-        name: "Flota".into(),
-        kind: "POSTGREST".into(),
-        description: None,
-        is_active: true,
-        target: target.clone(),
-        credential: CredentialChange::Set { value: json!({ "kind": "BEARER", "token": "a-wrong-token-value" }) },
-    })
-    .unwrap();
-    assert_eq!(wrong.credential.as_ref().unwrap().reference, saved.credential.as_ref().unwrap().reference);
-    let failed = mcp::call(&state, "connection_test", &json!({ "id": saved.datasource.id })).await;
-    assert_eq!(failed["ok"]["success"], false, "{failed}");
-    assert_eq!(failed["ok"]["status"], 401);
-    let after = connections::list(&client, &state.tests).unwrap();
-    assert_eq!(after.iter().find(|c| c.datasource.id == saved.datasource.id).unwrap().status, "test_failed");
-    let rejected = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "x" } })).await;
+    connections::save_credential(&client, Some(&cred_ref), &json!({ "kind": "BEARER", "token": "a-wrong-token-value" }), &me).unwrap();
+    let failed = mcp::call(&state, "connection_test", &json!({ "id": saved.datasource.id }), "Claude Code").await;
+    assert_eq!((&failed["ok"]["success"], &failed["ok"]["status"], &failed["ok"]["stage"]), (&json!(false), &json!(401), &json!("auth")), "{failed}");
+    assert_eq!(connections::one(&client, &saved.datasource.id).unwrap().status, "failing");
+    assert_eq!(connections::credentials(&client).unwrap()[0].status, "failing");
+    let rejected = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "x" } }), "Claude Code").await;
     assert_eq!((&rejected["error"]["code"], &rejected["error"]["status"]), (&json!("upstream_failed"), &json!(401)), "{rejected}");
     assert!(!contains_secret(&rejected));
+    let activity = serde_json::to_value(client.activity(dashboard_core::Subject::Connection, &conn).unwrap()).unwrap();
+    assert!(!contains_secret(&activity) && activity.as_array().unwrap().len() >= 5, "{activity}");
 
-    connections::delete(&client, &state.tests, &saved.datasource.id).unwrap();
-    connections::delete(&client, &state.tests, &pending_id).unwrap();
-    assert!(connections::list(&client, &state.tests).unwrap().is_empty());
+    let inside = SaveInput {
+        id: None,
+        name: "Propia".into(),
+        kind: "SQLITE".into(),
+        description: None,
+        is_active: true,
+        target: None,
+        settings: Some(json!({ "path": dir.join("connections.db").to_str().unwrap() }).as_object().unwrap().clone()),
+        credential: CredentialChange::None,
+    };
+    assert!(connections::save(&client, &guard, inside, &me).unwrap_err().message.contains("datos de Trama"));
+
+    for id in [&saved.datasource.id, &pending_id, &shared_id, db["ok"]["connection"]["id"].as_str().unwrap()] {
+        connections::delete(&client, id).unwrap();
+    }
+    assert!(connections::list(&client).unwrap().is_empty());
+    connections::delete_credential(&client, &cred_ref).unwrap();
     assert!(client.credentials().unwrap().is_empty());
 
     drop(client);

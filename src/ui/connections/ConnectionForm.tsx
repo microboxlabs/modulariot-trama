@@ -1,0 +1,285 @@
+import { useState } from "react";
+import {
+  localServer,
+  type Connection,
+  type ConnectionDraft,
+  type ConnectionTest,
+  type Credential,
+  type CredentialChange,
+  type CredentialKind,
+  type DataSourceKind,
+  type DraftCredential,
+  type Settings,
+} from "../../dashboard/server";
+import { isDesktop } from "../../storage/storage";
+import { kindOf, TLS_LABEL, type ConnectionType, type TypeField } from "../../connections/registry";
+import { testLine } from "../../connections/format";
+import { CredentialFields, credentialFrom, KindPicker, message, type Fields } from "./CredentialForm";
+import { KindMark, ServiceMark, StatusIcon } from "./marks";
+
+type CredPick = { mode: "use"; ref: string } | { mode: "new" } | { mode: "none" } | { mode: "later" };
+
+function initialValues(type: ConnectionType, existing?: Connection): Fields {
+  const out: Fields = {};
+  for (const f of type.fields) {
+    const v = f.key === "target" ? existing?.target : existing?.settings?.[f.key];
+    out[f.key] = v !== undefined ? String(v) : f.default !== undefined ? String(f.default) : "";
+  }
+  return out;
+}
+
+/** The type's fields as `target` or `settings`, or a message about the first bad one. */
+export function locationFrom(type: ConnectionType, values: Fields): { target?: string; settings?: Settings } | string {
+  const settings: Settings = {};
+  let target: string | undefined;
+  for (const f of type.fields) {
+    const raw = (values[f.key] ?? "").trim();
+    if (!raw) {
+      if (f.required) return `Falta «${f.label}».`;
+      continue;
+    }
+    if (f.key === "target") target = raw;
+    else if (f.type === "port") {
+      const port = Number(raw);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return "El puerto va de 1 a 65535.";
+      settings[f.key] = port;
+    } else settings[f.key] = raw;
+  }
+  return type.fields.some((f) => f.key !== "target") ? { settings } : { target };
+}
+
+function FieldInput({ field, value, onChange }: { field: TypeField; value: string; onChange: (v: string) => void }) {
+  if (field.type === "choice") {
+    return (
+      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={field.label}>
+        {field.choices!.map((c) => (
+          <option key={c} value={c}>
+            {TLS_LABEL[c] ?? c}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  const pick = async () => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const file = await open({ multiple: false, directory: false, filters: [{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] }] });
+    if (typeof file === "string") onChange(file);
+  };
+  return (
+    <div className="field-row">
+      <input
+        className={field.type === "text" ? undefined : "mono"}
+        inputMode={field.type === "port" ? "numeric" : undefined}
+        placeholder={field.placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        spellCheck={false}
+        autoCapitalize="off"
+        aria-label={field.label}
+      />
+      {field.type === "path" && isDesktop() && (
+        <button type="button" className="secondary small" onClick={pick}>
+          Elegir…
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface Props {
+  type: ConnectionType;
+  existing?: Connection;
+  credentials: Credential[];
+  onDone: (saved?: Connection) => void;
+  onChangeType?: () => void;
+}
+
+export function ConnectionForm({ type, existing, credentials, onDone, onChangeType }: Props) {
+  const accepted = type.credentials.filter((k) => k !== "NONE");
+  const compatible = credentials.filter((c) => type.credentials.includes(c.kind));
+  const [name, setName] = useState(existing?.name ?? "");
+  const [values, setValues] = useState<Fields>(() => initialValues(type, existing));
+  const [pick, setPick] = useState<CredPick>(() => {
+    if (existing?.credential) return { mode: "use", ref: existing.credential.ref };
+    if (existing && !existing.credentialRef && !type.credentialRequired) return { mode: "none" };
+    if (existing) return { mode: "later" };
+    if (compatible[0]) return { mode: "use", ref: compatible[0].ref };
+    return accepted.length ? { mode: "new" } : { mode: "none" };
+  });
+  const [newKind, setNewKind] = useState<CredentialKind>(accepted[0] ?? "NONE");
+  const [secret, setSecret] = useState<Fields>({});
+  const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<ConnectionTest | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const linked = pick.mode === "use" ? compatible.find((c) => c.ref === pick.ref) : undefined;
+
+  const build = (): { draft: ConnectionDraft; credential: DraftCredential } | string => {
+    const where = locationFrom(type, values);
+    if (typeof where === "string") return where;
+    let change: CredentialChange;
+    let credential: DraftCredential = null;
+    if (accepted.length === 0 || pick.mode === "none") change = { mode: "none" };
+    else if (pick.mode === "later") change = existing ? { mode: "keep" } : { mode: "pending" };
+    else if (pick.mode === "use") {
+      change = { mode: "use", ref: pick.ref };
+      credential = { ref: pick.ref };
+    } else {
+      const value = credentialFrom(newKind, secret);
+      if (typeof value === "string") return value;
+      change = { mode: "set", value, name: `${kindOf(newKind).label} · ${name.trim() || type.label}` };
+      credential = value;
+    }
+    const draft: ConnectionDraft = {
+      id: existing?.id,
+      name: name.trim(),
+      type: type.id as DataSourceKind,
+      isActive: existing?.isActive ?? true,
+      description: existing?.description,
+      ...where,
+      credential: change,
+    };
+    return { draft, credential };
+  };
+
+  const save = () => {
+    const built = build();
+    if (typeof built === "string") return setError(built);
+    setBusy(true);
+    setError(null);
+    localServer()
+      .saveConnection(built.draft)
+      .then(onDone, (e) => setError(message(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const tryIt = () => {
+    if (testing) return;
+    const built = build();
+    if (typeof built === "string") return setError(built);
+    setTesting(true);
+    setError(null);
+    setTest(null);
+    localServer()
+      .testDraft({ ...built.draft, name: built.draft.name || type.label }, built.credential)
+      .then(setTest, (e) => setError(message(e)))
+      .finally(() => setTesting(false));
+  };
+
+  const set = (key: string, v: string) => {
+    setValues({ ...values, [key]: v });
+    setTest(null);
+  };
+
+  return (
+    <form
+      className="conn-editor wide"
+      aria-label={existing ? `Editar ${existing.name}` : `Nueva conexión ${type.label}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <div className="editor-head">
+        <ServiceMark type={type.id} size={34} />
+        <div className="editor-title">
+          <input className="conn-name" placeholder={`Nombre, por ejemplo ${type.id === "POSTGREST" ? "Flota" : "Ventas"}`} value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
+          <span className="app-sub">
+            {type.label}
+            {onChangeType && !existing && (
+              <>
+                {" · "}
+                <button type="button" className="link" onClick={onChangeType}>
+                  Cambiar tipo
+                </button>
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+
+      <div className={type.fields.length > 1 ? "field-grid" : undefined}>
+        {type.fields.map((f) => (
+          <label key={f.key} className={`conn-field f-${f.key}`}>
+            <span>
+              {f.label}
+              {!f.required && f.default === undefined ? " (opcional)" : ""}
+            </span>
+            <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
+          </label>
+        ))}
+      </div>
+
+      {accepted.length > 0 && (
+        <div className="conn-field">
+          <span>Credencial</span>
+          <div className="link-row" aria-hidden="true">
+            <ServiceMark type={type.id} size={22} />
+            <svg className="link-line" key={pick.mode === "use" ? pick.ref : pick.mode} viewBox="0 0 100 4" preserveAspectRatio="none">
+              <path d="M0 2H100" pathLength={1} className={pick.mode === "use" || pick.mode === "new" ? "drawn" : "idle"} />
+            </svg>
+            {pick.mode === "use" && linked ? <KindMark kind={linked.kind} size={22} /> : pick.mode === "new" ? <KindMark kind={newKind} size={22} /> : <span className="link-empty" />}
+          </div>
+          <div className="cred-picks" role="radiogroup" aria-label="Credencial">
+            {compatible.map((c) => (
+              <button
+                key={c.ref}
+                type="button"
+                role="radio"
+                aria-checked={pick.mode === "use" && pick.ref === c.ref}
+                className={pick.mode === "use" && pick.ref === c.ref ? "cred-chip on" : "cred-chip"}
+                onClick={() => (setPick({ mode: "use", ref: c.ref }), setTest(null))}
+              >
+                <KindMark kind={c.kind} size={16} />
+                <span>{c.name}</span>
+                <StatusIcon status={c.status} label={c.status} />
+              </button>
+            ))}
+            <button type="button" role="radio" aria-checked={pick.mode === "new"} className={pick.mode === "new" ? "cred-chip on" : "cred-chip"} onClick={() => (setPick({ mode: "new" }), setTest(null))}>
+              + Nueva credencial
+            </button>
+            {type.credentials.includes("NONE") && (
+              <button type="button" role="radio" aria-checked={pick.mode === "none"} className={pick.mode === "none" ? "cred-chip on" : "cred-chip"} onClick={() => (setPick({ mode: "none" }), setTest(null))}>
+                Sin credencial
+              </button>
+            )}
+            <button type="button" role="radio" aria-checked={pick.mode === "later"} className={pick.mode === "later" ? "cred-chip on" : "cred-chip"} onClick={() => (setPick({ mode: "later" }), setTest(null))}>
+              Después
+            </button>
+          </div>
+          {pick.mode === "new" && (
+            <>
+              {accepted.length > 1 && <KindPicker kinds={accepted} value={newKind} onChange={(k) => (setNewKind(k), setSecret({}))} />}
+              <CredentialFields kind={newKind} fields={secret} onChange={setSecret} />
+            </>
+          )}
+        </div>
+      )}
+
+      {(test || testing) && (
+        <div className={`test-line ${testing ? "" : test?.success ? "ok" : "bad"}`} role="status">
+          <StatusIcon status={testing ? "testing" : test?.success ? "active" : "failing"} flash={testing ? null : test?.success ? "ok" : "bad"} />
+          <span>{testing ? "Probando…" : testLine(test!)}</span>
+          {test?.detail && <code className="test-detail">{test.detail}</code>}
+        </div>
+      )}
+      {error && (
+        <p className="ai-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="conn-buttons">
+        <button type="submit" className="primary small" disabled={busy || !name.trim()}>
+          {busy ? "Guardando…" : "Guardar"}
+        </button>
+        <button type="button" className="secondary small" onClick={tryIt} aria-busy={testing} disabled={busy || type.id === "BIGQUERY"}>
+          Probar
+        </button>
+        <button type="button" className="secondary small" onClick={() => onDone()} disabled={busy}>
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}

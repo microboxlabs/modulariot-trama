@@ -206,31 +206,55 @@ pub fn all() -> Vec<Tool> {
             true,
         ),
         tool(
+            "connection_types",
+            "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested and its operation kind (HTTP_GET or SQL). Also lists credential kinds and their fields, secret fields marked.",
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            true,
+        ),
+        tool(
+            "credential_list",
+            "List the person's stored credentials: ref, name, kind, status (active, untested, failing), origin (local or remote), the names of the connections using it and when it was last used. Never includes secrets or previews of them.",
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            true,
+        ),
+        tool(
             "connection_list",
-            "List the person's data connections kept by Trama's local dashboard server: id, name, type, target (without query string), status (ok, missing_credential, test_failed) and credential kind. Never includes secrets.",
+            "List the person's data connections: id, name, type, target (URL without query string, host:port/database or file path), settings, status (active, untested, failing, missing_credential), origin, the credential it uses (ref, name, kind), use count, last use, last test and the last error with its stage. Never includes secrets.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             true,
         ),
         tool(
             "connection_create",
-            "Create a data connection without its secret. If it needs a credential it stays missing_credential until the person enters the secret in Trama › Configuración › Conexiones. Never ask the person for a secret in chat; no tool accepts one.",
+            "Create a data connection without a secret. Link an existing credential with credentialRef (from credential_list); otherwise a connection that needs one stays missing_credential until the person picks or creates it in Trama › Conexiones. Never ask the person for a secret in chat; no tool accepts one. SQLite connections are added by the person only.",
             json!({
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "description": "Display name, for example \"Flota\"." },
-                    "type": { "enum": ["POSTGREST", "BIGQUERY"], "description": "POSTGREST: target is the https base URL of the PostgREST API. BIGQUERY: target is project.dataset." },
-                    "target": { "type": "string", "description": "Base URL without user:password@ or query string, or project.dataset." },
+                    "type": { "enum": ["POSTGREST", "POSTGRESQL", "MYSQL", "MARIADB", "BIGQUERY"], "description": "See connection_types." },
+                    "target": { "type": "string", "description": "POSTGREST: https base URL without user:password@ or query string. BIGQUERY: project.dataset. Not used by database types." },
+                    "settings": {
+                        "type": "object",
+                        "description": "Database types: host, port (default 5432 or 3306), database (required for POSTGRESQL), tls (verify, require, or disable only for localhost).",
+                        "properties": {
+                            "host": { "type": "string" },
+                            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                            "database": { "type": "string" },
+                            "tls": { "enum": ["verify", "require", "disable"] }
+                        },
+                        "additionalProperties": false
+                    },
                     "description": { "type": "string" },
-                    "needsCredential": { "type": "boolean", "description": "False only for a public target. Default true." }
+                    "credentialRef": { "type": "string", "description": "Ref of an existing credential of a kind the type accepts." },
+                    "needsCredential": { "type": "boolean", "description": "POSTGREST only: false for a public target. Default true." }
                 },
-                "required": ["name", "type", "target"],
+                "required": ["name", "type"],
                 "additionalProperties": false
             }),
             false,
         ),
         tool(
             "connection_test",
-            "Send one request to the connection's target with its stored credential and report whether it answered (success, HTTP status, short message). The target's response body is never returned.",
+            "Check the connection with its stored credential: HTTP types get one GET, database types connect and run SELECT 1 read-only. Returns success, the stage that failed (dns, tcp, tls, auth, http, query, config, credential), HTTP status or engine code, and a short message. A response body is never returned.",
             json!({
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "Connection id from connection_list." } },
@@ -241,7 +265,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "operation_list",
-            "List the stored operations of a connection: id, name, kind (HTTP_GET), path, declared parameters (name, type, required, const), isolation and isActive. A saved query names one with {connectionId, operationId, parameters}.",
+            "List the stored operations of a connection: id, name, kind (HTTP_GET or SQL), path or statement, declared parameters (name, type, required, const), isolation and isActive. A saved query names one with {connectionId, operationId, parameters}.",
             json!({
                 "type": "object",
                 "properties": { "connectionId": { "type": "string", "description": "Connection id from connection_list." } },
@@ -252,24 +276,25 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "operation_save",
-            "Create or replace a read-only HTTP_GET operation under a POSTGREST connection. Without id it is created with a new id; with id it is created or replaced under that id. The request uses the connection's stored credential; no argument takes a secret.",
+            "Create or replace a read-only operation under a connection. POSTGREST connections take HTTP_GET with a path; POSTGRESQL, MYSQL, MARIADB and SQLITE take SQL with one statement whose parameters bind in declaration order ($1, $2 for PostgreSQL; ? for MySQL, MariaDB and SQLite). Without id it is created with a new id. The request uses the connection's stored credential; no argument takes a secret.",
             json!({
                 "type": "object",
                 "properties": {
                     "connectionId": { "type": "string" },
                     "id": { "type": "string", "description": "1 to 128 of letters, digits, _ . -, for example \"trips-by-day\"." },
                     "name": { "type": "string", "description": "Display name." },
-                    "kind": { "const": "HTTP_GET" },
+                    "kind": { "enum": ["HTTP_GET", "SQL"], "description": "Default: the connection type's operation kind." },
                     "description": { "type": "string" },
                     "isActive": { "type": "boolean", "description": "Default true." },
-                    "path": { "type": "string", "description": "Relative to the connection URL, for example \"rpc/trips_by_day\" or \"trips\". No .., ? or #." },
+                    "path": { "type": "string", "description": "HTTP_GET: relative to the connection URL, for example \"rpc/trips_by_day\" or \"trips\". No .., ? or #." },
+                    "statement": { "type": "string", "description": "SQL: one read-only statement, for example \"select id, plate from trips where day = $1::date\". Writes are refused by the database." },
                     "parameters": {
                         "type": "array",
                         "maxItems": 100,
                         "items": {
                             "type": "object",
                             "properties": {
-                                "name": { "type": "string", "description": "Query parameter name, [A-Za-z_][A-Za-z0-9_]*." },
+                                "name": { "type": "string", "description": "[A-Za-z_][A-Za-z0-9_]*. HTTP_GET sends it as a query parameter." },
                                 "type": { "enum": ["string", "number", "boolean"] },
                                 "required": { "type": "boolean" },
                                 "const": { "description": "Fixed value, always sent; a run cannot change it." }
@@ -279,27 +304,28 @@ pub fn all() -> Vec<Tool> {
                         }
                     },
                     "isolation": {
-                        "description": "Default {\"credentialScoped\": true}. Or {\"tenantParameter\": \"p_org\"} to send the tenant id in that query parameter.",
+                        "description": "Default {\"credentialScoped\": true}. HTTP_GET only: {\"tenantParameter\": \"p_org\"} to send the tenant id in that query parameter.",
                         "type": "object",
                         "properties": { "credentialScoped": { "const": true }, "tenantParameter": { "type": "string" } },
                         "additionalProperties": false
                     }
                 },
-                "required": ["connectionId", "name", "path"],
+                "required": ["connectionId", "name"],
                 "additionalProperties": false
             }),
             false,
         ),
         tool(
             "operation_run",
-            "Run a stored operation with parameter values and return {columns, rows, rowCount, truncated}. Returns at most limit rows (default 50, max 500); truncated is true when the operation returned more. Limits: 20 s, 5,000 rows, 2 MiB, 100 columns, flat values only.",
+            "Run a stored operation with parameter values and return {columns, rows, rowCount, truncated}. Returns at most limit rows (default 50, max 500); truncated is true when the operation returned more. Limits: 20 s, 5,000 rows, 2 MiB, 100 columns, flat values only. The run is recorded under your app's name and the board, when given.",
             json!({
                 "type": "object",
                 "properties": {
                     "connectionId": { "type": "string" },
                     "operationId": { "type": "string" },
                     "parameters": { "type": "object", "description": "Values of declared parameters by name. Parameters with const may be omitted." },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "boardId": { "type": "string", "description": "The board the result is for, recorded in the connection's activity." }
                 },
                 "required": ["connectionId", "operationId"],
                 "additionalProperties": false

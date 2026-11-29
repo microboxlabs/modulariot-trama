@@ -1,0 +1,199 @@
+//! Connection types: their fields, the credential kinds they accept, how they
+//! are tested and which operation kind they run. New types are new rows.
+
+use crate::credentials::CredentialKind;
+use serde::Serialize;
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldType {
+    Url,
+    Dataset,
+    Host,
+    Port,
+    Text,
+    Path,
+    Choice,
+}
+
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(untagged)]
+pub enum FieldDefault {
+    Port(u16),
+    Text(&'static str),
+}
+
+#[derive(Serialize, Clone, Copy, Debug)]
+pub struct Field {
+    pub key: &'static str,
+    #[serde(rename = "type")]
+    pub kind: FieldType,
+    pub required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<FieldDefault>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub choices: &'static [&'static str],
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TestKind {
+    HttpGet,
+    SqlConnect,
+    SqliteOpen,
+    None,
+}
+
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// False for types shown as coming later; they cannot be created.
+    pub available: bool,
+    pub fields: &'static [Field],
+    pub credentials: &'static [CredentialKind],
+    /// False when the type can run without a credential (`NONE` or a file).
+    pub credential_required: bool,
+    pub test: TestKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<&'static str>,
+}
+
+const TLS: &[&str] = &["verify", "require", "disable"];
+
+const fn f(key: &'static str, kind: FieldType, required: bool) -> Field {
+    Field { key, kind, required, default: None, choices: &[] }
+}
+
+const fn sql_fields(port: u16, database_required: bool) -> [Field; 4] {
+    [
+        f("host", FieldType::Host, true),
+        Field { key: "port", kind: FieldType::Port, required: false, default: Some(FieldDefault::Port(port)), choices: &[] },
+        f("database", FieldType::Text, database_required),
+        Field { key: "tls", kind: FieldType::Choice, required: false, default: Some(FieldDefault::Text("verify")), choices: TLS },
+    ]
+}
+
+const PG_FIELDS: [Field; 4] = sql_fields(5432, true);
+const MYSQL_FIELDS: [Field; 4] = sql_fields(3306, false);
+const LOGIN: &[CredentialKind] = &[CredentialKind::UsernamePassword];
+const HTTP: &[CredentialKind] = &[
+    CredentialKind::None,
+    CredentialKind::Bearer,
+    CredentialKind::ApiKeyHeader,
+    CredentialKind::ApiKeyQuery,
+    CredentialKind::Basic,
+    CredentialKind::CustomHeader,
+    CredentialKind::OAuth2ClientCredentials,
+];
+
+pub const TYPES: &[TypeSpec] = &[
+    TypeSpec {
+        id: "POSTGREST",
+        label: "PostgREST",
+        available: true,
+        fields: &[f("target", FieldType::Url, true)],
+        credentials: HTTP,
+        credential_required: false,
+        test: TestKind::HttpGet,
+        operation: Some("HTTP_GET"),
+    },
+    TypeSpec {
+        id: "POSTGRESQL",
+        label: "PostgreSQL",
+        available: true,
+        fields: &PG_FIELDS,
+        credentials: LOGIN,
+        credential_required: true,
+        test: TestKind::SqlConnect,
+        operation: Some("SQL"),
+    },
+    TypeSpec {
+        id: "MYSQL",
+        label: "MySQL",
+        available: true,
+        fields: &MYSQL_FIELDS,
+        credentials: LOGIN,
+        credential_required: true,
+        test: TestKind::SqlConnect,
+        operation: Some("SQL"),
+    },
+    TypeSpec {
+        id: "MARIADB",
+        label: "MariaDB",
+        available: true,
+        fields: &MYSQL_FIELDS,
+        credentials: LOGIN,
+        credential_required: true,
+        test: TestKind::SqlConnect,
+        operation: Some("SQL"),
+    },
+    TypeSpec {
+        id: "SQLITE",
+        label: "SQLite",
+        available: true,
+        fields: &[f("path", FieldType::Path, true)],
+        credentials: &[],
+        credential_required: false,
+        test: TestKind::SqliteOpen,
+        operation: Some("SQL"),
+    },
+    TypeSpec {
+        id: "BIGQUERY",
+        label: "BigQuery",
+        available: true,
+        fields: &[f("target", FieldType::Dataset, true)],
+        credentials: &[CredentialKind::ServiceAccount, CredentialKind::Bearer],
+        credential_required: true,
+        test: TestKind::None,
+        operation: None,
+    },
+    TypeSpec {
+        id: "SQLSERVER",
+        label: "Microsoft SQL Server",
+        available: false,
+        fields: &[],
+        credentials: LOGIN,
+        credential_required: true,
+        test: TestKind::None,
+        operation: None,
+    },
+    TypeSpec {
+        id: "MONGODB",
+        label: "MongoDB",
+        available: false,
+        fields: &[],
+        credentials: LOGIN,
+        credential_required: true,
+        test: TestKind::None,
+        operation: None,
+    },
+    TypeSpec {
+        id: "REDIS",
+        label: "Redis",
+        available: false,
+        fields: &[],
+        credentials: LOGIN,
+        credential_required: true,
+        test: TestKind::None,
+        operation: None,
+    },
+];
+
+pub fn spec(id: &str) -> Option<&'static TypeSpec> {
+    TYPES.iter().find(|t| t.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The UI mirror in src/connections/registry.ts is checked against the same file.
+    #[test]
+    fn matches_the_ui_snapshot() {
+        let snapshot: serde_json::Value = serde_json::from_str(include_str!("../../../../src/connections/registry.snapshot.json")).unwrap();
+        let ours = serde_json::json!({ "types": TYPES, "credentials": crate::credentials::KINDS });
+        assert_eq!(ours, snapshot, "update src/connections/registry.snapshot.json:\n{}", serde_json::to_string_pretty(&ours).unwrap());
+    }
+}

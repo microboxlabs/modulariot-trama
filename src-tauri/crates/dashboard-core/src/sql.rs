@@ -1,0 +1,495 @@
+//! SQL operations. PostgreSQL, MySQL and MariaDB through sqlx on a fresh
+//! connection per call inside a read-only transaction; SQLite through
+//! rusqlite opened read-only. Parameters are driver binds, never text.
+//!
+//! Values: integers and floats are JSON numbers; NUMERIC/DECIMAL are strings
+//! (exact); dates and times are ISO-8601 strings (`TIMESTAMPTZ` in UTC with
+//! `Z`); JSON columns are their text; UUIDs are strings; byte columns and
+//! other types are refused with a hint to cast them in the statement.
+
+use crate::datasources::{Endpoint, Tls};
+use crate::error::{Error, ErrorKind, Result, Stage};
+use crate::run::{limit, validate_rows_from, QueryResult, RunLimits, MAX_COLUMNS};
+use futures_util::TryStreamExt;
+use serde_json::{Map, Value};
+use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode, PgTypeKind};
+use sqlx::{Column, ConnectOptions, Connection, Row, TypeInfo, ValueRef};
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    Postgres,
+    Mysql,
+    Mariadb,
+}
+
+pub struct Login<'a> {
+    pub username: &'a str,
+    pub password: &'a str,
+}
+
+/// What to run: a statement and its values in declaration order.
+pub struct Statement {
+    pub text: String,
+    pub values: Vec<Option<Value>>,
+}
+
+fn query_error(m: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Upstream, m).at(Stage::Query)
+}
+
+fn unsupported_column(name: &str, type_name: &str) -> Error {
+    query_error(format!("Column \"{name}\" has type {type_name}, which is not returned as is; cast it in the statement, for example {name}::text or CAST({name} AS CHAR)"))
+}
+
+const AUTH_CODES: &[&str] = &["28000", "28P01", "1044", "1045", "1698", "1251"];
+
+/// sqlx errors by stage, with the engine's own code and text.
+fn classify(e: sqlx::Error, secrets: &[&str], connecting: bool) -> Error {
+    let redact = |s: &str| crate::audit::redact(s, secrets);
+    match e {
+        sqlx::Error::Database(db) => {
+            let code = db.code().map(|c| c.to_string());
+            let auth = code.as_deref().is_some_and(|c| AUTH_CODES.contains(&c));
+            let stage = if auth {
+                Stage::Auth
+            } else if connecting {
+                Stage::Config
+            } else {
+                Stage::Query
+            };
+            let message = match stage {
+                Stage::Auth => "The database refused the user or password",
+                Stage::Config => "The database refused the connection",
+                _ => "The database refused the statement",
+            };
+            Error::new(ErrorKind::Upstream, message).at(stage).with_code(code).with_detail(Some(redact(db.message())))
+        }
+        sqlx::Error::Tls(t) => Error::new(ErrorKind::Upstream, "The TLS handshake failed").at(Stage::Tls).with_detail(Some(redact(&t.to_string()))),
+        sqlx::Error::Io(io) => Error::new(ErrorKind::Upstream, "Could not reach the database").at(Stage::Tcp).with_detail(Some(redact(&io.to_string()))),
+        sqlx::Error::Configuration(c) => Error::new(ErrorKind::Upstream, "The connection settings were refused").at(Stage::Config).with_detail(Some(redact(&c.to_string()))),
+        sqlx::Error::ColumnDecode { index, source } => query_error(format!("Column {index} could not be read")).with_detail(Some(redact(&source.to_string()))),
+        other => {
+            let stage = if connecting { Stage::Tcp } else { Stage::Query };
+            Error::new(ErrorKind::Upstream, "The database connection failed").at(stage).with_detail(Some(redact(&other.to_string())))
+        }
+    }
+}
+
+fn pg_options(ep: &Endpoint, login: &Login) -> Result<PgConnectOptions> {
+    if std::env::var_os("PGHOSTADDR").is_some() {
+        return Err(Error::invalid("PGHOSTADDR is set in Trama's environment and would change the host; unset it").at(Stage::Config));
+    }
+    let mode = match ep.tls {
+        Tls::Verify => PgSslMode::VerifyFull,
+        Tls::Require => PgSslMode::Require,
+        Tls::Disable => PgSslMode::Disable,
+    };
+    let mut o = PgConnectOptions::new_without_pgpass()
+        .host(ep.host.trim_start_matches('[').trim_end_matches(']'))
+        .port(ep.port)
+        .username(login.username)
+        .password(login.password)
+        .ssl_mode(mode)
+        .application_name("Trama");
+    if let Some(db) = &ep.database {
+        o = o.database(db);
+    }
+    Ok(o.disable_statement_logging())
+}
+
+fn mysql_options(ep: &Endpoint, login: &Login) -> MySqlConnectOptions {
+    let mode = match ep.tls {
+        Tls::Verify => MySqlSslMode::VerifyIdentity,
+        Tls::Require => MySqlSslMode::Required,
+        Tls::Disable => MySqlSslMode::Disabled,
+    };
+    let mut o = MySqlConnectOptions::new()
+        .host(ep.host.trim_start_matches('[').trim_end_matches(']'))
+        .port(ep.port)
+        .username(login.username)
+        .password(login.password)
+        .ssl_mode(mode);
+    if let Some(db) = &ep.database {
+        o = o.database(db);
+    }
+    o.disable_statement_logging()
+}
+
+fn add_column(row: &mut Map<String, Value>, name: &str, value: Value) -> Result<()> {
+    if row.insert(name.to_string(), value).is_some() {
+        return Err(query_error(format!("Two columns are named \"{name}\"; give them different aliases")));
+    }
+    Ok(())
+}
+
+fn number(f: f64) -> Value {
+    serde_json::Number::from_f64(f).map_or_else(|| Value::String(f.to_string()), Value::Number)
+}
+
+fn pg_value(row: &PgRow, i: usize, name: &str) -> Result<Value> {
+    let raw = row.try_get_raw(i).map_err(|e| classify(e, &[], false))?;
+    if raw.is_null() {
+        return Ok(Value::Null);
+    }
+    let mut info = raw.type_info().into_owned();
+    while let PgTypeKind::Domain(base) = info.kind() {
+        info = base.clone();
+    }
+    let bad = |_| unsupported_column(name, info.name());
+    macro_rules! get {
+        ($t:ty) => {
+            row.try_get_unchecked::<$t, _>(i).map_err(bad)?
+        };
+    }
+    macro_rules! list {
+        ($t:ty, $f:expr) => {{
+            let items = get!(Vec<Option<$t>>);
+            Value::Array(items.into_iter().map(|v| v.map_or(Value::Null, $f)).collect())
+        }};
+    }
+    if matches!(info.kind(), PgTypeKind::Enum(_)) {
+        return Ok(Value::String(get!(String)));
+    }
+    Ok(match info.name() {
+        "BOOL" => Value::Bool(get!(bool)),
+        "INT2" => Value::from(get!(i16)),
+        "INT4" => Value::from(get!(i32)),
+        "INT8" => Value::from(get!(i64)),
+        "OID" => Value::from(get!(sqlx::postgres::types::Oid).0),
+        "FLOAT4" => number(get!(f32) as f64),
+        "FLOAT8" => number(get!(f64)),
+        "NUMERIC" => Value::String(get!(sqlx::types::BigDecimal).to_string()),
+        "TEXT" | "VARCHAR" | "CHAR" | "NAME" | "\"CHAR\"" | "UNKNOWN" | "citext" => Value::String(get!(String)),
+        "UUID" => Value::String(get!(sqlx::types::Uuid).to_string()),
+        "DATE" => Value::String(get!(chrono::NaiveDate).to_string()),
+        "TIME" => Value::String(get!(chrono::NaiveTime).format("%H:%M:%S%.f").to_string()),
+        "TIMESTAMP" => Value::String(get!(chrono::NaiveDateTime).format("%Y-%m-%dT%H:%M:%S%.f").to_string()),
+        "TIMESTAMPTZ" => Value::String(get!(chrono::DateTime<chrono::Utc>).to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)),
+        "JSON" | "JSONB" => Value::String(get!(sqlx::types::JsonValue).to_string()),
+        "BOOL[]" => list!(bool, Value::Bool),
+        "INT2[]" => list!(i16, Value::from),
+        "INT4[]" => list!(i32, Value::from),
+        "INT8[]" => list!(i64, Value::from),
+        "FLOAT4[]" => list!(f32, |f| number(f as f64)),
+        "FLOAT8[]" => list!(f64, number),
+        "NUMERIC[]" => list!(sqlx::types::BigDecimal, |d| Value::String(d.to_string())),
+        "TEXT[]" | "VARCHAR[]" | "CHAR[]" | "NAME[]" => list!(String, Value::String),
+        "UUID[]" => list!(sqlx::types::Uuid, |u| Value::String(u.to_string())),
+        other => return Err(unsupported_column(name, other)),
+    })
+}
+
+fn mysql_value(row: &MySqlRow, i: usize, name: &str) -> Result<Value> {
+    let raw = row.try_get_raw(i).map_err(|e| classify(e, &[], false))?;
+    if raw.is_null() {
+        return Ok(Value::Null);
+    }
+    let info = raw.type_info().into_owned();
+    let bad = |_| unsupported_column(name, info.name());
+    macro_rules! get {
+        ($t:ty) => {
+            row.try_get_unchecked::<$t, _>(i).map_err(bad)?
+        };
+    }
+    Ok(match info.name() {
+        "BOOLEAN" => Value::Bool(get!(bool)),
+        "TINYINT" | "SMALLINT" | "INT" | "MEDIUMINT" | "BIGINT" => Value::from(get!(i64)),
+        "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "INT UNSIGNED" | "MEDIUMINT UNSIGNED" | "BIGINT UNSIGNED" | "YEAR" => Value::from(get!(u64)),
+        "FLOAT" => number(get!(f32) as f64),
+        "DOUBLE" => number(get!(f64)),
+        "DECIMAL" => Value::String(get!(sqlx::types::BigDecimal).to_string()),
+        "CHAR" | "VARCHAR" | "TINYTEXT" | "TEXT" | "MEDIUMTEXT" | "LONGTEXT" | "ENUM" | "SET" => Value::String(get!(String)),
+        "JSON" => Value::String(get!(sqlx::types::JsonValue).to_string()),
+        "DATE" => Value::String(get!(chrono::NaiveDate).to_string()),
+        "TIME" => Value::String(get!(chrono::NaiveTime).format("%H:%M:%S%.f").to_string()),
+        "DATETIME" => Value::String(get!(chrono::NaiveDateTime).format("%Y-%m-%dT%H:%M:%S%.f").to_string()),
+        "TIMESTAMP" => Value::String(get!(chrono::DateTime<chrono::Utc>).to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)),
+        other => return Err(unsupported_column(name, other)),
+    })
+}
+
+/// Rows within the limits, counting bytes as they arrive.
+fn push_row(rows: &mut Vec<Value>, bytes: &mut usize, row: Map<String, Value>, limits: &RunLimits) -> Result<()> {
+    if rows.len() >= limits.max_rows {
+        return Err(limit(format!("The statement returned more than {} rows", limits.max_rows)));
+    }
+    *bytes += serde_json::to_vec(&row).map_or(usize::MAX, |b| b.len() + 1);
+    if *bytes > limits.max_bytes {
+        return Err(limit(format!("The answer is larger than {} bytes", limits.max_bytes)));
+    }
+    rows.push(Value::Object(row));
+    Ok(())
+}
+
+macro_rules! bind_all {
+    ($q:expr, $values:expr) => {{
+        let mut q = $q;
+        for v in $values {
+            q = match v {
+                None | Some(Value::Null) => q.bind(None::<String>),
+                Some(Value::Bool(b)) => q.bind(*b),
+                Some(Value::Number(n)) => match n.as_i64() {
+                    Some(i) => q.bind(i),
+                    None => q.bind(n.as_f64().unwrap_or_default()),
+                },
+                Some(Value::String(s)) => q.bind(s.clone()),
+                Some(_) => return Err(Error::invalid("Parameters are text, numbers or true/false")),
+            };
+        }
+        q
+    }};
+}
+
+async fn pg_run(ep: &Endpoint, login: &Login<'_>, st: Option<&Statement>, limits: &RunLimits) -> Result<QueryResult> {
+    let secrets = [login.password];
+    let options = pg_options(ep, login)?;
+    let mut conn = PgConnection::connect_with(&options).await.map_err(|e| classify(e, &secrets, true))?;
+    let result = async {
+        sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+        let ms = limits.timeout.as_millis();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET LOCAL statement_timeout = {ms}"))).execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+        let Some(st) = st else {
+            sqlx::raw_sql("SELECT 1").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+            return Ok(QueryResult { rows: vec![] });
+        };
+        let q = bind_all!(sqlx::query(sqlx::AssertSqlSafe(st.text.clone())), &st.values);
+        let mut stream = q.fetch(&mut conn);
+        let (mut rows, mut bytes) = (Vec::new(), 0usize);
+        while let Some(row) = stream.try_next().await.map_err(|e| classify(e, &secrets, false))? {
+            let columns = row.columns();
+            if columns.len() > MAX_COLUMNS {
+                return Err(limit(format!("A row has more than {MAX_COLUMNS} columns")));
+            }
+            let mut out = Map::new();
+            for c in columns {
+                add_column(&mut out, c.name(), pg_value(&row, c.ordinal(), c.name())?)?;
+            }
+            push_row(&mut rows, &mut bytes, out, limits)?;
+        }
+        drop(stream);
+        validate_rows_from(Value::Array(rows), limits, "The statement")
+    }
+    .await;
+    let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
+    let _ = conn.close().await;
+    result
+}
+
+async fn mysql_run(engine: Engine, ep: &Endpoint, login: &Login<'_>, st: Option<&Statement>, limits: &RunLimits) -> Result<QueryResult> {
+    let secrets = [login.password];
+    let mut conn = MySqlConnection::connect_with(&mysql_options(ep, login)).await.map_err(|e| classify(e, &secrets, true))?;
+    let result = async {
+        sqlx::raw_sql("SET SESSION TRANSACTION READ ONLY").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+        let timeout = match engine {
+            Engine::Mariadb => format!("SET SESSION max_statement_time = {}", limits.timeout.as_secs_f64()),
+            _ => format!("SET SESSION max_execution_time = {}", limits.timeout.as_millis()),
+        };
+        let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(timeout)).execute(&mut conn).await;
+        sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+        let Some(st) = st else {
+            sqlx::raw_sql("SELECT 1").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+            return Ok(QueryResult { rows: vec![] });
+        };
+        let q = bind_all!(sqlx::query(sqlx::AssertSqlSafe(st.text.clone())), &st.values);
+        let mut stream = q.fetch(&mut conn);
+        let (mut rows, mut bytes) = (Vec::new(), 0usize);
+        while let Some(row) = stream.try_next().await.map_err(|e| classify(e, &secrets, false))? {
+            let columns = row.columns();
+            if columns.len() > MAX_COLUMNS {
+                return Err(limit(format!("A row has more than {MAX_COLUMNS} columns")));
+            }
+            let mut out = Map::new();
+            for c in columns {
+                add_column(&mut out, c.name(), mysql_value(&row, c.ordinal(), c.name())?)?;
+            }
+            push_row(&mut rows, &mut bytes, out, limits)?;
+        }
+        drop(stream);
+        validate_rows_from(Value::Array(rows), limits, "The statement")
+    }
+    .await;
+    let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
+    let _ = conn.close().await;
+    result
+}
+
+/// Runs `st` (or only connects and checks when `None`) within `limits.timeout`.
+pub async fn run(engine: Engine, ep: &Endpoint, login: &Login<'_>, st: Option<&Statement>, limits: &RunLimits) -> Result<QueryResult> {
+    crate::test_connection::lookup(&ep.host, ep.port, limits.timeout).await?;
+    let work = async {
+        match engine {
+            Engine::Postgres => pg_run(ep, login, st, limits).await,
+            Engine::Mysql | Engine::Mariadb => mysql_run(engine, ep, login, st, limits).await,
+        }
+    };
+    match tokio::time::timeout(limits.timeout, work).await {
+        Ok(r) => r,
+        Err(_) => Err(limit("The database did not answer within the time limit")),
+    }
+}
+
+// ---- SQLite
+
+fn sqlite_error(e: rusqlite::Error, opening: bool) -> Error {
+    match e {
+        rusqlite::Error::MultipleStatement => query_error("Only one statement can run at a time"),
+        rusqlite::Error::SqliteFailure(f, m) => {
+            let stage = if opening { Stage::Config } else { Stage::Query };
+            let message = if opening { "The SQLite file could not be opened" } else { "SQLite refused the statement" };
+            Error::new(ErrorKind::Upstream, message)
+                .at(stage)
+                .with_code(Some(f.extended_code.to_string()))
+                .with_detail(Some(crate::audit::redact(&m.unwrap_or_else(|| f.to_string()), &[])))
+        }
+        other => Error::new(ErrorKind::Upstream, "SQLite failed").at(if opening { Stage::Config } else { Stage::Query }).with_detail(Some(other.to_string())),
+    }
+}
+
+fn sqlite_open(path: &str) -> Result<rusqlite::Connection> {
+    use rusqlite::OpenFlags;
+    let file = std::path::Path::new(path);
+    if !file.is_file() {
+        return Err(Error::new(ErrorKind::Upstream, "The SQLite file does not exist").at(Stage::Config));
+    }
+    let conn = rusqlite::Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| sqlite_error(e, true))?;
+    conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0).map_err(|e| sqlite_error(e, true))?;
+    conn.pragma_update(None, "query_only", true).map_err(|e| sqlite_error(e, true))?;
+    conn.busy_timeout(Duration::from_secs(2)).map_err(|e| sqlite_error(e, true))?;
+    Ok(conn)
+}
+
+fn sqlite_rows(conn: &rusqlite::Connection, st: &Statement, limits: &RunLimits) -> Result<QueryResult> {
+    use rusqlite::types::ValueRef as V;
+    let mut stmt = conn.prepare(&st.text).map_err(|e| sqlite_error(e, false))?;
+    if !stmt.readonly() {
+        return Err(query_error("SQLite reports that this statement writes; only reads run here").with_code(Some("SQLITE_READONLY".into())));
+    }
+    let names: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    if names.len() > MAX_COLUMNS {
+        return Err(limit(format!("A row has more than {MAX_COLUMNS} columns")));
+    }
+    for (i, v) in st.values.iter().enumerate() {
+        let r = match v {
+            None | Some(Value::Null) => stmt.raw_bind_parameter(i + 1, rusqlite::types::Null),
+            Some(Value::Bool(b)) => stmt.raw_bind_parameter(i + 1, b),
+            Some(Value::Number(n)) => match n.as_i64() {
+                Some(x) => stmt.raw_bind_parameter(i + 1, x),
+                None => stmt.raw_bind_parameter(i + 1, n.as_f64().unwrap_or_default()),
+            },
+            Some(Value::String(s)) => stmt.raw_bind_parameter(i + 1, s),
+            Some(_) => return Err(Error::invalid("Parameters are text, numbers or true/false")),
+        };
+        r.map_err(|e| sqlite_error(e, false))?;
+    }
+    let mut cursor = stmt.raw_query();
+    let (mut rows, mut bytes) = (Vec::new(), 0usize);
+    while let Some(row) = cursor.next().map_err(|e| sqlite_error(e, false))? {
+        let mut out = Map::new();
+        for (i, name) in names.iter().enumerate() {
+            let value = match row.get_ref(i).map_err(|e| sqlite_error(e, false))? {
+                V::Null => Value::Null,
+                V::Integer(x) => Value::from(x),
+                V::Real(f) => number(f),
+                V::Text(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+                V::Blob(_) => return Err(unsupported_column(name, "BLOB")),
+            };
+            add_column(&mut out, name, value)?;
+        }
+        push_row(&mut rows, &mut bytes, out, limits)?;
+    }
+    validate_rows_from(Value::Array(rows), limits, "The statement")
+}
+
+/// Opens the file read-only and runs `st`, or only reads the schema when `None`.
+pub async fn run_sqlite(path: &str, st: Option<Statement>, limits: &RunLimits) -> Result<QueryResult> {
+    let conn = sqlite_open(path)?;
+    let interrupt = conn.get_interrupt_handle();
+    let limits_copy = *limits;
+    let job = tokio::task::spawn_blocking(move || match st {
+        None => conn
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get::<_, i64>(0))
+            .map(|_| QueryResult { rows: vec![] })
+            .map_err(|e| sqlite_error(e, true)),
+        Some(st) => sqlite_rows(&conn, &st, &limits_copy),
+    });
+    tokio::pin!(job);
+    match tokio::time::timeout(limits.timeout, &mut job).await {
+        Ok(joined) => joined.map_err(|_| Error::new(ErrorKind::Upstream, "SQLite stopped unexpectedly").at(Stage::Query))?,
+        Err(_) => {
+            interrupt.interrupt();
+            let _ = job.await;
+            Err(limit("The statement did not finish within the time limit"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("trama-sql-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.db");
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE t (id INTEGER, name TEXT, score REAL, raw BLOB);
+             INSERT INTO t VALUES (1, 'uno', 1.5, NULL), (2, 'dos', NULL, x'00ff');",
+        )
+        .unwrap();
+        path
+    }
+
+    fn st(text: &str, values: Vec<Option<Value>>) -> Option<Statement> {
+        Some(Statement { text: text.into(), values })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sqlite_reads_binds_and_refuses_writes() {
+        let path = temp_db("rw");
+        let p = path.to_str().unwrap();
+        let l = RunLimits::default();
+        let r = run_sqlite(p, st("SELECT id, name, score FROM t WHERE id >= ?1 ORDER BY id", vec![Some(Value::from(1))]), &l).await.unwrap();
+        assert_eq!(serde_json::to_value(&r).unwrap(), serde_json::json!({ "rows": [{ "id": 1, "name": "uno", "score": 1.5 }, { "id": 2, "name": "dos", "score": null }] }));
+        let injected = run_sqlite(p, st("SELECT count(*) AS n FROM t WHERE name = ?1", vec![Some(Value::from("x' OR '1'='1"))]), &l).await.unwrap();
+        assert_eq!(injected.rows[0]["n"], 0);
+        for write in ["INSERT INTO t (id) VALUES (3)", "UPDATE t SET name = 'x'", "DELETE FROM t", "CREATE TABLE u (a)", "DROP TABLE t", "VACUUM INTO '/tmp/trama-copy.db'", "PRAGMA user_version = 3"] {
+            let e = run_sqlite(p, st(write, vec![]), &l).await.unwrap_err();
+            assert_eq!(e.stage, Some(Stage::Query), "{write}: {e:?}");
+        }
+        assert!(run_sqlite(p, st(&format!("ATTACH DATABASE '{p}' AS other"), vec![]), &l).await.is_err());
+        let two = run_sqlite(p, st("SELECT 1; DELETE FROM t", vec![]), &l).await.unwrap_err();
+        assert_eq!(two.message, "Only one statement can run at a time");
+        let blob = run_sqlite(p, st("SELECT raw FROM t WHERE id = 2", vec![]), &l).await.unwrap_err();
+        assert!(blob.message.contains("BLOB"), "{}", blob.message);
+        let dup = run_sqlite(p, st("SELECT id, id FROM t", vec![]), &l).await.unwrap_err();
+        assert!(dup.message.contains("aliases"));
+        let few = RunLimits { max_rows: 1, ..Default::default() };
+        assert_eq!(run_sqlite(p, st("SELECT id FROM t", vec![]), &few).await.unwrap_err().kind, ErrorKind::Limit);
+        let c = rusqlite::Connection::open(&path).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert!(!std::path::Path::new("/tmp/trama-copy.db").exists());
+        assert!(run_sqlite(p, None, &l).await.is_ok());
+        assert_eq!(run_sqlite("/nonexistent/x.db", None, &l).await.unwrap_err().stage, Some(Stage::Config));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sqlite_statements_stop_at_the_time_limit() {
+        let path = temp_db("slow");
+        let l = RunLimits { timeout: Duration::from_millis(200), ..Default::default() };
+        let slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c";
+        let e = run_sqlite(path.to_str().unwrap(), st(slow, vec![]), &l).await.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn auth_codes_read_as_auth() {
+        assert!(AUTH_CODES.contains(&"28P01") && AUTH_CODES.contains(&"1045"));
+    }
+}

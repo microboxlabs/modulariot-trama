@@ -1,30 +1,53 @@
 use crate::error::{Error, Result};
 use crate::net::secure_url_problem;
 use crate::parse::{as_object, optional_string, reject_unknown, require_string};
+use crate::registry::{self, FieldDefault, FieldType};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use std::net::IpAddr;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum DataSourceKind {
     Postgrest,
+    Postgresql,
+    Mysql,
+    Mariadb,
+    Sqlite,
     Bigquery,
 }
+
+const KINDS: [DataSourceKind; 6] = [
+    DataSourceKind::Postgrest,
+    DataSourceKind::Postgresql,
+    DataSourceKind::Mysql,
+    DataSourceKind::Mariadb,
+    DataSourceKind::Sqlite,
+    DataSourceKind::Bigquery,
+];
 
 impl DataSourceKind {
     pub fn as_str(self) -> &'static str {
         match self {
             DataSourceKind::Postgrest => "POSTGREST",
+            DataSourceKind::Postgresql => "POSTGRESQL",
+            DataSourceKind::Mysql => "MYSQL",
+            DataSourceKind::Mariadb => "MARIADB",
+            DataSourceKind::Sqlite => "SQLITE",
             DataSourceKind::Bigquery => "BIGQUERY",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "POSTGREST" => Some(DataSourceKind::Postgrest),
-            "BIGQUERY" => Some(DataSourceKind::Bigquery),
-            _ => None,
-        }
+        KINDS.into_iter().find(|k| k.as_str() == s)
+    }
+
+    pub fn spec(self) -> &'static registry::TypeSpec {
+        registry::spec(self.as_str()).expect("every kind has a registry row")
+    }
+
+    pub fn is_sql(self) -> bool {
+        matches!(self, DataSourceKind::Postgresql | DataSourceKind::Mysql | DataSourceKind::Mariadb | DataSourceKind::Sqlite)
     }
 }
 
@@ -39,9 +62,13 @@ pub struct DataSource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub is_active: bool,
+    /// The URL or dataset; for database types, `host:port/database` or the file path.
     pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_ref: Option<String>,
+    /// The type's fields other than `target`, defaults applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Map<String, Value>>,
     pub updated_at: String,
 }
 
@@ -53,6 +80,43 @@ pub struct DataSourceInput {
     pub is_active: bool,
     pub target: String,
     pub credential_ref: Option<String>,
+    pub settings: Option<Map<String, Value>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tls {
+    Verify,
+    Require,
+    Disable,
+}
+
+/// Where a network database is, read from stored settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+    pub database: Option<String>,
+    pub tls: Tls,
+}
+
+impl DataSource {
+    pub fn endpoint(&self) -> Option<Endpoint> {
+        let s = self.settings.as_ref()?;
+        Some(Endpoint {
+            host: s.get("host")?.as_str()?.to_string(),
+            port: s.get("port")?.as_u64().and_then(|p| u16::try_from(p).ok())?,
+            database: s.get("database").and_then(Value::as_str).map(str::to_string),
+            tls: match s.get("tls").and_then(Value::as_str) {
+                Some("disable") => Tls::Disable,
+                Some("require") => Tls::Require,
+                _ => Tls::Verify,
+            },
+        })
+    }
+
+    pub fn sqlite_path(&self) -> Option<&str> {
+        self.settings.as_ref()?.get("path")?.as_str()
+    }
 }
 
 /// `project.dataset`, or `dataset` alone when the credential names the project.
@@ -72,34 +136,129 @@ pub fn parse_bigquery_target(target: &str) -> Option<(Option<&str>, &str)> {
     (dataset_ok && project_ok).then_some((project, dataset))
 }
 
-/// The server's `parseDataSourceInput`.
+/// `localhost` or a literal loopback address.
+pub fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn host_ok(host: &str) -> bool {
+    if host.len() > 253 || host.is_empty() {
+        return false;
+    }
+    if host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    host.split('.').all(|label| {
+        !label.is_empty() && label.len() <= 63 && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') && !label.starts_with('-')
+    })
+}
+
+fn display_host(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+/// Checks the type's fields, applies defaults and derives `target`.
+fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, Map<String, Value>)> {
+    let spec = kind.spec();
+    let given = match raw {
+        Some(Value::Object(m)) => m.clone(),
+        None | Some(Value::Null) => Map::new(),
+        Some(_) => return Err(Error::invalid("\"settings\" must be an object")),
+    };
+    let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
+    if let Some(k) = given.keys().find(|k| !keys.contains(&k.as_str())) {
+        return Err(Error::invalid(format!("Unknown setting \"{k}\" for {}", spec.label)));
+    }
+    let mut out = Map::new();
+    for field in spec.fields {
+        let value = match (given.get(field.key), field.default) {
+            (None | Some(Value::Null), Some(FieldDefault::Port(p))) => Value::from(p),
+            (None | Some(Value::Null), Some(FieldDefault::Text(t))) => Value::from(t),
+            (None | Some(Value::Null), None) if field.required => return Err(Error::invalid(format!("\"{}\" is required", field.key))),
+            (None | Some(Value::Null), None) => continue,
+            (Some(v), _) => v.clone(),
+        };
+        let ok = match field.kind {
+            FieldType::Port => value.as_u64().is_some_and(|p| (1..=65_535).contains(&p)),
+            FieldType::Host => value.as_str().is_some_and(host_ok),
+            FieldType::Choice => value.as_str().is_some_and(|s| field.choices.contains(&s)),
+            FieldType::Path => value.as_str().is_some_and(|s| std::path::Path::new(s).is_absolute() && !s.contains('\0') && s.len() <= 4096),
+            _ => value.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 128 && !s.contains('\0')),
+        };
+        if !ok {
+            let what = match field.kind {
+                FieldType::Port => "a port from 1 to 65535",
+                FieldType::Host => "a host name or IP address, without scheme, user or path",
+                FieldType::Choice => "one of the listed values",
+                FieldType::Path => "an absolute file path",
+                _ => "a non-empty string of at most 128 characters",
+            };
+            return Err(Error::invalid(format!("\"{}\" must be {what}", field.key)));
+        }
+        out.insert(field.key.into(), value);
+    }
+    let target = match kind {
+        DataSourceKind::Sqlite => out["path"].as_str().unwrap_or_default().to_string(),
+        _ => {
+            let host = out["host"].as_str().unwrap_or_default();
+            if out.get("tls").and_then(Value::as_str) == Some("disable") && !is_loopback_host(host) {
+                return Err(Error::invalid(
+                    "TLS can be turned off only for a database on this computer (localhost). Use verify, or require for a server with a certificate no CA signed.",
+                ));
+            }
+            let base = format!("{}:{}", display_host(host), out["port"]);
+            match out.get("database").and_then(Value::as_str) {
+                Some(db) => format!("{base}/{db}"),
+                None => base,
+            }
+        }
+    };
+    Ok((target, out))
+}
+
+/// The server's `parseDataSourceInput`, plus `settings` for database types.
 pub fn parse_input(body: &Value) -> Result<DataSourceInput> {
     let raw = as_object(body)?;
-    reject_unknown(raw, &["name", "type", "description", "isActive", "target", "credentialRef"])?;
+    reject_unknown(raw, &["name", "type", "description", "isActive", "target", "credentialRef", "settings"])?;
+    let names = KINDS.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ");
     let kind = raw
         .get("type")
         .and_then(Value::as_str)
         .and_then(DataSourceKind::parse)
-        .ok_or_else(|| Error::invalid("\"type\" must be one of POSTGREST, BIGQUERY"))?;
+        .ok_or_else(|| Error::invalid(format!("\"type\" must be one of {names}")))?;
     let is_active = raw.get("isActive").and_then(Value::as_bool).ok_or_else(|| Error::invalid("\"isActive\" must be a boolean"))?;
-    let target = require_string(raw, "target")?;
-    match kind {
-        DataSourceKind::Postgrest => {
-            if let Some(problem) = secure_url_problem(&target, "A PostgREST datasource target") {
-                return Err(Error::invalid(problem));
+    let (target, settings) = match kind {
+        DataSourceKind::Postgrest | DataSourceKind::Bigquery => {
+            if raw.get("settings").is_some_and(|s| !s.is_null()) {
+                return Err(Error::invalid(format!("{} takes \"target\", not \"settings\"", kind.spec().label)));
             }
-        }
-        DataSourceKind::Bigquery => {
-            if parse_bigquery_target(&target).is_none() {
+            let target = require_string(raw, "target")?;
+            if kind == DataSourceKind::Postgrest {
+                if let Some(problem) = secure_url_problem(&target, "A PostgREST datasource target") {
+                    return Err(Error::invalid(problem));
+                }
+            } else if parse_bigquery_target(&target).is_none() {
                 return Err(Error::invalid(
                     "A BigQuery datasource target is a dataset: project.dataset, or dataset alone when the credential names the project",
                 ));
             }
+            (target, None)
         }
-    }
+        _ => {
+            let (target, settings) = parse_settings(kind, raw.get("settings"))?;
+            (target, Some(settings))
+        }
+    };
     let description = optional_string(raw, "description")?;
     let credential_ref = optional_string(raw, "credentialRef")?;
-    Ok(DataSourceInput { name: require_string(raw, "name")?, kind, description, is_active, target, credential_ref })
+    if kind == DataSourceKind::Sqlite && credential_ref.is_some() {
+        return Err(Error::invalid("A SQLite file takes no credential"));
+    }
+    Ok(DataSourceInput { name: require_string(raw, "name")?, kind, description, is_active, target, credential_ref, settings })
 }
 
 #[cfg(test)]
@@ -109,6 +268,10 @@ mod tests {
 
     fn body(target: &str, kind: &str) -> Value {
         json!({ "name": "Flota", "type": kind, "isActive": true, "target": target })
+    }
+
+    fn db(kind: &str, settings: Value) -> Result<DataSourceInput> {
+        parse_input(&json!({ "name": "Ventas", "type": kind, "isActive": true, "settings": settings }))
     }
 
     #[test]
@@ -130,9 +293,32 @@ mod tests {
         let mut b = body("https://data.example.com", "POSTGREST");
         b["isActive"] = "yes".into();
         assert!(parse_input(&b).is_err());
-        assert!(parse_input(&body("https://data.example.com", "MYSQL")).is_err());
+        assert!(parse_input(&body("https://data.example.com", "ORACLE")).is_err());
         let mut b = body("https://data.example.com", "POSTGREST");
         b["description"] = Value::Null;
         assert_eq!(parse_input(&b).unwrap().description, None);
+    }
+
+    #[test]
+    fn database_settings_get_defaults_and_a_target() {
+        let pg = db("POSTGRESQL", json!({ "host": "db.example.com", "database": "ventas" })).unwrap();
+        assert_eq!(pg.target, "db.example.com:5432/ventas");
+        assert_eq!(pg.settings.unwrap(), json!({ "host": "db.example.com", "port": 5432, "database": "ventas", "tls": "verify" }).as_object().unwrap().clone());
+        let my = db("MYSQL", json!({ "host": "::1", "tls": "disable" })).unwrap();
+        assert_eq!(my.target, "[::1]:3306");
+        assert!(db("POSTGRESQL", json!({ "host": "db.example.com" })).unwrap_err().message.contains("database"));
+        assert!(db("POSTGRESQL", json!({ "host": "db.example.com", "database": "v", "tls": "disable" })).unwrap_err().message.contains("TLS"));
+        assert!(db("POSTGRESQL", json!({ "host": "localhost", "database": "v", "tls": "disable" })).is_ok());
+        for host in ["postgres://db.example.com", "u@db.example.com", "db.example.com/x", "a b", ""] {
+            assert!(db("MARIADB", json!({ "host": host })).is_err(), "{host}");
+        }
+        assert!(db("MYSQL", json!({ "host": "h", "port": 70000 })).is_err());
+        assert!(db("MYSQL", json!({ "host": "h", "password": "x" })).unwrap_err().message.contains("Unknown setting"));
+        assert_eq!(db("SQLITE", json!({ "path": "/tmp/a.db" })).unwrap().target, "/tmp/a.db");
+        assert!(db("SQLITE", json!({ "path": "a.db" })).is_err());
+        let mut b = json!({ "name": "x", "type": "SQLITE", "isActive": true, "settings": { "path": "/tmp/a.db" }, "credentialRef": "r" });
+        assert!(parse_input(&b).is_err());
+        b["type"] = "POSTGREST".into();
+        assert!(parse_input(&b).is_err());
     }
 }

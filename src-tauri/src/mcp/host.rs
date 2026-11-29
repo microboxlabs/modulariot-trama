@@ -34,7 +34,7 @@ impl Host {
         }
         if crate::dashboard::mcp::handles(&call.tool) {
             return match app.try_state::<crate::dashboard::Dashboard>() {
-                Some(state) => crate::dashboard::mcp::call(&state, &call.tool, &call.args).await,
+                Some(state) => crate::dashboard::mcp::call(&state, &call.tool, &call.args, &call.client).await,
                 None => channel::error("not_ready", "Trama is still starting. Wait a second and retry."),
             };
         }

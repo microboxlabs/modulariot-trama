@@ -1,3 +1,136 @@
+# Datasources
+
+A datasource (a connection in Trama) names where data is and which credential opens it.
+
+## Datasource body
+
+Unknown fields are refused.
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `name` | string | Required. |
+| `type` | string | Required. A type below with `available` true. |
+| `isActive` | boolean | Required. |
+| `target` | string | `POSTGREST`: https base URL (http only on loopback), no userinfo or fragment. `BIGQUERY`: `project.dataset` or `dataset`. Other types: derived, input ignored. |
+| `settings` | object | Database types only. The type's fields below. |
+| `description` | string or `null` | Optional. |
+| `credentialRef` | string or `null` | Optional. The credential's kind must be one the type accepts. `SQLITE` takes none. |
+
+The stored datasource adds `id`, `updatedAt` and `settings` with defaults applied.
+
+## Types
+
+| `id` | Fields | Credential kinds | Test | Operations |
+| --- | --- | --- | --- | --- |
+| `POSTGREST` | `target` | `NONE`, `BEARER`, `API_KEY_HEADER`, `API_KEY_QUERY`, `BASIC`, `CUSTOM_HEADER`, `OAUTH2_CLIENT_CREDENTIALS` | `GET target` | `HTTP_GET` |
+| `POSTGRESQL` | `host`, `port` (5432), `database` (required), `tls` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `MYSQL` | `host`, `port` (3306), `database`, `tls` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `MARIADB` | `host`, `port` (3306), `database`, `tls` | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
+| `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
+| `BIGQUERY` | `target` | `SERVICE_ACCOUNT`, `BEARER` (required) | none | none |
+| `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
+
+`registry::TYPES` holds this table; `src/connections/registry.snapshot.json` is its JSON and a test keeps both equal.
+
+## Settings
+
+| Field | Rule |
+| --- | --- |
+| `host` | Host name or IP address. No scheme, userinfo, path or spaces. |
+| `port` | 1 to 65535. |
+| `database` | 1 to 128 characters. |
+| `tls` | `verify` (default: certificate and host name checked), `require` (encrypted, certificate not checked) or `disable` (only for `localhost` and loopback addresses). |
+| `path` | Absolute path of an existing SQLite file. |
+
+Derived `target`: `host:port/database`, `host:port`, or the path.
+
+# Credentials
+
+A credential is its own object, kept encrypted under a ref, and any number of datasources may name it.
+
+## Credential body
+
+`kind` plus exactly the kind's fields, each a non-empty string, and an optional `name` (1 to 200 characters; default the ref). On replace, an omitted secret field of the same kind keeps its stored value.
+
+| `kind` | Fields (secret in bold) | Sent as |
+| --- | --- | --- |
+| `NONE` | — | nothing |
+| `USERNAME_PASSWORD` | `username`, **`password`** | database login |
+| `BEARER` | **`token`** | `Authorization: Bearer` |
+| `CUSTOM_HEADER` | `header`, **`value`** | that header |
+| `API_KEY_HEADER` | `header`, **`value`** | that header, only `authorization`, `x-api-key`, `apikey` |
+| `API_KEY_QUERY` | `param`, **`value`** | query parameter |
+| `BASIC` | `username`, **`password`** | `Authorization: Basic` |
+| `OAUTH2_CLIENT_CREDENTIALS` | `tokenUrl`, `clientId`, **`clientSecret`**, `scope` (optional), `clientAuth` (optional, `basic` or `body`) | token from `tokenUrl`, then `Authorization: Bearer` |
+| `SERVICE_ACCOUNT` | `projectId`, `clientEmail`, **`privateKey`** | not sent here yet |
+| `SSH_KEY` | `username`, **`privateKey`**, **`passphrase`** (optional) | not used yet |
+
+| Rule | Value |
+| --- | --- |
+| `CUSTOM_HEADER` names | A header token. Refused: `host`, `content-length`, `content-type`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te`, `trailer`, `expect`, `cookie`, `set-cookie`, `accept`, `accept-encoding`, `cache-control`, `prefer`, `range`, `origin`, `proxy-*`, `sec-*`. |
+| `tokenUrl` | https, or http on loopback. Redirects are not followed. |
+| OAuth2 tokens | Kept in memory until 30 s before `expires_in` (5 minutes without it) or until the credential changes. Never stored. |
+| Delete | Refused with `conflict` while a datasource names the ref; the message lists their names. |
+| Kind change | Refused when a datasource naming the ref does not accept the new kind. |
+
+## Credential summary
+
+The only shape returned. No secret field ever appears.
+
+| Field | Type |
+| --- | --- |
+| `ref` | string |
+| `name` | string |
+| `kind` | string |
+| `preview` | string, optional. Last four characters of a secret of 12 or more; a username, client email or client id as is. |
+| `fields` | object, optional. The kind's non-secret fields. |
+| `updatedAt` | ISO-8601 |
+| `health` | Health |
+
+# Status and activity
+
+Kept per datasource and per credential in `datasource_state` and `datasource_activity`.
+
+## Health
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `state` | `active`, `untested` or `failing` | From the last test or run that reached a conclusion. A run failing at `query`, `http` or `limit` still counts as reached. A credential turns `failing` only on an `auth` failure. |
+| `lastTestAt`, `lastTestOk` | ISO-8601, boolean | Optional. |
+| `lastUsedAt`, `lastUsedBy`, `lastUsedBoard` | ISO-8601, string, string | Optional. `lastUsedBy` is `usuario` or the AI app's name. |
+| `useCount` | integer | Runs. |
+| `lastError` | Problem | Optional. |
+
+## Problem
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `at` | ISO-8601 | |
+| `stage` | `config`, `credential`, `dns`, `tcp`, `tls`, `auth`, `http`, `query` or `limit` | |
+| `message` | string | Fixed text. |
+| `code` | string | Optional. SQLSTATE, MySQL error number, SQLite extended code or OAuth `error`. |
+| `status` | integer | Optional. HTTP status. |
+| `detail` | string | Optional. The engine's error text with known secrets, URL userinfo and URL query strings removed, at most 1,000 characters. Never an HTTP body. |
+| `operation` | string | Optional. Operation name. |
+
+## Event
+
+The last 50 per datasource or credential, newest first.
+
+| Field | Type |
+| --- | --- |
+| `at` | ISO-8601 |
+| `event` | `created`, `updated`, `test`, `run` or `token` |
+| `by`, `board` | string, optional string |
+| `ok` | boolean |
+| `operation`, `stage`, `message` | optional |
+
+## Migration
+
+| `user_version` | Change |
+| --- | --- |
+| 0 → 1 | Adds `datasources.settings`, `datasource_credentials.name` and `public_fields`, and the status tables. A credential named by a datasource is named "Credencial de <datasource name>", others keep the ref. Runs on open, in one transaction. |
+
 # Operations
 
 An operation is a read-only request stored under a datasource. A saved query names it with `{connectionId, operationId, parameters}`.
@@ -9,12 +142,13 @@ The body that creates or replaces an operation. Unknown fields are refused.
 | Field | Type | Rule |
 | --- | --- | --- |
 | `name` | string | Required. 1 to 200 characters. |
-| `kind` | `"HTTP_GET"` | Required. The only kind. |
+| `kind` | `"HTTP_GET"` or `"SQL"` | Required. Must be the datasource type's operation kind. |
 | `description` | string | Optional. |
 | `isActive` | boolean | Default `true`. An inactive operation does not run. |
-| `path` | string | Required. Relative to the datasource `target`. Segments of `A-Z a-z 0-9 _ . ~ -`, no `..`, `?` or `#`. One leading `/` is dropped. At most 1,024 characters. |
+| `path` | string | `HTTP_GET` only, required. Relative to the datasource `target`. Segments of `A-Z a-z 0-9 _ . ~ -`, no `..`, `?` or `#`. One leading `/` is dropped. At most 1,024 characters. |
+| `statement` | string | `SQL` only, required. One statement, at most 20,000 characters, trimmed. |
 | `parameters` | array of parameter | Default `[]`. At most 100. Names are unique. |
-| `isolation` | object | Default `{"credentialScoped": true}`. Or `{"tenantParameter": "<name>"}`. |
+| `isolation` | object | Default `{"credentialScoped": true}`. Or `{"tenantParameter": "<name>"}`, `HTTP_GET` only. |
 
 The stored operation adds `id`, `connectionId` (the datasource id) and `updatedAt` (ISO-8601).
 
@@ -52,11 +186,37 @@ Removing a datasource removes its operations.
 | Method | `GET` |
 | URL | `target` + `path` segments + one query pair per sent parameter, in declaration order, then the tenant parameter. Values are URL-encoded. `target` must have no query string. |
 | Headers | `accept: application/json`, `cache-control: no-store`, `prefer: count=exact`, plus the credential's header. |
-| Credential headers | Only `authorization`, `x-api-key` and `apikey`. Any other name fails the run. |
+| Credential headers | `API_KEY_HEADER`: only `authorization`, `x-api-key` and `apikey`; any other name fails the run. `CUSTOM_HEADER`: any name the credential rules allow. |
 | Credential query parameter | `API_KEY_QUERY` adds its parameter. A clash with an operation parameter fails the run. |
 | Redirects | Not followed. A 3xx fails the run. |
 
-Datasources of type `BIGQUERY` cannot hold or run `HTTP_GET` operations.
+Datasources of type `BIGQUERY` cannot hold or run operations.
+
+## SQL request
+
+| Part | Value |
+| --- | --- |
+| Connection | A new one per run or test, closed after. PostgreSQL ignores `~/.pgpass`; `PGHOSTADDR` in the environment fails the run. |
+| Read-only | PostgreSQL: `START TRANSACTION READ ONLY` and `SET LOCAL statement_timeout`. MySQL and MariaDB: `SET SESSION TRANSACTION READ ONLY`, the session statement timeout (`max_execution_time` / `max_statement_time`), then `START TRANSACTION READ ONLY`. Ends with `ROLLBACK`. SQLite: opened `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only`, no `ATTACH`, and a statement SQLite reports as writing is refused. |
+| One statement | PostgreSQL and MySQL prepare the statement, which refuses a second one. SQLite refuses a tail after the first. |
+| Parameters | Bound in declaration order as driver parameters: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB), `?1, ?2…` or `?` (SQLite). A missing optional parameter binds `NULL`. Numbers bind as 64-bit integers when whole, else as doubles; PostgreSQL may need a cast, such as `$1::date`. |
+
+## SQL values
+
+| Column type | JSON |
+| --- | --- |
+| Booleans | `true` / `false` |
+| Integers, floats | number. Non-finite floats as text. |
+| `NUMERIC`, `DECIMAL` | text, exact |
+| Text, enums, `UUID` | text |
+| `DATE`, `TIME` | `2026-01-02`, `03:04:05` |
+| `TIMESTAMP`, `DATETIME` | `2026-01-02T03:04:05`, no zone |
+| `TIMESTAMPTZ`, MySQL `TIMESTAMP` | `2026-01-02T03:04:05Z`, UTC |
+| `JSON`, `JSONB` | its text |
+| PostgreSQL arrays of the above | list |
+| Bytes and other types | refused; cast in the statement, such as `col::text` |
+
+Two columns with the same name are refused; alias them.
 
 ## Run input
 
@@ -70,7 +230,7 @@ Datasources of type `BIGQUERY` cannot hold or run `HTTP_GET` operations.
 
 | Limit | Value |
 | --- | --- |
-| Time | 20 seconds, request and body |
+| Time | 20 seconds, request and body (SQL: connect, run and read) |
 | Rows | 5,000 |
 | Size | 2 MiB of JSON, counted while reading |
 | Columns per row | 100 |
@@ -87,8 +247,9 @@ Datasources of type `BIGQUERY` cannot hold or run `HTTP_GET` operations.
 | `inactive` | The datasource or the operation is off. |
 | `unsupported` | The datasource type cannot run operations here. |
 | `credential` | The named credential is missing or cannot be sent. |
-| `upstream` | The target refused, redirected, or did not answer rows. `status` holds its HTTP status. |
+| `upstream` | The target refused, redirected, or did not answer rows. `status` holds its HTTP status, `stage` where it failed. |
 | `limit` | A time, row, size or column limit was exceeded. |
 | `busy` | 8 runs are already in progress. |
+| `conflict` | The credential is still named by datasources. |
 
-Messages never contain the credential or the body the target sent.
+Messages never contain the credential or the body the target sent. A database's own error text goes in `detail`, with secrets removed.

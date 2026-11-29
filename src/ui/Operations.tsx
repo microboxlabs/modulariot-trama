@@ -9,6 +9,7 @@ import {
   type ParameterValue,
   type RunPreview,
 } from "../dashboard/server";
+import { typeOf } from "../connections/registry";
 
 const PREVIEW_ROWS = 50;
 
@@ -50,7 +51,38 @@ export function cellText(v: unknown): string {
   return String(v);
 }
 
-export function Operations({ connection }: { connection: Connection }) {
+/** How a SQL statement names its parameters on this engine. */
+export function placeholderHint(type: Connection["type"]): string {
+  return type === "POSTGRESQL" ? "$1, $2… en el orden de los parámetros; convierte el tipo si hace falta, por ejemplo $1::date" : "? en el orden de los parámetros";
+}
+
+/** Tab inserts two spaces; Shift+Tab removes them at the line start. */
+export function indent(text: string, start: number, end: number, outdent: boolean): { text: string; start: number; end: number } {
+  if (!outdent) return { text: text.slice(0, start) + "  " + text.slice(end), start: start + 2, end: start + 2 };
+  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+  const n = text.slice(lineStart, lineStart + 2) === "  " ? 2 : text[lineStart] === " " ? 1 : 0;
+  return { text: text.slice(0, lineStart) + text.slice(lineStart + n), start: Math.max(lineStart, start - n), end: Math.max(lineStart, end - n) };
+}
+
+function StatementEditor({ value, onChange, hint }: { value: string; onChange: (v: string) => void; hint: string }) {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== "Tab") return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const next = indent(el.value, el.selectionStart, el.selectionEnd, e.shiftKey);
+    onChange(next.text);
+    requestAnimationFrame(() => el.setSelectionRange(next.start, next.end));
+  };
+  return (
+    <label className="conn-field">
+      <span>Consulta SQL, una sola, de lectura</span>
+      <textarea className="mono sql" rows={6} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder="select id, patente from viajes where dia = $1" />
+      <span className="conn-hint">Parámetros: {hint}. La base de datos rechaza cualquier escritura.</span>
+    </label>
+  );
+}
+
+export function Operations({ connection, onRun }: { connection: Connection; onRun?: () => void }) {
   const [list, setList] = useState<Operation[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | "new" | null>(null);
@@ -61,8 +93,9 @@ export function Operations({ connection }: { connection: Connection }) {
   }, [connection.id]);
   useEffect(reload, [reload]);
 
-  if (connection.type === "BIGQUERY") {
-    return <p className="conn-hint conn-ops">Las conexiones BigQuery todavía no admiten operaciones.</p>;
+  const kind = typeOf(connection.type).operation;
+  if (!kind) {
+    return <p className="conn-hint conn-ops">Las conexiones {typeOf(connection.type).label} todavía no admiten operaciones.</p>;
   }
 
   const done = () => {
@@ -74,12 +107,14 @@ export function Operations({ connection }: { connection: Connection }) {
     <div className="conn-ops" aria-label={`Operaciones de ${connection.name}`}>
       {error && <p className="ai-error" role="alert">{error}</p>}
       {list === null && !error && <p className="ai-muted">Cargando operaciones…</p>}
-      {list?.length === 0 && editing !== "new" && <p className="conn-hint">Sin operaciones. Una operación es una lectura GET de esta conexión que los dashboards pueden usar.</p>}
+      {list?.length === 0 && editing !== "new" && (
+        <p className="conn-hint">Sin operaciones. Una operación es una lectura {kind === "SQL" ? "SQL" : "GET"} de esta conexión que los dashboards pueden usar.</p>
+      )}
       {list?.map((op) =>
         editing === op.id ? (
           <OperationEditor key={op.id} connection={connection} existing={op} taken={[]} onDone={done} />
         ) : (
-          <OperationRow key={op.id} connection={connection} op={op} onEdit={() => setEditing(op.id)} />
+          <OperationRow key={op.id} connection={connection} op={op} onEdit={() => setEditing(op.id)} onRun={onRun} />
         ),
       )}
       {editing === "new" ? (
@@ -95,7 +130,7 @@ export function Operations({ connection }: { connection: Connection }) {
   );
 }
 
-function OperationRow({ connection, op, onEdit }: { connection: Connection; op: Operation; onEdit: () => void }) {
+function OperationRow({ connection, op, onEdit, onRun }: { connection: Connection; op: Operation; onEdit: () => void; onRun?: () => void }) {
   const free = op.parameters.filter((p) => p.const === undefined);
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -118,7 +153,10 @@ function OperationRow({ connection, op, onEdit }: { connection: Connection; op: 
     localServer()
       .runOperation(connection.id, op.id, parameters, PREVIEW_ROWS)
       .then(setResult, (e) => setError(message(e)))
-      .finally(() => setBusy(false));
+      .finally(() => {
+        setBusy(false);
+        onRun?.();
+      });
   };
 
   const probe = () => {
@@ -135,7 +173,7 @@ function OperationRow({ connection, op, onEdit }: { connection: Connection; op: 
             {!op.isActive && <span className="app-pill">Inactiva</span>}
           </div>
           <div className="conn-target">
-            GET {op.path}
+            {op.kind === "SQL" ? `SQL ${(op.statement ?? "").split("\n")[0].slice(0, 90)}` : `GET ${op.path}`}
             {op.parameters.length > 0 && ` · ${op.parameters.map((p) => (p.const !== undefined ? `${p.name}=${cellText(p.const)}` : p.required ? `${p.name}*` : p.name)).join(", ")}`}
           </div>
         </div>
@@ -259,6 +297,8 @@ export function parametersFrom(drafts: ParamDraft[]): OperationParameter[] | str
 function OperationEditor({ connection, existing, taken, onDone }: { connection: Connection; existing?: Operation; taken: string[]; onDone: () => void }) {
   const [name, setName] = useState(existing?.name ?? "");
   const [path, setPath] = useState(existing?.path ?? "");
+  const kind = typeOf(connection.type).operation ?? "HTTP_GET";
+  const [statement, setStatement] = useState(existing?.statement ?? "");
   const [active, setActive] = useState(existing?.isActive ?? true);
   const [params, setParams] = useState<ParamDraft[]>(existing?.parameters.map(draftOf) ?? []);
   const [busy, setBusy] = useState(false);
@@ -272,8 +312,8 @@ function OperationEditor({ connection, existing, taken, onDone }: { connection: 
     if (typeof parameters === "string") return setError(parameters);
     const input: OperationInput = {
       name: name.trim(),
-      kind: "HTTP_GET",
-      path: path.trim(),
+      kind,
+      ...(kind === "SQL" ? { statement } : { path: path.trim() }),
       isActive: active,
       parameters,
       ...(existing?.description ? { description: existing.description } : {}),
@@ -306,13 +346,21 @@ function OperationEditor({ connection, existing, taken, onDone }: { connection: 
       }}
     >
       <input className="conn-name" placeholder="Nombre, por ejemplo Viajes por día" value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
-      <label className="conn-field">
-        <span>Ruta GET, relativa a {connection.target}</span>
-        <input className="mono" placeholder="rpc/viajes_por_dia" value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} autoCapitalize="off" />
-      </label>
+      {kind === "SQL" ? (
+        <StatementEditor value={statement} onChange={setStatement} hint={placeholderHint(connection.type)} />
+      ) : (
+        <label className="conn-field">
+          <span>Ruta GET, relativa a {connection.target}</span>
+          <input className="mono" placeholder="rpc/viajes_por_dia" value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} autoCapitalize="off" />
+        </label>
+      )}
       <div className="conn-field">
         <span>Parámetros</span>
-        {params.length === 0 && <p className="conn-hint">Sin parámetros. Cada parámetro se envía en la URL; un valor fijo no se puede cambiar desde un dashboard.</p>}
+        {params.length === 0 && (
+          <p className="conn-hint">
+            Sin parámetros. {kind === "SQL" ? "Cada parámetro se pasa a la base de datos como valor, nunca como texto de la consulta" : "Cada parámetro se envía en la URL"}; un valor fijo no se puede cambiar desde un dashboard.
+          </p>
+        )}
         {params.map((p, i) => (
           <div key={i} className="conn-param">
             <input className="mono" placeholder="nombre" aria-label="Nombre del parámetro" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} spellCheck={false} autoCapitalize="off" />
@@ -343,7 +391,7 @@ function OperationEditor({ connection, existing, taken, onDone }: { connection: 
       </label>
       {error && <p className="ai-error" role="alert">{error}</p>}
       <div className="conn-buttons">
-        <button type="submit" className="primary small" disabled={busy || !name.trim() || !path.trim()}>
+        <button type="submit" className="primary small" disabled={busy || !name.trim() || !(kind === "SQL" ? statement.trim() : path.trim())}>
           {busy ? "Guardando…" : "Guardar"}
         </button>
         <button type="button" className="secondary small" onClick={onDone} disabled={busy}>

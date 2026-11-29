@@ -1,8 +1,8 @@
 //! One dashboard server as Trama uses it: a `dashboard_core::Store` and the
 //! tenant to act in. Bodies are the server's JSON; only summaries come back.
 
-pub use dashboard_core::{CredentialSummary, DataSource, Error, ErrorKind};
-use dashboard_core::{ConnectionTest, Operation, QueryResult, RunLimits, Store};
+pub use dashboard_core::{Actor, CredentialSummary, DataSource, Error, ErrorKind};
+use dashboard_core::{ConnectionTest, Event, Health, Operation, QueryResult, RunLimits, Store, Subject};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -10,11 +10,13 @@ use std::sync::Arc;
 pub struct DashboardClient {
     store: Arc<Store>,
     tenant: String,
+    /// `local` or `remote`, shown next to every object of this server.
+    pub origin: &'static str,
 }
 
 impl DashboardClient {
-    pub fn new(store: Arc<Store>, tenant: &str) -> Self {
-        Self { store, tenant: tenant.into() }
+    pub fn new(store: Arc<Store>, tenant: &str, origin: &'static str) -> Self {
+        Self { store, tenant: tenant.into(), origin }
     }
 
     pub fn datasources(&self) -> Result<Vec<DataSource>, Error> {
@@ -25,33 +27,53 @@ impl DashboardClient {
         self.store.get_datasource(&self.tenant, id)
     }
 
-    pub fn create_datasource(&self, input: &Value) -> Result<DataSource, Error> {
-        self.store.create_datasource(&self.tenant, input)
+    pub fn create_datasource(&self, input: &Value, actor: &Actor) -> Result<DataSource, Error> {
+        self.store.create_datasource(&self.tenant, input, actor)
     }
 
-    pub fn put_datasource(&self, id: &str, input: &Value) -> Result<DataSource, Error> {
-        self.store.put_datasource(&self.tenant, id, input)
+    pub fn put_datasource(&self, id: &str, input: &Value, actor: &Actor) -> Result<DataSource, Error> {
+        self.store.put_datasource(&self.tenant, id, input, actor)
     }
 
     pub fn delete_datasource(&self, id: &str) -> Result<(), Error> {
         self.store.remove_datasource(&self.tenant, id)
     }
 
-    pub async fn test_datasource(&self, id: &str) -> Result<ConnectionTest, Error> {
-        self.store.test_datasource(&self.tenant, id).await
+    pub async fn test_datasource(&self, id: &str, actor: &Actor) -> Result<ConnectionTest, Error> {
+        self.store.test_datasource(&self.tenant, id, actor).await
+    }
+
+    pub async fn test_draft(&self, body: &Value, credential: &Value) -> Result<ConnectionTest, Error> {
+        self.store.test_draft(&self.tenant, body, credential).await
     }
 
     pub fn credentials(&self) -> Result<Vec<CredentialSummary>, Error> {
         self.store.list_credentials(&self.tenant)
     }
 
+    pub fn credential(&self, reference: &str) -> Result<Option<CredentialSummary>, Error> {
+        self.store.describe_credential(&self.tenant, reference)
+    }
+
     /// `input` is a credential body, secret included. Only the summary comes back.
-    pub fn put_credential(&self, reference: &str, input: &Value) -> Result<CredentialSummary, Error> {
-        self.store.put_credential(&self.tenant, reference, input)
+    pub fn put_credential(&self, reference: &str, input: &Value, actor: &Actor) -> Result<CredentialSummary, Error> {
+        self.store.put_credential(&self.tenant, reference, input, actor)
     }
 
     pub fn delete_credential(&self, reference: &str) -> Result<(), Error> {
         self.store.remove_credential(&self.tenant, reference)
+    }
+
+    pub async fn test_credential(&self, reference: &str, actor: &Actor) -> Result<ConnectionTest, Error> {
+        self.store.test_credential(&self.tenant, reference, actor).await
+    }
+
+    pub fn health_all(&self, subject: Subject) -> Result<std::collections::HashMap<String, Health>, Error> {
+        self.store.health_all(&self.tenant, subject)
+    }
+
+    pub fn activity(&self, subject: Subject, id: &str) -> Result<Vec<Event>, Error> {
+        self.store.activity(&self.tenant, subject, id)
     }
 
     pub fn operations(&self, connection: &str) -> Result<Vec<Operation>, Error> {
@@ -70,7 +92,7 @@ impl DashboardClient {
         self.store.remove_operation(&self.tenant, connection, id)
     }
 
-    pub async fn run_operation(&self, connection: &str, id: &str, parameters: &Value) -> Result<QueryResult, Error> {
-        self.store.run_operation(&self.tenant, connection, id, parameters, RunLimits::default()).await
+    pub async fn run_operation(&self, connection: &str, id: &str, parameters: &Value, actor: &Actor) -> Result<QueryResult, Error> {
+        self.store.run_operation(&self.tenant, connection, id, parameters, RunLimits::default(), actor).await
     }
 }

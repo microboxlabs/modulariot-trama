@@ -1,0 +1,321 @@
+// In-memory stand-in for the browser build, which has no native side. With
+// fixtures it starts with local and remote examples so every state renders.
+import { typeOf } from "../connections/registry";
+import type {
+  ActivityEvent,
+  Connection,
+  ConnectionTest,
+  Credential,
+  CredentialInput,
+  DashboardServer,
+  Health,
+  Operation,
+  Origin,
+  Settings,
+} from "./server";
+
+const SECRET_KEYS = ["password", "token", "value", "clientSecret", "privateKey", "passphrase"];
+
+function preview(input: CredentialInput): string | undefined {
+  const tail = (s?: string) => (s && s.length >= 12 ? `…${s.slice(-4)}` : undefined);
+  switch (input.kind) {
+    case "NONE":
+      return undefined;
+    case "BASIC":
+    case "USERNAME_PASSWORD":
+    case "SSH_KEY":
+      return input.username;
+    case "SERVICE_ACCOUNT":
+      return input.clientEmail;
+    case "OAUTH2_CLIENT_CREDENTIALS":
+      return input.clientId;
+    case "BEARER":
+      return tail(input.token);
+    default:
+      return tail(input.value);
+  }
+}
+
+function publicFields(input: CredentialInput): Record<string, string> {
+  return Object.fromEntries(Object.entries(input).filter(([k, v]) => k !== "kind" && k !== "name" && !SECRET_KEYS.includes(k) && typeof v === "string")) as Record<string, string>;
+}
+
+function derivedTarget(type: string, target: string | undefined, s: Settings | undefined): string {
+  if (type === "SQLITE") return String(s?.path ?? "");
+  if (!s?.host) return target ?? "";
+  const port = s.port ?? (type === "POSTGRESQL" ? 5432 : 3306);
+  return s.database ? `${s.host}:${port}/${s.database}` : `${s.host}:${port}`;
+}
+
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const fresh = (): Health => ({ state: "untested", useCount: 0 });
+
+export function simulatedServer({ fixtures = false } = {}): DashboardServer {
+  const rows = new Map<string, Connection>();
+  const creds = new Map<string, Credential & { secret: Record<string, string> }>();
+  const ops = new Map<string, Operation>();
+  const log = new Map<string, ActivityEvent[]>();
+  let n = 0;
+
+  const note = (key: string, e: Omit<ActivityEvent, "at" | "by"> & { by?: string }) => {
+    const list = log.get(key) ?? [];
+    list.unshift({ at: new Date().toISOString(), by: "usuario", ...e });
+    log.set(key, list.slice(0, 50));
+  };
+  const usedBy = (ref: string) => [...rows.values()].filter((c) => c.credentialRef === ref).map((c) => ({ id: c.id, name: c.name }));
+  const credentialView = (ref: string): Credential | null => {
+    const c = creds.get(ref);
+    if (!c) return null;
+    const { secret: _secret, ...rest } = c;
+    return { ...rest, usedBy: usedBy(ref) };
+  };
+  const summaryOf = (ref?: string) => {
+    const c = ref ? credentialView(ref) : null;
+    if (!c) return null;
+    const { usedBy: _u, status: _s, origin: _o, ...summary } = c;
+    return summary;
+  };
+  const statusOf = (c: Connection): Connection["status"] =>
+    (c.credentialRef || typeOf(c.type).credentialRequired) && !creds.has(c.credentialRef ?? "") ? "missing_credential" : c.health.state;
+  const refresh = (c: Connection): Connection => {
+    const r = { ...c, credential: summaryOf(c.credentialRef) };
+    return { ...r, status: statusOf(r) };
+  };
+
+  const putCredential = (ref: string, value: CredentialInput & { name?: string }, origin: Origin = "local") => {
+    const old = creds.get(ref);
+    const merged: Record<string, string> = { ...(old && old.kind === value.kind ? old.secret : {}) };
+    for (const [k, v] of Object.entries(value)) if (typeof v === "string" && v !== "") merged[k] = v;
+    const input = merged as unknown as CredentialInput;
+    if (value.kind === "CUSTOM_HEADER" && /^(host|cookie|content-length|connection)$/i.test(value.header)) {
+      throw new Error(`The header "${value.header}" cannot be set by a credential`);
+    }
+    const now = new Date().toISOString();
+    creds.set(ref, {
+      ref,
+      name: value.name?.trim() || old?.name || ref,
+      kind: value.kind,
+      preview: preview(input),
+      fields: publicFields(input),
+      updatedAt: now,
+      health: old?.health ?? fresh(),
+      status: old?.status ?? "untested",
+      usedBy: [],
+      origin,
+      secret: merged,
+    });
+    note(`credential/${ref}`, { event: old ? "updated" : "created", ok: true });
+  };
+
+  const record = (c: Connection, ok: boolean, event: "test" | "run", extra: Partial<ActivityEvent> = {}) => {
+    const now = new Date().toISOString();
+    const health: Health = {
+      ...c.health,
+      state: ok ? "active" : "failing",
+      ...(event === "test" ? { lastTestAt: now, lastTestOk: ok } : { lastUsedAt: now, lastUsedBy: "usuario", useCount: c.health.useCount + 1 }),
+      ...(ok ? {} : { lastError: { at: now, stage: "auth", message: "The target refused the credential", status: 401 } }),
+    };
+    rows.set(c.id, refresh({ ...c, health }));
+    note(`connection/${c.id}`, { event, ok, ...extra, ...(ok ? {} : { stage: "auth", message: "The target refused the credential" }) });
+  };
+
+  const testOf = (c: Pick<Connection, "type" | "credentialRef">): ConnectionTest => {
+    const cred = c.credentialRef ? creds.get(c.credentialRef) : undefined;
+    const needs = typeOf(c.type).credentialRequired || !!c.credentialRef;
+    const success = !needs || (!!cred && !Object.values(cred.secret).some((v) => /wrong|mal/i.test(v)));
+    return success
+      ? { testable: true, success, status: c.type === "POSTGREST" ? 200 : undefined, testedAt: new Date().toISOString(), message: "The target answered" }
+      : { testable: true, success, status: 401, stage: "auth", testedAt: new Date().toISOString(), message: "The target refused the credential" };
+  };
+
+  if (fixtures) {
+    putCredential("sim-lector", { name: "Lector ventas", kind: "USERNAME_PASSWORD", username: "lector", password: "simulada" });
+    putCredential("sim-token", { name: "Token flota", kind: "BEARER", token: "simulated-token-0000-abcd" });
+    putCredential("sim-oauth", { name: "Portal clientes", kind: "OAUTH2_CLIENT_CREDENTIALS", tokenUrl: "https://auth.example.com/oauth/token", clientId: "trama-panel", clientSecret: "s" }, "remote");
+    const base = { isActive: true, updatedAt: ago(600), credential: null, status: "untested" as const };
+    const add = (c: Omit<Connection, "credential" | "status" | "updatedAt" | "isActive">) => rows.set(c.id, refresh({ ...base, ...c }));
+    add({
+      id: "sim-flota",
+      name: "Flota",
+      type: "POSTGREST",
+      target: "https://datos.example.com/rest/v1",
+      credentialRef: "sim-token",
+      origin: "local",
+      health: { state: "active", lastTestAt: ago(30), lastTestOk: true, lastUsedAt: ago(5), lastUsedBy: "Claude Code", lastUsedBoard: "Operación diaria", useCount: 42 },
+    });
+    add({
+      id: "sim-ventas",
+      name: "Ventas",
+      type: "POSTGRESQL",
+      target: "db.example.com:5432/ventas",
+      settings: { host: "db.example.com", port: 5432, database: "ventas", tls: "verify" },
+      credentialRef: "sim-lector",
+      origin: "local",
+      health: {
+        state: "failing",
+        lastTestAt: ago(90),
+        lastTestOk: false,
+        useCount: 7,
+        lastUsedAt: ago(60 * 26),
+        lastUsedBy: "usuario",
+        lastError: { at: ago(90), stage: "auth", code: "28P01", message: "The database refused the user or password", detail: 'password authentication failed for user "lector"' },
+      },
+    });
+    add({
+      id: "sim-portal",
+      name: "Portal clientes",
+      type: "POSTGREST",
+      target: "https://portal.example.com/api",
+      credentialRef: "sim-oauth",
+      origin: "remote",
+      health: { state: "active", lastTestAt: ago(240), lastTestOk: true, lastUsedAt: ago(180), lastUsedBy: "Cursor", useCount: 3 },
+    });
+    add({ id: "sim-bodega", name: "Bodega", type: "MYSQL", target: "bodega.example.com:3306", settings: { host: "bodega.example.com", port: 3306, tls: "verify" }, credentialRef: "sim-pendiente", origin: "local", health: fresh() });
+    creds.get("sim-oauth")!.health = { state: "active", lastUsedAt: ago(180), lastUsedBy: "Cursor", useCount: 3 };
+    creds.get("sim-oauth")!.status = "active";
+    creds.get("sim-lector")!.health = { state: "failing", useCount: 7, lastError: rows.get("sim-ventas")!.health.lastError };
+    creds.get("sim-lector")!.status = "failing";
+    creds.get("sim-token")!.health = { state: "active", lastUsedAt: ago(5), lastUsedBy: "Claude Code", useCount: 42 };
+    creds.get("sim-token")!.status = "active";
+    log.set("connection/sim-flota", [
+      { at: ago(5), event: "run", by: "Claude Code", board: "Operación diaria", ok: true, operation: "Viajes por día" },
+      { at: ago(30), event: "test", by: "usuario", ok: true },
+      { at: ago(600), event: "created", by: "usuario", ok: true },
+    ]);
+    log.set("connection/sim-ventas", [
+      { at: ago(90), event: "test", by: "usuario", ok: false, stage: "auth", message: "The database refused the user or password" },
+      { at: ago(60 * 26), event: "run", by: "usuario", ok: true, operation: "Ventas del mes" },
+    ]);
+    ops.set("sim-ventas/mes", {
+      id: "mes",
+      connectionId: "sim-ventas",
+      name: "Ventas del mes",
+      kind: "SQL",
+      statement: "select dia, total\nfrom ventas\nwhere dia >= $1::date\norder by dia",
+      parameters: [{ name: "desde", type: "string", required: true }],
+      isActive: true,
+      isolation: { credentialScoped: true },
+      updatedAt: ago(600),
+    });
+  }
+
+  return {
+    async listConnections() {
+      return [...rows.values()].map(refresh).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async saveConnection(d) {
+      if (d.type === "POSTGREST" && !/^https:\/\//.test(d.target ?? "")) throw new Error("A PostgREST datasource target must use https");
+      const old = d.id ? rows.get(d.id) : undefined;
+      const id = old?.id ?? `sim-${++n}`;
+      let credentialRef = old?.credentialRef;
+      if (d.credential.mode === "none") credentialRef = undefined;
+      else if (d.credential.mode === "pending") credentialRef ??= `pending-${id}`;
+      else if (d.credential.mode === "use") credentialRef = d.credential.ref;
+      else if (d.credential.mode === "set") {
+        credentialRef = `sim-cred-${++n}`;
+        putCredential(credentialRef, { ...d.credential.value, name: d.credential.name ?? `Credencial de ${d.name}` });
+      }
+      const row = refresh({
+        id,
+        name: d.name,
+        type: d.type,
+        description: d.description,
+        isActive: d.isActive ?? true,
+        target: derivedTarget(d.type, d.target, d.settings),
+        settings: d.settings,
+        credentialRef,
+        updatedAt: new Date().toISOString(),
+        credential: null,
+        status: "untested",
+        health: old?.health ?? fresh(),
+        origin: old?.origin ?? "local",
+      });
+      rows.set(id, row);
+      note(`connection/${id}`, { event: old ? "updated" : "created", ok: true });
+      return row;
+    },
+    async deleteConnection(id) {
+      rows.delete(id);
+      for (const [k, o] of ops) if (o.connectionId === id) ops.delete(k);
+    },
+    async testConnection(id) {
+      const row = rows.get(id);
+      if (!row) throw new Error("Datasource not found");
+      await new Promise((r) => setTimeout(r, 600));
+      const test = testOf(row);
+      record(row, test.success, "test");
+      return test;
+    },
+    async testDraft(d, credential) {
+      await new Promise((r) => setTimeout(r, 500));
+      if (credential && "ref" in credential) return testOf({ type: d.type, credentialRef: credential.ref });
+      const bad = credential && Object.values(credential).some((v) => typeof v === "string" && /wrong|mal/i.test(v));
+      return testOf({ type: d.type, credentialRef: bad ? "missing" : credential ? undefined : d.type === "POSTGREST" ? undefined : "missing" });
+    },
+    async listCredentials() {
+      return [...creds.keys()].map((r) => credentialView(r)!).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async saveCredential(ref, value) {
+      const r = ref ?? `sim-cred-${++n}`;
+      putCredential(r, value, creds.get(r)?.origin);
+      return credentialView(r)!;
+    },
+    async deleteCredential(ref) {
+      const users = usedBy(ref);
+      if (users.length) throw new Error(`La usan ${users.map((u) => u.name).join(", ")}`);
+      creds.delete(ref);
+    },
+    async testCredential(ref) {
+      const c = creds.get(ref);
+      if (!c) throw new Error("Credential not found");
+      await new Promise((r) => setTimeout(r, 600));
+      const users = usedBy(ref);
+      if (c.kind !== "OAUTH2_CLIENT_CREDENTIALS" && users.length === 0) {
+        return { testable: false, success: false, testedAt: new Date().toISOString(), message: "No connection uses this credential; it is tested through a connection" };
+      }
+      const success = !Object.values(c.secret).some((v) => /wrong|mal/i.test(v));
+      c.health = { ...(c.health ?? fresh()), state: success ? "active" : "failing" };
+      c.status = c.health.state;
+      note(`credential/${ref}`, { event: "test", ok: success });
+      return { testable: true, success, testedAt: new Date().toISOString(), message: success ? "The token URL issued a token" : "Refused", ...(success ? {} : { stage: "auth" as const }) };
+    },
+    async activity(subject, id) {
+      return log.get(`${subject}/${id}`) ?? [];
+    },
+    async listOperations(connectionId) {
+      return [...ops.values()].filter((o) => o.connectionId === connectionId).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async saveOperation(connectionId, id, input) {
+      const conn = rows.get(connectionId);
+      if (!conn) throw new Error("Datasource not found");
+      if (!input.name.trim()) throw new Error('"name" must be a non-empty string of at most 200 characters');
+      if (input.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection does not run ${input.kind} operations`);
+      if (input.kind === "HTTP_GET") {
+        const path = (input.path ?? "").replace(/^\//, "");
+        if (!/^[A-Za-z0-9_.~-]+(\/[A-Za-z0-9_.~-]+)*$/.test(path) || /(^|\/)\.\.?(\/|$)/.test(path)) throw new Error('"path" must be a relative path such as rpc/trips_by_day');
+        input = { ...input, path };
+      } else if (!input.statement?.trim()) {
+        throw new Error('"statement" must be one SQL statement');
+      }
+      const op: Operation = { isActive: true, parameters: [], isolation: { credentialScoped: true }, ...input, id: id ?? `op-${++n}`, connectionId, updatedAt: new Date().toISOString() };
+      ops.set(`${connectionId}/${op.id}`, op);
+      return op;
+    },
+    async deleteOperation(connectionId, id) {
+      ops.delete(`${connectionId}/${id}`);
+    },
+    async runOperation(connectionId, id, parameters, limit = 50) {
+      const op = ops.get(`${connectionId}/${id}`);
+      if (!op) throw new Error("Operation not found");
+      const missing = op.parameters.find((p) => p.required && p.const === undefined && parameters[p.name] === undefined);
+      if (missing) throw new Error(`"${missing.name}" is required`);
+      if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
+        throw new Error("The database refused the statement");
+      }
+      const all = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
+      const conn = rows.get(connectionId);
+      if (conn) record(conn, true, "run", { operation: op.name });
+      return { columns: Object.keys(all[0]), rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
+    },
+  };
+}

@@ -60,21 +60,29 @@ An edge is a directed arrow `from` → `to` between two nodes. Trama routes it a
 
 ## Connections
 
-Trama keeps the person's data connections on this computer. A connection is a datasource: `name`, `type` (`POSTGREST` or `BIGQUERY`) and `target` (the https base URL of a PostgREST API, or `project.dataset`).
+Trama keeps the person's data connections and credentials on this computer (`origin: local`). `connection_types` lists the types, their fields and the credential kinds each accepts.
 
-- `connection_list` lists them with `status`: `ok`, `missing_credential` (the person has not entered the secret yet) or `test_failed` (the last test did not pass).
-- `connection_create` creates one without a secret. If it needs a credential, tell the person to open Trama › Configuración › Conexiones and enter it there.
-- `connection_test` checks that the target answers with the stored credential.
+| Type | Where | Operations |
+|---|---|---|
+| `POSTGREST` | `target`: https base URL of a PostgREST API | `HTTP_GET` |
+| `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` | `SQL` |
+| `SQLITE` | a file the person picks | `SQL` |
+| `BIGQUERY` | `target`: `project.dataset` | none yet |
+
+- A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
+- `connection_list` shows `status`: `active`, `untested`, `failing` (see `lastError.stage`: `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `config`, `credential`) or `missing_credential`.
+- `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, tell the person to open Trama › Conexiones and pick or create it there.
+- `connection_test` checks the connection with its stored credential.
 
 ## Operations
 
-An operation is a stored read-only `HTTP_GET` request under a `POSTGREST` connection. A saved query names it with `{connectionId, operationId, parameters}`.
+An operation is a stored read-only request under a connection. A saved query names it with `{connectionId, operationId, parameters}`.
 
 - `operation_list` lists the operations of a connection.
-- `operation_save` creates or replaces one: `name`, `path` relative to the connection URL (for example `rpc/trips_by_day`), and `parameters`, each with `name`, `type` (`string`, `number`, `boolean`), optional `required` and optional `const` (a fixed value no run can change).
-- `operation_run` runs one with parameter values. It returns `columns`, up to `limit` `rows` (default 50), `rowCount` and `truncated`.
+- `operation_save` creates or replaces one: `name` and `parameters`, each with `name`, `type` (`string`, `number`, `boolean`), optional `required` and optional `const` (a fixed value no run can change). `HTTP_GET` takes `path` relative to the connection URL (for example `rpc/trips_by_day`). `SQL` takes one `statement`; parameters bind in declaration order as `$1, $2…` (PostgreSQL) or `?` (MySQL, MariaDB, SQLite). Cast in PostgreSQL when needed (`$1::date`).
+- `operation_run` runs one with parameter values. It returns `columns`, up to `limit` `rows` (default 50), `rowCount` and `truncated`. Pass `boardId` so the person sees which board used it.
 
-Runs stop at 20 seconds, 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
+SQL runs inside a read-only transaction (SQLite: a read-only file); the database refuses writes, DDL and a second statement. Numbers and booleans come as JSON numbers and booleans, decimals and dates as text, bytes are refused (cast them). Runs stop at 20 seconds, 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
 
 No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 
@@ -97,8 +105,8 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `connections_unavailable` | The local connection store could not be opened. | Retry once; if it persists, tell the person. |
 | `not_found` | No connection or operation has that id. | Call `connection_list` or `operation_list`. |
 | `inactive` | The connection or operation is switched off. | Tell the person. |
-| `not_supported` | The connection type cannot run operations here (BigQuery). | Use a PostgREST connection. |
-| `credential_unusable` | The stored credential is missing or cannot be sent by an operation (only `authorization`, `x-api-key` and `apikey` headers). | Ask the person to fix it in Trama › Configuración › Conexiones. |
-| `upstream_failed` | The target refused, redirected or did not answer rows. `status` holds its HTTP status. | Check the path and parameters; a 401 or 403 means the credential was refused. |
+| `not_supported` | The connection type cannot run this operation kind here (BigQuery, or `SQL` on PostgREST). | Use the type's operation kind. |
+| `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Ask the person to fix it in Trama › Conexiones. |
+| `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
 | `limit_exceeded` | The answer passed a time, row, size or column limit. | Narrow the operation with parameters or a `select` const. |
 | `busy` | 8 operations are already running. | Retry in a moment. |

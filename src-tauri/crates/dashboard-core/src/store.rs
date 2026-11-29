@@ -1,13 +1,18 @@
-//! SQLite storage. `datasources` and `datasource_credentials` have the
-//! server's columns, so rows copy across; `datasource_operations` is new.
+//! SQLite storage. `datasources` and `datasource_credentials` keep the
+//! server's columns, so rows copy across; later columns and tables are added
+//! by `migrate` on open.
 
+use crate::audit::{self, Actor, Event, EventKind, Health, Outcome, Subject};
 use crate::cipher::{Cipher, VERSION};
 use crate::credentials::{self, CredentialInput, CredentialKind, CredentialSummary, Resolved};
 use crate::datasources::{self, DataSource, DataSourceKind};
-use crate::error::{Error, ErrorKind, Result};
-use crate::operations::{self, Operation, OperationInput};
+use crate::error::{Error, ErrorKind, Result, Stage};
+use crate::oauth::{self, TokenCache};
+use crate::operations::{self, Operation, OperationInput, OperationKind};
 use crate::parse::is_operation_id;
+use crate::registry::TestKind;
 use crate::run::{self, QueryResult, RunLimits, MAX_CONCURRENT};
+use crate::sql::{self, Engine, Login, Statement};
 use crate::test_connection::{self, ConnectionTest};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::Value;
@@ -17,6 +22,7 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 pub const MIN_KEY_LENGTH: usize = 32;
+pub const SCHEMA_VERSION: i64 = 1;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS datasources (
@@ -51,7 +57,15 @@ CREATE TABLE IF NOT EXISTS datasource_operations (
 );
 ";
 
-const DS_COLUMNS: &str = "id, name, type, description, is_active, target, credential_ref, updated_at";
+/// Version 1: datasource settings, credential names and public fields, status and activity.
+const V1: &str = "
+ALTER TABLE datasources ADD COLUMN settings TEXT;
+ALTER TABLE datasource_credentials ADD COLUMN name TEXT;
+ALTER TABLE datasource_credentials ADD COLUMN public_fields TEXT;
+";
+
+const DS_COLUMNS: &str = "id, name, type, description, is_active, target, credential_ref, updated_at, settings";
+const CRED_COLUMNS: &str = "ref, kind, preview, updated_at, name, public_fields";
 
 pub struct Store {
     db: Mutex<Connection>,
@@ -59,6 +73,7 @@ pub struct Store {
     http: reqwest::Client,
     running: Semaphore,
     test_timeout: Duration,
+    tokens: TokenCache,
 }
 
 fn context(tenant: &str, reference: &str) -> String {
@@ -67,6 +82,7 @@ fn context(tenant: &str, reference: &str) -> String {
 
 fn datasource(row: &Row) -> rusqlite::Result<DataSource> {
     let kind: String = row.get(2)?;
+    let settings: Option<String> = row.get(8)?;
     Ok(DataSource {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -76,21 +92,73 @@ fn datasource(row: &Row) -> rusqlite::Result<DataSource> {
         target: row.get(5)?,
         credential_ref: row.get(6)?,
         updated_at: row.get(7)?,
+        settings: settings.and_then(|s| serde_json::from_str(&s).ok()),
     })
 }
 
 fn summary(row: &Row) -> rusqlite::Result<CredentialSummary> {
     let kind: String = row.get(1)?;
+    let reference: String = row.get(0)?;
+    let name: Option<String> = row.get(4)?;
+    let fields: Option<String> = row.get(5)?;
     Ok(CredentialSummary {
-        reference: row.get(0)?,
+        name: name.unwrap_or_else(|| reference.clone()),
+        reference,
         kind: CredentialKind::parse(&kind).unwrap_or(CredentialKind::None),
         preview: row.get(2)?,
         updated_at: row.get(3)?,
+        fields: fields.and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default(),
+        health: None,
     })
 }
 
+/// Whether an error says the subject itself could not be reached or entered.
+fn reachable_after(e: &Error) -> Option<bool> {
+    match e.stage? {
+        Stage::Dns | Stage::Tcp | Stage::Tls | Stage::Auth | Stage::Config | Stage::Credential => Some(false),
+        Stage::Http | Stage::Query | Stage::Limit => Some(true),
+    }
+}
+
+fn migrate(db: &mut Connection, cipher: &Cipher) -> Result<()> {
+    let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = db.transaction()?;
+    tx.execute_batch(V1)?;
+    tx.execute_batch(audit::SCHEMA)?;
+    let creds: Vec<(String, String, Option<String>)> = {
+        let mut stmt = tx.prepare("SELECT tenant_id, ref, ciphertext FROM datasource_credentials")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    for (tenant, reference, sealed) in creds {
+        let owner: Option<String> = tx
+            .query_row(
+                "SELECT name FROM datasources WHERE tenant_id = ?1 AND credential_ref = ?2 ORDER BY name LIMIT 1",
+                [&tenant, &reference],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let name = owner.map_or_else(|| reference.clone(), |n| format!("Credencial de {n}"));
+        let fields = sealed
+            .and_then(|s| cipher.decrypt(&s, &context(&tenant, &reference)).ok())
+            .and_then(|plain| serde_json::from_str::<CredentialInput>(&plain).ok())
+            .map(|input| serde_json::to_string(&input.public_fields()).unwrap_or_default());
+        tx.execute(
+            "UPDATE datasource_credentials SET name = ?3, public_fields = ?4 WHERE tenant_id = ?1 AND ref = ?2",
+            params![tenant, reference, name, fields],
+        )?;
+    }
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.commit()?;
+    Ok(())
+}
+
 impl Store {
-    /// Opens or creates the database. `key` encrypts every credential in it.
+    /// Opens or creates the database and brings it to the current schema.
+    /// `key` encrypts every credential in it.
     pub fn open(path: &Path, key: &str) -> Result<Self> {
         Self::with(Connection::open(path)?, key)
     }
@@ -99,7 +167,7 @@ impl Store {
         Self::with(Connection::open_in_memory()?, key)
     }
 
-    fn with(db: Connection, key: &str) -> Result<Self> {
+    fn with(mut db: Connection, key: &str) -> Result<Self> {
         if key.chars().count() < MIN_KEY_LENGTH {
             return Err(Error::new(ErrorKind::Storage, format!("The credentials key must have at least {MIN_KEY_LENGTH} characters")));
         }
@@ -107,6 +175,8 @@ impl Store {
         db.pragma_update(None, "secure_delete", "ON")?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
+        let cipher = Cipher::new(key);
+        migrate(&mut db, &cipher)?;
         let http = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -114,10 +184,11 @@ impl Store {
             .map_err(|e| Error::new(ErrorKind::Storage, format!("HTTP client: {e}")))?;
         Ok(Self {
             db: Mutex::new(db),
-            cipher: Cipher::new(key),
+            cipher,
             http,
             running: Semaphore::new(MAX_CONCURRENT),
             test_timeout: test_connection::TIMEOUT,
+            tokens: TokenCache::default(),
         })
     }
 
@@ -149,21 +220,42 @@ impl Store {
     }
 
     /// POST: a new random id.
-    pub fn create_datasource(&self, tenant: &str, body: &Value) -> Result<DataSource> {
-        self.put_datasource(tenant, &uuid::Uuid::new_v4().to_string(), body)
+    pub fn create_datasource(&self, tenant: &str, body: &Value, actor: &Actor) -> Result<DataSource> {
+        self.put_datasource(tenant, &uuid::Uuid::new_v4().to_string(), body, actor)
+    }
+
+    fn accepts(kind: DataSourceKind, credential: CredentialKind) -> Result<()> {
+        let spec = kind.spec();
+        if spec.credentials.contains(&credential) {
+            return Ok(());
+        }
+        Err(Error::invalid(format!("A {} connection does not take a {} credential", spec.label, credential.as_str())))
     }
 
     /// PUT: create or replace under `id`.
-    pub fn put_datasource(&self, tenant: &str, id: &str, body: &Value) -> Result<DataSource> {
+    pub fn put_datasource(&self, tenant: &str, id: &str, body: &Value, actor: &Actor) -> Result<DataSource> {
         let input = datasources::parse_input(body)?;
+        if let Some(r) = &input.credential_ref {
+            if let Some(c) = self.describe_credential(tenant, r)? {
+                Self::accepts(input.kind, c.kind)?;
+            }
+        }
+        let existing = self.get_datasource(tenant, id)?;
+        if existing.as_ref().is_some_and(|d| d.kind != input.kind) {
+            let wanted = input.kind.spec().operation;
+            if self.list_operations(tenant, id)?.iter().any(|o| Some(o.input.kind.as_str()) != wanted) {
+                return Err(Error::invalid("The connection has operations of another kind; remove them before changing its type"));
+            }
+        }
+        let settings = input.settings.as_ref().map(|s| serde_json::to_string(s).unwrap_or_default());
         let db = self.db();
         let sql = format!(
-            "INSERT INTO datasources (tenant_id, id, name, type, description, is_active, target, credential_ref, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO datasources (tenant_id, id, name, type, description, is_active, target, credential_ref, updated_at, settings)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (tenant_id, id) DO UPDATE SET
                name = excluded.name, type = excluded.type, description = excluded.description,
                is_active = excluded.is_active, target = excluded.target,
-               credential_ref = excluded.credential_ref, updated_at = excluded.updated_at
+               credential_ref = excluded.credential_ref, updated_at = excluded.updated_at, settings = excluded.settings
              RETURNING {DS_COLUMNS}"
         );
         let row = db.query_row(
@@ -177,19 +269,23 @@ impl Store {
                 input.is_active as i64,
                 input.target,
                 input.credential_ref,
-                crate::now()
+                crate::now(),
+                settings
             ],
             datasource,
         )?;
+        let kind = if existing.is_some() { EventKind::Updated } else { EventKind::Created };
+        audit::note(&db, tenant, Subject::Connection, id, kind, actor)?;
         Ok(row)
     }
 
-    /// Also removes the datasource's operations. Its credential stays.
+    /// Also removes the datasource's operations, status and activity. Its credential stays.
     pub fn remove_datasource(&self, tenant: &str, id: &str) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM datasource_operations WHERE tenant_id = ?1 AND datasource_id = ?2", [tenant, id])?;
         tx.execute("DELETE FROM datasources WHERE tenant_id = ?1 AND id = ?2", [tenant, id])?;
+        audit::forget(&tx, tenant, Subject::Connection, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -198,29 +294,56 @@ impl Store {
 
     pub fn list_credentials(&self, tenant: &str) -> Result<Vec<CredentialSummary>> {
         let db = self.db();
-        let mut stmt = db.prepare("SELECT ref, kind, preview, updated_at FROM datasource_credentials WHERE tenant_id = ?1 ORDER BY ref")?;
-        let rows = stmt.query_map([tenant], summary)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = db.prepare(&format!("SELECT {CRED_COLUMNS} FROM datasource_credentials WHERE tenant_id = ?1 ORDER BY ref"))?;
+        let mut rows = stmt.query_map([tenant], summary)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let health = audit::health_all(&db, tenant, Subject::Credential)?;
+        for r in &mut rows {
+            r.health = Some(health.get(&r.reference).cloned().unwrap_or_default());
+        }
+        rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.reference.cmp(&b.reference)));
         Ok(rows)
     }
 
     pub fn describe_credential(&self, tenant: &str, reference: &str) -> Result<Option<CredentialSummary>> {
         let db = self.db();
-        Ok(db
-            .query_row(
-                "SELECT ref, kind, preview, updated_at FROM datasource_credentials WHERE tenant_id = ?1 AND ref = ?2",
-                [tenant, reference],
-                summary,
-            )
-            .optional()?)
+        let sql = format!("SELECT {CRED_COLUMNS} FROM datasource_credentials WHERE tenant_id = ?1 AND ref = ?2");
+        let Some(mut s) = db.query_row(&sql, [tenant, reference], summary).optional()? else { return Ok(None) };
+        s.health = Some(audit::health(&db, tenant, Subject::Credential, reference)?);
+        Ok(Some(s))
     }
 
-    /// Create or replace. Returns the summary only.
-    pub fn put_credential(&self, tenant: &str, reference: &str, body: &Value) -> Result<CredentialSummary> {
+    /// The datasources that name `reference`.
+    pub fn credential_users(&self, tenant: &str, reference: &str) -> Result<Vec<DataSource>> {
+        Ok(self.list_datasources(tenant)?.into_iter().filter(|d| d.credential_ref.as_deref() == Some(reference)).collect())
+    }
+
+    /// Create or replace. The body is the server's credential body plus an
+    /// optional `name`; omitted secret fields of the same kind keep their
+    /// stored value. Returns the summary only.
+    pub fn put_credential(&self, tenant: &str, reference: &str, body: &Value, actor: &Actor) -> Result<CredentialSummary> {
         if reference.trim().is_empty() {
             return Err(Error::invalid("A credential ref must be a non-empty string"));
         }
-        let input = credentials::parse_input(body)?;
+        let mut body = body.as_object().cloned().ok_or_else(|| Error::invalid("Body must be a JSON object"))?;
+        let name = match body.remove("name") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if !s.trim().is_empty() && s.chars().count() <= 200 => Some(s.trim().to_string()),
+            Some(_) => return Err(Error::invalid("\"name\" must be a non-empty string of at most 200 characters")),
+        };
+        let previous = self.describe_credential(tenant, reference)?;
+        let existing = match &previous {
+            Some(_) => self.resolve(tenant, reference)?,
+            None => None,
+        };
+        let input = credentials::parse_input_keeping(&Value::Object(body), existing.as_ref())?;
+        for user in self.credential_users(tenant, reference)? {
+            Self::accepts(user.kind, input.kind()).map_err(|_| {
+                Error::invalid(format!("\"{}\" uses this credential and does not take a {} credential", user.name, input.kind().as_str()))
+            })?;
+        }
+        let name = name.or_else(|| previous.as_ref().map(|p| p.name.clone())).unwrap_or_else(|| reference.to_string());
         let preview = input.preview();
+        let fields = input.public_fields();
         let ciphertext = match input {
             CredentialInput::None => None,
             ref secret => {
@@ -229,24 +352,50 @@ impl Store {
             }
         };
         let updated_at = crate::now();
-        self.db().execute(
-            "INSERT INTO datasource_credentials (tenant_id, ref, kind, ciphertext, preview, key_version, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        let db = self.db();
+        db.execute(
+            "INSERT INTO datasource_credentials (tenant_id, ref, kind, ciphertext, preview, key_version, updated_at, name, public_fields)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (tenant_id, ref) DO UPDATE SET
                kind = excluded.kind, ciphertext = excluded.ciphertext, preview = excluded.preview,
-               key_version = excluded.key_version, updated_at = excluded.updated_at",
-            params![tenant, reference, input.kind().as_str(), ciphertext, preview, VERSION, updated_at],
+               key_version = excluded.key_version, updated_at = excluded.updated_at,
+               name = excluded.name, public_fields = excluded.public_fields",
+            params![
+                tenant,
+                reference,
+                input.kind().as_str(),
+                ciphertext,
+                preview,
+                VERSION,
+                updated_at,
+                name,
+                serde_json::to_string(&fields).unwrap_or_default()
+            ],
         )?;
-        Ok(CredentialSummary { reference: reference.into(), kind: input.kind(), preview, updated_at })
+        self.tokens.forget(&context(tenant, reference));
+        let event = if previous.is_some() { EventKind::Updated } else { EventKind::Created };
+        audit::note(&db, tenant, Subject::Credential, reference, event, actor)?;
+        let health = Some(audit::health(&db, tenant, Subject::Credential, reference)?);
+        Ok(CredentialSummary { reference: reference.into(), kind: input.kind(), preview, updated_at, name, fields, health })
     }
 
-    /// Does not check whether a datasource still names the ref.
+    /// Refused while a datasource names the ref; the message lists them.
     pub fn remove_credential(&self, tenant: &str, reference: &str) -> Result<()> {
-        self.db().execute("DELETE FROM datasource_credentials WHERE tenant_id = ?1 AND ref = ?2", [tenant, reference])?;
+        let users = self.credential_users(tenant, reference)?;
+        if !users.is_empty() {
+            let names: Vec<&str> = users.iter().map(|d| d.name.as_str()).collect();
+            return Err(Error::new(ErrorKind::Conflict, format!("The credential is used by {}", names.join(", "))));
+        }
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM datasource_credentials WHERE tenant_id = ?1 AND ref = ?2", [tenant, reference])?;
+        audit::forget(&tx, tenant, Subject::Credential, reference)?;
+        tx.commit()?;
+        self.tokens.forget(&context(tenant, reference));
         Ok(())
     }
 
-    fn resolve(&self, tenant: &str, reference: &str) -> Result<Option<Resolved>> {
+    fn resolve(&self, tenant: &str, reference: &str) -> Result<Option<CredentialInput>> {
         let row: Option<Option<String>> = self
             .db()
             .query_row(
@@ -256,34 +405,246 @@ impl Store {
             )
             .optional()?;
         let Some(sealed) = row else { return Ok(None) };
-        let Some(sealed) = sealed else { return Ok(Some(Resolved::None)) };
+        let Some(sealed) = sealed else { return Ok(Some(CredentialInput::None)) };
         let plain = self.cipher.decrypt(&sealed, &context(tenant, reference)).map_err(|e| Error::new(ErrorKind::Storage, e.0))?;
         let input: CredentialInput = serde_json::from_str(&plain).map_err(|_| Error::new(ErrorKind::Storage, "Stored credential is not readable"))?;
-        Ok(Some(input.apply()))
+        Ok(Some(input))
     }
 
-    /// `Ok(None)`: the datasource needs no credential. A named ref that does
+    /// `Ok(None)`: the datasource names no credential. A named ref that does
     /// not resolve is an error, never an anonymous request.
-    fn credential_for(&self, tenant: &str, ds: &DataSource) -> Result<Option<Resolved>> {
+    fn credential_for(&self, tenant: &str, ds: &DataSource) -> Result<Option<(String, CredentialInput)>> {
         match &ds.credential_ref {
+            None if ds.kind.spec().credential_required => {
+                Err(Error::new(ErrorKind::Credential, "The connection has no credential yet").at(Stage::Credential))
+            }
             None => Ok(None),
-            Some(r) => self
-                .resolve(tenant, r)?
-                .map(Some)
-                .ok_or_else(|| Error::new(ErrorKind::Credential, format!("The credential \"{r}\" could not be resolved"))),
+            Some(r) => match self.resolve(tenant, r)? {
+                Some(input) => Ok(Some((r.clone(), input))),
+                None => Err(Error::new(ErrorKind::Credential, format!("The credential \"{r}\" could not be resolved")).at(Stage::Credential)),
+            },
         }
+    }
+
+    /// HTTP auth, with an OAuth2 credential exchanged for a bearer token.
+    async fn http_auth(&self, tenant: &str, reference: &str, input: &CredentialInput, cached: bool) -> Result<Resolved> {
+        match input.apply() {
+            Resolved::OAuth2 { token_url, client_id, client_secret, scope, body_auth } => {
+                let req = oauth::Request { token_url: &token_url, client_id: &client_id, client_secret: &client_secret, scope: scope.as_deref(), body_auth };
+                let token = if cached {
+                    let version = self.describe_credential(tenant, reference)?.map(|c| c.updated_at).unwrap_or_default();
+                    self.tokens.token(&self.http, &context(tenant, reference), &version, &req, self.test_timeout).await?
+                } else {
+                    oauth::fetch(&self.http, &req, self.test_timeout).await?.0
+                };
+                Ok(Resolved::HttpAuth { headers: vec![("Authorization".into(), format!("Bearer {token}"))], query: vec![], custom: false })
+            }
+            other => Ok(other),
+        }
+    }
+
+    fn login(input: Option<&CredentialInput>) -> Result<(String, String)> {
+        match input.map(CredentialInput::apply) {
+            Some(Resolved::Login { username, password }) => Ok((username, password)),
+            _ => Err(Error::new(ErrorKind::Credential, "Database connections need a username and password credential").at(Stage::Credential)),
+        }
+    }
+
+    fn engine(kind: DataSourceKind) -> Option<Engine> {
+        match kind {
+            DataSourceKind::Postgresql => Some(Engine::Postgres),
+            DataSourceKind::Mysql => Some(Engine::Mysql),
+            DataSourceKind::Mariadb => Some(Engine::Mariadb),
+            _ => None,
+        }
+    }
+
+    /// Connects and runs `st`, or only checks the connection when `None`.
+    async fn execute(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: Option<(&OperationInput, &Value)>, limits: RunLimits) -> Result<QueryResult> {
+        match ds.kind {
+            DataSourceKind::Postgrest => {
+                let auth = match cred {
+                    Some((r, input)) => self.http_auth(tenant, r, input, true).await?,
+                    None => Resolved::None,
+                };
+                let Some((op, parameters)) = op else {
+                    return Err(Error::invalid("An HTTP check goes through test_http"));
+                };
+                let url = operations::request_url(&ds.target, op, tenant, parameters)?;
+                let mut declared: Vec<&str> = op.parameters.iter().map(|p| p.name.as_str()).collect();
+                declared.extend(op.isolation.tenant_parameter.as_deref());
+                run::execute(&self.http, url, &declared, &auth, limits).await
+            }
+            DataSourceKind::Sqlite => {
+                let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
+                let st = match op {
+                    Some((op, parameters)) => Some(Statement { text: op.statement.clone().unwrap_or_default(), values: values(op, parameters)? }),
+                    None => None,
+                };
+                sql::run_sqlite(path, st, &limits).await
+            }
+            kind => {
+                let engine = Self::engine(kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", kind.spec().label)))?;
+                let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
+                let (username, password) = Self::login(cred.map(|(_, c)| c))?;
+                let st = match op {
+                    Some((op, parameters)) => Some(Statement { text: op.statement.clone().unwrap_or_default(), values: values(op, parameters)? }),
+                    None => None,
+                };
+                sql::run(engine, &ep, &Login { username: &username, password: &password }, st.as_ref(), &limits).await
+            }
+        }
+    }
+
+    fn record_both(&self, tenant: &str, ds: &DataSource, cred: Option<&str>, event: EventKind, actor: &Actor, operation: Option<&str>, result: Option<&Error>, uses: bool) -> Result<()> {
+        let db = self.db();
+        let reach = match result {
+            None => Some(true),
+            Some(e) => reachable_after(e),
+        };
+        let outcome = Outcome { event, actor, operation, reachable: reach, error: result, counts_as_use: uses };
+        audit::record(&db, tenant, Subject::Connection, &ds.id, &outcome)?;
+        if let Some(r) = cred {
+            let cred_reach = match result {
+                None => Some(true),
+                Some(e) if e.stage == Some(Stage::Auth) => Some(false),
+                Some(_) => None,
+            };
+            let cred_error = result.filter(|e| e.stage == Some(Stage::Auth));
+            let outcome = Outcome { event, actor, operation, reachable: cred_reach, error: cred_error, counts_as_use: uses };
+            audit::record(&db, tenant, Subject::Credential, r, &outcome)?;
+        }
+        Ok(())
     }
 
     // ---- connection test
 
-    pub async fn test_datasource(&self, tenant: &str, id: &str) -> Result<ConnectionTest> {
+    pub async fn test_datasource(&self, tenant: &str, id: &str, actor: &Actor) -> Result<ConnectionTest> {
         let ds = self.datasource_or_404(tenant, id)?;
-        let credential = match self.credential_for(tenant, &ds) {
+        let spec = ds.kind.spec();
+        if spec.test == TestKind::None {
+            return Ok(ConnectionTest::not_testable(&format!("{} connections cannot be tested here yet", spec.label)));
+        }
+        let cred = match self.credential_for(tenant, &ds) {
             Ok(c) => c,
-            Err(e) if e.kind == ErrorKind::Credential => return Ok(test_connection::untested(&e.message)),
+            Err(e) if e.kind == ErrorKind::Credential => {
+                self.record_both(tenant, &ds, None, EventKind::Test, actor, None, Some(&e), false)?;
+                return Ok(ConnectionTest::failed(&e));
+            }
             Err(e) => return Err(e),
         };
-        Ok(test_connection::test(&self.http, &ds, credential, self.test_timeout).await)
+        let test = self.check(tenant, &ds, cred.as_ref(), false).await;
+        if test.testable {
+            let reference = cred.as_ref().map(|(r, _)| r.as_str());
+            self.record_both(tenant, &ds, reference, EventKind::Test, actor, None, test.error().as_ref(), false)?;
+        }
+        Ok(test)
+    }
+
+    async fn check(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> ConnectionTest {
+        if let Some((_, CredentialInput::ServiceAccount { .. } | CredentialInput::SshKey { .. })) = cred {
+            return ConnectionTest::not_testable("This kind of credential needs a client this connection type does not use");
+        }
+        let limits = RunLimits { timeout: self.test_timeout, ..RunLimits::default() };
+        if ds.kind == DataSourceKind::Postgrest {
+            let auth = match cred {
+                Some((r, input)) => self.http_auth(tenant, r, input, !draft).await,
+                None => Ok(Resolved::None),
+            };
+            return match auth {
+                Ok(auth) => test_connection::test_http(&self.http, &ds.target, &auth, limits.timeout).await,
+                Err(e) => ConnectionTest::failed(&e),
+            };
+        }
+        match self.execute(tenant, ds, cred, None, limits).await {
+            Ok(_) => ConnectionTest::passed("The database answered"),
+            Err(e) => ConnectionTest::failed(&e),
+        }
+    }
+
+    /// Tests a datasource body that is not saved, with a stored credential
+    /// (`{"ref": …}`), a credential body, or none. Nothing is recorded.
+    pub async fn test_draft(&self, tenant: &str, body: &Value, credential: &Value) -> Result<ConnectionTest> {
+        let input = datasources::parse_input(body)?;
+        let cred = match credential {
+            Value::Null => None,
+            Value::Object(m) if m.len() == 1 && m.contains_key("ref") => {
+                let r = m["ref"].as_str().ok_or_else(|| Error::invalid("\"ref\" must be a string"))?;
+                let found = self.resolve(tenant, r)?.ok_or_else(|| Error::not_found("Credential not found"))?;
+                Some((r.to_string(), found))
+            }
+            other => {
+                let mut body = other.as_object().cloned().ok_or_else(|| Error::invalid("The credential must be an object"))?;
+                body.remove("name");
+                Some(("draft".to_string(), credentials::parse_input(&Value::Object(body))?))
+            }
+        };
+        if let Some((_, c)) = &cred {
+            Self::accepts(input.kind, c.kind())?;
+        }
+        let spec = input.kind.spec();
+        if spec.test == TestKind::None {
+            return Ok(ConnectionTest::not_testable(&format!("{} connections cannot be tested here yet", spec.label)));
+        }
+        if cred.is_none() && spec.credential_required {
+            return Ok(ConnectionTest::failed(&Error::new(ErrorKind::Credential, "The connection has no credential yet").at(Stage::Credential)));
+        }
+        let ds = DataSource {
+            id: "draft".into(),
+            name: input.name,
+            kind: input.kind,
+            description: None,
+            is_active: true,
+            target: input.target,
+            credential_ref: cred.as_ref().map(|(r, _)| r.clone()),
+            settings: input.settings,
+            updated_at: crate::now(),
+        };
+        Ok(self.check(tenant, &ds, cred.as_ref(), true).await)
+    }
+
+    /// OAuth2: asks the token URL for a fresh token. Other kinds: tests the
+    /// connections that use it, at most three.
+    pub async fn test_credential(&self, tenant: &str, reference: &str, actor: &Actor) -> Result<ConnectionTest> {
+        let input = self.resolve(tenant, reference)?.ok_or_else(|| Error::not_found("Credential not found"))?;
+        if let Resolved::OAuth2 { token_url, client_id, client_secret, scope, body_auth } = input.apply() {
+            let req = oauth::Request { token_url: &token_url, client_id: &client_id, client_secret: &client_secret, scope: scope.as_deref(), body_auth };
+            let result = oauth::fetch(&self.http, &req, self.test_timeout).await;
+            let err = result.as_ref().err();
+            let db = self.db();
+            let outcome = Outcome { event: EventKind::Token, actor, operation: None, reachable: Some(err.is_none()), error: err, counts_as_use: false };
+            audit::record(&db, tenant, Subject::Credential, reference, &outcome)?;
+            return Ok(match result {
+                Ok(_) => ConnectionTest::passed("The token URL issued a token"),
+                Err(e) => ConnectionTest::failed(&e),
+            });
+        }
+        let users = self.credential_users(tenant, reference)?;
+        if users.is_empty() {
+            return Ok(ConnectionTest::not_testable("No connection uses this credential; it is tested through a connection"));
+        }
+        let mut last = None;
+        for ds in users.iter().take(3) {
+            let t = self.test_datasource(tenant, &ds.id, actor).await?;
+            if t.testable && !t.success {
+                return Ok(t);
+            }
+            last = Some(t);
+        }
+        Ok(last.expect("at least one user"))
+    }
+
+    pub fn health(&self, tenant: &str, subject: Subject, id: &str) -> Result<Health> {
+        audit::health(&self.db(), tenant, subject, id)
+    }
+
+    pub fn health_all(&self, tenant: &str, subject: Subject) -> Result<std::collections::HashMap<String, Health>> {
+        audit::health_all(&self.db(), tenant, subject)
+    }
+
+    /// The last 50 events, newest first.
+    pub fn activity(&self, tenant: &str, subject: Subject, id: &str) -> Result<Vec<Event>> {
+        audit::activity(&self.db(), tenant, subject, id)
     }
 
     // ---- operations, keyed by tenant and datasource
@@ -324,6 +685,15 @@ impl Store {
         self.put_operation(tenant, datasource_id, &uuid::Uuid::new_v4().to_string(), body)
     }
 
+    fn operation_fits(ds: &DataSource, kind: OperationKind) -> Result<()> {
+        let spec = ds.kind.spec();
+        match spec.operation {
+            Some(k) if k == kind.as_str() => Ok(()),
+            Some(k) => Err(Error::new(ErrorKind::Unsupported, format!("A {} connection runs {k} operations, not {}", spec.label, kind.as_str()))),
+            None => Err(Error::new(ErrorKind::Unsupported, format!("{} connections cannot run operations here yet", spec.label))),
+        }
+    }
+
     /// Create or replace under `id`.
     pub fn put_operation(&self, tenant: &str, datasource_id: &str, id: &str, body: &Value) -> Result<Operation> {
         if !is_operation_id(id) {
@@ -331,9 +701,7 @@ impl Store {
         }
         let input = operations::parse_input(body)?;
         let ds = self.datasource_or_404(tenant, datasource_id)?;
-        if ds.kind != DataSourceKind::Postgrest {
-            return Err(Error::new(ErrorKind::Unsupported, "HTTP_GET operations need a POSTGREST datasource"));
-        }
+        Self::operation_fits(&ds, input.kind)?;
         let mut db = self.db();
         let tx = db.transaction()?;
         let count: i64 = tx.query_row(
@@ -364,26 +732,35 @@ impl Store {
     }
 
     /// Runs an active operation of an active datasource. `parameters` is an
-    /// object of declared parameter values, or null.
-    pub async fn run_operation(&self, tenant: &str, datasource_id: &str, id: &str, parameters: &Value, limits: RunLimits) -> Result<QueryResult> {
+    /// object of declared parameter values, or null. The use is recorded
+    /// under `actor` on the connection and its credential.
+    pub async fn run_operation(&self, tenant: &str, datasource_id: &str, id: &str, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult> {
         let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
         let ds = self.datasource_or_404(tenant, datasource_id)?;
-        if ds.kind != DataSourceKind::Postgrest {
-            return Err(Error::new(ErrorKind::Unsupported, "Running BigQuery operations is not supported here yet"));
-        }
-        if !ds.is_active {
-            return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
+        if ds.kind.spec().operation.is_none() {
+            return Err(Error::new(ErrorKind::Unsupported, format!("Running {} operations is not supported here yet", ds.kind.spec().label)));
         }
         let op = self.get_operation(tenant, datasource_id, id)?.ok_or_else(|| Error::not_found("Operation not found"))?;
-        if !op.input.is_active {
-            return Err(Error::new(ErrorKind::Inactive, "The operation is not active"));
+        let cred_ref = ds.credential_ref.clone();
+        let result = async {
+            Self::operation_fits(&ds, op.input.kind)?;
+            if !ds.is_active {
+                return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
+            }
+            if !op.input.is_active {
+                return Err(Error::new(ErrorKind::Inactive, "The operation is not active"));
+            }
+            let cred = self.credential_for(tenant, &ds)?;
+            self.execute(tenant, &ds, cred.as_ref(), Some((&op.input, parameters)), limits).await
         }
-        let credential = self.credential_for(tenant, &ds)?.unwrap_or(Resolved::None);
-        let url = operations::request_url(&ds.target, &op.input, tenant, parameters)?;
-        let mut declared: Vec<&str> = op.input.parameters.iter().map(|p| p.name.as_str()).collect();
-        declared.extend(op.input.isolation.tenant_parameter.as_deref());
-        run::execute(&self.http, url, &declared, &credential, limits).await
+        .await;
+        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.input.name), result.as_ref().err(), true)?;
+        result
     }
+}
+
+fn values(op: &OperationInput, parameters: &Value) -> Result<Vec<Option<Value>>> {
+    Ok(operations::resolve_values(op, parameters)?.into_iter().map(|(_, v)| v).collect())
 }
 
 #[cfg(test)]
@@ -395,6 +772,10 @@ mod tests {
         Store::open_in_memory(&"k".repeat(44)).unwrap()
     }
 
+    fn me() -> Actor {
+        Actor::person()
+    }
+
     #[test]
     fn refuses_a_short_key() {
         assert!(Store::open_in_memory("short").is_err());
@@ -403,7 +784,7 @@ mod tests {
     #[test]
     fn datasources_are_keyed_by_tenant() {
         let s = store();
-        let ds = s.create_datasource("a", &json!({ "name": "Flota", "type": "POSTGREST", "isActive": true, "target": "https://data.example.com" })).unwrap();
+        let ds = s.create_datasource("a", &json!({ "name": "Flota", "type": "POSTGREST", "isActive": true, "target": "https://data.example.com" }), &me()).unwrap();
         assert_eq!(s.list_datasources("a").unwrap(), std::slice::from_ref(&ds));
         assert!(s.list_datasources("b").unwrap().is_empty());
         assert!(s.get_datasource("b", &ds.id).unwrap().is_none());
@@ -411,31 +792,57 @@ mod tests {
         assert_eq!(json["type"], "POSTGREST");
         assert_eq!(json["isActive"], true);
         assert!(json.get("credentialRef").is_none());
+        assert_eq!(s.activity("a", Subject::Connection, &ds.id).unwrap()[0].event, EventKind::Created);
         s.remove_datasource("a", &ds.id).unwrap();
         assert!(s.list_datasources("a").unwrap().is_empty());
+        assert!(s.activity("a", Subject::Connection, &ds.id).unwrap().is_empty());
     }
 
     #[test]
     fn credentials_return_summaries_and_resolve_only_in_their_tenant() {
         let s = store();
-        let sum = s.put_credential("a", "r1", &json!({ "kind": "BEARER", "token": "0123456789-secret" })).unwrap();
-        assert_eq!(sum.preview.as_deref(), Some("…cret"));
+        let sum = s.put_credential("a", "r1", &json!({ "name": "Token flota", "kind": "BEARER", "token": "0123456789-secret" }), &me()).unwrap();
+        assert_eq!((sum.preview.as_deref(), sum.name.as_str()), (Some("…cret"), "Token flota"));
         assert_eq!(serde_json::to_value(&sum).unwrap()["ref"], "r1");
-        assert!(matches!(s.resolve("a", "r1").unwrap(), Some(Resolved::HttpAuth { .. })));
+        assert!(matches!(s.resolve("a", "r1").unwrap(), Some(CredentialInput::Bearer { .. })));
         assert!(s.resolve("b", "r1").unwrap().is_none());
-        let none = s.put_credential("a", "r2", &json!({ "kind": "NONE" })).unwrap();
-        assert_eq!(none.preview, None);
-        assert!(matches!(s.resolve("a", "r2").unwrap(), Some(Resolved::None)));
+        let none = s.put_credential("a", "r2", &json!({ "kind": "NONE" }), &me()).unwrap();
+        assert_eq!((none.preview, none.name.as_str()), (None, "r2"));
+        assert!(matches!(s.resolve("a", "r2").unwrap(), Some(CredentialInput::None)));
         assert_eq!(s.list_credentials("a").unwrap().len(), 2);
         s.remove_credential("a", "r1").unwrap();
         assert!(s.describe_credential("a", "r1").unwrap().is_none());
     }
 
     #[test]
+    fn credentials_are_shared_and_cannot_be_removed_in_use() {
+        let s = store();
+        s.put_credential("a", "login", &json!({ "name": "Lector", "kind": "USERNAME_PASSWORD", "username": "reader", "password": "pw-0123456789" }), &me()).unwrap();
+        let pg = |name: &str| json!({ "name": name, "type": "POSTGRESQL", "isActive": true, "credentialRef": "login", "settings": { "host": "db.example.com", "database": "v" } });
+        let a = s.create_datasource("a", &pg("Ventas"), &me()).unwrap();
+        s.create_datasource("a", &pg("Bodega"), &me()).unwrap();
+        assert_eq!(s.credential_users("a", "login").unwrap().len(), 2);
+        let e = s.remove_credential("a", "login").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Conflict);
+        assert!(e.message.contains("Bodega") && e.message.contains("Ventas"), "{}", e.message);
+        let refused = s.put_credential("a", "login", &json!({ "kind": "BEARER", "token": "x" }), &me()).unwrap_err();
+        assert!(refused.message.contains("does not take"), "{}", refused.message);
+        let renamed = s.put_credential("a", "login", &json!({ "name": "Solo lectura", "kind": "USERNAME_PASSWORD", "username": "reader2" }), &me()).unwrap();
+        assert_eq!(renamed.fields, json!({ "username": "reader2" }).as_object().unwrap().clone());
+        assert!(matches!(s.resolve("a", "login").unwrap(), Some(CredentialInput::UsernamePassword { password, .. }) if password == "pw-0123456789"));
+        s.put_credential("a", "tok", &json!({ "kind": "BEARER", "token": "0123456789-secret" }), &me()).unwrap();
+        let mut wrong = pg("Otra");
+        wrong["credentialRef"] = "tok".into();
+        assert!(s.create_datasource("a", &wrong, &me()).is_err());
+        s.remove_datasource("a", &a.id).unwrap();
+        assert_eq!(s.credential_users("a", "login").unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_ciphertext_moved_to_another_row_does_not_decrypt() {
         let s = store();
-        s.put_credential("a", "r1", &json!({ "kind": "BEARER", "token": "0123456789-secret" })).unwrap();
-        s.put_credential("a", "r2", &json!({ "kind": "BEARER", "token": "another-0123456789" })).unwrap();
+        s.put_credential("a", "r1", &json!({ "kind": "BEARER", "token": "0123456789-secret" }), &me()).unwrap();
+        s.put_credential("a", "r2", &json!({ "kind": "BEARER", "token": "another-0123456789" }), &me()).unwrap();
         s.db()
             .execute_batch("UPDATE datasource_credentials SET ciphertext = (SELECT ciphertext FROM datasource_credentials WHERE ref = 'r1') WHERE ref = 'r2'")
             .unwrap();
@@ -445,7 +852,7 @@ mod tests {
     #[test]
     fn operations_live_under_a_datasource() {
         let s = store();
-        let ds = s.create_datasource("a", &json!({ "name": "Flota", "type": "POSTGREST", "isActive": true, "target": "https://data.example.com" })).unwrap();
+        let ds = s.create_datasource("a", &json!({ "name": "Flota", "type": "POSTGREST", "isActive": true, "target": "https://data.example.com" }), &me()).unwrap();
         let body = json!({ "name": "Viajes", "kind": "HTTP_GET", "path": "rpc/trips" });
         assert_eq!(s.put_operation("a", "missing", "trips", &body).unwrap_err().kind, ErrorKind::NotFound);
         assert!(s.put_operation("a", &ds.id, "../x", &body).is_err());
@@ -454,9 +861,76 @@ mod tests {
         assert_eq!(json["connectionId"], ds.id);
         assert_eq!(json["isolation"], json!({ "credentialScoped": true }));
         assert_eq!(s.list_operations("a", &ds.id).unwrap(), [op]);
-        let bq = s.create_datasource("a", &json!({ "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "p1.sales" })).unwrap();
+        let sql = json!({ "name": "x", "kind": "SQL", "statement": "select 1" });
+        assert_eq!(s.put_operation("a", &ds.id, "x", &sql).unwrap_err().kind, ErrorKind::Unsupported);
+        let bq = s.create_datasource("a", &json!({ "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "p1.sales" }), &me()).unwrap();
         assert_eq!(s.put_operation("a", &bq.id, "x", &body).unwrap_err().kind, ErrorKind::Unsupported);
+        let to_pg = json!({ "name": "Flota", "type": "POSTGRESQL", "isActive": true, "settings": { "host": "h", "database": "d" } });
+        assert!(s.put_datasource("a", &ds.id, &to_pg, &me()).unwrap_err().message.contains("operations of another kind"));
         s.remove_datasource("a", &ds.id).unwrap();
         assert!(s.get_operation("a", &ds.id, "trips").unwrap().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn drafts_are_tested_without_saving() {
+        let s = store();
+        let dir = std::env::temp_dir().join(format!("trama-draft-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("d.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (a)").unwrap();
+        let body = |p: &str| json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": p } });
+        assert!(s.test_draft("a", &body(file.to_str().unwrap()), &Value::Null).await.unwrap().success);
+        let missing = s.test_draft("a", &body("/nonexistent/d.db"), &Value::Null).await.unwrap();
+        assert_eq!((missing.success, missing.stage), (false, Some(Stage::Config)));
+        let pg = json!({ "name": "x", "type": "POSTGRESQL", "isActive": true, "settings": { "host": "localhost", "database": "d" } });
+        assert_eq!(s.test_draft("a", &pg, &Value::Null).await.unwrap().stage, Some(Stage::Credential));
+        assert!(s.test_draft("a", &pg, &json!({ "kind": "BEARER", "token": "t" })).await.is_err());
+        assert!(s.list_datasources("a").unwrap().is_empty() && s.list_credentials("a").unwrap().is_empty());
+        assert!(s.health_all("a", Subject::Connection).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const OLD_SCHEMA_ROWS: &str = "
+        INSERT INTO datasources VALUES ('local', 'd1', 'Flota', 'POSTGREST', NULL, 1, 'http://127.0.0.1:9/rest', 'trama-aa', '2026-01-01T00:00:00.000Z');
+        INSERT INTO datasources VALUES ('local', 'd2', 'Sin clave', 'POSTGREST', NULL, 1, 'http://127.0.0.1:9/', NULL, '2026-01-01T00:00:00.000Z');
+        INSERT INTO datasource_operations VALUES ('local', 'd1', 'trips', '{\"name\":\"Viajes\",\"kind\":\"HTTP_GET\",\"isActive\":true,\"path\":\"rpc/trips\",\"parameters\":[],\"isolation\":{\"credentialScoped\":true}}', '2026-01-01T00:00:00.000Z');
+    ";
+
+    #[test]
+    fn migrates_a_store_with_embedded_credentials_in_place() {
+        let dir = std::env::temp_dir().join(format!("trama-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("connections.db");
+        let key = "k".repeat(44);
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(SCHEMA).unwrap();
+            db.execute_batch(OLD_SCHEMA_ROWS).unwrap();
+            let cipher = Cipher::new(&key);
+            let sealed = cipher.encrypt(r#"{"kind":"BASIC","username":"lector","password":"0123456789-pw"}"#, &context("local", "trama-aa"));
+            db.execute(
+                "INSERT INTO datasource_credentials VALUES ('local', 'trama-aa', 'BASIC', ?1, 'lector', 1, '2026-01-01T00:00:00.000Z')",
+                [sealed],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path, &key).unwrap();
+        let creds = s.list_credentials("local").unwrap();
+        assert_eq!(creds.len(), 1);
+        assert_eq!((creds[0].name.as_str(), creds[0].kind), ("Credencial de Flota", CredentialKind::Basic));
+        assert_eq!(creds[0].fields, json!({ "username": "lector" }).as_object().unwrap().clone());
+        assert!(matches!(s.resolve("local", "trama-aa").unwrap(), Some(CredentialInput::Basic { .. })));
+        let ds = s.get_datasource("local", "d1").unwrap().unwrap();
+        assert_eq!((ds.credential_ref.as_deref(), ds.settings.as_ref()), (Some("trama-aa"), None));
+        assert_eq!(s.list_operations("local", "d1").unwrap()[0].input.path.as_deref(), Some("rpc/trips"));
+        assert_eq!(s.health("local", Subject::Connection, "d1").unwrap().state, audit::State::Untested);
+        drop(s);
+        let again = Store::open(&path, &key).unwrap();
+        assert_eq!(again.list_datasources("local").unwrap().len(), 2);
+        let version: i64 = again.db().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        drop(again);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

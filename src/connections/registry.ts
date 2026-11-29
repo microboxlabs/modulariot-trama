@@ -1,0 +1,241 @@
+// UI metadata for the connection types and credential kinds of dashboard-core's
+// registry (src-tauri/crates/dashboard-core/src/registry.rs). registry.test.ts
+// checks ids, fields and accepted kinds against registry.snapshot.json, which a
+// Rust test keeps equal to the Rust table.
+import type { CredentialKind, DataSourceKind } from "../dashboard/server";
+
+export type FieldType = "url" | "dataset" | "host" | "port" | "text" | "path" | "choice";
+
+export interface TypeField {
+  key: string;
+  type: FieldType;
+  required: boolean;
+  default?: string | number;
+  choices?: string[];
+  label: string;
+  placeholder?: string;
+  hint?: string;
+}
+
+export type TypeId = DataSourceKind | "SQLSERVER" | "MONGODB" | "REDIS";
+
+export interface ConnectionType {
+  id: TypeId;
+  label: string;
+  /** False for types shown as coming later. */
+  available: boolean;
+  /** What the gallery says under the name. */
+  blurb: string;
+  fields: TypeField[];
+  credentials: CredentialKind[];
+  credentialRequired: boolean;
+  operation?: "HTTP_GET" | "SQL";
+  /** Words the gallery search also matches. */
+  keywords: string;
+}
+
+const TLS_CHOICES = ["verify", "require", "disable"];
+export const TLS_LABEL: Record<string, string> = {
+  verify: "Verificar certificado",
+  require: "Cifrar sin verificar",
+  disable: "Sin TLS (solo este equipo)",
+};
+
+const sqlFields = (port: number, databaseRequired: boolean, dbPlaceholder: string): TypeField[] => [
+  { key: "host", type: "host", required: true, label: "Servidor", placeholder: "db.ejemplo.com" },
+  { key: "port", type: "port", required: false, default: port, label: "Puerto" },
+  { key: "database", type: "text", required: databaseRequired, label: "Base de datos", placeholder: dbPlaceholder },
+  { key: "tls", type: "choice", required: false, default: "verify", choices: TLS_CHOICES, label: "TLS" },
+];
+
+const LOGIN: CredentialKind[] = ["USERNAME_PASSWORD"];
+
+export const TYPES: ConnectionType[] = [
+  {
+    id: "POSTGREST",
+    label: "PostgREST",
+    available: true,
+    blurb: "API REST sobre PostgreSQL",
+    fields: [{ key: "target", type: "url", required: true, label: "URL base", placeholder: "https://datos.ejemplo.com/rest/v1" }],
+    credentials: ["NONE", "BEARER", "API_KEY_HEADER", "API_KEY_QUERY", "BASIC", "CUSTOM_HEADER", "OAUTH2_CLIENT_CREDENTIALS"],
+    credentialRequired: false,
+    operation: "HTTP_GET",
+    keywords: "rest api http supabase",
+  },
+  {
+    id: "POSTGRESQL",
+    label: "PostgreSQL",
+    available: true,
+    blurb: "Base de datos",
+    fields: sqlFields(5432, true, "ventas"),
+    credentials: LOGIN,
+    credentialRequired: true,
+    operation: "SQL",
+    keywords: "postgres sql pg",
+  },
+  {
+    id: "MYSQL",
+    label: "MySQL",
+    available: true,
+    blurb: "Base de datos",
+    fields: sqlFields(3306, false, "opcional"),
+    credentials: LOGIN,
+    credentialRequired: true,
+    operation: "SQL",
+    keywords: "sql",
+  },
+  {
+    id: "MARIADB",
+    label: "MariaDB",
+    available: true,
+    blurb: "Base de datos",
+    fields: sqlFields(3306, false, "opcional"),
+    credentials: LOGIN,
+    credentialRequired: true,
+    operation: "SQL",
+    keywords: "sql mysql",
+  },
+  {
+    id: "SQLITE",
+    label: "SQLite",
+    available: true,
+    blurb: "Archivo en este equipo, solo lectura",
+    fields: [{ key: "path", type: "path", required: true, label: "Archivo", placeholder: "/Users/tu/datos.db" }],
+    credentials: [],
+    credentialRequired: false,
+    operation: "SQL",
+    keywords: "sql archivo file local",
+  },
+  {
+    id: "BIGQUERY",
+    label: "BigQuery",
+    available: true,
+    blurb: "Guarda la conexión; las consultas llegan después",
+    fields: [{ key: "target", type: "dataset", required: true, label: "Proyecto y dataset", placeholder: "proyecto.dataset" }],
+    credentials: ["SERVICE_ACCOUNT", "BEARER"],
+    credentialRequired: true,
+    keywords: "google gcp sql",
+  },
+  { id: "SQLSERVER", label: "Microsoft SQL Server", available: false, blurb: "Próximamente", fields: [], credentials: LOGIN, credentialRequired: true, keywords: "mssql sql server azure" },
+  { id: "MONGODB", label: "MongoDB", available: false, blurb: "Próximamente", fields: [], credentials: LOGIN, credentialRequired: true, keywords: "mongo nosql" },
+  { id: "REDIS", label: "Redis", available: false, blurb: "Próximamente", fields: [], credentials: LOGIN, credentialRequired: true, keywords: "cache" },
+];
+
+export function typeOf(id: string): ConnectionType {
+  return TYPES.find((t) => t.id === id) ?? TYPES[0];
+}
+
+export interface KindField {
+  key: string;
+  secret: boolean;
+  optional?: boolean;
+  label: string;
+  placeholder?: string;
+  multiline?: boolean;
+  choices?: [string, string][];
+}
+
+export interface CredentialKindInfo {
+  kind: CredentialKind;
+  label: string;
+  blurb: string;
+  fields: KindField[];
+}
+
+export const KINDS: CredentialKindInfo[] = [
+  { kind: "NONE", label: "Sin credencial", blurb: "El destino es público", fields: [] },
+  {
+    kind: "USERNAME_PASSWORD",
+    label: "Usuario y contraseña",
+    blurb: "Para bases de datos",
+    fields: [
+      { key: "username", secret: false, label: "Usuario", placeholder: "lector" },
+      { key: "password", secret: true, label: "Contraseña" },
+    ],
+  },
+  { kind: "BEARER", label: "Token Bearer", blurb: "Authorization: Bearer …", fields: [{ key: "token", secret: true, label: "Token" }] },
+  {
+    kind: "CUSTOM_HEADER",
+    label: "Encabezado",
+    blurb: "Un encabezado HTTP a elección",
+    fields: [
+      { key: "header", secret: false, label: "Encabezado", placeholder: "X-Tenant-Key" },
+      { key: "value", secret: true, label: "Valor" },
+    ],
+  },
+  {
+    kind: "API_KEY_HEADER",
+    label: "Clave de API en encabezado",
+    blurb: "apikey, x-api-key o authorization",
+    fields: [
+      { key: "header", secret: false, label: "Encabezado", placeholder: "x-api-key" },
+      { key: "value", secret: true, label: "Clave" },
+    ],
+  },
+  {
+    kind: "API_KEY_QUERY",
+    label: "Clave de API en la URL",
+    blurb: "Un parámetro de la consulta",
+    fields: [
+      { key: "param", secret: false, label: "Parámetro", placeholder: "apikey" },
+      { key: "value", secret: true, label: "Clave" },
+    ],
+  },
+  {
+    kind: "BASIC",
+    label: "Básica",
+    blurb: "Authorization: Basic …",
+    fields: [
+      { key: "username", secret: false, label: "Usuario" },
+      { key: "password", secret: true, label: "Contraseña" },
+    ],
+  },
+  {
+    kind: "OAUTH2_CLIENT_CREDENTIALS",
+    label: "OAuth2 de cliente",
+    blurb: "Client credentials; el token vive solo en memoria",
+    fields: [
+      { key: "tokenUrl", secret: false, label: "URL del token", placeholder: "https://auth.ejemplo.com/oauth/token" },
+      { key: "clientId", secret: false, label: "Client ID" },
+      { key: "clientSecret", secret: true, label: "Client secret" },
+      { key: "scope", secret: false, optional: true, label: "Scope", placeholder: "read:datos" },
+      {
+        key: "clientAuth",
+        secret: false,
+        optional: true,
+        label: "Envío del secreto",
+        choices: [
+          ["basic", "Encabezado Basic"],
+          ["body", "En el cuerpo"],
+        ],
+      },
+    ],
+  },
+  {
+    kind: "SERVICE_ACCOUNT",
+    label: "Cuenta de servicio de Google",
+    blurb: "Archivo JSON de la clave",
+    fields: [
+      { key: "projectId", secret: false, label: "Proyecto" },
+      { key: "clientEmail", secret: false, label: "Correo de la cuenta" },
+      { key: "privateKey", secret: true, label: "Clave privada", multiline: true },
+    ],
+  },
+  {
+    kind: "SSH_KEY",
+    label: "Clave SSH",
+    blurb: "Para túneles (próximamente)",
+    fields: [
+      { key: "username", secret: false, label: "Usuario" },
+      { key: "privateKey", secret: true, label: "Clave privada", multiline: true, placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----" },
+      { key: "passphrase", secret: true, optional: true, label: "Frase de la clave" },
+    ],
+  },
+];
+
+export function kindOf(kind: CredentialKind): CredentialKindInfo {
+  return KINDS.find((k) => k.kind === kind) ?? KINDS[0];
+}
+
+/** Kinds a person can create a credential of, in the order shown. */
+export const CREATABLE: CredentialKind[] = KINDS.filter((k) => k.kind !== "NONE").map((k) => k.kind);

@@ -33,7 +33,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
   const title = SECTIONS.find((s) => s.id === section)!.label;
 
   return (
-    <Modal label="Configuración" className="settings" onClose={onClose}>
+    <Modal label="Configuración" className={section === "conexiones" ? "settings wide" : "settings"} onClose={onClose}>
       <nav className="settings-nav" aria-label="Secciones">
         <div className="settings-heading">Configuración</div>
         {SECTIONS.map((s) => (
