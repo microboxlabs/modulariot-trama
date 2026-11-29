@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { approach, clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { fit, font, message, sampleRows, seriesColor, sparkline } from "./draw";
+import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -206,7 +206,7 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSerie
   const box = { x: pad, y: f.h * 0.62, w: f.w - pad * 2, h: f.h * 0.38 - pad };
   m.series.forEach((x, i) => {
     const pts = visible(x.points, m.x.tlo, m.x.thi, 60);
-    sparkline(ctx, pts.map((p) => shown(p, f)), box, seriesColor(i), Math.max(1.5, 2 * f.px));
+    sparkline(ctx, pts.map((p) => shown(p, f)), box, seriesColor(i, m.series.length), Math.max(1.5, 2 * f.px));
   });
 }
 
@@ -226,7 +226,7 @@ function hovered(m: TimeSeriesModel, f: Frame) {
   }
   if (!best) return null;
   const t = best.t;
-  const values = m.series.map((sr, i) => ({ key: sr.key, color: seriesColor(i), p: sr.points.find((p) => p.t === t) ?? null }));
+  const values = m.series.map((sr, i) => ({ key: sr.key, color: seriesColor(i, m.series.length), p: sr.points.find((p) => p.t === t) ?? null }));
   return { t, values, box, x };
 }
 
@@ -272,7 +272,7 @@ function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scal
   ctx.textBaseline = "middle";
   m.series.forEach((sr, i) => {
     if (lx > box.x + box.w - 30) return;
-    ctx.fillStyle = seriesColor(i);
+    ctx.fillStyle = seriesColor(i, m.series.length);
     ctx.fillRect(lx, f.body.y + PAD.top + 4, 8, 3);
     ctx.fillStyle = THEME.muted;
     const text = fit(ctx, sr.key, 110);
@@ -328,7 +328,7 @@ function drawHover(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSer
   ctx.moveTo(cx, box.y);
   ctx.lineTo(cx, box.y + box.h);
   ctx.stroke();
-  const lines = [formatTime(h.t)];
+  const lines: TipLine[] = [];
   for (const v of h.values) {
     const value = v.p?.v ?? null;
     if (value === null) continue;
@@ -336,20 +336,9 @@ function drawHover(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSer
     ctx.beginPath();
     ctx.arc(cx, y(value), 3.5, 0, Math.PI * 2);
     ctx.fill();
-    lines.push(keyed(v.key, ": ") + valueText(value, m, s));
+    lines.push({ label: v.key || undefined, value: valueText(value, m, s), color: m.series.length > 1 ? v.color : undefined });
   }
-  ctx.font = font(11, 600);
-  const tw = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
-  const th = lines.length * 16 + 8;
-  const tx = cx + 10 + tw > box.x + box.w ? cx - 10 - tw : cx + 10;
-  const ty = clamp(f.hover!.y - th / 2, box.y, box.y + box.h - th);
-  ctx.fillStyle = THEME.inverse;
-  ctx.beginPath();
-  ctx.roundRect(tx, ty, tw, th, 6);
-  ctx.fill();
-  ctx.fillStyle = THEME.onInverse;
-  ctx.textBaseline = "top";
-  lines.forEach((l, i) => ctx.fillText(l, tx + 8, ty + 6 + i * 16));
+  tooltip(ctx, { title: formatTime(h.t), lines }, { x: cx, y: f.hover!.y }, box);
 }
 
 function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
@@ -361,7 +350,7 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
   ctx.rect(sc.box.x, sc.box.y - 4, sc.box.w + 4, sc.box.h + 8);
   ctx.clip();
   const columns = Math.max(16, Math.floor(sc.box.w / f.px));
-  m.series.forEach((sr, i) => drawSeries(ctx, m, sr, seriesColor(i), sc, f, columns));
+  m.series.forEach((sr, i) => drawSeries(ctx, m, sr, seriesColor(i, m.series.length), sc, f, columns));
   ctx.restore();
   drawHover(ctx, m, s, sc, f);
 }
@@ -386,7 +375,7 @@ function draw(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSp
 export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
   id: "timeseries",
   label: "Serie de tiempo",
-  category: "Series",
+  category: "Tiempo",
   description: "Líneas en el tiempo, una por serie",
   sample: () => ({
     reading: sampleRows(40, (i) => 21 + 2.5 * Math.sin(i / 5) + 0.8 * Math.sin(i * 1.7)),

@@ -14,6 +14,7 @@ import type {
   Origin,
   Settings,
 } from "./server";
+import { VIEW_GENERATORS, VIEW_OPERATIONS, VIEW_SCHEMA, VIEW_TABLES } from "./simulatedViews";
 
 const SECRET_KEYS = ["password", "token", "value", "clientSecret", "privateKey", "passphrase"];
 
@@ -85,12 +86,14 @@ const GENERATORS: Record<string, Generator> = {
       return { minuto: new Date(i * STEP_MS).toISOString(), kw: gap ? null : (420 + 80 * Math.sin(i / 300) + 30 * Math.sin(i / 17) + 12 * noise(i)).toFixed(1) };
     });
   },
+  ...Object.fromEntries(Object.entries(VIEW_GENERATORS).map(([table, gen]) => [`sim-sensores/${table}`, gen])),
 };
 
 const TABLES: Record<string, RegExp> = {
   temperatura: /from\s+lecturas\b/,
   pedidos: /from\s+pedidos_por_intervalo\b/,
   carga: /from\s+carga\b/,
+  ...VIEW_TABLES,
 };
 
 function offline(): boolean {
@@ -114,6 +117,7 @@ const SIM_SCHEMA: DbSchema = {
         { name: "pedidos_por_intervalo", kind: "view", columns: [column("ts", "timestamp with time zone"), column("pedidos", "integer")] },
         { name: "carga", kind: "table", columns: [column("minuto", "timestamp with time zone"), column("kw", "double precision")] },
         { name: "ventas", kind: "table", columns: [column("dia", "date"), column("total", "numeric(12,2)")] },
+        ...VIEW_SCHEMA,
       ],
     },
     {
@@ -292,6 +296,7 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
     sensor("temperatura", "Temperatura por sala", "select ts, sala, temperatura\nfrom lecturas\nwhere ts > now() - interval '15 minutes'\norder by ts");
     sensor("pedidos", "Pedidos en curso", "select ts, pedidos\nfrom pedidos_por_intervalo\norder by ts desc\nlimit 30");
     sensor("carga", "Carga eléctrica (14 h)", "select minuto, kw\nfrom carga\norder by minuto");
+    for (const [id, name, statement] of VIEW_OPERATIONS) sensor(id, name, statement);
     ops.set("sim-ventas/mes", {
       id: "mes",
       connectionId: "sim-ventas",

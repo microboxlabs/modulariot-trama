@@ -34,7 +34,7 @@ describe("cell values", () => {
       { id: 3, sala: "A", ts: minute(1), temp: "12.75" },
     ]);
     expect(profile(r).map((c) => c.type)).toEqual(["number", "text", "time", "number"]);
-    expect(detectRoles(r)).toEqual({ time: "ts", value: "id", series: "sala" });
+    expect(detectRoles(r)).toMatchObject({ time: "ts", value: "id", series: "sala", key: "sala" });
   });
 });
 

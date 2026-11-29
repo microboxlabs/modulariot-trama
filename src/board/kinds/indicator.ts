@@ -157,7 +157,7 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
 export const kind: LiveKind<IndicatorSpec, IndicatorModel> = {
   id: "indicator",
   label: "Indicador",
-  category: "Indicadores",
+  category: "Estado",
   description: "El último valor y su cambio",
   sample: () => ({
     reading: sampleRows(24, (i) => 118 + 14 * Math.sin(i / 4) + i),

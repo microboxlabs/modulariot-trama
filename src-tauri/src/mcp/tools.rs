@@ -27,9 +27,9 @@ fn tool(name: &'static str, description: &'static str, input: Value, read_only: 
 fn view_schema() -> Value {
     json!({
         "type": "object",
-        "description": "How the node shows its query. kind timeseries: spec {time, value, series?, label?, unit?}. kind indicator: spec {value, time?, label?, unit?, sparkline?, decimals?}. time, value and series are column names. See board_reference.",
+        "description": "How the node shows its query. Each kind takes its own spec: column roles (column names) plus options; board_reference lists the fields and when to use each kind. Unknown spec fields are refused.",
         "properties": {
-            "kind": { "enum": ["timeseries", "indicator"] },
+            "kind": { "enum": ["timeseries", "heatmap", "indicator", "ranking", "beeswarm", "stream", "treemap", "sankey", "graph", "table"] },
             "spec": { "type": "object" }
         },
         "additionalProperties": false

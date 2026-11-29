@@ -1,14 +1,22 @@
 import type { z } from "zod";
 import { detectRoles, type Reading } from "../../live/data";
+import { kind as beeswarm } from "./beeswarm";
+import { kind as graph } from "./graph";
+import { kind as heatmap } from "./heatmap";
 import { kind as indicator } from "./indicator";
+import { kind as ranking } from "./ranking";
+import { kind as sankey } from "./sankey";
+import { kind as stream } from "./stream";
+import { kind as table } from "./table";
 import { kind as timeseries } from "./timeseries";
+import { kind as treemap } from "./treemap";
 import type { LiveKind } from "./types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyKind = LiveKind<any, any>;
 
 /** Every view kind a live node can take. A new kind is one module and one entry here. */
-export const KINDS: AnyKind[] = [timeseries, indicator];
+export const KINDS: AnyKind[] = [timeseries, heatmap, indicator, ranking, beeswarm, stream, treemap, sankey, graph, table];
 
 export const kindOf = (id: string): AnyKind | undefined => KINDS.find((k) => k.id === id);
 
@@ -40,7 +48,7 @@ export function mapSpec(from: Record<string, unknown>, toKind: string, reading?:
   const kept = Object.fromEntries(Object.entries(from).filter(([k, v]) => keys.has(k) && v !== null));
   const roles = reading ? detectRoles(reading) : {};
   for (const role of to.roles) {
-    if (kept[role.id] === undefined && role.required && roles[role.id]) kept[role.id] = roles[role.id];
+    if (kept[role.id] === undefined && (role.required || role.auto) && roles[role.id]) kept[role.id] = roles[role.id];
   }
   return parseSpec(toKind, kept);
 }

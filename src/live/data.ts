@@ -89,9 +89,38 @@ export interface Roles {
   time?: string;
   value?: string;
   series?: string;
+  key?: string;
+  category?: string;
+  source?: string;
+  target?: string;
+  parent?: string;
+  state?: string;
 }
 
-/** First temporal column, first numeric column, and a text column as series when times repeat. */
+const NAMES = {
+  source: /^(source|src|from|origen|desde)(_|$)/i,
+  target: /^(target|dst|to|destino|hasta)(_|$)/i,
+  parent: /^(parent|padre|grupo|group|region|región|zona)(_|$)/i,
+  state: /^(estado|state|status|condici[oó]n)(_|$)/i,
+};
+
+const named = (cols: ColumnProfile[], re: RegExp) => cols.find((c) => re.test(c.name))?.name;
+
+/** Text columns for entity roles: the most varied is the key, a small set is the category, from/to names give source and target. */
+function textRoles(cols: ColumnProfile[]): Roles {
+  const text = cols.filter((c) => c.type === "text");
+  const state = named(text, NAMES.state);
+  const free = text.filter((c) => c.name !== state);
+  const source = named(free, NAMES.source) ?? (free.length >= 2 ? free[0].name : undefined);
+  const target = named(free, NAMES.target) ?? (free.length >= 2 ? free.find((c) => c.name !== source)?.name : undefined);
+  const parent = named(free, NAMES.parent);
+  const varied = [...free].sort((a, b) => b.distinct - a.distinct);
+  const key = varied.find((c) => c.distinct > 1)?.name ?? varied[0]?.name;
+  const category = free.filter((c) => c.name !== key && c.name !== parent && c.distinct > 1 && c.distinct <= 24).sort((a, b) => a.distinct - b.distinct)[0]?.name;
+  return { key, category, source, target, parent, state };
+}
+
+/** First temporal column, first numeric column, a text column as series when times repeat, and the text roles. */
 export function detectRoles(r: Pick<Reading, "columns" | "rows">): Roles {
   const cols = profile(r);
   const time = cols.find((c) => c.type === "time")?.name;
@@ -101,7 +130,7 @@ export function detectRoles(r: Pick<Reading, "columns" | "rows">): Roles {
     const stamps = new Set(r.rows.map((row) => cellText(row[time])));
     if (stamps.size < r.rows.length) series = cols.find((c) => c.type === "text" && c.distinct > 1 && c.distinct <= 12)?.name;
   }
-  return { time, value, series };
+  return { time, value, series, ...textRoles(cols) };
 }
 
 const numberFormats = new Map<number, Intl.NumberFormat>();
