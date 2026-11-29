@@ -8,6 +8,7 @@ import type {
   Credential,
   CredentialInput,
   DashboardServer,
+  DbSchema,
   Health,
   Operation,
   Origin,
@@ -46,6 +47,84 @@ function derivedTarget(type: string, target: string | undefined, s: Settings | u
   const port = s.port ?? (type === "POSTGRESQL" ? 5432 : 3306);
   return s.database ? `${s.host}:${port}/${s.database}` : `${s.host}:${port}`;
 }
+
+/** Deterministic noise in [-1, 1] for a time step, so a reading repeats the rows it already showed. */
+function noise(n: number): number {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+const STEP_MS = 10_000;
+
+type Generator = (now: number) => Record<string, unknown>[];
+
+/** Rows that grow by one point every 10 s, like a table receiving readings. */
+const GENERATORS: Record<string, Generator> = {
+  "sim-sensores/temperatura": (now) => {
+    const end = Math.floor(now / STEP_MS);
+    const rows: Record<string, unknown>[] = [];
+    for (let i = end - 90; i <= end; i++) {
+      const ts = new Date(i * STEP_MS).toISOString();
+      rows.push({ ts, sala: "Sala A", temperatura: (21 + 1.6 * Math.sin(i / 14) + 0.25 * noise(i)).toFixed(2) });
+      if (i % 9 !== 4) rows.push({ ts, sala: "Sala B", temperatura: (19.5 + 1.1 * Math.cos(i / 11) + 0.3 * noise(i + 7)).toFixed(2) });
+    }
+    return rows;
+  },
+  "sim-sensores/pedidos": (now) => {
+    const end = Math.floor(now / STEP_MS);
+    return Array.from({ length: 30 }, (_, k) => {
+      const i = end - 29 + k;
+      return { ts: new Date(i * STEP_MS).toISOString(), pedidos: Math.round(140 + 25 * Math.sin(i / 20) + 6 * noise(i)) };
+    });
+  },
+  "sim-sensores/carga": (now) => {
+    const end = Math.floor(now / STEP_MS);
+    return Array.from({ length: 5000 }, (_, k) => {
+      const i = end - 4999 + k;
+      const gap = i % 700 > 680;
+      return { minuto: new Date(i * STEP_MS).toISOString(), kw: gap ? null : (420 + 80 * Math.sin(i / 300) + 30 * Math.sin(i / 17) + 12 * noise(i)).toFixed(1) };
+    });
+  },
+};
+
+const TABLES: Record<string, RegExp> = {
+  temperatura: /from\s+lecturas\b/,
+  pedidos: /from\s+pedidos_por_intervalo\b/,
+  carga: /from\s+carga\b/,
+};
+
+function offline(): boolean {
+  try {
+    return localStorage.getItem("trama:sim-offline") === "1";
+  } catch {
+    return false;
+  }
+}
+
+const column = (name: string, type: string) => ({ name, type });
+const SIM_SCHEMA: DbSchema = {
+  readAt: new Date().toISOString(),
+  truncated: false,
+  defaultSchema: "public",
+  schemas: [
+    {
+      name: "public",
+      tables: [
+        { name: "lecturas", kind: "table", columns: [column("ts", "timestamp with time zone"), column("sala", "text"), column("temperatura", "numeric(5,2)")] },
+        { name: "pedidos_por_intervalo", kind: "view", columns: [column("ts", "timestamp with time zone"), column("pedidos", "integer")] },
+        { name: "carga", kind: "table", columns: [column("minuto", "timestamp with time zone"), column("kw", "double precision")] },
+        { name: "ventas", kind: "table", columns: [column("dia", "date"), column("total", "numeric(12,2)")] },
+      ],
+    },
+    {
+      name: "miot_symptoms",
+      tables: [
+        { name: "treatment", kind: "table", columns: [column("id", "bigint"), column("symptom", "text"), column("started_at", "timestamp with time zone")] },
+        { name: "MiotSymptoms", kind: "table", columns: [column("id", "bigint"), column("Treatment", "character varying(64)")] },
+      ],
+    },
+  ],
+};
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const fresh = (): Health => ({ state: "untested", useCount: 0 });
@@ -186,6 +265,33 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       { at: ago(90), event: "test", by: "usuario", ok: false, stage: "auth", message: "The database refused the user or password" },
       { at: ago(60 * 26), event: "run", by: "usuario", ok: true, operation: "Ventas del mes" },
     ]);
+    putCredential("sim-planta", { name: "Lector planta", kind: "USERNAME_PASSWORD", username: "lector_planta", password: "simulada" });
+    creds.get("sim-planta")!.status = "active";
+    add({
+      id: "sim-sensores",
+      name: "Sensores planta",
+      type: "POSTGRESQL",
+      target: "planta.example.com:5432/sensores",
+      settings: { host: "planta.example.com", port: 5432, database: "sensores", tls: "verify-full" },
+      credentialRef: "sim-planta",
+      origin: "local",
+      health: { state: "active", lastTestAt: ago(20), lastTestOk: true, useCount: 0 },
+    });
+    add({
+      id: "sim-sensores-prueba",
+      name: "Sensores planta (prueba)",
+      type: "POSTGRESQL",
+      target: "localhost:5432/sensores_prueba",
+      settings: { host: "localhost", port: 5432, database: "sensores_prueba", tls: "disable" },
+      credentialRef: "sim-planta",
+      origin: "local",
+      health: { state: "active", lastTestAt: ago(15), lastTestOk: true, useCount: 0 },
+    });
+    const sensor = (id: string, name: string, statement: string) =>
+      ops.set(`sim-sensores/${id}`, { id, connectionId: "sim-sensores", name, kind: "SQL", statement, parameters: [], isActive: true, isolation: { credentialScoped: true }, updatedAt: ago(30) });
+    sensor("temperatura", "Temperatura por sala", "select ts, sala, temperatura\nfrom lecturas\nwhere ts > now() - interval '15 minutes'\norder by ts");
+    sensor("pedidos", "Pedidos en curso", "select ts, pedidos\nfrom pedidos_por_intervalo\norder by ts desc\nlimit 30");
+    sensor("carga", "Carga eléctrica (14 h)", "select minuto, kw\nfrom carga\norder by minuto");
     ops.set("sim-ventas/mes", {
       id: "mes",
       connectionId: "sim-ventas",
@@ -198,6 +304,37 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       updatedAt: ago(600),
     });
   }
+
+  /** Generated rows for a statement the fixtures know by its table, three echo rows otherwise. */
+  const generatorOf = (connectionId: string, op: Pick<Operation, "statement" | "path">): Generator | undefined => {
+    const text = (op.statement ?? op.path ?? "").toLowerCase();
+    const prefix = connectionId === "sim-sensores-prueba" ? "sim-sensores" : connectionId;
+    const table = Object.entries(TABLES).find(([, re]) => re.test(text))?.[0];
+    const gen = table ? GENERATORS[`${prefix}/${table}`] : undefined;
+    if (!gen || connectionId !== "sim-sensores-prueba") return gen;
+    return (now) => gen(now).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === "string" && /^\d+(\.\d+)?$/.test(v) ? (Number(v) * 0.5).toFixed(2) : v])));
+  };
+
+  const run = (connectionId: string, op: Pick<Operation, "name" | "kind" | "statement" | "path"> & { parameters: { name: string; required?: boolean; const?: unknown }[] }, parameters: Record<string, unknown>, limit: number) => {
+    const missing = op.parameters.find((p) => p.required && p.const === undefined && parameters[p.name] === undefined);
+    if (missing) throw new Error(`"${missing.name}" is required`);
+    const unknown = op.kind === "SQL" ? /\bnope\b/i.exec(op.statement ?? "") : null;
+    if (unknown) {
+      throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream", engineCode: "42703", detail: 'column "nope" does not exist', position: Array.from((op.statement ?? "").slice(0, unknown.index)).length + 1 });
+    }
+    if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
+      throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream" });
+    }
+    const generate = generatorOf(connectionId, op);
+    if (generate && offline()) {
+      throw Object.assign(new Error("Could not reach the database"), { stage: "tcp", kind: "upstream" });
+    }
+    const all = generate ? generate(Date.now()) : Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
+    const conn = rows.get(connectionId);
+    if (conn) record(conn, true, "run", { operation: op.name });
+    const columns = [...new Set(all.flatMap((r) => Object.keys(r)))];
+    return { columns, rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
+  };
 
   return {
     async listConnections() {
@@ -307,15 +444,22 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
     async runOperation(connectionId, id, parameters, limit = 50) {
       const op = ops.get(`${connectionId}/${id}`);
       if (!op) throw new Error("Operation not found");
-      const missing = op.parameters.find((p) => p.required && p.const === undefined && parameters[p.name] === undefined);
-      if (missing) throw new Error(`"${missing.name}" is required`);
-      if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
-        throw new Error("The database refused the statement");
-      }
-      const all = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
+      return run(connectionId, op, parameters, limit);
+    },
+    async connectionSchema(connectionId) {
       const conn = rows.get(connectionId);
-      if (conn) record(conn, true, "run", { operation: op.name });
-      return { columns: Object.keys(all[0]), rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
+      if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
+      if (typeOf(conn.type).operation !== "SQL") throw Object.assign(new Error("Only SQL connections have a schema"), { kind: "unsupported" });
+      return SIM_SCHEMA;
+    },
+    async runQuery(connectionId, query, parameters, limit = 50) {
+      const conn = rows.get(connectionId);
+      if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
+      if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);
+      if (!(query.kind === "SQL" ? query.statement : query.path)?.trim()) throw new Error("The query has no text");
+      const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
+      if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
+      return run(connectionId, { name: query.title ?? "Consulta de pizarra", ...query }, parameters, limit);
     },
   };
 }

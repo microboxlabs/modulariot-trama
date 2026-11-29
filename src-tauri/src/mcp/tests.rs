@@ -38,6 +38,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "board_open",
             "board_patch",
             "board_delete",
+            "live_node_read",
             "board_snapshot",
             "connection_types",
             "credential_list",
@@ -46,7 +47,9 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "connection_test",
             "operation_list",
             "operation_save",
-            "operation_run"
+            "operation_run",
+            "query_run",
+            "connection_schema"
         ]
     );
     let delete = tools.iter().find(|tool| tool.name == "board_delete").unwrap();
@@ -56,7 +59,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
         .await
         .unwrap();
     let text = serde_json::to_string(&res).unwrap();
-    assert!(text.contains("Coordinates and sizing"));
+    assert!(text.contains("Coordinates and sizing") && text.contains("Live nodes"));
 }
 
 #[tokio::test]

@@ -1,28 +1,44 @@
-import { newId, type BoardDoc, type BoardEdge, type BoardNode } from "./document";
+import { isQueryNode, newId, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery } from "./document";
 
 export interface Clip {
   nodes: BoardNode[];
   edges: BoardEdge[];
+  /** Queries of the copied query nodes. */
+  queries: Record<string, BoardQuery>;
 }
 
-/** The chosen notes and only the edges whose both ends are among them. */
+/** The chosen nodes, only the edges whose both ends are among them, and the queries of the query nodes. */
 export function copySelection(doc: BoardDoc, ids: Iterable<string>): Clip {
   const set = new Set(ids);
   const nodes = [...set].map((id) => doc.nodes[id]).filter((n): n is BoardNode => !!n);
   const edges = Object.values(doc.edges).filter((e) => set.has(e.from) && set.has(e.to));
-  return structuredClone({ nodes, edges });
+  const queries = Object.fromEntries(nodes.flatMap((n) => (isQueryNode(n) && doc.queries[n.queryId] ? [[n.queryId, doc.queries[n.queryId]]] : [])));
+  return structuredClone({ nodes, edges, queries });
 }
 
-/** Fresh copies of the clip moved by (dx, dy), stacked above `zBase`, with edges remapped to the new ids. */
-export function instantiate(clip: Clip, dx: number, dy: number, zBase: number): Clip {
+/**
+ * Fresh copies of the clip moved by (dx, dy), stacked above `zBase`, with edges remapped to the new ids.
+ * Each pasted query node holds its own copy of its query, under a new id when the target already uses the id.
+ */
+export function instantiate(clip: Clip, dx: number, dy: number, zBase: number, target?: Pick<BoardDoc, "queries">): Clip {
+  const queryIds = new Map<string, string>();
+  const queries: Record<string, BoardQuery> = {};
+  for (const [id, q] of Object.entries(clip.queries ?? {})) {
+    const nextId = target?.queries[id] ? newId("q") : id;
+    queryIds.set(id, nextId);
+    queries[nextId] = structuredClone(q);
+  }
   const ids = new Map<string, string>();
   const nodes = [...clip.nodes]
     .sort((a, b) => a.z - b.z)
-    .map((n, i) => {
+    .flatMap((n, i) => {
+      if (n.kind === "query" && !(n.queryId && queryIds.has(n.queryId))) return [];
       const id = newId("n");
       ids.set(n.id, id);
-      return { ...structuredClone(n), id, x: n.x + dx, y: n.y + dy, z: zBase + 1 + i };
+      const copy = { ...structuredClone(n), id, x: n.x + dx, y: n.y + dy, z: zBase + 1 + i };
+      if (n.queryId) copy.queryId = queryIds.get(n.queryId);
+      return [copy];
     });
-  const edges = clip.edges.map((e) => ({ id: newId("e"), from: ids.get(e.from)!, to: ids.get(e.to)! }));
-  return { nodes, edges };
+  const edges = clip.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => ({ id: newId("e"), from: ids.get(e.from)!, to: ids.get(e.to)! }));
+  return { nodes, edges, queries };
 }

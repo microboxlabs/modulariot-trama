@@ -234,3 +234,30 @@ pub async fn dashboard_operation_run(
     let result = client.run_operation(&connection_id, &id, &parameters, &Actor::person()).await.map_err(|e| e.message)?;
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }
+
+/// Fails with the same error shape as a live query, so the editor shows the stage and the engine's text.
+#[tauri::command]
+pub async fn dashboard_query_run(
+    state: State<'_>,
+    server: String,
+    connection_id: String,
+    query: Value,
+    parameters: Value,
+    limit: Option<usize>,
+) -> Result<RunPreview, crate::live::Failure> {
+    let client = state.client(&server).map_err(|e| crate::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let result = client.run_query(&connection_id, &query, &parameters, &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
+    Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
+}
+
+#[tauri::command]
+pub async fn dashboard_connection_schema(
+    state: State<'_>,
+    server: String,
+    connection_id: String,
+    refresh: Option<bool>,
+) -> Result<dashboard_core::Schema, crate::live::Failure> {
+    let client = state.client(&server).map_err(|e| crate::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let schema = client.schema(&connection_id, refresh.unwrap_or(false), &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
+    Ok((*schema).clone())
+}

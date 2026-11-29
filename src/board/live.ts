@@ -1,0 +1,214 @@
+import { shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
+import { ago, type Reading } from "../live/data";
+import { THEME } from "../theme";
+import type { LiveNode, LiveView } from "./document";
+import { kindOf, parseSpec, type AnyKind } from "./kinds";
+import { fit, font, message } from "./kinds/draw";
+import type { Frame, Lod } from "./kinds/types";
+import { clamp, easeOutCubic } from "./motion";
+
+export const HEADER_H = 32;
+/** Below this zoom a live node shows its far view. */
+export const NEAR_K = 0.6;
+const PULSE_S = 0.9;
+
+/** The drawing state of one live node, rebuilt when its view changes and updated when its rows do. */
+export interface LiveEntry {
+  view: LiveView;
+  kind?: AnyKind;
+  spec?: Record<string, unknown>;
+  problem?: string;
+  reading?: Reading;
+  model: unknown;
+  /** Seconds when the rows last changed. */
+  changedAt: number;
+}
+
+export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number): LiveEntry {
+  let e = prev;
+  if (e?.view !== n.view) {
+    const kind = kindOf(n.view.kind);
+    const parsed = parseSpec(n.view.kind, n.view.spec);
+    e = { view: n.view, kind, model: null, changedAt: -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
+  }
+  if (reading && e.reading !== reading && e.kind && e.spec) {
+    e.model = e.kind.update(e.model, reading, e.spec, t);
+    if (e.reading) e.changedAt = t;
+    e.reading = reading;
+  }
+  return e;
+}
+
+function stateTail(status: LiveStatus, state: QueryState | undefined): string {
+  if (status === "vivo") return "";
+  const when = state?.readingAt ? ", lectura " + ago(Date.parse(state.readingAt)) : "";
+  return ` Estado: ${STATUS_LABEL[status].toLowerCase()}${when}.`;
+}
+
+/** Text for the agent and assistive tech: the kind's summary plus the state when it is not live. */
+export function describeLive(n: LiveNode, state: QueryState | undefined, entry?: LiveEntry, unbound = false): string {
+  const e = entry ?? syncEntry(undefined, n, state?.reading, 0);
+  const name = e.kind?.label ?? "Vista";
+  if (unbound) return `${name}: sin consulta; conéctala a un nodo de consulta.`;
+  if (!e.kind || !e.spec) return `${name} sin columnas elegidas: ${e.problem ?? n.view.kind}.`;
+  const tail = stateTail(shownStatus(state), state);
+  if (!e.reading) return `${e.kind.label} «${e.kind.title(e.spec)}»: sin lectura todavía.${tail}`;
+  return e.kind.summary(e.model, e.spec) + tail;
+}
+
+function colorOf(s: LiveStatus): string {
+  if (s === "vivo") return THEME.ok;
+  if (s === "atrasado") return THEME.accent;
+  if (s === "error" || s === "falta_credencial" || s === "falta_conexion") return THEME.danger;
+  return THEME.faint;
+}
+
+function waitingText(status: LiveStatus, state: QueryState | undefined): string {
+  if (status === "cargando") return "Cargando…";
+  if (status === "falta_credencial") return "Falta la credencial de la conexión";
+  if (status === "falta_conexion") return "Falta la conexión en este equipo";
+  if (status === "sin_definir") return "La consulta está sin definir";
+  return state?.error?.message ?? STATUS_LABEL[status];
+}
+
+export interface LiveDraw {
+  w: number;
+  h: number;
+  px: number;
+  k: number;
+  t: number;
+  dt: number;
+  reduced: boolean;
+  hover: { x: number; y: number } | null;
+  /** No query node feeds the view. */
+  unbound?: boolean;
+}
+
+export function lodAt(k: number): Lod {
+  return k >= NEAR_K ? "near" : "far";
+}
+
+export function frameOf(o: LiveDraw): Frame {
+  const lod = lodAt(o.k);
+  const body = lod === "near" ? { x: 0, y: HEADER_H, w: o.w, h: o.h - HEADER_H } : { x: 0, y: 0, w: o.w, h: o.h };
+  return { w: o.w, h: o.h, body, px: o.px, lod, t: o.t, dt: o.dt, reduced: o.reduced, hover: lod === "near" ? o.hover : null };
+}
+
+function dot(ctx: CanvasRenderingContext2D, status: LiveStatus, x: number, y: number, r: number, o: LiveDraw, changedAt: number): boolean {
+  const color = colorOf(status);
+  const loading = !o.reduced && status === "cargando";
+  ctx.save();
+  if (loading) ctx.globalAlpha *= 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(o.t * 5));
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (status === "sin_conexion" || status === "falta_credencial") {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(o.px * 1.5, r * 0.35);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.restore();
+  const p = (o.t - changedAt) / PULSE_S;
+  const pulsing = !o.reduced && p >= 0 && p < 1;
+  if (pulsing) {
+    ctx.save();
+    ctx.globalAlpha *= (1 - p) * 0.5;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(o.px, r * 0.25);
+    ctx.beginPath();
+    ctx.arc(x, y, r * (1 + 2.2 * easeOutCubic(p)), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  return loading || pulsing;
+}
+
+function dashedBorder(ctx: CanvasRenderingContext2D, o: LiveDraw) {
+  ctx.save();
+  ctx.setLineDash([4 * o.px, 4 * o.px]);
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.35)`;
+  ctx.lineWidth = o.px;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, o.w, o.h, 12);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Blocks and the state dot only, when text would be too small to read. */
+function drawTiny(ctx: CanvasRenderingContext2D, status: LiveStatus, o: LiveDraw, changedAt: number): boolean {
+  ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
+  ctx.fillRect(14, o.h * 0.3, o.w * 0.5, o.h * 0.18);
+  ctx.fillRect(14, o.h * 0.62, o.w - 28, o.h * 0.2);
+  const r = Math.min(Math.max(5, 5 * o.px), Math.min(o.w, o.h) * 0.14);
+  return dot(ctx, status, o.w - r * 1.8, r * 1.8, r, o, changedAt);
+}
+
+function statusText(status: LiveStatus, state: QueryState | undefined): string {
+  if (status === "atrasado" && state?.readingAt) return `${STATUS_LABEL[status]} · ${ago(Date.parse(state.readingAt))}`;
+  return STATUS_LABEL[status];
+}
+
+/** Title, state label and dot in near view. */
+function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw): boolean {
+  const title = e.kind && e.spec ? e.kind.title(e.spec) : (e.kind?.label ?? "Vista");
+  let right = o.w - 26;
+  ctx.textBaseline = "middle";
+  if (status !== "vivo") {
+    ctx.font = font(10.5, 500);
+    const label = statusText(status, state);
+    const lw = ctx.measureText(label).width;
+    ctx.fillStyle = status === "error" || status === "falta_credencial" ? THEME.danger : THEME.muted;
+    ctx.fillText(label, right - lw, HEADER_H / 2 + 1);
+    right -= lw + 10;
+  }
+  ctx.font = font(12, 600);
+  ctx.fillStyle = THEME.ink;
+  ctx.fillText(fit(ctx, title, right - 14), 14, HEADER_H / 2 + 1);
+  return dot(ctx, status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt);
+}
+
+/** Draws a live node's content over its card; returns true while it animates. */
+export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: QueryState | undefined, o: LiveDraw): boolean {
+  const f = frameOf(o);
+  const status = shownStatus(state);
+  if (status === "sin_conexion" || o.unbound) dashedBorder(ctx, o);
+  if (o.k * 12 < 4) return drawTiny(ctx, status, o, e.changedAt);
+  if (o.unbound) {
+    message(ctx, "Sin consulta: conecta un nodo de consulta", 0, 0, o.w, o.h, f.lod === "far" ? clamp(o.h * 0.08, 12, 32) : 12);
+    return false;
+  }
+
+  let busy: boolean;
+  if (f.lod === "near") busy = drawHeader(ctx, e, status, state, o);
+  else {
+    const r = clamp(5 * o.px, 4, Math.min(o.w, o.h) * 0.08);
+    busy = dot(ctx, status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
+  }
+
+  return drawBody(ctx, e, status, state, o, f) || busy;
+}
+
+/** The view itself, or why it cannot show yet; returns true while it animates. */
+function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw, f: Frame): boolean {
+  if (!e.kind || !e.spec) {
+    let text = "Vista desconocida";
+    if (e.kind) text = state?.reading ? "Elige las columnas en el menú del nodo" : "Ejecuta la consulta para elegir columnas";
+    message(ctx, text, f.body.x, f.body.y, f.body.w, f.body.h);
+    return false;
+  }
+  if (!e.reading) {
+    message(ctx, waitingText(status, state), f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12);
+    return false;
+  }
+  const dim = status === "atrasado" || status === "sin_conexion" || status === "error";
+  ctx.save();
+  if (dim) ctx.globalAlpha *= 0.55;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, o.w, o.h, 12);
+  ctx.clip();
+  const busy = e.kind.draw(ctx, e.model, e.spec, f);
+  ctx.restore();
+  return busy;
+}

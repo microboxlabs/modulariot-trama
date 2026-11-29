@@ -136,3 +136,35 @@ describe("clipboard", () => {
     expect(doc.nodes.a.x).toBe(a.x);
   });
 });
+
+describe("query and view nodes on the clipboard", () => {
+  const withQuery = () => {
+    const doc = emptyBoard();
+    doc.queries.q1 = { connectionId: "c", kind: "SQL", statement: "select 1 as v", parameters: [], refresh: { everySeconds: 30 } };
+    doc.nodes.n_q = { id: "n_q", kind: "query", x: 0, y: 0, w: 280, h: 56, z: 1, spec: { expanded: false }, queryId: "q1" };
+    doc.nodes.n_v = { id: "n_v", kind: "live", x: 400, y: 0, w: 260, h: 180, z: 2, spec: {}, view: { kind: "indicator", spec: { value: "v" } } };
+    doc.edges.e1 = { id: "e1", from: "n_q", to: "n_v" };
+    return doc;
+  };
+
+  it("gives a query node pasted on its own board a copy of its query, still feeding the pasted view", () => {
+    const doc = withQuery();
+    const pasted = instantiate(copySelection(doc, ["n_q", "n_v"]), 24, 24, 2, doc);
+    const [id] = Object.keys(pasted.queries);
+    expect(id).not.toBe("q1");
+    expect(pasted.queries[id]).toEqual(doc.queries.q1);
+    const q = pasted.nodes.find((n) => n.kind === "query")!;
+    const v = pasted.nodes.find((n) => n.kind === "live")!;
+    expect(q.queryId).toBe(id);
+    expect(pasted.edges).toEqual([{ id: expect.any(String), from: q.id, to: v.id }]);
+  });
+
+  it("keeps the query id on another board and pastes a lone view without a source", () => {
+    const doc = withQuery();
+    expect(Object.keys(instantiate(copySelection(doc, ["n_q"]), 0, 0, 0, emptyBoard()).queries)).toEqual(["q1"]);
+    const lone = instantiate(copySelection(doc, ["n_v"]), 0, 0, 0, emptyBoard());
+    expect(lone.queries).toEqual({});
+    expect(lone.edges).toEqual([]);
+    expect(lone.nodes).toHaveLength(1);
+  });
+});

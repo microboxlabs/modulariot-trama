@@ -1,3 +1,4 @@
+import { PALETTE_KEYS } from "./live/keys";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appInfo, type AiApps, type AppId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
@@ -31,6 +32,9 @@ interface Props {
   draft: string;
   onDraft: (text: string) => void;
   onNewNote: () => void;
+  onAddComponent: () => void;
+  /** Present when the board has queries. */
+  onRemap?: () => void;
   onNewBoard: () => void;
   /** Starts the onboarding (nothing connected) or the AI settings, keeping the prompt. */
   onConnect: (prompt: string) => void;
@@ -346,6 +350,8 @@ export function Composer(props: Props) {
           },
           "sep",
           { label: "Nueva nota", run: props.onNewNote },
+          { label: "Agregar componente…", aside: PALETTE_KEYS, run: props.onAddComponent },
+          ...(props.onRemap ? [{ label: "Cambiar conexión…", hint: "Para todas las consultas de la pizarra", run: props.onRemap }] : []),
           { label: "Nueva pizarra", run: props.onNewBoard },
           "sep",
           {

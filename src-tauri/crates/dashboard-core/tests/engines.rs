@@ -62,6 +62,8 @@ async fn check_writes_refused(store: &Store, ds: &str) -> Vec<String> {
         let e = store.run_operation("local", ds, &id, &Value::Null, RunLimits::default(), &me()).await.unwrap_err();
         assert_eq!(e.stage, Some(Stage::Query), "{write}: {e:?}");
         codes.push(format!("{write} -> {:?} {:?}", e.code, e.detail));
+        let adhoc = store.run_query("local", ds, &json!({ "kind": "SQL", "statement": write }), &Value::Null, RunLimits::default(), &me()).await.unwrap_err();
+        assert_eq!(adhoc.stage, Some(Stage::Query), "query {write}: {adhoc:?}");
     }
     codes
 }
@@ -129,6 +131,12 @@ async fn postgres_reads_and_refuses_writes() {
     assert_eq!(rows.rows[1]["price"], Value::Null);
     let injected = store.run_operation("local", &ds.id, "read", &json!({ "min": 0, "name": "x' OR '1'='1" }), RunLimits::default(), &me()).await.unwrap();
     assert!(injected.rows.is_empty());
+    let query = json!({ "kind": "SQL", "statement": "SELECT id, name FROM t WHERE id >= $1 AND (name = $2 OR $2 IS NULL) ORDER BY id",
+                        "parameters": [{ "name": "min", "type": "number", "required": true }, { "name": "name", "type": "string" }] });
+    let adhoc = store.run_query("local", &ds.id, &query, &json!({ "min": 2 }), RunLimits::default(), &me()).await.unwrap();
+    assert_eq!(serde_json::to_value(&adhoc.rows).unwrap(), json!([{ "id": 2, "name": "dos" }]));
+    let injected = store.run_query("local", &ds.id, &query, &json!({ "min": 0, "name": "x' OR '1'='1" }), RunLimits::default(), &me()).await.unwrap();
+    assert!(injected.rows.is_empty());
 
     let refused = check_writes_refused(&store, &ds.id).await;
     eprintln!("postgres refusals:\n{}", refused.join("\n"));
@@ -173,6 +181,66 @@ async fn postgres_reads_and_refuses_writes() {
         .create_datasource("local", &json!({ "name": "TLS", "type": "POSTGRESQL", "isActive": true, "credentialRef": "pg", "settings": verify }), &me())
         .unwrap();
     assert_eq!(store.test_datasource("local", &tls.id, &me()).await.unwrap().stage, Some(Stage::Tls), "ssl=off on the server");
+
+    drop(store);
+    no_secret_in(&dir, &srv.password);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_schema_and_error_position() {
+    let Some(srv) = server("PG") else { return };
+    let admin = sqlx::postgres::PgConnectOptions::new_without_pgpass()
+        .host("127.0.0.1")
+        .port(srv.port)
+        .username(&srv.user)
+        .password(&srv.password)
+        .database("postgres")
+        .ssl_mode(sqlx::postgres::PgSslMode::Disable)
+        .disable_statement_logging();
+    let mut c = sqlx::PgConnection::connect_with(&admin).await.unwrap();
+    sqlx::raw_sql("DROP DATABASE IF EXISTS trama_schema_test").execute(&mut c).await.unwrap();
+    sqlx::raw_sql("CREATE DATABASE trama_schema_test").execute(&mut c).await.unwrap();
+    c.close().await.unwrap();
+    let mut c = sqlx::PgConnection::connect_with(&admin.clone().database("trama_schema_test")).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE SCHEMA miot;
+         CREATE TABLE \"MiotSymptoms\" (id int, \"Treatment\" varchar(64), at timestamptz);
+         CREATE TABLE miot.readings (ts timestamp, value numeric(10,2));
+         CREATE VIEW latest AS SELECT ts, value FROM miot.readings;
+         CREATE TABLE t (id int);",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+
+    let dir = temp_dir("pg-schema");
+    let store = Store::open(&dir.join("connections.db"), &"k".repeat(44)).unwrap();
+    store.put_credential("local", "pg", &json!({ "name": "Admin local", "kind": "USERNAME_PASSWORD", "username": srv.user, "password": srv.password }), &me()).unwrap();
+    let ds = store
+        .create_datasource(
+            "local",
+            &json!({ "name": "Local", "type": "POSTGRESQL", "isActive": true, "credentialRef": "pg",
+                     "settings": { "host": "127.0.0.1", "port": srv.port, "database": "trama_schema_test", "tls": "disable" } }),
+            &me(),
+        )
+        .unwrap();
+    let schema = store.connection_schema("local", &ds.id, false, &me()).await.unwrap();
+    let json = serde_json::to_value(&*schema).unwrap();
+    assert_eq!(json["defaultSchema"], "public");
+    assert_eq!(json["truncated"], false);
+    let names: Vec<String> = schema.schemas.iter().flat_map(|n| n.tables.iter().map(move |t| format!("{}.{}:{}", n.name, t.name, t.kind))).collect();
+    assert_eq!(names, ["miot.readings:table", "public.MiotSymptoms:table", "public.latest:view", "public.t:table"]);
+    let symptoms = &json["schemas"][1]["tables"][0]["columns"];
+    assert_eq!(symptoms[1], json!({ "name": "Treatment", "type": "character varying(64)" }));
+    assert_eq!(symptoms[2]["type"], "timestamp with time zone");
+    assert_eq!(json["schemas"][0]["tables"][0]["columns"][1]["type"], "numeric(10,2)");
+    let log = store.activity("local", Subject::Connection, &ds.id).unwrap();
+    assert!(log.iter().any(|e| e.event == dashboard_core::EventKind::Schema && e.ok));
+
+    let bad = store.run_query("local", &ds.id, &json!({ "kind": "SQL", "statement": "select nope from t" }), &Value::Null, RunLimits::default(), &me()).await.unwrap_err();
+    assert_eq!(bad.position, Some(8), "{bad:?}");
 
     drop(store);
     no_secret_in(&dir, &srv.password);
