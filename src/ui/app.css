@@ -722,6 +722,11 @@ kbd {
 }
 
 .change-badge { display: inline-block; border-radius: 12px; padding: 2px 6px; color: var(--accentText); background: var(--accentRing); font-size: 11px; font-weight: 600; }
+.sidebar-start { display: flex; align-items: center; justify-content: space-between; }
+.sidebar-search { margin-right: 9px; }
+.board-folder { display: flex; flex-direction: column; }
+.board-folder h3 { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.board-folder h3 svg { flex: none; }
 .sidebar-heading { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 4px 18px; color: var(--muted); font-size: 12px; }
 .sidebar-heading > svg { flex: none; }
 .sidebar-heading .change-badge { margin-left: auto; }

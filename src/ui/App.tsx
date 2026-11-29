@@ -20,7 +20,7 @@ import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Shortcuts } from "./Shortcuts";
-import { HomeIcon } from "./icons";
+import { FolderIcon, HomeIcon, SearchIcon } from "./icons";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -37,12 +37,12 @@ function ago(iso: string) {
 /** Loads the projects and shows the current one; switching remounts the workspace. */
 export function App() {
   const api = useMemo(createProjects, []);
-  const [state, setState] = useState<ProjectsState | null>(null);
+  const [state, setState] = useState<(ProjectsState & { initialBoard?: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = useCallback(
-    (p: Promise<ProjectsState | null>) =>
+    (p: Promise<ProjectsState | null>, initialBoard?: string) =>
       p.then(
-        (next) => next && setState(next),
+        (next) => next && setState({ ...next, initialBoard }),
         (e) => setError(e instanceof Error ? e.message : String(e)),
       ),
     [],
@@ -57,7 +57,8 @@ export function App() {
       project={state.current}
       projects={state.projects}
       desktop={api.desktop}
-      onOpenProject={(id) => run(api.open(id))}
+      initialBoard={state.initialBoard}
+      onOpenProject={(id, board) => run(api.open(id), board)}
       onRevealProject={(board) => api.reveal(state.current.id, board)}
       onCreateProject={(name) => run(api.create(name))}
       onAddFolder={() => run(api.addFolder())}
@@ -69,7 +70,8 @@ interface WorkspaceProps {
   project: Project;
   projects: Project[];
   desktop: boolean;
-  onOpenProject: (id: string) => void;
+  initialBoard?: string;
+  onOpenProject: (id: string, board?: string) => void;
   onRevealProject: (board?: string) => Promise<void>;
   onCreateProject: (name: string) => void;
   onAddFolder: () => void;
@@ -94,7 +96,7 @@ function writeLocal(key: string, value: string) {
   }
 }
 
-function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder }: WorkspaceProps) {
+function Workspace({ project, projects, initialBoard, desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder }: WorkspaceProps) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
@@ -146,6 +148,26 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   });
   const [store, setStore] = useState<BoardStore | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const [otherBoards, setOtherBoards] = useState<Record<string, BoardSummary[] | null>>({});
+  useEffect(() => {
+    let request = 0;
+    const load = async () => {
+      const version = ++request;
+      const entries = await Promise.all(projects.filter((p) => p.id !== project.id).map(async (p) => {
+        const list = await createStorage(p.id).list().catch(() => null);
+        return [p.id, list] as const;
+      }));
+      if (version === request) setOtherBoards(Object.fromEntries(entries));
+    };
+    void load();
+    window.addEventListener("focus", load);
+    return () => {
+      request++;
+      window.removeEventListener("focus", load);
+    };
+  }, [projects, project.id]);
   const [query, setQuery] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(() => readLocal("trama:sidebar") !== "closed");
   const [peeking, setPeeking] = useState(false);
@@ -168,17 +190,18 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearchOnOpen = useRef(false);
   useLayoutEffect(() => {
-    if (showLabels && focusSearchOnOpen.current) {
+    if (searching && showLabels && focusSearchOnOpen.current) {
       focusSearchOnOpen.current = false;
       searchField.current?.focus();
     }
-  }, [showLabels]);
+  }, [showLabels, searching]);
   const changeSidebar = (open: boolean) => {
     setPeeking(false);
     setSidebarOpen(open);
     writeLocal("trama:sidebar", open ? "open" : "closed");
     if (!open) {
       focusSearchOnOpen.current = false;
+      setSearching(false);
       setQuery("");
       setConfirmId(null);
     }
@@ -378,6 +401,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
       .then((list) => {
         setBoards(list);
         const last = list.find((b) => b.id === history?.recent[0]);
+        if (initialBoard) return open(initialBoard);
         return list.length ? open(last?.id ?? list[0].id) : create();
       })
       .catch(fail);
@@ -461,7 +485,15 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
   };
 
   const q = query.trim().toLowerCase();
-  const shown = q ? boards.filter((b) => b.title.toLowerCase().includes(q)) : boards;
+  const folders = projects.map((folder) => {
+    const list = folder.id === project.id ? boards : otherBoards[folder.id];
+    return { folder, list: list && q ? list.filter((b) => b.title.toLowerCase().includes(q)) : list };
+  });
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery("");
+    searchButton.current?.focus();
+  };
   const recentBoards = (history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id) ?? []).slice(0, 4);
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
 
@@ -489,15 +521,94 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
         }}
         onPointerLeave={() => setPeeking(false)}
       >
-        <h2 className="sidebar-heading" aria-label="Inicio">
-          <HomeIcon />
-          {showLabels && <span className="sidebar-title">Inicio</span>}
-          {changed.size > 0 && <span className="change-badge" title={`${changed.size} pizarras con cambios`}>{changed.size}</span>}
-        </h2>
+        <div className="sidebar-start">
+          <h2 className="sidebar-heading" aria-label="Inicio">
+            <HomeIcon />
+            {showLabels && <span className="sidebar-title">Inicio</span>}
+            {changed.size > 0 && <span className="change-badge" title={`${changed.size} pizarras con cambios`}>{changed.size}</span>}
+          </h2>
+          {showLabels && (
+            <button ref={searchButton} className="icon sidebar-search" title="Buscar pizarra" aria-label="Buscar pizarra"
+              aria-expanded={searching} onClick={() => {
+                if (searching) closeSearch();
+                else { focusSearchOnOpen.current = true; setSearching(true); }
+              }}>
+              <SearchIcon />
+            </button>
+          )}
+        </div>
         <div id="sidebar-boards" className="sidebar-boards" inert={!showLabels}>
           <button className="sidebar-create" aria-label="Nueva pizarra" onClick={create}><span aria-hidden="true">＋</span> Crear pizarra</button>
-          <input ref={searchField} className="search" aria-label="Buscar por título" placeholder="Buscar pizarra" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {searching && (
+            <input ref={searchField} className="search" aria-label="Buscar por título" placeholder="Buscar pizarra"
+              value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
+                if (e.key === "Escape") { e.stopPropagation(); closeSearch(); }
+              }} />
+          )}
           <nav className="list">
+            {folders.map(({ folder, list }) => {
+              if (q && list?.length === 0) return null;
+              return (
+                <section key={folder.id} className="board-folder" aria-label={folder.name}>
+                  <h3 className="sidebar-label" title={folder.path}><FolderIcon />{folder.name}</h3>
+                  {list === null && <div className="none">No se pudo leer la carpeta</div>}
+                  {list?.length === 0 && <div className="none">Sin pizarras</div>}
+                  {list?.map((b) => {
+                    const inProject = folder.id === project.id;
+                    const active = inProject && b.id === doc?.id;
+                    const name = active ? doc.title : b.title;
+                    if (inProject && confirmId === b.id) {
+                      return (
+                        <div
+                          key={b.id}
+                          className="item confirm"
+                          role="alertdialog"
+                          aria-label={`Eliminar ${name}`}
+                          onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
+                        >
+                          <span className="item-title">¿Eliminar «{name}»?</span>
+                          <span className="item-meta">No se puede deshacer.</span>
+                          <span className="confirm-actions">
+                            <button className="danger" autoFocus onClick={() => remove(b.id)}>
+                              Eliminar
+                            </button>
+                            <button className="link" onClick={() => setConfirmId(null)}>
+                              Cancelar
+                            </button>
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={b.id} className={active ? "item-row on" : "item-row"}>
+                        <button className="item" aria-current={active ? "page" : undefined} onClick={async () => {
+                          if (inProject) await open(b.id);
+                          else {
+                            await flushRef.current();
+                            onOpenProject(folder.id, b.id);
+                          }
+                        }}>
+                          <span className="item-title">{name} {inProject && changed.has(b.id) && <span className="change-badge">Cambios</span>}</span>
+                          <span className="item-meta">
+                            {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
+                          </span>
+                        </button>
+                        {inProject && <button
+                          className="item-delete"
+                          title="Eliminar pizarra"
+                          aria-label={`Eliminar ${name}`}
+                          onClick={() => setConfirmId(b.id)}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+                          </svg>
+                        </button>}
+                      </div>
+                    );
+                  })}
+                </section>
+              );
+            })}
             {!q && recentBoards.length > 0 && (
               <>
                 <h3 className="sidebar-label">Recientes</h3>
@@ -509,53 +620,7 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
                 ))}
               </>
             )}
-            <h3 className="sidebar-label">Pizarras</h3>
-            {shown.map((b) => {
-              const name = b.id === doc?.id ? doc.title : b.title;
-              if (confirmId === b.id) {
-                return (
-                  <div
-                    key={b.id}
-                    className="item confirm"
-                    role="alertdialog"
-                    aria-label={`Eliminar ${name}`}
-                    onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
-                  >
-                    <span className="item-title">¿Eliminar «{name}»?</span>
-                    <span className="item-meta">No se puede deshacer.</span>
-                    <span className="confirm-actions">
-                      <button className="danger" autoFocus onClick={() => remove(b.id)}>
-                        Eliminar
-                      </button>
-                      <button className="link" onClick={() => setConfirmId(null)}>
-                        Cancelar
-                      </button>
-                    </span>
-                  </div>
-                );
-              }
-              return (
-                <div key={b.id} className={b.id === doc?.id ? "item-row on" : "item-row"}>
-                  <button className="item" aria-current={b.id === doc?.id ? "page" : undefined} onClick={() => void open(b.id)}>
-                    <span className="item-title">{name} {changed.has(b.id) && <span className="change-badge">Cambios</span>}</span>
-                    <span className="item-meta">
-                      {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
-                    </span>
-                  </button>
-                  <button
-                    className="item-delete"
-                    title="Eliminar pizarra"
-                    aria-label={`Eliminar ${name}`}
-                    onClick={() => setConfirmId(b.id)}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
-                    </svg>
-                  </button>
-                </div>
-              );
-            })}
-            {!shown.length && <div className="none">Sin resultados</div>}
+            {q && folders.every(({ list }) => list?.length === 0) && <div className="none">Sin resultados</div>}
           </nav>
         </div>
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
@@ -670,8 +735,9 @@ function Workspace({ project, projects, desktop: projectsDesktop, onOpenProject,
               setQuery("");
               setConfirmId(null);
               changeSidebar(true);
-              if (showLabels) searchField.current?.focus();
+              if (searching && showLabels) searchField.current?.focus();
               else focusSearchOnOpen.current = true;
+              setSearching(true);
             }}
             onRevealProject={() => void onRevealProject().catch(fail)}
             onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}

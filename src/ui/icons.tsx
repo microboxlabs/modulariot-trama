@@ -10,6 +10,13 @@ const line = {
   "aria-hidden": true,
 };
 
+export const SearchIcon = () => (
+  <svg {...line}>
+    <circle cx="6.8" cy="6.8" r="4.6" />
+    <path d="m10.3 10.3 3.5 3.5" />
+  </svg>
+);
+
 export const HomeIcon = () => (
   <svg {...line} width={18} height={18}>
     <path d="m1.5 7 6.5-5.5L14.5 7M3.2 5.6V14h3.2V9.5h3.2V14h3.2V5.6" />
