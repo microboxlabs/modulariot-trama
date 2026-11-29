@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { autoUpdate, flip, FloatingPortal, hide, offset, shift, useFloating } from "@floating-ui/react";
 import type { Project } from "../projects/projects";
-import { CloseIcon, ExportIcon, FolderIcon, LeftIcon, ListIcon, MoreIcon, PinIcon, PlusIcon } from "./icons";
-import { Menu, menuNumber, type MenuEntry } from "./Menu";
+import { CloseIcon, ExportIcon, FolderIcon, ListIcon, MoreIcon, PinIcon, PlusIcon } from "./icons";
+import { Menu, type MenuEntry } from "./Menu";
 import { Modal } from "./Modal";
 import { NameDialog } from "./NameDialog";
 
@@ -199,18 +199,15 @@ function FolderMenu({
   }, [middlewareData.hide?.referenceHidden, onClose]);
 
   const sectionItems: MenuEntry[] = [
-    { label: "Volver", icon: <LeftIcon />, shortcut: "ArrowLeft", run: closeSection, stay: true },
-    "sep",
-    { label: "Sin sección", icon: <FolderIcon />, shortcut: "0", checked: !section, run: () => onMove("") },
-    ...sections.map((item, index) => ({
-      label: item.name, icon: <ListIcon />, shortcut: menuNumber(index), checked: item.id === section, run: () => onMove(item.id),
+    ...sections.map((item) => ({
+      label: item.name, icon: <ListIcon />, checked: item.id === section, run: () => onMove(item.id),
     })),
-    "sep",
-    { label: "Nueva sección…", icon: <PlusIcon />, shortcut: "N", run: onNewSection },
+    ...(sections.length ? ["sep" as const] : []),
+    { label: "Nueva sección…", icon: <PlusIcon />, run: onNewSection },
   ];
   const items: MenuEntry[] = [
     { label: pinned ? "Desfijar" : "Fijar", icon: <PinIcon filled={pinned} />, shortcut: "P", run: onPin },
-    { label: "Sección", icon: <ListIcon />, shortcut: "S", expanded: !!sectionAnchor,
+    { label: "Sección", icon: <ListIcon />, expanded: !!sectionAnchor,
       run: (button) => sectionAnchor ? closeSection() : setSectionAnchor(button), stay: true },
     ...(desktop ? [
       "sep" as const,
@@ -229,7 +226,7 @@ function FolderMenu({
         {sectionAnchor && (
           <div ref={submenu.refs.setFloating} className="folder-popover"
             style={{ ...submenu.floatingStyles, opacity: submenu.isPositioned ? undefined : 0 }}>
-            <Menu label="Sección de la carpeta" items={sectionItems} className="folder-menu"
+            <Menu label="Sección de la carpeta" items={sectionItems} className="folder-menu section-menu"
               onClose={onClose} onEscape={closeSection} dismissOutside={false} />
           </div>
         )}

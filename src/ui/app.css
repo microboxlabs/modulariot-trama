@@ -767,6 +767,7 @@ kbd {
 .folder-popover { z-index: 60; width: min(236px, calc(100vw - 16px)); }
 .folder-popover .folder-menu { position: relative; inset: auto; max-height: calc(100dvh - 16px); overflow-y: auto; }
 .folder-menu .menu-label { display: block; }
+.section-menu .menu-check { order: 1; text-align: right; }
 @media (hover: hover) {
   .folder-action { opacity: 0; pointer-events: none; }
   .folder-heading:is(:hover, :focus-within, [data-menu-open="true"]) .folder-action { opacity: 1; pointer-events: auto; }

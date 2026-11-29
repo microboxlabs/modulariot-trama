@@ -70,6 +70,9 @@ export function Menu({ label, items, onClose, className = "", anchor, focusOnOpe
       if (e.key === "Escape") e.preventDefault();
       if (e.key === "Escape" && onEscape) onEscape();
       else onClose(e.key === "Escape");
+    } else if (e.key === "ArrowLeft" && onEscape) {
+      e.preventDefault();
+      onEscape();
     } else if (e.key === "ArrowRight" && list[i]?.getAttribute("aria-haspopup") === "menu") {
       e.preventDefault();
       list[i].click();
@@ -118,6 +121,7 @@ export function Menu({ label, items, onClose, className = "", anchor, focusOnOpe
             </span>
             {x.aside && <span className="menu-aside">{x.aside}</span>}
             {x.shortcut && <kbd className="menu-key" aria-hidden="true">{shortcutLabels[x.shortcut] ?? x.shortcut}</kbd>}
+            {x.expanded !== undefined && <span className="menu-aside" aria-hidden="true">›</span>}
           </button>
         ),
       )}
