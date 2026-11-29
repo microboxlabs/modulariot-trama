@@ -80,7 +80,11 @@ pub fn run() {
             dashboard::dashboard_connections,
             dashboard::dashboard_connection_save,
             dashboard::dashboard_connection_delete,
-            dashboard::dashboard_connection_test
+            dashboard::dashboard_connection_test,
+            dashboard::dashboard_operations,
+            dashboard::dashboard_operation_save,
+            dashboard::dashboard_operation_delete,
+            dashboard::dashboard_operation_run
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");

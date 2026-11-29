@@ -226,6 +226,73 @@ pub fn all() -> Vec<Tool> {
             }),
             true,
         ),
+        tool(
+            "operation_list",
+            "List the stored operations of a connection: id, name, kind (HTTP_GET), path, declared parameters (name, type, required, const), isolation and isActive. A saved query names one with {connectionId, operationId, parameters}.",
+            json!({
+                "type": "object",
+                "properties": { "connectionId": { "type": "string", "description": "Connection id from connection_list." } },
+                "required": ["connectionId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "operation_save",
+            "Create or replace a read-only HTTP_GET operation under a POSTGREST connection. Without id it is created with a new id; with id it is created or replaced under that id. The request uses the connection's stored credential; no argument takes a secret.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "connectionId": { "type": "string" },
+                    "id": { "type": "string", "description": "1 to 128 of letters, digits, _ . -, for example \"trips-by-day\"." },
+                    "name": { "type": "string", "description": "Display name." },
+                    "kind": { "const": "HTTP_GET" },
+                    "description": { "type": "string" },
+                    "isActive": { "type": "boolean", "description": "Default true." },
+                    "path": { "type": "string", "description": "Relative to the connection URL, for example \"rpc/trips_by_day\" or \"trips\". No .., ? or #." },
+                    "parameters": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "description": "Query parameter name, [A-Za-z_][A-Za-z0-9_]*." },
+                                "type": { "enum": ["string", "number", "boolean"] },
+                                "required": { "type": "boolean" },
+                                "const": { "description": "Fixed value, always sent; a run cannot change it." }
+                            },
+                            "required": ["name", "type"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "isolation": {
+                        "description": "Default {\"credentialScoped\": true}. Or {\"tenantParameter\": \"p_org\"} to send the tenant id in that query parameter.",
+                        "type": "object",
+                        "properties": { "credentialScoped": { "const": true }, "tenantParameter": { "type": "string" } },
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["connectionId", "name", "path"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "operation_run",
+            "Run a stored operation with parameter values and return {columns, rows, rowCount, truncated}. Returns at most limit rows (default 50, max 500); truncated is true when the operation returned more. Limits: 20 s, 5,000 rows, 2 MiB, 100 columns, flat values only.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "connectionId": { "type": "string" },
+                    "operationId": { "type": "string" },
+                    "parameters": { "type": "object", "description": "Values of declared parameters by name. Parameters with const may be omitted." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
+                },
+                "required": ["connectionId", "operationId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
     ]
 }
 

@@ -2,7 +2,7 @@
 //! tenant to act in. Bodies are the server's JSON; only summaries come back.
 
 pub use dashboard_core::{CredentialSummary, DataSource, Error, ErrorKind};
-use dashboard_core::{ConnectionTest, Store};
+use dashboard_core::{ConnectionTest, Operation, QueryResult, RunLimits, Store};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -52,5 +52,25 @@ impl DashboardClient {
 
     pub fn delete_credential(&self, reference: &str) -> Result<(), Error> {
         self.store.remove_credential(&self.tenant, reference)
+    }
+
+    pub fn operations(&self, connection: &str) -> Result<Vec<Operation>, Error> {
+        self.store.list_operations(&self.tenant, connection)
+    }
+
+    /// Creates under a new id when `id` is `None`.
+    pub fn save_operation(&self, connection: &str, id: Option<&str>, input: &Value) -> Result<Operation, Error> {
+        match id {
+            Some(id) => self.store.put_operation(&self.tenant, connection, id, input),
+            None => self.store.create_operation(&self.tenant, connection, input),
+        }
+    }
+
+    pub fn delete_operation(&self, connection: &str, id: &str) -> Result<(), Error> {
+        self.store.remove_operation(&self.tenant, connection, id)
+    }
+
+    pub async fn run_operation(&self, connection: &str, id: &str, parameters: &Value) -> Result<QueryResult, Error> {
+        self.store.run_operation(&self.tenant, connection, id, parameters, RunLimits::default()).await
     }
 }

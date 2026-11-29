@@ -91,6 +91,32 @@ async fn connections_round_trip_without_leaking_the_secret() {
     assert_eq!(pending["ok"]["connection"]["target"], target);
     let pending_id = pending["ok"]["connection"]["id"].as_str().unwrap().to_string();
 
+    let conn = saved.datasource.id.clone();
+    let refused = mcp::call(&state, "operation_save", &json!({ "connectionId": conn, "name": "x", "path": "x", "token": SECRET })).await;
+    assert_eq!(refused["error"]["code"], "invalid_arguments", "{refused}");
+    let op = mcp::call(
+        &state,
+        "operation_save",
+        &json!({ "connectionId": conn, "id": "trips", "name": "Viajes", "path": "rpc/trips", "parameters": [{ "name": "day", "type": "string", "required": true }] }),
+    )
+    .await;
+    assert_eq!(op["ok"]["operation"]["kind"], "HTTP_GET", "{op}");
+    let listed_ops = mcp::call(&state, "operation_list", &json!({ "connectionId": conn })).await;
+    assert_eq!(listed_ops["ok"]["operations"][0]["id"], "trips", "{listed_ops}");
+    let missing = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips" })).await;
+    assert_eq!(missing["error"]["code"], "invalid_arguments", "{missing}");
+    let run = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "2026-01-01" } })).await;
+    assert_eq!(run["ok"]["columns"], json!(["id"]), "{run}");
+    assert_eq!(run["ok"]["rowCount"], 2);
+    assert_eq!(run["ok"]["truncated"], false);
+    let one = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "x" }, "limit": 1 })).await;
+    assert_eq!((one["ok"]["rows"].as_array().unwrap().len(), &one["ok"]["truncated"]), (1, &json!(true)));
+    let over = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "limit": 501 })).await;
+    assert_eq!(over["error"]["code"], "invalid_arguments");
+    for answer in [&refused, &op, &listed_ops, &missing, &run, &one] {
+        assert!(!contains_secret(answer), "{answer}");
+    }
+
     let wrong = connections::save(&client, &state.tests, SaveInput {
         id: Some(saved.datasource.id.clone()),
         name: "Flota".into(),
@@ -107,6 +133,9 @@ async fn connections_round_trip_without_leaking_the_secret() {
     assert_eq!(failed["ok"]["status"], 401);
     let after = connections::list(&client, &state.tests).unwrap();
     assert_eq!(after.iter().find(|c| c.datasource.id == saved.datasource.id).unwrap().status, "test_failed");
+    let rejected = mcp::call(&state, "operation_run", &json!({ "connectionId": conn, "operationId": "trips", "parameters": { "day": "x" } })).await;
+    assert_eq!((&rejected["error"]["code"], &rejected["error"]["status"]), (&json!("upstream_failed"), &json!(401)), "{rejected}");
+    assert!(!contains_secret(&rejected));
 
     connections::delete(&client, &state.tests, &saved.datasource.id).unwrap();
     connections::delete(&client, &state.tests, &pending_id).unwrap();

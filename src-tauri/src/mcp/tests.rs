@@ -40,7 +40,10 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "board_snapshot",
             "connection_list",
             "connection_create",
-            "connection_test"
+            "connection_test",
+            "operation_list",
+            "operation_save",
+            "operation_run"
         ]
     );
     let res = client

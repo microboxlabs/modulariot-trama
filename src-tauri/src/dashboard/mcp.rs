@@ -1,5 +1,5 @@
-//! Connection tools for AI apps. No argument carries a secret and no answer
-//! contains one: credentials are typed by the person in Trama.
+//! Connection and operation tools for AI apps. No argument carries a secret
+//! and no answer contains one: credentials are typed by the person in Trama.
 
 use super::client::{Error, ErrorKind};
 use super::connections::{self, Connection, CredentialChange, SaveInput};
@@ -9,7 +9,10 @@ use serde_json::{json, Map, Value};
 use dashboard_core::{ConnectionTest, DataSourceKind};
 use tauri_plugin_http::reqwest::Url;
 
-pub const TOOLS: [&str; 3] = ["connection_list", "connection_create", "connection_test"];
+pub const TOOLS: [&str; 6] = ["connection_list", "connection_create", "connection_test", "operation_list", "operation_save", "operation_run"];
+
+pub const RUN_ROWS: usize = 50;
+pub const MAX_RUN_ROWS: usize = 500;
 
 const ADD_SECRET: &str = "The connection waits for its credential. Ask the person to open Trama › Configuración › Conexiones and enter it there; never ask them to paste it in this chat.";
 
@@ -81,6 +84,32 @@ fn server_error(e: Error) -> Reply {
     }
 }
 
+fn operation_error(e: Error) -> Reply {
+    let code = match e.kind {
+        ErrorKind::NotFound => "not_found",
+        ErrorKind::Invalid => "invalid_arguments",
+        ErrorKind::Inactive => "inactive",
+        ErrorKind::Unsupported => "not_supported",
+        ErrorKind::Credential => "credential_unusable",
+        ErrorKind::Upstream => "upstream_failed",
+        ErrorKind::Limit => "limit_exceeded",
+        ErrorKind::Busy => "busy",
+        ErrorKind::Storage => "connections_unavailable",
+    };
+    let mut reply = error(code, &e.message);
+    if let Some(status) = e.status {
+        reply["error"]["status"] = status.into();
+    }
+    reply
+}
+
+fn only(args: &Map<String, Value>, allowed: &[&str]) -> Result<(), Reply> {
+    match args.keys().find(|k| !allowed.contains(&k.as_str())) {
+        Some(k) => Err(invalid(&format!("Unknown argument {k}. Credentials are never passed through tools."))),
+        None => Ok(()),
+    }
+}
+
 fn string_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, Reply> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -96,16 +125,24 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value) -> Reply {
         Ok(c) => c,
         Err(e) => return error("connections_unavailable", &e),
     };
+    let allowed: &[&str] = match tool {
+        "connection_list" => &[],
+        "connection_create" => &["name", "type", "target", "description", "needsCredential"],
+        "connection_test" => &["id"],
+        "operation_list" => &["connectionId"],
+        "operation_save" => &["connectionId", "id", "name", "kind", "description", "isActive", "path", "parameters", "isolation"],
+        "operation_run" => &["connectionId", "operationId", "parameters", "limit"],
+        _ => &[],
+    };
+    if let Err(reply) = only(args, allowed) {
+        return reply;
+    }
     match tool {
         "connection_list" => match connections::list(&client, &state.tests) {
             Ok(list) => json!({ "ok": { "connections": list.iter().map(view).collect::<Vec<_>>() } }),
             Err(e) => server_error(e),
         },
         "connection_create" => {
-            const ALLOWED: [&str; 5] = ["name", "type", "target", "description", "needsCredential"];
-            if let Some(k) = args.keys().find(|k| !ALLOWED.contains(&k.as_str())) {
-                return invalid(&format!("Unknown argument {k}. Credentials are never passed through tools."));
-            }
             let (name, kind, target, description) = match (
                 string_arg(args, "name"),
                 string_arg(args, "type"),
@@ -145,6 +182,43 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value) -> Reply {
             match connections::test(&client, &state.tests, &id).await {
                 Ok(t) => json!({ "ok": test_view(&t) }),
                 Err(e) => server_error(e),
+            }
+        }
+        "operation_list" => {
+            let Ok(Some(connection)) = string_arg(args, "connectionId") else { return invalid("connectionId is required") };
+            match client.operations(&connection) {
+                Ok(ops) => json!({ "ok": { "operations": ops } }),
+                Err(e) => operation_error(e),
+            }
+        }
+        "operation_save" => {
+            let (Ok(Some(connection)), Ok(id)) = (string_arg(args, "connectionId"), string_arg(args, "id")) else {
+                return invalid("connectionId is required; id must be a string");
+            };
+            let mut body = args.clone();
+            body.remove("connectionId");
+            body.remove("id");
+            body.entry("kind").or_insert("HTTP_GET".into());
+            match client.save_operation(&connection, id.as_deref(), &Value::Object(body)) {
+                Ok(op) => json!({ "ok": { "operation": op } }),
+                Err(e) => operation_error(e),
+            }
+        }
+        "operation_run" => {
+            let (Ok(Some(connection)), Ok(Some(id))) = (string_arg(args, "connectionId"), string_arg(args, "operationId")) else {
+                return invalid("connectionId and operationId are required strings");
+            };
+            let limit = match args.get("limit") {
+                None | Some(Value::Null) => RUN_ROWS,
+                Some(v) => match v.as_u64() {
+                    Some(n) if (1..=MAX_RUN_ROWS as u64).contains(&n) => n as usize,
+                    _ => return invalid(&format!("limit must be an integer from 1 to {MAX_RUN_ROWS}")),
+                },
+            };
+            let parameters = args.get("parameters").cloned().unwrap_or(Value::Null);
+            match client.run_operation(&connection, &id, &parameters).await {
+                Ok(result) => json!({ "ok": super::preview(result, limit) }),
+                Err(e) => operation_error(e),
             }
         }
         _ => error("unknown_tool", tool),
