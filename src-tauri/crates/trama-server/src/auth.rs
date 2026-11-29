@@ -32,6 +32,28 @@ pub struct Identity {
     pub name: String,
     #[serde(skip)]
     pub expires_at: i64,
+    #[serde(skip)]
+    pub token: Token,
+}
+
+/// The access token a request came with, kept in memory to call the platform as the caller. Never printed.
+#[derive(Clone, Default, PartialEq)]
+pub struct Token(Option<Arc<str>>);
+
+impl Token {
+    pub fn new(raw: &str) -> Self {
+        Self(Some(Arc::from(raw)))
+    }
+
+    pub fn expose(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+}
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Token(..)" } else { "Token(none)" })
+    }
 }
 
 impl Identity {
@@ -221,7 +243,9 @@ impl Verifier {
         }
         .ok_or_else(ApiError::unauthenticated)?;
         let data = jsonwebtoken::decode::<Map<String, Value>>(token, &key, &self.validation).map_err(|_| ApiError::unauthenticated())?;
-        self.identity(&data.claims).ok_or_else(ApiError::unauthenticated)
+        let mut who = self.identity(&data.claims).ok_or_else(ApiError::unauthenticated)?;
+        who.token = Token::new(token);
+        Ok(who)
     }
 
     fn identity(&self, claims: &Map<String, Value>) -> Option<Identity> {
@@ -232,7 +256,7 @@ impl Verifier {
         let name = text(&self.names.name).or_else(|| email.clone()).unwrap_or_else(|| "Usuario".into());
         let tenant_name = if self.names.tenant_name.is_empty() { None } else { text(&self.names.tenant_name) };
         let teams = if self.names.teams.is_empty() { Vec::new() } else { team_ids(claims.get(&self.names.teams)) };
-        Some(Identity { sub, tenant: text(&self.names.tenant), tenant_name, teams, email, name, expires_at: claims.get("exp")?.as_i64()? })
+        Some(Identity { sub, tenant: text(&self.names.tenant), tenant_name, teams, email, name, expires_at: claims.get("exp")?.as_i64()?, token: Token::default() })
     }
 
     /// The identity of a `Bearer` token, `None` without one.

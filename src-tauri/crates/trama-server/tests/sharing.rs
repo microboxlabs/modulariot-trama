@@ -847,3 +847,301 @@ async fn team_invitations_and_the_directory() {
     running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- platform
+
+const TEAM_OPS: &str = "6f1c2a1e-0000-4000-8000-000000000001";
+const TEAM_OTHER: &str = "6f1c2a1e-0000-4000-8000-000000000002";
+
+#[derive(Default)]
+struct FakeOrg {
+    name: String,
+    members: Vec<(String, String)>,
+    teams: Vec<(String, String, Vec<String>)>,
+}
+
+/// The platform's org, access, members and teams routes with the shapes of the modulith's DTOs.
+#[derive(Default)]
+struct Fake {
+    orgs: std::collections::BTreeMap<String, FakeOrg>,
+    down: bool,
+    calls: Vec<(String, String)>,
+}
+
+type FakeState = Arc<Mutex<Fake>>;
+
+fn email_of(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let claims: Value = serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    claims["email"].as_str().map(str::to_string)
+}
+
+fn fake_reply(state: &FakeState, headers: &axum::http::HeaderMap, path: &str, answer: impl FnOnce(&Fake, &str) -> (u16, Value)) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let token = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or_default().to_string();
+    let mut fake = state.lock().unwrap();
+    fake.calls.push((path.to_string(), token.clone()));
+    if fake.down {
+        return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "down").into_response();
+    }
+    let Some(email) = email_of(&token) else { return (axum::http::StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauthorized" }))).into_response() };
+    let (status, body) = answer(&fake, &email);
+    (axum::http::StatusCode::from_u16(status).unwrap(), Json(body)).into_response()
+}
+
+fn member_of<'a>(fake: &'a Fake, slug: &str, email: &str) -> Result<&'a FakeOrg, (u16, Value)> {
+    match fake.orgs.get(slug) {
+        Some(o) if o.members.iter().any(|(e, _)| e == email) => Ok(o),
+        Some(_) => Err((403, json!({ "error": format!("User is not a member of organization: {slug}") }))),
+        None => Err((403, json!({ "error": "Access denied" }))),
+    }
+}
+
+fn user_id(email: &str) -> String {
+    format!("00000000-0000-4000-8000-{:012x}", email.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(u64::from(b))) & 0xffff_ffff_ffff)
+}
+
+async fn fake_platform() -> (String, FakeState) {
+    use axum::extract::{Path as P, State as St};
+    let state: FakeState = Arc::default();
+    let access = |St(s): St<FakeState>, P(slug): P<String>, h: axum::http::HeaderMap| async move {
+        fake_reply(&s, &h, &format!("/orgs/{slug}/me/access"), |f, email| match member_of(f, &slug, email) {
+            Ok(org) => {
+                let teams: Vec<Value> = org.teams.iter().filter(|(_, _, m)| m.iter().any(|x| x == email)).map(|(id, name, _)| json!({ "id": id, "name": name })).collect();
+                (200, json!({ "organization": slug, "baseRole": "MEMBER", "roles": [], "permissions": ["members:read", "org:read"], "teams": teams }))
+            }
+            Err(e) => e,
+        })
+    };
+    let members = |St(s): St<FakeState>, P(slug): P<String>, h: axum::http::HeaderMap| async move {
+        fake_reply(&s, &h, &format!("/orgs/{slug}/team/members"), |f, email| match member_of(f, &slug, email) {
+            Ok(org) => (200, json!({ "organization": slug, "members": org.members.iter().map(|(e, n)| json!({
+                "userId": user_id(e), "email": e, "name": n, "baseRole": "MEMBER", "status": "ACTIVE", "source": "INVITATION",
+                "roles": [], "joinedAt": "2026-11-01T10:00:00Z", "lastSeenAt": null })).collect::<Vec<_>>() })),
+            Err(e) => e,
+        })
+    };
+    let teams = |St(s): St<FakeState>, P(slug): P<String>, h: axum::http::HeaderMap| async move {
+        fake_reply(&s, &h, &format!("/orgs/{slug}/team/teams"), |f, email| match member_of(f, &slug, email) {
+            Ok(org) => (200, json!(org.teams.iter().map(|(id, name, m)| json!({
+                "id": id, "name": name, "description": null, "source": "MANUAL", "members": m.iter().map(|e| user_id(e)).collect::<Vec<_>>(),
+                "roles": [], "createdAt": "2026-11-01T10:00:00Z" })).collect::<Vec<_>>())),
+            Err(e) => e,
+        })
+    };
+    let scopes = |St(s): St<FakeState>, h: axum::http::HeaderMap| async move {
+        fake_reply(&s, &h, "/me/scopes", |f, email| {
+            let list: Vec<Value> = f.orgs.iter().enumerate().filter(|(_, (_, o))| o.members.iter().any(|(e, _)| e == email)).map(|(i, (slug, o))| json!({
+                "organizationId": i + 1, "slug": slug, "displayName": o.name, "taxId": null, "role": "MEMBER", "isParent": true, "effectiveTaxIds": [], "modules": ["DASHBOARDS"] })).collect();
+            (200, json!(list))
+        })
+    };
+    let app = axum::Router::new()
+        .route("/api/v1/me/scopes", get(scopes))
+        .route("/api/v1/orgs/{slug}/me/access", get(access))
+        .route("/api/v1/orgs/{slug}/team/members", get(members))
+        .route("/api/v1/orgs/{slug}/team/teams", get(teams))
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, state)
+}
+
+fn org(name: &str, members: &[&str], teams: &[(&str, &str, &[&str])]) -> FakeOrg {
+    FakeOrg {
+        name: name.into(),
+        members: members.iter().map(|e| (e.to_string(), format!("Persona {}", e.split('@').next().unwrap()))).collect(),
+        teams: teams.iter().map(|(id, n, m)| (id.to_string(), n.to_string(), m.iter().map(|x| x.to_string()).collect())).collect(),
+    }
+}
+
+async fn platform_server(dir: &Path, platform: &str, ttl: u64) -> Running {
+    let platform = platform.to_string();
+    server_with(dir, true, move |c| {
+        c.identity = "platform".into();
+        c.platform_url = Some(platform);
+        c.platform_cache_seconds = ttl;
+        c.platform_team_url = Some("https://platform.example.com/app/es/users/settings/team".into());
+    })
+    .await
+}
+
+impl Client {
+    async fn org_call(&self, method: reqwest::Method, path: &str, token: &str, org: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let mut req = self.http.request(method, format!("{}{path}", self.base)).bearer_auth(token).header("x-trama-organization", org);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let res = req.send().await.unwrap();
+        let status = res.status();
+        (status, res.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn org_get(&self, path: &str, token: &str, org: &str) -> (StatusCode, Value) {
+        self.org_call(reqwest::Method::GET, path, token, org, None).await
+    }
+
+    async fn org_post(&self, path: &str, token: &str, org: &str, body: Value) -> (StatusCode, Value) {
+        self.org_call(reqwest::Method::POST, path, token, org, Some(body)).await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn platform_membership_decides_access() {
+    let dir = temp("platform");
+    let iss = issuer().await;
+    let (url, fake) = fake_platform().await;
+    {
+        let mut f = fake.lock().unwrap();
+        f.orgs.insert("planta-norte".into(), org("Planta Norte", &["duena@example.com", "miembro@example.com", "colega@example.com"], &[(TEAM_OPS, "Operaciones", &["miembro@example.com"])]));
+        f.orgs.insert("otra-org".into(), org("Otra", &["fuera@example.com"], &[(TEAM_OTHER, "Ventas", &["fuera@example.com"])]));
+    }
+    let running = platform_server(&dir, &url, 300).await;
+    let c = Client::new(&running);
+    let owner = iss.token("owner-p", Some("duena@example.com"), None);
+    let member = iss.token("member-p", Some("miembro@example.com"), None);
+    let colleague = iss.token("colleague-p", Some("colega@example.com"), None);
+    let stranger = iss.token("stranger-p", Some("fuera@example.com"), None);
+    let org_a = "planta-norte";
+
+    let (_, info) = c.get("/api/info", None).await;
+    assert_eq!((info["identity"].as_str(), info["teamUrl"].as_str()), (Some("platform"), Some("https://platform.example.com/app/es/users/settings/team")));
+    let (_, me) = c.get("/api/me", Some(&owner)).await;
+    assert!(me["tenant"].is_null(), "no organisation named, none assumed: {me}");
+    let (status, me) = c.org_get("/api/me", &member, org_a).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!((me["tenant"].as_str(), me["tenantName"].as_str(), me["teams"].clone()), (Some(org_a), Some("Planta Norte"), json!([TEAM_OPS])));
+    let (status, refused) = c.org_get("/api/me", &owner, "otra-org").await;
+    assert_eq!((status, refused["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("not_member")));
+    assert_eq!(c.org_get("/api/me", &owner, "_platform").await.0, StatusCode::BAD_REQUEST);
+
+    let req = || publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()]);
+    let (status, body) = c.post("/api/shares", Some(&owner), req()).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("organization_required")));
+    let mut first = req();
+    first["invites"] = json!({ "emails": ["fuera@example.com"], "teams": [] });
+    let (status, body) = c.org_post("/api/shares", &owner, org_a, first).await;
+    assert_eq!((status, body["error"]["code"].as_str(), body["error"]["details"]["email"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("invitee_not_member"), Some("fuera@example.com")));
+    assert_eq!(body["error"]["message"], "No es miembro de Planta Norte. Invítale a la organización desde ModularIoT.");
+    assert_eq!(body["error"]["details"]["teamUrl"], "https://platform.example.com/app/es/users/settings/team");
+    let (status, share) = c.org_post("/api/shares", &owner, org_a, req()).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    assert!(running.app.db.share(&id).unwrap().unwrap().owner_scope == "t:planta-norte:u:owner-p");
+    let view = format!("/api/view/{id}");
+    let invites = format!("/api/shares/{id}/invites");
+
+    let (status, body) = c.post(&invites, Some(&owner), json!({ "emails": ["fuera@example.com"], "role": "lector" })).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("invitee_not_member")), "owner calls need no header: the share has its organisation");
+    let (status, body) = c.post(&invites, Some(&owner), json!({ "teams": [TEAM_OTHER], "role": "lector" })).await;
+    assert_eq!((status, body["error"]["details"]["team"].as_str()), (StatusCode::BAD_REQUEST, Some(TEAM_OTHER)), "a team of another organisation");
+    assert_eq!(c.get(&view, Some(&colleague)).await.0, StatusCode::FORBIDDEN);
+    let (status, detail) = c.post(&invites, Some(&owner), json!({ "emails": ["colega@example.com"], "teams": [TEAM_OPS], "role": "lector" })).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["invites"][1], json!({ "type": "team", "team": TEAM_OPS, "name": "Operaciones", "role": "lector", "invitedAt": detail["invites"][1]["invitedAt"] }));
+    let (status, seen) = c.get(&view, Some(&colleague)).await;
+    assert_eq!((status, seen["role"].as_str()), (StatusCode::OK, Some("lector")));
+    assert_eq!(c.get(&view, Some(&member)).await.0, StatusCode::OK, "a member of an invited team");
+    assert_eq!(c.get(&view, Some(&stranger)).await.0, StatusCode::FORBIDDEN);
+    let (_, with_me) = c.org_get("/api/shares?scope=withMe", &member, org_a).await;
+    assert_eq!(with_me["items"][0]["id"], id.as_str());
+    assert!(c.org_get("/api/shares?scope=withMe", &stranger, "otra-org").await.1["items"].as_array().unwrap().is_empty());
+
+    let (_, found) = c.org_get("/api/directory?q=col", &owner, org_a).await;
+    assert_eq!(found["items"], json!([{ "type": "person", "email": "colega@example.com", "name": "Persona colega" }]));
+    let (_, teams) = c.org_get("/api/directory?q=opera", &owner, org_a).await;
+    assert_eq!(teams["items"], json!([{ "type": "team", "id": TEAM_OPS, "name": "Operaciones", "members": 1 }]));
+    assert!(c.org_get("/api/directory?q=duena", &owner, org_a).await.1["items"].as_array().unwrap().is_empty(), "not the caller");
+    assert!(c.org_get("/api/directory?q=fuera", &owner, org_a).await.1["items"].as_array().unwrap().is_empty(), "another organisation stays out");
+    let (_, recent) = c.org_get("/api/directory", &owner, org_a).await;
+    assert_eq!(recent["items"][0]["email"], "colega@example.com");
+
+    assert_eq!(c.call(reqwest::Method::PATCH, &format!("/api/shares/{id}/access"), Some(&owner), Some(json!({ "access": "organizacion" }))).await.0, StatusCode::OK);
+    let all = iss.token("all-p", Some("todos@example.com"), None);
+    fake.lock().unwrap().orgs.get_mut(org_a).unwrap().members.push(("todos@example.com".into(), "Todos".into()));
+    assert_eq!(c.get(&view, Some(&all)).await.0, StatusCode::OK, "any member on organizacion");
+    assert_eq!(c.get(&view, Some(&stranger)).await.0, StatusCode::FORBIDDEN, "not a member of the share's organisation");
+    assert_eq!(c.get(&format!("/api/shares/{id}"), Some(&stranger)).await.0, StatusCode::FORBIDDEN);
+
+    let (status, theirs) = c.org_post("/api/shares", &stranger, "otra-org", req()).await;
+    assert_eq!(status, StatusCode::CREATED, "{theirs}");
+    let theirs = theirs["id"].as_str().unwrap().to_string();
+    assert_eq!(c.call(reqwest::Method::PATCH, &format!("/api/shares/{theirs}/access"), Some(&stranger), Some(json!({ "access": "organizacion" }))).await.0, StatusCode::OK);
+    assert_eq!(c.get(&format!("/api/view/{theirs}"), Some(&owner)).await.0, StatusCode::FORBIDDEN, "cross-organisation");
+
+    for (path, token) in fake.lock().unwrap().calls.iter() {
+        assert!([&owner, &member, &colleague, &stranger, &all].contains(&token), "{path} was called with a token no caller sent");
+    }
+    assert!(fake.lock().unwrap().calls.iter().any(|(p, t)| p.ends_with("/me/access") && *t == colleague), "the caller's own token reaches the platform");
+    running.stop().await;
+    let text = String::from_utf8_lossy(&logs().0.lock().unwrap()).to_string();
+    for t in [&owner, &member, &colleague, &stranger] {
+        assert!(!text.contains(t.as_str()), "a log line carries a token");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn platform_cache_expires_and_revocation_ends_streams() {
+    let dir = temp("platform-ttl");
+    let iss = issuer().await;
+    let (url, fake) = fake_platform().await;
+    fake.lock().unwrap().orgs.insert("planta-sur".into(), org("Planta Sur", &["duena2@example.com", "colega2@example.com"], &[]));
+    let running = platform_server(&dir, &url, 2).await;
+    let c = Client::new(&running);
+    let owner = iss.token("owner-t", Some("duena2@example.com"), None);
+    let colleague = iss.token("colleague-t", Some("colega2@example.com"), None);
+    let (status, share) = c.org_post("/api/shares", &owner, "planta-sur", publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    c.post(&format!("/api/shares/{id}/invites"), Some(&owner), json!({ "emails": ["colega2@example.com"], "role": "lector" })).await;
+    let view = format!("/api/view/{id}");
+    let access_calls = |t: &str| fake.lock().unwrap().calls.iter().filter(|(p, x)| p.ends_with("/me/access") && x == t).count();
+
+    assert_eq!(c.get(&view, Some(&colleague)).await.0, StatusCode::OK);
+    let mut events = c.events(&format!("/api/view/{id}/events"), Some(&colleague)).await;
+    events.until("ready", |n, _| n == "ready").await;
+    assert_eq!(c.get(&view, Some(&colleague)).await.0, StatusCode::OK);
+    assert_eq!(access_calls(&colleague), 1, "one platform call within the cache time");
+
+    fake.lock().unwrap().orgs.get_mut("planta-sur").unwrap().members.retain(|(e, _)| e != "colega2@example.com");
+    let cut = tokio::time::timeout(Duration::from_secs(10), events.until("revoked", |n, _| n == "revoked")).await.expect("the stream ends within the cache time");
+    assert_eq!(cut["reason"], "access");
+    assert_eq!(c.get(&view, Some(&colleague)).await.0, StatusCode::FORBIDDEN, "an email invitation needs membership");
+    let calls = access_calls(&colleague);
+    assert_eq!(c.get(&view, Some(&colleague)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(access_calls(&colleague), calls, "a refusal is cached too");
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn platform_down_answers_directory_unavailable() {
+    let dir = temp("platform-down");
+    let iss = issuer().await;
+    let (url, fake) = fake_platform().await;
+    fake.lock().unwrap().orgs.insert("planta-este".into(), org("Planta Este", &["duena3@example.com", "colega3@example.com"], &[]));
+    let running = platform_server(&dir, &url, 300).await;
+    let c = Client::new(&running);
+    let owner = iss.token("owner-d", Some("duena3@example.com"), None);
+    let colleague = iss.token("colleague-d", Some("colega3@example.com"), None);
+    let (status, share) = c.org_post("/api/shares", &owner, "planta-este", publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    fake.lock().unwrap().down = true;
+    let (status, body) = c.org_get("/api/me", &colleague, "planta-este").await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("directory_unavailable")));
+    assert_eq!(c.get(&format!("/api/view/{id}"), Some(&colleague)).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(c.get(&format!("/api/view/{id}"), Some(&owner)).await.0, StatusCode::OK, "the owner's membership is cached");
+    assert_eq!(c.call(reqwest::Method::PATCH, &format!("/api/shares/{id}/access"), Some(&owner), Some(json!({ "access": "enlace" }))).await.0, StatusCode::OK);
+    let (status, public) = c.get(&format!("/api/view/{id}"), Some(&colleague)).await;
+    assert_eq!((status, public["role"].as_str()), (StatusCode::OK, Some("publico")), "a link share opens while the platform is down");
+    running.stop().await;
+
+    let closed = platform_server(&temp("platform-closed"), &format!("http://127.0.0.1:{}", free_port()), 300).await;
+    let c = Client::new(&closed);
+    assert_eq!(c.org_get("/api/me", &colleague, "planta-este").await.0, StatusCode::SERVICE_UNAVAILABLE);
+    closed.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

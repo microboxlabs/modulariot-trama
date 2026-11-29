@@ -372,7 +372,7 @@ function Workspace({
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
-  const sharing = useMemo(() => Sharing.fromEnv(auth.accessToken), [auth.accessToken]);
+  const sharing = useMemo(() => Sharing.fromEnv(auth.accessToken, auth.organization), [auth.accessToken, auth.organization]);
   useEffect(() => {
     if (auth.state.status !== "loading" && auth.state.status !== "pending") void sharing.load();
   }, [sharing, auth.state.status]);

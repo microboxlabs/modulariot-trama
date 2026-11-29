@@ -8,6 +8,7 @@
 | --- | --- |
 | Bodies | JSON (`content-type: application/json`), except `PUT /api/assets/{name}` (raw image bytes). Unknown fields are refused. |
 | Session | `Authorization: Bearer <access token>`. |
+| Organisation | `X-Trama-Organization: <platform slug>` with `TRAMA_IDENTITY=platform`. See Organisations. |
 | Share id | 22 characters of `0-9A-Za-z`, 128 random bits. The id is not access control. |
 | Share URL | `<TRAMA_PUBLIC_BASE_URL>/<shareId>`. |
 | Times | ISO-8601 UTC with milliseconds. |
@@ -20,7 +21,7 @@
 | `none` | Anyone. |
 | `session` | A valid token. |
 | `owner` | A valid token of the user who published the share. |
-| `viewer` | The owner; a user whose verified email is invited; a user of the owner's tenant whose teams claim holds an invited team; with `organizacion` or `enlace`, a user of the owner's tenant; with `enlace`, anyone. |
+| `viewer` | The owner; a user whose verified email is invited (with `platform`: and who is a member of the share's organisation); a user of the owner's tenant who is in an invited team; with `organizacion` or `enlace`, a user of the owner's tenant; with `enlace`, anyone. |
 | `dev` | Only exists with `--dev-auth`. |
 
 | `general access` | Meaning |
@@ -44,17 +45,67 @@ On an `enlace` share a missing, expired or invalid token reads as no session. On
 | Algorithm | RS256 only. `none`, HS*, ES* are refused. The header must carry `kid`. |
 | Keys | JWKS from `TRAMA_OIDC_JWKS_URL`, or `jwks_uri` of `<issuer>/.well-known/openid-configuration`. Cached 1 hour, read again on an unknown `kid` at most every 30 s. https only, http on loopback. |
 | Claims | `iss` = `TRAMA_OIDC_ISSUER`, `aud` contains `TRAMA_OIDC_AUDIENCE`, `exp`, `sub` required, `nbf` checked, leeway `TRAMA_OIDC_LEEWAY_SECONDS`. |
-| Identity | `sub`; tenant from `TRAMA_OIDC_TENANT_CLAIM` (default `org_id`); email from `TRAMA_OIDC_EMAIL_CLAIM`, lower-cased, used only when `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` (default `email_verified`) is `true`; name from `TRAMA_OIDC_NAME_CLAIM`; tenant name from `TRAMA_OIDC_TENANT_NAME_CLAIM` (default `org_name`); teams from `TRAMA_OIDC_TEAMS_CLAIM` (default `teams`). |
-| Teams claim | A list of team ids, or one id. Each id is trimmed, 1 to 128 characters, no control characters; at most 200 are read. The values must be the ids the directory returns for teams. An empty claim name turns team invitations off. |
+| Identity | `sub`; with `TRAMA_IDENTITY=claims`, tenant from `TRAMA_OIDC_TENANT_CLAIM` (default `org_id`); email from `TRAMA_OIDC_EMAIL_CLAIM`, lower-cased, used only when `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` (default `email_verified`) is `true`; name from `TRAMA_OIDC_NAME_CLAIM`; tenant name from `TRAMA_OIDC_TENANT_NAME_CLAIM` (default `org_name`); teams from `TRAMA_OIDC_TEAMS_CLAIM` (default `teams`). |
+| Teams claim | `claims` only. A list of team ids, or one id. Each id is trimmed, 1 to 128 characters, no control characters; at most 200 are read. The values must be the ids the directory returns for teams. An empty claim name turns team invitations off. |
 | Owner scope | `t:<tenant>:u:<sub>`, or `u:<sub>` without tenant. Uploaded connections, credentials and images belong to this scope. |
+
+## Organisations
+
+`TRAMA_IDENTITY` picks where the tenant and the teams of a caller come from.
+
+| Value | Tenant | Teams |
+| --- | --- | --- |
+| `claims` | Default. The tenant claim. `X-Trama-Organization` is ignored. | The teams claim. |
+| `platform` | The organisation the request names, when the platform says the caller is a member. | The platform's teams of the caller in that organisation. |
+
+With `platform` the server calls the platform at `TRAMA_PLATFORM_URL` with the caller's own access token. It holds no platform credential of its own.
+
+| Request | Organisation |
+| --- | --- |
+| `session` endpoints | `X-Trama-Organization`. Missing: `400 organization_required`; `/api/me` answers without tenant. Not a member: `403 not_member`. |
+| `owner` and `viewer` endpoints | The share's organisation. The header is not needed. |
+
+The header value is a platform slug, `[a-z0-9][a-z0-9-]{1,98}[a-z0-9]`. Reserved slugs such as `_platform` are refused.
+
+Shares belong to the organisation they were published in: the owner scope is `t:<slug>:u:<sub>`. Lists, connections and images are per organisation.
+
+Platform calls:
+
+| Call | Used for | Platform answer read |
+| --- | --- | --- |
+| `GET /api/v1/orgs/{slug}/me/access` | Membership and teams of the caller | `200 {organization, baseRole, roles, permissions, teams: [{id, name}]}`; `baseRole` null or `403`: not a member. Needs a member. |
+| `GET /api/v1/orgs/{slug}/team/members` | Suggestions; checking email invitees | `200 {organization, members: [{userId, email, name, baseRole, status, ...}]}`. Only `status` `ACTIVE`. Needs `members:read` (every base role). |
+| `GET /api/v1/orgs/{slug}/team/teams` | Suggestions; checking team invitations | `200 [{id, name, description, source, members: [userId], roles, createdAt}]`. Needs `members:read`. |
+| `GET /api/v1/me/scopes` | The organisation's display name in `/api/me` | `200 [{organizationId, slug, displayName, ...}]`. |
+
+| Platform status | Server answer |
+| --- | --- |
+| `401` | `401 unauthenticated` |
+| `403`, `404` on `me/access` | Not a member, kept in the cache like a membership |
+| `403`, `404` on members or teams, `5xx`, timeout, a body over 4 MiB, invalid JSON | `503 directory_unavailable` |
+
+Requests have a timeout of `TRAMA_PLATFORM_TIMEOUT_SECONDS` and do not follow redirects. Logs name the path and the status, never the token.
+
+Answers are cached per user and organisation for `TRAMA_PLATFORM_CACHE_SECONDS`, refusals too. At most `TRAMA_PLATFORM_CACHE_ENTRIES` memberships are kept. A member who leaves the organisation loses access within that time. Open event streams check the viewer again every quarter of that time (1 to 60 s) and end with `revoked` reason `access`. While the platform cannot be reached, open streams stay open and new requests answer `503`.
+
+On an `enlace` share a viewer whose membership cannot be read opens the board as `publico`.
+
+Invitations with `platform`:
+
+| Invitation | Rule | Error |
+| --- | --- | --- |
+| Email | An active member of the share's organisation | `422 invitee_not_member`, `details.email`, `details.organization` (name), `details.teamUrl` (`TRAMA_PLATFORM_TEAM_URL`, when set) |
+| Team | A platform team id (UUID) of the share's organisation; its platform name is stored | `400 invalid_request`, `details.team` |
+
+People outside the organisation are invited to it in the platform. Without that, `enlace` is the only access for them.
 
 ## Endpoints
 
 | Method and path | Auth | Success |
 | --- | --- | --- |
 | `GET /healthz` | none | `200 {"status":"ok"}` |
-| `GET /api/info` | none | `200 Info`. `login` is `{issuer, clientId, audience, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
-| `GET /api/me` | session | `200 Identity` |
+| `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`. `login` is `{issuer, clientId, audience, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
+| `GET /api/me` | session | `200 Identity`. With `platform`, `tenantName` is the platform's display name of the organisation. |
 | `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |
 | `POST /api/shares` | session | `201 ShareDetail` |
 | `GET /api/shares?scope=mine\|withMe&cursor=&limit=` | session | `200 SharePage` |
@@ -121,7 +172,7 @@ Secrets travel only in this request body. No endpoint returns them, and they are
 
 | Query | Rule |
 | --- | --- |
-| `scope` | `mine`: shares this user published. `withMe`: others' shares that invite this user's verified email, or that are `organizacion`/`enlace` in this user's tenant. |
+| `scope` | `mine`: shares this user published. `withMe`: others' shares that invite this user's verified email (with `platform`: in this organisation), or one of the user's teams, or that are `organizacion`/`enlace` in this user's tenant. |
 | `boardId` | With `mine`: only the share of this local board id (zero or one item, no cursor). |
 | `limit` | 1 to 100, default 20. |
 | `cursor` | `nextCursor` of the previous page. |
@@ -132,9 +183,9 @@ Ordered by `updatedAt`, newest first. Items of `mine` carry `boardId`; items of 
 
 `PATCH` body `{"access": "solo_yo"|"organizacion"|"enlace"}`.
 
-`POST .../invites` body `{"emails": [...], "teams": [...], "role": "lector"}`: 1 to 50 emails and team ids together; at most 100 people and teams per share (`too_many_invites`). Emails are stored lower case. A team is stored with the name the directory gives for it. With an empty `TRAMA_OIDC_TEAMS_CLAIM`, `teams` is refused.
+`POST .../invites` body `{"emails": [...], "teams": [...], "role": "lector"}`: 1 to 50 emails and team ids together; at most 100 people and teams per share (`too_many_invites`). Emails are stored lower case. A team is stored with the name the directory gives for it. With `claims` and an empty `TRAMA_OIDC_TEAMS_CLAIM`, `teams` is refused. With `platform`, see Organisations.
 
-A team invitation lets in a user whose teams claim holds the team id and whose tenant equals the owner's. The same id in another tenant does not match.
+A team invitation lets in a user who is in the team and whose tenant equals the owner's. The same id in another tenant does not match.
 
 `DELETE .../invites/{email}` and `DELETE .../teams/{team}` answer `404` when that person or team is not invited. After a change, open event streams of viewers who lost access end with `revoked` reason `access`.
 
@@ -148,19 +199,8 @@ Invite suggestions. `q` is matched against email, name and team id or name, case
 
 | Value | Source |
 | --- | --- |
-| `local` | Default. People of the caller's tenant who called `/api/me` or opened a share, with a verified email; teams from their tokens; people and teams the caller invited. With `--dev-auth` also the teams `operaciones` and `finanzas`. |
-| `platform` | `PlatformDirectory`, not implemented: search answers `503 directory_unavailable` and the dialog still invites by email. |
-
-A platform implementation needs:
-
-| Need | Use |
-| --- | --- |
-| Base URL and a server credential, or the rule to forward the caller's token | Calling the platform |
-| Search of users of a tenant by text: email, display name | `search` people |
-| Search of teams of a tenant by text: id, display name, member count | `search` teams |
-| Read of one team by id in a tenant | `team`, for the name kept with an invitation |
-| The team id format, equal to the values of the teams claim in access tokens | Access checks |
-| Paging and rate limits | Keep `search` under the dialog's typing pace |
+| `local` | Default with `claims`. People of the caller's tenant who called `/api/me` or opened a share, with a verified email; teams from their tokens; people and teams the caller invited. With `--dev-auth` also the teams `operaciones` and `finanzas`. |
+| `platform` | Default with `platform`, which it needs. Active members and teams of the caller's organisation, read from the platform with the caller's token; `members` is the team's member count. An empty `q` lists the people and teams the caller invited last that are still in the organisation. Platform failures answer `503 directory_unavailable`; the dialog still invites by email. |
 
 ### `DELETE /api/shares/{id}`
 
@@ -198,13 +238,13 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 
 | Code | Status |
 | --- | --- |
-| `invalid_request` (`details.email`, `details.team`), `invalid_board` (`details.field`), `invalid_asset`, `invalid_thumbnail` | 400 |
+| `invalid_request` (`details.email`, `details.team`), `invalid_board` (`details.field`), `invalid_asset`, `invalid_thumbnail`, `organization_required` | 400 |
 | `unauthenticated`, `ticket_invalid` | 401 |
-| `forbidden` | 403 |
+| `forbidden`, `not_member` | 403 |
 | `not_found` | 404 |
 | `already_shared` | 409 |
 | `body_too_large` | 413 |
-| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `private_address`, `host_unresolvable`, `asset_missing`, `too_many_invites` | 422 |
+| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `private_address`, `host_unresolvable`, `asset_missing`, `too_many_invites`, `invitee_not_member` | 422 |
 | `rate_limited` | 429 |
 | `internal` | 500 |
 | `directory_unavailable` | 503 |
@@ -231,7 +271,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 | --- | --- |
 | `Content-Security-Policy` | API: `default-src 'none'; frame-ancestors 'none'; sandbox`. Images: `default-src 'none'; style-src 'unsafe-inline'; sandbox`. Viewer pages: `TRAMA_VIEWER_CSP` when set; otherwise `'self'` for scripts, styles (plus inline), fonts and requests, `blob:` and `data:` images, no workers; the issuer origin in `connect-src` when the viewer signs in; Mapbox hosts and `blob:` workers only on `/<shareId>` pages whose board has a map view, when `TRAMA_MAPBOX_PUBLIC_TOKEN` is set. |
 | `Cache-Control` | API `no-store`; images `private, max-age=3600`; thumbnails `private, no-cache`. |
-| CORS | Only origins in `TRAMA_CORS_ORIGINS`; methods GET, POST, PUT, PATCH, DELETE; headers `authorization`, `content-type`; no cookies. |
+| CORS | Only origins in `TRAMA_CORS_ORIGINS`; methods GET, POST, PUT, PATCH, DELETE; headers `authorization`, `content-type`, `x-trama-organization`; no cookies. |
 | Others | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, HSTS when the public URL is https. |
 
 ## Audit
@@ -250,3 +290,16 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 Mapbox connections uploaded by earlier versions stay out of every listing and are deleted at the owner's next publish or unpublish.
 
 SQLite on one volume allows one server replica. The tables use only TEXT, INTEGER and ISO-8601 text, so they move to PostgreSQL unchanged except `AUTOINCREMENT`. Files go through the `Blobs` trait, which a bucket can implement.
+
+## Platform changes required
+
+The platform API covers membership, teams and members for a regular member. These changes remove calls or close gaps. None exists today.
+
+| Change | Route and shape | Permission | Removes |
+| --- | --- | --- | --- |
+| Organisation name in the access answer | `GET /api/v1/orgs/{slug}/me/access` adds `organizationName` (`displayName`, else `name`) | Unchanged (member) | The `GET /api/v1/me/scopes` call. That call evaluates every organisation and records a sign-in. |
+| Member search | `GET /api/v1/orgs/{slug}/team/members?q=&limit=` matching email and name, case-insensitive, `limit` 1 to 20, only `ACTIVE` members; same `MemberView` shape | `members:read` | Reading the full member list for each suggestion. |
+| One member by email | `GET /api/v1/orgs/{slug}/team/members/by-email/{email}` → `200 MemberView` or `404` | `members:read` | Reading the full member list to check an email invitee. |
+| One team | `GET /api/v1/orgs/{slug}/team/teams/{teamId}` → `200 TeamView` or `404` | `members:read` | Reading every team to check a team invitation. |
+| Sharing permission | A module `trama` in an `AccessCatalog` with permission `trama:share` (publish and invite) and a role `TRAMA_PUBLISHER`, read from `me/access` `permissions` | Bound by organisation admins | Today every member may publish. With it, Trama refuses publishing without `trama:share` (`403 forbidden`). |
+| User-token authorization check | `POST /api/v1/orgs/{slug}/authorization/check` is `@M2MAuth` (HS256 service token) and cannot take the caller's token. A user-token variant `GET /api/v1/orgs/{slug}/me/permissions/{code}` → `{allowed}` | Caller's own | Needed only if `permissions` stops being returned by `me/access`. |

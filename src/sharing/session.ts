@@ -38,14 +38,15 @@ export class Sharing {
     private readonly sessionToken: () => string | null,
     private readonly devTokens = import.meta.env.DEV,
     fetcher?: typeof fetch,
+    private readonly sessionOrganization: () => string | null = () => null,
   ) {
-    this.api = base ? sharingApi(base, () => this.token(), fetcher) : null;
+    this.api = base ? sharingApi(base, () => this.token(), fetcher, () => this.organization()) : null;
     this.state = base ? { status: "loading" } : { status: "unconfigured" };
     if (this.devTokens) this.dev = readDev();
   }
 
-  static fromEnv(sessionToken: () => string | null) {
-    return new Sharing(configuredServer(), sessionToken);
+  static fromEnv(sessionToken: () => string | null, organization: () => string | null = () => null) {
+    return new Sharing(configuredServer(), sessionToken, import.meta.env.DEV, undefined, organization);
   }
 
   subscribe = (fn: () => void) => {
@@ -66,6 +67,11 @@ export class Sharing {
   token(): string | null {
     if (this.dev && this.dev.expiresAt <= Date.now()) this.dev = null;
     return this.dev?.accessToken ?? this.sessionToken();
+  }
+
+  /** The active organisation of the ModularIoT session; none with a development token. */
+  organization(): string | null {
+    return this.dev ? null : this.sessionOrganization();
   }
 
   private set(s: SharingState) {

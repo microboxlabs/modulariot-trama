@@ -2,7 +2,7 @@
 // simulated dashboard server the way `share_publish` builds it from the local store. Never part of a release.
 import { localServer } from "../dashboard/server";
 import type { SimulatedServer } from "../dashboard/simulated";
-import { ShareError, sharingApi } from "./api";
+import { ORGANIZATION_HEADER, ShareError, sharingApi } from "./api";
 import type { ApiError, ShareDetail, UploadConnection, UploadCredential } from "./contract";
 import type { PublishInput } from "./publish";
 
@@ -39,7 +39,7 @@ export async function devPublish(input: PublishInput): Promise<ShareDetail> {
   const path = input.shareId ? `/api/shares/${encodeURIComponent(input.shareId)}/versions` : "/api/shares";
   const res = await fetch(sharingApi(input.server, () => null).base + path, {
     method: "POST",
-    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${input.token}`, "content-type": "application/json", ...(input.organization ? { [ORGANIZATION_HEADER]: input.organization } : {}) },
     body: JSON.stringify(body),
   }).catch(() => {
     throw new ShareError(0, "unreachable", "No se pudo contactar al servidor de compartir.");

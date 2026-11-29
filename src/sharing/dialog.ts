@@ -1,5 +1,6 @@
 // What the share dialog shows, as plain functions of its inputs.
 import type { BoardDoc } from "../board/document";
+import { ShareError } from "./api";
 import type { DirectoryEntry, GeneralAccess, Invite, Invitees, ShareDetail } from "./contract";
 import type { SharingState } from "./session";
 
@@ -92,6 +93,21 @@ export function suggestions(typed: string, found: readonly DirectoryEntry[], tak
   }
   if (isEmail(text) && !seen.has(`e:${text}`)) out.unshift({ principal: { type: "email", email: text, name: null }, title: `Invitar a ${text}`, detail: "Por correo electrónico", typed: true });
   return out;
+}
+
+export interface Problem {
+  text: string;
+  /** The platform page where the person can act on it. */
+  link: string | null;
+}
+
+/** What the dialog says about a failed request. An invitee outside the organisation is invited from ModularIoT. */
+export function problemOf(e: unknown, org: string | null): Problem {
+  if (e instanceof ShareError && e.code === "invitee_not_member") {
+    const name = e.details?.organization ?? org ?? "la organización";
+    return { text: `No es miembro de ${name}. Invítale a la organización desde ModularIoT.`, link: e.details?.teamUrl ?? null };
+  }
+  return { text: e instanceof Error ? e.message : String(e), link: null };
 }
 
 export function initials(name: string) {

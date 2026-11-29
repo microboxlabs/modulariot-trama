@@ -8,7 +8,7 @@ import type { LiveClient } from "../../live/client";
 import { ShareError, type SharingApi } from "../../sharing/api";
 import type { ApiError, DirectoryEntry, GeneralAccess, ShareDetail } from "../../sharing/contract";
 import {
-  accessOptions, COPY_LABEL, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, screenOf, statusLine, suggestions, whoCanOpen, type Principal,
+  accessOptions, COPY_LABEL, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Principal, type Problem,
 } from "../../sharing/dialog";
 import { boardFile, boardPng, exportName, saveExport } from "../../sharing/export";
 import { credentialKindLabel, firstProblem, publishLine, publishPlan, withServerProblem, type PublishPlan } from "../../sharing/plan";
@@ -16,6 +16,7 @@ import { runPublish } from "../../sharing/publish";
 import type { Sharing } from "../../sharing/session";
 import { drawBoard, renderThumbnail } from "../../sharing/thumbnail";
 import { ServiceMark } from "../connections/marks";
+import { openExternal } from "../external";
 import { BuildingIcon, CaretIcon, CloseIcon, CopyLinkIcon, FileIcon, GlobeIcon, ImageIcon, LockIcon, MoreIcon, PencilIcon, PlusIcon, TeamIcon } from "../icons";
 import { Menu, type MenuEntry } from "../Menu";
 import "./sharing.css";
@@ -43,7 +44,19 @@ const ACCESS_ICON = { solo_yo: LockIcon, organizacion: BuildingIcon, enlace: Glo
 /** Layers the dialog opens in a portal; a click on them is not a click outside. */
 const LAYER = "data-share-layer";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+function ProblemLine({ problem }: Readonly<{ problem: Problem }>) {
+  return (
+    <p className="share-error" role="alert">
+      {problem.text}
+      {problem.link && (
+        <>
+          {" "}
+          <button type="button" className="link" onClick={() => openExternal(problem.link!)}>Abrir el equipo en ModularIoT</button>
+        </>
+      )}
+    </p>
+  );
+}
 
 function Preview({ view, doc }: Readonly<{ view: BoardView | null; doc: BoardDoc }>) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -82,7 +95,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
   const [access, setAccess] = useState<GeneralAccess>("solo_yo");
   const [pending, setPending] = useState<Principal[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Problem | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [devEmail, setDevEmail] = useState("duena@example.com");
@@ -118,7 +131,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       setShare(detail);
       setPublished(board);
     } catch (e) {
-      setError(message(e));
+      setError(problemOf(e, org));
     }
     // doc.id only: the share follows the board, not its edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -177,7 +190,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
     try {
       await fn();
     } catch (e) {
-      setError(message(e));
+      setError(problemOf(e, org));
     } finally {
       setBusy(null);
     }
@@ -217,10 +230,10 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
     } catch (e) {
       if (e instanceof ShareError && e.code === "already_shared") {
         await loadShare();
-        setError("Esta pizarra ya estaba publicada. Revisa la publicación y actualízala.");
+        setError({ text: "Esta pizarra ya estaba publicada. Revisa la publicación y actualízala.", link: null });
       } else if (e instanceof ShareError && basePlan && withServerProblem(basePlan, e) !== basePlan) {
         setRefusal({ code: e.code, message: e.message, details: e.details });
-      } else setError(message(e));
+      } else setError(problemOf(e, org));
     } finally {
       setBusy(null);
     }
@@ -327,7 +340,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
     const invited = people.length;
     shareBody = (
       <>
-        {api && <InviteField api={api} taken={taken} disabled={busy === "invite"} onAdd={add} onError={setError} />}
+        {api && <InviteField api={api} taken={taken} disabled={busy === "invite"} onAdd={add} onError={(text) => setError(text === null ? null : { text, link: null })} />}
         <section className="share-section" aria-labelledby={`${titleId}-people`}>
           <h3 id={`${titleId}-people`}>Personas con acceso</h3>
           <ul className="share-people">
@@ -364,7 +377,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
         {plan && (!published_ || changed || blocked) && (
           <PublishLine plan={plan} blocked={blocked} onOpenConnections={onOpenConnections} />
         )}
-        {error && <p className="share-error" role="alert">{error}</p>}
+        {error && <ProblemLine problem={error} />}
         <div className="share-foot">
           {confirmUnpublish && published_ ? (
             <>
@@ -420,7 +433,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
           </span>
         </button>
       </li>
-      {error && tab === "export" && <li><p className="share-error" role="alert">{error}</p></li>}
+      {error && tab === "export" && <li><ProblemLine problem={error} /></li>}
     </ul>
   );
 

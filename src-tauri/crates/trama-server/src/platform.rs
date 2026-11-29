@@ -1,0 +1,295 @@
+//! Client of the ModularIoT platform API. Every call carries the caller's own token, so the
+//! platform applies its own permissions. Results are cached per (user, organisation).
+
+use crate::auth::Identity;
+use crate::error::{ApiError, ApiResult};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const MAX_BODY: usize = 4 * 1024 * 1024;
+
+/// `GET /api/v1/orgs/{slug}/me/access` (`OrgAccessResource.AccessDto`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct AccessDto {
+    base_role: Option<String>,
+    #[serde(default)]
+    teams: Vec<TeamRef>,
+}
+
+/// `TeamsService.TeamRef`.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct TeamRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// The caller's membership of one organisation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Membership {
+    pub base_role: String,
+    pub teams: Vec<TeamRef>,
+}
+
+/// `GET /api/v1/orgs/{slug}/team/members` (`TeamService.TeamView`).
+#[derive(Deserialize)]
+struct MembersDto {
+    #[serde(default)]
+    members: Vec<Member>,
+}
+
+/// `TeamService.MemberView`, the fields used here.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Member {
+    pub email: Option<String>,
+    pub name: Option<String>,
+    pub status: Option<String>,
+}
+
+impl Member {
+    pub fn active_email(&self) -> Option<String> {
+        let active = self.status.as_deref().is_none_or(|s| s.eq_ignore_ascii_case("ACTIVE"));
+        self.email.as_deref().map(str::trim).filter(|e| active && e.contains('@')).map(str::to_lowercase)
+    }
+}
+
+/// An element of `GET /api/v1/orgs/{slug}/team/teams` (`TeamsService.TeamView`).
+#[derive(Deserialize, Clone, Debug)]
+pub struct Team {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// An element of `GET /api/v1/me/scopes` (`OrganizationScopeDto`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct ScopeDto {
+    slug: String,
+    display_name: Option<String>,
+}
+
+/// A platform slug: `[a-z0-9][a-z0-9-]{1,98}[a-z0-9]`, as `PlatformOrganizationsResource.SLUG`.
+pub fn slug(raw: &str) -> Option<&str> {
+    let s = raw.trim();
+    let b = s.as_bytes();
+    let inner = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-';
+    let edge = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    ((3..=100).contains(&b.len()) && b.iter().all(inner) && edge(&b[0]) && edge(&b[b.len() - 1])).then_some(s)
+}
+
+/// A map with a lifetime per entry and at most `cap` entries.
+pub struct Cache<K, V> {
+    ttl: Duration,
+    cap: usize,
+    map: Mutex<HashMap<K, (Instant, V)>>,
+}
+
+impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
+    pub fn new(ttl: Duration, cap: usize) -> Self {
+        Self { ttl, cap: cap.max(1), map: Mutex::new(HashMap::new()) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<K, (Instant, V)>> {
+        self.map.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn get(&self, key: &K) -> Option<V> {
+        let map = self.lock();
+        map.get(key).filter(|(at, _)| at.elapsed() < self.ttl).map(|(_, v)| v.clone())
+    }
+
+    pub fn put(&self, key: K, value: V) {
+        let mut map = self.lock();
+        if map.len() >= self.cap && !map.contains_key(&key) {
+            let ttl = self.ttl;
+            map.retain(|_, (at, _)| at.elapsed() < ttl);
+            if map.len() >= self.cap {
+                if let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                    map.remove(&oldest);
+                }
+            }
+        }
+        map.insert(key, (Instant::now(), value));
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+type Key = (String, String);
+
+pub struct Platform {
+    base: String,
+    http: reqwest::Client,
+    pub ttl: Duration,
+    access: Cache<Key, Option<Membership>>,
+    members: Cache<Key, Arc<Vec<Member>>>,
+    teams: Cache<Key, Arc<Vec<Team>>>,
+    names: Cache<String, Arc<Vec<(String, String)>>>,
+}
+
+enum Reply<T> {
+    Ok(T),
+    Forbidden,
+}
+
+pub fn unavailable() -> ApiError {
+    ApiError::new("directory_unavailable", "No se pudo consultar la organización en ModularIoT. Intenta de nuevo en un momento.")
+}
+
+fn key(who: &Identity, org: &str) -> Key {
+    (who.sub.clone(), org.to_string())
+}
+
+impl Platform {
+    pub fn new(base: &str, ttl: Duration, entries: usize, timeout: Duration) -> Result<Self, String> {
+        if let Some(p) = dashboard_core::net::secure_url_problem(base, "TRAMA_PLATFORM_URL") {
+            return Err(p);
+        }
+        let http = reqwest::Client::builder().timeout(timeout).connect_timeout(timeout).redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
+        let small = (entries / 16).max(16);
+        Ok(Self {
+            base: base.trim_end_matches('/').to_string(),
+            http,
+            ttl,
+            access: Cache::new(ttl, entries),
+            members: Cache::new(ttl, small),
+            teams: Cache::new(ttl, small),
+            names: Cache::new(ttl, entries),
+        })
+    }
+
+    async fn get<T: DeserializeOwned>(&self, who: &Identity, path: &str) -> ApiResult<Reply<T>> {
+        let token = who.token.expose().ok_or_else(ApiError::unauthenticated)?;
+        let mut res = self.http.get(format!("{}{path}", self.base)).bearer_auth(token).header(reqwest::header::ACCEPT, "application/json").send().await.map_err(|e| {
+            tracing::warn!(path, timeout = e.is_timeout(), connect = e.is_connect(), "platform request failed");
+            unavailable()
+        })?;
+        let status = res.status().as_u16();
+        match status {
+            200 => {}
+            401 => return Err(ApiError::unauthenticated()),
+            403 | 404 => return Ok(Reply::Forbidden),
+            _ => {
+                tracing::warn!(path, status, "platform answered an error");
+                return Err(unavailable());
+            }
+        }
+        if res.content_length().is_some_and(|n| n > MAX_BODY as u64) {
+            tracing::warn!(path, "platform answer too large");
+            return Err(unavailable());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(|_| unavailable())? {
+            if body.len() + chunk.len() > MAX_BODY {
+                tracing::warn!(path, "platform answer too large");
+                return Err(unavailable());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map(Reply::Ok).map_err(|e| {
+            tracing::warn!(path, error = %e, "platform answer not understood");
+            unavailable()
+        })
+    }
+
+    /// `who`'s membership of `org`, or `None` when the platform says `who` is not a member.
+    pub async fn membership(&self, who: &Identity, org: &str) -> ApiResult<Option<Membership>> {
+        let k = key(who, org);
+        if let Some(hit) = self.access.get(&k) {
+            return Ok(hit);
+        }
+        let found = match self.get::<AccessDto>(who, &format!("/api/v1/orgs/{org}/me/access")).await? {
+            Reply::Ok(AccessDto { base_role: Some(base_role), teams }) => {
+                let teams = teams.into_iter().filter(|t| crate::auth::team_id(&t.id).as_deref() == Some(t.id.as_str())).take(crate::auth::MAX_TEAMS).collect();
+                Some(Membership { base_role, teams })
+            }
+            Reply::Ok(_) | Reply::Forbidden => None,
+        };
+        self.access.put(k, found.clone());
+        Ok(found)
+    }
+
+    pub async fn members(&self, who: &Identity, org: &str) -> ApiResult<Arc<Vec<Member>>> {
+        let k = key(who, org);
+        if let Some(hit) = self.members.get(&k) {
+            return Ok(hit);
+        }
+        let list = match self.get::<MembersDto>(who, &format!("/api/v1/orgs/{org}/team/members")).await? {
+            Reply::Ok(m) => Arc::new(m.members),
+            Reply::Forbidden => return Err(unavailable()),
+        };
+        self.members.put(k, list.clone());
+        Ok(list)
+    }
+
+    pub async fn teams(&self, who: &Identity, org: &str) -> ApiResult<Arc<Vec<Team>>> {
+        let k = key(who, org);
+        if let Some(hit) = self.teams.get(&k) {
+            return Ok(hit);
+        }
+        let list = match self.get::<Vec<Team>>(who, &format!("/api/v1/orgs/{org}/team/teams")).await? {
+            Reply::Ok(t) => Arc::new(t),
+            Reply::Forbidden => return Err(unavailable()),
+        };
+        self.teams.put(k, list.clone());
+        Ok(list)
+    }
+
+    /// The display name of `org` among `who`'s organisations, from `GET /api/v1/me/scopes`.
+    pub async fn organization_name(&self, who: &Identity, org: &str) -> ApiResult<Option<String>> {
+        let names = match self.names.get(&who.sub) {
+            Some(hit) => hit,
+            None => {
+                let list = match self.get::<Vec<ScopeDto>>(who, "/api/v1/me/scopes").await? {
+                    Reply::Ok(s) => Arc::new(s.into_iter().filter_map(|s| Some((s.slug, s.display_name.filter(|n| !n.trim().is_empty())?))).collect()),
+                    Reply::Forbidden => Arc::new(Vec::new()),
+                };
+                self.names.put(who.sub.clone(), Arc::clone(&list));
+                list
+            }
+        };
+        Ok(names.iter().find(|(s, _)| s == org).map(|(_, n)| n.clone()))
+    }
+
+    pub fn cached_memberships(&self) -> usize {
+        self.access.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs() {
+        assert_eq!(slug("planta-norte"), Some("planta-norte"));
+        for bad in ["_platform", "ab", "-abc", "abc-", "Planta", "a/b/c", "a b c", &"a".repeat(101)] {
+            assert_eq!(slug(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_cache_expires_and_stays_bounded() {
+        let c: Cache<u32, u32> = Cache::new(Duration::from_millis(50), 2);
+        c.put(1, 10);
+        c.put(2, 20);
+        c.put(3, 30);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c.get(&1), None, "the oldest entry made room");
+        assert_eq!(c.get(&3), Some(30));
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(c.get(&3), None);
+    }
+}

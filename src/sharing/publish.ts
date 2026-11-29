@@ -10,6 +10,7 @@ import type { Sharing } from "./session";
 export interface PublishInput {
   server: string;
   token: string;
+  organization: string | null;
   shareId: string | null;
   board: BoardDoc;
   connectionIds: string[];
@@ -64,6 +65,7 @@ export async function runPublish(o: RunOptions): Promise<ShareDetail> {
   return send({
     server: api.base,
     token,
+    organization: o.sharing.organization(),
     shareId: o.shareId,
     board: { ...o.board, updatedAt: new Date().toISOString() },
     connectionIds: o.plan.connectionIds,

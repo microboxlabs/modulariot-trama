@@ -12,7 +12,9 @@ pub mod directory;
 pub mod error;
 pub mod hub;
 pub mod ids;
+pub mod platform;
 pub mod publish;
+pub mod tenancy;
 
 use crate::auth::{DevIssuer, Tickets, Verifier};
 use crate::blobs::{Blobs, DiskBlobs};
@@ -20,6 +22,8 @@ use crate::config::Config;
 use crate::db::Db;
 use crate::directory::{Directory, LocalDirectory, PlatformDirectory};
 use crate::hub::Hub;
+use crate::platform::Platform;
+use crate::tenancy::{ClaimsTenancy, PlatformTenancy, Tenancy};
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderName, HeaderValue, Method, Request};
 use axum::routing::{any, delete, get, patch, post, put};
@@ -44,6 +48,8 @@ pub struct App {
     pub config: Config,
     pub db: Arc<Db>,
     pub directory: Box<dyn Directory>,
+    pub tenancy: Box<dyn Tenancy>,
+    pub platform: Option<Arc<Platform>>,
     pub store: Arc<Store>,
     pub blobs: Box<dyn Blobs>,
     pub verifier: Verifier,
@@ -84,16 +90,27 @@ impl App {
         store.set_max_running(config.max_running);
         let store = Arc::new(store);
         let db = Arc::new(Db::open(&config.data_dir.join("sharing.db")).map_err(|e| e.to_string())?);
-        let directory: Box<dyn Directory> = match config.directory.as_str() {
-            "local" => {
+        let platform = match config.identity.as_str() {
+            "claims" => None,
+            "platform" => {
+                let url = config.platform_url.as_deref().filter(|u| !u.trim().is_empty()).ok_or("TRAMA_IDENTITY=platform needs TRAMA_PLATFORM_URL")?;
+                let ttl = Duration::from_secs(config.platform_cache_seconds.max(1));
+                Some(Arc::new(Platform::new(url.trim(), ttl, config.platform_cache_entries, Duration::from_secs(config.platform_timeout_seconds.max(1)))?))
+            }
+            other => return Err(format!("TRAMA_IDENTITY is claims or platform, not {other}")),
+        };
+        let tenancy: Box<dyn Tenancy> = match &platform {
+            Some(p) => Box::new(PlatformTenancy { platform: p.clone(), team_url: config.platform_team_url.clone().filter(|u| !u.trim().is_empty()) }),
+            None => Box::new(ClaimsTenancy),
+        };
+        let directory: Box<dyn Directory> = match (config.directory.as_deref(), &platform) {
+            (Some("platform") | None, Some(p)) => Box::new(PlatformDirectory::new(p.clone(), db.clone())),
+            (Some("platform"), None) => return Err("TRAMA_DIRECTORY=platform needs TRAMA_IDENTITY=platform".into()),
+            (Some("local") | None, _) => {
                 let teams = if config.dev_auth { directory::DEV_TEAMS.iter().map(|(id, name)| ((*id).to_string(), (*name).to_string())).collect() } else { Vec::new() };
                 Box::new(LocalDirectory::new(db.clone(), teams))
             }
-            "platform" => {
-                tracing::warn!("TRAMA_DIRECTORY=platform is not implemented: invite suggestions are off");
-                Box::new(PlatformDirectory)
-            }
-            other => return Err(format!("TRAMA_DIRECTORY is local or platform, not {other}")),
+            (Some(other), _) => return Err(format!("TRAMA_DIRECTORY is local or platform, not {other}")),
         };
         let blobs = DiskBlobs::new(config.data_dir.join("files")).map_err(|e| e.to_string())?;
         let (verifier, dev) = match verifier {
@@ -112,6 +129,8 @@ impl App {
             store,
             db,
             directory,
+            tenancy,
+            platform,
             blobs: Box::new(blobs),
             verifier,
             dev,
@@ -187,7 +206,7 @@ pub fn router(app: Arc<App>) -> Router {
 
     let mut cors = CorsLayer::new()
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, HeaderName::from_static(tenancy::ORGANIZATION_HEADER)])
         .max_age(Duration::from_secs(600));
     let mut origins: Vec<HeaderValue> = config.cors_origins.iter().filter(|o| !o.is_empty()).filter_map(|o| HeaderValue::from_str(o.trim()).ok()).collect();
     if origins.is_empty() && config.dev_auth {

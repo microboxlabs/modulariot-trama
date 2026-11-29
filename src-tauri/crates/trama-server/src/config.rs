@@ -58,9 +58,33 @@ pub struct Config {
     #[arg(long, env = "TRAMA_OIDC_TEAMS_CLAIM", default_value = "teams")]
     pub teams_claim: String,
 
-    /// Where invite suggestions come from: `local` (people and teams this server has seen) or `platform` (not implemented).
-    #[arg(long, env = "TRAMA_DIRECTORY", default_value = "local")]
-    pub directory: String,
+    /// Where organisations and teams come from: `claims` (the token) or `platform` (the ModularIoT platform API).
+    #[arg(long, env = "TRAMA_IDENTITY", default_value = "claims")]
+    pub identity: String,
+
+    /// Where invite suggestions come from: `local` (people and teams this server has seen) or `platform`.
+    /// Default `local` with `claims` identity and `platform` with `platform` identity.
+    #[arg(long, env = "TRAMA_DIRECTORY")]
+    pub directory: Option<String>,
+
+    /// Base URL of the ModularIoT platform API, for `TRAMA_IDENTITY=platform`.
+    #[arg(long, env = "TRAMA_PLATFORM_URL")]
+    pub platform_url: Option<String>,
+
+    /// Seconds a membership, team or member list read from the platform is kept.
+    #[arg(long, env = "TRAMA_PLATFORM_CACHE_SECONDS", default_value_t = 300)]
+    pub platform_cache_seconds: u64,
+
+    /// Memberships kept at most.
+    #[arg(long, env = "TRAMA_PLATFORM_CACHE_ENTRIES", default_value_t = 10_000)]
+    pub platform_cache_entries: usize,
+
+    #[arg(long, env = "TRAMA_PLATFORM_TIMEOUT_SECONDS", default_value_t = 5)]
+    pub platform_timeout_seconds: u64,
+
+    /// Page of the platform app where members are invited; the dialog links to it.
+    #[arg(long, env = "TRAMA_PLATFORM_TEAM_URL")]
+    pub platform_team_url: Option<String>,
 
     /// Public Mapbox token (`pk.`) given to viewers of boards with a map. Without it maps are drawn without tiles.
     #[arg(long, env = "TRAMA_MAPBOX_PUBLIC_TOKEN", hide_env_values = true)]

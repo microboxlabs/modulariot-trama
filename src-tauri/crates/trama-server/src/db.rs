@@ -442,16 +442,18 @@ impl Db {
     }
 
     /// Shares of others that invite `email` or one of `teams` of the same tenant, or are open to `tenant`.
-    pub fn with_me(&self, scope: &str, email: Option<&str>, tenant: Option<&str>, teams: &[String], cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
-        let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(scope.to_string()), Box::new(email.map(str::to_string)), Box::new(tenant.map(str::to_string))];
+    /// With `email_in_tenant`, an email invitation counts only on shares of `tenant`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_me(&self, scope: &str, email: Option<&str>, tenant: Option<&str>, teams: &[String], email_in_tenant: bool, cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
+        let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(scope.to_string()), Box::new(email.map(str::to_string)), Box::new(tenant.map(str::to_string)), Box::new(i64::from(email_in_tenant))];
         let mut team_clause = String::new();
         if !teams.is_empty() {
-            let marks: Vec<String> = (0..teams.len()).map(|i| format!("?{}", i + 4)).collect();
+            let marks: Vec<String> = (0..teams.len()).map(|i| format!("?{}", i + 5)).collect();
             team_clause = format!(" OR (owner_tenant IS ?3 AND id IN (SELECT share_id FROM share_team_invites WHERE team IN ({})))", marks.join(", "));
             args.extend(teams.iter().map(|t| Box::new(t.clone()) as Box<dyn rusqlite::ToSql>));
         }
         let clause = format!(
-            "owner_scope <> ?1 AND ((?2 IS NOT NULL AND id IN (SELECT share_id FROM share_invites WHERE email = ?2)) OR (?3 IS NOT NULL AND owner_tenant = ?3 AND general_access IN ('organizacion', 'enlace')){team_clause})"
+            "owner_scope <> ?1 AND ((?2 IS NOT NULL AND id IN (SELECT share_id FROM share_invites WHERE email = ?2) AND (?4 = 0 OR owner_tenant IS ?3)) OR (?3 IS NOT NULL AND owner_tenant = ?3 AND general_access IN ('organizacion', 'enlace')){team_clause})"
         );
         self.page(&clause, args, cursor, limit)
     }

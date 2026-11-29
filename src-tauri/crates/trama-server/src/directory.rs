@@ -1,9 +1,10 @@
 //! Invite suggestions: the people and teams an owner can invite. `LocalDirectory` uses what this
-//! server has seen; `PlatformDirectory` is where the ModularIoT platform's users and teams API goes.
+//! server has seen; `PlatformDirectory` reads the ModularIoT platform's members and teams.
 
 use crate::auth::Identity;
 use crate::db::{Db, SeenPerson};
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
+use crate::platform::Platform;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -120,21 +121,58 @@ impl Directory for LocalDirectory {
     }
 }
 
-/// The ModularIoT platform's users and teams. Not implemented: that API is not known here.
-/// SHARING.md, "Directory", lists what an implementation needs.
-pub struct PlatformDirectory;
+/// Members and teams of the caller's organisation in the ModularIoT platform, read with the caller's token.
+pub struct PlatformDirectory {
+    platform: Arc<Platform>,
+    db: Arc<Db>,
+}
 
-fn unavailable() -> ApiError {
-    ApiError::new("directory_unavailable", "Las sugerencias de personas y equipos no están disponibles.")
+impl PlatformDirectory {
+    pub fn new(platform: Arc<Platform>, db: Arc<Db>) -> Self {
+        Self { platform, db }
+    }
+
+    async fn find(&self, who: &Identity, query: &str, limit: usize) -> ApiResult<Vec<Entry>> {
+        let Some(org) = who.tenant.as_deref() else { return Ok(Vec::new()) };
+        let members = self.platform.members(who, org).await?;
+        let teams = self.platform.teams(who, org).await?;
+        let person = |email: &str| {
+            members.iter().find(|m| m.active_email().as_deref() == Some(email)).map(|m| Entry::Person { email: email.to_string(), name: m.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| email.to_string()) })
+        };
+        let team = |t: &crate::platform::Team| Entry::Team { id: t.id.clone(), name: t.name.clone(), members: Some(u32::try_from(t.members.len()).unwrap_or(u32::MAX)) };
+        let mut out = Vec::new();
+        if query.is_empty() {
+            let (emails, invited) = self.db.recent_invitees(&who.scope(), limit)?;
+            out.extend(emails.iter().filter_map(|e| person(e)));
+            out.extend(invited.iter().filter_map(|(id, _)| teams.iter().find(|t| t.id == *id)).map(team));
+        } else {
+            let q = query.to_lowercase();
+            let hit = |s: &str| s.to_lowercase().contains(&q);
+            let mine = who.email.as_deref();
+            for m in members.iter() {
+                let Some(email) = m.active_email() else { continue };
+                if Some(email.as_str()) != mine && (hit(&email) || m.name.as_deref().is_some_and(hit)) {
+                    out.extend(person(&email));
+                }
+            }
+            out.extend(teams.iter().filter(|t| hit(&t.name) || hit(&t.id)).map(team));
+        }
+        out.truncate(limit);
+        Ok(out)
+    }
 }
 
 impl Directory for PlatformDirectory {
-    fn search<'a>(&'a self, _who: &'a Identity, _query: &'a str, _limit: usize) -> BoxFuture<'a, ApiResult<Vec<Entry>>> {
-        Box::pin(async { Err(unavailable()) })
+    fn search<'a>(&'a self, who: &'a Identity, query: &'a str, limit: usize) -> BoxFuture<'a, ApiResult<Vec<Entry>>> {
+        Box::pin(async move { self.find(who, query.trim(), limit).await })
     }
 
-    fn team<'a>(&'a self, _who: &'a Identity, _id: &'a str) -> BoxFuture<'a, ApiResult<Option<Entry>>> {
-        Box::pin(async { Ok(None) })
+    fn team<'a>(&'a self, who: &'a Identity, id: &'a str) -> BoxFuture<'a, ApiResult<Option<Entry>>> {
+        Box::pin(async move {
+            let Some(org) = who.tenant.as_deref() else { return Ok(None) };
+            let teams = self.platform.teams(who, org).await?;
+            Ok(teams.iter().find(|t| t.id == id).map(|t| Entry::Team { id: t.id.clone(), name: t.name.clone(), members: Some(u32::try_from(t.members.len()).unwrap_or(u32::MAX)) }))
+        })
     }
 }
 
@@ -151,6 +189,7 @@ mod tests {
             email: Some(email.into()),
             name: email.into(),
             expires_at: 0,
+            token: Default::default(),
         }
     }
 
@@ -172,6 +211,5 @@ mod tests {
         assert_eq!(ops, vec![Entry::Team { id: "operaciones".into(), name: "Operaciones".into(), members: Some(2) }]);
         assert_eq!(dir.team(&me, "ventas").await.unwrap(), Some(Entry::Team { id: "ventas".into(), name: "ventas".into(), members: Some(1) }));
         assert!(dir.search(&me, "", 8).await.unwrap().is_empty(), "nobody invited yet");
-        assert_eq!(PlatformDirectory.search(&me, "x", 8).await.unwrap_err().code, "directory_unavailable");
     }
 }

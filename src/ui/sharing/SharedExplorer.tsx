@@ -46,6 +46,7 @@ export function useSharePage(sharing: Sharing, scope: ListScope, limit = 24) {
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ready = state.status === "ready";
+  const tenant = state.status === "ready" ? state.me.tenant : null;
   const load = useCallback(async (cursor: string | null) => {
     if (!sharing.api || !ready) return;
     try {
@@ -56,7 +57,9 @@ export function useSharePage(sharing: Sharing, scope: ListScope, limit = 24) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [sharing, scope, limit, ready]);
+    // tenant: the list belongs to the active organisation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharing, scope, limit, ready, tenant]);
   useEffect(() => {
     void load(null);
   }, [load, revision]);

@@ -19,6 +19,9 @@ const SHARE_ID_LEN: usize = 22;
 pub struct PublishInput {
     pub server: String,
     pub token: String,
+    /// The active organisation, sent as `X-Trama-Organization`.
+    #[serde(default)]
+    pub organization: Option<String>,
     #[serde(default)]
     pub share_id: Option<String>,
     pub board: Value,
@@ -133,7 +136,7 @@ pub fn request_body(client: &DashboardClient, input: &PublishInput) -> Result<Va
 }
 
 /// Posts a first publish or a new version and returns the server's `ShareDetail`.
-pub async fn send(server: &Url, token: &str, share_id: Option<&str>, body: &Value) -> Result<Value, PublishFailure> {
+pub async fn send(server: &Url, token: &str, organization: Option<&str>, share_id: Option<&str>, body: &Value) -> Result<Value, PublishFailure> {
     let path = match share_id {
         Some(id) if id.len() == SHARE_ID_LEN && id.bytes().all(|b| b.is_ascii_alphanumeric()) => format!("api/shares/{id}/versions"),
         Some(_) => return Err(fail("invalid_request", "El enlace compartido no es válido.")),
@@ -142,10 +145,11 @@ pub async fn send(server: &Url, token: &str, share_id: Option<&str>, body: &Valu
     let base = if server.path().ends_with('/') { server.clone() } else { Url::parse(&format!("{server}/")).map_err(|_| fail("invalid_server", "La dirección del servidor de compartir no es válida."))? };
     let url = base.join(&path).map_err(|_| fail("invalid_server", "La dirección del servidor de compartir no es válida."))?;
     let http = reqwest::Client::builder().timeout(TIMEOUT).redirect(reqwest::redirect::Policy::none()).build().map_err(|e| fail("internal", e.to_string()))?;
-    let res = http
-        .post(url)
-        .bearer_auth(token)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
+    let mut req = http.post(url).bearer_auth(token).header(reqwest::header::CONTENT_TYPE, "application/json");
+    if let Some(org) = organization.map(str::trim).filter(|o| !o.is_empty()) {
+        req = req.header("x-trama-organization", org);
+    }
+    let res = req
         .body(serde_json::to_vec(body).map_err(|e| fail("internal", e.to_string()))?)
         .send()
         .await
@@ -174,7 +178,7 @@ pub async fn share_publish(state: tauri::State<'_, Dashboard>, webview: tauri::W
     let server = server_url(&input.server)?;
     let client = state.local.client().map_err(|e| fail("internal", e))?;
     let body = request_body(&client, &input)?;
-    send(&server, &input.token, input.share_id.as_deref(), &body).await
+    send(&server, &input.token, input.organization.as_deref(), input.share_id.as_deref(), &body).await
 }
 
 #[cfg(test)]
@@ -225,7 +229,7 @@ mod tests {
     }
 
     fn input(server: &str, token: &str, board: Value, ids: Vec<String>, refs: Vec<String>) -> PublishInput {
-        PublishInput { server: server.into(), token: token.into(), share_id: None, board, connection_ids: ids, credential_refs: refs, thumbnail: None, access: None, invites: None }
+        PublishInput { server: server.into(), token: token.into(), organization: None, share_id: None, board, connection_ids: ids, credential_refs: refs, thumbnail: None, access: None, invites: None }
     }
 
     #[test]
@@ -279,16 +283,16 @@ mod tests {
         let client = local.client().unwrap();
 
         let body = request_body(&client, &input("", "", board(&id), vec![id.clone()], vec![cred.clone()])).unwrap();
-        let share = send(&server, &token, None, &body).await.unwrap();
+        let share = send(&server, &token, Some("org-dev"), None, &body).await.unwrap();
         assert_eq!((share["version"].as_i64(), share["connections"][0]["credential"]["name"].as_str()), (Some(1), Some("Lector")));
         assert!(!share.to_string().contains(SECRET));
         let share_id = share["id"].as_str().unwrap().to_string();
 
-        let next = send(&server, &token, Some(&share_id), &body).await.unwrap();
+        let next = send(&server, &token, None, Some(&share_id), &body).await.unwrap();
         assert_eq!(next["version"], 2);
-        let refused = send(&server, "not-a-token", None, &body).await.unwrap_err();
+        let refused = send(&server, "not-a-token", None, None, &body).await.unwrap_err();
         assert_eq!((refused.status, refused.code.as_str()), (401, "unauthenticated"));
-        let again = send(&server, &token, None, &body).await.unwrap_err();
+        let again = send(&server, &token, Some("org-dev"), None, &body).await.unwrap_err();
         assert_eq!((again.code.as_str(), again.details.as_ref().and_then(|d| d["shareId"].as_str())), ("already_shared", Some(share_id.as_str())));
         running.stop().await;
         let _ = std::fs::remove_dir_all(&dir);

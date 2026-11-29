@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { emptyBoard } from "../board/document";
 import type { DirectoryEntry, Info, ShareDetail } from "./contract";
-import { accessOptions, boardDigest, COPY_LABEL, invitees, parseEmails, principalKey, screenOf, statusLine, suggestions, whoCanOpen } from "./dialog";
+import { ShareError } from "./api";
+import { accessOptions, boardDigest, COPY_LABEL, invitees, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen } from "./dialog";
 
 const info = { devAuth: true } as Info;
 const share = { id: "S", version: 3, updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(), connections: [] } as unknown as ShareDetail;
 
 describe("share dialog", () => {
+  it("sends a non-member to the platform's invitations", () => {
+    const outside = new ShareError(422, "invitee_not_member", "x", { email: "ana@example.com", organization: "Planta Norte", teamUrl: "https://platform.example.com/team" });
+    expect(problemOf(outside, "Otra")).toEqual({ text: "No es miembro de Planta Norte. Invítale a la organización desde ModularIoT.", link: "https://platform.example.com/team" });
+    expect(problemOf(new ShareError(422, "invitee_not_member", "x"), "Planta Sur")).toEqual({ text: "No es miembro de Planta Sur. Invítale a la organización desde ModularIoT.", link: null });
+    expect(problemOf(new Error("falló"), null)).toEqual({ text: "falló", link: null });
+  });
+
   it("parses emails from typed or pasted text", () => {
     expect(parseEmails("Ana@Example.com, luis@example.com; ana@example.com  malo")).toEqual({ emails: ["ana@example.com", "luis@example.com"], invalid: ["malo"] });
     expect(parseEmails("  ")).toEqual({ emails: [], invalid: [] });

@@ -17,6 +17,9 @@ export const UNREACHABLE = "No se pudo contactar al servidor de compartir.";
 
 export type TokenSource = () => string | null;
 
+/** Names the active organisation on requests to a server in platform mode. */
+export const ORGANIZATION_HEADER = "x-trama-organization";
+
 export interface SharingApi {
   readonly base: string;
   info(): Promise<Info>;
@@ -42,12 +45,14 @@ export interface SharingApi {
   devToken(who: { sub: string; email?: string; name?: string; tenant?: string }): Promise<{ accessToken: string; expiresIn: number }>;
 }
 
-export function sharingApi(base: string, token: TokenSource, fetcher: typeof fetch = (...a) => fetch(...a)): SharingApi {
+export function sharingApi(base: string, token: TokenSource, fetcher: typeof fetch = (...a) => fetch(...a), organization: () => string | null = () => null): SharingApi {
   const root = base.replace(/\/+$/, "");
   const call = async (method: string, path: string, init: { body?: unknown; raw?: Blob; auth?: boolean } = {}): Promise<Response> => {
     const headers: Record<string, string> = {};
     const t = init.auth === false ? null : token();
     if (t) headers.authorization = `Bearer ${t}`;
+    const org = organization();
+    if (org) headers[ORGANIZATION_HEADER] = org;
     let body: BodyInit | undefined;
     if (init.raw) body = init.raw;
     else if (init.body !== undefined) {

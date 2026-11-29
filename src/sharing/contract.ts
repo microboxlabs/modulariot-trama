@@ -27,9 +27,11 @@ export const ERRORS = {
   invalid_board: 400,
   invalid_asset: 400,
   invalid_thumbnail: 400,
+  organization_required: 400,
   unauthenticated: 401,
   ticket_invalid: 401,
   forbidden: 403,
+  not_member: 403,
   not_found: 404,
   already_shared: 409,
   body_too_large: 413,
@@ -46,6 +48,7 @@ export const ERRORS = {
   host_unresolvable: 422,
   asset_missing: 422,
   too_many_invites: 422,
+  invitee_not_member: 422,
   rate_limited: 429,
   internal: 500,
   directory_unavailable: 503,
@@ -101,14 +104,19 @@ export const ENDPOINTS: Endpoint[] = [
 ];
 
 export interface ApiError {
-  error: { code: ErrorCode; message: string; details?: { field?: string; connectionId?: string; credentialRef?: string; host?: string; shareId?: string; assets?: string[]; email?: string; team?: string } };
+  error: {
+    code: ErrorCode;
+    message: string;
+    details?: { field?: string; connectionId?: string; credentialRef?: string; host?: string; shareId?: string; assets?: string[]; email?: string; team?: string; organization?: string; teamUrl?: string };
+  };
 }
 
 export interface Identity {
   sub: string;
+  /** The organisation: the token's tenant claim, or in platform mode the one the request named when the caller is a member. */
   tenant: string | null;
   tenantName: string | null;
-  /** Team ids from the token's teams claim. */
+  /** Team ids: the token's teams claim, or the platform's teams of the caller. */
   teams: string[];
   /** Lower case, present only when the token marks it verified. */
   email: string | null;
@@ -126,6 +134,10 @@ export interface LoginConfig {
 export interface Info {
   publicBaseUrl: string;
   devAuth: boolean;
+  /** `platform`: organisations and teams come from ModularIoT; requests name the organisation in `X-Trama-Organization`. */
+  identity: "claims" | "platform";
+  /** The platform page where members are invited, when configured. */
+  teamUrl: string | null;
   login: LoginConfig | null;
   /** CIDR ranges uploaded connections may reach although private. */
   allowNetworks: string[];
