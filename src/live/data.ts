@@ -95,6 +95,7 @@ export interface Roles {
   target?: string;
   parent?: string;
   state?: string;
+  end?: string;
 }
 
 const NAMES = {
