@@ -2,7 +2,7 @@ import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
-import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
+import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
@@ -1038,9 +1038,13 @@ export class BoardView {
     const n = topHit(this.sorted(), p);
     const edge = n ? null : this.hitEdge(p);
     this.setHover(n?.id ?? null, edge, null);
-    if (n && this.noteHit(n.id, p)) c.style.cursor = "pointer";
-    else if (n) c.style.cursor = this.can("move") ? "grab" : "default";
-    else c.style.cursor = edge ? "pointer" : "default";
+    c.style.cursor = this.restCursor(n, edge, p);
+  }
+
+  private restCursor(n: BoardNode | null | undefined, edge: string | null, p: Point): string {
+    if (!n) return edge ? "pointer" : "default";
+    if (this.noteHit(n.id, p)) return "pointer";
+    return this.can("move") ? "grab" : "default";
   }
 
   private listen() {
@@ -1294,7 +1298,7 @@ export class BoardView {
     this.agents.pointer = p;
     const w = this.toWorld(p.x, p.y);
     const g = this.gesture;
-    const far = this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > DRAG_THRESHOLD;
+    const far = !!this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > DRAG_THRESHOLD;
     switch (g.kind) {
       case "none":
         if (!this.down) {
@@ -1303,28 +1307,17 @@ export class BoardView {
           this.trackLiveHover();
         }
         return;
-      case "pan": {
-        const t = performance.now();
-        const dx = p.x - g.x;
-        const dy = p.y - g.y;
-        const dt = Math.max(1, t - g.t);
-        this.cam.x += dx;
-        this.cam.y += dy;
-        this.vel.x += ((dx / dt) * 1000 - this.vel.x) * 0.5;
-        this.vel.y += ((dy / dt) * 1000 - this.vel.y) * 0.5;
-        Object.assign(g, { x: p.x, y: p.y, t });
+      case "pan":
+        this.panMove(g, p);
         break;
-      }
       case "move":
         if (far && !this.can("move")) {
           this.panFrom(p);
+          this.cam.x += p.x - this.down!.x;
+          this.cam.y += p.y - this.down!.y;
           return;
         }
-        if (far) g.moved = true;
-        if (g.moved) {
-          g.dx = w.x - g.origin.x;
-          g.dy = w.y - g.origin.y;
-        }
+        this.dragMove(g, w, far);
         break;
       case "resize":
         g.rect = resizeRect(g.start, g.corner, w.x - g.origin.x, w.y - g.origin.y);
@@ -1345,6 +1338,26 @@ export class BoardView {
         break;
     }
     this.invalidate();
+  }
+
+  private panMove(g: Extract<Gesture, { kind: "pan" }>, p: Point) {
+    const t = performance.now();
+    const dx = p.x - g.x;
+    const dy = p.y - g.y;
+    const dt = Math.max(1, t - g.t);
+    this.cam.x += dx;
+    this.cam.y += dy;
+    this.vel.x += ((dx / dt) * 1000 - this.vel.x) * 0.5;
+    this.vel.y += ((dy / dt) * 1000 - this.vel.y) * 0.5;
+    Object.assign(g, { x: p.x, y: p.y, t });
+  }
+
+  private dragMove(g: Extract<Gesture, { kind: "move" }>, w: Point, far: boolean) {
+    if (far) g.moved = true;
+    if (g.moved) {
+      g.dx = w.x - g.origin.x;
+      g.dy = w.y - g.origin.y;
+    }
   }
 
   private endMove(g: Extract<Gesture, { kind: "move" }>) {
@@ -1935,7 +1948,8 @@ export class BoardView {
   private drawAnimated(n: BoardNode, a: Anim, alpha: number, scale: number, dragging: boolean) {
     const { ctx } = this;
     const flat = !!this.basemaps?.holds(n.id);
-    const s = flat ? 1 : scale * (1 + 0.012 * a.hover + (dragging ? 0.025 : 0));
+    const dragLift = dragging ? 0.025 : 0;
+    const s = flat ? 1 : scale * (1 + 0.012 * a.hover + dragLift);
     const cw = a.w.p;
     const ch = a.h.p;
     let sx = 1;
@@ -1986,7 +2000,7 @@ export class BoardView {
   private noteHit(id: string, p: Point): { href: string } | { line: number } | null {
     const n = this.store.get().nodes[id];
     const a = this.anim.get(id);
-    if (!n || n.kind !== "note" || !a || id === this.editingId || this.cam.k * METRICS[noteStyle(n.spec).size].px < 5) return null;
+    if (n?.kind !== "note" || !a || id === this.editingId || this.cam.k * METRICS[noteStyle(n.spec).size].px < 5) return null;
     const l = this.text.get(id)?.layout;
     if (!l) return null;
     const x = p.x - a.x.p;
@@ -2060,21 +2074,26 @@ export class BoardView {
       return;
     }
     if (isLive(n)) {
-      const source = sourceOf(this.store.get(), n.id);
-      const state = this.live?.state(source?.queryId);
-      const t = now();
-      const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
-      this.entries.set(n.id, entry);
-      const a = this.anim.get(n.id);
-      const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
-      const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
-      if (!this.thumbing) entry.level = level;
-      const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
-      const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
-      if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
+      this.drawLiveNode(n, w, h, px);
       return;
     }
     if (n.id !== this.editingId) this.drawNote(n, w, h);
+  }
+
+  private drawLiveNode(n: LiveNode, w: number, h: number, px: number) {
+    const { ctx, cam } = this;
+    const source = sourceOf(this.store.get(), n.id);
+    const state = this.live?.state(source?.queryId);
+    const t = now();
+    const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
+    this.entries.set(n.id, entry);
+    const a = this.anim.get(n.id);
+    const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
+    const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
+    if (!this.thumbing) entry.level = level;
+    const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
+    const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
+    if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
   }
 
   /** A note's text, or grey bars in its place when it is too small to read. */

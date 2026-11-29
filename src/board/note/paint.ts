@@ -1,5 +1,5 @@
 import { THEME } from "../../theme";
-import { layoutNote, type Fill, type ImageSize, type Ink, type Layout, type Measure } from "./layout";
+import { layoutNote, type Fill, type ImageSize, type Ink, type Item, type Layout, type Measure } from "./layout";
 import { parseNote } from "./markdown";
 import { inkOf, LINK_INK, markOf, noteStyle, type Color } from "./style";
 
@@ -45,6 +45,68 @@ function fill(f: Fill, night: boolean): string {
   return markOf(f.slice(5) as Color, night);
 }
 
+type Of<K extends Item["k"]> = Extract<Item, { k: K }>;
+
+function paintBox(ctx: CanvasRenderingContext2D, it: Of<"box">, night: boolean) {
+  ctx.fillStyle = fill(it.fill, night);
+  if (!it.r) {
+    ctx.fillRect(it.x, it.y, it.w, it.h);
+    return;
+  }
+  ctx.beginPath();
+  ctx.roundRect(it.x, it.y, it.w, it.h, it.r);
+  ctx.fill();
+}
+
+/** Returns the font now set on ctx. */
+function paintText(ctx: CanvasRenderingContext2D, it: Of<"text">, night: boolean, font: string): string {
+  if (it.font !== font) ctx.font = it.font;
+  ctx.fillStyle = ink(it.ink, night);
+  ctx.fillText(it.text, it.x, it.y);
+  if (it.strike || it.underline) {
+    const t = Math.max(1, it.px / 14);
+    ctx.fillRect(it.x, it.strike ? it.y : it.y + it.px * 0.55, it.w, t);
+  }
+  return it.font;
+}
+
+function paintCheck(ctx: CanvasRenderingContext2D, it: Of<"check">) {
+  ctx.beginPath();
+  ctx.roundRect(it.x, it.y, it.s, it.s, 3);
+  if (!it.done) {
+    ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.35)`;
+    ctx.lineWidth = Math.max(1, it.s / 12);
+    ctx.stroke();
+    return;
+  }
+  ctx.fillStyle = THEME.brandInk;
+  ctx.fill();
+  ctx.strokeStyle = THEME.card;
+  ctx.lineWidth = it.s / 8;
+  ctx.beginPath();
+  ctx.moveTo(it.x + it.s * 0.25, it.y + it.s * 0.52);
+  ctx.lineTo(it.x + it.s * 0.43, it.y + it.s * 0.7);
+  ctx.lineTo(it.x + it.s * 0.76, it.y + it.s * 0.32);
+  ctx.stroke();
+}
+
+function paintImage(ctx: CanvasRenderingContext2D, it: Of<"img">, img: CanvasImageSource | null) {
+  if (!img) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(it.x, it.y, it.w, it.h, 4);
+  ctx.clip();
+  ctx.drawImage(img, it.x, it.y, it.w, it.h);
+  ctx.restore();
+}
+
+function paintMissing(ctx: CanvasRenderingContext2D, it: Of<"missing">) {
+  ctx.fillStyle = `rgba(${THEME.strokeRgb},0.05)`;
+  ctx.beginPath();
+  ctx.roundRect(it.x, it.y, it.w, it.h, 4);
+  ctx.fill();
+}
+
 /** Draws a laid-out note in its card's coordinates. */
 export function paintNote(ctx: CanvasRenderingContext2D, l: Layout, o: PaintOptions) {
   if (o.far) {
@@ -57,64 +119,19 @@ export function paintNote(ctx: CanvasRenderingContext2D, l: Layout, o: PaintOpti
   for (const it of l.items) {
     switch (it.k) {
       case "box":
-        ctx.fillStyle = fill(it.fill, o.night);
-        if (it.r) {
-          ctx.beginPath();
-          ctx.roundRect(it.x, it.y, it.w, it.h, it.r);
-          ctx.fill();
-        } else ctx.fillRect(it.x, it.y, it.w, it.h);
+        paintBox(ctx, it, o.night);
         break;
-      case "text": {
-        if (it.font !== font) {
-          font = it.font;
-          ctx.font = font;
-        }
-        const c = ink(it.ink, o.night);
-        ctx.fillStyle = c;
-        ctx.fillText(it.text, it.x, it.y);
-        if (it.strike || it.underline) {
-          const t = Math.max(1, it.px / 14);
-          ctx.fillRect(it.x, it.strike ? it.y : it.y + it.px * 0.55, it.w, t);
-        }
+      case "text":
+        font = paintText(ctx, it, o.night, font);
         break;
-      }
-      case "check": {
-        ctx.beginPath();
-        ctx.roundRect(it.x, it.y, it.s, it.s, 3);
-        if (it.done) {
-          ctx.fillStyle = THEME.brandInk;
-          ctx.fill();
-          ctx.strokeStyle = THEME.card;
-          ctx.lineWidth = it.s / 8;
-          ctx.beginPath();
-          ctx.moveTo(it.x + it.s * 0.25, it.y + it.s * 0.52);
-          ctx.lineTo(it.x + it.s * 0.43, it.y + it.s * 0.7);
-          ctx.lineTo(it.x + it.s * 0.76, it.y + it.s * 0.32);
-          ctx.stroke();
-        } else {
-          ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.35)`;
-          ctx.lineWidth = Math.max(1, it.s / 12);
-          ctx.stroke();
-        }
+      case "check":
+        paintCheck(ctx, it);
         break;
-      }
-      case "img": {
-        const img = o.image(it.name);
-        if (img) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.roundRect(it.x, it.y, it.w, it.h, 4);
-          ctx.clip();
-          ctx.drawImage(img, it.x, it.y, it.w, it.h);
-          ctx.restore();
-        }
+      case "img":
+        paintImage(ctx, it, o.image(it.name));
         break;
-      }
       case "missing":
-        ctx.fillStyle = `rgba(${THEME.strokeRgb},0.05)`;
-        ctx.beginPath();
-        ctx.roundRect(it.x, it.y, it.w, it.h, 4);
-        ctx.fill();
+        paintMissing(ctx, it);
         break;
     }
   }

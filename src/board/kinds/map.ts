@@ -675,6 +675,33 @@ function moving(m: MapModel, f: Frame): boolean {
   return false;
 }
 
+type FootAt = { level: Detail; box: Box; geo: GeoProjection | null };
+
+function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project }): boolean {
+  const { level, box, geo, p } = at;
+  let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
+  const marks = marksOf(m, s, p, f);
+  m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
+  if (level === "far") {
+    drawClusters(ctx, marks, f);
+    return busy;
+  }
+  drawTrails(ctx, marks, s, p, f);
+  const out = drawMarks(ctx, marks, level, f);
+  busy ||= out.busy;
+  if (level === "near") drawLabels(ctx, marks, out.r, box);
+  return busy;
+}
+
+function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame, at: FootAt & { tiles: Tiles | null }) {
+  const { level, box, geo, tiles } = at;
+  if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
+  else if (geo) {
+    scaleBar(ctx, geo, box, f);
+    cornerNote(ctx, footNote(m, false), f);
+  } else tileNote(ctx, footNote(m, true), box);
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame): boolean {
   if (m.missing) {
     missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
@@ -694,23 +721,10 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
-  let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
-  const marks = marksOf(m, s, p, f);
-  m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
-  if (level === "far") drawClusters(ctx, marks, f);
-  else {
-    drawTrails(ctx, marks, s, p, f);
-    const out = drawMarks(ctx, marks, level, f);
-    busy ||= out.busy;
-    if (level === "near") drawLabels(ctx, marks, out.r, box);
-  }
+  const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p });
   ctx.restore();
   ctx.globalAlpha = 1;
-  if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
-  else if (geo) {
-    scaleBar(ctx, geo, box, f);
-    cornerNote(ctx, footNote(m, false), f);
-  } else tileNote(ctx, footNote(m, true), box);
+  drawFoot(ctx, m, f, { level, box, geo, tiles });
   m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
   const hover = level === "far" ? null : hoverKey(m, f.hover, f);
   const tip = hover ? tipOf(m, s, hover.key) : null;

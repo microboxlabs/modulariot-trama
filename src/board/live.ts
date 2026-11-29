@@ -113,7 +113,10 @@ export type Level = "tile" | "far" | "near";
 export function levelOf(w: number, h: number, k: number, prev?: Level): Level {
   const sw = w * k;
   const sh = h * k;
-  const band = (held: boolean) => (prev === undefined ? 1 : held ? 1 - BAND : 1 + BAND);
+  const band = (held: boolean) => {
+    if (prev === undefined) return 1;
+    return held ? 1 - BAND : 1 + BAND;
+  };
   const m = band(prev === "near");
   if (sw >= Math.min(NEAR_PX.w, w * TEXT_K) * m && sh >= Math.min(NEAR_PX.h, h * TEXT_K) * m) return "near";
   return Math.min(sw, sh) >= TILE_PX * band(prev !== "tile") ? "far" : "tile";

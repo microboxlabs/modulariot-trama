@@ -79,9 +79,10 @@ const MARK: Record<Mode, Record<Color, string>> = {
 
 export const LINK_INK: Record<Mode, string> = { day: "#1f5fa8", night: "#8cbcf2" };
 
-export const cardFill = (bg: Background, night: boolean, card: string) => (bg === "default" ? card : CARD_BG[night ? "night" : "day"][bg]);
-export const inkOf = (c: Color, night: boolean) => INK[night ? "night" : "day"][c];
-export const markOf = (c: Color, night: boolean) => MARK[night ? "night" : "day"][c];
+const modeOf = (night: boolean): Mode => (night ? "night" : "day");
+export const cardFill = (bg: Background, night: boolean, card: string) => (bg === "default" ? card : CARD_BG[modeOf(night)][bg]);
+export const inkOf = (c: Color, night: boolean) => INK[modeOf(night)][c];
+export const markOf = (c: Color, night: boolean) => MARK[modeOf(night)][c];
 
 /** Spanish names for the pickers. */
 export const LABELS = {
