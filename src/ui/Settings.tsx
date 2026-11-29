@@ -4,16 +4,18 @@ import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
 import { AiSettings } from "./AiSettings";
+import { Connections, PlugIcon } from "./Connections";
 import { ContrastIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
 import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
 
-export type SettingsSection = "cuenta" | "ia" | "apariencia" | "acerca";
+export type SettingsSection = "cuenta" | "ia" | "conexiones" | "apariencia" | "acerca";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Element }[] = [
   { id: "cuenta", label: "Cuenta", icon: UserIcon },
   { id: "ia", label: "IA", icon: SparkIcon },
+  { id: "conexiones", label: "Conexiones", icon: PlugIcon },
   { id: "apariencia", label: "Apariencia", icon: ContrastIcon },
   { id: "acerca", label: "Acerca de", icon: InfoIcon },
 ];
@@ -51,6 +53,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
         <h2>{title}</h2>
         {section === "cuenta" && <AccountSection auth={auth} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
+        {section === "conexiones" && <Connections />}
         {section === "apariencia" && <AppearancePicker />}
         {section === "acerca" && (
           <div className="about">

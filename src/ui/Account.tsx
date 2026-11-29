@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppId } from "../ai/apps";
 import type { Auth } from "../auth/useAuth";
 import { AppMark } from "./AppMark";
+import { PlugIcon } from "./Connections";
 import { ChevronIcon, GearIcon, KeyboardIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
 import type { SettingsSection } from "./Settings";
 
@@ -176,6 +177,10 @@ function UserMenu({ identity, compact, note, onSignIn, aiLabel, aiApp, trigger, 
         {aiApp ? <AppMark id={aiApp} size={18} /> : <SparkIcon />}
         <span className="menu-label">{aiLabel ?? "Sin IA conectada"}</span>
         {!aiLabel && <span className="menu-aside">Conectar</span>}
+      </button>
+      <button role="menuitem" className="menu-row" onClick={run(() => onSettings("conexiones"))}>
+        <PlugIcon />
+        <span className="menu-label">Conexiones</span>
       </button>
       <div className="menu-sep" role="separator" />
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("cuenta"))}>

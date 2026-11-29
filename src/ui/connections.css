@@ -1,0 +1,47 @@
+.conn-list { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.conn-list > .ai-intro { margin-bottom: 4px; }
+.conn-empty { display: flex; align-items: center; gap: 8px; padding: 14px; border-radius: 12px; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.conn-empty p { margin: 0; }
+.conn-add { align-self: flex-start; margin-top: 4px; }
+
+.conn-row { align-items: center; }
+.conn-type {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
+  font: 650 10.5px/1 var(--font); letter-spacing: 0.04em; color: var(--muted); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line);
+}
+.conn-target { font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.app-pill.conn-ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--okText); }
+.app-pill.conn-warn { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accentText); }
+.app-pill.conn-bad { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+
+.conn-editor {
+  display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 12px;
+  background: var(--card); box-shadow: 0 0 0 1px var(--lineStrong), 0 4px 14px var(--shadowSoft);
+  animation: rise-in var(--mid) var(--ease-out);
+}
+.conn-editor input, .conn-editor textarea {
+  width: 100%; min-width: 0; padding: 7px 10px; border: 0; border-radius: 8px; outline: 0; resize: vertical;
+  background: var(--canvas); color: var(--ink); box-shadow: inset 0 0 0 1px var(--lineStrong);
+  font: 13px var(--font); user-select: text; -webkit-user-select: text;
+}
+.conn-editor .mono { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.conn-editor input:focus, .conn-editor textarea:focus { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
+.conn-editor textarea { -webkit-text-security: disc; }
+.conn-editor .conn-name { padding: 4px 2px; font-size: 15px; font-weight: 650; background: transparent; box-shadow: none; }
+.conn-editor .conn-name:focus { box-shadow: none; }
+.conn-types { align-self: flex-start; }
+.conn-field { display: flex; flex-direction: column; gap: 5px; }
+.conn-field > span { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.conn-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.conn-chip {
+  height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--lineStrong); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.conn-chip:hover { color: var(--ink); background: var(--hover); }
+.conn-chip.on { color: var(--ink); background: var(--active); box-shadow: inset 0 0 0 1px var(--ink); }
+.conn-secret { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: var(--panel); }
+.conn-hint { margin: 0; font-size: 11.5px; color: var(--muted); }
+.conn-saved { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--panel); color: var(--ink); font-size: 12.5px; }
+.conn-buttons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.conn-delete { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: 12px; color: var(--muted); }
+.link.conn-danger { color: var(--danger); }
