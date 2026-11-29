@@ -5,19 +5,40 @@ export interface Rect {
   h: number;
 }
 
-export interface NodeBinding {
-  connection: string;
-  operation: string;
-  params?: Record<string, unknown>;
+export type ParameterValue = string | number | boolean;
+
+/** A stored operation the board reads, by reference only: no URL, SQL or secret. */
+export interface BoardQuery {
+  connectionId: string;
+  operationId: string;
+  parameters: Record<string, ParameterValue>;
+  refresh: { everySeconds: number };
+}
+
+export interface LiveView {
+  kind: string;
+  spec: Record<string, unknown>;
 }
 
 export interface BoardNode extends Rect {
   id: string;
+  /** "note" or "live". */
   kind: string;
   z: number;
   spec: Record<string, unknown>;
-  binding?: NodeBinding;
+  /** Live nodes: the query in `BoardDoc.queries` they show. */
+  queryId?: string;
+  view?: LiveView;
 }
+
+export type LiveNode = BoardNode & { kind: "live"; queryId: string; view: LiveView };
+
+export const isLive = (n: BoardNode | undefined): n is LiveNode =>
+  !!n && n.kind === "live" && typeof n.queryId === "string" && !!n.view;
+
+export const MIN_REFRESH_S = 10;
+export const MAX_REFRESH_S = 86_400;
+export const DEFAULT_REFRESH_S = 30;
 
 export interface BoardEdge {
   id: string;
@@ -32,12 +53,13 @@ export interface BoardFrame extends Rect {
 
 export interface BoardDoc {
   format: "miot-board";
-  version: 3;
+  version: 4;
   id: string;
   title: string;
   nodes: Record<string, BoardNode>;
   edges: Record<string, BoardEdge>;
   frames: Record<string, BoardFrame>;
+  queries: Record<string, BoardQuery>;
   createdAt: string;
   updatedAt: string;
 }
@@ -56,12 +78,13 @@ export function emptyBoard(title = "Sin título"): BoardDoc {
   const now = new Date().toISOString();
   return {
     format: "miot-board",
-    version: 3,
+    version: 4,
     id: newId("b"),
     title,
     nodes: {},
     edges: {},
     frames: {},
+    queries: {},
     createdAt: now,
     updatedAt: now,
   };
@@ -76,17 +99,40 @@ export function summarize(doc: BoardDoc): BoardSummary {
   };
 }
 
-export function parseBoard(text: string): BoardDoc {
-  const doc = JSON.parse(text) as Partial<BoardDoc>;
-  if (doc.format !== "miot-board" || doc.version !== 3 || !doc.id) {
-    throw new Error("El archivo no es una pizarra miot-board v3");
+export const BOARD_VERSION = 4;
+
+type V3Node = BoardNode & { binding?: { connection: string; operation: string; params?: Record<string, unknown> } };
+
+/** v3 had no queries; a node's unused `binding` becomes a query so nothing is lost. */
+function fromV3(doc: Omit<BoardDoc, "version" | "queries"> & { nodes?: Record<string, V3Node> }): BoardDoc {
+  const queries: Record<string, BoardQuery> = {};
+  const nodes: Record<string, BoardNode> = {};
+  for (const [id, raw] of Object.entries(doc.nodes ?? {})) {
+    const { binding, ...node } = raw;
+    nodes[id] = node;
+    if (binding && typeof binding.connection === "string" && typeof binding.operation === "string") {
+      const parameters = Object.fromEntries(
+        Object.entries(binding.params ?? {}).filter((e): e is [string, ParameterValue] => ["string", "number", "boolean"].includes(typeof e[1])),
+      );
+      queries[`q_${id}`] = { connectionId: binding.connection, operationId: binding.operation, parameters, refresh: { everySeconds: DEFAULT_REFRESH_S } };
+    }
   }
-  return {
-    ...(doc as BoardDoc),
-    nodes: doc.nodes ?? {},
-    edges: doc.edges ?? {},
-    frames: doc.frames ?? {},
-  };
+  return { ...doc, version: 4, nodes, queries } as BoardDoc;
+}
+
+export function parseBoard(text: string): BoardDoc {
+  const raw = JSON.parse(text) as Omit<Partial<BoardDoc>, "version"> & { version?: number };
+  if (raw.format !== "miot-board" || !raw.id || (raw.version !== 3 && raw.version !== BOARD_VERSION)) {
+    throw new Error(`El archivo no es una pizarra miot-board v3 o v${BOARD_VERSION}`);
+  }
+  const base = { ...raw, nodes: raw.nodes ?? {}, edges: raw.edges ?? {}, frames: raw.frames ?? {} } as BoardDoc;
+  return raw.version === 3 ? fromV3(base) : { ...base, queries: raw.queries ?? {} };
+}
+
+/** Removes queries no node shows any more. */
+export function dropUnusedQueries(draft: BoardDoc) {
+  const used = new Set(Object.values(draft.nodes).map((n) => n.queryId));
+  for (const id of Object.keys(draft.queries)) if (!used.has(id)) delete draft.queries[id];
 }
 
 export function topZ(doc: BoardDoc): number {

@@ -85,3 +85,38 @@ describe("board file", () => {
     expect(() => parseBoard(JSON.stringify({ version: 2, widgets: [] }))).toThrow();
   });
 });
+
+describe("board versions", () => {
+  const v3 = (nodes: Record<string, unknown>) =>
+    JSON.stringify({ format: "miot-board", version: 3, id: "b_old", title: "Vieja", nodes, edges: {}, frames: {}, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" });
+
+  it("opens a v3 board as v4 with no queries", () => {
+    const note = noteNode(0, 0, 1);
+    const doc = parseBoard(v3({ [note.id]: note }));
+    expect(doc.version).toBe(4);
+    expect(doc.queries).toEqual({});
+    expect(doc.nodes[note.id]).toEqual(note);
+  });
+
+  it("turns a v3 binding into a query and drops it from the node", () => {
+    const note = { ...noteNode(0, 0, 1), binding: { connection: "c1", operation: "o1", params: { desde: "2026-01-01", n: 3, bad: { x: 1 } } } };
+    const doc = parseBoard(v3({ [note.id]: note }));
+    expect(doc.nodes[note.id]).not.toHaveProperty("binding");
+    expect(Object.values(doc.queries)).toEqual([
+      { connectionId: "c1", operationId: "o1", parameters: { desde: "2026-01-01", n: 3 }, refresh: { everySeconds: 30 } },
+    ]);
+  });
+
+  it("round-trips a v4 board with a shared query", () => {
+    const doc = emptyBoard();
+    doc.queries.q1 = { connectionId: "c", operationId: "o", parameters: {}, refresh: { everySeconds: 10 } };
+    for (const id of ["n_a", "n_b"]) {
+      doc.nodes[id] = { id, kind: "live", x: 0, y: 0, w: 360, h: 220, z: 1, spec: {}, queryId: "q1", view: { kind: "indicator", spec: { value: "v" } } };
+    }
+    expect(parseBoard(JSON.stringify(doc))).toEqual(doc);
+  });
+
+  it("rejects a future version", () => {
+    expect(() => parseBoard(JSON.stringify({ ...emptyBoard(), version: 5 }))).toThrow();
+  });
+});
