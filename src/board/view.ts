@@ -930,6 +930,7 @@ export class BoardView {
       "pointerleave",
       () => {
         this.pointer = null;
+        this.agents.pointer = null;
         this.trackLiveHover();
         if (this.gesture.kind === "none") this.setHover(null, null, null);
       },
@@ -1068,7 +1069,7 @@ export class BoardView {
     this.down = p;
     c.setPointerCapture(e.pointerId);
 
-    const agent = e.button === 0 ? this.agents.indicatorAt(p) : null;
+    const agent = e.button === 0 ? this.agents.indicatorAt(p, now()) : null;
     if (agent) {
       this.flyToAgent(agent);
       return;
@@ -1147,6 +1148,7 @@ export class BoardView {
 
   private onMove(e: PointerEvent) {
     const p = this.local(e);
+    this.agents.pointer = p;
     const w = this.toWorld(p.x, p.y);
     const g = this.gesture;
     const far = this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > DRAG_THRESHOLD;

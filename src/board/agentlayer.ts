@@ -18,6 +18,12 @@ export const TRAIL_S = 8;
 const RESIZE_TAIL_S = 0.25;
 const EDGE_PAD = 22;
 const INDICATOR_R = 14;
+const HIT_R = INDICATOR_R + 6;
+/** The indicator stays put while the pointer is this close, so it does not slide away from a click. */
+const HOLD_R = 44;
+/** A click still counts where the indicator was this long ago. */
+export const RECENT_S = 1;
+const RECENT_MAX = 12;
 const CHIP_H = 22;
 const BADGE = 14;
 
@@ -41,6 +47,39 @@ interface Cursor {
   target: Target;
   /** Screen position of the edge indicator while the cursor is off screen. */
   edge: Point | null;
+  /** Where the indicator was lately, for clicks that land just after it moved. */
+  seen: Seen[];
+}
+
+export interface Seen {
+  x: number;
+  y: number;
+  t: number;
+}
+
+/** The indicator keeps its place while the pointer is near it; otherwise it moves to `next`. */
+export function holdEdge(prev: Point | null, next: Point, pointer: Point | null): Point {
+  if (prev && pointer && Math.hypot(pointer.x - prev.x, pointer.y - prev.y) <= HOLD_R) return prev;
+  return next;
+}
+
+/** True when `p` is on the indicator now or where it was within RECENT_S. */
+export function hitsIndicator(edge: Point | null, seen: readonly Seen[], p: Point, t: number): boolean {
+  if (edge && Math.hypot(p.x - edge.x, p.y - edge.y) <= HIT_R) return true;
+  return seen.some((s) => t - s.t <= RECENT_S && Math.hypot(p.x - s.x, p.y - s.y) <= HIT_R);
+}
+
+function remember(seen: Seen[], e: Point, t: number) {
+  const last = seen.at(-1);
+  if (last && Math.hypot(last.x - e.x, last.y - e.y) < 3) {
+    last.t = t;
+    return;
+  }
+  const slot = seen.length >= RECENT_MAX ? seen.shift()! : { x: 0, y: 0, t: 0 };
+  slot.x = e.x;
+  slot.y = e.y;
+  slot.t = t;
+  seen.push(slot);
 }
 
 interface Run {
@@ -133,6 +172,8 @@ export class AgentLayer {
   private lastFocus = 0;
   focus: { rect: Rect; seq: number } | null = null;
   reduced = false;
+  /** The person's pointer over the canvas, in screen pixels. */
+  pointer: Point | null = null;
 
   constructor(
     private readonly host: LayerHost,
@@ -293,7 +334,7 @@ export class AgentLayer {
   private syncCursor(p: Presence, t: number) {
     let c = this.cursors.get(p.key);
     if (!c) {
-      c = { key: p.key, agent: p.agent, app: p.app, state: p.state, label: "", labelW: 0, x: { p: 0, v: 0 }, y: { p: 0, v: 0 }, tx: 0, ty: 0, placed: false, seq: -1, at: t, alpha: 0, present: true, target: null, edge: null };
+      c = { key: p.key, agent: p.agent, app: p.app, state: p.state, label: "", labelW: 0, x: { p: 0, v: 0 }, y: { p: 0, v: 0 }, tx: 0, ty: 0, placed: false, seq: -1, at: t, alpha: 0, present: true, target: null, edge: null, seen: [] };
       this.cursors.set(p.key, c);
     }
     c.present = true;
@@ -513,7 +554,8 @@ export class AgentLayer {
       const sx = v.x + c.x.p * v.k;
       const sy = v.y + c.y.p * v.k;
       const inside = sx > -4 && sy > -4 && sx < v.w - 8 && sy < v.h - 8;
-      c.edge = inside ? null : this.edgePoint(sx, sy, v.w, v.h);
+      c.edge = inside ? null : holdEdge(c.edge, this.edgePoint(sx, sy, v.w, v.h), this.pointer);
+      if (c.edge) remember(c.seen, c.edge, t);
       ctx.globalAlpha = c.alpha;
       if (c.edge) this.drawIndicator(ctx, c, sx, sy, night);
       else this.drawCursor(ctx, c, sx, sy, t, night);
@@ -634,9 +676,9 @@ export class AgentLayer {
   }
 
   /** The agent whose edge indicator is under a screen point. */
-  indicatorAt(p: Point): string | null {
+  indicatorAt(p: Point, t: number): string | null {
     for (const c of this.cursors.values()) {
-      if (c.edge && Math.hypot(p.x - c.edge.x, p.y - c.edge.y) <= INDICATOR_R + 4) return c.key;
+      if (c.alpha > 0.01 && hitsIndicator(c.edge, c.seen, p, t)) return c.key;
     }
     return null;
   }
