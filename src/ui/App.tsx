@@ -330,7 +330,7 @@ function Workspace({
       setSettings("conexiones");
       return;
     }
-    rememberConnection(start.id);
+    rememberConnection(start.id, live.connections);
     const query = emptyQuery(start.id, kindOfConnection(start)!);
     if (kind) view.addQueryWithView(newId("q"), query, { kind, spec: {} }, at);
     else view.addQuery(newId("q"), query, at);

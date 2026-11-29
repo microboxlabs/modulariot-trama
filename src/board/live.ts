@@ -187,15 +187,20 @@ export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: Que
     busy = dot(ctx, status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
   }
 
+  return drawBody(ctx, e, status, state, o, f) || busy;
+}
+
+/** The view itself, or why it cannot show yet; returns true while it animates. */
+function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw, f: Frame): boolean {
   if (!e.kind || !e.spec) {
     let text = "Vista desconocida";
     if (e.kind) text = state?.reading ? "Elige las columnas en el menú del nodo" : "Ejecuta la consulta para elegir columnas";
     message(ctx, text, f.body.x, f.body.y, f.body.w, f.body.h);
-    return busy;
+    return false;
   }
   if (!e.reading) {
     message(ctx, waitingText(status, state), f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12);
-    return busy;
+    return false;
   }
   const dim = status === "atrasado" || status === "sin_conexion" || status === "error";
   ctx.save();
@@ -203,7 +208,7 @@ export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: Que
   ctx.beginPath();
   ctx.roundRect(0, 0, o.w, o.h, 12);
   ctx.clip();
-  busy = e.kind.draw(ctx, e.model, e.spec, f) || busy;
+  const busy = e.kind.draw(ctx, e.model, e.spec, f);
   ctx.restore();
   return busy;
 }

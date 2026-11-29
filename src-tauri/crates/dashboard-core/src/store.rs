@@ -213,7 +213,7 @@ impl Store {
     }
 
     fn forget_schema(&self, tenant: &str, id: &str) {
-        self.schemas.lock().unwrap_or_else(|p| p.into_inner()).remove(&(tenant.to_string(), id.to_string()));
+        self.schemas.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&(tenant.to_string(), id.to_string()));
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -806,7 +806,7 @@ impl Store {
     pub async fn connection_schema(&self, tenant: &str, id: &str, refresh: bool, actor: &Actor) -> Result<Arc<Schema>> {
         let key = (tenant.to_string(), id.to_string());
         if !refresh {
-            let cache = self.schemas.lock().unwrap_or_else(|p| p.into_inner());
+            let cache = self.schemas.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some((_, s)) = cache.get(&key).filter(|(at, _)| at.elapsed() < SCHEMA_TTL) {
                 return Ok(s.clone());
             }
@@ -838,7 +838,7 @@ impl Store {
         .await;
         self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Schema, actor, None, result.as_ref().err(), false)?;
         let s = result?;
-        self.schemas.lock().unwrap_or_else(|p| p.into_inner()).insert(key, (Instant::now(), s.clone()));
+        self.schemas.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, (Instant::now(), s.clone()));
         Ok(s)
     }
 }

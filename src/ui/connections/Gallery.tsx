@@ -57,7 +57,8 @@ export function cellAcross(cells: HTMLElement[], i: number, down: boolean): HTML
   if (!rows.length) return undefined;
   const rowTop = down ? Math.min(...rows.map((c) => c.offsetTop)) : Math.max(...rows.map((c) => c.offsetTop));
   const x = center(cells[i]);
-  return rows.filter((c) => c.offsetTop === rowTop).reduce((a, b) => (Math.abs(center(b) - x) < Math.abs(center(a) - x) ? b : a));
+  const row = rows.filter((c) => c.offsetTop === rowTop);
+  return row.reduce((a, b) => (Math.abs(center(b) - x) < Math.abs(center(a) - x) ? b : a), row[0]);
 }
 
 /** Grid of marks. Arrows move, Enter picks; the search field lives with the caller. */
@@ -84,7 +85,7 @@ export function Gallery<Id extends string>({ items, label, onPick, query = "", s
 
   const classes = ["gallery-grid", compact ? "compact" : "", className ?? ""].filter(Boolean).join(" ");
   return (
-    <div className={classes} ref={grid} role="listbox" aria-label={label} onKeyDown={onKeyDown}>
+    <div className={classes} ref={grid} role="listbox" tabIndex={-1} aria-label={label} onKeyDown={onKeyDown}>
       {shown.map((t, i) => (
         <Fragment key={t.id}>
           {t.group && t.group !== shown[i - 1]?.group && <h3 className="gallery-group">{t.group}</h3>}

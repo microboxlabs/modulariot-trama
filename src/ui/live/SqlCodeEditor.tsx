@@ -1,12 +1,11 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionSource } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { MariaSQL, MySQL, PostgreSQL, SQLite, sql, type SQLDialect } from "@codemirror/lang-sql";
+import { MariaSQL, MySQL, PostgreSQL, SQLite, sql, type SQLDialect, type SQLNamespace } from "@codemirror/lang-sql";
 import { bracketMatching, HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, placeholder as placeholderText, tooltips, type DecorationSet } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
-import type { SQLNamespace } from "@codemirror/lang-sql";
 import type { SqlDialectId } from "./sqlSchema";
 
 const DIALECTS: Record<SqlDialectId, SQLDialect> = { POSTGRESQL: PostgreSQL, MYSQL: MySQL, MARIADB: MariaSQL, SQLITE: SQLite };
@@ -19,16 +18,20 @@ const FUNCTIONS: Record<SqlDialectId, string[]> = {
 };
 const COMMON = ["count", "sum", "avg", "min", "max", "coalesce", "round", "abs", "lower", "upper", "length", "substring", "cast", "replace", "trim"];
 
+const isWordChar = (c: string) => /^\w$/.test(c);
+
 function functionSource(d: SqlDialectId): CompletionSource {
   const spec = DIALECTS[d].spec;
   const words = new Set(`${spec.keywords ?? ""} ${spec.builtin ?? ""} ${spec.types ?? ""}`.toLowerCase().split(/\s+/));
   const options = [...COMMON, ...FUNCTIONS[d]].filter((f) => !words.has(f)).map((label) => ({ label, type: "function", apply: `${label}(`, detail: "función" }));
   return (ctx) => {
-    const word = ctx.matchBefore(/\w+$/);
-    if (!word || (word.from === word.to && !ctx.explicit)) return null;
-    const before = ctx.state.sliceDoc(Math.max(0, word.from - 1), word.from);
+    const line = ctx.state.doc.lineAt(ctx.pos);
+    let from = ctx.pos;
+    while (from > line.from && isWordChar(line.text.charAt(from - line.from - 1))) from -= 1;
+    if (from === ctx.pos && !ctx.explicit) return null;
+    const before = ctx.state.sliceDoc(Math.max(0, from - 1), from);
     if (before === "." || before === '"' || before === "`") return null;
-    return { from: word.from, options, validFor: /^\w*$/ };
+    return { from, options, validFor: /^\w*$/ };
   };
 }
 

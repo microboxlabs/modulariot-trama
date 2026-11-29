@@ -1635,9 +1635,11 @@ export class BoardView {
     return out;
   }
 
-  private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
+  /** The card under a node: shadow by lift, border, and the ring while selected. */
+  private drawCard(w: number, h: number, px: number, lift: number, sel: number) {
     const { ctx, cam, dpr } = this;
     const z = dpr * Math.min(1.2, cam.k);
+
     ctx.save();
     if (cam.k > 0.3) {
       ctx.shadowColor = `rgba(${THEME.shadowRgb},${Math.min(0.6, (0.06 + 0.08 * lift) * Number(THEME.shadowK))})`;
@@ -1665,6 +1667,11 @@ export class BoardView {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
+    const { ctx, cam } = this;
+    this.drawCard(w, h, px, lift, sel);
 
     if (isQueryNode(n)) {
       const doc = this.store.get();
@@ -1745,7 +1752,7 @@ export class BoardView {
   /** The curve of an edge, computed again only when one of its nodes moved. */
   private routeOf(id: string, a: Anim, b: Anim): Route {
     const c = this.routes.get(id);
-    if (c && c.ax === a.x.p && c.ay === a.y.p && c.aw === a.w.p && c.ah === a.h.p && c.bx === b.x.p && c.by === b.y.p && c.bw === b.w.p && c.bh === b.h.p) return c.r;
+    if (c?.ax === a.x.p && c.ay === a.y.p && c.aw === a.w.p && c.ah === a.h.p && c.bx === b.x.p && c.by === b.y.p && c.bw === b.w.p && c.bh === b.h.p) return c.r;
     const r = route(animRect(a), animRect(b));
     this.routes.set(id, { ax: a.x.p, ay: a.y.p, aw: a.w.p, ah: a.h.p, bx: b.x.p, by: b.y.p, bw: b.w.p, bh: b.h.p, r });
     return r;
@@ -1781,25 +1788,29 @@ export class BoardView {
     const dots = this.cam.k >= FLOW_MIN_K;
     let need: FlowNeed = "none";
     ctx.lineCap = "round";
-    for (const e of edges) {
-      const a = this.anim.get(e.from);
-      const b = this.anim.get(e.to);
-      if (!a || !b) continue;
-      const enter = this.edgeEnter(e, a, b, t);
-      if (enter <= 0) continue;
-      const r = this.routeOf(e.id, a, b);
-      if (!this.onScreen(r)) continue;
-      const feed = this.feeds.byEdge.get(e.id);
-      const bursts = feed ? this.flowClock.burstsOf(feed.queryId) : undefined;
-      const mode = (feed && this.flows.byQuery.get(feed.queryId)) ?? "still";
-      const glow = this.reduced ? highlight(bursts, t) : 0;
-      ctx.globalAlpha = easeOutCubic(enter) * (mode === "dim" ? 0.55 : 1);
-      this.strokeEdge(e.id, r, mode, glow, px);
-      if (glow > 0) need = moreUrgent(need, "burst");
-      if (feed && dots && enter >= 1) need = moreUrgent(need, drawDots(ctx, r, feed.reversed, mode, bursts, feed.phase, frame));
-    }
+    for (const e of edges) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
     ctx.globalAlpha = 1;
     this.flowNeed = need;
+  }
+
+  /** One edge with its dots; returns what it still needs to animate. */
+  private drawEdge(e: BoardEdge, t: number, px: number, dots: boolean): FlowNeed {
+    const a = this.anim.get(e.from);
+    const b = this.anim.get(e.to);
+    if (!a || !b) return "none";
+    const enter = this.edgeEnter(e, a, b, t);
+    if (enter <= 0) return "none";
+    const r = this.routeOf(e.id, a, b);
+    if (!this.onScreen(r)) return "none";
+    const feed = this.feeds.byEdge.get(e.id);
+    const bursts = feed ? this.flowClock.burstsOf(feed.queryId) : undefined;
+    const mode = (feed && this.flows.byQuery.get(feed.queryId)) ?? "still";
+    const glow = this.reduced ? highlight(bursts, t) : 0;
+    this.ctx.globalAlpha = easeOutCubic(enter) * (mode === "dim" ? 0.55 : 1);
+    this.strokeEdge(e.id, r, mode, glow, px);
+    let need: FlowNeed = glow > 0 ? "burst" : "none";
+    if (feed && dots && enter >= 1) need = moreUrgent(need, drawDots(this.ctx, r, feed.reversed, mode, bursts, feed.phase, this.flowFrame));
+    return need;
   }
 
   private strokeEdge(id: string, r: Route, mode: FlowMode, glow: number, px: number) {

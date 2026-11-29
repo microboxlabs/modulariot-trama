@@ -241,7 +241,8 @@ export class AgentDispatcher {
     if (isLive(node)) summary = describeLive(node, state ?? undefined, undefined, !source);
     else {
       const n = state?.reading?.rowCount;
-      summary = `Consulta «${queryTitle(query)}»: ${shownStatus(state ?? undefined)}${n === undefined ? "" : `, ${n} filas`}.`;
+      const rows = n === undefined ? "" : `, ${n} filas`;
+      summary = `Consulta «${queryTitle(query)}»: ${shownStatus(state ?? undefined)}${rows}.`;
     }
     return { source, query, state, summary };
   }
