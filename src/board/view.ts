@@ -1246,6 +1246,8 @@ export class BoardView {
       case "move":
         if (far && !this.can("move")) {
           this.panFrom(p);
+          this.cam.x += p.x - this.down!.x;
+          this.cam.y += p.y - this.down!.y;
           return;
         }
         this.dragMove(g, w, far);
