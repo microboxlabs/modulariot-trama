@@ -1,0 +1,202 @@
+//! Runs a stored HTTP_GET operation within the documented limits and returns
+//! flat rows. Nothing the target sent reaches an error message.
+
+use crate::credentials::Resolved;
+use crate::error::{Error, ErrorKind, Result};
+use crate::parse::text_fits;
+use crate::test_connection::apply;
+use reqwest::{Client, Url};
+use serde::Serialize;
+use serde_json::{Map, Value};
+use std::time::Duration;
+
+pub const MAX_ROWS: usize = 5_000;
+pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_COLUMNS: usize = 100;
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(20);
+pub const MAX_CONCURRENT: usize = 8;
+const MAX_LIST: usize = 100;
+/// Header names an operation may send; they come from the credential only.
+pub const ALLOWED_HEADERS: [&str; 3] = ["authorization", "x-api-key", "apikey"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunLimits {
+    pub max_rows: usize,
+    pub max_bytes: usize,
+    pub timeout: Duration,
+}
+
+impl Default for RunLimits {
+    fn default() -> Self {
+        Self { max_rows: MAX_ROWS, max_bytes: MAX_BYTES, timeout: MAX_TIMEOUT }
+    }
+}
+
+impl RunLimits {
+    fn check(&self) -> Result<()> {
+        let ok = (1..=MAX_ROWS).contains(&self.max_rows)
+            && (1..=MAX_BYTES).contains(&self.max_bytes)
+            && !self.timeout.is_zero()
+            && self.timeout <= MAX_TIMEOUT;
+        ok.then_some(()).ok_or_else(|| Error::invalid("Limits must be within 5,000 rows, 2 MiB and 20 seconds"))
+    }
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct QueryResult {
+    pub rows: Vec<Map<String, Value>>,
+}
+
+fn upstream(message: &str, status: Option<u16>) -> Error {
+    Error { kind: ErrorKind::Upstream, message: message.into(), status }
+}
+
+fn limit(message: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Limit, message)
+}
+
+fn flat(v: &Value) -> bool {
+    match v {
+        Value::Null | Value::Bool(_) | Value::Number(_) => true,
+        Value::String(s) => text_fits(s),
+        Value::Array(items) => items.len() <= MAX_LIST && items.iter().all(|i| !matches!(i, Value::Array(_) | Value::Object(_)) && flat(i)),
+        Value::Object(_) => false,
+    }
+}
+
+pub fn validate_rows(body: Value, limits: &RunLimits) -> Result<QueryResult> {
+    let Value::Array(items) = body else {
+        return Err(upstream("The target did not answer with a list of rows", None));
+    };
+    if items.len() > limits.max_rows {
+        return Err(limit(format!("The answer has more than {} rows", limits.max_rows)));
+    }
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::Object(row) = item else {
+            return Err(upstream("A row is not an object", None));
+        };
+        if row.len() > MAX_COLUMNS {
+            return Err(limit(format!("A row has more than {MAX_COLUMNS} columns")));
+        }
+        if let Some((column, _)) = row.iter().find(|(_, v)| !flat(v)) {
+            return Err(upstream(
+                &format!("Column \"{column}\" holds an object, a nested list or text over 2,048 characters; return flat values only"),
+                None,
+            ));
+        }
+        rows.push(row);
+    }
+    let result = QueryResult { rows };
+    if serde_json::to_vec(&result).map_or(true, |b| b.len() > limits.max_bytes) {
+        return Err(limit(format!("The answer is larger than {} bytes", limits.max_bytes)));
+    }
+    Ok(result)
+}
+
+pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential: &Resolved, limits: RunLimits) -> Result<QueryResult> {
+    limits.check()?;
+    if *credential == Resolved::ServiceAccount {
+        return Err(Error::new(ErrorKind::Credential, "A service-account credential cannot be used for an HTTP operation"));
+    }
+    if let Resolved::HttpAuth { headers, query } = credential {
+        if let Some((name, _)) = headers.iter().find(|(n, _)| !ALLOWED_HEADERS.contains(&n.to_ascii_lowercase().as_str())) {
+            return Err(Error::new(
+                ErrorKind::Credential,
+                format!("Operations send only the authorization, x-api-key and apikey headers; the credential uses \"{name}\""),
+            ));
+        }
+        if let Some((name, _)) = query.iter().find(|(n, _)| declared.contains(&n.as_str())) {
+            return Err(Error::invalid(format!("The credential and the operation both use the query parameter \"{name}\"")));
+        }
+    }
+    let headers = apply(&mut url, credential).ok_or_else(|| Error::new(ErrorKind::Credential, "The credential cannot be sent as a request header"))?;
+    let mut req = http
+        .get(url)
+        .header("accept", "application/json")
+        .header("cache-control", "no-store")
+        .header("prefer", "count=exact")
+        .timeout(limits.timeout);
+    for (k, v) in headers {
+        req = req.header(k, v);
+    }
+    let work = async {
+        let mut res = req.send().await.map_err(|e| {
+            if e.is_timeout() {
+                limit("The target did not answer within the time limit")
+            } else {
+                upstream("Could not reach the target", None)
+            }
+        })?;
+        let status = res.status();
+        if status.is_redirection() {
+            return Err(upstream("The target answered with a redirect, which is not followed", Some(status.as_u16())));
+        }
+        if status == 401 || status == 403 {
+            return Err(upstream("The target refused the credential", Some(status.as_u16())));
+        }
+        if !status.is_success() || status == 206 {
+            return Err(upstream(&format!("The target answered {}", status.as_u16()), Some(status.as_u16())));
+        }
+        let range = res.headers().get("content-range").map(|v| v.to_str().unwrap_or("?").to_string());
+        let mut body = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(|e| {
+            if e.is_timeout() {
+                limit("The target did not answer within the time limit")
+            } else {
+                upstream("The target cut the answer short", None)
+            }
+        })? {
+            if body.len() + chunk.len() > limits.max_bytes {
+                return Err(limit(format!("The answer is larger than {} bytes", limits.max_bytes)));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let json: Value = serde_json::from_slice(&body).map_err(|_| upstream("The target did not answer with JSON", None))?;
+        if let Some(range) = range {
+            let count = json.as_array().map(Vec::len);
+            let expected = match count {
+                Some(0) => "*/0".to_string(),
+                Some(n) => format!("0-{}/{n}", n - 1),
+                None => String::new(),
+            };
+            if range != expected {
+                return Err(limit("The target returned only part of the rows (Content-Range); narrow the operation"));
+            }
+        }
+        validate_rows(json, &limits)
+    };
+    match tokio::time::timeout(limits.timeout, work).await {
+        Ok(r) => r,
+        Err(_) => Err(limit("The target did not answer within the time limit")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_flat_rows_only() {
+        let l = RunLimits::default();
+        assert_eq!(validate_rows(json!([{ "a": 1, "b": "x", "c": null, "d": [1, "y", true] }]), &l).unwrap().rows.len(), 1);
+        assert!(validate_rows(json!([{ "a": { "b": 1 } }]), &l).is_err());
+        assert!(validate_rows(json!([{ "a": [[1]] }]), &l).is_err());
+        assert!(validate_rows(json!([{ "a": "x".repeat(2049) }]), &l).is_err());
+        assert!(validate_rows(json!([1]), &l).is_err());
+        assert!(validate_rows(json!({ "rows": [] }), &l).is_err());
+    }
+
+    #[test]
+    fn enforces_row_column_and_byte_limits() {
+        let few = RunLimits { max_rows: 2, ..Default::default() };
+        assert_eq!(validate_rows(json!([{}, {}, {}]), &few).unwrap_err().kind, ErrorKind::Limit);
+        let wide: Map<String, Value> = (0..101).map(|i| (format!("c{i}"), json!(i))).collect();
+        assert_eq!(validate_rows(json!([wide]), &RunLimits::default()).unwrap_err().kind, ErrorKind::Limit);
+        let small = RunLimits { max_bytes: 20, ..Default::default() };
+        assert_eq!(validate_rows(json!([{ "a": "0123456789" }]), &small).unwrap_err().kind, ErrorKind::Limit);
+        assert!(RunLimits { max_rows: 5_001, ..Default::default() }.check().is_err());
+        assert!(RunLimits { timeout: Duration::from_secs(21), ..Default::default() }.check().is_err());
+    }
+}

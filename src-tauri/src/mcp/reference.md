@@ -60,13 +60,23 @@ An edge is a directed arrow `from` → `to` between two nodes. Trama routes it a
 
 ## Connections
 
-Trama keeps the person's data connections in a local dashboard server on this computer. A connection is a datasource: `name`, `type` (`POSTGREST` or `BIGQUERY`) and `target` (the https base URL of a PostgREST API, or `project.dataset`).
+Trama keeps the person's data connections on this computer. A connection is a datasource: `name`, `type` (`POSTGREST` or `BIGQUERY`) and `target` (the https base URL of a PostgREST API, or `project.dataset`).
 
 - `connection_list` lists them with `status`: `ok`, `missing_credential` (the person has not entered the secret yet) or `test_failed` (the last test did not pass).
 - `connection_create` creates one without a secret. If it needs a credential, tell the person to open Trama › Configuración › Conexiones and enter it there.
 - `connection_test` checks that the target answers with the stored credential.
 
-No tool accepts or returns a secret. Never ask the person to paste a token, password or key in the chat. Saved operations and running queries are not available through these tools yet.
+## Operations
+
+An operation is a stored read-only `HTTP_GET` request under a `POSTGREST` connection. A saved query names it with `{connectionId, operationId, parameters}`.
+
+- `operation_list` lists the operations of a connection.
+- `operation_save` creates or replaces one: `name`, `path` relative to the connection URL (for example `rpc/trips_by_day`), and `parameters`, each with `name`, `type` (`string`, `number`, `boolean`), optional `required` and optional `const` (a fixed value no run can change).
+- `operation_run` runs one with parameter values. It returns `columns`, up to `limit` `rows` (default 50), `rowCount` and `truncated`.
+
+Runs stop at 20 seconds, 5,000 rows, 2 MiB or 100 columns. Every value must be text, a number, true/false, null or a flat list. BigQuery connections cannot run operations yet.
+
+No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 
 ## Errors
 
@@ -84,4 +94,11 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `timeout` | The window did not answer in time. | Retry once. |
 | `connection_not_found` | No connection has that id. | Call `connection_list`. |
 | `invalid_connection` | The server refused the connection; `message` says why (for example a target that is not https). | Fix the arguments. |
-| `connections_unavailable` | The local connections server could not start or answer. | Retry once; if it persists, tell the person. |
+| `connections_unavailable` | The local connection store could not be opened. | Retry once; if it persists, tell the person. |
+| `not_found` | No connection or operation has that id. | Call `connection_list` or `operation_list`. |
+| `inactive` | The connection or operation is switched off. | Tell the person. |
+| `not_supported` | The connection type cannot run operations here (BigQuery). | Use a PostgREST connection. |
+| `credential_unusable` | The stored credential is missing or cannot be sent by an operation (only `authorization`, `x-api-key` and `apikey` headers). | Ask the person to fix it in Trama › Configuración › Conexiones. |
+| `upstream_failed` | The target refused, redirected or did not answer rows. `status` holds its HTTP status. | Check the path and parameters; a 401 or 403 means the credential was refused. |
+| `limit_exceeded` | The answer passed a time, row, size or column limit. | Narrow the operation with parameters or a `select` const. |
+| `busy` | 8 operations are already running. | Retry in a moment. |

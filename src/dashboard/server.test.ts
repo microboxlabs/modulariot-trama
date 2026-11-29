@@ -42,3 +42,18 @@ describe("simulatedServer", () => {
     expect(JSON.stringify(await server.listConnections())).not.toContain("0123456789abcdef");
   });
 });
+
+describe("simulated operations", () => {
+  it("saves, lists and runs an operation with a preview", async () => {
+    const server = simulatedServer();
+    const c = await server.saveConnection({ name: "Flota", type: "POSTGREST", target: "https://d.example/rest/v1", credential: { mode: "none" } });
+    const op = await server.saveOperation(c.id, "viajes", { name: "Viajes", kind: "HTTP_GET", path: "/rpc/viajes", parameters: [{ name: "dia", type: "string", required: true }] });
+    expect(op.path).toBe("rpc/viajes");
+    expect(await server.listOperations(c.id)).toHaveLength(1);
+    await expect(server.runOperation(c.id, "viajes", {})).rejects.toThrow("required");
+    const run = await server.runOperation(c.id, "viajes", { dia: "2026-01-01" }, 2);
+    expect(run).toMatchObject({ rowCount: 3, truncated: true });
+    expect(run.columns).toContain("dia");
+    await expect(server.saveOperation(c.id, undefined, { name: "x", kind: "HTTP_GET", path: "../x" })).rejects.toThrow();
+  });
+});
