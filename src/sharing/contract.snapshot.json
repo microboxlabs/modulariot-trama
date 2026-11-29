@@ -89,6 +89,11 @@
       "auth": "owner"
     },
     {
+      "method": "GET",
+      "path": "/api/shares/{id}/board",
+      "auth": "owner"
+    },
+    {
       "method": "POST",
       "path": "/api/shares/{id}/versions",
       "auth": "owner"

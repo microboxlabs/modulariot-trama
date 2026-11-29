@@ -138,6 +138,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/assets/{name}", put(api::put_asset).layer(asset_limit))
         .route("/api/shares", post(api::create_share).layer(publish_limit).get(api::list_shares))
         .route("/api/shares/{id}", get(api::share_detail).delete(api::unpublish))
+        .route("/api/shares/{id}/board", get(api::share_board))
         .route("/api/shares/{id}/versions", post(api::publish_version).layer(publish_limit))
         .route("/api/shares/{id}/access", patch(api::set_access))
         .route("/api/shares/{id}/invites", post(api::add_invites))
@@ -159,8 +160,9 @@ pub fn router(app: Arc<App>) -> Router {
     let api = match &config.static_dir {
         Some(dir) => {
             let spa = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
-            let csp = HeaderValue::from_str(&config.viewer_csp).unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
-            api.fallback_service(tower::ServiceBuilder::new().layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp)).service(spa))
+            let csp = HeaderValue::from_str(&config.viewer_policy(false)).unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
+            api.route("/{id}", get(api::viewer_page))
+                .fallback_service(tower::ServiceBuilder::new().layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp)).service(spa))
         }
         None => api.fallback(|| async { error::ApiError::not_found() }),
     };

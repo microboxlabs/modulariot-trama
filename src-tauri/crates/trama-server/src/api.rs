@@ -207,9 +207,15 @@ pub async fn health() -> Json<Value> {
 }
 
 pub async fn info(State(app): S) -> Json<Value> {
+    let c = &app.config;
+    let login = match (&c.oidc_issuer, &c.viewer_client_id) {
+        (Some(issuer), Some(client_id)) if app.dev.is_none() => json!({ "issuer": issuer, "clientId": client_id, "audience": c.oidc_audience, "scope": c.viewer_scope }),
+        _ => Value::Null,
+    };
     Json(json!({
         "publicBaseUrl": app.config.public_base_url,
         "devAuth": app.dev.is_some(),
+        "login": login,
         "generalAccess": crate::db::ACCESS,
         "roles": [ROLE],
         "limits": crate::contract::limits(&app.config),
@@ -422,6 +428,14 @@ pub async fn unpublish(State(app): S, Path(id): Path<String>, headers: HeaderMap
 
 // ---- owner
 
+/// The current version's document as published, for the owner to compare with the local board.
+pub async fn share_board(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let who = signed_in(&app, &headers).await?;
+    let share = owned(&app, &id, &who)?;
+    let (_, _, doc) = current(&app, &share)?;
+    Ok(Json(doc))
+}
+
 pub async fn share_detail(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let who = signed_in(&app, &headers).await?;
     let share = owned(&app, &id, &who)?;
@@ -502,6 +516,8 @@ pub async fn remove_invite(State(app): S, Path((id, raw_email)): Path<(String, S
 pub struct ListQuery {
     scope: String,
     #[serde(default)]
+    board_id: Option<String>,
+    #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
@@ -524,6 +540,7 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
     let cursor = q.cursor.as_deref().map(decode_cursor).transpose()?;
     let scope = who.scope();
     let mut rows = match q.scope.as_str() {
+        "mine" if q.board_id.is_some() => app.db.share_of_board(&scope, q.board_id.as_deref().unwrap_or_default())?.into_iter().collect(),
         "mine" => app.db.mine(&scope, cursor.as_ref(), limit)?,
         "withMe" => app.db.with_me(&scope, who.email.as_deref(), who.tenant.as_deref(), cursor.as_ref(), limit)?,
         _ => return Err(ApiError::invalid("scope es «mine» o «withMe».")),
@@ -536,7 +553,7 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
     for s in &rows {
         let v = app.db.version(&s.id, s.version)?.ok_or_else(|| ApiError::internal("current version missing"))?;
         let role = if s.owner_scope == scope { Role::Propietario } else { Role::Lector };
-        items.push(json!({
+        let mut item = json!({
             "id": s.id,
             "url": app.config.share_url(&s.id),
             "title": s.title,
@@ -546,7 +563,11 @@ pub async fn list_shares(State(app): S, headers: HeaderMap, Query(q): Query<List
             "thumbnailUrl": thumbnail_url(s, &v),
             "access": { "general": s.access, "invites": app.db.invite_count(&s.id)? },
             "role": role,
-        }));
+        });
+        if role == Role::Propietario {
+            item["boardId"] = s.board_id.clone().into();
+        }
+        items.push(item);
     }
     Ok(Json(json!({ "items": items, "nextCursor": next.flatten() })))
 }
@@ -572,6 +593,24 @@ fn current(app: &App, share: &Share) -> ApiResult<(Version, document::Board, Val
     Ok((v, board, doc))
 }
 
+const VIEWER_QUERY_FIELDS: [&str; 4] = ["kind", "title", "refresh", "paused"];
+
+/// The document without what only the server needs to run it: statements, paths,
+/// parameter values and connection ids. `connectionId` is empty and `parameters` an empty list.
+pub fn viewer_board(doc: &Value) -> Value {
+    let mut out = doc.clone();
+    if let Some(queries) = out.get_mut("queries").and_then(Value::as_object_mut) {
+        for q in queries.values_mut() {
+            let Some(fields) = q.as_object() else { continue };
+            let mut kept: serde_json::Map<String, Value> = fields.iter().filter(|(k, _)| VIEWER_QUERY_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+            kept.insert("connectionId".into(), "".into());
+            kept.insert("parameters".into(), json!([]));
+            *q = Value::Object(kept);
+        }
+    }
+    out
+}
+
 pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let share = share_or_404(&app, &id)?;
     let (who, role) = viewer(&app, &headers, &share).await?;
@@ -586,10 +625,38 @@ pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> 
         "updatedAt": share.updated_at,
         "access": share.access,
         "role": role,
-        "board": doc,
+        "board": viewer_board(&doc),
         "mapboxToken": mapbox,
         "thumbnailUrl": thumbnail_url(&share, &v),
     })))
+}
+
+/// `/<shareId>` of the web viewer: its `index.html` with Mapbox in the policy only when the board shows Mapbox tiles.
+/// Other single-segment paths are files of the bundle.
+pub async fn viewer_page(State(app): S, Path(id): Path<String>, req: axum::extract::Request) -> Response {
+    use tower::ServiceExt;
+    let Some(dir) = app.config.static_dir.clone() else { return ApiError::not_found().into_response() };
+    if !is_share_id(&id) {
+        let spa = tower_http::services::ServeDir::new(&dir).fallback(tower_http::services::ServeFile::new(dir.join("index.html")));
+        let mut res = spa.oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
+        if let Ok(v) = HeaderValue::from_str(&app.config.viewer_policy(false)) {
+            res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
+        }
+        return res;
+    }
+    let mapbox = share_or_404(&app, &id)
+        .ok()
+        .and_then(|s| current(&app, &s).ok().map(|(_, board, _)| (s, board)))
+        .is_some_and(|(s, board)| board.has_map && app.store.mapbox_token(&s.owner_scope).ok().flatten().is_some());
+    let Ok(html) = tokio::fs::read(dir.join("index.html")).await else { return ApiError::not_found().into_response() };
+    let mut res = html.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Ok(v) = HeaderValue::from_str(&app.config.viewer_policy(mapbox)) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    res
 }
 
 fn image(bytes: Vec<u8>, ext: &str, cache: &'static str) -> Response {

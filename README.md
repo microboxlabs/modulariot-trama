@@ -44,7 +44,8 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_CORS_ORIGINS` | none | Allowed browser origins, comma separated. |
 | `TRAMA_ALLOW_NETWORKS` | none | CIDR ranges uploaded connections may reach although private. |
 | `TRAMA_STATIC_DIR` | none | Web viewer bundle; `/<shareId>` serves its `index.html`. |
-| `TRAMA_VIEWER_CSP` | strict default | Content-Security-Policy of viewer pages. |
+| `TRAMA_OIDC_VIEWER_CLIENT_ID`, `TRAMA_OIDC_VIEWER_SCOPE` | none, `openid profile email` | Public client the web viewer signs in with (Authorization Code with PKCE). |
+| `TRAMA_VIEWER_CSP` | computed per page | Replaces the viewer pages' Content-Security-Policy. |
 | `TRAMA_KEEP_VERSIONS` | `5` | Versions kept per share. |
 | `TRAMA_VIEWER_GRACE_SECONDS` | `30` | Queries keep running this long after the last viewer leaves. |
 | `TRAMA_MAX_RUNNING` | `32` | Query runs at once. |

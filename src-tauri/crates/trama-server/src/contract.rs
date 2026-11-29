@@ -13,6 +13,7 @@ pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("POST", "/api/shares", "session"),
     ("GET", "/api/shares", "session"),
     ("GET", "/api/shares/{id}", "owner"),
+    ("GET", "/api/shares/{id}/board", "owner"),
     ("POST", "/api/shares/{id}/versions", "owner"),
     ("PATCH", "/api/shares/{id}/access", "owner"),
     ("POST", "/api/shares/{id}/invites", "owner"),

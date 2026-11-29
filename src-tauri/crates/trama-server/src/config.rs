@@ -50,6 +50,13 @@ pub struct Config {
     #[arg(long, env = "TRAMA_OIDC_NAME_CLAIM", default_value = "name")]
     pub name_claim: String,
 
+    /// Public client id the web viewer signs in with (Authorization Code with PKCE at the issuer).
+    #[arg(long, env = "TRAMA_OIDC_VIEWER_CLIENT_ID")]
+    pub viewer_client_id: Option<String>,
+
+    #[arg(long, env = "TRAMA_OIDC_VIEWER_SCOPE", default_value = "openid profile email")]
+    pub viewer_scope: String,
+
     #[arg(long, env = "TRAMA_OIDC_LEEWAY_SECONDS", default_value_t = 60)]
     pub leeway_seconds: u64,
 
@@ -69,13 +76,9 @@ pub struct Config {
     #[arg(long, env = "TRAMA_STATIC_DIR")]
     pub static_dir: Option<PathBuf>,
 
-    /// Content-Security-Policy of the web viewer pages.
-    #[arg(
-        long,
-        env = "TRAMA_VIEWER_CSP",
-        default_value = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.mapbox.com; connect-src 'self' https://*.mapbox.com https://events.mapbox.com; worker-src blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-    )]
-    pub viewer_csp: String,
+    /// Content-Security-Policy of every web viewer page instead of the computed one.
+    #[arg(long, env = "TRAMA_VIEWER_CSP")]
+    pub viewer_csp: Option<String>,
 
     #[arg(long, env = "TRAMA_KEEP_VERSIONS", default_value_t = 5)]
     pub keep_versions: u32,
@@ -105,6 +108,14 @@ pub struct Config {
     pub log_format: String,
 }
 
+const MAPBOX_CONNECT: [&str; 3] = ["https://api.mapbox.com", "https://*.tiles.mapbox.com", "https://events.mapbox.com"];
+
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split('/').next().filter(|h| !h.is_empty())?;
+    Some(format!("{scheme}://{host}"))
+}
+
 impl Config {
     pub fn grace(&self) -> Duration {
         Duration::from_secs(self.viewer_grace_seconds)
@@ -125,6 +136,31 @@ impl Config {
     /// A configuration for tests and embedding, with every default.
     pub fn defaults(data_dir: PathBuf) -> Self {
         Self::parse_from(["trama-server", "--data-dir", data_dir.to_str().unwrap_or(".")])
+    }
+
+    /// The viewer page's Content-Security-Policy: the issuer for sign-in when configured, Mapbox only for boards that show its tiles.
+    pub fn viewer_policy(&self, mapbox: bool) -> String {
+        if let Some(csp) = &self.viewer_csp {
+            return csp.clone();
+        }
+        let mut connect = vec!["'self'".to_string()];
+        if self.viewer_client_id.is_some() {
+            if let Some(origin) = self.oidc_issuer.as_deref().and_then(origin_of) {
+                connect.push(origin);
+            }
+        }
+        let mut img = vec!["'self'", "blob:", "data:"];
+        let mut worker = "'none'";
+        if mapbox {
+            connect.extend(MAPBOX_CONNECT.iter().map(|s| s.to_string()));
+            img.push("https://api.mapbox.com");
+            worker = "blob:";
+        }
+        format!(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src {}; connect-src {}; font-src 'self'; worker-src {worker}; child-src {worker}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            img.join(" "),
+            connect.join(" ")
+        )
     }
 
     pub fn share_url(&self, id: &str) -> String {

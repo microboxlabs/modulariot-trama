@@ -82,6 +82,7 @@ export const ENDPOINTS: Endpoint[] = [
   { method: "POST", path: "/api/shares", auth: "session" },
   { method: "GET", path: "/api/shares", auth: "session" },
   { method: "GET", path: "/api/shares/{id}", auth: "owner" },
+  { method: "GET", path: "/api/shares/{id}/board", auth: "owner" },
   { method: "POST", path: "/api/shares/{id}/versions", auth: "owner" },
   { method: "PATCH", path: "/api/shares/{id}/access", auth: "owner" },
   { method: "POST", path: "/api/shares/{id}/invites", auth: "owner" },
@@ -108,9 +109,18 @@ export interface Identity {
   name: string;
 }
 
+/** Where the web viewer signs in: Authorization Code with PKCE at `issuer`. */
+export interface LoginConfig {
+  issuer: string;
+  clientId: string;
+  audience: string | null;
+  scope: string;
+}
+
 export interface Info {
   publicBaseUrl: string;
   devAuth: boolean;
+  login: LoginConfig | null;
   generalAccess: GeneralAccess[];
   roles: InviteRole[];
   limits: typeof LIMITS & { keepVersions: number; viewerGraceSeconds: number; writesPerMinute: number; requestsPerSecondPerIp: number };
@@ -195,6 +205,8 @@ export type ListScope = "mine" | "withMe";
 
 export interface ShareListItem {
   id: string;
+  /** Only on the owner's items (`scope=mine`). */
+  boardId?: string;
   url: string;
   title: string;
   owner: Person;
@@ -234,6 +246,7 @@ export interface View {
   updatedAt: string;
   access: GeneralAccess;
   role: ViewerRole;
+  /** Queries without `statement`, `path`, parameter values or connection: `connectionId` is "" and `parameters` []. */
   board: BoardDoc;
   /** Public Mapbox token of the owner when the board has a map view; restrict it to the viewer origin. */
   mapboxToken: string | null;

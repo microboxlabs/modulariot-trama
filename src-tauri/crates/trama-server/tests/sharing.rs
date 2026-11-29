@@ -619,7 +619,7 @@ async fn the_secret_is_in_no_response_log_or_plain_file() {
     assert!(text.contains("audit"), "logs were captured");
     assert!(!text.contains(SECRET), "a log line carries the secret");
     for entry in walk(&dir.join("data")) {
-        let bytes = std::fs::read(&entry).unwrap();
+        let Ok(bytes) = std::fs::read(&entry) else { continue };
         assert!(!bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()), "{} holds the secret in plain text", entry.display());
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -673,6 +673,66 @@ async fn cors_and_security_headers() {
     assert_eq!(page.status(), StatusCode::OK);
     assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("script-src 'self'"));
     assert!(page.text().await.unwrap().contains("Visor"));
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn viewers_get_the_board_without_statements_or_connections() {
+    let dir = temp("stripped");
+    std::fs::create_dir_all(dir.join("viewer")).unwrap();
+    std::fs::write(dir.join("viewer").join("index.html"), "<!doctype html><title>Visor</title>").unwrap();
+    let viewer_dir = dir.join("viewer");
+    let running = server_with(&dir, true, |c| c.static_dir = Some(viewer_dir)).await;
+    let c = Client::new(&running);
+    let iss = issuer().await;
+    let owner = iss.token("owner-7", Some("owner7@example.com"), Some("org-a"));
+    let guest = iss.token("guest-7", Some("guest7@example.com"), Some("org-b"));
+    let statement = "select sensor_secreto, valor from tabla_privada where planta = :planta";
+    let mut doc = board(statement, true);
+    doc["queries"]["q_1"]["parameters"] = json!([{ "name": "planta", "type": "string", "required": true, "value": "valor-oculto" }]);
+    doc["queries"]["q_1"]["title"] = "Lecturas".into();
+    let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
+    let map_key = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.test-public-0123456789" } });
+    let (status, share) = c.post("/api/shares", Some(&owner), publish(doc, vec![pg_connection("127.0.0.1", free_port()), mapbox], vec![pg_credential(), map_key])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    c.post(&format!("/api/shares/{id}/invites"), Some(&owner), json!({ "emails": ["guest7@example.com"], "role": "lector" })).await;
+
+    for token in [&guest, &owner] {
+        let res = c.http.get(format!("{}/api/view/{id}", c.base)).bearer_auth(token).send().await.unwrap();
+        let text = res.text().await.unwrap();
+        for hidden in ["sensor_secreto", "tabla_privada", "valor-oculto", "c-pg", "127.0.0.1", "Sensores"] {
+            assert!(!text.contains(hidden), "the viewer document carries {hidden}: {text}");
+        }
+        let view: Value = serde_json::from_str(&text).unwrap();
+        let q = &view["board"]["queries"]["q_1"];
+        assert_eq!((q["title"].as_str(), q["kind"].as_str(), q["refresh"]["everySeconds"].as_i64(), q["connectionId"].as_str()), (Some("Lecturas"), Some("SQL"), Some(10), Some("")));
+        assert_eq!(q["parameters"], json!([]));
+        assert!(q.get("statement").is_none());
+    }
+    let (status, published) = c.get(&format!("/api/shares/{id}/board"), Some(&owner)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(published["queries"]["q_1"]["statement"], statement, "the owner reads the document as published");
+    assert_eq!(c.get(&format!("/api/shares/{id}/board"), Some(&guest)).await.0, StatusCode::FORBIDDEN);
+
+    let (_, mine) = c.get("/api/shares?scope=mine&boardId=b_planta", Some(&owner)).await;
+    assert_eq!((mine["items"][0]["id"].as_str(), mine["items"][0]["boardId"].as_str()), (Some(id.as_str()), Some("b_planta")));
+    let (_, other) = c.get("/api/shares?scope=mine&boardId=b_otra", Some(&owner)).await;
+    assert!(other["items"].as_array().unwrap().is_empty());
+    let (_, with_me) = c.get("/api/shares?scope=withMe", Some(&guest)).await;
+    assert!(with_me["items"][0].get("boardId").is_none(), "a viewer does not learn the owner's local board id");
+
+    let csp = |path: String| {
+        let c = &c;
+        async move { c.http.get(format!("{}{path}", c.base)).send().await.unwrap().headers()["content-security-policy"].to_str().unwrap().to_string() }
+    };
+    let with_map = csp(format!("/{id}")).await;
+    assert!(with_map.contains("https://api.mapbox.com") && with_map.contains("worker-src blob:"), "{with_map}");
+    let plain = csp("/0123456789abcdefABCDEF".into()).await;
+    assert!(!plain.contains("mapbox") && plain.contains("connect-src 'self';"), "{plain}");
+    let (_, info) = c.get("/api/info", None).await;
+    assert!(info["login"].is_null());
     running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }

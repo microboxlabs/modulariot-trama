@@ -52,12 +52,13 @@ On an `enlace` share a missing, expired or invalid token reads as no session. On
 | Method and path | Auth | Success |
 | --- | --- | --- |
 | `GET /healthz` | none | `200 {"status":"ok"}` |
-| `GET /api/info` | none | `200 Info` |
+| `GET /api/info` | none | `200 Info`. `login` is `{issuer, clientId, audience, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. |
 | `GET /api/me` | session | `200 Identity` |
 | `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |
 | `POST /api/shares` | session | `201 ShareDetail` |
 | `GET /api/shares?scope=mine\|withMe&cursor=&limit=` | session | `200 SharePage` |
 | `GET /api/shares/{id}` | owner | `200 ShareDetail` |
+| `GET /api/shares/{id}/board` | owner | `200` the current version's document as published |
 | `POST /api/shares/{id}/versions` | owner | `201 ShareDetail` |
 | `PATCH /api/shares/{id}/access` | owner | `200 ShareDetail` |
 | `POST /api/shares/{id}/invites` | owner | `200 ShareDetail` |
@@ -118,10 +119,11 @@ Secrets travel only in this request body. No endpoint returns them, and they are
 | Query | Rule |
 | --- | --- |
 | `scope` | `mine`: shares this user published. `withMe`: others' shares that invite this user's verified email, or that are `organizacion`/`enlace` in this user's tenant. |
+| `boardId` | With `mine`: only the share of this local board id (zero or one item, no cursor). |
 | `limit` | 1 to 100, default 20. |
 | `cursor` | `nextCursor` of the previous page. |
 
-Ordered by `updatedAt`, newest first.
+Ordered by `updatedAt`, newest first. Items of `mine` carry `boardId`; items of `withMe` do not.
 
 ### `PATCH /api/shares/{id}/access`, invites
 
@@ -133,7 +135,9 @@ Ends open streams (`revoked`, reason `unpublished`), deletes the share, its vers
 
 ### `GET /api/view/{id}`
 
-Returns `View`: the current document as published (statements and connection ids included; no connection detail), the owner's name, the viewer's role, and `mapboxToken` when the board has a map view. The Mapbox token is public by design: restrict it in Mapbox to the viewer origin. Each call is recorded as a `view`.
+Returns `View`: the current document for viewers, the owner's name, the viewer's role, and `mapboxToken` when the board has a map view. The Mapbox token is public by design: restrict it in Mapbox to the viewer origin. Each call is recorded as a `view`.
+
+The document keeps nodes, edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
 
 Images and the thumbnail need the same access. Fetch them with the `Authorization` header and show them through a blob URL. Assets answer only names the current version uses.
 
@@ -191,7 +195,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 
 | Header | Value |
 | --- | --- |
-| `Content-Security-Policy` | API: `default-src 'none'; frame-ancestors 'none'; sandbox`. Viewer pages: `TRAMA_VIEWER_CSP`. Images: `default-src 'none'; style-src 'unsafe-inline'; sandbox`. |
+| `Content-Security-Policy` | API: `default-src 'none'; frame-ancestors 'none'; sandbox`. Images: `default-src 'none'; style-src 'unsafe-inline'; sandbox`. Viewer pages: `TRAMA_VIEWER_CSP` when set; otherwise `'self'` for scripts, styles (plus inline), fonts and requests, `blob:` and `data:` images, no workers; the issuer origin in `connect-src` when the viewer signs in; Mapbox hosts and `blob:` workers only on `/<shareId>` pages whose board has a map view and whose owner has a Mapbox token. |
 | `Cache-Control` | API `no-store`; images `private, max-age=3600`; thumbnails `private, no-cache`. |
 | CORS | Only origins in `TRAMA_CORS_ORIGINS`; methods GET, POST, PUT, PATCH, DELETE; headers `authorization`, `content-type`; no cookies. |
 | Others | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, HSTS when the public URL is https. |
