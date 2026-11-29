@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { Reading } from "../../live/data";
 
-export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "end" | "lat" | "lon" | "heading";
+export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "end" | "lat" | "lon" | "heading" | "name";
 
 export interface RoleDef {
   id: RoleId;
@@ -42,8 +42,11 @@ export interface Frame {
   underlay?: Underlay;
 }
 
-/** `tiles`: the map's box and a projection of longitude and latitude, in node-local units. `no_token`: tiles were asked for and no token exists. */
-export type Underlay = { kind: "tiles"; box: { x: number; y: number; w: number; h: number }; project(lonLat: [number, number]): [number, number] } | { kind: "no_token" };
+/**
+ * `tiles`: the map's box and a projection of longitude and latitude, in node-local units; `follow` is false
+ * while the person moved the map, so it does not follow the view's camera. `no_token`: tiles were asked for and no token exists.
+ */
+export type Underlay = { kind: "tiles"; box: { x: number; y: number; w: number; h: number }; project(lonLat: [number, number]): [number, number]; follow?: boolean } | { kind: "no_token" };
 
 /** Something a click on a view asks the app to do outside the canvas. */
 export type NodeAction =
@@ -51,7 +54,33 @@ export type NodeAction =
   | { kind: "copy"; text: string }
   | { kind: "attach_row"; column: string; key: string }
   | { kind: "open_connections" }
-  | { kind: "menu"; items: { label: string; action: NodeAction | null; hint?: string }[] };
+  | { kind: "menu"; items: { label: string; action: NodeAction | null; hint?: string }[] }
+  /** Open the detail card of a mark, or close it with null. */
+  | { kind: "detail"; key: string | null }
+  /** A list card of overlapping marks to choose one from. */
+  | { kind: "pick"; keys: string[] };
+
+/** One line of a detail card; `color` tints a pill of the value. */
+export interface DetailRow {
+  label: string;
+  value: string;
+  /** Full text, such as the absolute time of a relative one. */
+  title?: string;
+  color?: string;
+}
+
+/** What a detail card shows of one mark. */
+export interface DetailCard {
+  key: string;
+  title: string;
+  state: { label: string; color: string } | null;
+  rows: DetailRow[];
+  /** The mark is no longer in the reading; the rows are its last ones. */
+  gone: boolean;
+  actions: { label: string; action: NodeAction | null; hint?: string }[];
+  /** Another query of the board to run for this mark with its key as the parameter. */
+  lookup: { query: string; parameter: string } | null;
+}
 
 /**
  * What the registry knows of a kind before its drawing code loads: enough to
@@ -99,4 +128,10 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   camera?(model: M): [number, number, number, number] | null;
   /** One line of text describing what the node shows, for the agent and assistive tech. */
   summary(model: M, spec: S): string;
+  /** Marks mark `key` as selected, or clears the selection with null. */
+  select?(model: M, spec: S, key: string | null): void;
+  /** What the detail card of mark `key` shows; null when the model never had it. `now` is epoch ms. */
+  detail?(model: M, spec: S, key: string, o: { edit: boolean; now: number }): DetailCard | null;
+  /** Where mark `key` was drawn in the last frame, in frame units; null when it was not drawn. */
+  anchor?(model: M, key: string): { x: number; y: number } | null;
 }

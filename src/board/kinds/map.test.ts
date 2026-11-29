@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
-import { kind as map, MAX_UNITS, type MapSpec } from "./map";
+import { kind as map, MAX_UNITS, overlaps, type MapSpec } from "./map";
 import { parseSpec } from "./index";
 import type { Frame } from "./types";
 
@@ -14,7 +14,8 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
-  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, ...over,
+  name: null,
+  label: "", unit: "", decimals: null, rules: [], states: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null }, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -137,5 +138,106 @@ describe("map", () => {
     map.draw(fakeCtx(), m, s, frame());
     expect(m.hint).toBeNull();
     expect(map.click!(m, s, frame(), p)).toBe(false);
+  });
+
+  it("opens a unit's card on click, selects it and centres the camera on it", () => {
+    const s = spec({ state: "e", value: "v", unit: "km/h" });
+    const m = map.update(null, reading([at("A", -33, -70, { e: "en ruta", v: "42.5" }), at("B", -34, -71, { e: "aviso", v: "10" })]), s, 0);
+    map.draw(fakeCtx(), m, s, frame());
+    const a = m.drawn.find((d) => d.key === "A")!;
+    expect(map.click!(m, s, frame(), { x: a.x + 2, y: a.y })).toEqual({ kind: "detail", key: "A" });
+    expect(m.sel).toBe("A");
+    expect(map.anchor!(m, "A")).toEqual({ x: a.x, y: a.y });
+    const [w, so, e, n] = map.camera!(m)!;
+    expect(n - so).toBeCloseTo(0.06, 3);
+    expect((w + e) / 2).toBeCloseTo(-70, 3);
+    map.select!(m, s, null);
+    expect(m.sel).toBeNull();
+    expect(map.camera!(m)![3] - map.camera!(m)![1]).toBeGreaterThan(1);
+  });
+
+  it("lists the row's columns on the card with the table's formatting", () => {
+    const s = spec({ state: "e", value: "v", unit: "km/h", time: "ts", formats: [{ column: "v", rules: [{ min: 40, max: null, state: "critico" }], display: "bar", tone: false }] });
+    const now = Date.parse("2026-11-29T10:05:00Z");
+    const m = map.update(null, reading([at("A", -33, -70, { e: "en ruta", v: "42.5", ts: "2026-11-29T10:03:00Z", prov: "GPS-1" })]), s, 0);
+    const card = map.detail!(m, s, "A", { edit: false, now })!;
+    expect(card.title).toBe("A");
+    expect(card.state?.label).toBe("en ruta");
+    expect(card.rows.map((r) => r.label)).toEqual(["v", "ts", "prov"]);
+    expect(card.rows[1]).toMatchObject({ value: "hace 2 min" });
+    expect(card.rows[1].title).toBeTruthy();
+    expect(card.rows[0]).toMatchObject({ value: "42,5 km/h", title: "Crítico" });
+    expect(card.rows[0].color).toBeTruthy();
+    const named = map.detail!(m, spec({ ...s, name: "prov", detail: { columns: ["u", "lat"], lookup: null } }), "A", { edit: false, now })!;
+    expect(named.title).toBe("GPS-1");
+    expect(named.rows.map((r) => [r.label, r.value])).toEqual([["u", "A"], ["lat", "−33"]]);
+  });
+
+  it("keeps a unit's last facts and marks them gone once it leaves the data", () => {
+    const m = map.update(null, reading([at("A", -33, -70), at("B", -34, -71)]), spec(), 0);
+    map.select!(m, spec(), "B");
+    map.update(m, reading([at("A", -33, -70)]), spec(), 10);
+    expect(map.detail!(m, spec(), "B", { edit: false, now: 0 })!.gone).toBe(true);
+    expect(map.detail!(m, spec(), "Z", { edit: false, now: 0 })).toBeNull();
+  });
+
+  it("offers the spec's actions on the card and attaching the unit while editing", () => {
+    const s = spec({ actions: [{ label: "Abrir ficha", kind: "open_url", url: "https://example.com/u/{u}" }, { label: "Copiar", kind: "copy", text: "{u} {falta}" }] });
+    const m = map.update(null, reading([at("U 1", -33, -70)]), s, 0);
+    const view = map.detail!(m, s, "U 1", { edit: false, now: 0 })!;
+    expect(view.actions.map((a) => a.action)).toEqual([{ kind: "open_url", url: "https://example.com/u/U%201" }, null]);
+    const edit = map.detail!(m, s, "U 1", { edit: true, now: 0 })!;
+    expect(edit.actions.at(-1)).toEqual({ label: "Agregar a la conversación", action: { kind: "attach_row", column: "u", key: "U 1" } });
+    expect("problem" in parseSpec("map", { key: "u", lat: "lat", lon: "lon", actions: [{ label: "x", kind: "open_url", url: "javascript:alert(1)" }] })).toBe(true);
+  });
+
+  it("maps state values to states, greys units without signal and draws them under flagged ones", () => {
+    const s = spec({ state: "e", states: [{ value: "sin señal", state: "inactivo" }, { value: "detenido", state: "ok" }] });
+    const m = map.update(null, reading([at("A", -33, -70, { e: "sin señal" }), at("B", -33, -70, { e: "detenido" }), at("C", -33, -70, { e: "alarma" })]), s, 0);
+    expect([..."ABC"].map((k) => m.ents.get(k)!.state)).toEqual(["inactivo", "ok", "critico"]);
+    expect(map.update(null, reading([at("A", -33, -70, { e: "sin señal" })]), spec({ state: "e" }), 0).ents.get("A")!.state).toBe("critico");
+    map.draw(fakeCtx(), m, s, frame());
+    expect(m.bubbles.map((b) => b.keys)).toEqual([["C", "B", "A"]]);
+    expect(map.detail!(m, s, "A", { edit: false, now: 0 })!.state?.label).toBe("sin señal");
+    expect(map.summary(m, s)).toMatch(/1 en crítico, 1 sin señal/);
+  });
+
+  it("groups marks that overlap on screen, worst first", () => {
+    const pts = [
+      { key: "a", x: 0, y: 0, rank: 1 }, { key: "b", x: 5, y: 0, rank: 3 }, { key: "c", x: 9, y: 0, rank: 1 },
+      { key: "d", x: 100, y: 100, rank: 1 }, { key: "e", x: 300, y: 0, rank: 2 }, { key: "f", x: 303, y: 2, rank: 2 },
+    ];
+    expect(overlaps(pts, 8)).toEqual([["b", "a", "c"], ["e", "f"]]);
+    expect(overlaps(pts.slice(3, 4), 8)).toEqual([]);
+  });
+
+  it("folds overlapping units into a bubble that zooms to them or lists them", () => {
+    const s = spec({ state: "e" });
+    const rows = [at("A", -33, -70, { e: "ok" }), at("B", -33.0005, -70.0005, { e: "crítico" }), at("C", -34, -71, { e: "ok" })];
+    const m = map.update(null, reading(rows), s, 0);
+    map.draw(fakeCtx(), m, s, frame({ reduced: true }));
+    expect(m.bubbles.map((b) => b.keys)).toEqual([["B", "A"]]);
+    expect(m.drawn.map((d) => d.key)).toEqual(["C"]);
+    const b = m.bubbles[0];
+    expect(map.anchor!(m, "A")).toEqual({ x: b.x, y: b.y });
+    expect(map.hit(m, s, frame(), b)).toBe("\u0000bubble:B");
+    expect(map.click!(m, s, frame(), b)).toBe(true);
+    const [, so, , n] = map.camera!(m)!;
+    expect(n - so).toBeCloseTo(0.02, 3);
+    const project = ([lon, lat]: [number, number]): [number, number] => [100 + lon, 100 + lat];
+    const tiles = (follow: boolean) => frame({ reduced: true, underlay: { kind: "tiles", box: { x: 0, y: 32, w: 560, h: 348 }, project, follow } });
+    const t = map.update(null, reading(rows), s, 0);
+    map.draw(fakeCtx(), t, s, tiles(false));
+    expect(map.click!(t, s, tiles(false), t.bubbles[0])).toEqual({ kind: "pick", keys: ["B", "A", "C"] });
+    const same = map.update(null, reading([at("A", -33, -70), at("B", -33, -70)]), spec(), 0);
+    map.draw(fakeCtx(), same, spec(), frame({ reduced: true }));
+    expect(map.click!(same, spec(), frame(), same.bubbles[0])).toEqual({ kind: "pick", keys: ["A", "B"] });
+  });
+
+  it("fades units into a bubble and stops drawing once it settles", () => {
+    const s = spec();
+    const m = map.update(null, reading([at("A", -33, -70), at("B", -33, -70)]), s, 0);
+    expect(map.draw(fakeCtx(), m, s, frame({ t: 100 }))).toBe(true);
+    expect(map.draw(fakeCtx(), m, s, frame({ t: 101 }))).toBe(false);
   });
 });

@@ -48,6 +48,7 @@ pub fn run() {
             app.manage(attachments::Attachments::default());
             app.manage(dashboard::Dashboard::default());
             app.manage(live::Live::start(app.handle())?);
+            app.manage(live::Lookups::default());
             if let Err(e) = mcp::host::start(app.handle()) {
                 eprintln!("Trama MCP host did not start: {e}");
             }
@@ -126,7 +127,9 @@ pub fn run() {
             sharing::share_publish,
             live::live_watch,
             live::live_refresh,
-            live::live_read
+            live::live_read,
+            live::live_lookup,
+            live::live_lookup_cancel
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");

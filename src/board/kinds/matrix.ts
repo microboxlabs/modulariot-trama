@@ -2,7 +2,7 @@ import { easeCubicInOut } from "d3-ease";
 import { interpolateRgb } from "d3-interpolate";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
-import { OTHERS, sequential, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
+import { OTHERS, sequential, SEVERITY, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, fit, font, haloText, legend, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
 import { info, type MatrixSpec } from "./matrix.info";
@@ -70,7 +70,7 @@ interface Entity {
 const byName = (a: string, b: string) => a.localeCompare(b, "es", { numeric: true });
 
 function stateOf(row: Row, value: number | null, s: MatrixSpec): State | null {
-  return stateOfValue(value, s.rules) ?? (s.state ? stateOfText(row[s.state]) : null);
+  return stateOfValue(value, s.rules) ?? (s.state ? stateOfText(row[s.state], s.states) : null);
 }
 
 /** One entity per key, the latest row by time when `time` is set, else the last row. */
@@ -100,6 +100,7 @@ function foldGroups(list: Entity[]): void {
 function colorOf(m: MatrixModel, c: Pick<Cell, "state" | "value">): string {
   if (m.stateful) {
     if (c.state === "ok") return withAlpha(stateColor("ok"), 0.3);
+    if (c.state === "inactivo") return withAlpha(stateColor("inactivo"), 0.45);
     if (c.state) return stateColor(c.state);
     return `rgba(${THEME.strokeRgb},0.14)`;
   }
@@ -424,10 +425,11 @@ interface Counts {
   critico: number;
   aviso: number;
   ok: number;
+  inactivo: number;
 }
 
 function countsOf(cells: Iterable<Cell>): Counts {
-  const n: Counts = { critico: 0, aviso: 0, ok: 0 };
+  const n: Counts = { critico: 0, aviso: 0, ok: 0, inactivo: 0 };
   for (const c of cells) if (c.goneAt === null && c.state) n[c.state]++;
   return n;
 }
@@ -481,7 +483,7 @@ function drawLabels(ctx: CanvasRenderingContext2D, m: MatrixModel, L: Layout, f:
 
 function stateItems(m: MatrixModel) {
   const n = countsOf(m.cells.values());
-  return (["critico", "aviso", "ok"] as const).filter((s) => n[s] > 0).map((s) => ({ label: `${STATE_LABEL[s]} ${num(n[s])}`, color: colorOf(m, { state: s, value: null }) }));
+  return (["critico", "aviso", "ok", "inactivo"] as const).filter((s) => n[s] > 0).map((s) => ({ label: `${STATE_LABEL[s]} ${num(n[s])}`, color: colorOf(m, { state: s, value: null }) }));
 }
 
 function drawHead(ctx: CanvasRenderingContext2D, m: MatrixModel, s: MatrixSpec, f: Frame) {
@@ -615,9 +617,9 @@ function summary(m: MatrixModel, s: MatrixSpec): string {
   const inGroups = groups ? " en " + groups + " grupos" : "";
   const parts = [`${num(live.length)} elementos${inGroups}`];
   const n = countsOf(live);
-  const states = (["critico", "aviso", "ok"] as const).filter((st) => n[st]).map((st) => `${num(n[st])} en ${STATE_LABEL[st].toLowerCase()}`);
+  const states = (["critico", "aviso", "ok", "inactivo"] as const).filter((st) => n[st]).map((st) => (st === "inactivo" ? `${num(n[st])} sin señal` : `${num(n[st])} en ${STATE_LABEL[st].toLowerCase()}`));
   if (states.length) parts.push(states.join(", "));
-  const rank = (c: Cell) => ({ critico: 2, aviso: 1, ok: 0 })[c.state ?? "ok"];
+  const rank = (c: Cell) => SEVERITY[c.state ?? "ok"];
   const worst = live.filter((c) => c.state === "critico" || c.state === "aviso").sort((a, b) => rank(b) - rank(a) || (b.value ?? 0) - (a.value ?? 0)).slice(0, 3);
   const label = (c: Cell) => (c.value === null ? c.key : `${c.key} (${withUnit(num(c.value, m.decimals), s.unit)})`);
   if (worst.length) parts.push(`peores: ${worst.map(label).join(", ")}`);
@@ -644,7 +646,7 @@ export const kind: LiveKind<MatrixSpec, MatrixModel> = {
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
-    spec: { key: "equipo", value: "carga", state: "estado", category: "zona", time: null, label: "Equipos por zona", unit: "%", decimals: null, rules: [] },
+    spec: { key: "equipo", value: "carga", state: "estado", category: "zona", time: null, label: "Equipos por zona", unit: "%", decimals: null, rules: [], states: [] },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;

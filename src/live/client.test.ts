@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyBoard, type BoardDoc } from "../board/document";
 import type { Connection } from "../dashboard/server";
-import { failureMessage, LiveClient, queryKey, runText, shownStatus, type LiveTransport, type LiveUpdate, type WatchRequest } from "./client";
+import { failureMessage, LiveClient, queryKey, runText, shownStatus, type LiveTransport, type LiveUpdate, type LookupRequest, type WatchRequest } from "./client";
 
 function fake() {
   const requests: WatchRequest[] = [];
@@ -125,5 +125,37 @@ describe("LiveClient", () => {
     expect(shownStatus(s, at + 20_000)).toBe("vivo");
     expect(shownStatus(s, at + 31_000)).toBe("atrasado");
     expect(shownStatus(undefined)).toBe("cargando");
+  });
+
+  it("runs a lookup with one parameter bound to the key, reuses it briefly and keeps the stored value", async () => {
+    const f = fake();
+    const asked: LookupRequest[] = [];
+    f.transport.lookup = async (r) => (asked.push(r), { columns: ["modelo"], row: { modelo: "Furgón" }, at: "" });
+    const live = LiveClient.create(f.transport, async () => CONNECTIONS);
+    const doc = board();
+    live.setDoc(doc);
+    const signal = new AbortController().signal;
+    expect((await live.lookup("q1", "a", "n_map", "C-201", signal)).row).toEqual({ modelo: "Furgón" });
+    await live.lookup("q1", "a", "n_map", "C-201", signal);
+    await live.lookup("q1", "a", "n_map", "C-202", signal);
+    expect(asked.map((r) => r.key)).toEqual(["C-201", "C-202"]);
+    expect(asked[0]).toMatchObject({ nodeId: "n_map", parameter: "a", query: { connectionId: "c", statement: "select v from t", parameters: doc.queries.q1.parameters } });
+    expect(doc.queries.q1.parameters.find((p) => p.name === "a")?.value).toBe(1);
+    await expect(live.lookup("q1", "otro", "n_map", "C-201", signal)).rejects.toThrow(/otro/);
+    await expect(live.lookup("nada", "a", "n_map", "C-201", signal)).rejects.toThrow();
+    vi.advanceTimersByTime(31_000);
+    await live.lookup("q1", "a", "n_map", "C-201", signal);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("sends only the node and the key for a shared board", async () => {
+    const f = fake();
+    const asked: LookupRequest[] = [];
+    f.transport.lookup = async (r) => (asked.push(r), { columns: [], row: null, at: "" });
+    const live = LiveClient.create(f.transport, async () => [], { remote: true });
+    live.setDoc(board());
+    await live.lookup("q1", "a", "n_map", "C-201", new AbortController().signal);
+    expect(asked[0].query).toBeUndefined();
+    expect(asked[0]).toMatchObject({ nodeId: "n_map", key: "C-201" });
   });
 });

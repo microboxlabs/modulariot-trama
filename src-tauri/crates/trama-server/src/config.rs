@@ -171,6 +171,10 @@ pub struct Config {
     #[arg(long, env = "TRAMA_WRITES_PER_MINUTE", default_value_t = 60)]
     pub writes_per_minute: u32,
 
+    /// Map detail lookups per minute per viewer of a share (anonymous viewers of a link share count as one).
+    #[arg(long, env = "TRAMA_LOOKUPS_PER_MINUTE", default_value_t = 30)]
+    pub lookups_per_minute: u32,
+
     /// `text` or `json`.
     #[arg(long, env = "TRAMA_LOG_FORMAT", default_value = "text")]
     pub log_format: String,

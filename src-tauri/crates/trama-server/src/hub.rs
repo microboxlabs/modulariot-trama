@@ -10,7 +10,7 @@ use tokio::sync::broadcast;
 use trama_board::document::BoardQuery;
 use trama_board::live::cache::Cache;
 use trama_board::live::poller::Poller;
-use trama_board::live::{reading_of, BoardRef, Query, RunFuture, Sink, Source, Transport, Update, WatchRequest, Watched, MIN_INTERVAL_S};
+use trama_board::live::{reading_of, BoardRef, Query, Reading, RunFuture, Sink, Source, Transport, Update, WatchRequest, Watched, MIN_INTERVAL_S};
 
 pub const ACTOR: &str = "Compartir";
 const CHANNEL: usize = 256;
@@ -202,6 +202,20 @@ impl Hub {
             stop(share, &mut room);
             let _ = room.tx.send(Event::Revoked(reason));
         }
+    }
+
+    /// The latest reading of query `key` while viewers watch `version` of `share`.
+    pub fn latest(&self, share: &str, version: i64, key: &str) -> Option<Reading> {
+        let rooms = self.rooms();
+        let room = rooms.get(share).filter(|r| r.plan.version == version)?;
+        room.poller.as_ref()?.read(key)?.reading
+    }
+
+    /// A one-off run on the room's poller, so it shares its pools and limits; None without viewers of `version`.
+    pub fn lookup(&self, share: &str, version: i64, query: Query, timeout_seconds: u64) -> Option<RunFuture> {
+        let rooms = self.rooms();
+        let room = rooms.get(share).filter(|r| r.plan.version == version)?;
+        Some(room.poller.as_ref()?.lookup(query, board_ref(share, &room.plan), Some(timeout_seconds)))
     }
 
     /// Shares whose queries are running now.

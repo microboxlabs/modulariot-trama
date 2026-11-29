@@ -2,7 +2,7 @@
 // so each view can be watched changing between readings.
 
 type Row = Record<string, unknown>;
-export type Generator = (now: number) => Row[];
+export type Generator = (now: number, parameters?: Record<string, unknown>) => Row[];
 
 const STEP_MS = 10_000;
 
@@ -158,6 +158,18 @@ function onRoute(route: [number, number][], k: number): [number, number] {
   return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 }
 
+const PROVIDERS = ["GPS Norte", "Rastreo Sur", "Telemetría Andina"];
+const MODELS = ["Furgón 3,5 t", "Camión 10 t", "Tracto 28 t", "Camioneta 1 t"];
+
+/** The fact sheet of one vehicle of posiciones_flota, by its `unidad` parameter; none for other keys. */
+const fichas: Generator = (_now, parameters = {}) => {
+  const unidad = parameters.unidad;
+  const m = /^V-(\d{4})$/.exec(typeof unidad === "string" ? unidad : "");
+  const v = m ? Number(m[1]) - 1001 : -1;
+  if (v < 0 || v >= 500) return [];
+  return [{ unidad: `V-${1001 + v}`, modelo: MODELS[v % MODELS.length], anio: 2014 + (v % 11), patente: `TR${String(1000 + v * 7).slice(-4)}`, conductor: `Conductor ${1 + (v % 60)}` }];
+};
+
 /** 500 vehicles going back and forth on five invented routes; some stop, some lose signal. */
 const posiciones: Generator = (now) => {
   const i = stepOf(now);
@@ -173,7 +185,8 @@ const posiciones: Generator = (now) => {
     let estado = "en ruta";
     if (silent) estado = "sin señal";
     else if (stopped) estado = "detenido";
-    rows.push({ unidad: `V-${String(1001 + v)}`, lat: (lat + side).toFixed(5), lon: (lon + side * 0.6).toFixed(5), velocidad: stopped || silent ? 0 : Math.round(55 + 30 * Math.sin(i / 6 + v)), estado, ts: iso(silent ? i - 6 : i) });
+    const limite = [60, 80, 100, 120][v % 4];
+    rows.push({ unidad: `V-${String(1001 + v)}`, lat: (lat + side).toFixed(5), lon: (lon + side * 0.6).toFixed(5), velocidad: stopped || silent ? 0 : Math.round(55 + 30 * Math.sin(i / 6 + v)), limite, estado, viaje: `T-${String(5000 + ((v * 37 + Math.floor(i / 60)) % 900))}`, proveedor: PROVIDERS[v % PROVIDERS.length], ts: iso(silent ? i - 6 : i) });
   }
   return rows;
 };
@@ -222,6 +235,7 @@ export const VIEW_GENERATORS: Record<string, Generator> = {
   inventario,
   estado_equipos: estadoEquipos,
   posiciones_flota: posiciones,
+  fichas_unidad: fichas,
   presion_sensor: presionPorSensor,
   estados_unidad: estadosUnidad,
 };
@@ -236,6 +250,7 @@ export const VIEW_TABLES: Record<string, RegExp> = {
   inventario: /from\s+inventario\b/,
   estado_equipos: /from\s+estado_equipos\b/,
   posiciones_flota: /from\s+posiciones_flota\b/,
+  fichas_unidad: /from\s+fichas_unidad\b/,
   presion_sensor: /from\s+presion_por_sensor\b/,
   estados_unidad: /from\s+estados_por_unidad\b/,
 };
@@ -252,7 +267,8 @@ export const VIEW_SCHEMA = [
   { name: "lecturas_por_sensor", kind: "view" as const, columns: [column("sensor", "text"), column("ts", T), column("valor", "numeric(6,1)")] },
   { name: "inventario", kind: "table" as const, columns: [column("bodega", "text"), column("categoria", "text"), column("producto", "text"), column("unidades", "integer")] },
   { name: "estado_equipos", kind: "view" as const, columns: [column("equipo", "text"), column("area", "text"), column("carga", "integer"), column("estado", "text"), column("ts", T)] },
-  { name: "posiciones_flota", kind: "view" as const, columns: [column("unidad", "text"), column("lat", "double precision"), column("lon", "double precision"), column("velocidad", "integer"), column("estado", "text"), column("ts", T)] },
+  { name: "posiciones_flota", kind: "view" as const, columns: [column("unidad", "text"), column("lat", "double precision"), column("lon", "double precision"), column("velocidad", "integer"), column("limite", "integer"), column("estado", "text"), column("viaje", "text"), column("proveedor", "text"), column("ts", T)] },
+  { name: "fichas_unidad", kind: "view" as const, columns: [column("unidad", "text"), column("modelo", "text"), column("anio", "integer"), column("patente", "text"), column("conductor", "text")] },
   { name: "presion_por_sensor", kind: "view" as const, columns: [column("ts", T), column("sensor", "text"), column("presion", "numeric(6,1)")] },
   { name: "estados_por_unidad", kind: "view" as const, columns: [column("unidad", "text"), column("desde", T), column("estado", "text")] },
 ];
@@ -267,7 +283,7 @@ export const VIEW_OPERATIONS: [id: string, name: string, statement: string][] = 
   ["lecturas_sensor", "Lecturas por sensor", "select sensor, ts, valor\nfrom lecturas_por_sensor\norder by ts"],
   ["inventario", "Inventario por bodega", "select bodega, categoria, producto, unidades\nfrom inventario"],
   ["estado_equipos", "Estado de equipos", "select equipo, area, carga, estado, ts\nfrom estado_equipos"],
-  ["posiciones_flota", "Posiciones de la flota", "select unidad, lat, lon, velocidad, estado, ts\nfrom posiciones_flota"],
+  ["posiciones_flota", "Posiciones de la flota", "select unidad, lat, lon, velocidad, limite, estado, viaje, proveedor, ts\nfrom posiciones_flota"],
   ["presion_sensor", "Presión por sensor", "select ts, sensor, presion\nfrom presion_por_sensor\norder by ts"],
   ["estados_unidad", "Estados por unidad", "select unidad, desde, estado\nfrom estados_por_unidad\norder by desde"],
 ];

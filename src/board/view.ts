@@ -6,7 +6,7 @@ import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VI
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
-import type { NodeAction } from "./kinds/types";
+import type { DetailCard, NodeAction } from "./kinds/types";
 import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
@@ -266,6 +266,7 @@ export class BoardView {
   /** A click on a view asked for an action outside the canvas, at client coordinates. */
   onNodeAction: ((id: string, action: NodeAction, x: number, y: number) => void) | null = null;
   private downClient = { x: 0, y: 0 };
+  private frameListeners = new Set<() => void>();
   /** A view node was double-clicked or opened with Enter. */
   onNodeOpen: ((id: string) => void) | null = null;
   /** Connection name and type by id; null when the id does not exist here, undefined while unknown. */
@@ -1375,9 +1376,9 @@ export class BoardView {
       });
     } else if (g.clickId) {
       if (this.selected.size > 1) this.selectOnly([g.clickId]);
-      this.clickLive(g.clickId);
+      const took = this.clickLive(g.clickId);
       this.clickNote(g.clickId, g.origin);
-      this.activateMap(g.clickId, g.origin);
+      if (!took) this.activateMap(g.clickId, g.origin);
     }
   }
 
@@ -1632,11 +1633,56 @@ export class BoardView {
     return true;
   }
 
-  private clickLive(id: string) {
+  /** Hands a click to the live node's kind; true when the kind used it. */
+  private clickLive(id: string): boolean {
     const lf = this.liveFrame(id);
-    const r = lf?.e.kind.click?.(lf.e.model, lf.e.spec, lf.frame, lf.p);
-    if (r === true) this.invalidate();
-    else if (r) this.onNodeAction?.(id, r, this.downClient.x, this.downClient.y);
+    if (!lf) return false;
+    const r = lf.e.kind.click?.(lf.e.model, lf.e.spec, lf.frame, lf.p) ?? false;
+    this.invalidate();
+    if (r && r !== true) this.onNodeAction?.(id, r, this.downClient.x, this.downClient.y);
+    return r !== false;
+  }
+
+  /** A click on an activated map, which takes the events the canvas would get. */
+  clickAt(client: { x: number; y: number }) {
+    this.hoverAt(client);
+    this.downClient = { ...client };
+    if (this.hovered) this.clickLive(this.hovered);
+  }
+
+  /** Runs `fn` after each drawn frame, for DOM that follows the board; returns the unsubscribe. */
+  onFrame(fn: () => void): () => void {
+    this.frameListeners.add(fn);
+    return () => this.frameListeners.delete(fn);
+  }
+
+  /** Selects mark `key` of live node `id`, or clears its selection. */
+  selectMark(id: string, key: string | null) {
+    const e = this.entries.get(id);
+    if (e?.kind?.select && e.spec && e.model) e.kind.select(e.model, e.spec, key);
+    this.invalidate();
+  }
+
+  /** The detail card of mark `key` of live node `id`, from the model drawn last. */
+  markDetail(id: string, key: string, now = Date.now()): DetailCard | null {
+    const e = this.entries.get(id);
+    if (!e?.kind?.detail || !e.spec || !e.model) return null;
+    return e.kind.detail(e.model, e.spec, key, { edit: this.can("attach"), now });
+  }
+
+  /** Where mark `key` of live node `id` was drawn, in CSS pixels relative to the canvas; null off screen or not drawn. */
+  anchorOf(id: string, key: string): Point | null {
+    const e = this.entries.get(id);
+    const a = this.anim.get(id);
+    const p = e?.kind?.anchor && e.model ? e.kind.anchor(e.model, key) : null;
+    if (!p || !a || !e?.level || e.level === "tile") return null;
+    const g = layoutScale(e.level, this.cam.k);
+    const { cam } = this;
+    const x = cam.x + (a.x.p + p.x * g) * cam.k;
+    const y = cam.y + (a.y.p + p.y * g) * cam.k;
+    const r = this.screenRect(id)!;
+    if (x < r.x || y < r.y || x > r.x + r.w || y > r.y + r.h) return null;
+    return { x, y };
   }
 
   /** Redraws when the pointer moves onto another point of a hovered live node. */
@@ -1720,6 +1766,7 @@ export class BoardView {
     this.draw(t);
     if (this.editingId) this.placeEditor();
     this.placeOverlays();
+    for (const fn of this.frameListeners) fn();
     this.basemaps?.commit({ k: this.cam.k, rectOf: (id) => this.screenRect(id), hovered: this.hovered, reduced: this.reduced }, t);
     busy = this.liveBusy || this.flowNeed === "burst" || busy;
     this.renderMs.push(performance.now() - t0);

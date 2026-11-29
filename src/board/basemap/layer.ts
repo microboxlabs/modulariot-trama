@@ -94,6 +94,7 @@ export class BasemapLayer {
     private readonly canvas: HTMLElement,
     private readonly onChange: (now: boolean) => void,
     private readonly onPointer: (client: { x: number; y: number } | null) => void,
+    private readonly onClick: (client: { x: number; y: number }) => void = () => {},
   ) {}
 
   setToken(token: string | null) {
@@ -121,6 +122,7 @@ export class BasemapLayer {
     return {
       kind: "tiles",
       box: body,
+      follow: live.follow,
       project: ([lon, lat]) => {
         const p = live.map.project([lon, lat]);
         return [body.x + (p.x * body.w) / live.cw, body.y + (p.y * body.h) / live.ch];
@@ -188,6 +190,9 @@ export class BasemapLayer {
     window.addEventListener("blur", () => this.release(), { signal: ac.signal });
     live.el.addEventListener("pointermove", (e) => this.onPointer({ x: e.clientX, y: e.clientY }), { signal: ac.signal });
     live.el.addEventListener("pointerleave", () => this.onPointer(null), { signal: ac.signal });
+    const click = (e: MapEventOf<"click">) => this.onClick({ x: e.originalEvent.clientX, y: e.originalEvent.clientY });
+    live.map.on("click", click);
+    ac.signal.addEventListener("abort", () => live.map.off("click", click));
     this.onChange(false);
   }
 

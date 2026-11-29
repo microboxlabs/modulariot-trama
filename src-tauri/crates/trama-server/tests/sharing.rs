@@ -1363,3 +1363,91 @@ async fn rate_limits_key_on_the_client_behind_trusted_proxies_only() {
     assert!(refused.contains("TRAMA_TRUSTED_PROXIES"), "{refused}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A fleet map of `positions` with a detail lookup on `fichas`, whose parameter takes the unit key.
+fn fleet_board(positions: &str, fichas: &str) -> Value {
+    json!({
+        "format": "miot-board", "version": 5, "id": "b_flota", "title": "Flota",
+        "createdAt": "2026-11-29T10:00:00Z", "updatedAt": "2026-11-29T10:00:00Z",
+        "nodes": {
+            "n_q": { "id": "n_q", "kind": "query", "x": 0, "y": 0, "w": 280, "h": 56, "z": 1, "spec": {}, "queryId": "q_pos" },
+            "n_f": { "id": "n_f", "kind": "query", "x": 0, "y": 100, "w": 280, "h": 56, "z": 2, "spec": {}, "queryId": "q_ficha" },
+            "n_m": { "id": "n_m", "kind": "live", "x": 400, "y": 0, "w": 300, "h": 200, "z": 3, "spec": {},
+                     "view": { "kind": "map", "spec": { "key": "unidad", "lat": "lat", "lon": "lon", "detail": { "lookup": { "query": "q_ficha", "parameter": "unidad" } } } } },
+            "n_t": { "id": "n_t", "kind": "live", "x": 400, "y": 300, "w": 300, "h": 200, "z": 4, "spec": {}, "view": { "kind": "table", "spec": {} } }
+        },
+        "edges": { "e_1": { "id": "e_1", "from": "n_q", "to": "n_m" }, "e_2": { "id": "e_2", "from": "n_f", "to": "n_t" } },
+        "frames": {},
+        "queries": {
+            "q_pos": { "connectionId": "c-pg", "kind": "SQL", "statement": positions, "parameters": [], "refresh": { "everySeconds": 10, "timeoutSeconds": 10 } },
+            "q_ficha": { "connectionId": "c-pg", "kind": "SQL", "statement": fichas, "parameters": [{ "name": "unidad", "type": "string", "required": true, "value": "C-201" }], "refresh": { "everySeconds": 60, "timeoutSeconds": 10 } }
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn map_lookups_refuse_what_the_map_does_not_show() {
+    let dir = temp("lookup-refusals");
+    let running = server_with(&dir, true, |c| c.lookups_per_minute = 3).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("owner-9", None, Some("org-a"));
+    let doc = fleet_board("select unidad, lat, lon from posiciones", "select modelo from fichas where unidad = :unidad");
+    let (status, share) = c.post("/api/shares", Some(&owner), publish(doc, vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    let path = format!("/api/view/{id}/lookup");
+    let code = |v: &Value| v["error"]["code"].as_str().map(String::from);
+
+    let (status, v) = c.post(&path, Some(&owner), json!({ "node": "n_t", "key": "C-201" })).await;
+    assert_eq!((status, code(&v)), (StatusCode::NOT_FOUND, Some("not_found".into())), "a table names no lookup");
+    let (status, _) = c.post(&path, Some(&owner), json!({ "node": "n_m", "key": "C-201", "query": "q_pos" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a viewer cannot name the query");
+    let (status, v) = c.post(&path, Some(&owner), json!({ "node": "n_m", "key": "C-201" })).await;
+    assert_eq!((status, code(&v)), (StatusCode::CONFLICT, Some("not_live".into())), "no reading without a viewer");
+    let mut events = c.events(&format!("/api/view/{id}/events"), Some(&owner)).await;
+    events.until("a failed run", |n, d| n == "update" && d["key"] == "q_pos" && d.get("error").is_some()).await;
+    let (status, v) = c.post(&path, Some(&owner), json!({ "node": "n_m", "key": "C-201" })).await;
+    assert_eq!((status, code(&v)), (StatusCode::CONFLICT, Some("not_live".into())), "a failed run shows no keys");
+    let (status, v) = c.post(&path, Some(&owner), json!({ "node": "n_m", "key": "C-201" })).await;
+    assert_eq!((status, code(&v)), (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited".into())));
+    assert!(!running.app.db.audit_actions(&id).unwrap().iter().any(|a| a == "lookup"));
+    drop(events);
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn map_lookups_run_only_for_keys_of_the_latest_reading() {
+    if !live_pg() {
+        return;
+    }
+    let dir = temp("lookup");
+    let pg = Cluster::start(&dir);
+    pg.sql("create table posiciones (unidad text, lat float8, lon float8); insert into posiciones values ('C-201', -33.4, -70.6), ('C-202', -33.5, -70.7);
+            create table fichas (unidad text, modelo text, anio int); insert into fichas values ('C-201', 'Furgón', 2019), ('C-202', 'Camión', 2021), ('C-900', 'Oculto', 2000);");
+    let running = server(&dir, true).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("owner-10", None, Some("org-a"));
+    let mut req = publish(fleet_board("select unidad, lat, lon from posiciones", "select modelo, anio from fichas where unidad = :unidad"), vec![pg_connection("127.0.0.1", pg.port)], vec![pg_credential()]);
+    req["access"] = "enlace".into();
+    let (status, share) = c.post("/api/shares", Some(&owner), req).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    let path = format!("/api/view/{id}/lookup");
+
+    let mut events = c.events(&format!("/api/view/{id}/events"), None).await;
+    events.until("the positions", |n, d| n == "update" && d["key"] == "q_pos" && rows(d).len() == 2).await;
+    let (status, v) = c.post(&path, None, json!({ "node": "n_m", "key": "C-202" })).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!((v["row"]["modelo"].as_str(), v["row"]["anio"].as_i64()), (Some("Camión"), Some(2021)));
+    assert_eq!(v["columns"], json!(["modelo", "anio"]));
+    let (status, v) = c.post(&path, None, json!({ "node": "n_m", "key": "C-900" })).await;
+    assert_eq!((status, v["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("key_not_shown")), "a key the map does not show");
+    let (_, board) = c.get(&format!("/api/shares/{id}/board"), Some(&owner)).await;
+    assert_eq!(board["queries"]["q_ficha"]["parameters"][0]["value"], "C-201", "the stored value stays");
+    assert!(running.app.db.audit_actions(&id).unwrap().iter().any(|a| a == "lookup"));
+    drop(events);
+    running.stop().await;
+    drop(pg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
