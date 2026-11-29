@@ -996,9 +996,13 @@ export class BoardView {
     const n = topHit(this.sorted(), p);
     const edge = n ? null : this.hitEdge(p);
     this.setHover(n?.id ?? null, edge, null);
-    if (n && this.noteHit(n.id, p)) c.style.cursor = "pointer";
-    else if (n) c.style.cursor = this.can("move") ? "grab" : "default";
-    else c.style.cursor = edge ? "pointer" : "default";
+    c.style.cursor = this.restCursor(n, edge, p);
+  }
+
+  private restCursor(n: BoardNode | null | undefined, edge: string | null, p: Point): string {
+    if (!n) return edge ? "pointer" : "default";
+    if (this.noteHit(n.id, p)) return "pointer";
+    return this.can("move") ? "grab" : "default";
   }
 
   private listen() {
@@ -1926,7 +1930,7 @@ export class BoardView {
   private noteHit(id: string, p: Point): { href: string } | { line: number } | null {
     const n = this.store.get().nodes[id];
     const a = this.anim.get(id);
-    if (!n || n.kind !== "note" || !a || id === this.editingId || this.cam.k * METRICS[noteStyle(n.spec).size].px < 5) return null;
+    if (n?.kind !== "note" || !a || id === this.editingId || this.cam.k * METRICS[noteStyle(n.spec).size].px < 5) return null;
     const l = this.text.get(id)?.layout;
     if (!l) return null;
     const x = p.x - a.x.p;

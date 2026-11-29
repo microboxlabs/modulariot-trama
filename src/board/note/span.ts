@@ -23,7 +23,7 @@ function classes(list: string): Pick<Span, "color" | "bg"> | null {
 
 /** The span that starts at the beginning of `src`, or null. Brackets nest; `\]` is escaped. */
 export function spanAt(src: string): Span | null {
-  if (src[0] !== "[") return null;
+  if (!src.startsWith("[")) return null;
   let depth = 0;
   let i = 0;
   for (; i < src.length; i++) {
