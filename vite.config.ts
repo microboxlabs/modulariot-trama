@@ -6,11 +6,14 @@ const { version } = JSON.parse(readFileSync(new URL("./package.json", import.met
   version: string;
 };
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), ["MIOT_"]);
+export default defineConfig(({ mode, command }) => {
+  const env = loadEnv(mode, process.cwd(), ["MIOT_", "VITE_MAPBOX_"]);
   return {
     plugins: [react()],
     clearScreen: false,
+    // useAuth reads import.meta.env whole, which would carry every VITE_ variable
+    // into a release build; the Mapbox dev token reaches the dev server only.
+    envPrefix: "TRAMA_PUBLIC_",
     // Only these names reach the bundle; a broad MIOT_ prefix would also ship
     // unrelated MIOT_* variables (CLI tokens) from the shell.
     define: {
@@ -21,6 +24,7 @@ export default defineConfig(({ mode }) => {
         ]),
       ),
       __APP_VERSION__: JSON.stringify(version),
+      "import.meta.env.VITE_MAPBOX_TOKEN": JSON.stringify(command === "serve" ? (env.VITE_MAPBOX_TOKEN ?? "") : ""),
     },
     server: {
       port: 1420,

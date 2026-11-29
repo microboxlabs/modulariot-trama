@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
 import { kind as map, MAX_UNITS, type MapSpec } from "./map";
+import { parseSpec } from "./index";
 import type { Frame } from "./types";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({
@@ -13,7 +14,7 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
-  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", ...over,
+  label: "", unit: "", decimals: null, rules: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -100,5 +101,38 @@ describe("map", () => {
     const m = map.update(null, reading([at("A", -33, -70), at("B", -33.5, -70.5)]), spec(), 0);
     for (const f of [frame({ lod: "far", px: 3 }), frame({ px: 1.5 }), frame()]) expect(() => map.draw(fakeCtx(), m, spec(), f)).not.toThrow();
     expect(map.hit(m, spec(), frame(), { x: m.drawn[0].x, y: m.drawn[0].y })).toBe(m.drawn[0].key);
+  });
+
+  it("defaults to the schematic map and keeps older specs valid", () => {
+    const r = parseSpec("map", { key: "u", lat: "lat", lon: "lon", outline: "none" });
+    expect("spec" in r && r.spec).toMatchObject({ basemap: "esquematico", traffic: false });
+    expect("problem" in parseSpec("map", { key: "u", lat: "lat", lon: "lon", basemap: "google" })).toBe(true);
+    expect("spec" in parseSpec("map", { key: "u", lat: "lat", lon: "lon", basemap: "satelite_calles", traffic: true })).toBe(true);
+  });
+
+  it("draws marks where the tiled map projects them, and asks the camera for the data's area", () => {
+    const s = spec({ basemap: "calles" });
+    const m = map.update(null, reading([at("A", -33, -70), at("B", -34, -71)]), s, 0);
+    const project = ([lon, lat]: [number, number]): [number, number] => [100 + (lon + 71) * 100, 200 + (lat + 34) * 100];
+    map.draw(fakeCtx(), m, s, frame({ underlay: { kind: "tiles", project } }));
+    expect(m.drawn.find((d) => d.key === "A")).toMatchObject({ x: 200, y: 300 });
+    const [w, so, e, n] = map.camera!(m)!;
+    expect(w).toBeLessThan(-71);
+    expect(e).toBeGreaterThan(-70);
+    expect(so).toBeLessThan(-34);
+    expect(n).toBeGreaterThan(-33);
+  });
+
+  it("shows a hint without a token that opens Conexiones", () => {
+    const s = spec({ basemap: "satelite" });
+    const m = map.update(null, reading([at("A", -33, -70)]), s, 0);
+    const f = frame({ underlay: { kind: "no_token" } });
+    map.draw(fakeCtx(), m, s, f);
+    const p = { x: m.hint!.x + 4, y: m.hint!.y + 4 };
+    expect(map.hit(m, s, f, p)).not.toBeNull();
+    expect(map.click!(m, s, f, p)).toEqual({ kind: "open_connections" });
+    map.draw(fakeCtx(), m, s, frame());
+    expect(m.hint).toBeNull();
+    expect(map.click!(m, s, frame(), p)).toBe(false);
   });
 });

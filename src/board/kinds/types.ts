@@ -18,7 +18,7 @@ export type Lod = "far" | "near";
 /** Extra settings a kind shows in the view dialog, besides roles, label and unit. */
 export type OptionDef =
   | { id: string; label: string; type: "boolean" }
-  | { id: string; label: string; type: "choice"; choices: { value: string; label: string }[] }
+  | { id: string; label: string; type: "choice"; choices: { value: string; label: string; icon?: string }[] }
   | { id: string; label: string; type: "number"; min: number; max: number };
 
 /** What a kind draws into: node-local world units, (0, 0) at the node's top-left. */
@@ -38,13 +38,19 @@ export interface Frame {
   hover: { x: number; y: number } | null;
   /** The board takes edits; actions that change the board or the composer need it. */
   edit?: boolean;
+  /** A tiled map the board shows under the body, for kinds that ask for one. */
+  underlay?: Underlay;
 }
+
+/** `tiles`: projects longitude and latitude to node-local units. `no_token`: tiles were asked for and no token exists. */
+export type Underlay = { kind: "tiles"; project(lonLat: [number, number]): [number, number] } | { kind: "no_token" };
 
 /** Something a click on a view asks the app to do outside the canvas. */
 export type NodeAction =
   | { kind: "open_url"; url: string }
   | { kind: "copy"; text: string }
   | { kind: "attach_row"; column: string; key: string }
+  | { kind: "open_connections" }
   | { kind: "menu"; items: { label: string; action: NodeAction | null; hint?: string }[] };
 
 /**
@@ -89,6 +95,8 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   click?(model: M, spec: S, frame: Frame, p: { x: number; y: number }): boolean | NodeAction;
   /** Scrolls the content by `dy` world units in near view; returns false when it cannot scroll that way, so the board pans. */
   scroll?(model: M, spec: S, frame: Frame, dy: number): boolean;
+  /** West, south, east and north of what a tiled map under the node should show, or null to leave it. */
+  camera?(model: M): [number, number, number, number] | null;
   /** One line of text describing what the node shows, for the agent and assistive tech. */
   summary(model: M, spec: S): string;
 }

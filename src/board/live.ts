@@ -4,7 +4,7 @@ import { THEME } from "../theme";
 import type { LiveNode, LiveView } from "./document";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
 import { fit, font, message } from "./kinds/draw";
-import type { Frame, Lod } from "./kinds/types";
+import type { Frame, Lod, Underlay } from "./kinds/types";
 import { clamp, easeOutCubic } from "./motion";
 
 export const HEADER_H = 32;
@@ -90,6 +90,7 @@ export interface LiveDraw {
   /** No query node feeds the view. */
   unbound?: boolean;
   edit?: boolean;
+  underlay?: Underlay;
 }
 
 export function lodAt(k: number): Lod {
@@ -99,7 +100,7 @@ export function lodAt(k: number): Lod {
 export function frameOf(o: LiveDraw): Frame {
   const lod = lodAt(o.k);
   const body = lod === "near" ? { x: 0, y: HEADER_H, w: o.w, h: o.h - HEADER_H } : { x: 0, y: 0, w: o.w, h: o.h };
-  return { w: o.w, h: o.h, body, px: o.px, lod, t: o.t, dt: o.dt, reduced: o.reduced, hover: lod === "near" ? o.hover : null, edit: o.edit };
+  return { w: o.w, h: o.h, body, px: o.px, lod, t: o.t, dt: o.dt, reduced: o.reduced, hover: lod === "near" ? o.hover : null, edit: o.edit, underlay: lod === "near" ? o.underlay : undefined };
 }
 
 function dot(ctx: CanvasRenderingContext2D, status: LiveStatus, x: number, y: number, r: number, o: LiveDraw, changedAt: number): boolean {
@@ -214,13 +215,26 @@ function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatu
   }
   const dim = status === "atrasado" || status === "sin_conexion" || status === "error";
   ctx.save();
-  if (dim) ctx.globalAlpha *= 0.55;
   ctx.beginPath();
   ctx.roundRect(0, 0, o.w, o.h, 12);
   ctx.clip();
+  if (f.underlay?.kind === "tiles") punch(ctx, f);
+  if (dim) ctx.globalAlpha *= 0.55;
   const busy = e.kind.draw(ctx, e.model, e.spec, f);
   ctx.restore();
   return busy;
+}
+
+/** Clears the body to transparent so the tiled map under the canvas shows through. */
+function punch(ctx: CanvasRenderingContext2D, f: Frame) {
+  const { x, y, w, h } = f.body;
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, [0, 0, 12, 12]);
+  ctx.fill();
+  ctx.restore();
 }
 
 /** Faint bars while a kind's drawing code loads; it fades in once it arrives. */

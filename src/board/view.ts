@@ -3,7 +3,7 @@ import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
-import { drawLive, lodAt, syncEntry, type LiveEntry } from "./live";
+import { drawLive, HEADER_H, lodAt, syncEntry, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
 import type { NodeAction } from "./kinds/types";
@@ -53,6 +53,7 @@ import type { BoardStore } from "./store";
 import { AgentLayer, strokePartial } from "./agentlayer";
 import { planPlayback, type Playback, type PlayStep } from "../agent/playback";
 import type { PresenceHub } from "../agent/presence";
+import type { BasemapLayer } from "./basemap/layer";
 
 export interface PerfStats {
   renders: number;
@@ -251,6 +252,9 @@ export class BoardView {
   private flowFrame = { t: 0, pass: -1, px: 1, reduced: false, night: false };
   private routes = new Map<string, CachedRoute>();
   private mode: BoardMode = "edit";
+  private basemaps: BasemapLayer | null = null;
+  private ticking = false;
+  private thumbing = false;
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
   /** A node asked for its menu (right click) at client coordinates; it stays in the selection. */
@@ -327,6 +331,7 @@ export class BoardView {
     this.routes.clear();
     this.text.clear();
     this.entries.clear();
+    this.basemaps?.clear();
     const doc = store.get();
     this.lastSeen = new Map(Object.entries(doc.nodes));
     const t = now();
@@ -381,7 +386,42 @@ export class BoardView {
     this.invalidate();
   }
 
+  /** The tiled maps drawn under map nodes; the view places them each frame. */
+  setBasemaps(layer: BasemapLayer | null) {
+    this.basemaps?.destroy();
+    this.basemaps = layer;
+    this.invalidate();
+  }
+
+  basemapLayer(): BasemapLayer | null {
+    return this.basemaps;
+  }
+
+  /** Draws now instead of on the next frame, so marks move with a map's camera in the same frame. */
+  drawNow() {
+    if (this.ticking) return this.invalidate();
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.tick(performance.now());
+  }
+
+  /** The pointer moved over an activated map, which takes the events the canvas would get. */
+  hoverAt(client: { x: number; y: number } | null) {
+    if (!client) {
+      this.pointer = null;
+      this.setHover(null, null, null);
+      this.invalidate();
+      return;
+    }
+    const p = this.local({ clientX: client.x, clientY: client.y });
+    const w = this.toWorld(p.x, p.y);
+    this.updateHover(w);
+    this.pointer = w;
+    this.trackLiveHover();
+  }
+
   destroy() {
+    this.basemaps?.destroy();
     this.commitEdit();
     this.offLive();
     this.unsubscribe();
@@ -781,6 +821,7 @@ export class BoardView {
     this.cam.k = Math.max(s, THUMB_MIN_K);
     this.dpr = dpr;
     this.hovered = null;
+    this.thumbing = true;
     try {
       target.save();
       target.translate((w - n.w * s) / 2, (h - n.h * s) / 2);
@@ -792,6 +833,7 @@ export class BoardView {
       this.cam.k = saved.k;
       this.dpr = saved.dpr;
       this.hovered = saved.hovered;
+      this.thumbing = false;
     }
     return true;
   }
@@ -1322,7 +1364,15 @@ export class BoardView {
       if (this.selected.size > 1) this.selectOnly([g.clickId]);
       this.clickLive(g.clickId);
       this.clickNote(g.clickId, g.origin);
+      this.activateMap(g.clickId, g.origin);
     }
+  }
+
+  /** A click on the body of a node that shows tiles hands the pointer to its map. */
+  private activateMap(id: string, at: Point) {
+    const a = this.anim.get(id);
+    if (!a || !this.basemaps?.holds(id) || at.y - a.y.p < HEADER_H) return;
+    this.basemaps.activate(id);
   }
 
   private onUp() {
@@ -1603,12 +1653,14 @@ export class BoardView {
     for (const el of this.overlay.querySelectorAll<HTMLElement>(":scope > [data-node]")) {
       const r = this.screenRect(el.dataset.node!);
       const n = nodes[el.dataset.node!];
-      const shown = !!r && !!n && this.cam.k >= READABLE_K && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
+      const minK = Number(el.dataset.minK ?? READABLE_K);
+      const shown = !!r && !!n && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
       el.style.visibility = shown ? "visible" : "hidden";
       if (!r || !n || !shown) continue;
       el.style.width = `${n.w}px`;
       el.style.height = `${n.h}px`;
       el.style.transform = `translate(${r.x}px, ${r.y}px) scale(${r.w / n.w})`;
+      el.style.setProperty("--k", String(r.w / n.w));
     }
   }
 
@@ -1628,6 +1680,15 @@ export class BoardView {
 
   private tick(ts: number) {
     this.raf = 0;
+    this.ticking = true;
+    try {
+      this.frameStep(ts);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private frameStep(ts: number) {
     const dt = Math.min(0.05, this.lastTick ? (ts - this.lastTick) / 1000 : 0.016);
     this.lastTick = ts;
     this.frameDt = dt;
@@ -1642,6 +1703,7 @@ export class BoardView {
     this.draw(t);
     if (this.editingId) this.placeEditor();
     this.placeOverlays();
+    this.basemaps?.commit({ k: this.cam.k, rectOf: (id) => this.screenRect(id), hovered: this.hovered, reduced: this.reduced }, t);
     busy = this.liveBusy || this.flowNeed === "burst" || busy;
     this.renderMs.push(performance.now() - t0);
     if (this.renderMs.length > 300) this.renderMs.shift();
@@ -1868,7 +1930,8 @@ export class BoardView {
 
   private drawAnimated(n: BoardNode, a: Anim, alpha: number, scale: number, dragging: boolean) {
     const { ctx } = this;
-    const s = scale * (1 + 0.012 * a.hover + (dragging ? 0.025 : 0));
+    const flat = !!this.basemaps?.holds(n.id);
+    const s = flat ? 1 : scale * (1 + 0.012 * a.hover + (dragging ? 0.025 : 0));
     const cw = a.w.p;
     const ch = a.h.p;
     let sx = 1;
@@ -1882,7 +1945,7 @@ export class BoardView {
     }
     this.worldTransform();
     ctx.translate(a.x.p + cw / 2, a.y.p + ch / 2);
-    if (a.rot) ctx.rotate(a.rot);
+    if (a.rot && !flat) ctx.rotate(a.rot);
     ctx.scale(s * sx, s * sy);
     ctx.translate(-cw / 2, -ch / 2);
     ctx.globalAlpha = alpha * this.agents.alpha(n.id, now());
@@ -2000,7 +2063,9 @@ export class BoardView {
       this.entries.set(n.id, entry);
       const a = this.anim.get(n.id);
       const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
-      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach") };
+      const near = lodAt(cam.k) === "near";
+      const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, { x: 0, y: HEADER_H, w, h: h - HEADER_H }, near);
+      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
       if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
       return;
     }

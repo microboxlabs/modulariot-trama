@@ -410,6 +410,7 @@ function Workspace({
     if (r.dropped) setToast(`Puedes adjuntar hasta ${MAX_ATTACHED} nodos por mensaje.`);
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer-field")?.focus());
   }, []);
+  const openConnections = useCallback(() => setSettings("conexiones"), []);
   const drawNode = useCallback<DrawNode>((ctx, id, w, h, dpr) => viewRef.current?.drawThumb(ctx, id, w, h, dpr) ?? false, []);
   const focusNode = useCallback((id: string) => {
     viewRef.current?.select(id);
@@ -1044,7 +1045,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} />}
+        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} />}
 
         <div className="title">
           <TramaMark size={22} />

@@ -47,6 +47,7 @@
     "d3-timer": "3.0.1",
     "immer": "^11",
     "jose": "^6.2.18",
+    "mapbox-gl": "3.36.0",
     "markdown-it": "15.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

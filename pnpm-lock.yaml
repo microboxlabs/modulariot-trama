@@ -119,6 +119,9 @@ importers:
       jose:
         specifier: ^6.2.18
         version: 6.2.18
+      mapbox-gl:
+        specifier: 3.36.0
+        version: 3.36.0
       markdown-it:
         specifier: 15.0.3
         version: 15.0.3
@@ -1086,6 +1089,9 @@ packages:
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
+  mapbox-gl@3.36.0:
+    resolution: {integrity: sha512-hW22K2W+rMsxf2Xbs0RjgpDSC5mmQ2QRQGOVIsEff37wL9g7W0X3aIIPeVAWV/QEbOm/haxTv0mJW+SMDMa+Pw==}
+
   markdown-it@15.0.3:
     resolution: {integrity: sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==}
     hasBin: true
@@ -2026,6 +2032,8 @@ snapshots:
   magic-string@1.4.5:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  mapbox-gl@3.36.0: {}
 
   markdown-it@15.0.3:
     dependencies:

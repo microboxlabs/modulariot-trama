@@ -49,6 +49,21 @@ function OptionField({ option, value, onChange }: Readonly<{ option: OptionDef; 
       </label>
     );
   }
+  if (option.type === "choice" && option.choices.every((c) => c.icon)) {
+    return (
+      <fieldset className="icon-choice">
+        <legend>{option.label}</legend>
+        <div role="radiogroup" aria-label={option.label}>
+          {option.choices.map((c) => (
+            <button type="button" key={c.value} role="radio" aria-checked={value === c.value} className="kind-tile" onClick={() => onChange(c.value)}>
+              <KindIcon d={c.icon!} />
+              <span>{c.label}</span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    );
+  }
   if (option.type === "choice") {
     return (
       <label>
