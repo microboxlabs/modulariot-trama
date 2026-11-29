@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { localServer, type ActivityEvent, type Connection, type ConnectionTest, type Credential, type Problem, type Subject } from "../../dashboard/server";
-import { kindOf, TLS_LABEL, typeOf } from "../../connections/registry";
+import { kindOf, sendsPlaintext, typeOf } from "../../connections/registry";
 import { ago, eventLine, problemLine, problemText, STAGE_LABEL, STATUS_LABEL, testLine } from "../../connections/format";
 import { Operations } from "../Operations";
 import { message } from "./CredentialForm";
@@ -204,7 +204,9 @@ export function ConnectionDetail({
               return (
                 <div key={f.key} className="field-pair">
                   <dt>{f.label}</dt>
-                  <dd className={f.type === "text" ? undefined : "mono"}>{f.key === "tls" ? TLS_LABEL[String(v)] : String(v)}</dd>
+                  <dd className={f.type === "text" ? undefined : "mono"}>{String(v)}
+                    {f.key === "tls" && sendsPlaintext(c.settings) && <span className="plain-badge">sin cifrar</span>}
+                  </dd>
                 </div>
               );
             })}

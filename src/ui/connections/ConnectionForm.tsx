@@ -12,12 +12,13 @@ import {
   type Settings,
 } from "../../dashboard/server";
 import { isDesktop } from "../../storage/storage";
-import { kindOf, TLS_LABEL, type ConnectionType, type TypeField } from "../../connections/registry";
+import { kindOf, sendsPlaintext, TLS_HINT, verifiesCertificate, type ConnectionType, type TypeField } from "../../connections/registry";
 import { testLine } from "../../connections/format";
-import { CredentialFields, credentialFrom, KindPicker, message, type Fields } from "./CredentialForm";
+import { CredentialFields, credentialFrom, message, type Fields } from "./CredentialForm";
+import { Gallery, kindItems } from "./Gallery";
 import { KindMark, ServiceMark, StatusIcon } from "./marks";
 
-type CredPick = { mode: "use"; ref: string } | { mode: "new" } | { mode: "none" } | { mode: "later" };
+type CredPick = { mode: "use"; ref: string } | { mode: "new" } | { mode: "none" };
 
 function initialValues(type: ConnectionType, existing?: Connection): Fields {
   const out: Fields = {};
@@ -34,6 +35,7 @@ export function locationFrom(type: ConnectionType, values: Fields): { target?: s
   let target: string | undefined;
   for (const f of type.fields) {
     const raw = (values[f.key] ?? "").trim();
+    if (f.key === "caCert" && !verifiesCertificate(values.tls)) continue;
     if (!raw) {
       if (f.required) return `Falta «${f.label}».`;
       continue;
@@ -54,7 +56,7 @@ function FieldInput({ field, value, onChange }: { field: TypeField; value: strin
       <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={field.label}>
         {field.choices!.map((c) => (
           <option key={c} value={c}>
-            {TLS_LABEL[c] ?? c}
+            {c}
           </option>
         ))}
       </select>
@@ -62,7 +64,8 @@ function FieldInput({ field, value, onChange }: { field: TypeField; value: strin
   }
   const pick = async () => {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const file = await open({ multiple: false, directory: false, filters: [{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] }] });
+    const filter = field.key === "caCert" ? { name: "Certificado PEM", extensions: ["pem", "crt", "cer"] } : { name: "SQLite", extensions: ["db", "sqlite", "sqlite3", "db3"] };
+    const file = await open({ multiple: false, directory: false, filters: [filter] });
     if (typeof file === "string") onChange(file);
   };
   return (
@@ -102,7 +105,6 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
   const [pick, setPick] = useState<CredPick>(() => {
     if (existing?.credential) return { mode: "use", ref: existing.credential.ref };
     if (existing && !existing.credentialRef && !type.credentialRequired) return { mode: "none" };
-    if (existing) return { mode: "later" };
     if (compatible[0]) return { mode: "use", ref: compatible[0].ref };
     return accepted.length ? { mode: "new" } : { mode: "none" };
   });
@@ -121,7 +123,6 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
     let change: CredentialChange;
     let credential: DraftCredential = null;
     if (accepted.length === 0 || pick.mode === "none") change = { mode: "none" };
-    else if (pick.mode === "later") change = existing ? { mode: "keep" } : { mode: "pending" };
     else if (pick.mode === "use") {
       change = { mode: "use", ref: pick.ref };
       credential = { ref: pick.ref };
@@ -174,7 +175,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
 
   return (
     <form
-      className="conn-editor wide"
+      className="conn-editor"
       aria-label={existing ? `Editar ${existing.name}` : `Nueva conexión ${type.label}`}
       onSubmit={(e) => {
         e.preventDefault();
@@ -200,15 +201,23 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
       </div>
 
       <div className={type.fields.length > 1 ? "field-grid" : undefined}>
-        {type.fields.map((f) => (
-          <label key={f.key} className={`conn-field f-${f.key}`}>
-            <span>
-              {f.label}
-              {!f.required && f.default === undefined ? " (opcional)" : ""}
-            </span>
-            <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
-          </label>
-        ))}
+        {type.fields.map((f) =>
+          f.key === "caCert" && !verifiesCertificate(values.tls) ? null : (
+            <label key={f.key} className={`conn-field f-${f.key}`}>
+              <span>
+                {f.label}
+                {!f.required && f.default === undefined ? " (opcional)" : ""}
+              </span>
+              <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
+              {f.key === "tls" && TLS_HINT[values.tls] && <span className="conn-hint">{TLS_HINT[values.tls]}</span>}
+            </label>
+          ),
+        )}
+        {sendsPlaintext(values) && (
+          <p className="conn-warn f-wide" role="note">
+            Con {values.tls}, la contraseña puede viajar sin cifrar hasta {values.host.trim()}. Usa {type.id === "POSTGRESQL" ? "require o verify-full" : "required o verify-identity"} si el servidor tiene TLS.
+          </p>
+        )}
       </div>
 
       {accepted.length > 0 && (
@@ -244,13 +253,10 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
                 Sin credencial
               </button>
             )}
-            <button type="button" role="radio" aria-checked={pick.mode === "later"} className={pick.mode === "later" ? "cred-chip on" : "cred-chip"} onClick={() => (setPick({ mode: "later" }), setTest(null))}>
-              Después
-            </button>
           </div>
           {pick.mode === "new" && (
             <>
-              {accepted.length > 1 && <KindPicker kinds={accepted} value={newKind} onChange={(k) => (setNewKind(k), setSecret({}))} />}
+              {accepted.length > 1 && <Gallery compact items={kindItems(accepted)} label="Tipo de credencial" selected={newKind} onPick={(k) => (setNewKind(k), setSecret({}))} />}
               <CredentialFields kind={newKind} fields={secret} onChange={setSecret} />
             </>
           )}
