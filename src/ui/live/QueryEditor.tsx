@@ -340,7 +340,7 @@ export function QueryReader({ live, queryId, query, state }: Readonly<{ live: Li
         <button className="secondary small" disabled={!connection} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
       </div>
       <p className="qn-status">Cada {query.refresh.everySeconds} s · {scheduleText(query, state, now)}</p>
-      {state?.error && !state.reading && <ErrorBox error={state.error} statement={query.statement ?? ""} />}
+      {state?.error && <ErrorBox error={state.error} statement={query.statement ?? ""} />}
       {state?.reading && <Preview reading={state.reading} live />}
     </div>
   );

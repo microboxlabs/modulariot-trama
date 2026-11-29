@@ -157,6 +157,10 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   }, [onAttach, onToast, onOpenConnections]);
 
   useEffect(() => {
+    if (mode === "view") setBoardMenu(null);
+  }, [mode]);
+
+  useEffect(() => {
     view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
     view.onBoardMenu = (at, x, y) => setBoardMenu({ at, x, y });
     view.onNodeOpen = onEdit;
