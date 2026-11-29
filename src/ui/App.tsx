@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
+import { can, keyAction, type BoardMode } from "../board/access";
 import type { BoardView, PerfStats } from "../board/view";
 import { AiApps, APPS, agentForApp, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
@@ -25,7 +26,8 @@ import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
-import { FolderIcon, HomeIcon, PlusIcon, SearchIcon } from "./icons";
+import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon } from "./icons";
+import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { createTransport, LiveClient } from "../live/client";
 import { localServer } from "../dashboard/server";
 import { emptyQuery, resolveLegacy } from "../board/query";
@@ -40,6 +42,9 @@ import type { Point } from "../board/geometry";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const SHORTCUT_MODE = MAC ? "⇧⌘E" : "Ctrl+Mayús+E";
+const SHORTCUT_FULLSCREEN = MAC ? "⇧⌘F" : "Ctrl+Mayús+F";
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
 
 function ago(iso: string) {
@@ -370,6 +375,16 @@ function Workspace({
   const presence = useMemo(() => new PresenceHub(() => storeRef.current?.get() ?? null), []);
   useEffect(() => () => presence.dispose(), [presence]);
   const [following, setFollowing] = useState(true);
+  const [mode, setMode] = useState<BoardMode>("edit");
+  const [fullscreen, setFullscreen] = useFullscreen();
+  const viewing = mode === "view";
+  const toggleMode = useCallback(() => setMode((m) => (m === "view" ? "edit" : "view")), []);
+  useEffect(() => {
+    if (!viewing) return;
+    setPalette(null);
+    setViewDialog(null);
+    setRemapping(false);
+  }, [viewing]);
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const visibleBoard = doc?.id;
@@ -765,6 +780,14 @@ function Workspace({
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
+      if (mod && e.shiftKey && !e.altKey && (key === "e" || key === "f")) {
+        e.preventDefault();
+        if (key === "e") toggleMode();
+        else setFullscreen(!fullscreen);
+        return;
+      }
+      const action = keyAction({ key, code: e.code, mod });
+      if (action && !can(mode, action)) return;
       if (isPaletteKey(e)) {
         e.preventDefault();
         setPalette({});
@@ -788,7 +811,7 @@ function Workspace({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo]);
+  }, [undo, redo, mode, toggleMode, fullscreen, setFullscreen]);
 
   useEffect(() => {
     if (!stats) return;
@@ -878,7 +901,7 @@ function Workspace({
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
 
   return (
-    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen}>
+    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
       <header className="window-bar" data-tauri-drag-region>
         <button
           className="icon sidebar-toggle"
@@ -984,7 +1007,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} presence={presence} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} />}
+        {store && <BoardCanvas store={store} live={live} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -992,15 +1015,31 @@ function Workspace({
             aria-label="Título de la pizarra"
             value={title}
             size={Math.max(8, title.length)}
+            readOnly={viewing}
             onChange={(e) => setTitle(e.target.value)}
-            onBlur={commitTitle}
+            onBlur={() => !viewing && commitTitle()}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           />
           <span className={saved ? "state" : "state busy"}>{saved ? "Guardado" : "Guardando"}</span>
           {doc?.archivedAt && <span className="state">Archivada</span>}
+          {viewing && <span className="state">Modo vista</span>}
+          <span className="title-actions">
+            <button className="icon" onClick={toggleMode} aria-pressed={viewing} aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+              aria-label={viewing ? "Editar" : "Modo vista"} title={viewing ? `Editar (${SHORTCUT_MODE})` : `Modo vista (${SHORTCUT_MODE})`}>
+              {viewing ? <PencilIcon /> : <EyeIcon />}
+            </button>
+            <button className="icon" onClick={() => setFullscreen(true)} aria-keyshortcuts="Meta+Shift+F Control+Shift+F"
+              aria-label="Pantalla completa" title={`Pantalla completa (${SHORTCUT_FULLSCREEN})`}>
+              <ExpandIcon />
+            </button>
+          </span>
         </div>
 
-        {doc && nodeCount === 0 && !showOnboarding && (
+        {fullscreen && (
+          <FullscreenControl title={title} live={live} queries={doc?.queries ?? {}} viewing={viewing} onMode={toggleMode} onExit={() => setFullscreen(false)} />
+        )}
+
+        {doc && nodeCount === 0 && !showOnboarding && !viewing && (
           <div className="hint">Doble clic para crear una nota, o pídeselo a tu IA abajo</div>
         )}
 
@@ -1051,7 +1090,7 @@ function Workspace({
           />
         )}
 
-        <div className="dock">
+        <div className="dock" hidden={viewing}>
           {!showOnboarding && (
             <AgentElsewhere
               presence={presence}
@@ -1200,7 +1239,7 @@ function Workspace({
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
-      {palette && <ComponentPalette request={palette} onPick={(e) => placeComponent(palette, e)} onClose={() => setPalette(null)} />}
+      {palette && !viewing && <ComponentPalette request={palette} onPick={(e) => placeComponent(palette, e)} onClose={() => setPalette(null)} />}
       {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
     </div>

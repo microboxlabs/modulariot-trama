@@ -1,4 +1,5 @@
 import { THEME, THEME_EVENT } from "../theme";
+import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
@@ -239,6 +240,7 @@ export class BoardView {
   private flows = { doc: null as BoardDoc | null, version: -1, second: -1, byQuery: new Map<string, FlowMode>() };
   private flowFrame = { t: 0, pass: -1, px: 1, reduced: false, night: false };
   private routes = new Map<string, CachedRoute>();
+  private mode: BoardMode = "edit";
   /** Holds DOM elements with `data-node` that follow their node on screen. */
   overlay: HTMLElement | null = null;
   /** A query or view node asked for its menu (right click) at client coordinates. */
@@ -327,6 +329,23 @@ export class BoardView {
       this.invalidate();
     });
     this.fit(false);
+  }
+
+  /** In "view" the board keeps panning, zooming, selecting and reading its views, and stops taking edits. */
+  setMode(mode: BoardMode) {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    if (mode === "view") {
+      this.commitEdit();
+      if (this.gesture.kind !== "pan") this.gesture = { kind: "none" };
+      this.selectedEdges.clear();
+      this.hoveredPort = null;
+    }
+    this.invalidate();
+  }
+
+  private can(action: BoardAction) {
+    return can(this.mode, action);
   }
 
   /** The live client whose readings this view draws. */
@@ -855,13 +874,14 @@ export class BoardView {
 
   /** The only selected node, when it can be resized: a folded query node keeps its size. */
   private resizable(): BoardNode | null {
+    if (!this.can("resize")) return null;
     const one = this.single();
     return one && !(one.kind === "query" && !isExpanded(one)) ? one : null;
   }
 
   /** The note whose connection ports are live: the hovered one, else the only selected one. */
   private portNode(): BoardNode | null {
-    if (this.editingId) return null;
+    if (this.editingId || !this.can("connect")) return null;
     const nodes = this.store.get().nodes;
     return (this.hovered && nodes[this.hovered]) || this.single();
   }
@@ -921,7 +941,8 @@ export class BoardView {
     const n = topHit(this.sorted(), p);
     const edge = n ? null : this.hitEdge(p);
     this.setHover(n?.id ?? null, edge, null);
-    c.style.cursor = n ? "grab" : edge ? "pointer" : "default";
+    if (n) c.style.cursor = this.can("move") ? "grab" : "default";
+    else c.style.cursor = edge ? "pointer" : "default";
   }
 
   private listen() {
@@ -954,13 +975,14 @@ export class BoardView {
           return;
         }
         if (hit && isLive(hit)) {
-          this.onNodeOpen?.(hit.id);
+          if (this.can("editView")) this.onNodeOpen?.(hit.id);
           return;
         }
         if (hit) {
-          this.startEdit(hit.id);
+          if (this.can("editText")) this.startEdit(hit.id);
           return;
         }
+        if (!this.can("add")) return;
         let id = "";
         this.store.edit((d) => {
           const n = noteNode(w.x, w.y, topZ(d) + 1);
@@ -987,7 +1009,7 @@ export class BoardView {
         const at = this.toWorld(p.x, p.y);
         const hit = topHit(this.sorted(), at);
         if (!hit) {
-          this.onBoardMenu?.(at, e.clientX, e.clientY);
+          if (this.can("add")) this.onBoardMenu?.(at, e.clientX, e.clientY);
           return;
         }
         if (!(isLive(hit) || isQueryNode(hit))) return;
@@ -1083,9 +1105,7 @@ export class BoardView {
       return;
     }
     if (e.button === 1 || (e.button === 0 && this.space)) {
-      this.manualCamera();
-      this.gesture = { kind: "pan", x: p.x, y: p.y, t: performance.now() };
-      c.style.cursor = "grabbing";
+      this.panFrom(p);
       return;
     }
     if (e.button !== 0) return;
@@ -1111,6 +1131,12 @@ export class BoardView {
     if (node) {
       const cut = this.agents.cancel(node.id);
       if (cut) this.settleStep(cut, now());
+      if (!this.can("move")) {
+        this.selectOnly([node.id]);
+        this.gesture = { kind: "move", ids: [], start: new Map(), origin: w, dx: 0, dy: 0, moved: false, clickId: node.id };
+        this.invalidate();
+        return;
+      }
       if (e.shiftKey) {
         if (this.selected.has(node.id)) this.selected.delete(node.id);
         else this.selected.add(node.id);
@@ -1150,7 +1176,18 @@ export class BoardView {
     }
 
     if (!e.shiftKey) this.selectOnly([]);
+    if (!this.can("move")) {
+      this.panFrom(p);
+      return;
+    }
     this.gesture = { kind: "marquee", origin: w, to: w, base: new Set(this.selected) };
+    this.invalidate();
+  }
+
+  private panFrom(p: Point) {
+    this.manualCamera();
+    this.gesture = { kind: "pan", x: p.x, y: p.y, t: performance.now() };
+    this.canvas.style.cursor = "grabbing";
     this.invalidate();
   }
 
@@ -1181,6 +1218,10 @@ export class BoardView {
         break;
       }
       case "move":
+        if (far && !this.can("move")) {
+          this.panFrom(p);
+          return;
+        }
         if (far) g.moved = true;
         if (g.moved) {
           g.dx = w.x - g.origin.x;
@@ -1280,6 +1321,8 @@ export class BoardView {
     this.lastInput = now();
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
+    const action = keyAction({ key, code: e.code, mod });
+    if (action && !this.can(action)) return;
     if (e.code === "Space") {
       if (e.target instanceof HTMLButtonElement) return;
       e.preventDefault();
@@ -1299,8 +1342,9 @@ export class BoardView {
       e.preventDefault();
       const one = this.single()!;
       if (isQueryNode(one)) this.toggleQuery(one.id);
-      else if (isLive(one)) this.onNodeOpen?.(one.id);
-      else this.startEdit(one.id);
+      else if (isLive(one)) {
+        if (this.can("editView")) this.onNodeOpen?.(one.id);
+      } else if (this.can("editText")) this.startEdit(one.id);
     } else if (mod && key === "a") {
       e.preventDefault();
       this.selectOnly(Object.keys(this.store.get().nodes));

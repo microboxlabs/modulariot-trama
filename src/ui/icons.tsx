@@ -196,3 +196,28 @@ export const CaretIcon = () => (
     <path d="m4 6 4 4 4-4" />
   </svg>
 );
+
+export const EyeIcon = () => (
+  <svg {...line}>
+    <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+    <circle cx="8" cy="8" r="2" />
+  </svg>
+);
+
+export const PencilIcon = () => (
+  <svg {...line}>
+    <path d="m10.5 2.8 2.7 2.7L6 12.7l-3.4.7.7-3.4z" />
+  </svg>
+);
+
+export const ExpandIcon = () => (
+  <svg {...line}>
+    <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+  </svg>
+);
+
+export const ShrinkIcon = () => (
+  <svg {...line}>
+    <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" />
+  </svg>
+);
