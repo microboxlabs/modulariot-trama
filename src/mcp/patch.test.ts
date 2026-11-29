@@ -1,6 +1,9 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { emptyBoard, noteNode, type BoardDoc } from "../board/document";
+import { KINDS } from "../board/kinds";
+import reference from "../../src-tauri/src/mcp/reference.md?raw";
+import rust from "../../src-tauri/src/mcp/tools.rs?raw";
 import { BoardStore } from "../board/store";
 import { sourceOf, viewsOf } from "../board/query";
 import { applyPlan, planPatch, revision, touchedNodes, type Plan } from "./patch";
@@ -170,6 +173,22 @@ describe("queries, query nodes and live nodes in a patch", () => {
     expect(viewsOf(next, "n_2").map((v) => v.id).sort()).toEqual(["n_3", "n_4"]);
   });
 
+  it("creates D3 views with their own specs and refuses fields another kind has", () => {
+    const doc = emptyBoard();
+    const flows = { op: "add_node", ref: "f", kind: "live", x: 400, y: 0, view: { kind: "sankey", spec: { source: "a", target: "b", value: "v", rules: [] } } };
+    expect(codes(doc, [temp, { op: "add_node", ref: "qn", kind: "query", x: 0, y: 0, queryId: "q" }, flows])).toEqual(["invalid_spec"]);
+    const r = run(doc, [
+      temp,
+      { op: "add_node", ref: "qn", kind: "query", x: 0, y: 0, queryId: "q" },
+      { ...flows, view: { kind: "sankey", spec: { source: "a", target: "b", value: "v" } } },
+      { op: "add_node", ref: "r", kind: "live", x: 400, y: 400, view: { kind: "ranking", spec: { key: "a", value: "v", rules: [{ min: 8, state: "critico" }] } } },
+    ]);
+    if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+    const next = produce(doc, (d) => applyPlan(d, r.plan));
+    expect(next.nodes.n_3).toMatchObject({ w: 560, h: 340, view: { kind: "sankey", spec: { particles: true, align: "justify" } } });
+    expect(next.nodes.n_4.view?.spec).toMatchObject({ limit: 10, rules: [{ min: 8, max: null, state: "critico" }] });
+  });
+
   it("refuses bad connections, kinds, texts, parameters, intervals, specs and fields", () => {
     const doc = emptyBoard();
     const node = { op: "add_node", kind: "query", x: 0, y: 0, queryId: "q" };
@@ -243,5 +262,16 @@ describe("queries, query nodes and live nodes in a patch", () => {
     const before = revision(doc);
     doc.queries.q = { connectionId: "c", kind: "SQL", statement: "select 1", parameters: [], refresh: { everySeconds: 10 } };
     expect(revision(doc)).not.toBe(before);
+  });
+});
+
+describe("MCP view schema", () => {
+  it("lists every view kind of the registry", () => {
+    const listed = /"kind": \{ "enum": \[([^\]]+)\] \},\n\s+"spec"/.exec(rust)?.[1].match(/"([a-z]+)"/g)?.map((s) => s.slice(1, -1));
+    expect(listed).toEqual(KINDS.map((k) => k.id));
+  });
+
+  it("documents every view kind in the reference", () => {
+    for (const k of KINDS) expect(reference).toContain(`| \`${k.id}\` |`);
   });
 });

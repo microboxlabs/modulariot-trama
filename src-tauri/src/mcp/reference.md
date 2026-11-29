@@ -80,10 +80,24 @@ Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`)
 
 Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once.
 
-| view.kind | spec | Default size | Shows |
-|---|---|---|---|
-| `timeseries` | `time` (column, required), `value` (numeric column, required), `series` (column that splits lines, or null), `label`, `unit` | 420 × 240 | Lines over time; far away a sparkline and the last value. |
-| `indicator` | `value` (numeric column, required), `time` (column to order rows, or null), `label`, `unit`, `sparkline` (default true), `decimals` (0 to 6 or null) | 260 × 180 | The latest value, its change from the previous reading, a sparkline when `time` is set. |
+Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`; most take `unit` and `decimals` (0 to 6 or null).
+
+| view.kind | Use it when | Roles | Options | Default size |
+|---|---|---|---|---|
+| `timeseries` | a value changes over time, one line per series | `time`*, `value`*, `series` | — | 420 × 240 |
+| `heatmap` | many entities over time; spot which one and when | `key`* (one row of cells per entity), `time`*, `value`* | `bucket` (`auto`, `minute`, `hour`, `day`), `agg` (`avg`, `sum`, `max`), `sort` (`name`, `value`), `rules` | 520 × 300 |
+| `indicator` | one number matters: the latest value and its change | `value`*, `time` | `sparkline` (default true) | 260 × 180 |
+| `ranking` | which entities lead now; bars change places between readings | `key`*, `value`*, `time` (latest row per key), `category` (colour) | `limit` (3 to 40, default 10), `order` (`desc`, `asc`), `rules` | 380 × 300 |
+| `beeswarm` | which units are out of range right now; one dot per entity along the value axis | `key`*, `value`*, `time` (latest row per key), `state` (text such as "crítico", "aviso", "ok") | `rules`, `min`, `max` (fix the axis) | 520 × 260 |
+| `stream` | how a total splits into parts over time | `time`*, `value`*, `series`* | `offset` (`wiggle` flowing, `expand` shares, `zero` stacked) | 520 × 280 |
+| `treemap` | parts of a whole in two or three levels; click a group to zoom in | `category`* (group), `key`* (item), `value`*, `parent` (outer level), `state` | `rules` | 480 × 360 |
+| `sankey` | volumes moving between stages (rows are source → target links) | `source`*, `target`*, `value`* | `particles` (default true), `align` (`justify`, `left`) | 560 × 340 |
+| `graph` | entities and their relations (rows are links) | `source`*, `target`*, `value` (link weight), `category` (group of the source node) | `labels` (`auto`, `none`) | 520 × 400 |
+| `table` | the rows themselves, sorted, with changes flagged | `key` (row id), `value` (column the rules colour) | `columns` (list or null for all, at most 12), `sort` (column), `desc` (default true), `rules` | 520 × 320 |
+
+`rules` is a list of up to 6 value ranges that give a state, first match wins: `[{"min": 8, "max": null, "state": "critico"}, {"min": 6, "max": 8, "state": "aviso"}]` (`min` inclusive, `max` exclusive, `state` one of `ok`, `aviso`, `critico`). Marks in a state take its colour; the rest stay neutral.
+
+Large readings are capped and the node says so: `ranking` shows `limit` entities, `beeswarm` 2,000 dots (every flagged one kept), `heatmap` 60 rows × 120 columns, `stream` 5 series plus "Otros" and 240 time points, `treemap` 600 items, `sankey` 150 links, `graph` 400 nodes and 1,500 links, `table` the rows that fit, sorted.
 
 Column roles name columns of the query's rows; numbers that arrive as text ("12.50") and ISO dates are read as such. Unknown spec fields are refused. Changing `view.kind` with `update_node` keeps the fields both kinds have.
 
@@ -91,7 +105,7 @@ Steps:
 
 1. `connection_list`, then `query_run` with the statement or path to see the columns.
 2. One `board_patch`: `add_query` (with a `ref`), `add_node` with `kind: "query"` and that `queryId`, `add_node` with `kind: "live"` and a `view`, and `add_edge` from the query node to the live node.
-3. `live_node_read` on the query node or a live node: the query, a one-line `summary`, `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
+3. `live_node_read` on the query node or a live node: the query, a one-line `summary` of what the view shows (top items, totals, states), `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
 
 States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
