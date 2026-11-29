@@ -52,11 +52,10 @@ input { font: inherit; color: inherit; }
   animation: drop-in var(--mid) var(--ease-out) both;
 }
 .item-row { position: relative; display: flex; flex-direction: column; animation: drop-in var(--mid) var(--ease-out) both; }
-.item-row .item { animation: none; }
+.item-row .item { animation: none; padding-right: 34px; }
 .item:hover { background: var(--hover); }
 .item:active { transform: scale(0.985); }
 .item-row.on .item { background: var(--active); }
-.item-row .item { padding-right: 34px; }
 .item-delete {
   position: absolute; right: 6px; top: 50%; translate: 0 -50%;
   width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
