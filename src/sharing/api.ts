@@ -100,10 +100,22 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
       if (!isViewPath(root, path)) throw new ShareError(0, "invalid_request", "Ruta de imagen no válida.");
       return (await call("GET", path)).blob();
     },
-    ticket: (id) => json("POST", `/api/view/${encodeURIComponent(id)}/ticket`),
-    eventsUrl: (id, ticket) => `${root}/api/view/${encodeURIComponent(id)}/events?ticket=${encodeURIComponent(ticket)}`,
+    ticket: async (id) => {
+      const t = await json<Ticket>("POST", `/api/view/${serverId(id)}/ticket`);
+      serverId(t.ticket);
+      return t;
+    },
+    eventsUrl: (id, ticket) => `${root}/api/view/${serverId(id)}/events?ticket=${serverId(ticket)}`,
     devToken: async (who) => (await call("POST", "/dev/token", { body: who, auth: false })).json(),
   };
+}
+
+const SERVER_ID = /^[0-9A-Za-z]{22}$/;
+
+/** Share ids and tickets are 22 base62 characters (SHARING.md); any other value is refused before it reaches a URL. */
+export function serverId(value: string): string {
+  if (!SERVER_ID.test(value)) throw new ShareError(0, "invalid_request", "Identificador no válido.");
+  return value;
 }
 
 /** The sharing server this build talks to, from TRAMA_PUBLIC_SHARING_URL; null when none is configured. */

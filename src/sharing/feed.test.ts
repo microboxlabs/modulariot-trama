@@ -132,9 +132,9 @@ describe("ShareFeed", () => {
   });
 
   it("stops when the ticket is refused", async () => {
-    for (const [status, reason] of [[401, "unauthenticated"], [403, "forbidden"], [404, "not_found"]] as const) {
+    for (const [status, code, reason] of [[401, "x", "unauthenticated"], [403, "x", "forbidden"], [404, "x", "not_found"], [0, "invalid_request", "not_found"]] as const) {
       const { f, statuses } = feed(async () => {
-        throw new ShareError(status, "x", "x");
+        throw new ShareError(status, code, "x");
       });
       f.start();
       await vi.advanceTimersByTimeAsync(0);
