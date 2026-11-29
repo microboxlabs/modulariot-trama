@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { dropClaim } from "./drops";
 import { appInfo, type AiApps, type AppId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
 import type { Project } from "../projects/projects";
@@ -128,6 +129,11 @@ export function Composer(props: Props) {
     let gone = false;
     import("@tauri-apps/api/event").then(({ listen }) =>
       listen<Picked[]>("attachments-dropped", (e) => {
+        const claim = dropClaim();
+        if (claim) {
+          claim(e.payload);
+          return;
+        }
         addFiles(e.payload.map(fromPicked));
         field.current?.focus();
       }).then((u) => (gone ? u() : (off = u))),

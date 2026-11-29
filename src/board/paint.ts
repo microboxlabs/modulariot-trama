@@ -2,6 +2,8 @@ import { FONT, THEME } from "../theme";
 import type { BoardDoc } from "./document";
 import { route, type Route } from "./edges";
 import { bounds } from "./geometry";
+import { canvasMeasure, layoutFor, paintNote } from "./note/paint";
+import { cardFill, noteStyle } from "./note/style";
 import { clampLines, wrapText } from "./text";
 
 export const PAD_X = 14;
@@ -93,18 +95,26 @@ export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1
     ctx.shadowOffsetY = 2 * scale;
     ctx.beginPath();
     ctx.roundRect(n.x, n.y, n.w, n.h, 12);
-    ctx.fillStyle = THEME.card;
+    ctx.fillStyle = n.kind === "note" ? cardFill(noteStyle(n.spec).background, document.documentElement.dataset.theme === "night", THEME.card) : THEME.card;
     ctx.fill();
     ctx.restore();
     ctx.lineWidth = px;
     ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.08)`;
     ctx.stroke();
     const raw = labels[n.id] ?? (typeof n.spec.text === "string" ? n.spec.text : "");
-    const empty = raw.trim() === "";
-    const { lines } = noteLines(ctx, empty ? "Nota vacía" : raw, n.w, n.h);
-    ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;
-    ctx.textBaseline = "top";
-    lines.forEach((line, i) => ctx.fillText(line, n.x + PAD_X, n.y + PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
+    ctx.save();
+    ctx.translate(n.x, n.y);
+    ctx.clip();
+    if (n.kind === "note") {
+      paintNote(ctx, layoutFor(raw, n.spec, n.w, n.h, canvasMeasure(ctx), () => null), { night: document.documentElement.dataset.theme === "night", far: false, image: () => null });
+    } else {
+      const empty = raw.trim() === "";
+      const { lines } = noteLines(ctx, empty ? "Nota vacía" : raw, n.w, n.h);
+      ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;
+      ctx.textBaseline = "top";
+      lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
+    }
+    ctx.restore();
   }
 
   const image = canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
