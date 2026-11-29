@@ -549,6 +549,10 @@ kbd {
 .segmented button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px var(--shadow); }
 
 .app-loading { height: 100%; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+.project-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px; }
+.project-empty h2 { margin: 0; font-size: 17px; }
+.project-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.project-empty-actions .signin { padding-inline: 14px; }
 .project-new { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
 .project-new input {
   height: 30px; padding: 0 10px; border: 0; border-radius: 8px; outline: 0; background: var(--card); color: var(--ink);
@@ -752,10 +756,17 @@ kbd {
 .folder-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-boards:not([hidden]) { display: flex; flex-direction: column; gap: 4px; }
 .folder-boards :is(.item, .none) { padding-inline-start: 31px; }
-.folder-create { flex: none; }
+.folder-action { flex: none; }
+.folder-heading[data-menu-open="true"] { background: var(--hover); }
+.folder-group { margin-block: 5px; }
+.folder-group .sidebar-section-title { width: 100%; margin: 0; }
+.folder-group .sidebar-section-title .folder-toggle { color: var(--ink); }
+.folder-popover { z-index: 60; width: min(236px, calc(100vw - 16px)); }
+.folder-popover .folder-menu { position: relative; inset: auto; max-height: calc(100dvh - 16px); overflow-y: auto; }
+.folder-menu .menu-label { display: block; }
 @media (hover: hover) {
-  .folder-create { opacity: 0; pointer-events: none; }
-  .folder-heading:is(:hover, :focus-within) .folder-create { opacity: 1; pointer-events: auto; }
+  .folder-action { opacity: 0; pointer-events: none; }
+  .folder-heading:is(:hover, :focus-within, [data-menu-open="true"]) .folder-action { opacity: 1; pointer-events: auto; }
 }
 .sidebar-heading { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 4px 18px; }
 .sidebar-heading > svg { flex: none; }

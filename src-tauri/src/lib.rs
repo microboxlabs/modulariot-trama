@@ -23,7 +23,13 @@ pub fn run() {
             let reg = projects::Projects::load(data.join("projects.json"));
             let old = data.join("boards");
             if old.is_dir() {
-                match reg.current_or_default(&projects::default_parent()?).and_then(|p| projects::migrate(&old, &p.path)) {
+                let migration = reg.restore_current(&projects::default_parent()?).and_then(|()| {
+                    match reg.snapshot().current {
+                        Some(id) => projects::migrate(&old, &reg.root(&id)?),
+                        None => Ok(Vec::new()),
+                    }
+                });
+                match migration {
                     Ok(moved) if !moved.is_empty() => eprintln!("Trama moved {} boards into the current project", moved.len()),
                     Ok(_) => {}
                     Err(e) => eprintln!("Trama board migration: {e}"),
@@ -67,6 +73,7 @@ pub fn run() {
             projects::project_create,
             projects::project_add_folder,
             projects::project_open,
+            projects::project_remove,
             projects::project_reveal,
             projects::project_export,
             projects::project_import,

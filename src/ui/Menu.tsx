@@ -19,10 +19,11 @@ interface Props {
   items: MenuEntry[];
   onClose: (refocus: boolean) => void;
   className?: string;
+  anchor?: HTMLElement;
 }
 
 /** A popover menu: arrows, Home/End and Escape; closes on outside pointer and returns focus to its trigger. */
-export function Menu({ label, items, onClose, className = "" }: Props) {
+export function Menu({ label, items, onClose, className = "", anchor }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -31,11 +32,12 @@ export function Menu({ label, items, onClose, className = "" }: Props) {
     const el = ref.current;
     (el?.querySelector<HTMLElement>('[role^="menuitem"][aria-checked="true"]:not(:disabled)') ?? el?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)'))?.focus();
     const outside = (e: PointerEvent) => {
-      if (!el?.parentElement?.contains(e.target as Node)) close.current(false);
+      const target = e.target as Node;
+      if (!el?.parentElement?.contains(target) && !anchor?.contains(target)) close.current(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [items]);
+  }, [items, anchor]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     e.stopPropagation();
@@ -68,8 +70,8 @@ export function Menu({ label, items, onClose, className = "" }: Props) {
         ) : (
           <button
             key={`${x.label}${i}`}
-            role={checkable ? "menuitemradio" : "menuitem"}
-            aria-checked={checkable ? !!x.checked : undefined}
+            role={x.checked === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={x.checked}
             className={x.hint ? "menu-row tall" : "menu-row"}
             disabled={x.disabled}
             onClick={() => {

@@ -88,6 +88,12 @@ export const PlusIcon = () => (
   </svg>
 );
 
+export const MoreIcon = () => (
+  <svg {...line}>
+    <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth={2.2} />
+  </svg>
+);
+
 export const StarIcon = ({ filled = false }: { filled?: boolean }) => (
   <svg {...line} fill={filled ? "currentColor" : "none"}>
     <path d="m8 1.8 1.9 3.9 4.3.6-3.1 3  .7 4.2L8 11.5l-3.8 2 .7-4.2-3.1-3 4.3-.6L8 1.8Z" />

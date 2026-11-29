@@ -29,6 +29,8 @@ pub struct Project {
 pub struct Registry {
     pub projects: Vec<Project>,
     pub current: Option<String>,
+    #[serde(default)]
+    initialized: bool,
 }
 
 fn now() -> u64 {
@@ -188,6 +190,7 @@ impl Projects {
         };
         ensure_layout(&project.path, &project.name)?;
         r.current = Some(project.id.clone());
+        r.initialized = true;
         self.save(&r)?;
         Ok(project)
     }
@@ -218,20 +221,37 @@ impl Projects {
         Ok(p)
     }
 
-    /// The current project, creating the default one under `parent` when there is none.
-    pub fn current_or_default(&self, parent: &Path) -> Result<Project, String> {
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        let mut registry = self.state.lock().unwrap();
+        let index = registry.projects.iter().position(|p| p.id == id).ok_or("Proyecto desconocido.")?;
+        let mut next = registry.clone();
+        next.projects.remove(index);
+        if next.current.as_deref() == Some(id) {
+            next.current = next.projects.iter().filter(|p| p.path.is_dir())
+                .max_by_key(|p| p.last_opened).map(|p| p.id.clone());
+        }
+        next.initialized = true;
+        self.save(&next)?;
+        *registry = next;
+        Ok(())
+    }
+
+    pub fn restore_current(&self, parent: &Path) -> Result<(), String> {
         let r = self.snapshot();
         if let Some(p) = r.current.as_ref().and_then(|id| r.projects.iter().find(|p| &p.id == id)) {
             if p.path.is_dir() {
-                return self.open(&p.id.clone());
+                return self.open(&p.id).map(drop);
             }
         }
         if let Some(p) = r.projects.iter().filter(|p| p.path.is_dir()).max_by_key(|p| p.last_opened) {
-            return self.open(&p.id.clone());
+            return self.open(&p.id).map(drop);
+        }
+        if r.initialized && r.current.is_none() {
+            return Ok(());
         }
         let path = parent.join(DEFAULT_NAME);
         std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        self.add(&path, Some(DEFAULT_NAME))
+        self.add(&path, Some(DEFAULT_NAME)).map(drop)
     }
 }
 
@@ -276,11 +296,12 @@ pub fn migrate(old_dir: &Path, project_root: &Path) -> Result<Vec<String>, Strin
 #[serde(rename_all = "camelCase")]
 pub struct ProjectsState {
     projects: Vec<Project>,
-    current: Project,
+    current: Option<Project>,
 }
 
-fn state_of(p: &Projects, current: Project) -> ProjectsState {
-    let mut projects = p.snapshot().projects;
+fn state_of(p: &Projects) -> ProjectsState {
+    let Registry { mut projects, current, .. } = p.snapshot();
+    let current = current.and_then(|id| projects.iter().find(|project| project.id == id).cloned());
     projects.sort_by(|a, b| b.last_opened.cmp(&a.last_opened));
     ProjectsState { projects, current }
 }
@@ -289,26 +310,32 @@ type Reg<'a> = tauri::State<'a, Projects>;
 
 #[tauri::command]
 pub fn projects_state(reg: Reg) -> Result<ProjectsState, String> {
-    let current = reg.current_or_default(&default_parent()?)?;
-    Ok(state_of(&reg, current))
+    reg.restore_current(&default_parent()?)?;
+    Ok(state_of(&reg))
 }
 
 #[tauri::command]
 pub fn project_create(reg: Reg, name: String) -> Result<ProjectsState, String> {
-    let p = reg.create(&default_parent()?, &name)?;
-    Ok(state_of(&reg, p))
+    reg.create(&default_parent()?, &name)?;
+    Ok(state_of(&reg))
 }
 
 #[tauri::command]
 pub fn project_add_folder(reg: Reg, path: String) -> Result<ProjectsState, String> {
-    let p = reg.add(Path::new(&path), None)?;
-    Ok(state_of(&reg, p))
+    reg.add(Path::new(&path), None)?;
+    Ok(state_of(&reg))
 }
 
 #[tauri::command]
 pub fn project_open(reg: Reg, id: String) -> Result<ProjectsState, String> {
-    let p = reg.open(&id)?;
-    Ok(state_of(&reg, p))
+    reg.open(&id)?;
+    Ok(state_of(&reg))
+}
+
+#[tauri::command]
+pub fn project_remove(reg: Reg, id: String) -> Result<ProjectsState, String> {
+    reg.remove(&id)?;
+    Ok(state_of(&reg))
 }
 
 #[tauri::command]
@@ -340,10 +367,10 @@ pub async fn project_import(reg: Reg<'_>, source: PathBuf, parent: PathBuf) -> R
         crate::project_bundle::import(&source, &parent)
             .map_err(|error| format!("No se pudo importar el proyecto. {error}"))
     }).await.map_err(|error| error.to_string())??;
-    let project = reg.add(&imported.path, Some(&imported.name)).map_err(|error| {
+    reg.add(&imported.path, Some(&imported.name)).map_err(|error| {
         format!("El proyecto quedó en «{}». No se pudo abrir en Trama. {error}", imported.path.display())
     })?;
-    Ok(state_of(&reg, project))
+    Ok(state_of(&reg))
 }
 
 #[derive(Default)]
@@ -483,7 +510,8 @@ mod tests {
     fn registry_creates_opens_and_lays_out_projects() {
         let parent = temp("parent");
         let reg = Projects::load(parent.join("projects.json"));
-        let default_project = reg.current_or_default(&parent).unwrap();
+        reg.restore_current(&parent).unwrap();
+        let default_project = state_of(&reg).current.unwrap();
         assert_eq!(default_project.name, DEFAULT_NAME);
         assert!(default_project.path.join(BOARDS).is_dir() && default_project.path.join(WORK).is_dir());
         let claude = std::fs::read_to_string(default_project.path.join("CLAUDE.md")).unwrap();
@@ -495,11 +523,39 @@ mod tests {
         let design = reg.create(&parent, "Diseño").unwrap();
         let delivery = reg.create(&parent, "Entrega").unwrap();
         let again = Projects::load(parent.join("projects.json"));
-        assert_eq!(again.current_or_default(&parent).unwrap().id, delivery.id);
+        again.restore_current(&parent).unwrap();
+        assert_eq!(state_of(&again).current.unwrap().id, delivery.id);
         for project in [&default_project, &sales, &design, &delivery] {
             assert_eq!(again.root(&project.id).unwrap(), project.path);
             assert!(project.path.join(BOARDS).is_dir());
         }
         assert_eq!(reg.add(&sales.path, None).unwrap().id, sales.id);
+    }
+
+    #[test]
+    fn removing_projects_preserves_files_and_the_empty_registry() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path();
+        let file = parent.join("projects.json");
+        let reg = Projects::load(file.clone());
+        reg.restore_current(parent).unwrap();
+        let initial = state_of(&reg).current.unwrap();
+        let board = board_path(&initial.path, "b_keep").unwrap();
+        std::fs::write(&board, "keep").unwrap();
+        let second = reg.create(parent, "Segundo").unwrap();
+        let third = reg.create(parent, "Tercero").unwrap();
+
+        reg.remove(&second.id).unwrap();
+        assert_eq!(state_of(&reg).current.unwrap().id, third.id);
+        reg.remove(&third.id).unwrap();
+        assert_eq!(state_of(&reg).current.unwrap().id, initial.id);
+        reg.remove(&initial.id).unwrap();
+
+        let reopened = Projects::load(file);
+        reopened.restore_current(parent).unwrap();
+        let state = state_of(&reopened);
+        assert!(state.projects.is_empty() && state.current.is_none());
+        assert_eq!(std::fs::read_to_string(board).unwrap(), "keep");
+        assert_eq!(reopened.add(&initial.path, None).unwrap().path, initial.path);
     }
 }
