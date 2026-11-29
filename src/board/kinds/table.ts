@@ -309,7 +309,10 @@ function update(prev: TableModel | null, r: Reading, s: TableSpec, t: number): T
   for (const f of s.formats) {
     if (!f.tone) continue;
     let tones = m.tones.get(f.column);
-    if (!tones) m.tones.set(f.column, (tones = new KeyColors()));
+    if (!tones) {
+      tones = new KeyColors();
+      m.tones.set(f.column, tones);
+    }
     for (const v of [...new Set(rows.map((row) => cellText(row[f.column])))].sort((a, b) => a.localeCompare(b, "es"))) tones.slot(v);
   }
   m.lastChange = lastChange;
@@ -501,10 +504,10 @@ function rowBackground(ctx: CanvasRenderingContext2D, row: TRow, y: number, L: L
 }
 
 /** Bar, state tint and dot, or tone pill of a formatted cell; returns how far the text moves right. */
-function cellFormat(ctx: CanvasRenderingContext2D, m: TableModel, row: TRow, c: { i: number; x: number; w: number }, fmt: ColumnFormat, y: number, L: Layout, f: Frame): number {
+function cellFormat(ctx: CanvasRenderingContext2D, m: TableModel, row: TRow, c: { i: number; x: number; w: number; y: number }, fmt: ColumnFormat, L: Layout, f: Frame): number {
   const col = m.cols[c.i];
   const state = row.cellStates[c.i];
-  const inner = { x: c.x + 3, y: y + 3, w: c.w - 6, h: L.rowH - 6 };
+  const inner = { x: c.x + 3, y: c.y + 3, w: c.w - 6, h: L.rowH - 6 };
   const extent = m.extents.get(col.name);
   const v = toNumber(row.row[col.name]);
   if (fmt.display === "bar" && extent && v !== null && extent[1] > extent[0]) {
@@ -521,7 +524,7 @@ function cellFormat(ctx: CanvasRenderingContext2D, m: TableModel, row: TRow, c: 
   if (state) {
     ctx.fillStyle = stateColor(state);
     ctx.beginPath();
-    ctx.arc(c.x + 7, y + L.rowH / 2, 3, 0, Math.PI * 2);
+    ctx.arc(c.x + 7, c.y + L.rowH / 2, 3, 0, Math.PI * 2);
     ctx.fill();
     shift = 5;
   }
@@ -531,11 +534,11 @@ function cellFormat(ctx: CanvasRenderingContext2D, m: TableModel, row: TRow, c: 
     const w = Math.min(c.w - COL_PAD * 2 - shift + 4, ctx.measureText(row.raw[c.i]).width + 18);
     ctx.fillStyle = withAlpha(color, 0.16);
     ctx.beginPath();
-    ctx.roundRect(c.x + COL_PAD + shift - 4, y + 4, w, L.rowH - 8, (L.rowH - 8) / 2);
+    ctx.roundRect(c.x + COL_PAD + shift - 4, c.y + 4, w, L.rowH - 8, (L.rowH - 8) / 2);
     ctx.fill();
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(c.x + COL_PAD + shift + 3, y + L.rowH / 2, 2.5, 0, Math.PI * 2);
+    ctx.arc(c.x + COL_PAD + shift + 3, c.y + L.rowH / 2, 2.5, 0, Math.PI * 2);
     ctx.fill();
     shift += 10;
   }
@@ -552,7 +555,7 @@ function drawCells(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, r
     }
     const col = m.cols[c.i];
     const fmt = formatOf(s, col.name);
-    const shift = fmt ? cellFormat(ctx, m, row, c, fmt, y, L, f) : 0;
+    const shift = fmt ? cellFormat(ctx, m, row, { ...c, y }, fmt, L, f) : 0;
     const right = col.type === "number";
     ctx.fillStyle = col.name === s.value || col.name === s.key || fmt?.tone ? THEME.ink : THEME.muted;
     ctx.textAlign = right ? "right" : "left";

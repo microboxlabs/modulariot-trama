@@ -11,8 +11,10 @@ const RichNoteEditor = lazy(load);
 
 /** Markdown source in a plain field while the rich editor loads. */
 function PlainNote({ text, onText, onDone }: Readonly<{ text: string; onText: (t: string) => void; onDone: () => void }>) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => field.current?.focus(), []);
   return (
-    <textarea className="ne-plain" data-scroll="" autoFocus defaultValue={text} aria-label="Texto de la nota" placeholder="Escribe una nota"
+    <textarea ref={field} className="ne-plain" data-scroll="" defaultValue={text} aria-label="Texto de la nota" placeholder="Escribe una nota"
       onChange={(e) => onText(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {

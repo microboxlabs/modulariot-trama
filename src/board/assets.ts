@@ -25,7 +25,7 @@ export function boardAssets(doc: BoardDoc): string[] {
 
 /** The stored extension for these bytes, or null when they are not an image notes show. */
 export function sniff(bytes: Uint8Array): string | null {
-  const at = (i: number, s: string) => [...s].every((c, j) => bytes[i + j] === c.charCodeAt(0));
+  const at = (i: number, s: string) => [...s].every((c, j) => bytes[i + j] === c.codePointAt(0));
   if (at(0, "\x89PNG\r\n\x1a\n")) return "png";
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
   if (at(0, "GIF87a") || at(0, "GIF89a")) return "gif";
@@ -39,7 +39,7 @@ const invoke = async <T>(cmd: string, args?: unknown, options?: { headers: Recor
   (await import("@tauri-apps/api/core")).invoke<T>(cmd, args as Record<string, unknown>, options);
 
 class ProjectAssets implements AssetFiles {
-  constructor(private project: string) {}
+  constructor(private readonly project: string) {}
   put(board: string, bytes: Uint8Array) {
     return invoke<string>("board_asset_put", bytes, { headers: { project: this.project, board } });
   }
@@ -63,7 +63,7 @@ function openDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => reject(req.error ?? new Error("IndexedDB open failed"));
   });
 }
 
@@ -74,7 +74,7 @@ function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<
         const tx = db.transaction(STORE, mode);
         const req = fn(tx.objectStore(STORE));
         tx.oncomplete = () => resolve(req ? req.result : (undefined as T));
-        tx.onerror = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
       }),
   );
 }
@@ -101,8 +101,11 @@ class BrowserAssets implements AssetFiles {
   }
   async prune(board: string, keep: string[]) {
     const keys = await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys(IDBKeyRange.bound(`${board}/`, `${board}/￿`)));
-    const drop = keys.filter((k) => !keep.includes(String(k).slice(board.length + 1)));
-    if (drop.length) await run("readwrite", (s) => void drop.forEach((k) => s.delete(k)));
+    const drop = keys.filter((k): k is string => typeof k === "string" && !keep.includes(k.slice(board.length + 1)));
+    if (!drop.length) return;
+    await run("readwrite", (s) => {
+      for (const k of drop) s.delete(k);
+    });
   }
   async removeAll(board: string) {
     await this.prune(board, []);
@@ -113,8 +116,8 @@ type Entry = { state: "loading" | "ok" | "error"; img?: HTMLImageElement; url?: 
 
 /** Images of the open project: stored files plus the decoded images the board draws. */
 export class Assets {
-  private cache = new Map<string, Entry>();
-  private listeners = new Set<() => void>();
+  private readonly cache = new Map<string, Entry>();
+  private readonly listeners = new Set<() => void>();
   /** Changes whenever an image finished loading, so layouts that depend on image sizes are redone. */
   version = 0;
 

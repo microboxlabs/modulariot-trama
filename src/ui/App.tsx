@@ -59,6 +59,23 @@ function ago(iso: string) {
 }
 
 /** Loads the projects and shows the current one; switching remounts the workspace. */
+type ShortcutTargets = { palette: () => void; undo: () => void; redo: () => void; view: BoardView | null };
+
+function boardShortcut(e: KeyboardEvent, key: string, mod: boolean, t: ShortcutTargets): (() => void) | undefined {
+  if (isPaletteKey(e)) return t.palette;
+  if (!mod) return undefined;
+  const zoomIn = () => t.view?.zoomBy(1.25);
+  const commands: Record<string, () => void> = {
+    z: e.shiftKey ? t.redo : t.undo,
+    y: t.redo,
+    "0": () => t.view?.fit(),
+    "=": zoomIn,
+    "+": zoomIn,
+    "-": () => t.view?.zoomBy(0.8),
+  };
+  return commands[key];
+}
+
 export function App() {
   const api = useMemo(createProjects, []);
   const [collapsedFolders, setCollapsedFolders] = useState(() => new Set<string>());
@@ -806,46 +823,36 @@ function Workspace({
   }, [store, storage, refresh]);
 
   useEffect(() => {
+    const attachSelected = () => {
+      const ids = viewRef.current?.selectedIds() ?? [];
+      if (!can(mode, "attach") || !ids.length) return false;
+      attach(ids.map((nodeId) => ({ nodeId })));
+      return true;
+    };
+    const toggleChrome = (key: string) => {
+      if (key === "e") toggleMode();
+      else setFullscreen(!fullscreen);
+    };
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (isAttachKey(e)) {
-        const ids = viewRef.current?.selectedIds() ?? [];
-        if (!can(mode, "attach") || !ids.length) return;
-        e.preventDefault();
-        attach(ids.map((nodeId) => ({ nodeId })));
+        if (attachSelected()) e.preventDefault();
         return;
       }
       if (mod && e.shiftKey && !e.altKey && (key === "e" || key === "f")) {
         e.preventDefault();
-        if (key === "e") toggleMode();
-        else setFullscreen(!fullscreen);
+        toggleChrome(key);
         return;
       }
+      const run = boardShortcut(e, key, mod, { palette: () => setPalette({}), undo, redo, view: viewRef.current });
+      if (!run) return;
       const action = keyAction({ key, code: e.code, mod });
       if (action && !can(mode, action)) return;
-      if (isPaletteKey(e)) {
-        e.preventDefault();
-        setPalette({});
-      } else if (mod && key === "z") {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      } else if (mod && key === "y") {
-        e.preventDefault();
-        redo();
-      } else if (mod && key === "0") {
-        e.preventDefault();
-        viewRef.current?.fit();
-      } else if (mod && (key === "=" || key === "+")) {
-        e.preventDefault();
-        viewRef.current?.zoomBy(1.25);
-      } else if (mod && key === "-") {
-        e.preventDefault();
-        viewRef.current?.zoomBy(0.8);
-      }
+      e.preventDefault();
+      run();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

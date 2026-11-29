@@ -30,7 +30,7 @@ const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
 type Token = ReturnType<typeof md.parse>[number];
 md.validateLink = (url: string) => /^(https?:|mailto:|asset:)/i.test(url.trim());
 md.inline.ruler.before("link", "note_span", (state, silent) => {
-  if (state.src.charCodeAt(state.pos) !== 0x5b) return false;
+  if (state.src.codePointAt(state.pos) !== 0x5b) return false;
   const span = spanAt(state.src.slice(state.pos, state.posMax));
   if (!span) return false;
   const start = state.pos;
@@ -120,13 +120,15 @@ function inlineRuns(tokens: Token[] = []): Inline[] {
 
 const TASK = /^\[([ xX])\]\s/;
 
+const isBreak = (r: Inline | undefined) => !!r && "br" in r;
+
 /** Splits runs at images so each image is its own block; `make` gets the index of the piece. */
 function pushRuns(out: Block[], make: (runs: Inline[], index: number) => Block, runs: Inline[], quote: number, keepEmpty = false) {
   let cur: Inline[] = [];
   let made = 0;
   const flush = () => {
-    while (cur.length && "br" in cur[0]) cur.shift();
-    while (cur.length && "br" in cur[cur.length - 1]) cur.pop();
+    while (isBreak(cur[0])) cur.shift();
+    while (isBreak(cur.at(-1))) cur.pop();
     if (cur.length) out.push(make(cur, made++));
     cur = [];
   };
@@ -141,99 +143,149 @@ function pushRuns(out: Block[], make: (runs: Inline[], index: number) => Block, 
   if (!made && keepEmpty) out.push(make([], 0));
 }
 
-/** The blocks of a note's Markdown, for drawing it on the board. */
-export function parseNote(text: string): Block[] {
-  const tokens = md.parse(text, {});
-  const out: Block[] = [];
-  let quote = 0;
-  const lists: { ordered: boolean; n: number }[] = [];
-  const items: { first: boolean; marker: string; line: number }[] = [];
-  let heading: 1 | 2 | 3 | null = null;
-  let table: { head: Inline[][]; rows: Inline[][][]; align: ("left" | "center" | "right")[]; inHead: boolean; row: Inline[][] } | null = null;
+type Align = "left" | "center" | "right";
+type ListState = { ordered: boolean; n: number };
+type ItemState = { first: boolean; marker: string; line: number };
+type TableState = { head: Inline[][]; rows: Inline[][][]; align: Align[]; inHead: boolean; row: Inline[][] };
 
-  for (const t of tokens) {
+function listMarker(l: ListState, depth: number): string {
+  if (l.ordered) return `${l.n}.`;
+  return depth % 2 ? "•" : "◦";
+}
+
+function alignOf(style: string): Align {
+  if (style.includes("center")) return "center";
+  if (style.includes("right")) return "right";
+  return "left";
+}
+
+/** Removes a leading `[ ]` or `[x]` from the runs and returns the task it marks. */
+function takeTask(runs: Inline[], line: number): { done: boolean; line: number } | undefined {
+  const head = runs[0];
+  if (!head || !("text" in head)) return undefined;
+  const m = TASK.exec(head.text);
+  if (!m) return undefined;
+  head.text = head.text.slice(m[0].length);
+  if (!head.text) runs.shift();
+  return { done: m[1] !== " ", line };
+}
+
+class NoteParser {
+  readonly out: Block[] = [];
+  private quote = 0;
+  private readonly lists: ListState[] = [];
+  private readonly items: ItemState[] = [];
+  private heading: 1 | 2 | 3 | null = null;
+  private table: TableState | null = null;
+
+  token(t: Token) {
     switch (t.type) {
-      case "blockquote_open": quote++; break;
-      case "blockquote_close": quote--; break;
-      case "bullet_list_open": lists.push({ ordered: false, n: 0 }); break;
-      case "ordered_list_open": lists.push({ ordered: true, n: Number(t.attrGet("start") ?? 1) - 1 }); break;
+      case "blockquote_open": this.quote++; break;
+      case "blockquote_close": this.quote--; break;
+      case "bullet_list_open": this.lists.push({ ordered: false, n: 0 }); break;
+      case "ordered_list_open": this.lists.push({ ordered: true, n: Number(t.attrGet("start") ?? 1) - 1 }); break;
       case "bullet_list_close":
       case "ordered_list_close":
-        lists.pop();
+        this.lists.pop();
         break;
-      case "list_item_open": {
-        const l = lists.at(-1)!;
-        l.n++;
-        items.push({ first: true, marker: l.ordered ? `${l.n}.` : lists.length % 2 ? "•" : "◦", line: t.map?.[0] ?? -1 });
-        break;
-      }
-      case "list_item_close": items.pop(); break;
-      case "heading_open": heading = Math.min(3, Number(t.tag.slice(1))) as 1 | 2 | 3; break;
-      case "heading_close": heading = null; break;
-      case "hr": out.push({ t: "hr", quote }); break;
+      case "list_item_open": this.openItem(t); break;
+      case "list_item_close": this.items.pop(); break;
+      case "heading_open": this.heading = Math.min(3, Number(t.tag.slice(1))) as 1 | 2 | 3; break;
+      case "heading_close": this.heading = null; break;
+      case "hr": this.out.push({ t: "hr", quote: this.quote }); break;
       case "code_block":
       case "fence":
-        out.push({ t: "code", text: t.content.replace(/\n$/, ""), quote });
+        this.out.push({ t: "code", text: t.content.replace(/\n$/, ""), quote: this.quote });
         break;
-      case "table_open": table = { head: [], rows: [], align: [], inHead: false, row: [] }; break;
-      case "thead_open": if (table) table.inHead = true; break;
-      case "thead_close": if (table) table.inHead = false; break;
-      case "tr_open": if (table) table.row = []; break;
-      case "tr_close":
-        if (table) {
-          if (table.inHead) table.head = table.row;
-          else table.rows.push(table.row);
-        }
-        break;
+      case "table_open": this.table = { head: [], rows: [], align: [], inHead: false, row: [] }; break;
+      case "thead_open": this.setHead(true); break;
+      case "thead_close": this.setHead(false); break;
+      case "tr_open": this.openRow(); break;
+      case "tr_close": this.closeRow(); break;
       case "th_open":
       case "td_open":
-        if (table && table.inHead) {
-          const s = String(t.attrGet("style") ?? "");
-          table.align.push(s.includes("center") ? "center" : s.includes("right") ? "right" : "left");
-        }
+        this.openCell(t);
         break;
-      case "table_close":
-        if (table) out.push({ t: "table", head: table.head, rows: table.rows, align: table.align, quote });
-        table = null;
-        break;
-      case "inline": {
-        const runs = inlineRuns(t.children ?? []);
-        if (table) {
-          table.row.push(runs);
-          break;
-        }
-        if (heading) {
-          const level = heading;
-          pushRuns(out, (r) => ({ t: "h", level, runs: r, quote }), runs, quote);
-          break;
-        }
-        const item = items.at(-1);
-        if (item) {
-          const depth = items.length - 1;
-          let check: { done: boolean; line: number } | undefined;
-          if (item.first) {
-            const head = runs[0];
-            const m = head && "text" in head ? TASK.exec(head.text) : null;
-            if (m && "text" in head) {
-              check = { done: m[1] !== " ", line: item.line };
-              head.text = head.text.slice(m[0].length);
-              if (!head.text) runs.shift();
-            }
-          }
-          const first = item.first;
-          item.first = false;
-          pushRuns(out, (r, i) => {
-            const lead = first && i === 0;
-            return { t: "li", runs: r, quote, depth, marker: lead ? item.marker : "", ...(lead && check ? { check } : {}) };
-          }, runs, quote, first);
-          break;
-        }
-        pushRuns(out, (r) => ({ t: "p", runs: r, quote }), runs, quote);
-        break;
-      }
+      case "table_close": this.closeTable(); break;
+      case "inline": this.inline(t); break;
     }
   }
-  return out;
+
+  private openItem(t: Token) {
+    const l = this.lists.at(-1)!;
+    l.n++;
+    this.items.push({ first: true, marker: listMarker(l, this.lists.length), line: t.map?.[0] ?? -1 });
+  }
+
+  private setHead(on: boolean) {
+    if (this.table) this.table.inHead = on;
+  }
+
+  private openRow() {
+    if (this.table) this.table.row = [];
+  }
+
+  private closeRow() {
+    const table = this.table;
+    if (!table) return;
+    if (table.inHead) table.head = table.row;
+    else table.rows.push(table.row);
+  }
+
+  private openCell(t: Token) {
+    if (this.table?.inHead) this.table.align.push(alignOf(String(t.attrGet("style") ?? "")));
+  }
+
+  private closeTable() {
+    const table = this.table;
+    if (table) this.out.push({ t: "table", head: table.head, rows: table.rows, align: table.align, quote: this.quote });
+    this.table = null;
+  }
+
+  private inline(t: Token) {
+    const runs = inlineRuns(t.children ?? []);
+    const quote = this.quote;
+    if (this.table) {
+      this.table.row.push(runs);
+      return;
+    }
+    if (this.heading) {
+      const level = this.heading;
+      pushRuns(this.out, (r) => ({ t: "h", level, runs: r, quote }), runs, quote);
+      return;
+    }
+    const item = this.items.at(-1);
+    if (item) {
+      this.listInline(item, runs);
+      return;
+    }
+    pushRuns(this.out, (r) => ({ t: "p", runs: r, quote }), runs, quote);
+  }
+
+  private listInline(item: ItemState, runs: Inline[]) {
+    const quote = this.quote;
+    const depth = this.items.length - 1;
+    const first = item.first;
+    const check = first ? takeTask(runs, item.line) : undefined;
+    item.first = false;
+    pushRuns(
+      this.out,
+      (r, i) => {
+        const lead = first && i === 0;
+        return { t: "li", runs: r, quote, depth, marker: lead ? item.marker : "", ...(lead && check ? { check } : {}) };
+      },
+      runs,
+      quote,
+      first,
+    );
+  }
+}
+
+/** The blocks of a note's Markdown, for drawing it on the board. */
+export function parseNote(text: string): Block[] {
+  const parser = new NoteParser();
+  for (const t of md.parse(text, {})) parser.token(t);
+  return parser.out;
 }
 
 /** The note's Markdown with the task on source line `line` checked or unchecked. */
@@ -259,7 +311,13 @@ export function plainText(text: string): string {
   return lines.join("\n");
 }
 
-const runsText = (runs: Inline[]) => runs.map((r) => ("text" in r ? r.text : "br" in r ? "\n" : r.image.alt)).join("");
+function inlineText(r: Inline): string {
+  if ("text" in r) return r.text;
+  if ("br" in r) return "\n";
+  return r.image.alt;
+}
+
+const runsText = (runs: Inline[]) => runs.map(inlineText).join("");
 
 /** The asset names a note's Markdown points at. */
 export function noteAssets(text: string): string[] {
