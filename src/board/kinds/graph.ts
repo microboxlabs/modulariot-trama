@@ -1,26 +1,13 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
-import { z } from "zod";
 import { cellText, toNumber, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, haloText, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { compact, num, withUnit } from "./format";
 import { detail, Glide, progress } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
-
-const spec = z.strictObject({
-  source: z.string().min(1),
-  target: z.string().min(1),
-  value: z.string().min(1).nullable().default(null),
-  category: z.string().min(1).nullable().default(null),
-  label: z.string().max(80).default(""),
-  unit: z.string().max(16).default(""),
-  decimals: z.number().int().min(0).max(6).nullable().default(null),
-  labels: z.enum(["auto", "none"]).default("auto"),
-});
-
-export type GraphSpec = z.output<typeof spec>;
+import { info, type GraphSpec } from "./graph.info";
 
 export interface GNode extends SimulationNodeDatum {
   id: string;
@@ -449,7 +436,7 @@ function drawNode(ctx: CanvasRenderingContext2D, m: GraphModel, n: GNode, v: Vie
 
 /** Names beside the largest nodes, skipping any that would overlap a name already drawn. */
 function drawLabels(ctx: CanvasRenderingContext2D, m: GraphModel, v: View, f: Frame, focus: Focus | null, limit: number) {
-  const size = 10.5 * Math.min(1.6, Math.max(1, f.px));
+  const size = 10.5 * Math.min(1.3, Math.max(1, f.px));
   ctx.font = font(size, 550);
   ctx.textBaseline = "middle";
   const taken: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -523,7 +510,7 @@ function capNote(m: GraphModel): string | null {
 
 function draw(ctx: CanvasRenderingContext2D, m: GraphModel, s: GraphSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.nodes.size && !m.leavingNodes.length) {
@@ -564,28 +551,13 @@ function sampleRowsAt(step: number): Record<string, unknown>[] {
 }
 
 export const kind: LiveKind<GraphSpec, GraphModel> = {
-  id: "graph",
-  label: "Red",
-  category: "Flujos y relaciones",
-  description: "Entidades y sus relaciones: los nodos llegan, se enlazan y se acomodan",
+  ...info,
+  update,
+  draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { source: "origen", target: "destino", value: "mensajes", category: "grupo", label: "Red de sensores", unit: "msj", decimals: null, labels: "auto" },
   }),
-  icon: "M4 4.5a1.5 1.5 0 1 0 0-.01M12 3a1.5 1.5 0 1 0 0-.01M8.5 12.5a1.5 1.5 0 1 0 0-.01M5.3 5.3l2.4 5.6M10.6 4.2 5.5 4.4M11.5 4.5l-2.3 6.6",
-  roles: [
-    { id: "source", label: "Origen", type: "text", required: true },
-    { id: "target", label: "Destino", type: "text", required: true },
-    { id: "value", label: "Peso", type: "number", required: false },
-    { id: "category", label: "Grupo del origen", type: "text", required: false },
-  ],
-  options: [{ id: "labels", label: "Nombres", type: "choice", choices: [{ value: "auto", label: "Los que caben" }, { value: "none", label: "Ninguno" }] }],
-  schema: spec,
-  migrate: (raw) => raw,
-  size: { w: 520, h: 400 },
-  title: (s) => s.label || `${s.source} → ${s.target}`,
-  update,
-  draw,
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
     return hitNode(m, nearView(m, f), f, p)?.id ?? null;
@@ -612,3 +584,5 @@ export const kind: LiveKind<GraphSpec, GraphModel> = {
     return `${name}: ${num(m.nodes.size)} nodos, ${num(m.links.size)} enlaces${total}; más conectados: ${top.join(", ")}${shown}.`;
   },
 };
+
+export type { GraphSpec };

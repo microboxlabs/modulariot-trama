@@ -2,7 +2,7 @@ import { z } from "zod";
 import { cellText, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -61,13 +61,16 @@ export interface TableModel {
   /** Day-spanning time columns show the date too. */
   longTimes: Set<string>;
   lastChange: number;
+  /** First visible row, as a fraction of rows: the wheel's target and where the drawing is now. */
+  top: number;
+  topNow: number;
   missing: string | null;
 }
 
 /** Rows read from a reading; more are counted but not shown. */
 export const MAX_ROWS = 5000;
-/** Rows that get a mark; rows past this rank are never visible. */
-const MARKED = 120;
+/** Rows that get a mark, so the scroll reaches them; rows past this rank are only counted. */
+const MARKED = 500;
 const FLASH_S = 1.5;
 const ENTER_FLASH_S = 1.2;
 
@@ -83,6 +86,8 @@ function emptyModel(missing: string | null): TableModel {
     total: 0,
     longTimes: new Set(),
     lastChange: -Infinity,
+    top: 0,
+    topNow: 0,
     missing,
   };
 }
@@ -230,6 +235,8 @@ interface Layout {
   /** Rows that fit below the header. */
   fits: number;
   bottom: number;
+  /** Height of the row area below the header. */
+  areaH: number;
 }
 
 const COL_PAD = 10;
@@ -286,13 +293,44 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   const cols = placeColumns(shown, measureWidths(ctx, m, s, shown, size), x + dot, avail);
   const top = f.body.y;
   const bottom = f.body.y + f.body.h - 18;
-  const fits = Math.max(0, Math.floor((bottom - top - headH) / rowH));
-  return { x, top, headH, rowH, size, cols, dot, fits, bottom };
+  const areaH = Math.max(0, bottom - top - headH);
+  const fits = Math.floor(areaH / rowH);
+  return { x, top, headH, rowH, size, cols, dot, fits, bottom, areaH };
 }
 
-function rowIndexAt(L: Layout, p: { x: number; y: number }): number | null {
-  if (p.y < L.top + L.headH || p.y > L.top + L.headH + L.fits * L.rowH) return null;
-  return Math.floor((p.y - L.top - L.headH) / L.rowH);
+/** Index in the sort order of the row under `p`, taking the scroll into account. */
+function rowIndexAt(m: TableModel, L: Layout, p: { x: number; y: number }): number | null {
+  if (p.y < L.top + L.headH || p.y > L.top + L.headH + L.areaH) return null;
+  return Math.floor((p.y - L.top - L.headH) / L.rowH + m.topNow);
+}
+
+/** Rows the scroll can reach. */
+const scrollable = (m: TableModel) => Math.min(m.order.length, MARKED);
+
+/** Largest first-row offset that still fills the row area. */
+function maxTop(m: TableModel, L: Layout): number {
+  return Math.max(0, scrollable(m) - L.areaH / L.rowH);
+}
+
+/** Moves the scroll target by `dy` world units; false when it is already at that end. */
+export function scrollBy(m: TableModel, L: Layout, dy: number): boolean {
+  const limit = maxTop(m, L);
+  const next = Math.max(0, Math.min(limit, m.top + dy / L.rowH));
+  if (Math.abs(next - m.top) < 1e-6) return false;
+  m.top = next;
+  return true;
+}
+
+/** Glides the drawn offset toward the target; true while it moves. */
+function stepScroll(m: TableModel, L: Layout, f: Frame): boolean {
+  m.top = Math.min(m.top, maxTop(m, L));
+  const d = m.top - m.topNow;
+  if (f.reduced || Math.abs(d) < 0.002) {
+    m.topNow = m.top;
+    return false;
+  }
+  m.topNow += d * (1 - Math.exp(-18 * f.dt));
+  return true;
 }
 
 function hovered(m: TableModel, L: Layout, p: { x: number; y: number } | null): string | null {
@@ -301,7 +339,7 @@ function hovered(m: TableModel, L: Layout, p: { x: number; y: number } | null): 
     const c = L.cols.find((col) => p.x >= col.x && p.x < col.x + col.w);
     return c ? `col:${m.cols[c.i].name}` : null;
   }
-  const i = rowIndexAt(L, p);
+  const i = rowIndexAt(m, L, p);
   if (i === null) return null;
   for (const mk of m.marks.all()) if (mk.phase !== "exit" && Math.round(mk.v.y) === i) return `row:${mk.key}`;
   return null;
@@ -375,12 +413,12 @@ function drawRows(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, L:
   let hoverY: number | null = null;
   ctx.save();
   ctx.beginPath();
-  ctx.rect(f.body.x, L.top + L.headH, f.body.w, L.fits * L.rowH);
+  ctx.rect(f.body.x, L.top + L.headH, f.body.w, L.areaH);
   ctx.clip();
   ctx.textBaseline = "middle";
   for (const mk of m.marks.all()) {
-    const y = L.top + L.headH + mk.v.y * L.rowH;
-    if (y > L.top + L.headH + L.fits * L.rowH || y + L.rowH < L.top + L.headH) continue;
+    const y = L.top + L.headH + (mk.v.y - m.topNow) * L.rowH;
+    if (y > L.top + L.headH + L.areaH || y + L.rowH < L.top + L.headH) continue;
     const row = m.rows.get(mk.key);
     if (!row) continue;
     const hot = hover === `row:${mk.key}`;
@@ -397,7 +435,8 @@ function drawRows(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, L:
 
 function footText(m: TableModel, L: Layout): string {
   const parts: string[] = [];
-  const more = m.order.length - Math.min(L.fits, m.order.length);
+  const below = Math.floor(m.topNow + L.areaH / L.rowH + 0.05);
+  const more = m.order.length - Math.min(below, m.order.length);
   if (more > 0) parts.push(`y ${num(more)} filas más`);
   if (m.total > m.rows.size) parts.push(`${num(m.rows.size)} de ${num(m.total)} leídas`);
   if (m.sortBy) parts.push(`ordenadas por ${m.sortBy} ${m.desc ? "↓" : "↑"}`);
@@ -416,11 +455,26 @@ function rowTip(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, L: L
   return { title: s.key ? row.key : "Fila", lines };
 }
 
-function drawNear(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame) {
+/** A thin bar at the right edge showing where the visible rows are, when not all fit. */
+function scrollBar(ctx: CanvasRenderingContext2D, m: TableModel, L: Layout, f: Frame) {
+  const n = scrollable(m);
+  const shown = L.areaH / L.rowH;
+  if (n <= shown) return;
+  const h = Math.max(12 * f.px, (L.areaH * shown) / n);
+  const y = L.top + L.headH + ((L.areaH - h) * m.topNow) / Math.max(1e-6, n - shown);
+  ctx.fillStyle = `rgba(${THEME.strokeRgb},0.22)`;
+  ctx.beginPath();
+  ctx.roundRect(f.body.x + f.body.w - 5 * f.px - 2, y, 3 * f.px, h, 1.5 * f.px);
+  ctx.fill();
+}
+
+function drawNear(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): boolean {
   const L = layoutOf(ctx, m, s, f);
+  const scrolling = stepScroll(m, L, f);
   const hover = hovered(m, L, f.hover);
   const hoverY = drawRows(ctx, m, s, L, f, hover);
   drawHeader(ctx, m, L, f, hover);
+  scrollBar(ctx, m, L, f);
   const foot = footText(m, L);
   if (foot) cornerNote(ctx, foot, f);
   if (hover?.startsWith("row:") && hoverY !== null) {
@@ -428,6 +482,7 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
     const last = L.cols.at(-1);
     if (tip && last) tooltip(ctx, tip, { x: Math.min(last.x + last.w, f.body.x + f.body.w * 0.6), y: hoverY + L.rowH / 2 }, f.body);
   }
+  return scrolling;
 }
 
 /** Key and value of the first rows in large type, the count beside the title, and a strip of the rest. */
@@ -462,7 +517,18 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: 
     }
   }
   ctx.textAlign = "left";
-  drawStrip(m, s, f, ctx, { x: pad, y: top + shown * rowH + rowH * 0.3, w, h: f.h - pad - (top + shown * rowH + rowH * 0.3) }, shown);
+  const stripY = top + shown * rowH + rowH * 0.3;
+  const left = m.order.length - shown;
+  const noteH = left > 0 ? rowH * 0.7 : 0;
+  drawStrip(m, s, f, ctx, { x: pad, y: stripY, w, h: f.h - pad - stripY - noteH }, shown);
+  if (left > 0 && f.h - pad - stripY >= noteH) {
+    ctx.font = font(rowH * 0.42, 500);
+    ctx.fillStyle = THEME.faint;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(`y ${num(left)} filas más`, pad + w, f.h - pad);
+    ctx.textAlign = "left";
+  }
 }
 
 /** One thin line per remaining row, coloured by state when rules exist. */
@@ -481,7 +547,7 @@ function drawStrip(m: TableModel, s: TableSpec, f: Frame, ctx: CanvasRenderingCo
 
 function draw(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.rows.size && !m.marks.size) {
@@ -489,10 +555,11 @@ function draw(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Fra
     return false;
   }
   const moving = m.marks.step(f.t, f.reduced);
+  let scrolling = false;
   if (detail(f) === "far") drawFar(ctx, m, s, f);
-  else drawNear(ctx, m, s, f);
+  else scrolling = drawNear(ctx, m, s, f);
   const flashing = !f.reduced && f.t - m.lastChange < FLASH_S;
-  return moving || flashing;
+  return moving || flashing || scrolling;
 }
 
 const ZONES = ["Norte", "Centro", "Sur", "Puerto", "Valle"];
@@ -544,6 +611,11 @@ export const kind: LiveKind<TableSpec, TableModel> = {
     m.userSort = true;
     sortRows(m, f.t);
     return true;
+  },
+  scroll(m, s, f, dy) {
+    const ctx = measureCtx();
+    if (!ctx || m.missing || detail(f) === "far") return false;
+    return scrollBy(m, layoutOf(ctx, m, s, f), dy);
   },
   summary(m, s) {
     const name = `Tabla «${kind.title(s)}»`;

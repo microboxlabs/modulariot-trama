@@ -3,7 +3,7 @@ import type { Reading } from "../../live/data";
 import { cellText } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { compact, full, num, withUnit } from "./format";
 import { detail, Glide, Marks, progress, type Mark } from "./marks";
 import { decimalsIn, latestByKey, missingColumn } from "./rows";
@@ -49,7 +49,7 @@ export interface RankingModel {
   missing: string | null;
 }
 
-const MOVE_NOTE_S = 4;
+const MOVE_NOTE_S = 2.5;
 
 function empty(missing: string | null, limit: number): RankingModel {
   const off = limit + 0.6;
@@ -151,6 +151,13 @@ function drawRankNote(ctx: CanvasRenderingContext2D, e: Entry, f: Frame, x: numb
   ctx.restore();
 }
 
+/** Label opacity of a bar moving from row `from` to row `to`: full at both ends, faint in between, so crossing labels do not pile up. */
+export function swapAlpha(y: number, from: number, to: number): number {
+  if (from === to) return 1;
+  const d = Math.min(Math.abs(y - from), Math.abs(y - to));
+  return 1 - 0.85 * Math.min(1, d * 2);
+}
+
 interface BarGeom {
   L: Layout;
   barX: number;
@@ -172,6 +179,9 @@ function drawBar(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec,
   ctx.beginPath();
   ctx.roundRect(Math.min(g.zero, x1), y - g.thick / 2, Math.max(1, Math.abs(x1 - g.zero)), g.thick, Math.min(4, g.thick / 2));
   ctx.fill();
+  const from = e && b.phase === "update" && e.was !== null ? e.was : b.to.y;
+  const labelAlpha = swapAlpha(b.v.y, from, b.to.y);
+  ctx.globalAlpha *= labelAlpha;
   ctx.font = font(L.size, 500);
   ctx.fillStyle = THEME.ink;
   ctx.fillText(fit(ctx, b.key, L.labelW - L.size * 1.6), L.x, y);
@@ -212,7 +222,7 @@ function tipOf(m: RankingModel, s: RankingSpec, key: string): Tip | null {
 
 function draw(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.entries.size && !m.bars.size) {

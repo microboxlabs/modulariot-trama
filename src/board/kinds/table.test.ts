@@ -146,3 +146,38 @@ describe("table draw", () => {
     expect(a.reading.rows).not.toEqual(b.reading.rows);
   });
 });
+
+describe("table scroll", () => {
+  const many = () => units(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`U-${i}`, String(i)])));
+
+  it("scrolls within the rows, refuses past the ends and glides there", () => {
+    const m = table.update(null, many(), spec(), 0);
+    const f = frame({ t: 10 });
+    expect(table.scroll!(m, spec(), f, -50)).toBe(false);
+    expect(table.scroll!(m, spec(), f, 22 * 5)).toBe(true);
+    expect(m.top).toBeCloseTo(5);
+    expect(table.scroll!(m, spec(), f, 1e6)).toBe(true);
+    const end = m.top;
+    expect(end).toBeLessThan(40);
+    expect(table.scroll!(m, spec(), f, 100)).toBe(false);
+    for (let i = 0; i < 120; i++) table.draw(fakeCtx(), m, spec(), frame({ t: 10 + i / 60 }));
+    expect(m.topNow).toBeCloseTo(end);
+    expect(table.draw(fakeCtx(), m, spec(), frame({ t: 20 }))).toBe(false);
+  });
+
+  it("hovers the scrolled row and does not scroll at far zoom", () => {
+    const m = table.update(null, many(), spec(), 0);
+    m.top = m.topNow = 10;
+    const f = frame({ t: 10, hover: { x: 100, y: 32 + 24 + 22 * 0.5 } });
+    expect(table.hit(m, spec(), f, f.hover!)).toBe(`row:${m.order[10]}`);
+    expect(table.scroll!(m, spec(), frame({ lod: "far" }), 50)).toBe(false);
+  });
+
+  it("clamps the offset when rows leave", () => {
+    const m = table.update(null, many(), spec(), 0);
+    m.top = m.topNow = 30;
+    table.update(m, units({ a: "1", b: "2" }), spec(), 1);
+    table.draw(fakeCtx(), m, spec(), frame({ t: 30, reduced: true }));
+    expect(m.top).toBe(0);
+  });
+});

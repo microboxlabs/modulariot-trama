@@ -2,7 +2,7 @@ import { z } from "zod";
 import { decimalsOf, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { fit, font, message, sampleRows, sparkline } from "./draw";
+import { fit, font, message, sampleRows, sparkline, missingMessage } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
 const spec = z.strictObject({
@@ -131,7 +131,7 @@ function drawSpark(ctx: CanvasRenderingContext2D, m: IndicatorModel, f: Frame, p
 function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec, f: Frame): boolean {
   const b = f.body;
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, b.x, b.y, b.w, b.h);
+    missingMessage(ctx, m.missing, b.x, b.y, b.w, b.h);
     return false;
   }
   const far = f.lod === "far";

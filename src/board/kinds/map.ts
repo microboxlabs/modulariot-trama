@@ -1,0 +1,728 @@
+import { easeCubicInOut } from "d3-ease";
+import { geoDistance, geoGraticule, geoInterpolate, geoMercator, geoPath, type GeoProjection } from "d3-geo";
+import type { MultiPoint } from "geojson";
+import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
+import { THEME } from "../../theme";
+import type { Atlas } from "./atlas";
+import { notifyKindsChanged } from "./index";
+import { STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
+import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
+import { full, num, withUnit } from "./format";
+import { info, type MapSpec } from "./map.info";
+import { detail, Glide, progress, type Detail } from "./marks";
+import { decimalsIn, keyText, missingColumn } from "./rows";
+import type { Frame, LiveKind } from "./types";
+
+type LonLat = [number, number];
+
+interface Ent {
+  key: string;
+  pos: LonLat;
+  /** Positions the mark passes through since `movedAt`, ending at `pos`. */
+  path: LonLat[];
+  movedAt: number;
+  /** Earlier positions, oldest first, without `pos`. */
+  trail: LonLat[];
+  state: State | null;
+  stateText: string;
+  stateAt: number;
+  value: number | null;
+  heading: number | null;
+  t: number | null;
+  bornAt: number;
+  goneAt: number | null;
+}
+
+interface Drawn {
+  key: string;
+  x: number;
+  y: number;
+}
+
+export interface MapModel {
+  ents: Map<string, Ent>;
+  lon: Glide;
+  lat: Glide;
+  /** Rows with a position, before the cap. */
+  total: number;
+  skipped: number;
+  decimals: number;
+  range: [number, number] | null;
+  /** Marks drawn in the last frame, for hit testing. */
+  drawn: Drawn[];
+  missing: string | null;
+}
+
+export const MAX_UNITS = 3000;
+const MOVE_S = 1.6;
+const ENTER_S = 0.8;
+const EXIT_S = 0.8;
+const PULSE_S = 1.4;
+/** Smallest span shown, in degrees of latitude (about 2 km). */
+const MIN_SPAN = 0.02;
+/** Data spans of at least this many degrees show country outlines. */
+const OUTLINE_SPAN = 2;
+const SEVERITY: Record<State, number> = { critico: 3, aviso: 2, ok: 1 };
+
+let atlas: Atlas | null = null;
+let atlasLoad: Promise<void> | null = null;
+
+function loadAtlas() {
+  atlasLoad ??= import("./atlas").then(
+    (m) => {
+      atlas = m.atlas;
+      notifyKindsChanged();
+    },
+    (e: unknown) => console.warn("map atlas:", e),
+  );
+}
+
+function empty(missing: string | null): MapModel {
+  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], missing };
+}
+
+interface Fix {
+  key: string;
+  pos: LonLat;
+  t: number | null;
+  row: Row;
+}
+
+function fixOf(row: Row, s: MapSpec): Fix | null {
+  const lat = toNumber(row[s.lat]);
+  const lon = toNumber(row[s.lon]);
+  if (lat === null || lon === null || Math.abs(lat) > 85 || Math.abs(lon) > 180) return null;
+  return { key: keyText(row[s.key]), pos: [lon, lat], t: s.time ? toTime(row[s.time]) : null, row };
+}
+
+/** Fixes per unit, oldest first; rows without time keep their order. */
+function fixesByKey(rows: readonly Row[], s: MapSpec): { byKey: Map<string, Fix[]>; skipped: number } {
+  const byKey = new Map<string, Fix[]>();
+  let skipped = 0;
+  for (const row of rows) {
+    const f = fixOf(row, s);
+    if (!f) {
+      skipped++;
+      continue;
+    }
+    const list = byKey.get(f.key);
+    if (list) list.push(f);
+    else byKey.set(f.key, [f]);
+  }
+  if (s.time) for (const list of byKey.values()) list.sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+  return { byKey, skipped };
+}
+
+const same = (a: LonLat, b: LonLat) => Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7;
+
+/** Where a unit's mark is at `t`, along the path of its last move. */
+function posAt(e: Ent, t: number, reduced: boolean): LonLat {
+  if (reduced || e.path.length < 2) return e.pos;
+  const k = (t - e.movedAt) / MOVE_S;
+  if (k >= 1) return e.pos;
+  if (k <= 0) return e.path[0];
+  const steps = e.path.length - 1;
+  const at = easeCubicInOut(k) * steps;
+  const i = Math.min(steps - 1, Math.floor(at));
+  return geoInterpolate(e.path[i], e.path[i + 1])(at - i);
+}
+
+function stateOf(row: Row, value: number | null, s: MapSpec): { state: State | null; text: string } {
+  if (s.state) {
+    const text = cellText(row[s.state]);
+    return { state: stateOfText(text) ?? stateOfValue(value, s.rules), text };
+  }
+  const state = stateOfValue(value, s.rules);
+  return { state, text: state ? STATE_LABEL[state] : "" };
+}
+
+function moveEnt(e: Ent, fixes: Fix[], trail: number, t: number, animate: boolean) {
+  const newer = fixes.filter((f) => e.t === null || f.t === null || f.t > e.t);
+  const next = fixes.at(-1)!.pos;
+  if (same(next, e.pos) && newer.length <= 1) return;
+  const from = posAt(e, t, false);
+  const via = newer.slice(0, -1).map((f) => f.pos).slice(-8);
+  e.trail = [...e.trail, e.pos, ...via].slice(-trail);
+  e.path = animate ? [from, ...via, next] : [next];
+  e.pos = next;
+  e.movedAt = t;
+}
+
+function headingOf(e: Ent, row: Row, s: MapSpec): number | null {
+  if (s.heading) return toNumber(row[s.heading]);
+  const last = e.trail.at(-1);
+  if (!last || geoDistance(last, e.pos) < 1e-7) return e.heading;
+  const [x0, y0] = last;
+  const [x1, y1] = e.pos;
+  const dx = (x1 - x0) * Math.cos((((y0 + y1) / 2) * Math.PI) / 180);
+  return ((Math.atan2(dx, y1 - y0) * 180) / Math.PI + 360) % 360;
+}
+
+function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, animate: boolean): Ent {
+  const last = fixes.at(-1)!;
+  const e: Ent = old ?? {
+    key: last.key,
+    pos: last.pos,
+    path: [last.pos],
+    movedAt: -Infinity,
+    trail: fixes.slice(0, -1).map((f) => f.pos).slice(-s.trail),
+    state: null,
+    stateText: "",
+    stateAt: -Infinity,
+    value: null,
+    heading: null,
+    t: null,
+    bornAt: animate ? t : -Infinity,
+    goneAt: null,
+  };
+  if (old) {
+    moveEnt(e, fixes, s.trail, t, animate);
+    if (old.goneAt !== null) e.bornAt = animate ? t : -Infinity;
+  }
+  e.goneAt = null;
+  e.value = s.value ? toNumber(last.row[s.value]) : null;
+  const st = stateOf(last.row, e.value, s);
+  if (old && st.state !== e.state && animate) e.stateAt = t;
+  e.state = st.state;
+  e.stateText = st.text;
+  e.heading = headingOf(e, last.row, s);
+  e.t = last.t;
+  return e;
+}
+
+/** Units in order of what to keep under the cap: worst state first, then by key. */
+function capped(byKey: Map<string, Fix[]>, s: MapSpec): [string, Fix[]][] {
+  const list = [...byKey];
+  if (list.length <= MAX_UNITS) return list;
+  const rank = ([, f]: [string, Fix[]]) => {
+    const st = stateOf(f.at(-1)!.row, s.value ? toNumber(f.at(-1)!.row[s.value]) : null, s).state;
+    return st ? SEVERITY[st] : 0;
+  };
+  return list.toSorted((a, b) => rank(b) - rank(a) || a[0].localeCompare(b[0])).slice(0, MAX_UNITS);
+}
+
+/** Target extent: refits only when units leave the shown area or gather in a much smaller part of it. */
+function refit(m: MapModel, snap: boolean) {
+  let w = Infinity, e = -Infinity, so = Infinity, n = -Infinity;
+  for (const u of m.ents.values()) {
+    if (u.goneAt !== null) continue;
+    w = Math.min(w, u.pos[0]);
+    e = Math.max(e, u.pos[0]);
+    so = Math.min(so, u.pos[1]);
+    n = Math.max(n, u.pos[1]);
+  }
+  if (!Number.isFinite(w)) return;
+  const midLat = (so + n) / 2;
+  const cos = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
+  const latSpan = Math.max(MIN_SPAN, n - so, ((e - w) * cos) / 1.6);
+  const lonSpan = Math.max(MIN_SPAN / cos, e - w);
+  const box = { w: (w + e) / 2 - lonSpan * 0.56, e: (w + e) / 2 + lonSpan * 0.56, s: midLat - latSpan * 0.56, n: midLat + latSpan * 0.56 };
+  const inside = w >= m.lon.tlo && e <= m.lon.thi && so >= m.lat.tlo && n <= m.lat.thi;
+  const small = box.e - box.w < (m.lon.thi - m.lon.tlo) * 0.45 && box.n - box.s < (m.lat.thi - m.lat.tlo) * 0.45;
+  if (snap || !inside || small) {
+    m.lon.to(box.w, box.e, snap);
+    m.lat.to(box.s, box.n, snap);
+  }
+}
+
+function valueRange(m: MapModel): [number, number] | null {
+  let lo = Infinity, hi = -Infinity;
+  for (const e of m.ents.values()) {
+    if (e.value === null) continue;
+    lo = Math.min(lo, e.value);
+    hi = Math.max(hi, e.value);
+  }
+  return Number.isFinite(lo) ? [lo, hi] : null;
+}
+
+function update(prev: MapModel | null, r: Reading, s: MapSpec, t: number): MapModel {
+  const missing = missingColumn(r, [s.key, s.lat, s.lon, s.time, s.state, s.value, s.heading]);
+  if (missing) return empty(missing);
+  const fresh = !prev || !!prev.missing;
+  const m = fresh ? empty(null) : prev;
+  const animate = Number.isFinite(t) && !fresh;
+  const { byKey, skipped } = fixesByKey(r.rows, s);
+  const kept = capped(byKey, s);
+  const seen = new Set<string>();
+  for (const [key, fixes] of kept) {
+    seen.add(key);
+    m.ents.set(key, updateEnt(m.ents.get(key), fixes, s, t, animate));
+  }
+  for (const e of m.ents.values()) {
+    if (seen.has(e.key) || e.goneAt !== null) continue;
+    if (animate) e.goneAt = t;
+    else m.ents.delete(e.key);
+  }
+  m.total = byKey.size;
+  m.skipped = skipped;
+  m.decimals = s.decimals ?? (s.value ? decimalsIn(r.rows, s.value) : 0);
+  m.range = valueRange(m);
+  refit(m, fresh);
+  return m;
+}
+
+function colorOf(m: MapModel, s: MapSpec, e: Ent): string {
+  if (e.state) return stateColor(e.state);
+  if (s.state || s.rules.length) return THEME.faint;
+  if (e.value !== null && m.range && m.range[1] > m.range[0]) return sequential(0.45 + 0.55 * ((e.value - m.range[0]) / (m.range[1] - m.range[0])));
+  return THEME.brandInk;
+}
+
+function alphaOf(e: Ent, f: Frame): number {
+  const born = progress(f, e.bornAt, ENTER_S);
+  if (e.goneAt === null) return born;
+  return born * (1 - progress(f, e.goneAt, EXIT_S));
+}
+
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function boxOf(ctx: CanvasRenderingContext2D, s: MapSpec, f: Frame): Box {
+  if (f.lod === "far") {
+    const top = farTitle(ctx, info.title(s), f);
+    const pad = Math.max(10, f.h * 0.04);
+    return { x: pad, y: top, w: f.w - pad * 2, h: f.h - top - pad - farCountSize(f.h, f.px) * 1.4 };
+  }
+  return { x: f.body.x + 8, y: f.body.y + 4, w: f.body.w - 16, h: f.body.h - 22 };
+}
+
+function projectionOf(m: MapModel, box: Box): GeoProjection {
+  const corners: MultiPoint = { type: "MultiPoint", coordinates: [[m.lon.lo, m.lat.lo], [m.lon.hi, m.lat.hi]] };
+  return geoMercator().fitExtent([[box.x, box.y], [box.x + box.w, box.y + box.h]], corners);
+}
+
+function drawOutlines(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, p: GeoProjection, f: Frame): boolean {
+  const span = m.lat.hi - m.lat.lo;
+  if (s.outline === "none" || span < OUTLINE_SPAN) return drawGraticule(ctx, m, p, f);
+  if (!atlas) {
+    loadAtlas();
+    return true;
+  }
+  const path = geoPath(p, ctx);
+  const [w, e, so, n] = [m.lon.lo - span, m.lon.hi + span, m.lat.lo - span, m.lat.hi + span];
+  ctx.beginPath();
+  for (const c of atlas.countries) {
+    const [[cw, cs], [ce, cn]] = c.bounds;
+    const wraps = cw > ce;
+    if (cs > n || cn < so || (!wraps && (cw > e || ce < w))) continue;
+    path(c.feature);
+  }
+  ctx.fillStyle = `rgba(${THEME.strokeRgb},0.045)`;
+  ctx.fill();
+  ctx.beginPath();
+  path(atlas.borders);
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.14)`;
+  ctx.lineWidth = f.px;
+  ctx.stroke();
+  return false;
+}
+
+/** Faint parallels and meridians when the area is too small for country outlines. */
+function drawGraticule(ctx: CanvasRenderingContext2D, m: MapModel, p: GeoProjection, f: Frame): boolean {
+  const span = Math.max(m.lat.hi - m.lat.lo, 1e-6);
+  const step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10].find((x) => span / x <= 6) ?? 10;
+  const g = geoGraticule().step([step, step]).extent([[m.lon.lo - span, m.lat.lo - span], [m.lon.hi + span, m.lat.hi + span]]);
+  ctx.beginPath();
+  geoPath(p, ctx)(g());
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.06)`;
+  ctx.lineWidth = f.px;
+  ctx.stroke();
+  return false;
+}
+
+interface Mark {
+  e: Ent;
+  x: number;
+  y: number;
+  a: number;
+  color: string;
+}
+
+function marksOf(m: MapModel, s: MapSpec, p: GeoProjection, f: Frame): Mark[] {
+  const out: Mark[] = [];
+  for (const e of m.ents.values()) {
+    const a = alphaOf(e, f);
+    if (e.goneAt !== null && a <= 0) {
+      m.ents.delete(e.key);
+      continue;
+    }
+    const xy = p(posAt(e, f.t, f.reduced));
+    if (xy) out.push({ e, x: xy[0], y: xy[1], a, color: colorOf(m, s, e) });
+  }
+  const sev = (k: Mark) => (k.e.state ? SEVERITY[k.e.state] : 0);
+  return out.sort((a, b) => sev(a) - sev(b));
+}
+
+/** Trails batched by colour and age, so 500 trails cost a few dozen strokes. */
+function drawTrails(ctx: CanvasRenderingContext2D, marks: Mark[], s: MapSpec, p: GeoProjection, f: Frame) {
+  if (!s.trail) return;
+  const groups = new Map<string, LonLat[][][]>();
+  for (const k of marks) {
+    const pts = k.e.trail.map((ll) => p(ll)).filter((q): q is LonLat => !!q);
+    pts.push([k.x, k.y]);
+    if (pts.length < 2) continue;
+    let byAge = groups.get(k.color);
+    if (!byAge) {
+      byAge = Array.from({ length: s.trail + 1 }, () => []);
+      groups.set(k.color, byAge);
+    }
+    const n = pts.length - 1;
+    for (let i = 0; i < n; i++) byAge[s.trail - n + i + 1]?.push([pts[i], pts[i + 1]]);
+  }
+  ctx.lineCap = "round";
+  ctx.lineWidth = Math.max(1.4 * f.px, 1.6);
+  for (const [color, byAge] of groups) {
+    byAge.forEach((segs, age) => {
+      if (!segs.length) return;
+      ctx.strokeStyle = withAlpha(color, 0.05 + 0.4 * (age / byAge.length) ** 1.5);
+      ctx.beginPath();
+      for (const [[x0, y0], [x1, y1]] of segs) {
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+      }
+      ctx.stroke();
+    });
+  }
+}
+
+function drawPulse(ctx: CanvasRenderingContext2D, k: Mark, r: number, f: Frame): boolean {
+  const q = progress(f, k.e.stateAt, PULSE_S);
+  if (q >= 1) return false;
+  ctx.globalAlpha = k.a * (1 - q) * 0.6;
+  ctx.strokeStyle = k.color;
+  ctx.lineWidth = Math.max(f.px, r * 0.35);
+  ctx.beginPath();
+  ctx.arc(k.x, k.y, r * (1.3 + 2.4 * q), 0, Math.PI * 2);
+  ctx.stroke();
+  return true;
+}
+
+function drawUnit(ctx: CanvasRenderingContext2D, k: Mark, r: number, f: Frame, arrows: boolean) {
+  ctx.globalAlpha = k.a;
+  ctx.fillStyle = k.color;
+  ctx.strokeStyle = THEME.card;
+  ctx.lineWidth = Math.max(f.px, r * 0.3);
+  ctx.beginPath();
+  if (arrows && k.e.heading !== null) {
+    const a = (k.e.heading * Math.PI) / 180;
+    const pt = (ang: number, d: number) => [k.x + Math.sin(a + ang) * d, k.y - Math.cos(a + ang) * d] as const;
+    ctx.moveTo(...pt(0, r * 1.7));
+    ctx.lineTo(...pt(2.45, r * 1.15));
+    ctx.lineTo(...pt(0, r * 0.35));
+    ctx.lineTo(...pt(-2.45, r * 1.15));
+    ctx.closePath();
+  } else ctx.arc(k.x, k.y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fill();
+}
+
+interface Cluster {
+  x: number;
+  y: number;
+  n: number;
+  /** Units per state; "" for units without one. */
+  states: Map<State | "", number>;
+  color: string;
+}
+
+/** Units binned on a screen grid; a bin of one stays a dot. */
+function clusters(marks: Mark[], cell: number): Cluster[] {
+  const bins = new Map<string, Cluster & { sx: number; sy: number }>();
+  for (const k of marks) {
+    if (k.e.goneAt !== null) continue;
+    const id = `${Math.floor(k.x / cell)}:${Math.floor(k.y / cell)}`;
+    let b = bins.get(id);
+    if (!b) {
+      b = { x: 0, y: 0, sx: 0, sy: 0, n: 0, states: new Map(), color: k.color };
+      bins.set(id, b);
+    }
+    b.n++;
+    b.sx += k.x;
+    b.sy += k.y;
+    b.x = b.sx / b.n;
+    b.y = b.sy / b.n;
+    const st = k.e.state ?? "";
+    b.states.set(st, (b.states.get(st) ?? 0) + 1);
+  }
+  return [...bins.values()];
+}
+
+const RING_ORDER: (State | "")[] = ["critico", "aviso", "ok", ""];
+
+/** A neutral disc with the count, ringed by the share of each state. */
+function drawCluster(ctx: CanvasRenderingContext2D, c: Cluster, r: number, f: Frame) {
+  ctx.fillStyle = THEME.card;
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = Math.max(2 * f.px, r * 0.22);
+  let a0 = -Math.PI / 2;
+  for (const st of RING_ORDER) {
+    const n = c.states.get(st);
+    if (!n) continue;
+    const a1 = a0 + (n / c.n) * Math.PI * 2;
+    ctx.strokeStyle = withAlpha(st ? stateColor(st) : THEME.brandInk, st === "critico" || st === "aviso" ? 1 : 0.5);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, r - ctx.lineWidth / 2, a0, a1);
+    ctx.stroke();
+    a0 = a1;
+  }
+  if (r / f.px >= 9) {
+    ctx.font = font(Math.min(r * 0.8, 11 * f.px), 650);
+    ctx.fillStyle = THEME.ink;
+    ctx.fillText(String(c.n), c.x, c.y + 0.5 * f.px);
+  }
+}
+
+function drawClusters(ctx: CanvasRenderingContext2D, marks: Mark[], f: Frame) {
+  const cell = 30 * f.px;
+  const list = clusters(marks, cell).sort((a, b) => a.n - b.n);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.globalAlpha = 1;
+  for (const c of list) {
+    if (c.n > 1) {
+      drawCluster(ctx, c, Math.min(cell * 0.42, (5 + Math.sqrt(c.n) * 1.1) * f.px), f);
+      continue;
+    }
+    ctx.fillStyle = c.color;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, 3.2 * f.px, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.textAlign = "left";
+}
+
+/** Keys beside the marks that have room, worst states first. */
+function drawLabels(ctx: CanvasRenderingContext2D, marks: Mark[], r: number, box: Box) {
+  const size = 10.5;
+  ctx.font = font(size, 600);
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = THEME.ink;
+  const taken: Box[] = [];
+  const flagged = marks.filter((k) => k.e.state && k.e.state !== "ok");
+  const order = (marks.length > 60 ? flagged : marks).toReversed();
+  let shown = 0;
+  for (const k of order) {
+    if (shown >= 24 || k.a < 0.6) continue;
+    const w = ctx.measureText(k.e.key).width;
+    const b = { x: k.x + r * 1.8, y: k.y - size * 0.7, w: w + 2, h: size * 1.4 };
+    if (b.x + b.w > box.x + box.w || b.y < box.y || b.y + b.h > box.y + box.h) continue;
+    if (taken.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h)) continue;
+    taken.push(b);
+    ctx.globalAlpha = k.a;
+    haloText(ctx, k.e.key, b.x, k.y);
+    shown++;
+  }
+}
+
+/** A 1/4-width bar with a round distance, bottom left. */
+function scaleBar(ctx: CanvasRenderingContext2D, p: GeoProjection, box: Box, f: Frame) {
+  const y = box.y + box.h - 8 * f.px;
+  const x0 = box.x + 6;
+  const a = p.invert?.([x0, y]);
+  const b = p.invert?.([x0 + box.w * 0.25, y]);
+  if (!a || !b) return;
+  const km = geoDistance(a, b) * 6371;
+  if (Number.isNaN(km) || km <= 0) return;
+  const nice = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].findLast((d) => d <= km) ?? km;
+  const w = (box.w * 0.25 * nice) / km;
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = THEME.faint;
+  ctx.lineWidth = f.px;
+  ctx.beginPath();
+  ctx.moveTo(x0, y - 3 * f.px);
+  ctx.lineTo(x0, y);
+  ctx.lineTo(x0 + w, y);
+  ctx.lineTo(x0 + w, y - 3 * f.px);
+  ctx.stroke();
+  ctx.font = font(9.5, 500);
+  ctx.fillStyle = THEME.faint;
+  ctx.textBaseline = "bottom";
+  ctx.fillText(nice < 1 ? `${num(nice * 1000)} m` : `${num(nice)} km`, x0 + w + 5, y + 2);
+}
+
+function tipOf(m: MapModel, s: MapSpec, key: string): Tip | null {
+  const e = m.ents.get(key);
+  if (!e) return null;
+  const color = colorOf(m, s, e);
+  const lines: Tip["lines"] = [];
+  if (e.stateText || e.state) lines.push({ label: "Estado", value: e.stateText || STATE_LABEL[e.state!], color });
+  if (e.value !== null) lines.push({ label: s.value ?? "Valor", value: withUnit(num(e.value, m.decimals), s.unit), color: e.state ? undefined : color });
+  lines.push({ label: "Posición", value: `${num(e.pos[1], 4)}, ${num(e.pos[0], 4)}` });
+  if (e.heading !== null) lines.push({ label: "Rumbo", value: `${num(e.heading)}°` });
+  return { title: e.key, lines, foot: e.t === null ? undefined : full(new Date(e.t)) };
+}
+
+function hoverKey(m: MapModel, p: { x: number; y: number } | null, f: Frame): Drawn | null {
+  if (!p) return null;
+  let best: Drawn | null = null;
+  let bd = (10 * f.px) ** 2;
+  for (const d of m.drawn) {
+    const dd = (d.x - p.x) ** 2 + (d.y - p.y) ** 2;
+    if (dd < bd) {
+      bd = dd;
+      best = d;
+    }
+  }
+  return best;
+}
+
+function stateCounts(m: MapModel): Map<State, number> {
+  const out = new Map<State, number>();
+  for (const e of m.ents.values()) if (e.state && e.goneAt === null) out.set(e.state, (out.get(e.state) ?? 0) + 1);
+  return out;
+}
+
+/** Live units and, when any, how many are in each flagged state, bottom left in far view. */
+const farCountSize = (h: number, px: number) => Math.max(11 * px, Math.min(h * 0.07, 30));
+
+function farCounts(ctx: CanvasRenderingContext2D, m: MapModel, box: Box, f: Frame) {
+  const size = farCountSize(f.h, f.px);
+  ctx.font = font(size, 650);
+  ctx.textBaseline = "alphabetic";
+  let x = box.x;
+  const y = box.y + box.h + size * 1.2;
+  const live = [...m.ents.values()].filter((e) => e.goneAt === null).length;
+  const parts: [string, string][] = [[num(live), THEME.ink]];
+  const counts = stateCounts(m);
+  for (const st of ["critico", "aviso"] as const) {
+    const n = counts.get(st);
+    if (n) parts.push([`${num(n)} ${STATE_LABEL[st].toLowerCase()}`, stateColor(st)]);
+  }
+  ctx.globalAlpha = 1;
+  for (const [text, color] of parts) {
+    ctx.fillStyle = color;
+    haloText(ctx, text, x, y, size * 0.25);
+    x += ctx.measureText(text).width + size * 0.8;
+  }
+}
+
+function footNote(m: MapModel): string {
+  const parts = ["Mapa esquemático · sin teselas"];
+  if (m.total > MAX_UNITS) parts.push(`${num(MAX_UNITS)} de ${num(m.total)} unidades`);
+  if (m.skipped) parts.push(`${num(m.skipped)} filas sin posición`);
+  return parts.join(" · ");
+}
+
+function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame): { busy: boolean; r: number } {
+  const r = (level === "near" ? 4 : 3.2) * Math.max(1, f.px * 0.9);
+  const arrows = marks.length <= (level === "near" ? 150 : 60);
+  let busy = false;
+  for (const k of marks) {
+    if (drawPulse(ctx, k, r, f)) busy = true;
+    drawUnit(ctx, k, r, f, arrows);
+  }
+  return { busy, r };
+}
+
+function moving(m: MapModel, f: Frame): boolean {
+  if (f.reduced) return false;
+  for (const e of m.ents.values()) {
+    if (f.t - e.movedAt < MOVE_S || f.t - e.bornAt < ENTER_S || e.goneAt !== null) return true;
+  }
+  return false;
+}
+
+function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame): boolean {
+  if (m.missing) {
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
+    return false;
+  }
+  if (!m.ents.size) {
+    message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
+    return false;
+  }
+  const glide = m.lon.step(f, 3.5) || m.lat.step(f, 3.5);
+  const level = detail(f);
+  const box = boxOf(ctx, s, f);
+  const p = projectionOf(m, box);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  let busy = drawOutlines(ctx, m, s, p, f);
+  const marks = marksOf(m, s, p, f);
+  m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
+  if (level === "far") drawClusters(ctx, marks, f);
+  else {
+    drawTrails(ctx, marks, s, p, f);
+    const out = drawMarks(ctx, marks, level, f);
+    busy ||= out.busy;
+    if (level === "near") drawLabels(ctx, marks, out.r, box);
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  if (level === "far") farCounts(ctx, m, box, f);
+  else {
+    scaleBar(ctx, p, box, f);
+    cornerNote(ctx, footNote(m), f);
+  }
+  const hover = level === "far" ? null : hoverKey(m, f.hover, f);
+  const tip = hover ? tipOf(m, s, hover.key) : null;
+  if (hover && tip) tooltip(ctx, tip, hover, f.body);
+  return busy || glide || moving(m, f);
+}
+
+const ROUTES: LonLat[][] = [
+  [[-71.62, -33.04], [-71.2, -33.3], [-70.65, -33.45], [-70.75, -34.17]],
+  [[-70.65, -33.45], [-70.95, -32.6], [-71.35, -32.1], [-71.25, -31.2]],
+  [[-71.6, -33.6], [-71.4, -34.4], [-72.0, -35.0], [-71.65, -35.45]],
+];
+
+function along(route: LonLat[], k: number): LonLat {
+  const steps = route.length - 1;
+  const u = ((k % 2) + 2) % 2;
+  const at = (u <= 1 ? u : 2 - u) * steps;
+  const i = Math.min(steps - 1, Math.floor(at));
+  return geoInterpolate(route[i], route[i + 1])(at - i);
+}
+
+function sampleRowsAt(step: number) {
+  return Array.from({ length: 18 }, (_, u) => {
+    const route = ROUTES[u % ROUTES.length];
+    const k = (u * 0.37 + step * (0.018 + (u % 4) * 0.004)) % 2;
+    const [lon, lat] = along(route, k);
+    const temp = 4 + 2.2 * Math.sin(step * 0.4 + u) + (u === 5 ? 3.5 : 0) + 0.3 * noise(u + step);
+    let estado = "normal";
+    if (temp >= 8) estado = "crítico";
+    else if (temp >= 6.2) estado = "aviso";
+    return { unidad: `C-${String(201 + u)}`, lat: lat.toFixed(5), lon: lon.toFixed(5), estado, temperatura: temp.toFixed(1) };
+  });
+}
+
+export const kind: LiveKind<MapSpec, MapModel> = {
+  ...info,
+  update,
+  draw,
+  sample: (step = 0) => ({
+    reading: sampleReading(sampleRowsAt(step)),
+    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto" },
+  }),
+  hit(m, _s, f, p) {
+    if (m.missing || detail(f) === "far") return null;
+    return hoverKey(m, p, f)?.key ?? null;
+  },
+  summary(m, s) {
+    const name = `Mapa «${info.title(s)}»`;
+    if (m.missing) return `${name}: falta la columna «${m.missing}».`;
+    const live = [...m.ents.values()].filter((e) => e.goneAt === null);
+    if (!live.length) return `${name}: sin posiciones.`;
+    const counts = stateCounts(m);
+    const states = (["critico", "aviso"] as const).filter((st) => counts.get(st)).map((st) => `${counts.get(st)} en ${STATE_LABEL[st].toLowerCase()}`);
+    const lat = (m.lat.tlo + m.lat.thi) / 2;
+    const lon = (m.lon.tlo + m.lon.thi) / 2;
+    const km = geoDistance([m.lon.tlo, lat], [m.lon.thi, lat]) * 6371;
+    const worst = live.filter((e) => e.state === "critico").slice(0, 3).map((e) => e.key);
+    const tail = worst.length ? `; en crítico: ${worst.join(", ")}` : "";
+    const cap = m.total > MAX_UNITS ? ` (de ${num(m.total)})` : "";
+    const stateText = states.length ? `, ${states.join(", ")}` : "";
+    return `${name}: ${num(live.length)} unidades${cap}${stateText}; zona centrada en ${num(lat, 3)}, ${num(lon, 3)}, unos ${num(Math.max(1, km))} km de ancho${tail}.`;
+  },
+};
+
+export type { MapSpec };

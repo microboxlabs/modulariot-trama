@@ -1,26 +1,13 @@
 import { sankey as d3Sankey, sankeyJustify, sankeyLeft, type SankeyGraph } from "d3-sankey";
-import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, haloText, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
 import { detail, Marks, type Mark } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
-
-const spec = z.strictObject({
-  source: z.string().min(1),
-  target: z.string().min(1),
-  value: z.string().min(1),
-  label: z.string().max(80).default(""),
-  unit: z.string().max(16).default(""),
-  decimals: z.number().int().min(0).max(6).nullable().default(null),
-  particles: z.boolean().default(true),
-  align: z.enum(["justify", "left"]).default("justify"),
-});
-
-export type SankeySpec = z.output<typeof spec>;
+import { info, type SankeySpec } from "./sankey.info";
 
 export interface Flow {
   source: string;
@@ -61,8 +48,8 @@ export interface SankeyModel {
 }
 
 export const MAX_LINKS = 150;
-const PARTICLE_S = 8;
-const PARTICLE_FADE_S = 1;
+const PARTICLE_S = 4;
+const PARTICLE_FADE_S = 0.8;
 
 const linkKey = (f: Pick<Flow, "source" | "target">) => `${f.source}→${f.target}`;
 
@@ -311,12 +298,33 @@ function drawNodes(ctx: CanvasRenderingContext2D, m: SankeyModel, hover: string 
   ctx.globalAlpha = 1;
 }
 
-function drawLabel(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, n: Mark<NodeV>) {
+/** Left edges of the node columns, left to right. */
+function columnsOf(m: SankeyModel): number[] {
+  const xs = new Set<number>();
+  for (const n of m.nodeMarks.all()) if (n.phase !== "exit") xs.add(Math.round(n.to.x0));
+  return [...xs].sort((a, b) => a - b);
+}
+
+/** Width a label may take: up to the next column, or half the gap when the next column labels toward it. */
+function labelRoom(cols: number[], box: Box, n: Mark<NodeV>, left: boolean): number {
+  const w = n.v.x1 - n.v.x0;
+  if (left) {
+    const prev = cols.findLast((c) => c < Math.round(n.to.x0) - 1);
+    return prev === undefined ? n.v.x0 - box.x - 6 : (n.v.x0 - prev - w) / 2 - 6;
+  }
+  const next = cols.find((c) => c > Math.round(n.to.x0) + 1);
+  if (next === undefined) return box.x + box.w - n.v.x1 - 6;
+  const last = next === cols.at(-1) && next > box.x + box.w / 2;
+  const gap = next - n.v.x1 - 6;
+  return last ? gap / 2 - 4 : gap - 6;
+}
+
+function drawLabel(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, n: Mark<NodeV>, cols: number[]) {
   const h = n.v.y1 - n.v.y0;
   const left = !!m.nodes.get(n.key)?.last && n.v.x0 > box.x + box.w / 2;
   const x = left ? n.v.x0 - 6 : n.v.x1 + 6;
   const cy = (n.v.y0 + n.v.y1) / 2;
-  const room = left ? x - box.x : box.x + box.w - x;
+  const room = Math.max(24, labelRoom(cols, box, n, left));
   const showValue = near && h >= 6;
   ctx.textAlign = left ? "right" : "left";
   ctx.font = font(11, 600);
@@ -331,10 +339,11 @@ function drawLabel(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec,
 
 function drawLabels(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, box: Box, near: boolean, hover: string | null) {
   ctx.textBaseline = "middle";
+  const cols = columnsOf(m);
   for (const n of m.nodeMarks.all()) {
     if (!near && n.v.y1 - n.v.y0 < 12) continue;
     ctx.globalAlpha = n.alpha * (lit(hover, { node: n.key }) ? 1 : 0.35);
-    drawLabel(ctx, m, s, box, near, n);
+    drawLabel(ctx, m, s, box, near, n, cols);
   }
   ctx.globalAlpha = 1;
   ctx.textAlign = "left";
@@ -458,7 +467,7 @@ function omittedNote(m: SankeyModel): string | null {
 
 function draw(ctx: CanvasRenderingContext2D, m: SankeyModel, s: SankeySpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.flows.length && !m.nodeMarks.size) {
@@ -496,30 +505,13 @@ function sampleRowsAt(step: number) {
 }
 
 export const kind: LiveKind<SankeySpec, SankeyModel> = {
-  id: "sankey",
-  label: "Flujo",
-  category: "Flujos y relaciones",
-  description: "Volúmenes que pasan entre etapas; los enlaces engrosan y los nodos se reordenan con cada lectura",
+  ...info,
+  update,
+  draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { source: "origen", target: "destino", value: "pedidos", label: "Pedidos por canal y bodega", unit: "", decimals: null, particles: true, align: "justify" },
   }),
-  icon: "M2 4h2.5c4 0 4 8 8 8H14M2 4h2.5c4 0 4-1 8-1H14M1.5 2.5v3M14.5 1.5v3M14.5 10.5v3",
-  roles: [
-    { id: "source", label: "Origen", type: "text", required: true },
-    { id: "target", label: "Destino", type: "text", required: true },
-    { id: "value", label: "Valor", type: "number", required: true },
-  ],
-  options: [
-    { id: "particles", label: "Partículas al llegar cada lectura", type: "boolean" },
-    { id: "align", label: "Alineación", type: "choice", choices: [{ value: "justify", label: "Finales a la derecha" }, { value: "left", label: "Por etapa desde la izquierda" }] },
-  ],
-  schema: spec,
-  migrate: (raw) => raw,
-  size: { w: 560, h: 340 },
-  title: (s) => s.label || `${s.source} → ${s.target}`,
-  update,
-  draw,
   hit(m, s, f, p) {
     const ctx = measureCtx();
     if (ctx && !m.missing) layout(m, s, boxOf(ctx, s, f));
@@ -536,3 +528,5 @@ export const kind: LiveKind<SankeySpec, SankeyModel> = {
     return `${name}: ${m.nodes.size} nodos, ${m.flows.length} enlaces, total ${total}; mayores: ${top.join(", ")}${omitted}.`;
   },
 };
+
+export type { SankeySpec };

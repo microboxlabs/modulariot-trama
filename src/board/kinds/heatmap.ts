@@ -3,7 +3,7 @@ import { z } from "zod";
 import { toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { rulesSchema, sequential, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, legend, measureCtx, message, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, fit, font, legend, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { bucketLabel, compact, num, withUnit } from "./format";
 import { detail, Glide, Marks, progress } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -425,7 +425,7 @@ function drawHover(ctx: CanvasRenderingContext2D, m: HeatmapModel, s: HeatmapSpe
 
 function draw(ctx: CanvasRenderingContext2D, m: HeatmapModel, s: HeatmapSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.info.size && !m.cells.size) {

@@ -122,6 +122,96 @@ const inventario: Generator = (now) => {
   return rows;
 };
 
+const AREAS = ["Planta A", "Planta B", "Bodega", "Patio", "Oficinas", "Taller"];
+
+/** 1,200 devices in six areas; a few change state each step, a handful drop out and come back. */
+const estadoEquipos: Generator = (now) => {
+  const i = stepOf(now);
+  const rows: Row[] = [];
+  for (let d = 0; d < 1200; d++) {
+    if ((d * 13 + Math.floor(i / 7)) % 211 === 0) continue;
+    const load = 45 + 20 * Math.sin(i / 9 + d * 0.37) + 12 * noise(i * 1200 + d) + (d % 97 === 11 ? 30 : 0);
+    let estado = "normal";
+    if (load >= 84) estado = "crítico";
+    else if (load >= 72) estado = "aviso";
+    rows.push({ equipo: `EQ-${String(d + 1).padStart(4, "0")}`, area: AREAS[d % 6], carga: Math.round(load), estado, ts: iso(i) });
+  }
+  return rows;
+};
+
+const TOWNS: [number, number][] = [
+  [-71.62, -33.04], [-70.65, -33.45], [-70.74, -34.17], [-71.24, -34.98], [-71.66, -35.43],
+  [-72.1, -36.6], [-73.05, -36.83], [-72.33, -37.47], [-71.25, -32.4], [-70.6, -32.83],
+];
+const ROUTES: [number, number][][] = [
+  [0, 1, 2, 3, 4, 5, 6], [8, 9, 1, 2], [0, 9, 8], [5, 7, 6], [1, 3, 5, 7], [0, 1, 3, 4],
+  [9, 2, 4, 6], [8, 0, 2, 7],
+].map((r) => r.map((i) => TOWNS[i]));
+
+function onRoute(route: [number, number][], k: number): [number, number] {
+  const steps = route.length - 1;
+  const u = ((k % 2) + 2) % 2;
+  const at = (u <= 1 ? u : 2 - u) * steps;
+  const i = Math.min(steps - 1, Math.floor(at));
+  const f = at - i;
+  const [a, b] = [route[i], route[i + 1]];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+}
+
+/** 500 vehicles going back and forth on five invented routes; some stop, some lose signal. */
+const posiciones: Generator = (now) => {
+  const i = stepOf(now);
+  const rows: Row[] = [];
+  for (let v = 0; v < 500; v++) {
+    const silent = (v * 13 + Math.floor(i / 7)) % 97 === 0;
+    if ((v * 7 + Math.floor(i / 11)) % 89 === 0) continue;
+    const stopped = (v + Math.floor(i / 5)) % 23 === 0;
+    const speed = 0.0025 + (v % 7) * 0.0006;
+    const moved = silent || stopped ? Math.floor(i / 5) * 5 : i;
+    const [lon, lat] = onRoute(ROUTES[v % ROUTES.length], v * 0.0731 + moved * speed);
+    const side = 0.05 * noise(v * 3.1);
+    let estado = "en ruta";
+    if (silent) estado = "sin señal";
+    else if (stopped) estado = "detenido";
+    rows.push({ unidad: `V-${String(1001 + v)}`, lat: (lat + side).toFixed(5), lon: (lon + side * 0.6).toFixed(5), velocidad: stopped || silent ? 0 : Math.round(55 + 30 * Math.sin(i / 6 + v)), estado, ts: iso(silent ? i - 6 : i) });
+  }
+  return rows;
+};
+
+/** 30 pressure sensors over the last 120 steps; a few build up and release. */
+const presionPorSensor: Generator = (now) => {
+  const end = stepOf(now);
+  const rows: Row[] = [];
+  for (let i = end - 119; i <= end; i++) {
+    for (let s = 0; s < 30; s++) {
+      const surge = s % 7 === 3 ? Math.max(0, 30 * Math.sin((i + s * 11) / 14)) : 0;
+      const v = 48 + 14 * Math.sin(i / (9 + (s % 5)) + s * 0.8) + 4 * noise(i * 30 + s) + surge;
+      rows.push({ ts: iso(i), sensor: `P-${String(s + 1).padStart(2, "0")}`, presion: v.toFixed(1) });
+    }
+  }
+  return rows;
+};
+
+const UNIT_STATES = ["en ruta", "en ruta", "en ruta", "en ruta", "en carga", "en ruta", "detenido", "en ruta", "en carga", "sin señal"];
+const SLOT_MS = 300_000;
+
+/** 40 vehicles and their state changes over the last three hours, one row per change. */
+const estadosUnidad: Generator = (now) => {
+  const rows: Row[] = [];
+  const last = Math.floor(now / SLOT_MS);
+  const first = last - Math.ceil(10_800_000 / SLOT_MS);
+  for (let u = 0; u < 40; u++) {
+    for (let k = first; k <= last; k++) {
+      if (k !== first && noise(u * 97 + k) < 0.45) continue;
+      const at = k * SLOT_MS + Math.floor((noise(u * 13 + k * 7) + 1) * 0.45 * SLOT_MS);
+      if (at > now) continue;
+      const pick = Math.floor((noise(u * 31 + k * 3) + 1) * 5) % UNIT_STATES.length;
+      rows.push({ unidad: `V-${String(201 + u)}`, desde: new Date(at).toISOString(), estado: UNIT_STATES[pick] });
+    }
+  }
+  return rows;
+};
+
 export const VIEW_GENERATORS: Record<string, Generator> = {
   unidades,
   pedidos_zona: pedidosPorZona,
@@ -130,6 +220,10 @@ export const VIEW_GENERATORS: Record<string, Generator> = {
   consumo_linea: consumo,
   lecturas_sensor: lecturasPorSensor,
   inventario,
+  estado_equipos: estadoEquipos,
+  posiciones_flota: posiciones,
+  presion_sensor: presionPorSensor,
+  estados_unidad: estadosUnidad,
 };
 
 export const VIEW_TABLES: Record<string, RegExp> = {
@@ -140,6 +234,10 @@ export const VIEW_TABLES: Record<string, RegExp> = {
   consumo_linea: /from\s+consumo_por_linea\b/,
   lecturas_sensor: /from\s+lecturas_por_sensor\b/,
   inventario: /from\s+inventario\b/,
+  estado_equipos: /from\s+estado_equipos\b/,
+  posiciones_flota: /from\s+posiciones_flota\b/,
+  presion_sensor: /from\s+presion_por_sensor\b/,
+  estados_unidad: /from\s+estados_por_unidad\b/,
 };
 
 const column = (name: string, type: string) => ({ name, type });
@@ -153,6 +251,10 @@ export const VIEW_SCHEMA = [
   { name: "consumo_por_linea", kind: "view" as const, columns: [column("ts", T), column("linea", "text"), column("kw", "numeric(8,1)")] },
   { name: "lecturas_por_sensor", kind: "view" as const, columns: [column("sensor", "text"), column("ts", T), column("valor", "numeric(6,1)")] },
   { name: "inventario", kind: "table" as const, columns: [column("bodega", "text"), column("categoria", "text"), column("producto", "text"), column("unidades", "integer")] },
+  { name: "estado_equipos", kind: "view" as const, columns: [column("equipo", "text"), column("area", "text"), column("carga", "integer"), column("estado", "text"), column("ts", T)] },
+  { name: "posiciones_flota", kind: "view" as const, columns: [column("unidad", "text"), column("lat", "double precision"), column("lon", "double precision"), column("velocidad", "integer"), column("estado", "text"), column("ts", T)] },
+  { name: "presion_por_sensor", kind: "view" as const, columns: [column("ts", T), column("sensor", "text"), column("presion", "numeric(6,1)")] },
+  { name: "estados_por_unidad", kind: "view" as const, columns: [column("unidad", "text"), column("desde", T), column("estado", "text")] },
 ];
 
 /** Stored operations of the sensor connection, one per table above. */
@@ -164,4 +266,8 @@ export const VIEW_OPERATIONS: [id: string, name: string, statement: string][] = 
   ["consumo_linea", "Consumo por línea", "select ts, linea, kw\nfrom consumo_por_linea\norder by ts"],
   ["lecturas_sensor", "Lecturas por sensor", "select sensor, ts, valor\nfrom lecturas_por_sensor\norder by ts"],
   ["inventario", "Inventario por bodega", "select bodega, categoria, producto, unidades\nfrom inventario"],
+  ["estado_equipos", "Estado de equipos", "select equipo, area, carga, estado, ts\nfrom estado_equipos"],
+  ["posiciones_flota", "Posiciones de la flota", "select unidad, lat, lon, velocidad, estado, ts\nfrom posiciones_flota"],
+  ["presion_sensor", "Presión por sensor", "select ts, sensor, presion\nfrom presion_por_sensor\norder by ts"],
+  ["estados_unidad", "Estados por unidad", "select unidad, desde, estado\nfrom estados_por_unidad\norder by desde"],
 ];

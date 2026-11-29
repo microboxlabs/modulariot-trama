@@ -2,7 +2,7 @@ import { shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../
 import { ago, type Reading } from "../live/data";
 import { THEME } from "../theme";
 import type { LiveNode, LiveView } from "./document";
-import { kindOf, parseSpec, type AnyKind } from "./kinds";
+import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
 import { fit, font, message } from "./kinds/draw";
 import type { Frame, Lod } from "./kinds/types";
 import { clamp, easeOutCubic } from "./motion";
@@ -15,7 +15,10 @@ const PULSE_S = 0.9;
 /** The drawing state of one live node, rebuilt when its view changes and updated when its rows do. */
 export interface LiveEntry {
   view: LiveView;
+  info?: AnyInfo;
+  /** The kind's drawing code; absent while it loads. */
   kind?: AnyKind;
+  loading?: boolean;
   spec?: Record<string, unknown>;
   problem?: string;
   reading?: Reading;
@@ -26,10 +29,12 @@ export interface LiveEntry {
 
 export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number): LiveEntry {
   let e = prev;
-  if (e?.view !== n.view) {
-    const kind = kindOf(n.view.kind);
+  if (e?.view !== n.view || (e.loading && implOf(n.view.kind))) {
+    const info = kindOf(n.view.kind);
+    const kind = implOf(n.view.kind);
+    const loading = !!info && !kind && !kindFailed(n.view.kind);
     const parsed = parseSpec(n.view.kind, n.view.spec);
-    e = { view: n.view, kind, model: null, changedAt: -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
+    e = { view: n.view, info, kind, loading, model: null, changedAt: -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
   }
   if (reading && e.reading !== reading && e.kind && e.spec) {
     e.model = e.kind.update(e.model, reading, e.spec, t);
@@ -48,11 +53,13 @@ function stateTail(status: LiveStatus, state: QueryState | undefined): string {
 /** Text for the agent and assistive tech: the kind's summary plus the state when it is not live. */
 export function describeLive(n: LiveNode, state: QueryState | undefined, entry?: LiveEntry, unbound = false): string {
   const e = entry ?? syncEntry(undefined, n, state?.reading, 0);
-  const name = e.kind?.label ?? "Vista";
+  const name = e.info?.label ?? "Vista";
   if (unbound) return `${name}: sin consulta; conéctala a un nodo de consulta.`;
-  if (!e.kind || !e.spec) return `${name} sin columnas elegidas: ${e.problem ?? n.view.kind}.`;
+  if (!e.info || !e.spec) return `${name} sin columnas elegidas: ${e.problem ?? n.view.kind}.`;
   const tail = stateTail(shownStatus(state), state);
-  if (!e.reading) return `${e.kind.label} «${e.kind.title(e.spec)}»: sin lectura todavía.${tail}`;
+  const title = `${name} «${e.info.title(e.spec)}»`;
+  if (!e.kind) return `${title}: ${e.loading ? "cargando la vista" : "la vista no se pudo cargar"}.${tail}`;
+  if (!e.reading) return `${title}: sin lectura todavía.${tail}`;
   return e.kind.summary(e.model, e.spec) + tail;
 }
 
@@ -152,7 +159,7 @@ function statusText(status: LiveStatus, state: QueryState | undefined): string {
 
 /** Title, state label and dot in near view. */
 function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw): boolean {
-  const title = e.kind && e.spec ? e.kind.title(e.spec) : (e.kind?.label ?? "Vista");
+  const title = e.info && e.spec ? e.info.title(e.spec) : (e.info?.label ?? "Vista");
   let right = o.w - 26;
   ctx.textBaseline = "middle";
   if (status !== "vivo") {
@@ -192,9 +199,11 @@ export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: Que
 
 /** The view itself, or why it cannot show yet; returns true while it animates. */
 function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw, f: Frame): boolean {
+  if (e.loading && e.spec) return placeholder(ctx, o, f);
   if (!e.kind || !e.spec) {
     let text = "Vista desconocida";
-    if (e.kind) text = state?.reading ? "Elige las columnas en el menú del nodo" : "Ejecuta la consulta para elegir columnas";
+    if (e.info && e.spec) text = "La vista no se pudo cargar";
+    else if (e.info) text = state?.reading ? "Elige las columnas en el menú del nodo" : "Ejecuta la consulta para elegir columnas";
     message(ctx, text, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
@@ -211,4 +220,13 @@ function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatu
   const busy = e.kind.draw(ctx, e.model, e.spec, f);
   ctx.restore();
   return busy;
+}
+
+/** Faint bars while a kind's drawing code loads; it fades in once it arrives. */
+function placeholder(ctx: CanvasRenderingContext2D, o: LiveDraw, f: Frame): boolean {
+  const { x, y, w, h } = f.body;
+  const pad = Math.max(12, h * 0.08);
+  ctx.fillStyle = `rgba(${THEME.strokeRgb},${o.reduced ? 0.06 : 0.04 + 0.03 * (0.5 + 0.5 * Math.sin(o.t * 3))})`;
+  for (let i = 0; i < 3; i++) ctx.fillRect(x + pad, y + pad + i * (h - pad * 2) / 3, (w - pad * 2) * (0.8 - i * 0.2), Math.max(4 * o.px, (h - pad * 2) / 6));
+  return !o.reduced;
 }

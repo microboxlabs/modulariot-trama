@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { Reading } from "../../live/data";
 
-export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state";
+export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "end" | "lat" | "lon" | "heading";
 
 export interface RoleDef {
   id: RoleId;
@@ -39,18 +39,16 @@ export interface Frame {
 }
 
 /**
- * One way to show a query's rows on the board. A kind is a module in this
- * folder plus one line in the registry (index.ts).
+ * What the registry knows of a kind before its drawing code loads: enough to
+ * list it, validate a spec and size a new node.
  */
-export interface LiveKind<S extends Record<string, unknown> = Record<string, unknown>, M = unknown> {
+export interface KindInfo<S extends Record<string, unknown> = Record<string, unknown>> {
   id: string;
   label: string;
   /** Palette group, such as "Series" or "Indicadores". */
   category: string;
   /** One line for the palette. */
   description: string;
-  /** Rows and a spec to draw the palette preview with; `step` advances the rows so the preview can move. */
-  sample(step?: number): { reading: Reading; spec: S };
   /** SVG path in a 16 x 16 box, for menus. */
   icon: string;
   roles: RoleDef[];
@@ -62,6 +60,16 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   /** Default size of a new node. */
   size: { w: number; h: number };
   title(spec: S): string;
+}
+
+/**
+ * One way to show a query's rows on the board. A kind is a module in this
+ * folder plus one line in the registry (index.ts); a heavy kind keeps its
+ * KindInfo in `<id>.info.ts` so the registry can load the rest on demand.
+ */
+export interface LiveKind<S extends Record<string, unknown> = Record<string, unknown>, M = unknown> extends KindInfo<S> {
+  /** Rows and a spec to draw the palette preview with; `step` advances the rows so the preview can move. */
+  sample(step?: number): { reading: Reading; spec: S };
   /** Builds the drawing model from the next reading, keeping what it can of `prev` so changes animate. */
   update(prev: M | null, next: Reading, spec: S, t: number): M;
   /** Draws the model; returns true while it is still animating. */
@@ -70,6 +78,8 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   hit(model: M, spec: S, frame: Frame, p: { x: number; y: number }): string | null;
   /** Handles a click on the node in near view; returns true when the drawing changed. */
   click?(model: M, spec: S, frame: Frame, p: { x: number; y: number }): boolean;
+  /** Scrolls the content by `dy` world units in near view; returns false when it cannot scroll that way, so the board pans. */
+  scroll?(model: M, spec: S, frame: Frame, dy: number): boolean;
   /** One line of text describing what the node shows, for the agent and assistive tech. */
   summary(model: M, spec: S): string;
 }

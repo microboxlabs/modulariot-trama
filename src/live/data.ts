@@ -95,6 +95,10 @@ export interface Roles {
   target?: string;
   parent?: string;
   state?: string;
+  lat?: string;
+  lon?: string;
+  heading?: string;
+  end?: string;
 }
 
 const NAMES = {
@@ -102,6 +106,9 @@ const NAMES = {
   target: /^(target|dst|to|destino|hasta)(_|$)/i,
   parent: /^(parent|padre|grupo|group|region|región|zona)(_|$)/i,
   state: /^(estado|state|status|condici[oó]n)(_|$)/i,
+  lat: /^(lat|latitud|latitude)$/i,
+  lon: /^(lon|lng|long|longitud|longitude)$/i,
+  heading: /^(heading|rumbo|course|bearing|direcci[oó]n)$/i,
 };
 
 const named = (cols: ColumnProfile[], re: RegExp) => cols.find((c) => re.test(c.name))?.name;
@@ -124,13 +131,16 @@ function textRoles(cols: ColumnProfile[]): Roles {
 export function detectRoles(r: Pick<Reading, "columns" | "rows">): Roles {
   const cols = profile(r);
   const time = cols.find((c) => c.type === "time")?.name;
-  const value = cols.find((c) => c.type === "number")?.name;
+  const numbers = cols.filter((c) => c.type === "number");
+  const geo = { lat: named(numbers, NAMES.lat), lon: named(numbers, NAMES.lon), heading: named(numbers, NAMES.heading) };
+  const taken = new Set(Object.values(geo));
+  const value = (numbers.find((c) => !taken.has(c.name)) ?? numbers[0])?.name;
   let series: string | undefined;
   if (time) {
     const stamps = new Set(r.rows.map((row) => cellText(row[time])));
     if (stamps.size < r.rows.length) series = cols.find((c) => c.type === "text" && c.distinct > 1 && c.distinct <= 12)?.name;
   }
-  return { time, value, series, ...textRoles(cols) };
+  return { time, value, series, ...textRoles(cols), ...(geo.lat && geo.lon ? geo : {}) };
 }
 
 const numberFormats = new Map<number, Intl.NumberFormat>();

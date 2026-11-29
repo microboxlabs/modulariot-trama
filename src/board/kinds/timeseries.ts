@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { approach, clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine } from "./draw";
+import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -357,7 +357,7 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
 
 function draw(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.series.length) {

@@ -87,8 +87,11 @@ class Script {
   }
 }
 
-async function sqlConnection(): Promise<string> {
+/** The simulated connection `id` when it exists, else the first SQL one. */
+async function sqlConnection(id?: string): Promise<string> {
   const list = await localServer().listConnections();
+  const named = list.find((c) => c.id === id);
+  if (named) return named.id;
   const sql = list.find((c) => kindOfConnection(c) === "SQL") ?? list[0];
   if (!sql) throw new Error("No hay conexiones simuladas");
   return sql.id;
@@ -102,44 +105,87 @@ async function run(deps: Deps, s: Script, many: boolean) {
   const c = deps.view()?.center() ?? { x: 0, y: 0 };
   const x = Math.round(c.x - 380);
   const y = Math.round(c.y - 160);
-  const connectionId = await sqlConnection();
+  const connectionId = await sqlConnection("sim-sensores");
   await s.think();
-  await s.call("board_focus", { boardId: s.board, region: { x, y, w: 760, h: 320 }, note: "Preparo una consulta de viajes" });
+  await s.call("board_focus", { boardId: s.board, region: { x, y, w: 760, h: 320 }, note: "Preparo una consulta de pedidos" });
   await s.think(700);
   await s.call("connection_schema", { connectionId }, true);
   await s.think(600);
   const made = await s.patch([
-    { op: "add_query", ref: "q", connectionId, statement: "select day, trips from trips_by_day", title: "Viajes por día" },
+    { op: "add_query", ref: "q", connectionId, statement: "select ts, pedidos from pedidos_por_intervalo", title: "Pedidos por intervalo" },
     { op: "add_node", ref: "qn", kind: "query", x, y, queryId: "q" },
   ]);
   const created = made.created as Record<string, string>;
   const qn = created.qn;
   await s.think();
-  await s.patch([{ op: "update_query", id: created.q, statement: "select day as ts, trips as valor\nfrom trips_by_day\norder by day" }]);
+  await s.patch([{ op: "update_query", id: created.q, statement: "select ts, pedidos\nfrom pedidos_por_intervalo\norder by ts" }]);
   await s.think(500);
-  await s.call("query_run", { connectionId, statement: "select day as ts, trips as valor\nfrom trips_by_day\norder by day" }, true);
+  await s.call("query_run", { connectionId, statement: "select ts, pedidos\nfrom pedidos_por_intervalo\norder by ts" }, true);
   await sleep(500);
   const views = await s.patch([
-    { op: "add_node", ref: "v", kind: "live", x: x + 380, y: y - 40, w: 360, h: 220, view: { kind: "timeseries", spec: { time: "ts", value: "valor", label: "Serie" } } },
+    { op: "add_node", ref: "v", kind: "live", x: x + 380, y: y - 40, w: 360, h: 220, view: { kind: "timeseries", spec: { time: "ts", value: "pedidos", label: "Pedidos" } } },
     { op: "add_edge", from: qn, to: "v" },
   ]);
   const v = (views.created as Record<string, string>).v;
   await s.think();
   const noted = await s.patch([
-    { op: "add_node", ref: "n", x: x + 380, y: y + 220, text: "Los viajes bajan los domingos; revisar turnos." },
+    { op: "add_node", ref: "n", x: x + 380, y: y + 220, text: "Los pedidos bajan de noche; revisar turnos." },
     { op: "add_edge", from: v, to: "n" },
   ]);
   const note = (noted.created as Record<string, string>).n;
   await s.think();
   await s.patch([{ op: "update_node", id: v, w: 480, h: 260 }]);
   await s.think(700);
-  await s.patch([{ op: "update_node", id: v, view: { kind: "indicator", spec: { value: "valor", time: "ts", label: "Viajes" } } }]);
+  await s.patch([{ op: "update_node", id: v, view: { kind: "indicator", spec: { value: "pedidos", time: "ts", label: "Pedidos" } } }]);
   await s.think(600);
   await s.call("live_node_read", { boardId: s.board, nodeId: v });
   await s.think(700);
   await s.patch([{ op: "update_node", id: note, x: x + 900, y: y + 40 }, { op: "update_query", id: created.q, everySeconds: 60 }]);
-  if (many) await burst(s, x, y + 420);
+  await d3Views(s, connectionId, x, y + 420);
+  if (many) await burst(s, x, y + 1100);
+  await warnBrokenViews(s);
   deps.presence.session(AGENT, { status: "done", app: "claude-code", text: null });
+}
+
+/** Logs live views whose spec names columns their query lacks, so the script never leaves a broken board. */
+async function warnBrokenViews(s: Script) {
+  const got = await s.call("board_get", { boardId: s.board });
+  const nodes = Object.values((got.board as { nodes: Record<string, { id: string; kind: string }> }).nodes);
+  const reads = await Promise.all(nodes.filter((x) => x.kind === "live").map((n) => s.call("live_node_read", { boardId: s.board, nodeId: n.id, limit: 1 })));
+  for (const read of reads) {
+    if (String(read.summary).includes("falta la columna")) console.warn("simulated agent left a broken view:", read.summary);
+  }
+}
+
+/** A map and a state matrix on their own queries: created, configured and resized. */
+async function d3Views(s: Script, connectionId: string, x: number, y: number) {
+  await s.think();
+  await s.call("board_focus", { boardId: s.board, region: { x, y, w: 1300, h: 600 }, note: "Agrego la flota en un mapa" });
+  const fleet = "select unidad, lat, lon, velocidad, estado, ts\nfrom posiciones_flota";
+  await s.call("query_run", { connectionId, statement: fleet }, true);
+  await s.think(600);
+  const made = await s.patch([
+    { op: "add_query", ref: "q", connectionId, statement: fleet, title: "Flota", everySeconds: 10 },
+    { op: "add_node", ref: "qn", kind: "query", x, y, queryId: "q" },
+    { op: "add_node", ref: "m", kind: "live", x: x + 340, y, view: { kind: "map", spec: { key: "unidad", lat: "lat", lon: "lon", time: "ts", state: "estado", value: "velocidad", label: "Flota" } } },
+    { op: "add_edge", from: "qn", to: "m" },
+  ]);
+  const ids = made.created as Record<string, string>;
+  await s.think(900);
+  await s.patch([{ op: "update_node", id: ids.m, w: 720, h: 460, view: { kind: "map", spec: { label: "Flota en ruta", unit: "km/h", trail: 16 } } }]);
+  await s.think();
+  const units = "select equipo, area, carga, estado\nfrom estado_equipos";
+  const matrix = await s.patch([
+    { op: "add_query", ref: "q", connectionId, statement: units, title: "Equipos", everySeconds: 10 },
+    { op: "add_node", ref: "qn", kind: "query", x, y: y + 500, queryId: "q" },
+    { op: "add_node", ref: "v", kind: "live", x: x + 340, y: y + 500, view: { kind: "matrix", spec: { key: "equipo", category: "area", state: "estado", value: "carga", label: "Equipos por área" } } },
+    { op: "add_edge", from: "qn", to: "v" },
+  ]);
+  const v = (matrix.created as Record<string, string>).v;
+  await s.think(800);
+  await s.patch([{ op: "update_node", id: v, x: x + 1100, y, w: 520, h: 460 }]);
+  await s.think(700);
+  await s.call("live_node_read", { boardId: s.board, nodeId: ids.m });
 }
 
 async function burst(s: Script, x: number, y: number) {
@@ -159,12 +205,16 @@ export function installSimulatedAgent(deps: Deps): () => void {
     current = s;
     return run(deps, s, opts.many ?? true).catch((e) => console.warn("simulated agent:", e));
   };
-  const w = window as unknown as { __tramaSimular?: typeof start };
+  const w = window as unknown as { __tramaSimular?: typeof start; __tramaLlamar?: (tool: string, args: Record<string, unknown>) => unknown; __tramaVista?: () => BoardView | null };
   w.__tramaSimular = start;
+  w.__tramaLlamar = (tool, args) => deps.dispatcher.handle({ tool, args, client: CLIENT });
+  w.__tramaVista = deps.view;
   const timer = new URLSearchParams(location.search).has("simular-agente") ? window.setTimeout(() => start(), 1500) : 0;
   return () => {
     clearTimeout(timer);
     if (current) current.stopped = true;
     delete w.__tramaSimular;
+    delete w.__tramaLlamar;
+    delete w.__tramaVista;
   };
 }

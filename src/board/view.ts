@@ -3,7 +3,7 @@ import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
 import { drawLive, lodAt, syncEntry, type LiveEntry } from "./live";
-import { kindOf } from "./kinds";
+import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
 import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
@@ -215,6 +215,8 @@ export class BoardView {
   private resizeObserver: ResizeObserver;
   private abort = new AbortController();
   private lastInput = -Infinity;
+  /** When a trackpad wheel last moved the board, so a pan that crosses a scrolling node keeps panning. */
+  private panWheelAt = -Infinity;
   private agents: AgentLayer;
   private following = true;
   private followSeq = 0;
@@ -269,6 +271,10 @@ export class BoardView {
     window.addEventListener(THEME_EVENT, () => this.invalidate(), { signal: this.abort.signal });
     const offLogo = onLogoLoad(() => this.invalidate());
     this.abort.signal.addEventListener("abort", offLogo);
+    const offKinds = onKindLoaded(() => this.invalidate());
+    this.abort.signal.addEventListener("abort", offKinds);
+    const idle = setTimeout(() => void loadAllKinds(), 2500);
+    this.abort.signal.addEventListener("abort", () => clearTimeout(idle));
     this.agents = new AgentLayer(
       {
         rectOf: (id) => this.rectOf(id),
@@ -356,18 +362,50 @@ export class BoardView {
         y1 = Math.max(y1, n.y + n.h);
       }
       const pad = 80;
-      k = clamp(Math.min((this.w - pad * 2) / (x1 - x0), (this.h - pad * 2) / (y1 - y0)), MIN_K, 1);
+      k = clamp(Math.min((this.w - pad * 2) / (x1 - x0), (this.visibleH() - pad * 2) / (y1 - y0)), MIN_K, 1);
       cx = (x0 + x1) / 2;
       cy = (y0 + y1) / 2;
     }
+    this.aim(k, cx, cy, animate && !!this.w);
+  }
+
+  /** Overlays over the board in screen pixels: the title chip at the top, the composer and controls at the bottom. */
+  private insets(): { top: number; bottom: number } {
+    const stage = this.canvas.closest(".stage");
+    if (!stage) return { top: 0, bottom: 0 };
+    const c = this.canvas.getBoundingClientRect();
+    let top = 0;
+    let bottom = 0;
+    for (const el of stage.querySelectorAll(":scope > .title")) {
+      const r = el.getBoundingClientRect();
+      if (r.height) top = Math.max(top, r.bottom - c.top);
+    }
+    for (const el of stage.querySelectorAll(":scope > .dock, :scope > .zoom")) {
+      const r = el.getBoundingClientRect();
+      if (r.height) bottom = Math.max(bottom, c.bottom - r.top);
+    }
+    const most = this.h * 0.35;
+    return { top: clamp(top, 0, most), bottom: clamp(bottom, 0, most) };
+  }
+
+  /** Height of the board not covered by the title chip, the composer and the controls. */
+  private visibleH(): number {
+    const { top, bottom } = this.insets();
+    return this.h - top - bottom;
+  }
+
+  /** Puts world point (cx, cy) at zoom k in the middle of the visible area, gliding there unless `animate` is false. */
+  private aim(k: number, cx: number, cy: number, animate = true) {
+    const { top, bottom } = this.insets();
+    const dy = (top - bottom) / 2;
     this.zoomTarget = null;
     this.vel = { x: 0, y: 0 };
-    if (animate && !this.reduced && this.w) {
+    if (animate && !this.reduced) {
       const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / this.cam.k], [cx, cy, this.w / k], now());
+      this.flight = planFlight([from.x, from.y, this.w / this.cam.k], [cx, cy - dy / k, this.w / k], now());
     } else {
       this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
+      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 + dy - cy * k };
       this.onZoom(Math.round(k * 100));
     }
     this.invalidate();
@@ -388,27 +426,17 @@ export class BoardView {
     const box = bounds(ids.map((id) => nodes[id]).filter((n): n is BoardNode => !!n));
     if (!box) return;
     const k0 = this.cam.k;
-    const view = { x: -this.cam.x / k0, y: -this.cam.y / k0, w: this.w / k0, h: this.h / k0 };
+    const { top, bottom } = this.insets();
+    const visH = this.h - top - bottom;
+    const view = { x: -this.cam.x / k0, y: (top - this.cam.y) / k0, w: this.w / k0, h: visH / k0 };
     const m = FOLLOW_PAD / k0;
     const inside =
       box.x >= view.x + m && box.y >= view.y + m && box.x + box.w <= view.x + view.w - m && box.y + box.h <= view.y + view.h - m;
     if (inside) return;
     const all = bounds([box, ...this.visibleNodes()]) ?? box;
-    const target = all.w * k0 <= this.w - FOLLOW_PAD * 2 && all.h * k0 <= this.h - FOLLOW_PAD * 2 ? all : box;
-    const k = clamp(Math.min(k0, (this.w - FOLLOW_PAD * 2) / target.w, (this.h - FOLLOW_PAD * 2) / target.h), MIN_K, 1);
-    const cx = target.x + target.w / 2;
-    const cy = target.y + target.h / 2;
-    this.zoomTarget = null;
-    this.vel = { x: 0, y: 0 };
-    if (this.reduced) {
-      this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
-      this.onZoom(Math.round(k * 100));
-    } else {
-      const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / k0], [cx, cy, this.w / k], now());
-    }
-    this.invalidate();
+    const target = all.w * k0 <= this.w - FOLLOW_PAD * 2 && all.h * k0 <= visH - FOLLOW_PAD * 2 ? all : box;
+    const k = clamp(Math.min(k0, (this.w - FOLLOW_PAD * 2) / target.w, (visH - FOLLOW_PAD * 2) / target.h), MIN_K, 1);
+    this.aim(k, target.x + target.w / 2, target.y + target.h / 2);
   }
 
   revealNote(id: string) {
@@ -536,29 +564,18 @@ export class BoardView {
     if (!this.w) return;
     const k0 = this.cam.k;
     const pad = FOLLOW_EDGE;
-    const fitK = Math.min((this.w - pad * 2) / r.w, (this.h - pad * 2) / r.h);
+    const { top, bottom } = this.insets();
+    const fitK = Math.min((this.w - pad * 2) / r.w, (this.h - top - bottom - pad * 2) / r.h);
     const sx = this.cam.x + r.x * k0;
     const sy = this.cam.y + r.y * k0;
-    const inside = sx >= pad && sy >= pad && sx + r.w * k0 <= this.w - pad && sy + r.h * k0 <= this.h - pad;
+    const inside = sx >= pad && sy >= top + pad && sx + r.w * k0 <= this.w - pad && sy + r.h * k0 <= this.h - bottom - pad;
     const small = r.w * k0 < FOLLOW_SMALL_PX && r.h * k0 < FOLLOW_SMALL_PX;
     if (inside && !small && !always) return;
     let k = k0;
     if (fitK < k0) k = fitK;
     else if (small) k = Math.min(1, k0 * 2, fitK);
     k = clamp(k, MIN_K, MAX_K);
-    const cx = r.x + r.w / 2;
-    const cy = r.y + r.h / 2;
-    this.zoomTarget = null;
-    this.vel = { x: 0, y: 0 };
-    if (this.reduced) {
-      this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
-      this.onZoom(Math.round(k * 100));
-    } else {
-      const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / k0], [cx, cy, this.w / k], now());
-    }
-    this.invalidate();
+    this.aim(k, r.x + r.w / 2, r.y + r.h / 2);
   }
 
   private followAgent() {
@@ -695,20 +712,8 @@ export class BoardView {
     if (!n || !this.w) return;
     const fits = n.w * this.cam.k <= this.w - 80 && n.h * this.cam.k <= this.h - 80;
     if (!always && this.cam.k >= 0.85 && fits) return;
-    const k = clamp(Math.min(1, (this.w - 120) / n.w, (this.h - 120) / n.h), READABLE_K, 1);
-    const cx = n.x + n.w / 2;
-    const cy = n.y + n.h / 2;
-    this.zoomTarget = null;
-    this.vel = { x: 0, y: 0 };
-    if (this.reduced) {
-      this.flight = null;
-      this.cam = { k, x: this.w / 2 - cx * k, y: this.h / 2 - cy * k };
-      this.onZoom(Math.round(k * 100));
-    } else {
-      const from = this.toWorld(this.w / 2, this.h / 2);
-      this.flight = planFlight([from.x, from.y, this.w / this.cam.k], [cx, cy, this.w / k], now());
-    }
-    this.invalidate();
+    const k = clamp(Math.min(1, (this.w - 120) / n.w, (this.visibleH() - 120) / n.h), READABLE_K, 1);
+    this.aim(k, n.x + n.w / 2, n.y + n.h / 2);
   }
 
   /** The drawing state of a live node, with its parsed spec and model. */
@@ -1040,16 +1045,18 @@ export class BoardView {
 
   private wheel(e: WheelEvent) {
     e.preventDefault();
-    this.manualCamera();
-    this.lastInput = now();
-    const p = this.local(e);
     let lines = 1;
     if (e.deltaMode === 1) lines = 33;
     else if (e.deltaMode === 2) lines = this.h;
     const trackpad = e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
+    if (!e.ctrlKey && !e.metaKey && this.scrollsNode(e, trackpad) && this.scrollLive(e.deltaY * lines)) return;
+    this.manualCamera();
+    this.lastInput = now();
+    const p = this.local(e);
     if (e.ctrlKey || e.metaKey) {
       this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * lines * 0.0105));
     } else if (trackpad) {
+      this.panWheelAt = now();
       this.stopCamera();
       this.cam.x -= e.deltaX;
       this.cam.y -= e.deltaY;
@@ -1434,6 +1441,26 @@ export class BoardView {
     const p = { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p };
     const frame = { w: n.w, h: n.h, body: { x: 0, y: 32, w: n.w, h: n.h - 32 }, px: 1 / this.cam.k, lod: "near" as const, t: now(), dt: 0, reduced: this.reduced, hover: p };
     return { n, e: e as Required<Pick<LiveEntry, "kind" | "spec">> & LiveEntry, p, frame };
+  }
+
+  /** Scrolls the hovered live node's content when its kind scrolls; false when the board should move instead. */
+  /**
+   * A vertical trackpad scroll over a node scrolls it unless the board was just panning;
+   * a mouse wheel zooms the board unless the hovered node is selected.
+   */
+  private scrollsNode(e: WheelEvent, trackpad: boolean): boolean {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return false;
+    if (trackpad) return now() - this.panWheelAt > 0.25;
+    return !!this.hovered && this.selected.has(this.hovered);
+  }
+
+  private scrollLive(dy: number): boolean {
+    const lf = this.hovered ? this.liveFrame(this.hovered) : null;
+    if (!lf?.e.kind.scroll || this.gesture.kind !== "none") return false;
+    if (!lf.e.kind.scroll(lf.e.model, lf.e.spec, lf.frame, dy / this.cam.k)) return false;
+    this.lastInput = now();
+    this.invalidate();
+    return true;
   }
 
   private clickLive(id: string) {

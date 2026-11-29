@@ -19,6 +19,12 @@ export function message(ctx: CanvasRenderingContext2D, text: string, x: number, 
   ctx.textAlign = "left";
 }
 
+/** What a view shows when its spec names a column the rows lack, and where to fix it. */
+export function missingMessage(ctx: CanvasRenderingContext2D, column: string, x: number, y: number, w: number, h: number) {
+  message(ctx, `La consulta no tiene la columna «${column}»`, x, y - 9, w, h, 12);
+  message(ctx, "Elige otra en el menú del nodo › Columnas y etiqueta…", x, y + 9, w, h, 11);
+}
+
 /** Text cut with an ellipsis to `max` width. */
 export function fit(ctx: CanvasRenderingContext2D, text: string, max: number): string {
   if (ctx.measureText(text).width <= max) return text;

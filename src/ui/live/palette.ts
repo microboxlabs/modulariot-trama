@@ -1,4 +1,4 @@
-import { KINDS, parseSpec, type AnyKind } from "../../board/kinds";
+import { implOf, KINDS, parseSpec, type AnyInfo, type AnyKind } from "../../board/kinds";
 import type { Frame } from "../../board/kinds/types";
 import { noteLines, PAD_TOP, PAD_X, LINE_H, FONT_PX } from "../../board/paint";
 import { drawQueryNode, READABLE_K } from "../../board/querynode";
@@ -67,7 +67,9 @@ function sampleOf(k: AnyKind): Sample {
 }
 
 /** Feeds the kind's next sample reading at `t` seconds, so the preview moves like a live view. */
-function advanceKind(k: AnyKind, t: number) {
+function advanceKind(info: AnyInfo, t: number) {
+  const k = implOf(info.id);
+  if (!k) return;
   const m = sampleOf(k);
   m.step++;
   m.model = k.update(m.model, k.sample(m.step).reading, m.spec, t);
@@ -77,7 +79,13 @@ function advanceKind(k: AnyKind, t: number) {
 const PREVIEW_WORLD_W = 300;
 
 /** Draws the sample filling a `w` × `h` preview; with `t` it animates and returns true while it moves. */
-function drawKind(k: AnyKind, ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }): boolean {
+function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }): boolean {
+  const k = implOf(info.id);
+  if (!k) {
+    ctx.fillStyle = `rgba(${THEME.strokeRgb},0.06)`;
+    for (let i = 0; i < 3; i++) ctx.fillRect(14, 16 + i * (area.h - 32) / 3, (area.w - 28) * (0.8 - i * 0.2), (area.h - 32) / 6);
+    return false;
+  }
   const { model, spec } = sampleOf(k);
   const scale = area.w / PREVIEW_WORLD_W;
   const w = PREVIEW_WORLD_W;

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, OTHERS, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, legend, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { cornerNote, farTitle, fit, font, legend, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { bucketLabel, full, num, pct, withUnit } from "./format";
 import { detail, Glide, Marks } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -417,7 +417,7 @@ function drawPlot(ctx: CanvasRenderingContext2D, m: StreamModel, f: Frame, g: Ge
 
 function draw(ctx: CanvasRenderingContext2D, m: StreamModel, s: StreamSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   if (!m.points.size) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectRoles, profile, toNumber, toTime, type Reading } from "../../live/data";
-import { KINDS, kindOf, mapSpec, parseSpec } from ".";
+import { KINDS, kindOf, loadKind, mapSpec, parseSpec } from ".";
 import { kind as indicator, type IndicatorSpec } from "./indicator";
 import { kind as timeseries, type TimeSeriesSpec } from "./timeseries";
 
@@ -129,9 +129,11 @@ describe("indicator", () => {
 });
 
 describe("palette samples", () => {
-  it("every kind has a category, a description and a sample its own schema accepts", () => {
-    for (const k of KINDS) {
-      expect(k.category && k.description).toBeTruthy();
+  it("every kind has a category, a description and a sample its own schema accepts", async () => {
+    for (const info of KINDS) {
+      expect(info.category && info.description).toBeTruthy();
+      const k = (await loadKind(info.id))!;
+      expect(k.id).toBe(info.id);
       const { reading, spec } = k.sample();
       const parsed = parseSpec(k.id, spec);
       expect(parsed).toHaveProperty("spec");

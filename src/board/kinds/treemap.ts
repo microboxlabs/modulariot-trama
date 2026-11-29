@@ -1,27 +1,13 @@
 import { hierarchy, treemap, treemapSquarify, type HierarchyNode, type HierarchyRectangularNode } from "d3-hierarchy";
-import { z } from "zod";
 import { toNumber, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
-import { KeyColors, OTHERS, rulesSchema, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, message, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { KeyColors, OTHERS, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
+import { cornerNote, farTitle, fit, font, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
 import { detail, Glide, Marks, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
-
-const spec = z.strictObject({
-  parent: z.string().min(1).nullable().default(null),
-  category: z.string().min(1),
-  key: z.string().min(1),
-  value: z.string().min(1),
-  state: z.string().min(1).nullable().default(null),
-  label: z.string().max(80).default(""),
-  unit: z.string().max(16).default(""),
-  decimals: z.number().int().min(0).max(6).nullable().default(null),
-  rules: rulesSchema,
-});
-
-export type TreemapSpec = z.output<typeof spec>;
+import { info, type TreemapSpec } from "./treemap.info";
 
 /** One tile: a group or a leaf, keyed by its path of names joined with "›". */
 export interface Datum {
@@ -404,7 +390,7 @@ function drawTip(ctx: CanvasRenderingContext2D, p: Paint) {
 
 function draw(ctx: CanvasRenderingContext2D, m: TreemapModel, s: TreemapSpec, f: Frame): boolean {
   if (m.missing) {
-    message(ctx, `Falta la columna «${m.missing}»`, f.body.x, f.body.y, f.body.w, f.body.h);
+    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   const d = detail(f);
@@ -476,28 +462,13 @@ function sampleRowsAt(step: number) {
 }
 
 export const kind: LiveKind<TreemapSpec, TreemapModel> = {
-  id: "treemap",
-  label: "Jerarquía",
-  category: "Composición",
-  description: "Partes de un todo en rectángulos que crecen y se reacomodan; clic en un grupo para acercar",
+  ...info,
+  update,
+  draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { parent: "bodega", category: "categoria", key: "producto", value: "unidades", state: null, label: "Inventario por bodega", unit: "u", decimals: null, rules: [] },
   }),
-  icon: "M2 2.5h12v11H2zM8.5 2.5v11M2 8h6.5M8.5 9.5H14M11 9.5v4",
-  roles: [
-    { id: "parent", label: "Nivel superior", type: "text", required: false, auto: true },
-    { id: "category", label: "Grupo", type: "text", required: true },
-    { id: "key", label: "Elemento", type: "text", required: true },
-    { id: "value", label: "Valor", type: "number", required: true },
-    { id: "state", label: "Estado", type: "text", required: false, auto: true },
-  ],
-  schema: spec,
-  migrate: (raw) => raw,
-  size: { w: 480, h: 360 },
-  title: (s) => s.label || s.value,
-  update,
-  draw,
   hit(m, _s, f, p) {
     const d = detail(f);
     if (d === "far" || !m.root) return null;
@@ -520,3 +491,5 @@ export const kind: LiveKind<TreemapSpec, TreemapModel> = {
     return `${name}: total ${withUnit(num(m.total, m.decimals), s.unit)} en ${groups.length} grupos y ${m.leaves} elementos; mayores ${top.join(", ")}${biggest}${stateText}${zoom}.`;
   },
 };
+
+export type { TreemapSpec };
