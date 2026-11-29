@@ -110,6 +110,8 @@ Not ready for production:
 
 **Downloads trust.** Installed apps check the updater signature with the public key built into the app, so a leaked release token cannot install code on them. First-time DMG downloads rely on Apple notarization. See SHARING.md, Downloads.
 
+See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
+
 ## License
 
 Copyright 2026 MicroboxLabs. Trama is licensed under the [Apache License 2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for app logos and their terms.

@@ -1,0 +1,49 @@
+{
+  "issues": [
+    {
+      "repo": "microboxlabs/modulariot-trama", "number": 21, "state": "closed", "milestone": "Trama-0.2.0",
+      "title": "feat(board): export a board as PNG", "labels": ["enhancement"],
+      "url": "https://github.com/microboxlabs/modulariot-trama/issues/21",
+      "body": "Las pizarras se pueden exportar como imagen PNG desde el menú de la pizarra (#20).\n\n## Reference\nPR: https://github.com/microboxlabs/modulariot-trama/pull/20"
+    },
+    {
+      "repo": "microboxlabs/modulariot-trama", "number": 23, "state": "closed", "milestone": "Trama-0.2.0",
+      "title": "[app] Fix the query editor losing the cursor", "labels": ["bug"],
+      "url": "https://github.com/microboxlabs/modulariot-trama/issues/23",
+      "body": "El editor de consultas ya no pierde el cursor al recibir una lectura nueva.\n\n## Reference\nPR: https://github.com/microboxlabs/modulariot-trama/pull/22"
+    },
+    {
+      "repo": "microboxlabs/modulariot-trama", "number": 25, "state": "closed", "milestone": "Trama-0.2.0",
+      "title": "perf: draw far nodes as bars", "labels": [],
+      "url": "https://github.com/microboxlabs/modulariot-trama/issues/25",
+      "body": "Las pizarras grandes se mueven con fluidez.\n\n## Reference\nPR: https://github.com/microboxlabs/modulariot-trama/pull/24"
+    },
+    {
+      "repo": "microboxlabs/modulariot-trama", "number": 27, "state": "closed", "milestone": "Trama-0.2.0",
+      "title": "test(live): baseline tests for the poller", "labels": [],
+      "url": "https://github.com/microboxlabs/modulariot-trama/issues/27",
+      "body": "Tests.\n\n## Reference\nPR: https://github.com/microboxlabs/modulariot-trama/pull/26"
+    },
+    {
+      "repo": "microboxlabs/modulariot-trama", "number": 29, "state": "closed", "milestone": "Trama-0.2.0",
+      "title": "Neutral wording in the onboarding", "labels": [],
+      "url": "https://github.com/microboxlabs/modulariot-trama/issues/29",
+      "body": "La bienvenida usa frases más cortas.\n\n## Reference\nPR: https://github.com/microboxlabs/modulariot-trama/pull/28"
+    },
+    {
+      "repo": "microboxlabs/modulariot-trama", "number": 31, "state": "open", "milestone": "Trama-0.2.0",
+      "title": "feat: share a board by link", "labels": ["enhancement"],
+      "url": "https://github.com/microboxlabs/modulariot-trama/issues/31", "body": ""
+    },
+    {
+      "repo": "microboxlabs/modulariot-trama", "number": 33, "state": "closed", "milestone": "Trama-0.2.0",
+      "title": "feat: duplicate entry", "labels": ["duplicate"],
+      "url": "https://github.com/microboxlabs/modulariot-trama/issues/33", "body": ""
+    }
+  ],
+  "prs": [
+    { "repo": "microboxlabs/modulariot-trama", "number": 20, "title": "feat(board): export a board as PNG", "url": "https://github.com/microboxlabs/modulariot-trama/pull/20", "closes": [21] },
+    { "repo": "microboxlabs/modulariot-trama", "number": 22, "title": "[app] Fix the query editor losing the cursor", "url": "https://github.com/microboxlabs/modulariot-trama/pull/22", "closes": [23] },
+    { "repo": "microboxlabs/modulariot-trama", "number": 30, "title": "chore: bump d3", "url": "https://github.com/microboxlabs/modulariot-trama/pull/30", "closes": [] }
+  ]
+}
