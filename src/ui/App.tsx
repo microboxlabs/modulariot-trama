@@ -22,6 +22,8 @@ import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
 import { FolderIcon, HomeIcon, PlusIcon, SearchIcon } from "./icons";
+import { createTransport, LiveClient } from "../live/client";
+import { LiveNodeDialog } from "./live/LiveNodeDialog";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -274,6 +276,10 @@ function Workspace({
 
   const doc = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.get() ?? null);
   const visibleBoard = doc?.id;
+  const live = useMemo(() => new LiveClient(createTransport(desktop)), [desktop]);
+  useEffect(() => () => live.dispose(), [live]);
+  useEffect(() => live.setDoc(doc), [live, doc]);
+  const [liveDialog, setLiveDialog] = useState<{ nodeId?: string } | null>(null);
   useEffect(() => {
     if (!boards.length) return;
     setHistory((previous) => {
@@ -725,7 +731,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} onZoom={setZoom} viewRef={viewRef} />}
+        {store && <BoardCanvas store={store} live={live} onZoom={setZoom} viewRef={viewRef} onEditLive={(nodeId) => setLiveDialog({ nodeId })} onToast={setToast} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -813,6 +819,7 @@ function Workspace({
             draft={draft}
             onDraft={setDraft}
             onNewNote={() => viewRef.current?.addNoteAtCenter()}
+            onNewLive={() => setLiveDialog({})}
             onNewBoard={create}
             onConnect={(prompt) => {
               if (anyConnected && !prompt) {
@@ -926,6 +933,9 @@ function Workspace({
           }}
           initial={settings} onClose={() => setSettings(null)} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
+      {liveDialog && store && viewRef.current && (
+        <LiveNodeDialog store={store} view={viewRef.current} nodeId={liveDialog.nodeId} onClose={() => setLiveDialog(null)} />
+      )}
     </div>
   );
 }

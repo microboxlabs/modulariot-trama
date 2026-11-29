@@ -31,6 +31,7 @@ interface Props {
   draft: string;
   onDraft: (text: string) => void;
   onNewNote: () => void;
+  onNewLive: () => void;
   onNewBoard: () => void;
   /** Starts the onboarding (nothing connected) or the AI settings, keeping the prompt. */
   onConnect: (prompt: string) => void;
@@ -344,6 +345,7 @@ export function Composer(props: Props) {
           },
           "sep",
           { label: "Nueva nota", run: props.onNewNote },
+          { label: "Nuevo nodo vivo", hint: "Datos de una conexión, en vivo", run: props.onNewLive },
           { label: "Nueva pizarra", run: props.onNewBoard },
           "sep",
           {

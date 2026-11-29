@@ -1,7 +1,10 @@
 import { FONT, THEME, THEME_EVENT } from "../theme";
 import { copySelection, instantiate, type Clip } from "./clipboard";
-import { newId, noteNode, topZ, type BoardNode, type Rect } from "./document";
-import { bounds } from "./geometry";
+import type { LiveClient } from "../live/client";
+import { dropUnusedQueries, isLive, newId, noteNode, topZ, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
+import { drawLive, lodAt, syncEntry, type LiveEntry } from "./live";
+import { kindOf } from "./kinds";
+import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint } from "./edges";
 import {
   CORNERS,
@@ -194,6 +197,20 @@ export class BoardView {
   private mark: AgentMark | null = null;
   private drops = new Map<string, { at: number; landed: boolean }>();
   private splashes: { x: number; y: number; at: number }[] = [];
+  private live: LiveClient | null = null;
+  private offLive: () => void = () => {};
+  private entries = new Map<string, LiveEntry>();
+  private pointer: Point | null = null;
+  private hitKey: string | null = null;
+  private liveBusy = false;
+  private frameDt = 0.016;
+  private shownQueries = new Set<string>();
+  /** Holds DOM elements with `data-node` that follow their node on screen. */
+  overlay: HTMLElement | null = null;
+  /** A live node asked for its menu (right click) at client coordinates. */
+  onNodeMenu: ((id: string, x: number, y: number) => void) | null = null;
+  /** A live node was double-clicked or opened with Enter. */
+  onNodeOpen: ((id: string) => void) | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -231,6 +248,7 @@ export class BoardView {
     this.anim.clear();
     this.edgeBorn.clear();
     this.text.clear();
+    this.entries.clear();
     const doc = store.get();
     this.lastSeen = new Map(Object.entries(doc.nodes));
     const t = now();
@@ -247,8 +265,17 @@ export class BoardView {
     this.fit(false);
   }
 
+  /** The live client whose readings this view draws. */
+  setLive(live: LiveClient | null) {
+    this.offLive();
+    this.live = live;
+    this.offLive = live ? live.subscribe(() => this.invalidate()) : () => {};
+    this.invalidate();
+  }
+
   destroy() {
     this.commitEdit();
+    this.offLive();
     this.unsubscribe();
     this.resizeObserver.disconnect();
     this.abort.abort();
@@ -394,6 +421,41 @@ export class BoardView {
     this.startEdit(id);
   }
 
+  /** Adds a live node at the centre of the view, with its query when it is new to the board. */
+  addLiveNode(queryId: string, query: BoardQuery | null, view: LiveView): string {
+    const kind = kindOf(view.kind);
+    const size = kind?.size ?? { w: 360, h: 220 };
+    const c = this.toWorld(this.w / 2, this.h / 2);
+    const spot = { x: Math.round(c.x - size.w / 2), y: Math.round(c.y - size.h / 2), w: size.w, h: size.h };
+    const others = Object.values(this.store.get().nodes);
+    for (let i = 0; i < 50; i++) {
+      const hit = others.find((n) => intersects(n, { x: spot.x - 20, y: spot.y - 20, w: spot.w + 40, h: spot.h + 40 }));
+      if (!hit) break;
+      spot.x = hit.x + hit.w + 40;
+    }
+    let id = "";
+    this.store.edit((d) => {
+      if (query) d.queries[queryId] = query;
+      id = newId("n");
+      d.nodes[id] = { id, kind: "live", ...spot, z: topZ(d) + 1, spec: {}, queryId, view };
+    });
+    this.follow([id]);
+    this.selectOnly([id]);
+    this.invalidate();
+    return id;
+  }
+
+  /** The drawing state of a live node, with its parsed spec and model. */
+  liveEntry(id: string): LiveEntry | undefined {
+    return this.entries.get(id);
+  }
+
+  select(id: string) {
+    if (!this.store.get().nodes[id]) return;
+    this.selectOnly([id]);
+    this.invalidate();
+  }
+
   zoomBy(factor: number) {
     this.zoomAt(this.w / 2, this.h / 2, factor);
   }
@@ -408,6 +470,7 @@ export class BoardView {
       for (const [edgeId, e] of Object.entries(d.edges)) {
         if (!d.nodes[e.from] || !d.nodes[e.to]) delete d.edges[edgeId];
       }
+      dropUnusedQueries(d);
     });
   }
 
@@ -437,6 +500,7 @@ export class BoardView {
       if (nodes[id]) continue;
       this.anim.delete(id);
       this.text.delete(id);
+      this.entries.delete(id);
       if (this.hovered === id) this.hovered = null;
       const last = this.lastSeen.get(id);
       if (last && !this.reduced) this.ghosts.push({ node: last, anim: a, removedAt: t });
@@ -591,7 +655,11 @@ export class BoardView {
     c.addEventListener("pointercancel", () => this.onUp(), opts);
     c.addEventListener(
       "pointerleave",
-      () => this.gesture.kind === "none" && this.setHover(null, null, null),
+      () => {
+        this.pointer = null;
+        this.trackLiveHover();
+        if (this.gesture.kind === "none") this.setHover(null, null, null);
+      },
       opts,
     );
 
@@ -601,6 +669,10 @@ export class BoardView {
         const p = this.local(e);
         const w = this.toWorld(p.x, p.y);
         const hit = topHit(this.sorted(), w);
+        if (hit && isLive(hit)) {
+          this.onNodeOpen?.(hit.id);
+          return;
+        }
         if (hit) {
           this.startEdit(hit.id);
           return;
@@ -663,7 +735,19 @@ export class BoardView {
       },
       opts,
     );
-    c.addEventListener("contextmenu", (e) => e.preventDefault(), opts);
+    c.addEventListener(
+      "contextmenu",
+      (e) => {
+        e.preventDefault();
+        const p = this.local(e);
+        const hit = topHit(this.sorted(), this.toWorld(p.x, p.y));
+        if (!hit || !isLive(hit)) return;
+        this.selectOnly([hit.id]);
+        this.invalidate();
+        this.onNodeMenu?.(hit.id, e.clientX, e.clientY);
+      },
+      opts,
+    );
 
     window.addEventListener("keydown", (e) => this.onKey(e), opts);
     window.addEventListener(
@@ -764,7 +848,11 @@ export class BoardView {
     const far = this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > DRAG_THRESHOLD;
     switch (g.kind) {
       case "none":
-        if (!this.down) this.updateHover(w);
+        if (!this.down) {
+          this.updateHover(w);
+          this.pointer = w;
+          this.trackLiveHover();
+        }
         return;
       case "pan": {
         const t = performance.now();
@@ -887,7 +975,9 @@ export class BoardView {
       this.invalidate();
     } else if (key === "enter" && !(e.target instanceof HTMLButtonElement) && this.single()) {
       e.preventDefault();
-      this.startEdit(this.single()!.id);
+      const one = this.single()!;
+      if (isLive(one)) this.onNodeOpen?.(one.id);
+      else this.startEdit(one.id);
     } else if (mod && key === "a") {
       e.preventDefault();
       this.selectOnly(Object.keys(this.store.get().nodes));
@@ -924,9 +1014,10 @@ export class BoardView {
   }
 
   private insertClip(clip: Clip, offset: number) {
-    let added: Clip = { nodes: [], edges: [] };
+    let added: Clip = { nodes: [], edges: [], queries: {} };
     this.store.edit((d) => {
-      added = instantiate(clip, offset, offset, topZ(d));
+      added = instantiate(clip, offset, offset, topZ(d), d);
+      Object.assign(d.queries, added.queries);
       for (const n of added.nodes) d.nodes[n.id] = n;
       for (const e of added.edges) d.edges[e.id] = e;
     });
@@ -1008,6 +1099,49 @@ export class BoardView {
     s.transform = `translate(${cam.x + a.x.p * cam.k}px, ${cam.y + a.y.p * cam.k}px) scale(${cam.k})`;
   }
 
+  /** Redraws when the pointer moves onto another point of a hovered live node. */
+  private trackLiveHover() {
+    const n = this.hovered ? this.store.get().nodes[this.hovered] : undefined;
+    const e = n ? this.entries.get(n.id) : undefined;
+    const a = n ? this.anim.get(n.id) : undefined;
+    let key: string | null = null;
+    if (n && e?.kind && e.spec && e.reading && a && this.pointer && lodAt(this.cam.k) === "near") {
+      const p = { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p };
+      const frame = { w: n.w, h: n.h, body: { x: 0, y: 32, w: n.w, h: n.h - 32 }, px: 1 / this.cam.k, lod: "near" as const, t: now(), dt: 0, reduced: this.reduced, hover: p };
+      const hit = e.kind.hit(e.model, e.spec, frame, p);
+      key = hit === null ? null : `${n.id}:${hit}`;
+      if (hit !== null) this.canvas.style.cursor = "crosshair";
+    }
+    if (key !== this.hitKey) {
+      this.hitKey = key;
+      this.invalidate();
+    }
+  }
+
+  /** Screen rectangle of a node as drawn now, in CSS pixels relative to the canvas. */
+  screenRect(id: string): Rect | null {
+    const a = this.anim.get(id);
+    if (!a) return null;
+    const { cam } = this;
+    return { x: cam.x + a.x.p * cam.k, y: cam.y + a.y.p * cam.k, w: a.w.p * cam.k, h: a.h.p * cam.k };
+  }
+
+  private placeOverlays() {
+    if (!this.overlay) return;
+    for (const el of this.overlay.querySelectorAll<HTMLElement>(":scope > [data-node]")) {
+      const r = this.screenRect(el.dataset.node!);
+      const shown = !!r && r.w >= 120 && r.x + r.w > 0 && r.y < this.h && r.x < this.w && r.y + r.h + 40 > 0;
+      el.style.visibility = shown ? "visible" : "hidden";
+      if (r && shown) el.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y + r.h + 6)}px)`;
+      el.style.maxWidth = r ? `${Math.max(220, Math.round(r.w))}px` : "";
+    }
+  }
+
+  /** Repositions the overlay elements after React changed them. */
+  refreshOverlays() {
+    this.placeOverlays();
+  }
+
   private invalidate() {
     if (!this.raf) this.raf = requestAnimationFrame((ts) => this.tick(ts));
   }
@@ -1016,6 +1150,8 @@ export class BoardView {
     this.raf = 0;
     const dt = Math.min(0.05, this.lastTick ? (ts - this.lastTick) / 1000 : 0.016);
     this.lastTick = ts;
+    this.frameDt = dt;
+    this.liveBusy = false;
     const t = now();
     let busy = this.stepCamera(dt, t);
     busy = this.stepNodes(dt, t) || busy;
@@ -1024,6 +1160,8 @@ export class BoardView {
     const t0 = performance.now();
     this.draw(t);
     if (this.editingId) this.placeEditor();
+    this.placeOverlays();
+    busy = this.liveBusy || busy;
     this.renderMs.push(performance.now() - t0);
     if (this.renderMs.length > 300) this.renderMs.shift();
     if (busy) this.invalidate();
@@ -1221,6 +1359,7 @@ export class BoardView {
     const x1 = x0 + w / cam.k;
     const y1 = y0 + h / cam.k;
     this.visible = 0;
+    const shown = new Set<string>();
     const g = this.gesture;
     const lifted = new Set(g.kind === "move" && g.moved ? g.ids : g.kind === "resize" ? [g.id] : []);
     const order = this.sorted();
@@ -1234,10 +1373,16 @@ export class BoardView {
       if (!a) continue;
       if (a.x.p > x1 || a.y.p > y1 || a.x.p + a.w.p < x0 || a.y.p + a.h.p < y0) continue;
       this.visible++;
+      if (n.queryId) shown.add(n.queryId);
       const enter = clamp((t - a.born) / ENTER_S, 0, 1);
       if (enter <= 0) continue;
       const scale = 0.92 + 0.08 * easeOutBack(enter);
       this.drawAnimated(n, a, easeOutCubic(enter), scale, lifted.has(n.id) && g.kind === "move");
+    }
+
+    if (shown.size !== this.shownQueries.size || [...shown].some((q) => !this.shownQueries.has(q))) {
+      this.shownQueries = shown;
+      this.live?.setVisible(shown);
     }
 
     this.worldTransform();
@@ -1325,6 +1470,17 @@ export class BoardView {
       ctx.restore();
     }
 
+    if (isLive(n)) {
+      const state = this.live?.state(n.queryId);
+      const t = now();
+      const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
+      this.entries.set(n.id, entry);
+      const a = this.anim.get(n.id);
+      const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
+      const o = { w, h, px, k: cam.k, t, dt: this.frameDt, reduced: this.reduced, hover };
+      if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
+      return;
+    }
     if (n.id === this.editingId) return;
     const raw = typeof n.spec.text === "string" ? n.spec.text : "";
     const empty = raw.trim() === "";
