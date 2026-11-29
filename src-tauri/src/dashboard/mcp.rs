@@ -397,8 +397,8 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
     let timeout = match args.get("timeoutSeconds") {
         None | Some(Value::Null) => None,
         Some(v) => match v.as_u64() {
-            Some(n) if (crate::live::MIN_TIMEOUT_S..=crate::live::MAX_TIMEOUT_S).contains(&n) => Some(n),
-            _ => return invalid(&format!("timeoutSeconds must be an integer from {} to {}", crate::live::MIN_TIMEOUT_S, crate::live::MAX_TIMEOUT_S)),
+            Some(n) if (trama_board::live::MIN_TIMEOUT_S..=trama_board::live::MAX_TIMEOUT_S).contains(&n) => Some(n),
+            _ => return invalid(&format!("timeoutSeconds must be an integer from {} to {}", trama_board::live::MIN_TIMEOUT_S, trama_board::live::MAX_TIMEOUT_S)),
         },
     };
     let kind = match kind {
@@ -422,7 +422,7 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
     }
     body.insert("parameters".into(), declared.into());
     let actor = Actor::agent(client_name, board);
-    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), crate::live::limits(timeout), &actor).await {
+    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), trama_board::live::limits(timeout), &actor).await {
         Ok(result) => json!({ "ok": super::preview(result, limit) }),
         Err(e) => operation_error(e),
     }

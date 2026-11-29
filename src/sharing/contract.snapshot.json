@@ -1,0 +1,167 @@
+{
+  "generalAccess": [
+    "solo_yo",
+    "organizacion",
+    "enlace"
+  ],
+  "inviteRoles": [
+    "lector"
+  ],
+  "viewerRoles": [
+    "propietario",
+    "lector",
+    "publico"
+  ],
+  "events": [
+    "ready",
+    "update",
+    "version",
+    "revoked",
+    "expired"
+  ],
+  "revokedReasons": [
+    "unpublished",
+    "access",
+    "shutdown"
+  ],
+  "errors": {
+    "invalid_request": 400,
+    "invalid_board": 400,
+    "invalid_asset": 400,
+    "invalid_thumbnail": 400,
+    "unauthenticated": 401,
+    "ticket_invalid": 401,
+    "forbidden": 403,
+    "not_found": 404,
+    "already_shared": 409,
+    "body_too_large": 413,
+    "upload_list_mismatch": 422,
+    "connection_not_listed": 422,
+    "connection_unused": 422,
+    "credential_not_listed": 422,
+    "invalid_connection": 422,
+    "invalid_credential": 422,
+    "sqlite_not_publishable": 422,
+    "connection_type_not_publishable": 422,
+    "ca_cert_not_publishable": 422,
+    "private_address": 422,
+    "host_unresolvable": 422,
+    "mapbox_secret_token": 422,
+    "asset_missing": 422,
+    "too_many_invites": 422,
+    "rate_limited": 429,
+    "internal": 500
+  },
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/api/info",
+      "auth": "none"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me",
+      "auth": "session"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/assets/{name}",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/shares",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/shares",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/shares/{id}",
+      "auth": "owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/shares/{id}/versions",
+      "auth": "owner"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/shares/{id}/access",
+      "auth": "owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/shares/{id}/invites",
+      "auth": "owner"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/shares/{id}/invites/{email}",
+      "auth": "owner"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/shares/{id}",
+      "auth": "owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/connections",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/view/{id}",
+      "auth": "viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/api/view/{id}/thumbnail",
+      "auth": "viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/api/view/{id}/assets/{name}",
+      "auth": "viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/view/{id}/ticket",
+      "auth": "viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/api/view/{id}/events",
+      "auth": "viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/dev/token",
+      "auth": "dev"
+    }
+  ],
+  "limits": {
+    "maxRequestBytes": 65536,
+    "maxPublishBytes": 16777216,
+    "maxBoardBytes": 4194304,
+    "maxAssetBytes": 10485760,
+    "maxThumbnailBytes": 1048576,
+    "maxConnections": 50,
+    "maxQueries": 200,
+    "maxInvites": 100,
+    "maxEmailsPerRequest": 50,
+    "pageDefault": 20,
+    "pageMax": 100,
+    "ticketSeconds": 60
+  },
+  "shareIdLength": 22
+}

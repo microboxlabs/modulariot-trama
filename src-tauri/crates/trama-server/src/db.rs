@@ -1,0 +1,398 @@
+//! Shares, versions, invitations, uploaded images and the audit trail, in one
+//! SQLite file. Columns use TEXT, INTEGER and ISO-8601 text only, so the
+//! tables move to PostgreSQL as they are (AUTOINCREMENT becomes IDENTITY).
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS shares (
+  id              TEXT PRIMARY KEY,
+  owner_scope     TEXT NOT NULL,
+  owner_sub       TEXT NOT NULL,
+  owner_tenant    TEXT,
+  owner_name      TEXT NOT NULL,
+  owner_email     TEXT,
+  board_id        TEXT NOT NULL,
+  title           TEXT NOT NULL,
+  general_access  TEXT NOT NULL,
+  current_version INTEGER NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  UNIQUE (owner_scope, board_id)
+);
+CREATE INDEX IF NOT EXISTS shares_by_owner ON shares (owner_scope, updated_at);
+CREATE INDEX IF NOT EXISTS shares_by_tenant ON shares (owner_tenant, general_access, updated_at);
+CREATE TABLE IF NOT EXISTS share_versions (
+  share_id      TEXT NOT NULL REFERENCES shares (id) ON DELETE CASCADE,
+  version       INTEGER NOT NULL,
+  document      TEXT NOT NULL,
+  thumbnail_key TEXT,
+  created_at    TEXT NOT NULL,
+  PRIMARY KEY (share_id, version)
+);
+CREATE TABLE IF NOT EXISTS share_version_connections (
+  share_id      TEXT NOT NULL,
+  version       INTEGER NOT NULL,
+  connection_id TEXT NOT NULL,
+  PRIMARY KEY (share_id, version, connection_id),
+  FOREIGN KEY (share_id, version) REFERENCES share_versions (share_id, version) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS share_version_assets (
+  share_id   TEXT NOT NULL,
+  version    INTEGER NOT NULL,
+  asset_name TEXT NOT NULL,
+  PRIMARY KEY (share_id, version, asset_name),
+  FOREIGN KEY (share_id, version) REFERENCES share_versions (share_id, version) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS share_invites (
+  share_id   TEXT NOT NULL REFERENCES shares (id) ON DELETE CASCADE,
+  email      TEXT NOT NULL,
+  role       TEXT NOT NULL,
+  invited_at TEXT NOT NULL,
+  PRIMARY KEY (share_id, email)
+);
+CREATE INDEX IF NOT EXISTS invites_by_email ON share_invites (email);
+CREATE TABLE IF NOT EXISTS owner_assets (
+  owner_scope TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  byte_size   INTEGER NOT NULL,
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (owner_scope, name)
+);
+CREATE TABLE IF NOT EXISTS share_audit (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  share_id     TEXT NOT NULL,
+  at           TEXT NOT NULL,
+  actor_sub    TEXT,
+  actor_tenant TEXT,
+  action       TEXT NOT NULL,
+  detail       TEXT
+);
+CREATE INDEX IF NOT EXISTS audit_by_share ON share_audit (share_id, id);
+";
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    SoloYo,
+    Organizacion,
+    Enlace,
+}
+
+pub const ACCESS: [Access; 3] = [Access::SoloYo, Access::Organizacion, Access::Enlace];
+
+impl Access {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Access::SoloYo => "solo_yo",
+            Access::Organizacion => "organizacion",
+            Access::Enlace => "enlace",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        ACCESS.into_iter().find(|a| a.as_str() == s)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Share {
+    pub id: String,
+    pub owner_scope: String,
+    pub owner_sub: String,
+    pub owner_tenant: Option<String>,
+    pub owner_name: String,
+    pub owner_email: Option<String>,
+    pub board_id: String,
+    pub title: String,
+    pub access: Access,
+    pub version: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Version {
+    pub version: i64,
+    pub document: String,
+    pub thumbnail_key: Option<String>,
+    pub created_at: String,
+    pub connections: Vec<String>,
+    pub assets: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Invite {
+    pub email: String,
+    pub role: String,
+    pub invited_at: String,
+}
+
+pub struct Db(Mutex<Connection>);
+
+const SHARE_COLUMNS: &str = "id, owner_scope, owner_sub, owner_tenant, owner_name, owner_email, board_id, title, general_access, current_version, created_at, updated_at";
+
+fn share(row: &Row) -> rusqlite::Result<Share> {
+    let access: String = row.get(8)?;
+    Ok(Share {
+        id: row.get(0)?,
+        owner_scope: row.get(1)?,
+        owner_sub: row.get(2)?,
+        owner_tenant: row.get(3)?,
+        owner_name: row.get(4)?,
+        owner_email: row.get(5)?,
+        board_id: row.get(6)?,
+        title: row.get(7)?,
+        access: Access::parse(&access).unwrap_or(Access::SoloYo),
+        version: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+    })
+}
+
+/// A position in a listing: shares updated before `updated_at`, or at it with a smaller id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cursor {
+    pub updated_at: String,
+    pub id: String,
+}
+
+/// What a share's deletion or a version prune leaves to remove outside the database.
+#[derive(Default, Debug)]
+pub struct Removed {
+    pub thumbnails: Vec<String>,
+}
+
+fn first_column(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params, |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(rows)
+}
+
+impl Db {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        Self::with(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::with(Connection::open_in_memory()?)
+    }
+
+    fn with(db: Connection) -> rusqlite::Result<Self> {
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "foreign_keys", "ON")?;
+        db.pragma_update(None, "secure_delete", "ON")?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch(SCHEMA)?;
+        Ok(Self(Mutex::new(db)))
+    }
+
+    fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn share(&self, id: &str) -> rusqlite::Result<Option<Share>> {
+        self.db().query_row(&format!("SELECT {SHARE_COLUMNS} FROM shares WHERE id = ?1"), [id], share).optional()
+    }
+
+    pub fn share_of_board(&self, scope: &str, board_id: &str) -> rusqlite::Result<Option<Share>> {
+        self.db().query_row(&format!("SELECT {SHARE_COLUMNS} FROM shares WHERE owner_scope = ?1 AND board_id = ?2"), [scope, board_id], share).optional()
+    }
+
+    fn insert_version(tx: &Connection, share_id: &str, v: &Version) -> rusqlite::Result<()> {
+        tx.execute(
+            "INSERT INTO share_versions (share_id, version, document, thumbnail_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![share_id, v.version, v.document, v.thumbnail_key, v.created_at],
+        )?;
+        for c in &v.connections {
+            tx.execute("INSERT INTO share_version_connections (share_id, version, connection_id) VALUES (?1, ?2, ?3)", params![share_id, v.version, c])?;
+        }
+        for a in &v.assets {
+            tx.execute("INSERT INTO share_version_assets (share_id, version, asset_name) VALUES (?1, ?2, ?3)", params![share_id, v.version, a])?;
+        }
+        Ok(())
+    }
+
+    pub fn create(&self, s: &Share, v: &Version) -> rusqlite::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            &format!("INSERT INTO shares ({SHARE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"),
+            params![s.id, s.owner_scope, s.owner_sub, s.owner_tenant, s.owner_name, s.owner_email, s.board_id, s.title, s.access.as_str(), s.version, s.created_at, s.updated_at],
+        )?;
+        Self::insert_version(&tx, &s.id, v)?;
+        tx.commit()
+    }
+
+    /// Adds `v` as the current version and keeps the newest `keep`.
+    pub fn add_version(&self, share_id: &str, title: &str, owner_name: &str, v: &Version, keep: u32) -> rusqlite::Result<Removed> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        Self::insert_version(&tx, share_id, v)?;
+        tx.execute(
+            "UPDATE shares SET current_version = ?2, title = ?3, owner_name = ?4, updated_at = ?5 WHERE id = ?1",
+            params![share_id, v.version, title, owner_name, v.created_at],
+        )?;
+        let cutoff = v.version - i64::from(keep.max(1));
+        let thumbnails = first_column(&tx, "SELECT thumbnail_key FROM share_versions WHERE share_id = ?1 AND version <= ?2 AND thumbnail_key IS NOT NULL", params![share_id, cutoff])?;
+        tx.execute("DELETE FROM share_versions WHERE share_id = ?1 AND version <= ?2", params![share_id, cutoff])?;
+        tx.commit()?;
+        Ok(Removed { thumbnails })
+    }
+
+    pub fn version(&self, share_id: &str, version: i64) -> rusqlite::Result<Option<Version>> {
+        let db = self.db();
+        let Some((document, thumbnail_key, created_at)) = db
+            .query_row(
+                "SELECT document, thumbnail_key, created_at FROM share_versions WHERE share_id = ?1 AND version = ?2",
+                params![share_id, version],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let list = |sql: &str| -> rusqlite::Result<Vec<String>> { db.prepare(sql)?.query_map(params![share_id, version], |r| r.get(0))?.collect() };
+        let connections = list("SELECT connection_id FROM share_version_connections WHERE share_id = ?1 AND version = ?2 ORDER BY connection_id")?;
+        let assets = list("SELECT asset_name FROM share_version_assets WHERE share_id = ?1 AND version = ?2 ORDER BY asset_name")?;
+        Ok(Some(Version { version, document, thumbnail_key, created_at, connections, assets }))
+    }
+
+    pub fn versions(&self, share_id: &str) -> rusqlite::Result<Vec<(i64, String)>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT version, created_at FROM share_versions WHERE share_id = ?1 ORDER BY version DESC")?;
+        let rows = stmt.query_map([share_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete(&self, share_id: &str) -> rusqlite::Result<Removed> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let thumbnails = first_column(&tx, "SELECT thumbnail_key FROM share_versions WHERE share_id = ?1 AND thumbnail_key IS NOT NULL", [share_id])?;
+        tx.execute("DELETE FROM shares WHERE id = ?1", [share_id])?;
+        tx.commit()?;
+        Ok(Removed { thumbnails })
+    }
+
+    pub fn set_access(&self, share_id: &str, access: Access, at: &str) -> rusqlite::Result<()> {
+        self.db().execute("UPDATE shares SET general_access = ?2, updated_at = ?3 WHERE id = ?1", params![share_id, access.as_str(), at])?;
+        Ok(())
+    }
+
+    pub fn invites(&self, share_id: &str) -> rusqlite::Result<Vec<Invite>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT email, role, invited_at FROM share_invites WHERE share_id = ?1 ORDER BY email")?;
+        let rows = stmt.query_map([share_id], |r| Ok(Invite { email: r.get(0)?, role: r.get(1)?, invited_at: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn is_invited(&self, share_id: &str, email: &str) -> rusqlite::Result<bool> {
+        self.db().query_row("SELECT 1 FROM share_invites WHERE share_id = ?1 AND email = ?2", [share_id, email], |_| Ok(())).optional().map(|r| r.is_some())
+    }
+
+    pub fn add_invites(&self, share_id: &str, emails: &[String], role: &str, at: &str) -> rusqlite::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        for e in emails {
+            tx.execute(
+                "INSERT INTO share_invites (share_id, email, role, invited_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (share_id, email) DO UPDATE SET role = excluded.role",
+                params![share_id, e, role, at],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn remove_invite(&self, share_id: &str, email: &str) -> rusqlite::Result<bool> {
+        Ok(self.db().execute("DELETE FROM share_invites WHERE share_id = ?1 AND email = ?2", [share_id, email])? > 0)
+    }
+
+    fn page(&self, sql_where: &str, args: Vec<Box<dyn rusqlite::ToSql>>, cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
+        let mut args = args;
+        let mut sql = format!("SELECT {SHARE_COLUMNS} FROM shares WHERE ({sql_where})");
+        if let Some(c) = cursor {
+            sql.push_str(&format!(" AND (updated_at < ?{} OR (updated_at = ?{} AND id < ?{}))", args.len() + 1, args.len() + 1, args.len() + 2));
+            args.push(Box::new(c.updated_at.clone()));
+            args.push(Box::new(c.id.clone()));
+        }
+        sql.push_str(&format!(" ORDER BY updated_at DESC, id DESC LIMIT {}", limit + 1));
+        let db = self.db();
+        let mut stmt = db.prepare(&sql)?;
+        let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(AsRef::as_ref).collect();
+        let rows = stmt.query_map(refs.as_slice(), share)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Up to `limit + 1` shares of `scope`, newest first; one more than `limit` means another page.
+    pub fn mine(&self, scope: &str, cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
+        self.page("owner_scope = ?1", vec![Box::new(scope.to_string())], cursor, limit)
+    }
+
+    /// Shares of others that invite `email` or are open to `tenant`.
+    pub fn with_me(&self, scope: &str, email: Option<&str>, tenant: Option<&str>, cursor: Option<&Cursor>, limit: usize) -> rusqlite::Result<Vec<Share>> {
+        self.page(
+            "owner_scope <> ?1 AND ((?2 IS NOT NULL AND id IN (SELECT share_id FROM share_invites WHERE email = ?2)) OR (?3 IS NOT NULL AND owner_tenant = ?3 AND general_access IN ('organizacion', 'enlace')))",
+            vec![Box::new(scope.to_string()), Box::new(email.map(str::to_string)), Box::new(tenant.map(str::to_string))],
+            cursor,
+            limit,
+        )
+    }
+
+    pub fn invite_count(&self, share_id: &str) -> rusqlite::Result<i64> {
+        self.db().query_row("SELECT COUNT(*) FROM share_invites WHERE share_id = ?1", [share_id], |r| r.get(0))
+    }
+
+    /// Connection ids any kept version of the owner's shares uses, with the share ids.
+    pub fn connections_in_use(&self, scope: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT DISTINCT c.connection_id, c.share_id FROM share_version_connections c JOIN shares s ON s.id = c.share_id WHERE s.owner_scope = ?1 ORDER BY c.connection_id, c.share_id",
+        )?;
+        let rows = stmt.query_map([scope], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn put_asset(&self, scope: &str, name: &str, size: usize, at: &str) -> rusqlite::Result<bool> {
+        let n = self.db().execute(
+            "INSERT INTO owner_assets (owner_scope, name, byte_size, created_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (owner_scope, name) DO NOTHING",
+            params![scope, name, i64::try_from(size).unwrap_or(i64::MAX), at],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn has_asset(&self, scope: &str, name: &str) -> rusqlite::Result<bool> {
+        self.db().query_row("SELECT 1 FROM owner_assets WHERE owner_scope = ?1 AND name = ?2", [scope, name], |_| Ok(())).optional().map(|r| r.is_some())
+    }
+
+    /// Images of `scope` no kept version uses, uploaded before `before`; removed from the table.
+    pub fn take_unused_assets(&self, scope: &str, before: &str) -> rusqlite::Result<Vec<String>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let names = first_column(&tx, "SELECT a.name FROM owner_assets a WHERE a.owner_scope = ?1 AND a.created_at < ?2 AND NOT EXISTS (
+                   SELECT 1 FROM share_version_assets v JOIN shares s ON s.id = v.share_id WHERE s.owner_scope = a.owner_scope AND v.asset_name = a.name)", [scope, before])?;
+        for n in &names {
+            tx.execute("DELETE FROM owner_assets WHERE owner_scope = ?1 AND name = ?2", [scope, n])?;
+        }
+        tx.commit()?;
+        Ok(names)
+    }
+
+    pub fn audit(&self, share_id: &str, at: &str, actor: Option<(&str, Option<&str>)>, action: &str, detail: Option<&str>) -> rusqlite::Result<()> {
+        self.db().execute(
+            "INSERT INTO share_audit (share_id, at, actor_sub, actor_tenant, action, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![share_id, at, actor.map(|a| a.0), actor.and_then(|a| a.1), action, detail],
+        )?;
+        Ok(())
+    }
+
+    pub fn audit_actions(&self, share_id: &str) -> rusqlite::Result<Vec<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT action FROM share_audit WHERE share_id = ?1 ORDER BY id")?;
+        let rows = stmt.query_map([share_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+}

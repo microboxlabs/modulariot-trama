@@ -275,6 +275,19 @@ A query is active and has the default isolation. Its run takes the same run inpu
 | Running at once | 8 per store |
 | `content-range` | When present, must be `0-(n-1)/n` or `*/0` |
 
+## Restricted store
+
+`Store::restrict(policy)` is for a store that runs connections other people uploaded, such as the sharing server.
+
+| Rule | Value |
+| --- | --- |
+| Addresses | Before each run, test and schema read, the host of the connection (and the `tokenUrl` of an OAuth2 credential) is resolved; any address the policy refuses fails the run with `invalid`, stage `dns`. `net::is_public` refuses loopback, private, link-local, CGNAT, unspecified, broadcast, multicast and documentation ranges. |
+| HTTP | Names are resolved by the policy for each request, so a name that later resolves to a refused address is not connected to. |
+| SQL | sqlx resolves the name again when it connects; the check and the connection can see different answers. |
+| SQLite | Refused with `unsupported`, stage `config`. |
+| `caCert` | Refused with `invalid`, stage `config`. |
+| Runs at once | `Store::set_max_running(n)` replaces the limit of 8. |
+
 ## Errors
 
 | `kind` | Meaning |

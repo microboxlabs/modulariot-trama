@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/dashboard-core"]
+members = ["crates/dashboard-core", "crates/trama-board", "crates/trama-server"]
 
 [package]
 name = "trama"
@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dashboard-core = { path = "crates/dashboard-core" }
+trama-board = { path = "crates/trama-board" }
 dirs = "7"
 getrandom = "0.3"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }

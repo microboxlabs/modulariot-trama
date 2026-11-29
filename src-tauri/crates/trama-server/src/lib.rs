@@ -1,0 +1,271 @@
+//! Server for shared Trama boards: owners publish a board with its
+//! connections, viewers open it read-only and receive its query updates.
+//! See SHARING.md.
+
+pub mod api;
+pub mod auth;
+pub mod blobs;
+pub mod config;
+pub mod contract;
+pub mod db;
+pub mod error;
+pub mod hub;
+pub mod ids;
+pub mod publish;
+
+use crate::auth::{DevIssuer, Tickets, Verifier};
+use crate::blobs::{Blobs, DiskBlobs};
+use crate::config::Config;
+use crate::db::Db;
+use crate::hub::Hub;
+use axum::extract::DefaultBodyLimit;
+use axum::http::{header, HeaderName, HeaderValue, Method, Request};
+use axum::routing::{any, delete, get, patch, post, put};
+use axum::Router;
+use dashboard_core::net::AddressPolicy;
+use dashboard_core::Store;
+use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
+use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+use tower_governor::governor::GovernorConfigBuilder;
+use tower_governor::key_extractor::{KeyExtractor, PeerIpKeyExtractor, SmartIpKeyExtractor};
+use tower_governor::{GovernorError, GovernorLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
+
+pub struct App {
+    pub config: Config,
+    pub db: Db,
+    pub store: Arc<Store>,
+    pub blobs: Box<dyn Blobs>,
+    pub verifier: Verifier,
+    pub dev: Option<DevIssuer>,
+    pub hub: Arc<Hub>,
+    pub tickets: Tickets,
+    pub policy: AddressPolicy,
+    pub writes: DefaultKeyedRateLimiter<String>,
+    pub shutdown: watch::Receiver<bool>,
+}
+
+fn policy(config: &Config) -> AddressPolicy {
+    let allowed = config.allow_networks.clone();
+    Arc::new(move |ip: IpAddr| dashboard_core::net::is_public(ip) || allowed.iter().any(|n| n.contains(&ip)))
+}
+
+fn private_dir(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+impl App {
+    /// Opens the stores in `config.data_dir`. `verifier` replaces the one the configuration names.
+    pub fn open(config: Config, verifier: Option<Verifier>, shutdown: watch::Receiver<bool>) -> Result<Arc<Self>, String> {
+        if config.dev_auth && !config.bind.ip().is_loopback() {
+            return Err("--dev-auth listens on loopback addresses only".into());
+        }
+        private_dir(&config.data_dir)?;
+        let policy = policy(&config);
+        let mut store = Store::open(&config.data_dir.join("connections.db"), &config.secret()?).map_err(|e| e.message)?;
+        store.restrict(policy.clone()).map_err(|e| e.message)?;
+        store.set_max_running(config.max_running);
+        let store = Arc::new(store);
+        let db = Db::open(&config.data_dir.join("sharing.db")).map_err(|e| e.to_string())?;
+        let blobs = DiskBlobs::new(config.data_dir.join("files")).map_err(|e| e.to_string())?;
+        let (verifier, dev) = match verifier {
+            Some(v) => (v, None),
+            None if config.dev_auth => {
+                let issuer = DevIssuer::generate(auth::DEV_ISSUER, auth::DEV_AUDIENCE);
+                (Verifier::dev(&config, &issuer), Some(issuer))
+            }
+            None => (Verifier::oidc(&config)?, None),
+        };
+        let per_minute = NonZeroU32::new(config.writes_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
+        let hub = Hub::new(store.clone(), config.grace(), tokio::runtime::Handle::current());
+        Ok(Arc::new(Self {
+            writes: RateLimiter::keyed(Quota::per_minute(per_minute)),
+            hub,
+            store,
+            db,
+            blobs: Box::new(blobs),
+            verifier,
+            dev,
+            tickets: Tickets::default(),
+            policy,
+            shutdown,
+            config,
+        }))
+    }
+}
+
+/// The client address: the peer, or `X-Forwarded-For` behind a trusted proxy.
+#[derive(Clone, Copy)]
+struct ClientIp(bool);
+
+impl KeyExtractor for ClientIp {
+    type Key = IpAddr;
+
+    fn extract<T>(&self, req: &Request<T>) -> Result<IpAddr, GovernorError> {
+        if self.0 {
+            SmartIpKeyExtractor.extract(req)
+        } else {
+            PeerIpKeyExtractor.extract(req)
+        }
+    }
+}
+
+fn rate_limited(_: GovernorError) -> axum::response::Response {
+    axum::response::IntoResponse::into_response(error::ApiError::new("rate_limited", "Demasiadas solicitudes; espera un momento."))
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    let config = &app.config;
+    let publish_limit = DefaultBodyLimit::max(contract::MAX_PUBLISH_BYTES);
+    let asset_limit = DefaultBodyLimit::max(trama_board::assets::MAX_BYTES + 1024);
+    let mut api = Router::new()
+        .route("/healthz", get(api::health))
+        .route("/api/info", get(api::info))
+        .route("/api/me", get(api::me))
+        .route("/api/assets/{name}", put(api::put_asset).layer(asset_limit))
+        .route("/api/shares", post(api::create_share).layer(publish_limit).get(api::list_shares))
+        .route("/api/shares/{id}", get(api::share_detail).delete(api::unpublish))
+        .route("/api/shares/{id}/versions", post(api::publish_version).layer(publish_limit))
+        .route("/api/shares/{id}/access", patch(api::set_access))
+        .route("/api/shares/{id}/invites", post(api::add_invites))
+        .route("/api/shares/{id}/invites/{email}", delete(api::remove_invite))
+        .route("/api/connections", get(api::my_connections))
+        .route("/api/view/{id}", get(api::view))
+        .route("/api/view/{id}/thumbnail", get(api::view_thumbnail))
+        .route("/api/view/{id}/assets/{name}", get(api::view_asset))
+        .route("/api/view/{id}/ticket", post(api::ticket))
+        .route("/api/view/{id}/events", get(api::events));
+    if app.dev.is_some() {
+        api = api.route("/dev/token", post(api::dev_token));
+    }
+    let api = api
+        .route("/api/{*rest}", any(|| async { error::ApiError::not_found() }))
+        .layer(DefaultBodyLimit::max(contract::MAX_REQUEST_BYTES))
+        .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox")))
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
+    let api = match &config.static_dir {
+        Some(dir) => {
+            let spa = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
+            let csp = HeaderValue::from_str(&config.viewer_csp).unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
+            api.fallback_service(tower::ServiceBuilder::new().layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp)).service(spa))
+        }
+        None => api.fallback(|| async { error::ApiError::not_found() }),
+    };
+
+    let mut cors = CorsLayer::new()
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .max_age(Duration::from_secs(600));
+    let origins: Vec<HeaderValue> = config.cors_origins.iter().filter(|o| !o.is_empty()).filter_map(|o| HeaderValue::from_str(o.trim()).ok()).collect();
+    if !origins.is_empty() {
+        cors = cors.allow_origin(AllowOrigin::list(origins));
+    }
+
+    let per_ip = GovernorConfigBuilder::default()
+        .per_millisecond((1000 / config.rate_per_ip.max(1)).max(1))
+        .burst_size(u32::try_from(config.rate_per_ip.saturating_mul(3)).unwrap_or(u32::MAX).max(1))
+        .key_extractor(ClientIp(config.trust_proxy))
+        .finish()
+        .expect("non-zero rate");
+    let per_ip = Arc::new(per_ip);
+    let limiter = per_ip.limiter().clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            limiter.retain_recent();
+        }
+    });
+
+    let mut router = api
+        .layer(GovernorLayer::new(per_ip).error_handler(rate_limited))
+        .layer(cors)
+        .layer(SetResponseHeaderLayer::if_not_present(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(SetResponseHeaderLayer::if_not_present(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")))
+        .layer(SetResponseHeaderLayer::if_not_present(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
+        .layer(SetResponseHeaderLayer::if_not_present(HeaderName::from_static("cross-origin-opener-policy"), HeaderValue::from_static("same-origin")));
+    if config.public_base_url.starts_with("https://") {
+        router = router.layer(SetResponseHeaderLayer::if_not_present(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000")));
+    }
+    router
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|req: &Request<_>| tracing::info_span!("request", method = %req.method(), path = %req.uri().path()))
+                .on_response(DefaultOnResponse::new().level(tracing::Level::INFO)),
+        )
+        .with_state(app)
+}
+
+/// A server running in this process.
+pub struct Running {
+    pub addr: SocketAddr,
+    pub app: Arc<App>,
+    stop: watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Running {
+    /// Ends event streams, stops queries, waits for requests in progress and closes the pools.
+    pub async fn stop(self) {
+        let _ = self.stop.send(true);
+        let _ = self.task.await;
+    }
+
+    /// Waits until a shutdown signal ends the server.
+    pub async fn wait(self) {
+        let _ = self.task.await;
+    }
+}
+
+/// Binds `config.bind` (port 0 picks one) and serves until `stop` or a shutdown signal.
+pub async fn start(config: Config, verifier: Option<Verifier>) -> Result<Running, String> {
+    let (stop, shutdown) = watch::channel(false);
+    let listener = tokio::net::TcpListener::bind(config.bind).await.map_err(|e| format!("{}: {e}", config.bind))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let app = App::open(config, verifier, shutdown.clone())?;
+    if app.dev.is_some() {
+        tracing::warn!("--dev-auth: tokens come from POST /dev/token on this server; never use this mode outside one computer");
+    }
+    let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let (hub, store, mut quit) = (app.hub.clone(), app.store.clone(), shutdown.clone());
+    let signal = stop.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = signal.send(true);
+        }
+    });
+    #[cfg(unix)]
+    {
+        let signal = stop.clone();
+        tokio::spawn(async move {
+            if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                term.recv().await;
+                let _ = signal.send(true);
+            }
+        });
+    }
+    let task = tokio::spawn(async move {
+        let graceful = async move {
+            let _ = quit.wait_for(|stop| *stop).await;
+            hub.stop_all();
+        };
+        if let Err(e) = axum::serve(listener, service).with_graceful_shutdown(graceful).await {
+            tracing::error!(error = %e, "server stopped");
+        }
+        store.close_pools().await;
+    });
+    Ok(Running { addr, app, stop, task })
+}

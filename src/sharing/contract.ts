@@ -1,0 +1,256 @@
+// Types of the sharing server API (src-tauri/crates/trama-server, SHARING.md).
+// contract.snapshot.json is written by the server's tests; contract.test.ts keeps these constants equal to it.
+import type { BoardDoc } from "../board/document";
+import type { CredentialInput, CredentialKind, DataSourceKind } from "../dashboard/server";
+import type { LiveUpdate } from "../live/client";
+
+export const GENERAL_ACCESS = ["solo_yo", "organizacion", "enlace"] as const;
+/** `enlace` is public: anyone with the URL opens the board without a session. */
+export type GeneralAccess = (typeof GENERAL_ACCESS)[number];
+
+export const INVITE_ROLES = ["lector"] as const;
+export type InviteRole = (typeof INVITE_ROLES)[number];
+
+export const VIEWER_ROLES = ["propietario", "lector", "publico"] as const;
+export type ViewerRole = (typeof VIEWER_ROLES)[number];
+
+export const EVENTS = ["ready", "update", "version", "revoked", "expired"] as const;
+export type EventName = (typeof EVENTS)[number];
+
+export const REVOKED_REASONS = ["unpublished", "access", "shutdown"] as const;
+export type RevokedReason = (typeof REVOKED_REASONS)[number];
+
+export const SHARE_ID_LENGTH = 22;
+
+export const ERRORS = {
+  invalid_request: 400,
+  invalid_board: 400,
+  invalid_asset: 400,
+  invalid_thumbnail: 400,
+  unauthenticated: 401,
+  ticket_invalid: 401,
+  forbidden: 403,
+  not_found: 404,
+  already_shared: 409,
+  body_too_large: 413,
+  upload_list_mismatch: 422,
+  connection_not_listed: 422,
+  connection_unused: 422,
+  credential_not_listed: 422,
+  invalid_connection: 422,
+  invalid_credential: 422,
+  sqlite_not_publishable: 422,
+  connection_type_not_publishable: 422,
+  ca_cert_not_publishable: 422,
+  private_address: 422,
+  host_unresolvable: 422,
+  mapbox_secret_token: 422,
+  asset_missing: 422,
+  too_many_invites: 422,
+  rate_limited: 429,
+  internal: 500,
+} as const;
+export type ErrorCode = keyof typeof ERRORS;
+
+export const LIMITS = {
+  maxRequestBytes: 65_536,
+  maxPublishBytes: 16_777_216,
+  maxBoardBytes: 4_194_304,
+  maxAssetBytes: 10_485_760,
+  maxThumbnailBytes: 1_048_576,
+  maxConnections: 50,
+  maxQueries: 200,
+  maxInvites: 100,
+  maxEmailsPerRequest: 50,
+  pageDefault: 20,
+  pageMax: 100,
+  ticketSeconds: 60,
+} as const;
+
+export type Auth = "none" | "session" | "owner" | "viewer" | "dev";
+export interface Endpoint {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string;
+  auth: Auth;
+}
+
+export const ENDPOINTS: Endpoint[] = [
+  { method: "GET", path: "/healthz", auth: "none" },
+  { method: "GET", path: "/api/info", auth: "none" },
+  { method: "GET", path: "/api/me", auth: "session" },
+  { method: "PUT", path: "/api/assets/{name}", auth: "session" },
+  { method: "POST", path: "/api/shares", auth: "session" },
+  { method: "GET", path: "/api/shares", auth: "session" },
+  { method: "GET", path: "/api/shares/{id}", auth: "owner" },
+  { method: "POST", path: "/api/shares/{id}/versions", auth: "owner" },
+  { method: "PATCH", path: "/api/shares/{id}/access", auth: "owner" },
+  { method: "POST", path: "/api/shares/{id}/invites", auth: "owner" },
+  { method: "DELETE", path: "/api/shares/{id}/invites/{email}", auth: "owner" },
+  { method: "DELETE", path: "/api/shares/{id}", auth: "owner" },
+  { method: "GET", path: "/api/connections", auth: "session" },
+  { method: "GET", path: "/api/view/{id}", auth: "viewer" },
+  { method: "GET", path: "/api/view/{id}/thumbnail", auth: "viewer" },
+  { method: "GET", path: "/api/view/{id}/assets/{name}", auth: "viewer" },
+  { method: "POST", path: "/api/view/{id}/ticket", auth: "viewer" },
+  { method: "GET", path: "/api/view/{id}/events", auth: "viewer" },
+  { method: "POST", path: "/dev/token", auth: "dev" },
+];
+
+export interface ApiError {
+  error: { code: ErrorCode; message: string; details?: { field?: string; connectionId?: string; credentialRef?: string; host?: string; shareId?: string; assets?: string[]; email?: string } };
+}
+
+export interface Identity {
+  sub: string;
+  tenant: string | null;
+  /** Lower case, present only when the token marks it verified. */
+  email: string | null;
+  name: string;
+}
+
+export interface Info {
+  publicBaseUrl: string;
+  devAuth: boolean;
+  generalAccess: GeneralAccess[];
+  roles: InviteRole[];
+  limits: typeof LIMITS & { keepVersions: number; viewerGraceSeconds: number; writesPerMinute: number; requestsPerSecondPerIp: number };
+}
+
+// ---- publish
+
+/** A connection as the desktop stores it, under its local id. `SQLITE` and a `caCert` path are refused. */
+export interface UploadConnection {
+  id: string;
+  connection: {
+    name: string;
+    type: DataSourceKind;
+    isActive: boolean;
+    target?: string;
+    settings?: Record<string, string | number>;
+    description?: string | null;
+    credentialRef?: string | null;
+  };
+}
+
+/** The credential with every secret field filled in: the server re-encrypts it and never returns it. */
+export interface UploadCredential {
+  ref: string;
+  credential: CredentialInput & { name?: string };
+}
+
+export interface PublishRequest {
+  board: BoardDoc;
+  connections: UploadConnection[];
+  credentials: UploadCredential[];
+  /** The ids the person confirmed in the upload dialog; must equal the ids in `connections` and `credentials`. */
+  confirm: { connectionIds: string[]; credentialRefs: string[] };
+  /** A schematic render of the board, without map tiles. */
+  thumbnail?: { contentType: "image/png" | "image/jpeg" | "image/webp"; data: string } | null;
+  /** `POST /api/shares` only. Default `solo_yo`. */
+  access?: GeneralAccess;
+}
+
+// ---- shares
+
+export interface Person {
+  name: string;
+  email: string | null;
+}
+
+export interface Invite {
+  email: string;
+  role: InviteRole;
+  invitedAt: string;
+}
+
+export interface SharedConnection {
+  id: string;
+  name: string;
+  type: DataSourceKind;
+  target: string;
+  updatedAt: string;
+  credential: { ref: string; name: string; kind: CredentialKind } | null;
+  /** Share ids whose kept versions use it. */
+  shares: string[];
+}
+
+export interface ShareDetail {
+  id: string;
+  url: string;
+  title: string;
+  boardId: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  owner: Person;
+  access: GeneralAccess;
+  invites: Invite[];
+  /** Relative to the server; fetch it with the session token. */
+  thumbnailUrl: string | null;
+  connections: SharedConnection[];
+  versions: { version: number; createdAt: string }[];
+}
+
+export type ListScope = "mine" | "withMe";
+
+export interface ShareListItem {
+  id: string;
+  url: string;
+  title: string;
+  owner: Person;
+  updatedAt: string;
+  version: number;
+  thumbnailUrl: string | null;
+  access: { general: GeneralAccess; invites: number };
+  role: Extract<ViewerRole, "propietario" | "lector">;
+}
+
+export interface SharePage {
+  items: ShareListItem[];
+  nextCursor: string | null;
+}
+
+export interface AccessRequest {
+  access: GeneralAccess;
+}
+
+export interface InviteRequest {
+  emails: string[];
+  role: InviteRole;
+}
+
+export interface AssetUploaded {
+  name: string;
+  size: number;
+}
+
+// ---- viewers
+
+export interface View {
+  id: string;
+  version: number;
+  title: string;
+  owner: Person;
+  updatedAt: string;
+  access: GeneralAccess;
+  role: ViewerRole;
+  board: BoardDoc;
+  /** Public Mapbox token of the owner when the board has a map view; restrict it to the viewer origin. */
+  mapboxToken: string | null;
+  thumbnailUrl: string | null;
+}
+
+export interface Ticket {
+  ticket: string;
+  expiresInSeconds: number;
+}
+
+/** `key` is the board's query id (`BoardDoc.queries` key), not the desktop's query key. */
+export type ShareUpdate = LiveUpdate;
+
+export type ShareEvent =
+  | { event: "ready"; data: { id: string; version: number; role: ViewerRole; queries: string[] } }
+  | { event: "update"; data: ShareUpdate }
+  | { event: "version"; data: { version: number } }
+  | { event: "revoked"; data: { reason: RevokedReason } }
+  | { event: "expired"; data: Record<string, never> };

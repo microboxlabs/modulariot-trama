@@ -15,6 +15,52 @@ pnpm tauri dev
 
 Run `pnpm test` for TypeScript tests and `cargo test --manifest-path src-tauri/Cargo.toml --lib` for Rust tests.
 
+## Sharing server
+
+`trama-server` serves shared boards to viewers. The API is in [SHARING.md](src-tauri/crates/trama-server/SHARING.md).
+
+**Dev mode** runs on loopback with a built-in token issuer:
+
+```sh
+TRAMA_SECRET_KEY="$(openssl rand -base64 32)" cargo run --manifest-path src-tauri/Cargo.toml -p trama-server -- --dev-auth --data-dir /tmp/trama-server
+curl -s -X POST localhost:8787/dev/token -H 'content-type: application/json' -d '{"sub":"dev-1","email":"dev@example.com","tenant":"org-dev"}'
+```
+
+The second command returns a token for `Authorization: Bearer`. A new key makes the stored credentials unreadable, so keep the same key for the same data folder.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TRAMA_BIND` | `127.0.0.1:8787` | Listen address. |
+| `TRAMA_DATA_DIR` | required | Databases and files. |
+| `TRAMA_SECRET_KEY_FILE`, `TRAMA_SECRET_KEY` | required | Key (32+ characters) that encrypts uploaded credentials. Prefer the file. |
+| `TRAMA_PUBLIC_BASE_URL` | `http://127.0.0.1:8787` | Base of share links. |
+| `TRAMA_OIDC_ISSUER`, `TRAMA_OIDC_AUDIENCE` | required without `--dev-auth` | Accepted token issuer and audience. |
+| `TRAMA_OIDC_JWKS_URL` | from discovery | Signing keys. |
+| `TRAMA_OIDC_TENANT_CLAIM` | `org_id` | Claim with the tenant. |
+| `TRAMA_OIDC_EMAIL_CLAIM`, `TRAMA_OIDC_EMAIL_VERIFIED_CLAIM` | `email`, `email_verified` | Email used for invitations, only when verified. Empty verified claim: trust the email. |
+| `TRAMA_OIDC_NAME_CLAIM` | `name` | Display name. |
+| `TRAMA_OIDC_LEEWAY_SECONDS` | `60` | Clock skew. |
+| `TRAMA_DEV_AUTH` | `false` | Same as `--dev-auth`. Loopback only. |
+| `TRAMA_CORS_ORIGINS` | none | Allowed browser origins, comma separated. |
+| `TRAMA_ALLOW_NETWORKS` | none | CIDR ranges uploaded connections may reach although private. |
+| `TRAMA_STATIC_DIR` | none | Web viewer bundle; `/<shareId>` serves its `index.html`. |
+| `TRAMA_VIEWER_CSP` | strict default | Content-Security-Policy of viewer pages. |
+| `TRAMA_KEEP_VERSIONS` | `5` | Versions kept per share. |
+| `TRAMA_VIEWER_GRACE_SECONDS` | `30` | Queries keep running this long after the last viewer leaves. |
+| `TRAMA_MAX_RUNNING` | `32` | Query runs at once. |
+| `TRAMA_TRUST_PROXY` | `false` | Read the client address from `X-Forwarded-For`. |
+| `TRAMA_RATE_PER_IP`, `TRAMA_WRITES_PER_MINUTE` | `20`, `60` | Rate limits. |
+| `TRAMA_LOG_FORMAT` | `text` | `json` for structured logs. `RUST_LOG` sets the level. |
+
+Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `TRAMA_TEST_LIVE_PG=1` with `initdb`, `pg_ctl` and `psql` on `PATH` to run the tests that read rows from a temporary PostgreSQL.
+
+Not ready for production:
+
+- One replica only: SQLite and files on one volume, pollers and tickets in memory.
+- SQL connections are checked against private addresses before each run, but the driver resolves the name again.
+- No key rotation for the credentials key.
+- No TLS in the server; run it behind a proxy that terminates TLS.
+
 See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
 
 ## License
