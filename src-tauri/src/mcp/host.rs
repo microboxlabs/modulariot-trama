@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -59,6 +60,11 @@ impl Host {
                 Some(state) => crate::dashboard::mcp::call(&state, &call.tool, &call.args, &call.client).await,
                 None => channel::error("not_ready", "Trama is still starting. Wait a second and retry."),
             };
+        }
+        if let Some((code, message)) = app.state::<crate::projects::Projects>()
+            .board_call_block(call.cwd.as_deref().map(Path::new))
+        {
+            return channel::error(code, &message);
         }
         if !self.ready.load(Ordering::SeqCst) {
             return channel::error("not_ready", "The Trama window is still loading. Wait a second and retry.");

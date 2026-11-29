@@ -10,7 +10,7 @@ export interface Project {
 
 export interface ProjectsState {
   projects: Project[];
-  current: Project;
+  current: Project | null;
 }
 
 export interface ProjectsApi {
@@ -22,6 +22,7 @@ export interface ProjectsApi {
   importBundle(source?: string): Promise<ProjectsState | null>;
   exportBundle(project: Project): Promise<boolean>;
   open(id: string): Promise<ProjectsState>;
+  remove(id: string): Promise<ProjectsState>;
   reveal(id: string, board?: string): Promise<void>;
 }
 
@@ -35,6 +36,7 @@ class DesktopProjects implements ProjectsApi {
   state = () => invoke<ProjectsState>("projects_state");
   create = (name: string) => invoke<ProjectsState>("project_create", { name });
   open = (id: string) => invoke<ProjectsState>("project_open", { id });
+  remove = (id: string) => invoke<ProjectsState>("project_remove", { id });
   reveal = (id: string, board?: string) => invoke<void>("project_reveal", { id, board });
   async addFolder() {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -72,6 +74,7 @@ class BrowserProjects implements ProjectsApi {
   importBundle = () => Promise.resolve(null);
   exportBundle = () => Promise.resolve(false);
   open = async () => this.state();
+  remove = async () => this.state();
   reveal = async () => {};
 }
 

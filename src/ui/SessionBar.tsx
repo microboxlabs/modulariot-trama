@@ -12,10 +12,11 @@ interface Props {
   onShow: () => void;
   onContinue: (app: AppId) => void;
   onRetry: (app: AppId) => void;
+  onNew: (app: AppId) => void;
 }
 
 /** What the project's agent is doing, above the composer. Driven by hooks and process events. */
-export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Props) {
+export function SessionBar({ session, lastApp, onShow, onContinue, onRetry, onNew }: Readonly<Props>) {
   const s = useSyncExternalStore(session.subscribe, session.get);
   const [dismissed, setDismissed] = useState<typeof s | null>(null);
   const answer = useRef<HTMLDivElement>(null);
@@ -73,14 +74,15 @@ export function SessionBar({ session, lastApp, onShow, onContinue, onRetry }: Pr
   }
 
   if (s.status === "ended") {
+    const action = s.crashed
+      ? { label: "Reintentar", run: onRetry, message: `${name} se cerró con un error (código ${s.code}).` }
+      : { label: "Crear sesión…", run: onNew, message: `La sesión de ${name} terminó.` };
     return (
       <div className="session-bar ended" role="alert">
         <AppMark id={s.app} size={18} />
-        <span className="session-bar-text">
-          {s.crashed ? `${name} se cerró con un error (código ${s.code}).` : `La sesión de ${name} terminó.`}
-        </span>
-        <button className="secondary small" onClick={() => onRetry(s.app)}>
-          {s.crashed ? "Reintentar" : "Nueva conversación"}
+        <span className="session-bar-text">{action.message}</span>
+        <button className="secondary small" onClick={() => action.run(s.app)}>
+          {action.label}
         </button>
         {show}
       </div>
