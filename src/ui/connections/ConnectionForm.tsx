@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   localServer,
   type Connection,
@@ -103,7 +103,11 @@ interface Props {
   onChangeType?: () => void;
 }
 
+const NAME_EXAMPLE: Partial<Record<string, string>> = { POSTGREST: "Flota", MAPBOX: "Mapas" };
+
 export function ConnectionForm({ type, existing, credentials, onDone, onChangeType }: Props) {
+  const nameField = useRef<HTMLInputElement>(null);
+  useEffect(() => nameField.current?.focus(), []);
   const accepted = type.credentials.filter((k) => k !== "NONE");
   const compatible = credentials.filter((c) => type.credentials.includes(c.kind));
   const [name, setName] = useState(existing?.name ?? "");
@@ -198,7 +202,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
       <div className="editor-head">
         <ServiceMark type={type.id} size={34} />
         <div className="editor-title">
-          <input className="conn-name" placeholder={`Nombre, por ejemplo ${type.id === "POSTGREST" ? "Flota" : type.id === "MAPBOX" ? "Mapas" : "Ventas"}`} value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
+          <input ref={nameField} className="conn-name" placeholder={`Nombre, por ejemplo ${NAME_EXAMPLE[type.id] ?? "Ventas"}`} value={name} onChange={(e) => setName(e.target.value)} aria-label="Nombre" />
           <span className="app-sub">
             {type.label}
             {onChangeType && !existing && (

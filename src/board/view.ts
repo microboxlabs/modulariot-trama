@@ -2,7 +2,7 @@ import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
-import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
+import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
@@ -1946,7 +1946,8 @@ export class BoardView {
   private drawAnimated(n: BoardNode, a: Anim, alpha: number, scale: number, dragging: boolean) {
     const { ctx } = this;
     const flat = !!this.basemaps?.holds(n.id);
-    const s = flat ? 1 : scale * (1 + 0.012 * a.hover + (dragging ? 0.025 : 0));
+    const dragLift = dragging ? 0.025 : 0;
+    const s = flat ? 1 : scale * (1 + 0.012 * a.hover + dragLift);
     const cw = a.w.p;
     const ch = a.h.p;
     let sx = 1;
@@ -2071,21 +2072,26 @@ export class BoardView {
       return;
     }
     if (isLive(n)) {
-      const source = sourceOf(this.store.get(), n.id);
-      const state = this.live?.state(source?.queryId);
-      const t = now();
-      const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
-      this.entries.set(n.id, entry);
-      const a = this.anim.get(n.id);
-      const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
-      const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
-      if (!this.thumbing) entry.level = level;
-      const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
-      const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
-      if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
+      this.drawLiveNode(n, w, h, px);
       return;
     }
     if (n.id !== this.editingId) this.drawNote(n, w, h);
+  }
+
+  private drawLiveNode(n: LiveNode, w: number, h: number, px: number) {
+    const { ctx, cam } = this;
+    const source = sourceOf(this.store.get(), n.id);
+    const state = this.live?.state(source?.queryId);
+    const t = now();
+    const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
+    this.entries.set(n.id, entry);
+    const a = this.anim.get(n.id);
+    const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
+    const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
+    if (!this.thumbing) entry.level = level;
+    const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
+    const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
+    if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
   }
 
   /** A note's text, or grey bars in its place when it is too small to read. */
