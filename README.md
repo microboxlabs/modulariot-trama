@@ -1,0 +1,18 @@
+# ModularIoT Trama
+
+Trama is a desktop whiteboard for organizing notes and working with AI tools. Boards are stored in local project folders. AI tools can read and edit boards through Trama's MCP server.
+
+## Development
+
+Install Node.js, pnpm, Rust, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```sh
+pnpm install --frozen-lockfile
+pnpm tauri dev
+```
+
+Run `pnpm test` for TypeScript tests and `cargo test --manifest-path src-tauri/Cargo.toml --lib` for Rust tests.
+
+## License
+
+Copyright 2026 MicroboxLabs. Trama is licensed under the [Apache License 2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for app logos and their terms.
