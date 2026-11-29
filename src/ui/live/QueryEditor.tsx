@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type ParameterType } from "../../board/document";
+import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
 import { fitView } from "../../board/kinds/fit";
 import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
 import type { BoardStore } from "../../board/store";
@@ -315,6 +315,11 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
 }
 
 /** The open query node in view mode: what it reads, how often, its state and a few rows. */
+function parameterText(value: ParameterValue | undefined): string {
+  if (typeof value === "boolean") return value ? "sí" : "no";
+  return String(value ?? "sin valor");
+}
+
 export function QueryReader({ live, queryId, query, state }: Readonly<{ live: LiveClient; queryId: string; query: BoardQuery; state: QueryState | undefined }>) {
   const now = useNow();
   const connection = live.connections?.find((c) => c.id === query.connectionId);
@@ -329,7 +334,7 @@ export function QueryReader({ live, queryId, query, state }: Readonly<{ live: Li
       {query.title && <p className="qn-read-title">{query.title}</p>}
       <pre className="mono qn-read-text" data-scroll="">{text || "Sin consulta"}</pre>
       {query.parameters.length > 0 && (
-        <p className="qn-hint">{query.parameters.map((p) => `${p.name} = ${typeof p.value === "boolean" ? (p.value ? "sí" : "no") : (p.value ?? "sin valor")}`).join(" · ")}</p>
+        <p className="qn-hint">{query.parameters.map((p) => `${p.name} = ${parameterText(p.value)}`).join(" · ")}</p>
       )}
       <div className="qn-actions">
         <button className="secondary small" disabled={!connection} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>

@@ -24,8 +24,8 @@ export const NoteColor = Mark.create({
   name: "noteColor",
   addAttributes() {
     return {
-      color: { default: null, parseHTML: (el) => el.getAttribute("data-color"), renderHTML: (a) => (a.color ? { "data-color": a.color } : {}) },
-      bg: { default: null, parseHTML: (el) => el.getAttribute("data-bg"), renderHTML: (a) => (a.bg ? { "data-bg": a.bg } : {}) },
+      color: { default: null, parseHTML: (el) => el.dataset.color ?? null, renderHTML: (a) => (a.color ? { "data-color": a.color } : {}) },
+      bg: { default: null, parseHTML: (el) => el.dataset.bg ?? null, renderHTML: (a) => (a.bg ? { "data-bg": a.bg } : {}) },
     };
   },
   parseHTML() {

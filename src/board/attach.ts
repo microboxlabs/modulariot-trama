@@ -72,7 +72,7 @@ export function describeRef(doc: BoardDoc, ref: NodeRef): RefInfo | null {
 }
 
 const attr = (v: string) =>
-  v.replace(/\s+/g, " ").trim().slice(0, 120).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  v.replace(/\s+/g, " ").trim().slice(0, 120).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** The block that names the attached nodes for the agent; reference.md documents it. */
 export function referenceBlock(boardId: string, refs: readonly RefInfo[]): string {

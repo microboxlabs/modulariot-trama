@@ -77,6 +77,40 @@ function Btn({ label, on, run, children }: Readonly<{ label: string; on?: boolea
 
 type Pop = "block" | "bg" | "font" | "color" | "link" | null;
 
+function blockLabelOf(e: Editor | null): string {
+  if (!e) return "Texto";
+  const level = ([1, 2, 3] as const).find((l) => e.isActive("heading", { level: l }));
+  return level ? `Título ${level}` : "Texto";
+}
+
+function LinkForm({ href, onHref, onApply, onCancel }: Readonly<{ href: string; onHref: (v: string) => void; onApply: () => void; onCancel: () => void }>) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  return (
+    <form
+      className="ne-pop ne-link"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        onApply();
+      }}
+    >
+      <input
+        ref={input}
+        value={href}
+        placeholder="https://"
+        aria-label="Dirección del enlace"
+        onChange={(ev) => onHref(ev.target.value)}
+        onKeyDown={(ev) => {
+          if (ev.key !== "Escape") return;
+          ev.preventDefault();
+          onCancel();
+        }}
+      />
+      <button type="submit">Listo</button>
+    </form>
+  );
+}
+
 export default function RichNoteEditor({ view, store, assets, nodeId, initial, setDraft, onToast }: Readonly<Props>) {
   const mount = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -92,14 +126,12 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
 
   const addImages = async (blobs: { blob: Blob; name: string }[]) => {
     if (!editor) return;
-    for (const { blob, name } of blobs) {
-      try {
-        const stored = await assets.add(board, blob);
-        editor.chain().focus().setImage({ src: ASSET_SCHEME + stored, alt: name.replace(IMAGE_NAME, "") }).run();
-      } catch (e) {
-        onToast(`No se pudo agregar «${name}». ${(e as Error).message ?? e}`);
-      }
-    }
+    const stored = await Promise.allSettled(blobs.map(({ blob }) => assets.add(board, blob)));
+    stored.forEach((r, i) => {
+      const { name } = blobs[i];
+      if (r.status === "fulfilled") editor.chain().focus().setImage({ src: ASSET_SCHEME + r.value, alt: name.replace(IMAGE_NAME, "") }).run();
+      else onToast(`No se pudo agregar «${name}». ${(r.reason as Error).message ?? r.reason}`);
+    });
   };
   const addRef = useRef(addImages);
   addRef.current = addImages;
@@ -107,14 +139,13 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
   const fromTokens = async (files: DroppedFile[]) => {
     const images = files.filter((f) => IMAGE_NAME.test(f.name));
     if (images.length < files.length) onToast("Solo se agregan imágenes PNG, JPEG, WebP, GIF o SVG.");
+    const read = await Promise.allSettled(images.map((f) => invoke<ArrayBuffer>("board_image_source", { token: f.token })));
     const blobs: { blob: Blob; name: string }[] = [];
-    for (const f of images) {
-      try {
-        blobs.push({ blob: new Blob([await invoke<ArrayBuffer>("board_image_source", { token: f.token })]), name: f.name });
-      } catch (e) {
-        onToast(`No se pudo leer «${f.name}». ${String(e)}`);
-      }
-    }
+    read.forEach((r, i) => {
+      const { name } = images[i];
+      if (r.status === "fulfilled") blobs.push({ blob: new Blob([r.value]), name });
+      else onToast(`No se pudo leer «${name}». ${String(r.reason)}`);
+    });
     await addRef.current(blobs);
   };
   const tokensRef = useRef(fromTokens);
@@ -159,11 +190,11 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
     ed.on("blur", () => {
       setTimeout(() => {
         const host = mount.current?.closest(".note-editor");
-        if (busy.current || !document.hasFocus() || (host && host.contains(document.activeElement))) return;
+        if (busy.current || !document.hasFocus() || host?.contains(document.activeElement)) return;
         view.endEdit();
       }, 0);
     });
-    setDraft(() => (changed ? ed.getMarkdown().replace(/^\n+/, "").replace(/\s+$/, "") : initial));
+    setDraft(() => (changed ? ed.getMarkdown().replace(/^\n+/, "").trimEnd() : initial));
     ed.commands.focus("end");
     setEditor(ed);
     const release = isDesktop() ? claimDrops((files) => void tokensRef.current(files)) : () => {};
@@ -207,7 +238,7 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
     const at = e.view.coordsAtPos(e.state.selection.from);
     bubble = { left: (at.left - host.left) / k, top: (at.top - host.top) / k };
   }
-  const blockLabel = !e ? "Texto" : e.isActive("heading", { level: 1 }) ? "Título 1" : e.isActive("heading", { level: 2 }) ? "Título 2" : e.isActive("heading", { level: 3 }) ? "Título 3" : "Texto";
+  const blockLabel = blockLabelOf(e);
   const colorAttrs = (e?.getAttributes("noteColor") ?? {}) as { color?: Color; bg?: Color };
 
   const applyLink = () => {
@@ -229,9 +260,15 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
           </button>
           {pop === "block" && e && (
             <div className="ne-pop" role="menu">
-              <button type="button" onMouseDown={keep} onClick={() => (e.chain().focus().setParagraph().run(), setPop(null))}>Texto</button>
+              <button type="button" onMouseDown={keep} onClick={() => {
+                e.chain().focus().setParagraph().run();
+                setPop(null);
+              }}>Texto</button>
               {([1, 2, 3] as const).map((level) => (
-                <button key={level} type="button" className={`ne-h${level}`} onMouseDown={keep} onClick={() => (e.chain().focus().toggleHeading({ level }).run(), setPop(null))}>
+                <button key={level} type="button" className={`ne-h${level}`} onMouseDown={keep} onClick={() => {
+                  e.chain().focus().toggleHeading({ level }).run();
+                  setPop(null);
+                }}>
                   Título {level}
                 </button>
               ))}
@@ -254,7 +291,10 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
             <div className="ne-pop ne-swatches" role="menu" aria-label="Fondo">
               {BACKGROUNDS.map((b) => (
                 <button key={b} type="button" title={LABELS.background[b]} aria-label={LABELS.background[b]} aria-pressed={style.background === b} onMouseDown={keep}
-                  onClick={() => (setStyle("background", b), setPop(null))}>
+                  onClick={() => {
+                    setStyle("background", b);
+                    setPop(null);
+                  }}>
                   <span className="ne-swatch" style={{ background: cardFill(b, night, THEME.card) }} />
                 </button>
               ))}
@@ -301,7 +341,10 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
           <Btn label="Cursiva" on={e.isActive("italic")} run={() => e.chain().focus().toggleItalic().run()}><i>I</i></Btn>
           <Btn label="Tachado" on={e.isActive("strike")} run={() => e.chain().focus().toggleStrike().run()}><s>S</s></Btn>
           <Btn label="Código" on={e.isActive("code")} run={() => e.chain().focus().toggleCode().run()}><Icon d={ICONS.code} /></Btn>
-          <Btn label="Enlace" on={e.isActive("link")} run={() => (setHref(String(e.getAttributes("link").href ?? "")), setPop(pop === "link" ? null : "link"))}><Icon d={ICONS.link} /></Btn>
+          <Btn label="Enlace" on={e.isActive("link")} run={() => {
+            setHref(String(e.getAttributes("link").href ?? ""));
+            setPop(pop === "link" ? null : "link");
+          }}><Icon d={ICONS.link} /></Btn>
           <div className="ne-group">
             <button type="button" className="ne-btn" aria-label="Color" title="Color" onMouseDown={keep} onClick={() => setPop(pop === "color" ? null : "color")} aria-expanded={pop === "color"}>
               <span className="ne-a" style={{ color: colorAttrs.color ? inkOf(colorAttrs.color, night) : undefined, background: colorAttrs.bg ? markOf(colorAttrs.bg, night) : undefined }}>A</span>
@@ -326,16 +369,23 @@ export default function RichNoteEditor({ view, store, assets, nodeId, initial, s
                     </button>
                   ))}
                 </div>
-                <button type="button" className="ne-clear" onMouseDown={keep} onClick={() => (e.chain().focus().setNoteColor({ color: null, bg: null }).run(), setPop(null))}>Quitar color</button>
+                <button type="button" className="ne-clear" onMouseDown={keep} onClick={() => {
+                  e.chain().focus().setNoteColor({ color: null, bg: null }).run();
+                  setPop(null);
+                }}>Quitar color</button>
               </div>
             )}
           </div>
           {pop === "link" && (
-            <form className="ne-pop ne-link" onSubmit={(ev) => (ev.preventDefault(), applyLink())}>
-              <input autoFocus value={href} placeholder="https://" aria-label="Dirección del enlace" onChange={(ev) => setHref(ev.target.value)}
-                onKeyDown={(ev) => ev.key === "Escape" && (ev.preventDefault(), setPop(null), e.commands.focus())} />
-              <button type="submit">Listo</button>
-            </form>
+            <LinkForm
+              href={href}
+              onHref={setHref}
+              onApply={applyLink}
+              onCancel={() => {
+                setPop(null);
+                e.commands.focus();
+              }}
+            />
           )}
         </div>
       )}

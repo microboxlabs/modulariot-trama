@@ -39,7 +39,7 @@ function Thumb({ id, draw }: Readonly<{ id: string; draw: DrawNode }>) {
       window.removeEventListener(THEME_EVENT, paint);
     };
   }, [id, draw]);
-  return <canvas ref={canvas} className="node-card-thumb" style={{ width: THUMB_W, height: THUMB_H }} aria-hidden="true" />;
+  return <canvas ref={canvas} className="node-card-thumb" style={{ width: THUMB_W, height: THUMB_H }} role="presentation" />;
 }
 
 interface CardsProps {
