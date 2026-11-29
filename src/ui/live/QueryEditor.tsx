@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type ParameterType } from "../../board/document";
+import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
 import { fitView } from "../../board/kinds/fit";
 import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
 import type { BoardStore } from "../../board/store";
@@ -310,6 +310,38 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
       </p>
       {failure && <ErrorBox error={failure} statement={failedText} />}
       {shown && <Preview reading={shown.reading} live={shown.live} />}
+    </div>
+  );
+}
+
+/** The open query node in view mode: what it reads, how often, its state and a few rows. */
+function parameterText(value: ParameterValue | undefined): string {
+  if (typeof value === "boolean") return value ? "sí" : "no";
+  return String(value ?? "sin valor");
+}
+
+export function QueryReader({ live, queryId, query, state }: Readonly<{ live: LiveClient; queryId: string; query: BoardQuery; state: QueryState | undefined }>) {
+  const now = useNow();
+  const connection = live.connections?.find((c) => c.id === query.connectionId);
+  const text = query.kind === "SQL" ? query.statement : query.path;
+  return (
+    <div className="qn-body" data-scroll="">
+      <div className="qn-row">
+        {connection ? <ServiceMark type={connection.type} size={22} /> : <span className="qn-mark-missing" aria-hidden="true" />}
+        <span className="qn-read-name">{connection?.name ?? "Sin conexión"}</span>
+        {connection && <StatusIcon status={connection.status} label={connection.status} />}
+      </div>
+      {query.title && <p className="qn-read-title">{query.title}</p>}
+      <pre className="mono qn-read-text" data-scroll="">{text || "Sin consulta"}</pre>
+      {query.parameters.length > 0 && (
+        <p className="qn-hint">{query.parameters.map((p) => `${p.name} = ${parameterText(p.value)}`).join(" · ")}</p>
+      )}
+      <div className="qn-actions">
+        <button className="secondary small" disabled={!connection} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
+      </div>
+      <p className="qn-status">Cada {query.refresh.everySeconds} s · {scheduleText(query, state, now)}</p>
+      {state?.error && <ErrorBox error={state.error} statement={query.statement ?? ""} />}
+      {state?.reading && <Preview reading={state.reading} live />}
     </div>
   );
 }

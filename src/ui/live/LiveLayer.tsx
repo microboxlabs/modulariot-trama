@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { allowedEntries, type BoardAction, type BoardMode } from "../../board/access";
 import { dropUnusedQueries, isLive, isQueryNode, type BoardDoc, type LiveNode, type QueryNode } from "../../board/document";
 import { kindOf, KINDS, mapSpec } from "../../board/kinds";
 import { describeLive } from "../../board/live";
@@ -12,7 +13,7 @@ import { Menu, type MenuEntry } from "../Menu";
 import { compatible } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
 import { draftOf, drafts, sameDraft } from "./draft";
-import { QueryEditor, togglePause } from "./QueryEditor";
+import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { PALETTE_KEYS } from "./keys";
 import "./live.css";
 
@@ -21,6 +22,7 @@ interface Props {
   store: BoardStore;
   live: LiveClient;
   overlay: HTMLElement;
+  mode: BoardMode;
   onEdit: (nodeId: string) => void;
   onToast: (message: string) => void;
 }
@@ -39,11 +41,13 @@ function removeNode(store: BoardStore, id: string) {
   });
 }
 
-function QueryOverlay({ n, doc, store, view, live }: Readonly<{ n: QueryNode; doc: BoardDoc; store: BoardStore; view: BoardView; live: LiveClient }>) {
+type Entry = (Exclude<MenuEntry, "sep"> & { needs?: BoardAction }) | "sep";
+
+function QueryOverlay({ n, doc, store, view, live, mode }: Readonly<{ n: QueryNode; doc: BoardDoc; store: BoardStore; view: BoardView; live: LiveClient; mode: BoardMode }>) {
   const q = doc.queries[n.queryId];
   if (!q) return null;
   const open = isExpanded(n);
-  const missing = !!live.connections && !live.connections.some((c) => c.id === q.connectionId);
+  const missing = mode === "edit" && !!live.connections && !live.connections.some((c) => c.id === q.connectionId);
   if (!open && !missing) return null;
   return (
     <div className={open ? "qnode open" : "qnode"} data-node={n.id}>
@@ -52,7 +56,11 @@ function QueryOverlay({ n, doc, store, view, live }: Readonly<{ n: QueryNode; do
           <button className="qn-fold" onClick={() => view.toggleQuery(n.id, false)} aria-label="Plegar la consulta" title="Plegar">
             <FoldIcon />
           </button>
-          <QueryEditor store={store} view={view} live={live} nodeId={n.id} queryId={n.queryId} query={q} state={live.state(n.queryId)} />
+          {mode === "edit" ? (
+            <QueryEditor store={store} view={view} live={live} nodeId={n.id} queryId={n.queryId} query={q} state={live.state(n.queryId)} />
+          ) : (
+            <QueryReader live={live} queryId={n.queryId} query={q} state={live.state(n.queryId)} />
+          )}
         </>
       ) : (
         <div className="qn-pill-pick">
@@ -64,11 +72,15 @@ function QueryOverlay({ n, doc, store, view, live }: Readonly<{ n: QueryNode; do
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (mode === "view") setBoardMenu(null);
+  }, [mode]);
 
   useEffect(() => {
     view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
@@ -114,35 +126,36 @@ export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Reado
     });
   };
 
-  const viewItems = (n: LiveNode): MenuEntry[] => [
-    { heading: "Ver como" },
-    ...KINDS.map((k) => ({ label: k.label, aside: n.view.kind === k.id ? "Actual" : undefined, run: () => changeKind(n, k.id), disabled: n.view.kind === k.id })),
+  const viewItems = (n: LiveNode): Entry[] => [
+    { heading: "Ver como", needs: "editView" },
+    ...KINDS.map((k) => ({ label: k.label, aside: n.view.kind === k.id ? "Actual" : undefined, run: () => changeKind(n, k.id), disabled: n.view.kind === k.id, needs: "editView" as const })),
     "sep",
-    { label: "Columnas y etiqueta…", run: () => onEdit(n.id) },
+    { label: "Columnas y etiqueta…", run: () => onEdit(n.id), needs: "editView" },
     "sep",
-    { label: "Eliminar vista", run: () => removeNode(store, n.id) },
+    { label: "Eliminar vista", run: () => removeNode(store, n.id), needs: "delete" },
   ];
 
-  const queryItems = (n: QueryNode): MenuEntry[] => {
+  const queryItems = (n: QueryNode): Entry[] => {
     const q = doc.queries[n.queryId];
     return [
-      { label: isExpanded(n) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(n.id) },
-      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: shownStatus(live.state(n.queryId)) === "sin_definir" },
-      { label: q?.paused ? "Reanudar" : "Pausar", run: () => togglePause(store, n.queryId) },
-      { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }) },
+      { label: isExpanded(n) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(n.id), needs: "expand" },
+      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: shownStatus(live.state(n.queryId)) === "sin_definir", needs: "refresh" },
+      { label: q?.paused ? "Reanudar" : "Pausar", run: () => togglePause(store, n.queryId), needs: "editQuery" },
+      { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }), needs: "add" },
       "sep",
-      { label: "Eliminar consulta", hint: "Sus vistas quedan sin consulta", run: () => removeNode(store, n.id) },
+      { label: "Eliminar consulta", hint: "Sus vistas quedan sin consulta", run: () => removeNode(store, n.id), needs: "delete" },
     ];
   };
 
   let items: MenuEntry[] | null = null;
-  if (isQueryNode(menuNode)) items = queryItems(menuNode);
-  else if (isLive(menuNode)) items = viewItems(menuNode);
+  if (isQueryNode(menuNode)) items = allowedEntries(mode, queryItems(menuNode));
+  else if (isLive(menuNode)) items = allowedEntries(mode, viewItems(menuNode));
+  if (items?.length === 0) items = null;
 
   return (
     <>
       {createPortal(
-        queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} />),
+        queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />),
         overlay,
       )}
       {menu && items && (

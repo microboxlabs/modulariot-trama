@@ -5,13 +5,13 @@ import { THEME } from "../../theme";
 const night = () => typeof document !== "undefined" && document.documentElement.dataset.theme === "night";
 
 // Slate blue, terracotta, teal, ochre, plum at one lightness per theme (OKLCH L 0.57 day, 0.68 night,
-// C ≈ 0.105). Checked with the dataviz palette checks on the card surfaces (#ffffff, #13233a):
+// C ≈ 0.105). Checked with the dataviz palette checks on the card surfaces (#ffffff, #1f2937):
 // lightness band, chroma, adjacent CVD ΔE ≥ 10.0 and normal-vision ΔE ≥ 16.4 in both themes.
 // Amber stays the accent for new, now and selected; it is not a series colour.
 const CATEGORICAL_DAY = ["#4b79b4", "#ab6048", "#008c80", "#996f22", "#9d5e90"];
 const CATEGORICAL_NIGHT = ["#6b9bd8", "#d08168", "#30ada9", "#bc9047", "#c07fb2"];
 const OTHER_DAY = "#98a2ad";
-const OTHER_NIGHT = "#62758c";
+const OTHER_NIGHT = "#6b7280";
 
 export const CATEGORY_SLOTS = CATEGORICAL_DAY.length;
 export const OTHERS = "Otros";
@@ -41,7 +41,7 @@ export class KeyColors {
 }
 
 const SEQ_DAY = ["#edf1f5", "#a7b9cf", "#4b79b4", "#13273d"];
-const SEQ_NIGHT = ["#1a2d47", "#3c5f8c", "#8fb2dc", "#e8eff7"];
+const SEQ_NIGHT = ["#283244", "#3f5f8a", "#8fb2dc", "#f3f4f6"];
 const seqDay = interpolateRgbBasis(SEQ_DAY);
 const seqNight = interpolateRgbBasis(SEQ_NIGHT);
 
@@ -52,7 +52,7 @@ export function sequential(t: number): string {
 }
 
 const divDay = { lo: interpolateRgb("#e7e9ec", "#4b79b4"), hi: interpolateRgb("#e7e9ec", "#ab6048") };
-const divNight = { lo: interpolateRgb("#2a3a50", "#6b9bd8"), hi: interpolateRgb("#2a3a50", "#d08168") };
+const divNight = { lo: interpolateRgb("#374151", "#6b9bd8"), hi: interpolateRgb("#374151", "#d08168") };
 
 /** Blue below the midpoint, brick above it, grey at it; `t` in [-1, 1]. */
 export function diverging(t: number): string {

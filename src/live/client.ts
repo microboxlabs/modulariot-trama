@@ -91,6 +91,18 @@ export const STATUS_LABEL: Record<LiveStatus, string> = {
   sin_definir: "Sin definir",
 };
 
+/** One line for a whole board: paused, failing, late, loading or live; null without queries. */
+export function boardStatus(queries: readonly { status: LiveStatus; paused: boolean }[]): { label: string; tone: "ok" | "bad" | "idle" } | null {
+  const running = queries.filter((q) => !q.paused && q.status !== "sin_definir");
+  if (!queries.length) return null;
+  if (!running.length) return { label: queries.some((q) => q.paused) ? "En pausa" : "Sin definir", tone: "idle" };
+  const failing = running.filter((q) => q.status !== "vivo" && q.status !== "atrasado" && q.status !== "cargando").length;
+  if (failing) return { label: failing === 1 ? "1 consulta con problemas" : `${failing} consultas con problemas`, tone: "bad" };
+  if (running.some((q) => q.status === "atrasado")) return { label: "Atrasado", tone: "bad" };
+  if (running.some((q) => q.status === "cargando")) return { label: "Cargando", tone: "idle" };
+  return { label: "En vivo", tone: "ok" };
+}
+
 const SYNC_MS = 150;
 
 /** Keeps the runtime watching the open board's queries and holds their latest state. */
