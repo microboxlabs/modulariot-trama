@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { emptyBoard, isActiveBoard, newId, type BoardDoc, type BoardSummary } from "../board/document";
+import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
@@ -29,6 +29,11 @@ import { emptyQuery, resolveLegacy } from "../board/query";
 import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
 import { RemapDialog } from "./live/RemapDialog";
 import { ViewDialog } from "./live/ViewDialog";
+import { ComponentPalette, type PaletteState } from "./live/ComponentPalette";
+import { NOTE_ID, type PaletteEntry } from "./live/palette";
+import { isPaletteKey } from "./live/keys";
+import { newView } from "../board/kinds/fit";
+import type { Point } from "../board/geometry";
 import { TramaMark } from "./Logo";
 
 const noSubscribe = () => () => {};
@@ -313,7 +318,9 @@ function Workspace({
       }),
     [],
   );
-  const newLive = useCallback(async () => {
+  const [palette, setPalette] = useState<PaletteState | null>(null);
+  /** A query node on the first usable connection, alone or with a view of `kind`, at `at` or the centre. */
+  const newLive = useCallback(async (kind: string | null, at?: Point) => {
     const view = viewRef.current;
     if (!view) return;
     await live.reloadConnections();
@@ -324,9 +331,22 @@ function Workspace({
       return;
     }
     rememberConnection(start.id);
-    view.addQueryWithView(newId("q"), emptyQuery(start.id, kindOfConnection(start)!), { kind: "timeseries", spec: {} });
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".qnode.open [data-query-text]")?.focus());
+    const query = emptyQuery(start.id, kindOfConnection(start)!);
+    if (kind) view.addQueryWithView(newId("q"), query, { kind, spec: {} }, at);
+    else view.addQuery(newId("q"), query, at);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".qnode.open [data-query-text]")?.focus());
   }, [live]);
+  const placeComponent = useCallback((request: PaletteState, entry: PaletteEntry) => {
+    const view = viewRef.current;
+    setPalette(null);
+    if (!view) return;
+    if (entry.id === NOTE_ID) return view.addNoteAt(request.at ?? view.center());
+    if (!entry.view) return void newLive(null, request.at);
+    const source = request.queryNodeId ?? (request.at ? null : view.selectedQueryNode());
+    const node = source ? storeRef.current?.get().nodes[source] : undefined;
+    if (!node || !isQueryNode(node)) return void newLive(entry.id, request.at);
+    view.addView(node.id, newView(entry.id, live.state(node.queryId)?.reading));
+  }, [live, newLive]);
   useEffect(() => {
     if (!boards.length) return;
     setHistory((previous) => {
@@ -622,7 +642,10 @@ function Workspace({
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
-      if (mod && key === "z") {
+      if (isPaletteKey(e)) {
+        e.preventDefault();
+        setPalette({});
+      } else if (mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
@@ -856,7 +879,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} />}
+        {store && <BoardCanvas store={store} live={live} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -945,7 +968,7 @@ function Workspace({
             draft={draft}
             onDraft={setDraft}
             onNewNote={() => viewRef.current?.addNoteAtCenter()}
-            onNewLive={() => void newLive()}
+            onAddComponent={() => setPalette({})}
             onRemap={doc && Object.keys(doc.queries).length ? () => setRemapping(true) : undefined}
             onNewBoard={create}
             onConnect={(prompt) => {
@@ -1065,6 +1088,7 @@ function Workspace({
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
+      {palette && <ComponentPalette request={palette} onPick={(e) => placeComponent(palette, e)} onClose={() => setPalette(null)} />}
       {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
     </div>

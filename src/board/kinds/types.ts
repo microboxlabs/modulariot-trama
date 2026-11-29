@@ -37,6 +37,12 @@ export interface Frame {
 export interface LiveKind<S extends Record<string, unknown> = Record<string, unknown>, M = unknown> {
   id: string;
   label: string;
+  /** Palette group, such as "Series" or "Indicadores". */
+  category: string;
+  /** One line for the palette. */
+  description: string;
+  /** Rows and a spec to draw the palette preview with. */
+  sample(): { reading: Reading; spec: S };
   /** SVG path in a 16 x 16 box, for menus. */
   icon: string;
   roles: RoleDef[];

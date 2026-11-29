@@ -127,3 +127,16 @@ describe("indicator", () => {
     expect(kindOf("indicator")).toBe(indicator);
   });
 });
+
+describe("palette samples", () => {
+  it("every kind has a category, a description and a sample its own schema accepts", () => {
+    for (const k of KINDS) {
+      expect(k.category && k.description).toBeTruthy();
+      const { reading, spec } = k.sample();
+      const parsed = parseSpec(k.id, spec);
+      expect(parsed).toHaveProperty("spec");
+      const model = k.update(null, reading, (parsed as { spec: Record<string, unknown> }).spec, 0) as { missing: string | null };
+      expect(model.missing).toBeNull();
+    }
+  });
+});

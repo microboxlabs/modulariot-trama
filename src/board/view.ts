@@ -242,6 +242,10 @@ export class BoardView {
   overlay: HTMLElement | null = null;
   /** A query or view node asked for its menu (right click) at client coordinates. */
   onNodeMenu: ((id: string, x: number, y: number) => void) | null = null;
+  /** The empty board asked for its menu (right click) at a world point and client coordinates. */
+  onBoardMenu: ((at: Point, x: number, y: number) => void) | null = null;
+  /** Something asked for the component palette, for views of one query node or for a place on the board. */
+  onPalette: ((request: { viewsOnly?: boolean; queryNodeId?: string; at?: Point }) => void) | null = null;
   /** A view node was double-clicked or opened with Enter. */
   onNodeOpen: ((id: string) => void) | null = null;
   /** Connection name and type by id; null when the id does not exist here, undefined while unknown. */
@@ -450,9 +454,24 @@ export class BoardView {
     );
   }
 
+  /** The world point at the centre of the view. */
+  center(): Point {
+    return this.toWorld(this.w / 2, this.h / 2);
+  }
+
+  /** The query node when it is the only selected node. */
+  selectedQueryNode(): string | null {
+    const n = this.single();
+    return n && isQueryNode(n) ? n.id : null;
+  }
+
   /** Adds an empty note at the centre of the view and starts editing it. */
   addNoteAtCenter() {
-    const c = this.toWorld(this.w / 2, this.h / 2);
+    this.addNoteAt(this.center());
+  }
+
+  /** Adds an empty note centred on a world point and starts editing it. */
+  addNoteAt(c: Point) {
     let id = "";
     this.store.edit((d) => {
       const n = noteNode(c.x, c.y, topZ(d) + 1);
@@ -476,9 +495,8 @@ export class BoardView {
   }
 
   /** Adds an open query node and one view connected to it at the centre of the view, as one step. */
-  addQueryWithView(queryId: string, query: BoardQuery, view: LiveView): { queryNode: string; view: string } {
+  addQueryWithView(queryId: string, query: BoardQuery, view: LiveView, c = this.center()): { queryNode: string; view: string } {
     const size = kindOf(view.kind)?.size ?? { w: 360, h: 220 };
-    const c = this.toWorld(this.w / 2, this.h / 2);
     const total = { x: c.x - (OPEN.w + VIEW_GAP + size.w) / 2, y: c.y - OPEN.h / 2, w: OPEN.w + VIEW_GAP + size.w, h: OPEN.h };
     const spot = this.freeSpot(total, this.store.get());
     const ids = { queryNode: "", view: "" };
@@ -496,6 +514,21 @@ export class BoardView {
     this.selectOnly([ids.queryNode]);
     this.focusNode(ids.queryNode, true);
     return ids;
+  }
+
+  /** Adds an open query node alone, centred on a world point. */
+  addQuery(queryId: string, query: BoardQuery, c = this.center()): string {
+    const spot = this.freeSpot({ x: c.x - OPEN.w / 2, y: c.y - OPEN.h / 2, w: OPEN.w, h: OPEN.h }, this.store.get());
+    let id = "";
+    this.store.edit((d) => {
+      d.queries[queryId] = query;
+      const q = queryNode(queryId, spot.x, spot.y, topZ(d) + 1, true);
+      d.nodes[q.id] = q;
+      id = q.id;
+    });
+    this.selectOnly([id]);
+    this.focusNode(id, true);
+    return id;
   }
 
   /** Adds another view of a query node, below its other views. */
@@ -815,8 +848,13 @@ export class BoardView {
       (e) => {
         e.preventDefault();
         const p = this.local(e);
-        const hit = topHit(this.sorted(), this.toWorld(p.x, p.y));
-        if (!hit || !(isLive(hit) || isQueryNode(hit))) return;
+        const at = this.toWorld(p.x, p.y);
+        const hit = topHit(this.sorted(), at);
+        if (!hit) {
+          this.onBoardMenu?.(at, e.clientX, e.clientY);
+          return;
+        }
+        if (!(isLive(hit) || isQueryNode(hit))) return;
         this.selectOnly([hit.id]);
         this.invalidate();
         this.onNodeMenu?.(hit.id, e.clientX, e.clientY);

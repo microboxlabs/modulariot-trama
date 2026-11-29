@@ -2,7 +2,7 @@ import { z } from "zod";
 import { decimalsOf, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { fit, font, message, sparkline } from "./draw";
+import { fit, font, message, sampleRows, sparkline } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
 const spec = z.strictObject({
@@ -157,6 +157,12 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
 export const kind: LiveKind<IndicatorSpec, IndicatorModel> = {
   id: "indicator",
   label: "Indicador",
+  category: "Indicadores",
+  description: "El último valor y su cambio",
+  sample: () => ({
+    reading: sampleRows(24, (i) => 118 + 14 * Math.sin(i / 4) + i),
+    spec: { value: "valor", time: "ts", label: "Pedidos", unit: "", sparkline: true, decimals: 0 },
+  }),
   icon: "M2.5 13.5V9.5M6.5 13.5V6M10.5 13.5V8M14 2.5l-3 3",
   roles: [
     { id: "value", label: "Valor", type: "number", required: true },

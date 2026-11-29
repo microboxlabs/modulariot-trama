@@ -63,3 +63,10 @@ export function sparkline(
     ctx.fill();
   }
 }
+
+/** Readings for palette previews: a slow wave over `n` minutes ending at a fixed time. */
+export function sampleRows(n: number, value: (i: number) => number) {
+  const end = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const rows = Array.from({ length: n }, (_, i) => ({ ts: new Date(end - (n - 1 - i) * 60_000).toISOString(), valor: Math.round(value(i) * 10) / 10 }));
+  return { columns: ["ts", "valor"], rows, at: new Date(end).toISOString(), rowCount: n, truncated: false };
+}

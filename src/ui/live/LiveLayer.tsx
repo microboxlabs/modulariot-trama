@@ -12,7 +12,8 @@ import { Menu, type MenuEntry } from "../Menu";
 import { compatible } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
 import { draftOf, drafts, sameDraft } from "./draft";
-import { addView, QueryEditor, togglePause } from "./QueryEditor";
+import { QueryEditor, togglePause } from "./QueryEditor";
+import { PALETTE_KEYS } from "./keys";
 import "./live.css";
 
 interface Props {
@@ -67,9 +68,11 @@ export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Reado
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
 
   useEffect(() => {
     view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
+    view.onBoardMenu = (at, x, y) => setBoardMenu({ at, x, y });
     view.onNodeOpen = onEdit;
     view.connectionOf = (id) => {
       const list = live.connections;
@@ -86,6 +89,7 @@ export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Reado
     };
     return () => {
       view.onNodeMenu = null;
+      view.onBoardMenu = null;
       view.onNodeOpen = null;
       view.queryStale = () => false;
     };
@@ -125,7 +129,7 @@ export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Reado
       { label: isExpanded(n) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(n.id) },
       { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: shownStatus(live.state(n.queryId)) === "sin_definir" },
       { label: q?.paused ? "Reanudar" : "Pausar", run: () => togglePause(store, n.queryId) },
-      { label: "Agregar vista", run: () => addView(store, view, n.id, live.state(n.queryId)?.reading) },
+      { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }) },
       "sep",
       { label: "Eliminar consulta", hint: "Sus vistas quedan sin consulta", run: () => removeNode(store, n.id) },
     ];
@@ -144,6 +148,18 @@ export function LiveLayer({ view, store, live, overlay, onEdit, onToast }: Reado
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 320) }}>
           <Menu label={isQueryNode(menuNode) ? "Consulta" : "Vista"} items={items} onClose={() => setMenu(null)} />
+        </div>
+      )}
+      {boardMenu && (
+        <div className="board-menu" style={{ left: Math.min(boardMenu.x, window.innerWidth - 248), top: Math.min(boardMenu.y, window.innerHeight - 120) }}>
+          <Menu
+            label="Pizarra"
+            items={[
+              { label: "Agregar componente…", aside: PALETTE_KEYS, run: () => view.onPalette?.({ at: boardMenu.at }) },
+              { label: "Nueva nota", run: () => view.addNoteAt(boardMenu.at) },
+            ]}
+            onClose={() => setBoardMenu(null)}
+          />
         </div>
       )}
       <ul className="sr-only" aria-label="Consultas y vistas">

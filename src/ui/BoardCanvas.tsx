@@ -3,6 +3,7 @@ import type { BoardStore } from "../board/store";
 import { BoardView } from "../board/view";
 import type { LiveClient } from "../live/client";
 import { LiveLayer } from "./live/LiveLayer";
+import type { PaletteState } from "./live/ComponentPalette";
 
 interface Props {
   store: BoardStore;
@@ -11,9 +12,10 @@ interface Props {
   viewRef: React.RefObject<BoardView | null>;
   onEditLive: (nodeId: string) => void;
   onToast: (message: string) => void;
+  onPalette: (request: PaletteState) => void;
 }
 
-export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast }: Readonly<Props>) {
+export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast, onPalette }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<BoardView | null>(null);
@@ -32,6 +34,10 @@ export function BoardCanvas({ store, live, onZoom, viewRef, onEditLive, onToast 
     // The view is created once; a new board is handed over with setStore below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (view) view.onPalette = onPalette;
+  }, [view, onPalette]);
 
   useEffect(() => {
     viewRef.current?.setStore(store);

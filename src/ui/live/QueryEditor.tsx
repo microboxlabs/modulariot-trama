@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_REFRESH_S, MIN_REFRESH_S, type BoardQuery, type ParameterType } from "../../board/document";
-import { fitView, kindFor, newView } from "../../board/kinds/fit";
+import { fitView } from "../../board/kinds/fit";
 import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
@@ -179,13 +179,6 @@ export function togglePause(store: BoardStore, queryId: string) {
   });
 }
 
-/** Another view of the query node: an indicator next to a time series, else what the rows suit. */
-export function addView(store: BoardStore, view: BoardView, nodeId: string, reading: Reading | undefined) {
-  const kinds = new Set(viewsOf(store.get(), nodeId).map((v) => v.view.kind));
-  const kind = kinds.has("timeseries") ? "indicator" : kindFor(reading);
-  view.addView(nodeId, newView(kind, reading));
-}
-
 function scheduleText(query: BoardQuery, state: QueryState | undefined, now: number): string {
   if (query.paused) return "En pausa";
   const status = shownStatus(state, now);
@@ -314,7 +307,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
         <button className="primary small" disabled={probe.busy || !connection} onClick={run} title="⌘↵">{probe.busy ? "Ejecutando…" : "Ejecutar"}</button>
         <button className="secondary small" disabled={!connection || dirty} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
         <button className="secondary small" onClick={() => togglePause(store, queryId)}>{query.paused ? "Reanudar" : "Pausar"}</button>
-        <button className="secondary small" onClick={() => addView(store, view, nodeId, shown?.reading)}>Agregar vista</button>
+        <button className="secondary small" onClick={() => view.onPalette?.({ viewsOnly: true, queryNodeId: nodeId })}>Agregar vista…</button>
       </div>
       <p className="qn-status">
         {dirty ? "Cambios sin ejecutar · la pizarra sigue con la última consulta que corrió · " : ""}

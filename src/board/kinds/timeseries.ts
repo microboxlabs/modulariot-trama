@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { approach, clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { fit, font, message, seriesColor, sparkline } from "./draw";
+import { fit, font, message, sampleRows, seriesColor, sparkline } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -386,6 +386,12 @@ function draw(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSp
 export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
   id: "timeseries",
   label: "Serie de tiempo",
+  category: "Series",
+  description: "Líneas en el tiempo, una por serie",
+  sample: () => ({
+    reading: sampleRows(40, (i) => 21 + 2.5 * Math.sin(i / 5) + 0.8 * Math.sin(i * 1.7)),
+    spec: { time: "ts", value: "valor", series: null, label: "Temperatura", unit: "°C" },
+  }),
   icon: "M2 12.5 5.5 8l3 2.5L14 3.5M2 14.5h12",
   roles: [
     { id: "time", label: "Tiempo", type: "time", required: true },
