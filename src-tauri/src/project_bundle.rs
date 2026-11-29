@@ -2,6 +2,7 @@ use crate::attachments;
 use crate::projects::{folder_name, valid_board_id, BOARDS, WORK};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -42,7 +43,7 @@ pub struct ImportedProject {
 
 pub fn is_project_file(path: &Path) -> bool {
     path.extension()
-        .and_then(|ext| ext.to_str())
+        .and_then(OsStr::to_str)
         .is_some_and(|ext| ext.eq_ignore_ascii_case(EXT))
 }
 
@@ -240,7 +241,7 @@ fn extract_bundle(zip: &mut ZipArchive<BufReader<File>>, stage: &Path) -> Result
 
 fn allowed_entry(path: &Path, directory: bool) -> bool {
     let mut parts = path.iter();
-    match parts.next().and_then(|part| part.to_str()) {
+    match parts.next().and_then(OsStr::to_str) {
         Some(BOARDS) => match parts.next() {
             None => directory,
             Some(part) => {

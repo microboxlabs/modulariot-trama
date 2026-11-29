@@ -52,7 +52,7 @@ class DesktopProjects implements ProjectsApi {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const destination = await save({
       title: "Exportar proyecto",
-      defaultPath: `${project.path.split(/[/\\]/).filter(Boolean).at(-1) ?? "Proyecto"}.tramaz`,
+      defaultPath: `${project.path.split(/[/\\]/).findLast(Boolean) ?? "Proyecto"}.tramaz`,
       filters: [bundleFilter],
     });
     if (!destination) return false;
@@ -69,8 +69,8 @@ class BrowserProjects implements ProjectsApi {
   state = async () => ({ projects: [BROWSER], current: BROWSER });
   create = async () => this.state();
   addFolder = async () => null;
-  importBundle = async () => null;
-  exportBundle = async () => false;
+  importBundle = () => Promise.resolve(null);
+  exportBundle = () => Promise.resolve(false);
   open = async () => this.state();
   reveal = async () => {};
 }
@@ -81,9 +81,13 @@ export async function listenForProjectFiles(open: (source: string) => Promise<vo
   const { listen } = await import("@tauri-apps/api/event");
   let queue = Promise.resolve();
   const drain = () => {
-    queue = queue.then(async () => {
-      for (const source of await invoke<string[]>("project_opened_files")) await open(source);
-    }).catch(onError);
+    queue = queue
+      .then(() => invoke<string[]>("project_opened_files"))
+      .then((sources) => sources.reduce(
+        (previous, source) => previous.then(() => open(source)),
+        Promise.resolve(),
+      ))
+      .catch(onError);
   };
   const unlisten = await listen("project-files-opened", drain);
   drain();

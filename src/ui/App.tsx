@@ -259,7 +259,7 @@ function Workspace({
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [saved, setSaved] = useState(true);
   const viewRef = useRef<BoardView | null>(null);
-  const flushRef = useRef<() => Promise<boolean>>(async () => true);
+  const flushRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();

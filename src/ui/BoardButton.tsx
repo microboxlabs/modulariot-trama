@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import { autoUpdate, flip, FloatingPortal, hide, offset, shift, useFloating } from "@floating-ui/react";
 import { ArchiveIcon, RestoreIcon, StarIcon } from "./icons";
 
@@ -12,7 +12,7 @@ export interface BoardPreviewTarget {
 
 const previewPlacement = [offset(6), flip(), shift({ padding: 8 }), hide()];
 
-export function BoardPreview({ target }: { target: BoardPreviewTarget }) {
+export function BoardPreview({ target }: Readonly<{ target: BoardPreviewTarget }>) {
   const { refs, floatingStyles, isPositioned, middlewareData } = useFloating({
     open: true,
     elements: { reference: target.anchor },
@@ -55,7 +55,7 @@ interface Props {
 export function BoardButton({
   name, className = "item", active, changed, meta, archived, favorite,
   onOpen, onRename, onArchive, onFavorite, onPreview, onPreviewEnd,
-}: Props) {
+}: Readonly<Props>) {
   const [editing, setEditing] = useState(false);
   const previewId = useId();
   const row = useRef<HTMLDivElement>(null);
@@ -67,6 +67,16 @@ export function BoardButton({
     if (row.current) onPreviewEnd(row.current);
     setEditing(true);
   };
+  const renameOnF2 = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "F2") return;
+    event.preventDefault();
+    event.stopPropagation();
+    startEditing();
+  };
+  const focusRename = useCallback((field: HTMLInputElement | null) => {
+    field?.focus({ preventScroll: true });
+    field?.select();
+  }, []);
 
   const finish = (value: string, save: boolean, restoreFocus = false) => {
     setEditing(false);
@@ -82,17 +92,10 @@ export function BoardButton({
           onPreview({ id: previewId, anchor: event.currentTarget, name, meta, archived });
         }
       }}
-      onPointerLeave={(event) => onPreviewEnd(event.currentTarget)}
-      onKeyDown={(event) => {
-        if (event.key !== "F2" || editing) return;
-        event.preventDefault();
-        event.stopPropagation();
-        startEditing();
-      }}>
+      onPointerLeave={(event) => onPreviewEnd(event.currentTarget)}>
       {editing ? (
         <div className={className}>
-          <input className="item-rename" aria-label="Nombre de la pizarra" defaultValue={name} autoFocus
-            onFocus={(event) => event.currentTarget.select()}
+          <input ref={focusRename} className="item-rename" aria-label="Nombre de la pizarra" defaultValue={name}
             onBlur={(event) => finish(event.currentTarget.value, true)}
             onKeyDown={(event) => {
               event.stopPropagation();
@@ -104,16 +107,17 @@ export function BoardButton({
       ) : (
         <>
           <button ref={button} type="button" className={className} aria-current={active ? "page" : undefined}
-            aria-keyshortcuts="F2" onClick={onOpen} onDoubleClick={startEditing}>
+            aria-keyshortcuts="F2" onClick={onOpen} onDoubleClick={startEditing} onKeyDown={renameOnF2}>
             <span className="board-title"><span className="item-title">{name}</span></span>
             {changed && <span className="change-badge">Cambios</span>}
           </button>
           <div className="board-actions">
             <button type="button" className="board-action" title={favoriteLabel}
-              aria-label={`${favoriteLabel}: ${name}`} aria-pressed={favorite} onClick={onFavorite}>
+              aria-label={`${favoriteLabel}: ${name}`} aria-pressed={favorite} onClick={onFavorite} onKeyDown={renameOnF2}>
               <StarIcon filled={favorite} />
             </button>
             <button type="button" className="board-action" title={archiveLabel} aria-label={`${archiveLabel}: ${name}`}
+              onKeyDown={renameOnF2}
               onClick={() => {
                 if (row.current) onPreviewEnd(row.current);
                 onArchive();
