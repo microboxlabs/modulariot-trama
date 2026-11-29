@@ -138,7 +138,8 @@ pub async fn send(server: &Url, token: &str, share_id: Option<&str>, body: &Valu
     let res = http
         .post(url)
         .bearer_auth(token)
-        .json(body)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_vec(body).map_err(|e| fail("internal", e.to_string()))?)
         .send()
         .await
         .map_err(|_| fail("unreachable", "No se pudo contactar al servidor de compartir."))?;
