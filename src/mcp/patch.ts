@@ -1,5 +1,19 @@
-import { newId as defaultNewId, topZ, type BoardDoc, type BoardEdge, type BoardNode } from "../board/document";
+import {
+  DEFAULT_REFRESH_S,
+  isLive,
+  MAX_REFRESH_S,
+  MIN_REFRESH_S,
+  newId as defaultNewId,
+  topZ,
+  type BoardDoc,
+  type BoardEdge,
+  type BoardNode,
+  type BoardQuery,
+  type LiveView,
+  type ParameterValue,
+} from "../board/document";
 import { MIN_H, MIN_W } from "../board/geometry";
+import { keysOf, KINDS, kindOf, mapSpec, parseSpec } from "../board/kinds";
 
 export const MAX_OPS = 200;
 export const MAX_SIZE = 4000;
@@ -17,7 +31,10 @@ export interface Problem {
 
 type Resolved =
   | { op: "add_node"; node: Omit<BoardNode, "z"> }
-  | { op: "update_node"; id: string; fields: Partial<Pick<BoardNode, "x" | "y" | "w" | "h">>; text?: string }
+  | { op: "update_node"; id: string; fields: Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "queryId" | "view">>; text?: string }
+  | { op: "add_query"; id: string; query: BoardQuery }
+  | { op: "update_query"; id: string; parameters?: Record<string, ParameterValue>; everySeconds?: number }
+  | { op: "remove_query"; id: string }
   | { op: "remove_node"; id: string }
   | { op: "add_edge"; edge: BoardEdge }
   | { op: "remove_edge"; id: string }
@@ -29,9 +46,15 @@ export interface Plan {
   created: Record<string, string>;
 }
 
+/** Declared parameters of the stored operations named by a patch, keyed "connectionId/operationId". */
+export type Catalog = Map<string, { name: string; type: string; required?: boolean; const?: unknown }[]>;
+
 const FIELDS: Record<string, string[]> = {
-  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text"],
-  update_node: ["op", "id", "x", "y", "w", "h", "text"],
+  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view"],
+  update_node: ["op", "id", "x", "y", "w", "h", "text", "queryId", "view"],
+  add_query: ["op", "ref", "connectionId", "operationId", "parameters", "everySeconds"],
+  update_query: ["op", "id", "parameters", "everySeconds"],
+  remove_query: ["op", "id"],
   remove_node: ["op", "id"],
   add_edge: ["op", "ref", "from", "to"],
   remove_edge: ["op", "id"],
@@ -49,6 +72,7 @@ export function planPatch(
   doc: BoardDoc,
   ops: unknown,
   newId: (prefix: string) => string = defaultNewId,
+  catalog: Catalog = new Map(),
 ): { problems: Problem[] } | { plan: Plan } {
   if (!Array.isArray(ops) || ops.length === 0) {
     return { problems: [{ index: -1, code: "empty_patch", message: "ops must be a non-empty array." }] };
@@ -61,6 +85,9 @@ export function planPatch(
   const edges = new Map(Object.values(doc.edges).map((e) => [e.id, e]));
   const refs = new Map<string, string>();
   const steps: Resolved[] = [];
+  const queries = new Map(Object.entries(doc.queries));
+  const nodeQuery = new Map(Object.values(doc.nodes).map((n) => [n.id, n.queryId]));
+  const nodeView = new Map(Object.values(doc.nodes).flatMap((n) => (isLive(n) ? [[n.id, n.view] as const] : [])));
   const resolve = (name: unknown) => (typeof name === "string" ? (refs.get(name) ?? name) : "");
 
   ops.forEach((raw, index) => {
@@ -125,12 +152,101 @@ export function planPatch(
       return undefined;
     };
 
+    const queryRef = (key: string): string | undefined => {
+      const v = raw[key];
+      if (typeof v !== "string") {
+        fail("missing_field", `${key} must be a query id or ref.`);
+        return undefined;
+      }
+      const id = resolve(v);
+      if (!queries.has(id)) fail("unknown_query", `No query "${v}" on this board. Add it with add_query first.`);
+      else return id;
+      return undefined;
+    };
+    const every = (): number | undefined => {
+      const v = raw.everySeconds;
+      if (v === undefined) return undefined;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < MIN_REFRESH_S || v > MAX_REFRESH_S) {
+        fail("invalid_interval", `everySeconds must be an integer from ${MIN_REFRESH_S} to ${MAX_REFRESH_S}.`);
+        return undefined;
+      }
+      return v;
+    };
+    const parameters = (connectionId: string, operationId: string, required: boolean): Record<string, ParameterValue> | undefined => {
+      const declared = catalog.get(`${connectionId}/${operationId}`);
+      if (!declared) {
+        fail("unknown_operation", `No operation "${operationId}" under connection "${connectionId}". Call operation_list.`);
+        return undefined;
+      }
+      const v = raw.parameters ?? (required ? {} : undefined);
+      if (v === undefined) return undefined;
+      if (!isObj(v)) {
+        fail("invalid_parameters", "parameters must be an object of values by name.");
+        return undefined;
+      }
+      const out: Record<string, ParameterValue> = {};
+      for (const [k, value] of Object.entries(v)) {
+        const p = declared.find((d) => d.name === k);
+        if (!p) fail("unknown_parameter", `The operation declares no parameter "${k}".`);
+        else if (p.const !== undefined) fail("const_parameter", `"${k}" is fixed by the operation.`);
+        else if (typeof value !== p.type) fail("invalid_parameter", `"${k}" must be a ${p.type}.`);
+        else out[k] = value as ParameterValue;
+      }
+      for (const p of declared) {
+        if (p.required && p.const === undefined && out[p.name] === undefined) fail("missing_parameter", `"${p.name}" is required.`);
+      }
+      return out;
+    };
+    const viewOf = (current: LiveView | undefined): LiveView | undefined => {
+      const v = raw.view;
+      if (!isObj(v) || Object.keys(v).some((k) => k !== "kind" && k !== "spec") || (v.spec !== undefined && !isObj(v.spec))) {
+        fail("invalid_view", "view must be {kind, spec} with spec an object.");
+        return undefined;
+      }
+      const kind = typeof v.kind === "string" ? v.kind : current?.kind;
+      if (!kind || !kindOf(kind)) {
+        fail("invalid_kind", `view.kind must be one of: ${KINDS.map((k) => k.id).join(", ")}.`);
+        return undefined;
+      }
+      let base: Record<string, unknown> = {};
+      if (current?.kind === kind) base = current.spec;
+      else if (current) {
+        const mapped = mapSpec(current.spec, kind);
+        const known = new Set(keysOf(kindOf(kind)!));
+        base = "spec" in mapped ? mapped.spec : Object.fromEntries(Object.entries(current.spec).filter(([k, x]) => known.has(k) && x !== null));
+      }
+      const r = parseSpec(kind, { ...base, ...((v.spec as Record<string, unknown>) ?? {}) });
+      if ("problem" in r) {
+        fail("invalid_spec", `view.spec for ${kind}: ${r.problem}`);
+        return undefined;
+      }
+      return { kind, spec: r.spec };
+    };
+
     switch (raw.op) {
       case "add_node": {
-        if (raw.kind !== undefined && raw.kind !== "note") fail("invalid_kind", 'kind must be "note".');
+        const live = raw.kind === "live";
+        if (raw.kind !== undefined && raw.kind !== "note" && !live) fail("invalid_kind", 'kind must be "note" or "live".');
         const name = ref();
         const x = coord("x", true);
         const y = coord("y", true);
+        if (live) {
+          if (raw.text !== undefined) fail("unknown_field", "A live node has no text; its view shows the query.");
+          const queryId = queryRef("queryId");
+          const view = viewOf(undefined);
+          const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };
+          const w = size("w") ?? def.w;
+          const h = size("h") ?? def.h;
+          if (problems.length > before) return;
+          const id = newId("n");
+          nodes.add(id);
+          nodeQuery.set(id, queryId);
+          nodeView.set(id, view!);
+          if (name) refs.set(name, id);
+          steps.push({ op: "add_node", node: { id, kind: "live", x: x!, y: y!, w, h, spec: {}, queryId: queryId!, view: view! } });
+          return;
+        }
+        if (raw.queryId !== undefined || raw.view !== undefined) fail("unknown_field", 'queryId and view need kind "live".');
         const w = size("w") ?? NOTE_W;
         const h = size("h") ?? NOTE_H;
         const t = text(true);
@@ -141,9 +257,52 @@ export function planPatch(
         steps.push({ op: "add_node", node: { id, kind: "note", x: x!, y: y!, w, h, spec: { text: t! } } });
         return;
       }
+      case "add_query": {
+        const name = ref();
+        const { connectionId, operationId } = raw;
+        if (typeof connectionId !== "string" || typeof operationId !== "string") {
+          fail("missing_field", "connectionId and operationId are required strings.");
+          return;
+        }
+        const params = parameters(connectionId, operationId, true);
+        const seconds = every() ?? DEFAULT_REFRESH_S;
+        if (problems.length > before) return;
+        const id = newId("q");
+        queries.set(id, { connectionId, operationId, parameters: params!, refresh: { everySeconds: seconds } });
+        if (name) refs.set(name, id);
+        steps.push({ op: "add_query", id, query: queries.get(id)! });
+        return;
+      }
+      case "update_query": {
+        const id = queryRef("id");
+        if (!id) return;
+        const q = queries.get(id)!;
+        const params = raw.parameters === undefined ? undefined : parameters(q.connectionId, q.operationId, false);
+        const seconds = every();
+        if (problems.length > before) return;
+        if (params === undefined && seconds === undefined) {
+          fail("nothing_to_update", "Give parameters or everySeconds.");
+          return;
+        }
+        queries.set(id, { ...q, parameters: params ?? q.parameters, refresh: { everySeconds: seconds ?? q.refresh.everySeconds } });
+        steps.push({ op: "update_query", id, parameters: params, everySeconds: seconds });
+        return;
+      }
+      case "remove_query": {
+        const id = queryRef("id");
+        if (!id) return;
+        const users = [...nodeQuery].filter(([n, q]) => q === id && nodes.has(n)).map(([n]) => n);
+        if (users.length) {
+          fail("query_in_use", `Nodes ${users.join(", ")} show this query; remove them first.`);
+          return;
+        }
+        queries.delete(id);
+        steps.push({ op: "remove_query", id });
+        return;
+      }
       case "update_node": {
         const id = liveNode("id");
-        const fields: Partial<Record<"x" | "y" | "w" | "h", number>> = {};
+        const fields: Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "queryId" | "view">> = {};
         const x = coord("x", false);
         const y = coord("y", false);
         const w = size("w");
@@ -152,12 +311,23 @@ export function planPatch(
         if (y !== undefined) fields.y = y;
         if (w !== undefined) fields.w = w;
         if (h !== undefined) fields.h = h;
+        const isLiveNode = !!id && nodeView.has(id);
+        if (raw.queryId !== undefined || raw.view !== undefined) {
+          if (id && !isLiveNode) fail("not_live", "queryId and view apply to live nodes only.");
+          else if (id) {
+            if (raw.queryId !== undefined) fields.queryId = queryRef("queryId");
+            if (raw.view !== undefined) fields.view = viewOf(nodeView.get(id));
+          }
+        }
+        if (isLiveNode && raw.text !== undefined) fail("unknown_field", "A live node has no text.");
         const t = text(false);
         if (problems.length > before) return;
         if (!Object.keys(fields).length && t === undefined) {
-          fail("nothing_to_update", "Give at least one of x, y, w, h, text.");
+          fail("nothing_to_update", "Give at least one of x, y, w, h, text, queryId, view.");
           return;
         }
+        if (fields.view) nodeView.set(id!, fields.view);
+        if (fields.queryId) nodeQuery.set(id!, fields.queryId);
         steps.push({ op: "update_node", id: id!, fields, text: t });
         return;
       }
@@ -218,6 +388,7 @@ export function planPatch(
 
 export function applyPlan(draft: BoardDoc, plan: Plan) {
   let z = topZ(draft);
+  const released = new Set<string>();
   for (const s of plan.steps) {
     switch (s.op) {
       case "add_node":
@@ -225,13 +396,27 @@ export function applyPlan(draft: BoardDoc, plan: Plan) {
         break;
       case "update_node": {
         const n = draft.nodes[s.id];
+        if (s.fields.queryId && n.queryId) released.add(n.queryId);
         Object.assign(n, s.fields);
         if (s.text !== undefined) n.spec.text = s.text;
         break;
       }
       case "remove_node":
+        if (draft.nodes[s.id].queryId) released.add(draft.nodes[s.id].queryId!);
         delete draft.nodes[s.id];
         for (const [id, e] of Object.entries(draft.edges)) if (e.from === s.id || e.to === s.id) delete draft.edges[id];
+        break;
+      case "add_query":
+        draft.queries[s.id] = s.query;
+        break;
+      case "update_query": {
+        const q = draft.queries[s.id];
+        if (s.parameters) q.parameters = s.parameters;
+        if (s.everySeconds !== undefined) q.refresh.everySeconds = s.everySeconds;
+        break;
+      }
+      case "remove_query":
+        delete draft.queries[s.id];
         break;
       case "add_edge":
         draft.edges[s.edge.id] = s.edge;
@@ -244,15 +429,18 @@ export function applyPlan(draft: BoardDoc, plan: Plan) {
         break;
     }
   }
+  const used = new Set(Object.values(draft.nodes).map((n) => n.queryId));
+  for (const id of released) if (!used.has(id)) delete draft.queries[id];
 }
 
 /** Ids of the nodes a plan adds or changes, for the camera and the agent marker. */
-export function touchedNodes(plan: Plan): string[] {
+export function touchedNodes(plan: Plan, doc?: BoardDoc): string[] {
   const out: string[] = [];
   for (const s of plan.steps) {
     if (s.op === "add_node") out.push(s.node.id);
     else if (s.op === "update_node") out.push(s.id);
     else if (s.op === "add_edge") out.push(s.edge.from, s.edge.to);
+    else if (s.op === "update_query" && doc) out.push(...Object.values(doc.nodes).filter((n) => n.queryId === s.id).map((n) => n.id));
   }
   return [...new Set(out)];
 }
@@ -273,7 +461,7 @@ function stable(v: unknown): string {
 
 /** Content hash of the parts an agent can see and change; independent of key order and save time. */
 export function revision(doc: BoardDoc): string {
-  const s = stable({ title: doc.title, nodes: doc.nodes, edges: doc.edges, frames: doc.frames });
+  const s = stable({ title: doc.title, nodes: doc.nodes, edges: doc.edges, frames: doc.frames, queries: doc.queries });
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {

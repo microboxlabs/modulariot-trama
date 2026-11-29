@@ -14,7 +14,7 @@ export const kindOf = (id: string): AnyKind | undefined => KINDS.find((k) => k.i
 
 export type SpecResult = { spec: Record<string, unknown> } | { problem: string };
 
-const keysOf = (k: AnyKind) => Object.keys((k.schema as unknown as z.ZodObject).shape);
+export const keysOf = (k: AnyKind) => Object.keys((k.schema as unknown as z.ZodObject).shape);
 
 function problemOf(error: z.ZodError): string {
   return error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");

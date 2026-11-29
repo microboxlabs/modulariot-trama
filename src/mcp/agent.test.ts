@@ -35,6 +35,14 @@ function fakeHost() {
     },
     onCall: () => {},
     onEdit: (e) => void edits.push(e),
+    operations: async (c) => {
+      if (c !== "c1") throw new Error("Datasource not found");
+      return [{ id: "temp", parameters: [{ name: "sala", type: "string", required: true }, { name: "lim", type: "number" }, { name: "org", type: "string", const: "x" }] }];
+    },
+    liveRead: async () => ({
+      key: "k", status: "vivo", paused: false, everySeconds: 10, origin: "live", readingAt: new Date().toISOString(),
+      reading: { columns: ["ts", "v"], rows: Array.from({ length: 80 }, (_, i) => ({ ts: new Date(Date.UTC(2026, 10, 29, 10, i)).toISOString(), v: String(i) })), at: "", rowCount: 80, truncated: false },
+    }),
   };
   return { host, disk, edits, shown: () => shown };
 }
@@ -187,5 +195,35 @@ describe("projects", () => {
       const r = ok(await d.handle({ tool: "board_list", args: {}, client: "x", cwd }));
       expect(r.project).toEqual({ name: "Uno", path: "/home/ana/Trama/Uno" });
     }
+  });
+});
+
+describe("live nodes through the dispatcher", () => {
+  it("checks operations, creates a live node and reads a bounded sample", async () => {
+    const { host } = fakeHost();
+    const d = new AgentDispatcher(host);
+    const call = (tool: string, args: Record<string, unknown>) => d.handle({ tool, args, client: "claude-code" });
+    const created = ok(await call("board_create", { title: "Planta" }));
+    const boardId = created.boardId as string;
+    const bad = await call("board_patch", { boardId, ifMatch: created.revision, ops: [{ op: "add_query", connectionId: "otra", operationId: "temp" }] });
+    expect(code(bad)).toBe("invalid_patch");
+    const patched = ok(await call("board_patch", {
+      boardId,
+      ifMatch: created.revision,
+      ops: [
+        { op: "add_query", ref: "q", connectionId: "c1", operationId: "temp", parameters: { sala: "A" } },
+        { op: "add_node", ref: "n", kind: "live", x: 0, y: 0, queryId: "q", view: { kind: "indicator", spec: { value: "v", time: "ts" } } },
+      ],
+    }));
+    const nodeId = (patched.created as Record<string, string>).n;
+    const read = ok(await call("live_node_read", { boardId, nodeId }));
+    expect(read).toMatchObject({ status: "vivo", columns: ["ts", "v"], rowCount: 80, truncated: true });
+    expect((read.rows as unknown[]).length).toBe(50);
+    expect(read.summary).toMatch(/^Indicador «v»: 79/);
+    expect((ok(await call("live_node_read", { boardId, nodeId, limit: 500 })).rows as unknown[]).length).toBe(80);
+    expect(code(await call("live_node_read", { boardId, nodeId, secret: 1 }))).toBe("invalid_arguments");
+    expect(code(await call("live_node_read", { boardId, nodeId: "n_nope" }))).toBe("node_not_found");
+    const got = ok(await call("board_get", { boardId }));
+    expect(Object.keys((got.board as { queries: object }).queries)).toHaveLength(1);
   });
 });

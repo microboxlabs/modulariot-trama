@@ -23,6 +23,7 @@ import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
 import { FolderIcon, HomeIcon, PlusIcon, SearchIcon } from "./icons";
 import { createTransport, LiveClient } from "../live/client";
+import { localServer } from "../dashboard/server";
 import { LiveNodeDialog } from "./live/LiveNodeDialog";
 import { TramaMark } from "./Logo";
 
@@ -426,6 +427,8 @@ function Workspace({
         open: openBoard,
         show: showNew,
         onCall: (agent, tool) => activity.call(agent, tool),
+        operations: (connectionId) => localServer().listOperations(connectionId),
+        liveRead: (query) => live.read(query),
         onEdit: ({ agent, boardId, summary, touched }) => {
           activity.edit(agent, boardId, summary);
           if (!touched.length) return;
@@ -442,7 +445,7 @@ function Workspace({
           );
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, live],
   );
 
   useEffect(() => {

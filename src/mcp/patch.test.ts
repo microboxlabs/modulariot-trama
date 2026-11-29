@@ -140,3 +140,65 @@ describe("agent steps in the store", () => {
     expect(store.canUndo).toBe(false);
   });
 });
+
+describe("queries and live nodes in a patch", () => {
+  const catalog = new Map([["c1/temp", [{ name: "sala", type: "string", required: true }, { name: "org", type: "string", const: "x" }]]]);
+  const run = (doc: BoardDoc, ops: unknown) => planPatch(doc, ops, seq(), catalog);
+
+  it("adds a query and two live nodes sharing it, by ref", () => {
+    const doc = emptyBoard();
+    const r = run(doc, [
+      { op: "add_query", ref: "q", connectionId: "c1", operationId: "temp", parameters: { sala: "A" }, everySeconds: 15 },
+      { op: "add_node", ref: "a", kind: "live", x: 0, y: 0, queryId: "q", view: { kind: "timeseries", spec: { time: "ts", value: "v" } } },
+      { op: "add_node", kind: "live", x: 500, y: 0, queryId: "q", view: { kind: "indicator", spec: { value: "v" } } },
+    ]);
+    if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+    const next = produce(doc, (d) => applyPlan(d, r.plan));
+    expect(next.queries.q_1).toEqual({ connectionId: "c1", operationId: "temp", parameters: { sala: "A" }, refresh: { everySeconds: 15 } });
+    expect(next.nodes.n_2).toMatchObject({ kind: "live", w: 420, h: 240, queryId: "q_1", view: { kind: "timeseries", spec: { series: null } } });
+    expect(next.nodes.n_3).toMatchObject({ w: 260, h: 180, queryId: "q_1" });
+  });
+
+  it("refuses unknown operations, parameters, intervals, specs and fields", () => {
+    const doc = emptyBoard();
+    const codes = (ops: unknown) => {
+      const r = run(doc, ops);
+      return "problems" in r ? r.problems.map((p) => p.code) : [];
+    };
+    expect(codes([{ op: "add_query", connectionId: "c1", operationId: "nope" }])).toEqual(["unknown_operation"]);
+    expect(codes([{ op: "add_query", connectionId: "c1", operationId: "temp", parameters: {} }])).toEqual(["missing_parameter"]);
+    expect(codes([{ op: "add_query", connectionId: "c1", operationId: "temp", parameters: { sala: 1, org: "y", x: 1 } }])).toEqual([
+      "invalid_parameter", "const_parameter", "unknown_parameter", "missing_parameter",
+    ]);
+    expect(codes([{ op: "add_query", connectionId: "c1", operationId: "temp", parameters: { sala: "A" }, everySeconds: 5 }])).toEqual(["invalid_interval"]);
+    expect(codes([{ op: "add_query", connectionId: "c1", operationId: "temp", parameters: { sala: "A" }, url: "x" }])).toEqual(["unknown_field"]);
+    expect(codes([
+      { op: "add_query", ref: "q", connectionId: "c1", operationId: "temp", parameters: { sala: "A" } },
+      { op: "add_node", kind: "live", x: 0, y: 0, queryId: "q", view: { kind: "timeseries", spec: { value: "v", color: "red" } } },
+      { op: "add_node", kind: "live", x: 0, y: 0, queryId: "zz", view: { kind: "pie", spec: {} } },
+    ])).toEqual(["invalid_spec", "unknown_query", "invalid_kind"]);
+  });
+
+  it("changes a view kind keeping shared fields, and drops a query its last node released", () => {
+    const doc = emptyBoard();
+    doc.queries.q1 = { connectionId: "c1", operationId: "temp", parameters: { sala: "A" }, refresh: { everySeconds: 30 } };
+    doc.nodes.n1 = { id: "n1", kind: "live", x: 0, y: 0, w: 420, h: 240, z: 1, spec: {}, queryId: "q1", view: { kind: "timeseries", spec: { time: "ts", value: "v", series: null, label: "T", unit: "°C" } } };
+    const r = run(doc, [{ op: "update_node", id: "n1", view: { kind: "indicator" } }, { op: "update_query", id: "q1", everySeconds: 60 }]);
+    if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+    const next = produce(doc, (d) => applyPlan(d, r.plan));
+    expect(next.nodes.n1.view).toEqual({ kind: "indicator", spec: { value: "v", time: "ts", label: "T", unit: "°C", sparkline: true, decimals: null } });
+    expect(next.queries.q1.refresh.everySeconds).toBe(60);
+    expect(touchedNodes(r.plan, next)).toEqual(["n1"]);
+    expect(problems(next, [{ op: "remove_query", id: "q1" }])).toEqual([[0, "query_in_use"]]);
+    const removal = run(next, [{ op: "remove_node", id: "n1" }]);
+    if ("problems" in removal) throw new Error(JSON.stringify(removal.problems));
+    expect(produce(next, (d) => applyPlan(d, removal.plan)).queries).toEqual({});
+  });
+
+  it("counts queries in the revision", () => {
+    const doc = emptyBoard();
+    const before = revision(doc);
+    doc.queries.q = { connectionId: "c", operationId: "o", parameters: {}, refresh: { everySeconds: 10 } };
+    expect(revision(doc)).not.toBe(before);
+  });
+});

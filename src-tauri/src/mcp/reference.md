@@ -23,21 +23,22 @@ A board is a JSON document:
   "title": "Plan de ventas",
   "nodes": { "n_…": { "id": "n_…", "kind": "note", "x": 0, "y": 0, "w": 220, "h": 140, "z": 1, "spec": { "text": "…" } } },
   "edges": { "e_…": { "id": "e_…", "from": "n_…", "to": "n_…" } },
-  "frames": {}
+  "frames": {},
+  "queries": { "q_…": { "connectionId": "…", "operationId": "…", "parameters": {}, "refresh": { "everySeconds": 30 } } }
 }
 ```
 
 - `nodes` and `edges` are maps keyed by id. Ids are assigned by Trama; inside one patch, use `ref` names to point at nodes you are adding.
 - `z` is the paint order (higher is on top). Trama assigns it; new nodes go on top.
 - `frames` is reserved; leave it empty.
+- `queries` are read by live nodes; see Live nodes.
 
 ## Node kinds
 
-Only one kind exists today:
-
-| kind | spec | Notes |
+| kind | Fields | Notes |
 |---|---|---|
-| `note` | `{ "text": string }` | A white card with plain text. Newlines are kept. No Markdown rendering. |
+| `note` | `spec: { "text": string }` | A card with plain text. Newlines are kept. No Markdown rendering. |
+| `live` | `queryId`, `view: { kind, spec }` | Shows a query of the board, refreshed while it is on screen. See Live nodes. |
 
 ## Edges
 
@@ -57,6 +58,29 @@ An edge is a directed arrow `from` → `to` between two nodes. Trama routes it a
 - Keep related notes close; separate groups by 120 px or more. Use a short title note above a group instead of frames.
 - Avoid overlaps and crossing edges. Check with `board_snapshot`.
 - Prefer many short notes (one idea each) over one long note.
+
+## Live nodes
+
+A query (`queries` in the board) names a stored operation with its parameter values and a refresh interval (`everySeconds`, 10 to 86400, default 30). It holds no URL, SQL or secret. Trama runs it while a node showing it is on screen and the window is open; several nodes can share one query and it still runs once.
+
+A live node shows one query through a view kind. Column roles name columns of the operation's rows; numbers that arrive as text ("12.50") and ISO dates are read as such.
+
+| view.kind | spec | Default size | Shows |
+|---|---|---|---|
+| `timeseries` | `time` (column, required), `value` (numeric column, required), `series` (column that splits lines, or null), `label`, `unit` | 420 × 240 | Lines over time; far away a sparkline and the last value. |
+| `indicator` | `value` (numeric column, required), `time` (column to order rows, or null), `label`, `unit`, `sparkline` (default true), `decimals` (0 to 6 or null) | 260 × 180 | The latest value, its change from the previous reading, a sparkline when `time` is set. |
+
+Unknown spec fields are refused. Changing `view.kind` with `update_node` keeps the fields both kinds have; give the new kind's required columns in `view.spec` when the old view lacks them.
+
+Steps:
+
+1. `connection_list`, `operation_list`, then `operation_run` once to see the columns.
+2. `board_patch` with `add_query` (give it a `ref`) and `add_node` with `kind: "live"`, `queryId` set to that ref and a `view`.
+3. `live_node_read` to check what the node shows: a one-line `summary`, `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
+
+States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the connection has no usable credential; the person fixes it in Trama › Conexiones).
+
+`update_query` changes parameters or the interval for every node that shows the query. Removing a live node removes its query when no other node shows it; `remove_query` removes a query no node shows.
 
 ## Connections
 
@@ -97,7 +121,8 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `not_ready` | The window is still loading. | Wait a second and retry. |
 | `board_not_found` | No board has that id. | Call `board_list`. |
 | `revision_conflict` | The board changed since your `revision`. `currentRevision` is included. | `board_get`, re-plan, retry. |
-| `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index. | Fix those operations and resend the whole patch. |
+| `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index (for example `unknown_operation`, `missing_parameter`, `invalid_spec`, `query_in_use`). | Fix those operations and resend the whole patch. |
+| `node_not_found` | `live_node_read` got an id that is not a live node of that board. | Call `board_get`. |
 | `invalid_arguments` | The arguments do not match the tool schema. | Fix the arguments. |
 | `timeout` | The window did not answer in time. | Retry once. |
 | `connection_not_found` | No connection has that id. | Call `connection_list`. |

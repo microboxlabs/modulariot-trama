@@ -55,8 +55,8 @@ export interface Snapshot {
   scale: number;
 }
 
-/** Static PNG of a board region, drawn like the live board at rest. */
-export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1400): Snapshot {
+/** Static PNG of a board region, drawn like the live board at rest. Live nodes show their `labels` text. */
+export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1400, labels: Record<string, string> = {}): Snapshot {
   const nodes = Object.values(doc.nodes).sort((a, b) => a.z - b.z);
   const pad = 40;
   const fit = bounds(nodes);
@@ -99,7 +99,7 @@ export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1
     ctx.lineWidth = px;
     ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.08)`;
     ctx.stroke();
-    const raw = typeof n.spec.text === "string" ? n.spec.text : "";
+    const raw = labels[n.id] ?? (typeof n.spec.text === "string" ? n.spec.text : "");
     const empty = raw.trim() === "";
     const { lines } = noteLines(ctx, empty ? "Nota vacía" : raw, n.w, n.h);
     ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;

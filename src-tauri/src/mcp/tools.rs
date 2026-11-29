@@ -24,6 +24,18 @@ fn tool(name: &'static str, description: &'static str, input: Value, read_only: 
     )
 }
 
+fn view_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "How the node shows its query. kind timeseries: spec {time, value, series?, label?, unit?}. kind indicator: spec {value, time?, label?, unit?, sparkline?, decimals?}. time, value and series are column names. See board_reference.",
+        "properties": {
+            "kind": { "enum": ["timeseries", "indicator"] },
+            "spec": { "type": "object" }
+        },
+        "additionalProperties": false
+    })
+}
+
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
     json!({
@@ -46,7 +58,24 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Change position, size or text of an existing node. Only the given fields change.",
+                "description": "Add a live node that shows a query of this board through a view kind. Omitted w/h use the kind's default size.",
+                "properties": {
+                    "op": { "const": "add_node" },
+                    "ref": { "type": "string", "description": "Optional name for this new node." },
+                    "kind": { "const": "live" },
+                    "x": num("Left edge in world units."),
+                    "y": num("Top edge in world units."),
+                    "w": num("Width, 96 to 4000."),
+                    "h": num("Height, 64 to 4000."),
+                    "queryId": { "type": "string", "description": "Query id, or the ref of an add_query earlier in this patch." },
+                    "view": view_schema()
+                },
+                "required": ["op", "kind", "x", "y", "queryId", "view"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Change position, size or text of an existing node; for a live node also its query or view. Only the given fields change. A view with another kind keeps the fields both kinds share.",
                 "properties": {
                     "op": { "const": "update_node" },
                     "id": { "type": "string", "description": "Node id or a ref added earlier in this patch." },
@@ -54,7 +83,9 @@ fn op_schema() -> Value {
                     "y": num("New top edge."),
                     "w": num("New width, 96 to 4000."),
                     "h": num("New height, 64 to 4000."),
-                    "text": { "type": "string", "description": "New text." }
+                    "text": { "type": "string", "description": "New text (notes only)." },
+                    "queryId": { "type": "string", "description": "Live nodes: another query id or ref." },
+                    "view": view_schema()
                 },
                 "required": ["op", "id"],
                 "additionalProperties": false
@@ -87,6 +118,42 @@ fn op_schema() -> Value {
                 "properties": {
                     "op": { "const": "remove_edge" },
                     "id": { "type": "string", "description": "Edge id." }
+                },
+                "required": ["op", "id"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Add a query: a stored operation by reference, run on a schedule while a node showing it is on screen. Several live nodes can share one query.",
+                "properties": {
+                    "op": { "const": "add_query" },
+                    "ref": { "type": "string", "description": "Optional name, usable as queryId by later operations in this patch." },
+                    "connectionId": { "type": "string", "description": "From connection_list." },
+                    "operationId": { "type": "string", "description": "From operation_list." },
+                    "parameters": { "type": "object", "description": "Values of the operation's declared parameters by name; const parameters may not be given." },
+                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." }
+                },
+                "required": ["op", "connectionId", "operationId"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Change a query's parameters (replaced as a whole) or interval. Every node showing it changes.",
+                "properties": {
+                    "op": { "const": "update_query" },
+                    "id": { "type": "string", "description": "Query id or ref." },
+                    "parameters": { "type": "object" },
+                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 }
+                },
+                "required": ["op", "id"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Remove a query no node shows. Removing a node removes its query when no other node shows it.",
+                "properties": {
+                    "op": { "const": "remove_query" },
+                    "id": { "type": "string", "description": "Query id." }
                 },
                 "required": ["op", "id"],
                 "additionalProperties": false
@@ -181,6 +248,21 @@ pub fn all() -> Vec<Tool> {
                 "additionalProperties": false
             })),
         ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
+        tool(
+            "live_node_read",
+            "Read what a live node shows now: a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID },
+                    "nodeId": { "type": "string", "description": "Id of a live node from board_get." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Rows to return, the latest ones. Default 50." }
+                },
+                "required": ["boardId", "nodeId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
         tool(
             "board_snapshot",
             "Render a board (or a region of it) to a PNG image so you can check your layout. Returns the image and the world rectangle it shows.",
