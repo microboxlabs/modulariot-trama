@@ -134,6 +134,15 @@ export interface OperationInput {
   isolation?: { credentialScoped?: true; tenantParameter?: string };
 }
 
+/** A query body (dashboard-core CONTRACT.md): what a board keeps instead of an operation id. */
+export interface QueryInput {
+  kind: OperationKind;
+  title?: string;
+  path?: string;
+  statement?: string;
+  parameters: Omit<OperationParameter, "const">[];
+}
+
 export interface Operation extends OperationInput {
   id: string;
   connectionId: string;
@@ -182,6 +191,8 @@ export interface DashboardServer {
   saveOperation(connectionId: string, id: string | undefined, input: OperationInput): Promise<Operation>;
   deleteOperation(connectionId: string, id: string): Promise<void>;
   runOperation(connectionId: string, id: string, parameters: Record<string, ParameterValue>, limit?: number): Promise<RunPreview>;
+  /** Runs a query body that is not stored, with the same rules as a stored operation. */
+  runQuery(connectionId: string, query: QueryInput, parameters: Record<string, ParameterValue>, limit?: number): Promise<RunPreview>;
 }
 
 /** The datasource body of a draft, as dashboard-core takes it. */
@@ -212,6 +223,7 @@ function nativeServer(server: string): DashboardServer {
     saveOperation: (connectionId, id, input) => call("dashboard_operation_save", { connectionId, id: id ?? null, input }),
     deleteOperation: (connectionId, id) => call("dashboard_operation_delete", { connectionId, id }),
     runOperation: (connectionId, id, parameters, limit) => call("dashboard_operation_run", { connectionId, id, parameters, limit: limit ?? null }),
+    runQuery: (connectionId, query, parameters, limit) => call("dashboard_query_run", { connectionId, query, parameters, limit: limit ?? null }),
   };
 }
 

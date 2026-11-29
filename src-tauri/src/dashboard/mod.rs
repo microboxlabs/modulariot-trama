@@ -235,6 +235,7 @@ pub async fn dashboard_operation_run(
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }
 
+/// Fails with the same error shape as a live query, so the editor shows the stage and the engine's text.
 #[tauri::command]
 pub async fn dashboard_query_run(
     state: State<'_>,
@@ -243,8 +244,8 @@ pub async fn dashboard_query_run(
     query: Value,
     parameters: Value,
     limit: Option<usize>,
-) -> Result<RunPreview, String> {
-    let client = state.client(&server)?;
-    let result = client.run_query(&connection_id, &query, &parameters, &Actor::person()).await.map_err(|e| e.message)?;
+) -> Result<RunPreview, crate::live::Failure> {
+    let client = state.client(&server).map_err(|e| crate::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let result = client.run_query(&connection_id, &query, &parameters, &Actor::person()).await.map_err(|e| crate::live::Failure::from_error(&e))?;
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }

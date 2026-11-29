@@ -103,7 +103,6 @@ pub fn run() {
             dashboard::dashboard_query_run,
             live::live_watch,
             live::live_refresh,
-            live::live_pause,
             live::live_read
         ])
         .build(tauri::generate_context!())

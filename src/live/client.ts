@@ -1,8 +1,10 @@
-import { isLive, queryKey, type BoardDoc, type BoardQuery } from "../board/document";
+import { isQueryNode, queryKey, type BoardDoc, type BoardQuery } from "../board/document";
+import { isDefined } from "../board/query";
+import type { Connection } from "../dashboard/server";
 import { browserTransport } from "./browser";
 import type { Reading } from "./data";
 
-export type LiveStatus = "cargando" | "vivo" | "atrasado" | "sin_conexion" | "error" | "falta_credencial";
+export type LiveStatus = "cargando" | "vivo" | "atrasado" | "sin_conexion" | "error" | "falta_credencial" | "falta_conexion" | "sin_definir";
 
 export interface LiveFailure {
   at: string;
@@ -12,6 +14,22 @@ export interface LiveFailure {
   engineCode?: string;
   message: string;
   detail?: string;
+}
+
+/** Any run failure as the editor shows it: the runtime's shape, or a plain error from the browser build. */
+export function toFailure(e: unknown): LiveFailure {
+  const at = new Date().toISOString();
+  if (e && typeof e === "object" && typeof (e as LiveFailure).message === "string") {
+    const f = e as Partial<LiveFailure> & { message: string };
+    return { at: f.at ?? at, kind: f.kind ?? "upstream", message: f.message, ...(f.stage ? { stage: f.stage } : {}), ...(f.status ? { status: f.status } : {}), ...(f.engineCode ? { engineCode: f.engineCode } : {}), ...(f.detail ? { detail: f.detail } : {}) };
+  }
+  return { at, kind: "upstream", message: String(e) };
+}
+
+/** The whole failure as text, for the error box and its copy button. */
+export function errorText(e: LiveFailure): string {
+  const facts = [e.stage && `etapa ${e.stage}`, e.engineCode && `código ${e.engineCode}`, e.status && `HTTP ${e.status}`, `tipo ${e.kind}`].filter(Boolean).join(" · ");
+  return [e.message, facts, e.detail, `a las ${new Date(e.at).toLocaleTimeString("es")}`].filter(Boolean).join("\n");
 }
 
 /** What the runtime sends for one query key. `reading` only comes when the rows changed. */
@@ -30,13 +48,11 @@ export interface LiveUpdate {
 
 export type QueryState = LiveUpdate;
 
-export interface WatchedQuery {
+export interface WatchedQuery extends Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters" | "title"> {
   key: string;
-  connectionId: string;
-  operationId: string;
-  parameters: BoardQuery["parameters"];
   everySeconds: number;
   visible: boolean;
+  paused: boolean;
 }
 
 export interface WatchRequest {
@@ -49,7 +65,6 @@ export interface WatchRequest {
 export interface LiveTransport {
   watch(request: WatchRequest): Promise<LiveUpdate[]>;
   refresh(key: string): Promise<void>;
-  pause(key: string, paused: boolean): Promise<void>;
   read(key: string): Promise<LiveUpdate | null>;
   listen(fn: (u: LiveUpdate) => void): Promise<() => void>;
 }
@@ -70,6 +85,8 @@ export const STATUS_LABEL: Record<LiveStatus, string> = {
   sin_conexion: "Sin conexión",
   error: "Error",
   falta_credencial: "Falta la credencial",
+  falta_conexion: "Falta la conexión",
+  sin_definir: "Sin definir",
 };
 
 const SYNC_MS = 150;
@@ -80,6 +97,8 @@ export class LiveClient {
   private readonly listeners = new Set<() => void>();
   private doc: BoardDoc | null = null;
   private visible = new Set<string>();
+  private known: Connection[] | null = null;
+  private loading: Promise<void> | null = null;
   private pageVisible = typeof document === "undefined" || document.visibilityState !== "hidden";
   private timer = 0;
   private lastRequest = "";
@@ -88,16 +107,22 @@ export class LiveClient {
     this.pageVisible = document.visibilityState !== "hidden";
     this.schedule();
   };
+  private readonly onFocus = () => void this.reloadConnections();
   /** Bumped on every change, so a renderer can tell when to rebuild. */
   version = 0;
 
-  private constructor(private readonly transport: LiveTransport) {}
+  private constructor(
+    private readonly transport: LiveTransport,
+    private readonly loadConnections: () => Promise<Connection[]>,
+  ) {}
 
-  /** A client listening to the transport's updates and to page visibility. */
-  static create(transport: LiveTransport): LiveClient {
-    const client = new LiveClient(transport);
+  /** A client listening to the transport's updates, page visibility, and window focus to reload the connections. */
+  static create(transport: LiveTransport, loadConnections: () => Promise<Connection[]>): LiveClient {
+    const client = new LiveClient(transport, loadConnections);
     void transport.listen((u) => client.apply(u)).then((off) => (client.off = off));
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", client.onPage);
+    if (typeof window !== "undefined") window.addEventListener("focus", client.onFocus);
+    void client.reloadConnections();
     return client;
   }
 
@@ -105,6 +130,7 @@ export class LiveClient {
     this.off();
     clearTimeout(this.timer);
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onPage);
+    if (typeof window !== "undefined") window.removeEventListener("focus", this.onFocus);
   }
 
   subscribe = (fn: () => void) => {
@@ -118,7 +144,27 @@ export class LiveClient {
     this.schedule();
   }
 
-  /** Query ids with at least one node in the viewport. */
+  /** The connections of this computer; null until the first load. */
+  get connections(): Connection[] | null {
+    return this.known;
+  }
+
+  /** Reads the connection list again, for example after Conexiones changed it. */
+  reloadConnections(): Promise<void> {
+    this.loading ??= this.loadConnections()
+      .then(
+        (list) => {
+          this.known = list;
+          this.changed();
+          this.schedule();
+        },
+        (e) => console.error("connections", e),
+      )
+      .finally(() => (this.loading = null));
+    return this.loading;
+  }
+
+  /** Query ids with a node of theirs in the viewport. */
   setVisible(queryIds: Iterable<string>) {
     const next = new Set(queryIds);
     if (next.size === this.visible.size && [...next].every((id) => this.visible.has(id))) return;
@@ -126,19 +172,21 @@ export class LiveClient {
     this.schedule();
   }
 
+  /** The state of a query: the runtime's, or why it does not run. */
   state(queryId: string | undefined): QueryState | undefined {
     const q = queryId ? this.doc?.queries[queryId] : undefined;
-    return q ? this.states.get(queryKey(q)) : undefined;
+    if (!q) return undefined;
+    const key = queryKey(q);
+    const idle = (status: LiveStatus): QueryState => ({ key, status, paused: !!q.paused, everySeconds: q.refresh.everySeconds, origin: "none" });
+    if (!isDefined(q)) return idle("sin_definir");
+    if (this.known && !this.known.some((c) => c.id === q.connectionId)) return idle("falta_conexion");
+    const s = this.states.get(key);
+    return s && { ...s, paused: !!q.paused };
   }
 
   refresh(queryId: string) {
     const q = this.doc?.queries[queryId];
     if (q) void this.transport.refresh(queryKey(q));
-  }
-
-  pause(queryId: string, paused: boolean) {
-    const q = this.doc?.queries[queryId];
-    if (q) void this.transport.pause(queryKey(q), paused);
   }
 
   /** Latest state of a query of any board: this board's memory first, then the runtime and its cache. */
@@ -149,31 +197,39 @@ export class LiveClient {
     return (await this.transport.read(key)) ?? mine ?? null;
   }
 
-  private apply(u: LiveUpdate) {
-    const prev = this.states.get(u.key);
-    if (!prev && !this.wanted().has(u.key)) return;
-    this.states.set(u.key, { ...u, reading: u.reading ?? prev?.reading });
+  private changed() {
     this.version++;
     for (const fn of this.listeners) fn();
   }
 
+  private apply(u: LiveUpdate) {
+    const prev = this.states.get(u.key);
+    if (!prev && !this.wanted().has(u.key)) return;
+    this.states.set(u.key, { ...u, reading: u.reading ?? prev?.reading });
+    this.changed();
+  }
+
+  /** Defined queries of query nodes on a connection of this computer. */
   private wanted(): Map<string, WatchedQuery> {
     const out = new Map<string, WatchedQuery>();
     const doc = this.doc;
-    if (!doc) return out;
-    const shown = new Set(Object.values(doc.nodes).filter(isLive).map((n) => n.queryId));
-    for (const [id, q] of Object.entries(doc.queries)) {
-      if (!shown.has(id)) continue;
+    const known = this.known;
+    if (!doc || !known) return out;
+    for (const n of Object.values(doc.nodes)) {
+      const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
+      if (!isDefined(q) || !known.some((c) => c.id === q.connectionId)) continue;
       const key = queryKey(q);
-      const visible = this.visible.has(id);
       const old = out.get(key);
       out.set(key, {
         key,
         connectionId: q.connectionId,
-        operationId: q.operationId,
+        kind: q.kind,
+        ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path }),
         parameters: q.parameters,
+        ...(q.title ? { title: q.title } : {}),
         everySeconds: Math.min(old?.everySeconds ?? Infinity, q.refresh.everySeconds),
-        visible: visible || !!old?.visible,
+        visible: this.visible.has(n.queryId!) || !!old?.visible,
+        paused: !!q.paused && (old?.paused ?? true),
       });
     }
     return out;
@@ -206,10 +262,7 @@ export class LiveClient {
       console.error("live_watch", e);
       this.lastRequest = "";
     }
-    if (pruned) {
-      this.version++;
-      for (const fn of this.listeners) fn();
-    }
+    if (pruned) this.changed();
   }
 }
 
@@ -218,7 +271,6 @@ function nativeTransport(): LiveTransport {
   return {
     watch: (request) => call("live_watch", { request }),
     refresh: (key) => call("live_refresh", { key }),
-    pause: (key, paused) => call("live_pause", { key, paused }),
     read: (key) => call("live_read", { key }),
     async listen(fn) {
       const { listen } = await import("@tauri-apps/api/event");

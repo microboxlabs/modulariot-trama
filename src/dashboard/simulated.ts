@@ -86,6 +86,12 @@ const GENERATORS: Record<string, Generator> = {
   },
 };
 
+const TABLES: Record<string, RegExp> = {
+  temperatura: /from\s+lecturas\b/,
+  pedidos: /from\s+pedidos_por_intervalo\b/,
+  carga: /from\s+carga\b/,
+};
+
 function offline(): boolean {
   try {
     return localStorage.getItem("trama:sim-offline") === "1";
@@ -245,6 +251,16 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       origin: "local",
       health: { state: "active", lastTestAt: ago(20), lastTestOk: true, useCount: 0 },
     });
+    add({
+      id: "sim-sensores-prueba",
+      name: "Sensores planta (prueba)",
+      type: "POSTGRESQL",
+      target: "localhost:5432/sensores_prueba",
+      settings: { host: "localhost", port: 5432, database: "sensores_prueba", tls: "disable" },
+      credentialRef: "sim-planta",
+      origin: "local",
+      health: { state: "active", lastTestAt: ago(15), lastTestOk: true, useCount: 0 },
+    });
     const sensor = (id: string, name: string, statement: string) =>
       ops.set(`sim-sensores/${id}`, { id, connectionId: "sim-sensores", name, kind: "SQL", statement, parameters: [], isActive: true, isolation: { credentialScoped: true }, updatedAt: ago(30) });
     sensor("temperatura", "Temperatura por sala", "select ts, sala, temperatura\nfrom lecturas\nwhere ts > now() - interval '15 minutes'\norder by ts");
@@ -262,6 +278,33 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       updatedAt: ago(600),
     });
   }
+
+  /** Generated rows for a statement the fixtures know by its table, three echo rows otherwise. */
+  const generatorOf = (connectionId: string, op: Pick<Operation, "statement" | "path">): Generator | undefined => {
+    const text = (op.statement ?? op.path ?? "").toLowerCase();
+    const prefix = connectionId === "sim-sensores-prueba" ? "sim-sensores" : connectionId;
+    const table = Object.entries(TABLES).find(([, re]) => re.test(text))?.[0];
+    const gen = table ? GENERATORS[`${prefix}/${table}`] : undefined;
+    if (!gen || connectionId !== "sim-sensores-prueba") return gen;
+    return (now) => gen(now).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === "string" && /^\d+(\.\d+)?$/.test(v) ? (Number(v) * 0.5).toFixed(2) : v])));
+  };
+
+  const run = (connectionId: string, op: Pick<Operation, "name" | "kind" | "statement" | "path"> & { parameters: { name: string; required?: boolean; const?: unknown }[] }, parameters: Record<string, unknown>, limit: number) => {
+    const missing = op.parameters.find((p) => p.required && p.const === undefined && parameters[p.name] === undefined);
+    if (missing) throw new Error(`"${missing.name}" is required`);
+    if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
+      throw Object.assign(new Error("The database refused the statement"), { stage: "query", kind: "upstream" });
+    }
+    const generate = generatorOf(connectionId, op);
+    if (generate && offline()) {
+      throw Object.assign(new Error("Could not reach the database"), { stage: "tcp", kind: "upstream" });
+    }
+    const all = generate ? generate(Date.now()) : Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
+    const conn = rows.get(connectionId);
+    if (conn) record(conn, true, "run", { operation: op.name });
+    const columns = [...new Set(all.flatMap((r) => Object.keys(r)))];
+    return { columns, rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
+  };
 
   return {
     async listConnections() {
@@ -371,20 +414,16 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
     async runOperation(connectionId, id, parameters, limit = 50) {
       const op = ops.get(`${connectionId}/${id}`);
       if (!op) throw new Error("Operation not found");
-      const missing = op.parameters.find((p) => p.required && p.const === undefined && parameters[p.name] === undefined);
-      if (missing) throw new Error(`"${missing.name}" is required`);
-      if (op.kind === "SQL" && /^\s*(insert|update|delete|create|drop|alter|truncate)\b/i.test(op.statement ?? "")) {
-        throw new Error("The database refused the statement");
-      }
-      const generate = GENERATORS[`${connectionId}/${id}`] as Generator | undefined;
-      if (generate && offline()) {
-        throw Object.assign(new Error("Could not reach the database"), { stage: "tcp", kind: "upstream" });
-      }
-      const all = generate ? generate(Date.now()) : Array.from({ length: 3 }, (_, i) => ({ id: i + 1, operacion: op.name, ...parameters }));
+      return run(connectionId, op, parameters, limit);
+    },
+    async runQuery(connectionId, query, parameters, limit = 50) {
       const conn = rows.get(connectionId);
-      if (conn) record(conn, true, "run", { operation: op.name });
-      const columns = [...new Set(all.flatMap((r) => Object.keys(r)))];
-      return { columns, rows: all.slice(0, limit), rowCount: all.length, truncated: all.length > limit };
+      if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
+      if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);
+      if (!(query.kind === "SQL" ? query.statement : query.path)?.trim()) throw new Error("The query has no text");
+      const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
+      if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
+      return run(connectionId, { name: query.title ?? "Consulta de pizarra", ...query }, parameters, limit);
     },
   };
 }

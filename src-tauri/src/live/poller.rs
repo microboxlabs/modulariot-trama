@@ -201,25 +201,29 @@ impl Transport for Poller {
                 every,
                 visible: false,
                 page: request.page_visible,
-                paused: false,
+                paused: true,
                 board: request.board.clone(),
             });
             cfg.every = cfg.every.min(every);
             cfg.visible |= q.visible;
+            cfg.paused &= q.paused;
         }
         let mut entries = lock(&self.inner.entries);
         entries.retain(|k, _| wanted.contains_key(k));
         let mut fresh = Vec::new();
-        for (key, mut cfg) in wanted {
+        for (key, cfg) in wanted {
             if let Some(e) = entries.get(&key) {
+                let was_paused = e.tx.borrow().paused;
                 e.tx.send_if_modified(|c| {
-                    cfg.paused = c.paused;
                     let differs = *c != cfg;
                     if differs {
                         *c = cfg;
                     }
                     differs
                 });
+                if was_paused != e.tx.borrow().paused {
+                    self.inner.sink.send(&view(&key, &lock(&e.shared), Some(&e.tx.borrow()), false));
+                }
                 continue;
             }
             let shared = Arc::new(Mutex::new(self.inner.from_cache(&key)));
@@ -235,13 +239,6 @@ impl Transport for Poller {
     fn refresh(&self, key: &str) {
         if let Some(e) = lock(&self.inner.entries).get(key) {
             e.refresh.notify_one();
-        }
-    }
-
-    fn pause(&self, key: &str, paused: bool) {
-        if let Some(e) = lock(&self.inner.entries).get(key) {
-            e.tx.send_modify(|c| c.paused = paused);
-            self.inner.sink.send(&view(key, &lock(&e.shared), Some(&e.tx.borrow()), false));
         }
     }
 

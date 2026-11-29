@@ -1,6 +1,7 @@
 //! Live queries of the open board: the native side runs each one on a
 //! schedule, keeps its last reading on disk and sends updates to the webview.
 //! The webview names queries by key; the same key on several nodes is one run.
+//! Pause is part of the watched set because the board document keeps it.
 
 pub mod cache;
 pub mod poller;
@@ -23,13 +24,58 @@ const ACTOR: &str = "Nodo vivo";
 const MAX_QUERIES: usize = 200;
 const MAX_KEY: usize = 4096;
 
+/// A declared parameter of a board query and the value the board binds to it.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Parameter {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+}
+
+/// A board query with its own text; the connection is a reference to one on this computer.
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Query {
     pub connection_id: String,
-    pub operation_id: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default)]
-    pub parameters: Map<String, Value>,
+    pub parameters: Vec<Parameter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+impl Query {
+    /// The query body of `Store::run_query` and the values to bind.
+    pub fn body(&self) -> (Value, Value) {
+        let mut body = Map::new();
+        body.insert("kind".into(), self.kind.clone().into());
+        if let Some(s) = &self.statement {
+            body.insert("statement".into(), s.clone().into());
+        }
+        if let Some(p) = &self.path {
+            body.insert("path".into(), p.clone().into());
+        }
+        if let Some(t) = &self.title {
+            body.insert("title".into(), t.clone().into());
+        }
+        let declared: Vec<Value> = self
+            .parameters
+            .iter()
+            .map(|p| serde_json::json!({ "name": p.name, "type": p.kind, "required": p.required }))
+            .collect();
+        body.insert("parameters".into(), declared.into());
+        let values: Map<String, Value> = self.parameters.iter().filter_map(|p| Some((p.name.clone(), p.value.clone()?))).collect();
+        (Value::Object(body), Value::Object(values))
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -39,8 +85,11 @@ pub struct Watched {
     #[serde(flatten)]
     pub query: Query,
     pub every_seconds: u64,
-    /// At least one node showing it is in the viewport.
+    /// Its query node or a view of it is in the viewport.
     pub visible: bool,
+    /// Kept in the board document.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
@@ -173,7 +222,6 @@ pub trait Transport: Send + Sync {
     /// Replaces the watched set and returns the state of keys that were not watched before.
     fn watch(&self, request: WatchRequest) -> Result<Vec<Update>, String>;
     fn refresh(&self, key: &str);
-    fn pause(&self, key: &str, paused: bool);
     /// The latest state with its reading, from memory or the cache.
     fn read(&self, key: &str) -> Option<Update>;
 }
@@ -191,8 +239,8 @@ pub fn check(request: &WatchRequest) -> Result<(), String> {
 pub async fn run_on(dashboard: &Dashboard, query: &Query, board: &BoardRef) -> Result<Reading, Error> {
     let client = dashboard.client(LOCAL).map_err(|e| Error::new(ErrorKind::Storage, e))?;
     let actor = Actor::agent(ACTOR, Some(board.title.clone()).filter(|t| !t.is_empty()));
-    let parameters = Value::Object(query.parameters.clone());
-    let result = client.run_operation(&query.connection_id, &query.operation_id, &parameters, &actor).await?;
+    let (body, values) = query.body();
+    let result = client.run_query(&query.connection_id, &body, &values, &actor).await?;
     let p = preview(result, MAX_ROWS);
     Ok(Reading { columns: p.columns, rows: p.rows, at: now(), row_count: p.row_count, truncated: p.truncated })
 }
@@ -242,11 +290,6 @@ pub fn live_watch(live: State<'_>, request: WatchRequest) -> Result<Vec<Update>,
 #[tauri::command]
 pub fn live_refresh(live: State<'_>, key: String) {
     live.0.refresh(&key);
-}
-
-#[tauri::command]
-pub fn live_pause(live: State<'_>, key: String, paused: bool) {
-    live.0.pause(&key, paused);
 }
 
 #[tauri::command]

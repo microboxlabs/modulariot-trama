@@ -1,5 +1,6 @@
 // The browser build has no native side: this stand-in runs queries against
 // the simulated server with the same rules as the native poller, without a cache.
+import { queryBody, valuesOf } from "../board/query";
 import { localServer } from "../dashboard/server";
 import type { LiveFailure, LiveStatus, LiveTransport, LiveUpdate, WatchedQuery } from "./client";
 
@@ -40,7 +41,7 @@ export function browserTransport(): LiveTransport {
     }
     let next: LiveUpdate;
     try {
-      const r = await localServer().runOperation(e.q.connectionId, e.q.operationId, e.q.parameters, 5000);
+      const r = await localServer().runQuery(e.q.connectionId, queryBody(e.q), valuesOf(e.q), 5000);
       const at = new Date().toISOString();
       const hash = JSON.stringify([r.columns, r.rows]);
       const changed = hash !== e.hash;
@@ -85,11 +86,11 @@ export function browserTransport(): LiveTransport {
       for (const q of request.queries) {
         const old = entries.get(q.key);
         if (old) {
-          Object.assign(old, { q, page: request.pageVisible });
-          old.state.everySeconds = Math.max(MIN_S, q.everySeconds);
+          Object.assign(old, { q, page: request.pageVisible, paused: q.paused });
+          old.state = { ...old.state, paused: q.paused, everySeconds: Math.max(MIN_S, q.everySeconds) };
         } else {
-          const state: LiveUpdate = { key: q.key, status: "cargando", paused: false, everySeconds: Math.max(MIN_S, q.everySeconds), origin: "none" };
-          entries.set(q.key, { q, page: request.pageVisible, paused: false, failures: 0, timer: 0, last: 0, state, hash: "" });
+          const state: LiveUpdate = { key: q.key, status: "cargando", paused: q.paused, everySeconds: Math.max(MIN_S, q.everySeconds), origin: "none" };
+          entries.set(q.key, { q, page: request.pageVisible, paused: q.paused, failures: 0, timer: 0, last: 0, state, hash: "" });
           fresh.push(state);
         }
         plan(q.key);
@@ -98,14 +99,6 @@ export function browserTransport(): LiveTransport {
     },
     async refresh(key) {
       await run(key);
-    },
-    async pause(key, paused) {
-      const e = entries.get(key);
-      if (!e) return;
-      e.paused = paused;
-      e.state = { ...e.state, paused };
-      emit({ ...e.state, reading: undefined });
-      plan(key);
     },
     async read(key) {
       return entries.get(key)?.state ?? null;
