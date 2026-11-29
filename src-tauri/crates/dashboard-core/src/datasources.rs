@@ -15,15 +15,17 @@ pub enum DataSourceKind {
     Mariadb,
     Sqlite,
     Bigquery,
+    Mapbox,
 }
 
-const KINDS: [DataSourceKind; 6] = [
+const KINDS: [DataSourceKind; 7] = [
     DataSourceKind::Postgrest,
     DataSourceKind::Postgresql,
     DataSourceKind::Mysql,
     DataSourceKind::Mariadb,
     DataSourceKind::Sqlite,
     DataSourceKind::Bigquery,
+    DataSourceKind::Mapbox,
 ];
 
 impl DataSourceKind {
@@ -35,6 +37,7 @@ impl DataSourceKind {
             DataSourceKind::Mariadb => "MARIADB",
             DataSourceKind::Sqlite => "SQLITE",
             DataSourceKind::Bigquery => "BIGQUERY",
+            DataSourceKind::Mapbox => "MAPBOX",
         }
     }
 
@@ -285,6 +288,12 @@ pub fn parse_input(body: &Value) -> Result<DataSourceInput> {
             }
             (target, None)
         }
+        DataSourceKind::Mapbox => {
+            if raw.get("settings").is_some_and(|s| !s.is_null()) || raw.get("target").is_some_and(|t| !t.is_null()) {
+                return Err(Error::invalid("A Mapbox connection takes neither \"target\" nor \"settings\""));
+            }
+            (crate::mapbox::TEST_URL.to_string(), None)
+        }
         _ => {
             let (target, settings) = parse_settings(kind, raw.get("settings"))?;
             (target, Some(settings))
@@ -320,6 +329,9 @@ mod tests {
         assert!(parse_input(&body("my-project.sales", "BIGQUERY")).is_ok());
         assert!(parse_input(&body("sales", "BIGQUERY")).is_ok());
         assert!(parse_input(&body("https://x", "BIGQUERY")).is_err());
+        let mapbox = parse_input(&json!({ "name": "Mapas", "type": "MAPBOX", "isActive": true })).unwrap();
+        assert_eq!(mapbox.target, crate::mapbox::TEST_URL);
+        assert!(parse_input(&body("https://api.mapbox.com", "MAPBOX")).is_err());
     }
 
     #[test]

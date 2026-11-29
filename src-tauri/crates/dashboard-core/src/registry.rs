@@ -152,6 +152,16 @@ pub const TYPES: &[TypeSpec] = &[
         operation: None,
     },
     TypeSpec {
+        id: "MAPBOX",
+        label: "Mapbox",
+        available: true,
+        fields: &[],
+        credentials: &[CredentialKind::ApiKeyQuery],
+        credential_required: true,
+        test: TestKind::HttpGet,
+        operation: None,
+    },
+    TypeSpec {
         id: "SQLSERVER",
         label: "Microsoft SQL Server",
         available: false,

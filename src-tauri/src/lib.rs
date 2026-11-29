@@ -115,6 +115,7 @@ pub fn run() {
             dashboard::dashboard_operation_run,
             dashboard::dashboard_query_run,
             dashboard::dashboard_connection_schema,
+            dashboard::mapbox_public_token,
             live::live_watch,
             live::live_refresh,
             live::live_read

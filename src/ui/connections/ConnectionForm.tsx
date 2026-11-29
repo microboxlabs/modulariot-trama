@@ -14,6 +14,7 @@ import {
 import { isDesktop } from "../../storage/storage";
 import { kindOf, sendsPlaintext, TLS_HINT, verifiesCertificate, type ConnectionType, type TypeField } from "../../connections/registry";
 import { testLine } from "../../connections/format";
+import { mapboxTokenProblem } from "../../connections/mapbox";
 import { CredentialFields, credentialFrom, message, type Fields } from "./CredentialForm";
 import { Gallery, kindItems } from "./Gallery";
 import { KindMark, ServiceMark, StatusIcon } from "./marks";
@@ -137,8 +138,10 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
       change = { mode: "use", ref: pick.ref };
       credential = { ref: pick.ref };
     } else {
-      const value = credentialFrom(newKind, secret);
+      const value = credentialFrom(newKind, secret, false, type.preset?.[newKind]);
       if (typeof value === "string") return value;
+      const problem = type.id === "MAPBOX" && value.kind === "API_KEY_QUERY" ? mapboxTokenProblem(value.value ?? "") : null;
+      if (problem) return problem;
       change = { mode: "set", value, name: `${kindOf(newKind).label} · ${name.trim() || type.label}` };
       credential = value;
     }
@@ -195,7 +198,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
       <div className="editor-head">
         <ServiceMark type={type.id} size={34} />
         <div className="editor-title">
-          <input className="conn-name" placeholder={`Nombre, por ejemplo ${type.id === "POSTGREST" ? "Flota" : "Ventas"}`} value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
+          <input className="conn-name" placeholder={`Nombre, por ejemplo ${type.id === "POSTGREST" ? "Flota" : type.id === "MAPBOX" ? "Mapas" : "Ventas"}`} value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
           <span className="app-sub">
             {type.label}
             {onChangeType && !existing && (
@@ -267,7 +270,8 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
           {pick.mode === "new" && (
             <>
               {accepted.length > 1 && <Gallery compact items={kindItems(accepted)} label="Tipo de credencial" selected={newKind} onPick={pickKind} />}
-              <CredentialFields kind={newKind} fields={secret} onChange={setSecret} />
+              {type.id === "MAPBOX" && <p className="conn-hint">Pega el token público (pk.…) de tu cuenta de Mapbox. Trama no acepta tokens secretos (sk.…). Los mapas de todas las pizarras usan esta conexión.</p>}
+              <CredentialFields kind={newKind} fields={secret} onChange={setSecret} preset={type.preset?.[newKind]} />
             </>
           )}
         </div>

@@ -32,6 +32,8 @@ export interface ConnectionType {
   operation?: "HTTP_GET" | "SQL";
   /** Words the gallery search also matches. */
   keywords: string;
+  /** Credential fields the type sets itself; the form does not ask for them. */
+  preset?: Partial<Record<CredentialKind, Record<string, string>>>;
 }
 
 const PG_TLS = ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"];
@@ -142,6 +144,17 @@ export const TYPES: ConnectionType[] = [
     credentials: ["SERVICE_ACCOUNT", "BEARER"],
     credentialRequired: true,
     keywords: "google gcp sql",
+  },
+  {
+    id: "MAPBOX",
+    label: "Mapbox",
+    available: true,
+    blurb: "Mapas con calles y satélite",
+    fields: [],
+    credentials: ["API_KEY_QUERY"],
+    credentialRequired: true,
+    keywords: "mapa mapas teselas satelite calles token",
+    preset: { API_KEY_QUERY: { param: "access_token" } },
   },
   { id: "SQLSERVER", label: "Microsoft SQL Server", available: false, blurb: "Próximamente", fields: [], credentials: LOGIN, credentialRequired: true, keywords: "mssql sql server azure" },
   { id: "MONGODB", label: "MongoDB", available: false, blurb: "Próximamente", fields: [], credentials: LOGIN, credentialRequired: true, keywords: "mongo nosql" },

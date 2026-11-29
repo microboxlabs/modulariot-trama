@@ -3,7 +3,7 @@
 import { isDesktop } from "../storage/storage";
 import { simulatedServer } from "./simulated";
 
-export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY";
+export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY" | "MAPBOX";
 
 export type CredentialInput =
   | { kind: "NONE" }

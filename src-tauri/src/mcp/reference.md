@@ -125,7 +125,7 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `graph` | entities and their relations (rows are links) | `source`*, `target`*, `value` (link weight), `category` (group of the source node) | `labels` (`auto`, `none`) | 520 × 400 |
 | `table` | the rows themselves, sorted, with changes flagged | `key` (row id), `value` (column the rules colour) | `columns` (list or null for all, at most 12), `sort` (column), `desc` (default true), `rules`, `formats`, `actions` (see below) | 520 × 320 |
 | `matrix` | hundreds to thousands of units at a glance: which are in trouble now; each unit keeps its cell, changed cells pulse | `key`* (one cell per unit), `state` (text such as "crítico", "aviso", "ok"), `value`, `category` (group band), `time` (latest row per key) | `rules` (states from `value`) | 520 × 340 |
-| `map` | units with a position (vehicles, sensors) that move between readings; schematic map, no tiles | `key`* (unit), `lat`*, `lon`* (decimal degrees), `time` (orders several rows of one unit into its path), `state` (text such as "en ruta", "detenido", "sin señal"), `value`, `heading` (degrees from north) | `trail` (past positions drawn, 0 to 30, default 10), `outline` (`auto` country outlines when the area spans about 200 km or more, `none`), `rules` (only to give states from `value` when there is no `state` column; omit it otherwise) | 560 × 380 |
+| `map` | units with a position (vehicles, sensors) that move between readings, on a schematic map or Mapbox tiles | `key`* (unit), `lat`*, `lon`* (decimal degrees), `time` (orders several rows of one unit into its path), `state` (text such as "en ruta", "detenido", "sin señal"), `value`, `heading` (degrees from north) | `trail` (past positions drawn, 0 to 30, default 10), `outline` (`auto` country outlines when the area spans about 200 km or more, `none`), `rules` (only to give states from `value` when there is no `state` column; omit it otherwise), `basemap` (`esquematico` default, `calles`, `satelite`, `satelite_calles`, `claro`, `oscuro`, `segun_tema` light or dark with the app theme), `traffic` (live traffic over a Mapbox basemap, default false) | 560 × 380 |
 | `horizon` | many series over time (10 to 60 sensors) in little height; spot which one rose and when | `time`*, `value`*, `series`* (one row each) | `bands` (2 to 4, default 3; each band is one more fold of the shared scale), `sort` (`name`, `value` = latest value first) | 520 × 340 |
 | `timeline` | what happened to each unit over the last hours: state intervals per lane (rows are state changes) | `key`* (one lane per unit), `time`* (start of the state), `end` (end time; without it a state lasts until the unit's next row, the last one until the reading), `state` (text such as "en ruta", "detenido", "crítico"), `value` (with `rules`) | `window` (`auto` all rows, `1h`, `6h`, `24h`), `sort` (`name`, `state` = critical first), `rules` | 560 × 320 |
 
@@ -187,11 +187,13 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert` | `SQL` |
 | `SQLITE` | a file the person picks | `SQL` |
 | `BIGQUERY` | `target`: `project.dataset` | none yet |
+| `MAPBOX` | nothing; one per computer, holds the public map token | none: it gives `map` views their `basemap` tiles |
 
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
 - `connection_list` shows `status`: `active`, `untested`, `failing` (see `lastError.stage`: `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `config`, `credential`) or `missing_credential`.
 - `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, tell the person to open Trama › Conexiones and pick or create it there.
 - `connection_test` checks the connection with its stored credential.
+- A `map` view with a `basemap` other than `esquematico` needs a `MAPBOX` connection in `connection_list`. Without one it draws the schematic map and asks the person for the token. The token never reaches you.
 
 ## Operations
 

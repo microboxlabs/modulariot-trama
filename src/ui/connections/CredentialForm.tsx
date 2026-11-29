@@ -13,10 +13,10 @@ export function message(e: unknown): string {
  * The credential body from typed fields, or a message about what is missing.
  * With `keeping`, empty secret fields keep the stored value.
  */
-export function credentialFrom(kind: CredentialKind, f: Fields, keeping = false): CredentialInput | string {
+export function credentialFrom(kind: CredentialKind, f: Fields, keeping = false, preset: Fields = {}): CredentialInput | string {
   const out: Record<string, string> = { kind };
   for (const field of kindOf(kind).fields) {
-    const raw = f[field.key] ?? "";
+    const raw = preset[field.key] ?? f[field.key] ?? "";
     const value = field.secret || field.multiline ? raw : raw.trim();
     if (value.trim() !== "") out[field.key] = value;
     else if (!field.optional && !(field.secret && keeping)) return `Falta «${field.label}».`;
@@ -24,7 +24,7 @@ export function credentialFrom(kind: CredentialKind, f: Fields, keeping = false)
   return out as unknown as CredentialInput;
 }
 
-export function CredentialFields({ kind, fields, onChange, saved, plain }: { kind: CredentialKind; fields: Fields; onChange: (f: Fields) => void; saved?: boolean; plain?: boolean }) {
+export function CredentialFields({ kind, fields, onChange, saved, plain, preset = {} }: { kind: CredentialKind; fields: Fields; onChange: (f: Fields) => void; saved?: boolean; plain?: boolean; preset?: Fields }) {
   const info = kindOf(kind);
   const [json, setJson] = useState("");
   const set = (key: string, v: string) => onChange({ ...fields, [key]: v });
@@ -48,7 +48,7 @@ export function CredentialFields({ kind, fields, onChange, saved, plain }: { kin
           />
         </label>
       )}
-      {info.fields.map((f) => (
+      {info.fields.filter((f) => !(f.key in preset)).map((f) => (
         <label key={f.key} className="conn-field">
           <span>
             {f.label}
