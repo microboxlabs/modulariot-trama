@@ -7,7 +7,7 @@ import type { LiveFailure, LiveStatus, LiveTransport, LiveUpdate, WatchedQuery }
 import { onSeed } from "./seed";
 
 const MIN_S = 10;
-/** Runs at once on one connection, as in the native poller. */
+/** Runs at once on a connection without a pool size, as in the native poller. */
 export const PER_CONNECTION = 2;
 
 interface Entry {
@@ -35,6 +35,12 @@ export function browserTransport(): LiveTransport {
   const entries = new Map<string, Entry>();
   const listeners = new Set<(u: LiveUpdate) => void>();
   const busy = new Map<string, number>();
+  const sizes = new Map<string, number>();
+  const learnSizes = () =>
+    Promise.resolve()
+      .then(() => localServer().listConnections())
+      .then((all) => all.forEach((c) => sizes.set(c.id, Number(c.settings?.poolMaxConnections ?? PER_CONNECTION))))
+      .catch(() => undefined);
   const line = new Map<string, (() => void)[]>();
   const emit = (u: LiveUpdate) => listeners.forEach((fn) => fn(u));
   const every = (e: Entry) => Math.max(MIN_S, e.q.everySeconds) * 1000 * Math.min(2 ** e.failures, 30);
@@ -45,15 +51,14 @@ export function browserTransport(): LiveTransport {
 
   const slot = async (key: string, e: Entry) => {
     const conn = e.q.connectionId;
-    if ((busy.get(conn) ?? 0) >= PER_CONNECTION) {
+    if ((busy.get(conn) ?? 0) >= (sizes.get(conn) ?? PER_CONNECTION)) {
       update(key, e, { queued: true });
       await new Promise<void>((go) => line.set(conn, [...(line.get(conn) ?? []), go]));
     }
     busy.set(conn, (busy.get(conn) ?? 0) + 1);
     return () => {
       busy.set(conn, (busy.get(conn) ?? 1) - 1);
-      const next = line.get(conn)?.shift();
-      next?.();
+      line.get(conn)?.shift()?.();
     };
   };
 
@@ -108,6 +113,7 @@ export function browserTransport(): LiveTransport {
 
   return {
     async watch(request) {
+      await learnSizes();
       const fresh: LiveUpdate[] = [];
       const keys = new Set(request.queries.map((q) => q.key));
       for (const [key, e] of entries) {

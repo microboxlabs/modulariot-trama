@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Connection, Credential } from "../dashboard/server";
-import { ago, connectionMatches, credentialMatches, eventLine, problemText, testLine } from "./format";
+import { ago, connectionMatches, credentialMatches, eventLine, poolLine, problemText, testLine } from "./format";
 
 const conn = (over: Partial<Connection>): Connection => ({
   id: "c",
@@ -49,5 +49,14 @@ describe("text", () => {
     const text = problemText({ at: "t", stage: "auth", message: "m", code: "28P01", detail: "password authentication failed" }, "Ventas");
     expect(text).toContain("Código: 28P01");
     expect(text).toContain("Etapa: Autenticación");
+  });
+});
+
+describe("poolLine", () => {
+  const base = { settings: { poolMaxConnections: 4, poolIdleSeconds: 60 } } as unknown as Connection;
+  it("says what is open, idle and waiting", () => {
+    expect(poolLine(base)).toBe("ninguna abierta · máximo 4 · se cierran tras 60 s sin uso");
+    expect(poolLine({ ...base, pool: { inUse: 2, idle: 1, max: 4, waiting: 3 } })).toBe("2 en uso · 1 inactiva · máximo 4 · 3 en espera");
+    expect(poolLine({ ...base, pool: { inUse: 0, idle: 2, max: 4, waiting: 0 } })).toBe("0 en uso · 2 inactivas · máximo 4");
   });
 });

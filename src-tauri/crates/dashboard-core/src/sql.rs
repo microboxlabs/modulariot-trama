@@ -1,6 +1,6 @@
-//! SQL operations. PostgreSQL, MySQL and MariaDB through sqlx on a fresh
-//! connection per call inside a read-only transaction; SQLite through
-//! rusqlite opened read-only. Parameters are driver binds, never text.
+//! SQL operations. PostgreSQL, MySQL and MariaDB through sqlx, on a pooled
+//! connection (a one-off one for tests) inside a read-only transaction;
+//! SQLite through rusqlite opened read-only. Parameters are driver binds, never text.
 //!
 //! Values: integers and floats are JSON numbers; NUMERIC/DECIMAL are strings
 //! (exact); dates and times are ISO-8601 strings (`TIMESTAMPTZ` in UTC with
@@ -12,9 +12,13 @@ use crate::error::{Error, ErrorKind, Result, Stage};
 use crate::run::{limit, timed_out, validate_rows_from, QueryResult, RunLimits, MAX_COLUMNS};
 use futures_util::TryStreamExt;
 use serde_json::{Map, Value};
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode, PgTypeKind};
-use sqlx::{Column, ConnectOptions, Connection, Row, TypeInfo, ValueRef};
+use crate::pool::{Pool, Waiting};
+use sqlx::mysql::{MySql, MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
+use sqlx::pool::PoolConnection;
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode, PgTypeKind, Postgres};
+use sqlx::{Column, ConnectOptions, Connection, Row, Transaction, TypeInfo, ValueRef};
+use std::sync::atomic::AtomicU32;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +105,7 @@ fn classify(e: sqlx::Error, secrets: &[&str], connecting: bool) -> Error {
     }
 }
 
-fn pg_options(ep: &Endpoint, login: &Login) -> Result<PgConnectOptions> {
+pub(crate) fn pg_options(ep: &Endpoint, login: &Login) -> Result<PgConnectOptions> {
     if std::env::var_os("PGHOSTADDR").is_some() {
         return Err(Error::invalid("PGHOSTADDR is set in Trama's environment and would change the host; unset it").at(Stage::Config));
     }
@@ -129,7 +133,7 @@ fn pg_options(ep: &Endpoint, login: &Login) -> Result<PgConnectOptions> {
     Ok(o.disable_statement_logging())
 }
 
-fn mysql_options(ep: &Endpoint, login: &Login) -> MySqlConnectOptions {
+pub(crate) fn mysql_options(ep: &Endpoint, login: &Login) -> MySqlConnectOptions {
     let mode = match ep.tls {
         Tls::Disable => MySqlSslMode::Disabled,
         Tls::Allow | Tls::Prefer => MySqlSslMode::Preferred,
@@ -277,101 +281,146 @@ macro_rules! bind_all {
     }};
 }
 
-async fn pg_begin(conn: &mut PgConnection, timeout: Duration, secrets: &[&str]) -> Result<()> {
-    sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
+async fn pg_begin<'c>(conn: &'c mut PgConnection, timeout: Duration, secrets: &[&str]) -> Result<Transaction<'c, Postgres>> {
+    let mut tx = conn.begin_with("START TRANSACTION READ ONLY").await.map_err(|e| classify(e, secrets, false))?;
     let ms = timeout.as_millis();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET LOCAL statement_timeout = {ms}"))).execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
-    Ok(())
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET LOCAL statement_timeout = {ms}"))).execute(&mut *tx).await.map_err(|e| classify(e, secrets, false))?;
+    Ok(tx)
 }
 
-async fn mysql_begin(engine: Engine, conn: &mut MySqlConnection, timeout: Duration, secrets: &[&str]) -> Result<()> {
+/// Session settings are set on every use, so a pooled connection carries none from a previous run.
+async fn mysql_begin<'c>(engine: Engine, conn: &'c mut MySqlConnection, timeout: Duration, secrets: &[&str]) -> Result<Transaction<'c, MySql>> {
     sqlx::raw_sql("SET SESSION TRANSACTION READ ONLY").execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
     let limit = match engine {
         Engine::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64()),
         _ => format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
     };
     let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(limit)).execute(&mut *conn).await;
-    sqlx::raw_sql("START TRANSACTION READ ONLY").execute(&mut *conn).await.map_err(|e| classify(e, secrets, false))?;
-    Ok(())
+    conn.begin_with("START TRANSACTION READ ONLY").await.map_err(|e| classify(e, secrets, false))
 }
 
-async fn pg_run(ep: &Endpoint, login: &Login<'_>, st: Option<&Statement>, limits: &RunLimits) -> Result<QueryResult> {
-    let secrets = [login.password];
-    let options = pg_options(ep, login)?;
-    let mut conn = PgConnection::connect_with(&options).await.map_err(|e| classify(e, &secrets, true))?;
-    let result = async {
-        pg_begin(&mut conn, limits.timeout, &secrets).await?;
-        let Some(st) = st else {
-            sqlx::raw_sql("SELECT 1").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+macro_rules! read_rows {
+    ($conn:expr, $st:expr, $limits:expr, $secrets:expr, $value:path) => {{
+        let Some(st) = $st else {
+            sqlx::raw_sql("SELECT 1").execute(&mut **$conn).await.map_err(|e| classify(e, $secrets, false))?;
             return Ok(QueryResult { rows: vec![] });
         };
         let q = bind_all!(sqlx::query(sqlx::AssertSqlSafe(st.text.clone())), &st.values);
-        let mut stream = q.fetch(&mut conn);
+        let mut stream = q.fetch(&mut **$conn);
         let (mut rows, mut bytes) = (Vec::new(), 0usize);
-        while let Some(row) = stream.try_next().await.map_err(|e| classify(e, &secrets, false))? {
+        while let Some(row) = stream.try_next().await.map_err(|e| classify(e, $secrets, false))? {
             let columns = row.columns();
             if columns.len() > MAX_COLUMNS {
                 return Err(limit(format!("A row has more than {MAX_COLUMNS} columns")));
             }
             let mut out = Map::new();
             for c in columns {
-                add_column(&mut out, c.name(), pg_value(&row, c.ordinal(), c.name())?)?;
+                add_column(&mut out, c.name(), $value(&row, c.ordinal(), c.name())?)?;
             }
-            push_row(&mut rows, &mut bytes, out, limits)?;
+            push_row(&mut rows, &mut bytes, out, $limits)?;
         }
         drop(stream);
-        validate_rows_from(Value::Array(rows), limits, "The statement")
-    }
-    .await;
-    let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
-    let _ = conn.close().await;
+        validate_rows_from(Value::Array(rows), $limits, "The statement")
+    }};
+}
+
+async fn pg_rows(tx: &mut Transaction<'_, Postgres>, st: Option<&Statement>, limits: &RunLimits, secrets: &[&str]) -> Result<QueryResult> {
+    read_rows!(tx, st, limits, secrets, pg_value)
+}
+
+async fn mysql_rows(tx: &mut Transaction<'_, MySql>, st: Option<&Statement>, limits: &RunLimits, secrets: &[&str]) -> Result<QueryResult> {
+    read_rows!(tx, st, limits, secrets, mysql_value)
+}
+
+/// Reads in a read-only transaction that is always rolled back; a dropped future rolls back on the connection's next use.
+async fn pg_work(conn: &mut PgConnection, st: Option<&Statement>, limits: &RunLimits, secrets: &[&str]) -> Result<QueryResult> {
+    let mut tx = pg_begin(conn, limits.timeout, secrets).await?;
+    let result = pg_rows(&mut tx, st, limits, secrets).await;
+    let _ = tx.rollback().await;
     result
 }
 
-async fn mysql_run(engine: Engine, ep: &Endpoint, login: &Login<'_>, st: Option<&Statement>, limits: &RunLimits) -> Result<QueryResult> {
-    let secrets = [login.password];
-    let mut conn = MySqlConnection::connect_with(&mysql_options(ep, login)).await.map_err(|e| classify(e, &secrets, true))?;
-    let result = async {
-        mysql_begin(engine, &mut conn, limits.timeout, &secrets).await?;
-        let Some(st) = st else {
-            sqlx::raw_sql("SELECT 1").execute(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
-            return Ok(QueryResult { rows: vec![] });
-        };
-        let q = bind_all!(sqlx::query(sqlx::AssertSqlSafe(st.text.clone())), &st.values);
-        let mut stream = q.fetch(&mut conn);
-        let (mut rows, mut bytes) = (Vec::new(), 0usize);
-        while let Some(row) = stream.try_next().await.map_err(|e| classify(e, &secrets, false))? {
-            let columns = row.columns();
-            if columns.len() > MAX_COLUMNS {
-                return Err(limit(format!("A row has more than {MAX_COLUMNS} columns")));
-            }
-            let mut out = Map::new();
-            for c in columns {
-                add_column(&mut out, c.name(), mysql_value(&row, c.ordinal(), c.name())?)?;
-            }
-            push_row(&mut rows, &mut bytes, out, limits)?;
-        }
-        drop(stream);
-        validate_rows_from(Value::Array(rows), limits, "The statement")
-    }
-    .await;
-    let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
-    let _ = conn.close().await;
+async fn mysql_work(engine: Engine, conn: &mut MySqlConnection, st: Option<&Statement>, limits: &RunLimits, secrets: &[&str]) -> Result<QueryResult> {
+    let mut tx = mysql_begin(engine, conn, limits.timeout, secrets).await?;
+    let result = mysql_rows(&mut tx, st, limits, secrets).await;
+    let _ = tx.rollback().await;
     result
 }
 
-/// Runs `st` (or only connects and checks when `None`) within `limits.timeout`.
+/// Connects on a connection of its own, runs `st` (or only checks when `None`) and closes, within `limits.timeout`.
 pub async fn run(engine: Engine, ep: &Endpoint, login: &Login<'_>, st: Option<&Statement>, limits: &RunLimits) -> Result<QueryResult> {
     crate::test_connection::lookup(&ep.host, ep.port, limits.timeout).await?;
+    let secrets = [login.password];
     let work = async {
         match engine {
-            Engine::Postgres => pg_run(ep, login, st, limits).await,
-            Engine::Mysql | Engine::Mariadb => mysql_run(engine, ep, login, st, limits).await,
+            Engine::Postgres => {
+                let mut conn = PgConnection::connect_with(&pg_options(ep, login)?).await.map_err(|e| classify(e, &secrets, true))?;
+                let result = pg_work(&mut conn, st, limits, &secrets).await;
+                let _ = conn.close().await;
+                result
+            }
+            Engine::Mysql | Engine::Mariadb => {
+                let mut conn = MySqlConnection::connect_with(&mysql_options(ep, login)).await.map_err(|e| classify(e, &secrets, true))?;
+                let result = mysql_work(engine, &mut conn, st, limits, &secrets).await;
+                let _ = conn.close().await;
+                result
+            }
         }
     };
     match tokio::time::timeout(limits.timeout + CONNECT_GRACE, work).await {
         Ok(r) => r.map_err(|e| server_timeout(e, limits.timeout)),
         Err(_) => Err(timed_out("The database", limits.timeout)),
+    }
+}
+
+/// A connection of `pool`, waiting at most the pool's acquire timeout. A full pool is `Busy`.
+async fn acquire<DB: sqlx::Database>(pool: &sqlx::Pool<DB>, waiting: &Arc<AtomicU32>, secrets: &[&str]) -> Result<PoolConnection<DB>> {
+    let got = {
+        let _waiting = Waiting::new(waiting);
+        pool.acquire().await
+    };
+    match got {
+        Ok(c) => Ok(c),
+        Err(sqlx::Error::PoolTimedOut) => {
+            let (max, secs) = (pool.options().get_max_connections(), pool.options().get_acquire_timeout().as_secs());
+            if pool.size() >= max && pool.num_idle() == 0 {
+                Err(Error::new(ErrorKind::Busy, format!("All {max} connections of the pool stayed in use for {secs} seconds; raise the pool size or try again")))
+            } else {
+                Err(Error::new(ErrorKind::Upstream, format!("Could not open a connection to the database within {secs} seconds")).at(Stage::Tcp))
+            }
+        }
+        Err(e) => Err(classify(e, secrets, true)),
+    }
+}
+
+/// The run's result; the connection goes back to the pool only after a clean end or an error the engine reported.
+fn settle<DB: sqlx::Database, T>(mut conn: PoolConnection<DB>, outcome: std::result::Result<Result<T>, tokio::time::error::Elapsed>, timeout: Duration) -> Result<T> {
+    let result = match outcome {
+        Ok(r) => r.map_err(|e| server_timeout(e, timeout)),
+        Err(_) => Err(timed_out("The database", timeout)),
+    };
+    if result.as_ref().is_err_and(|e| e.code.is_none()) {
+        conn.close_on_drop();
+    }
+    result
+}
+
+/// Runs `st` on a connection of `pool` within `limits.timeout`, after the wait for a free one.
+pub(crate) async fn run_pooled(pool: &Pool, waiting: &Arc<AtomicU32>, ep: &Endpoint, password: &str, st: &Statement, limits: &RunLimits) -> Result<QueryResult> {
+    crate::test_connection::lookup(&ep.host, ep.port, limits.timeout).await?;
+    let secrets = [password];
+    let budget = limits.timeout + CONNECT_GRACE;
+    match pool {
+        Pool::Pg(p) => {
+            let mut conn = acquire(p, waiting, &secrets).await?;
+            let outcome = tokio::time::timeout(budget, pg_work(&mut conn, Some(st), limits, &secrets)).await;
+            settle(conn, outcome, limits.timeout)
+        }
+        Pool::My(engine, p) => {
+            let mut conn = acquire(p, waiting, &secrets).await?;
+            let outcome = tokio::time::timeout(budget, mysql_work(*engine, &mut conn, Some(st), limits, &secrets)).await;
+            settle(conn, outcome, limits.timeout)
+        }
     }
 }
 
@@ -427,45 +476,46 @@ const SQLITE_CATALOG: &str = "SELECT 'main', s.name, CASE s.type WHEN 'view' THE
  ORDER BY s.name, p.cid
  LIMIT ?1";
 
-/// Reads up to `max_rows` catalog rows in a read-only transaction within `timeout`.
-pub(crate) async fn catalog(engine: Engine, ep: &Endpoint, login: &Login<'_>, max_rows: usize, timeout: Duration) -> Result<Catalog> {
+/// Reads up to `max_rows` catalog rows on a connection of `pool`, in a read-only transaction, within `timeout`.
+pub(crate) async fn catalog(pool: &Pool, waiting: &Arc<AtomicU32>, ep: &Endpoint, password: &str, max_rows: usize, timeout: Duration) -> Result<Catalog> {
     crate::test_connection::lookup(&ep.host, ep.port, timeout).await?;
-    let secrets = [login.password];
+    let secrets = [password];
     let n = i64::try_from(max_rows).unwrap_or(i64::MAX);
-    let work = async {
-        match engine {
-            Engine::Postgres => {
-                let mut conn = PgConnection::connect_with(&pg_options(ep, login)?).await.map_err(|e| classify(e, &secrets, true))?;
+    let budget = timeout + CONNECT_GRACE;
+    match pool {
+        Pool::Pg(p) => {
+            let mut conn = acquire(p, waiting, &secrets).await?;
+            let work = async {
+                let mut tx = pg_begin(&mut conn, timeout, &secrets).await?;
                 let result = async {
-                    pg_begin(&mut conn, timeout, &secrets).await?;
-                    let default_schema: Option<String> = sqlx::query_scalar("SELECT current_schema()::text").fetch_one(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
-                    let raw: Vec<RawRow> = sqlx::query_as(PG_CATALOG).bind(n).fetch_all(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
+                    let default_schema: Option<String> = sqlx::query_scalar("SELECT current_schema()::text").fetch_one(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
+                    let raw: Vec<RawRow> = sqlx::query_as(PG_CATALOG).bind(n).fetch_all(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
                     Ok(Catalog { default_schema, rows: catalog_rows(raw) })
                 }
                 .await;
-                let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
-                let _ = conn.close().await;
+                let _ = tx.rollback().await;
                 result
-            }
-            Engine::Mysql | Engine::Mariadb => {
-                let mut conn = MySqlConnection::connect_with(&mysql_options(ep, login)).await.map_err(|e| classify(e, &secrets, true))?;
-                let result = async {
-                    mysql_begin(engine, &mut conn, timeout, &secrets).await?;
-                    let default_schema: Option<String> =
-                        sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)").fetch_one(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
-                    let raw: Vec<RawRow> = sqlx::query_as(MYSQL_CATALOG).bind(n).fetch_all(&mut conn).await.map_err(|e| classify(e, &secrets, false))?;
-                    Ok(Catalog { default_schema, rows: catalog_rows(raw) })
-                }
-                .await;
-                let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
-                let _ = conn.close().await;
-                result
-            }
+            };
+            let outcome = tokio::time::timeout(budget, work).await;
+            settle(conn, outcome, timeout)
         }
-    };
-    match tokio::time::timeout(timeout + CONNECT_GRACE, work).await {
-        Ok(r) => r.map_err(|e| server_timeout(e, timeout)),
-        Err(_) => Err(timed_out("The database", timeout)),
+        Pool::My(engine, p) => {
+            let mut conn = acquire(p, waiting, &secrets).await?;
+            let work = async {
+                let mut tx = mysql_begin(*engine, &mut conn, timeout, &secrets).await?;
+                let result = async {
+                    let default_schema: Option<String> =
+                        sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)").fetch_one(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
+                    let raw: Vec<RawRow> = sqlx::query_as(MYSQL_CATALOG).bind(n).fetch_all(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
+                    Ok(Catalog { default_schema, rows: catalog_rows(raw) })
+                }
+                .await;
+                let _ = tx.rollback().await;
+                result
+            };
+            let outcome = tokio::time::timeout(budget, work).await;
+            settle(conn, outcome, timeout)
+        }
     }
 }
 

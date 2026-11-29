@@ -21,6 +21,10 @@ impl Source for Direct {
         let (d, q, b) = (self.0.clone(), query.clone(), board.clone());
         Box::pin(async move { run_on(&d, &q, &b, limits).await })
     }
+
+    fn concurrency(&self, connection_id: &str) -> usize {
+        self.0.client("local").unwrap().concurrency(connection_id)
+    }
 }
 
 #[derive(Default)]
@@ -553,4 +557,78 @@ async fn postgres_statement_stops_at_its_own_limit_and_leaves_no_backend() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(pg.value("select count(*) from pg_stat_activity where application_name = 'Trama' and query like '%pg_sleep(30)%'"), "0", "the server ended the statement");
     drop(poller);
+}
+
+/// Backends Trama has open on the cluster, by state.
+fn backends(pg: &Cluster) -> Vec<(String, String)> {
+    let out = pg.value("select string_agg(pid || ':' || state, ',' order by pid) from pg_stat_activity where application_name = 'Trama'");
+    out.split(',').filter(|s| !s.is_empty()).filter_map(|s| s.split_once(':')).map(|(p, st)| (p.to_string(), st.to_string())).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_runs_reuse_a_pool_of_the_connection_size() {
+    if !live_pg() {
+        return;
+    }
+    let dir = temp("pgpool");
+    let pg = Cluster::start(&dir);
+    let credential = CredentialChange::Set { value: json!({ "kind": "USERNAME_PASSWORD", "username": "trama_test", "password": "throwaway-not-checked" }), name: None };
+    let settings = json!({ "host": "127.0.0.1", "port": pg.port, "database": "postgres", "tls": "disable", "poolMaxConnections": 2, "poolIdleSeconds": 10 });
+    let state = store(&dir);
+    let conn = connection(&state, "POSTGRESQL", settings, credential);
+    let client = state.client("local").unwrap();
+    let sink = Arc::new(Collect::default());
+    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let q = |n: u32| sql(&conn, &format!("select {n} as v, pg_sleep(0.4)::text as z"));
+    let (a, b, c, d) = (q(1), q(2), q(3), q(4));
+    poller.watch(many(&[("a", &a), ("b", &b), ("c", &c), ("d", &d)], None)).unwrap();
+    sink.until(0, "a queued run", |u| u.queued).await;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut most = 0;
+    for _ in 0..30 {
+        let now = backends(&pg);
+        most = most.max(now.len());
+        seen.extend(now.into_iter().map(|(pid, _)| pid));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for key in ["a", "b", "c", "d"] {
+        sink.until(0, "every query live", |u| u.key == key && u.status == Status::Vivo).await;
+    }
+    eprintln!("pool: at most {most} backends at once, {} distinct over 3 s of polls", seen.len());
+    assert!(most <= 2, "never more than the pool size: {most}");
+    assert_eq!(seen.len(), 2, "the same two connections serve every poll: {seen:?}");
+    let pool = client.pool_state(&conn).unwrap();
+    assert_eq!(pool.max, 2);
+
+    let slow = sql(&conn, "select pg_sleep(30)::text as z");
+    poller.watch(many(&[("slow", &slow)], Some(5))).unwrap();
+    let failed = sink.until(0, "the timeout", |u| u.key == "slow" && u.status == Status::Error).await;
+    assert_eq!(failed.error.unwrap().engine_code.as_deref(), Some("57014"));
+    poller.watch(many(&[], None)).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let after = backends(&pg);
+    eprintln!("after the timeout: {after:?}");
+    assert!(after.iter().all(|(_, st)| st == "idle"), "no backend left in a transaction: {after:?}");
+
+    let ds = client.datasource(&conn).unwrap().unwrap();
+    let before: Vec<String> = after.into_iter().map(|(p, _)| p).collect();
+    client.put_credential(ds.credential_ref.as_deref().unwrap(), &json!({ "kind": "USERNAME_PASSWORD", "username": "trama_test", "password": "another-throwaway" }), &Actor::person()).unwrap();
+    assert!(client.pool_state(&conn).is_none(), "an edited credential drops the pool");
+    let mark = sink.len();
+    poller.watch(many(&[("a", &a)], None)).unwrap();
+    sink.until(mark, "a run on the new pool", |u| u.key == "a" && u.status == Status::Vivo && u.running_since.is_none()).await;
+    poller.watch(many(&[], None)).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let rebuilt: Vec<String> = backends(&pg).into_iter().map(|(p, _)| p).collect();
+    eprintln!("before the edit {before:?}, after {rebuilt:?}");
+    assert!(!rebuilt.is_empty() && rebuilt.iter().all(|p| !before.contains(p)), "the old connections closed and new ones opened");
+
+    let started = std::time::Instant::now();
+    while !backends(&pg).is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(30), "idle connections close: {:?}", backends(&pg));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    eprintln!("idle connections closed {:?} after the last run", started.elapsed());
+    drop(poller);
+    let _ = std::fs::remove_dir_all(&dir);
 }

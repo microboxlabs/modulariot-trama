@@ -77,6 +77,13 @@ impl Local {
         Ok(client::DashboardClient::new(slot.clone().expect("opened above"), TENANT, "local"))
     }
 
+    /// The client of the store when it is already open; never opens it.
+    pub fn opened(&self) -> Result<client::DashboardClient, String> {
+        let slot = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let store = slot.clone().ok_or("The store is not open")?;
+        Ok(client::DashboardClient::new(store, TENANT, "local"))
+    }
+
     /// The folder of the local store, which SQLite connections may not open.
     pub fn guard(&self) -> Guard {
         #[cfg(test)]

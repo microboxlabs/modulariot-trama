@@ -185,13 +185,14 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | Type | Where | Operations |
 |---|---|---|
 | `POSTGREST` | `target`: https base URL of a PostgREST API | `HTTP_GET` |
-| `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert` | `SQL` |
+| `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert`, pool fields | `SQL` |
 | `SQLITE` | a file the person picks | `SQL` |
 | `BIGQUERY` | `target`: `project.dataset` | none yet |
 | `MAPBOX` | nothing; one per computer, holds the public map token | none: it gives `map` views their `basemap` tiles |
 
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
 - `connection_list` shows `status`: `active`, `untested`, `failing` (see `lastError.stage`: `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `config`, `credential`) or `missing_credential`.
+- Each database connection has its own pool of connections. `settings` may set `poolMaxConnections` (1 to 16, default 2: also how many board queries run at once on it; the others wait as `queued`), `poolAcquireSeconds` (1 to 120, default 10), `poolIdleSeconds` (10 to 3600, default 60) and `poolLifetimeSeconds` (60 to 86400, default 1800). Keep the defaults unless the person asks. `connection_list` shows `pool`: `inUse`, `idle`, `max`, `waiting`.
 - `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, tell the person to open Trama › Conexiones and pick or create it there.
 - `connection_test` checks the connection with its stored credential.
 - A `map` view with a `basemap` other than `esquematico` needs a `MAPBOX` connection in `connection_list`. Without one it draws the schematic map and asks the person for the token. The token never reaches you.
@@ -237,4 +238,4 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Ask the person to fix it in Trama › Conexiones. |
 | `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text, `position` (PostgreSQL) the 1-based character in the statement where it failed. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
 | `limit_exceeded` | The answer passed a time, row, size or column limit. | Narrow the operation with parameters or a `select` const. |
-| `busy` | 8 operations are already running. | Retry in a moment. |
+| `busy` | 8 operations are already running, or every connection of the pool stayed in use. | Retry in a moment, or raise `poolMaxConnections` if the person agrees. |

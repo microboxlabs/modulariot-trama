@@ -392,7 +392,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "connection_list",
-            "List the person's data connections: id, name, type, target (URL without query string, host:port/database or file path), settings, status (active, untested, failing, missing_credential), origin, the credential it uses (ref, name, kind), use count, last use, last test and the last error with its stage. Never includes secrets.",
+            "List the person's data connections: id, name, type, target (URL without query string, host:port/database or file path), settings (pool settings included), pool (connections inUse, idle, max and waiting, once it ran), status (active, untested, failing, missing_credential), origin, the credential it uses (ref, name, kind), use count, last use, last test and the last error with its stage. Never includes secrets.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             true,
         ),
@@ -407,13 +407,17 @@ pub fn all() -> Vec<Tool> {
                     "target": { "type": "string", "description": "POSTGREST: https base URL without user:password@ or query string. BIGQUERY: project.dataset. Not used by database types." },
                     "settings": {
                         "type": "object",
-                        "description": "Database types: host, port (default 5432 or 3306), database (required for POSTGRESQL), tls and caCert. tls is the engine's mode: POSTGRESQL disable, allow, prefer, require, verify-ca or verify-full (default); MYSQL and MARIADB disabled, preferred, required, verify-ca or verify-identity (default). disable, allow, prefer, disabled and preferred can send the password unencrypted to a remote host. caCert is an absolute path to a PEM file of CA certificates for the verify modes.",
+                        "description": "Database types: host, port (default 5432 or 3306), database (required for POSTGRESQL), tls and caCert. tls is the engine's mode: POSTGRESQL disable, allow, prefer, require, verify-ca or verify-full (default); MYSQL and MARIADB disabled, preferred, required, verify-ca or verify-identity (default). disable, allow, prefer, disabled and preferred can send the password unencrypted to a remote host. caCert is an absolute path to a PEM file of CA certificates for the verify modes. Pool: poolMaxConnections (1 to 16, default 2) connections at most, which is also how many board queries run at once on it; poolAcquireSeconds (1 to 120, default 10) wait for a free connection; poolIdleSeconds (10 to 3600, default 60) close an unused connection; poolLifetimeSeconds (60 to 86400, default 1800) replace a connection. Keep the defaults unless the person asks; raise poolMaxConnections only for a server that allows it.",
                         "properties": {
                             "host": { "type": "string" },
                             "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
                             "database": { "type": "string" },
                             "tls": { "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full", "disabled", "preferred", "required", "verify-identity"] },
-                            "caCert": { "type": "string" }
+                            "caCert": { "type": "string" },
+                            "poolMaxConnections": { "type": "integer", "minimum": 1, "maximum": 16 },
+                            "poolAcquireSeconds": { "type": "integer", "minimum": 1, "maximum": 120 },
+                            "poolIdleSeconds": { "type": "integer", "minimum": 10, "maximum": 3600 },
+                            "poolLifetimeSeconds": { "type": "integer", "minimum": 60, "maximum": 86400 }
                         },
                         "additionalProperties": false
                     },

@@ -13,6 +13,7 @@ mod net;
 mod oauth;
 pub mod operations;
 mod parse;
+mod pool;
 pub mod registry;
 mod run;
 pub mod schema;
@@ -22,12 +23,13 @@ mod test_connection;
 
 pub use audit::{Actor, Event, EventKind, Health, Problem, State, Subject};
 pub use credentials::{CredentialKind, CredentialSummary};
-pub use datasources::{DataSource, DataSourceKind};
+pub use datasources::{DataSource, DataSourceKind, PoolSettings};
+pub use pool::PoolState;
 pub use error::{Error, ErrorKind, Stage};
 pub use operations::{Operation, OperationKind, ParameterType};
 pub use schema::Schema;
 pub use run::{QueryResult, RunLimits, MAX_BYTES, MAX_COLUMNS, DEFAULT_TIMEOUT, MAX_CONCURRENT, MAX_ROWS, MAX_TIMEOUT};
-pub use store::{Store, MIN_KEY_LENGTH};
+pub use store::{Store, DEFAULT_CONCURRENCY, MIN_KEY_LENGTH};
 pub use test_connection::ConnectionTest;
 
 pub(crate) fn now() -> String {

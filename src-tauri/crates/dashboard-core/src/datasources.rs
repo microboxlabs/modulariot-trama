@@ -5,6 +5,7 @@ use crate::registry::{self, FieldDefault, FieldType};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::net::IpAddr;
+use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "UPPERCASE")]
@@ -163,9 +164,32 @@ impl DataSource {
         })
     }
 
+    /// The pool settings, with defaults for connections saved before they existed.
+    pub fn pool_settings(&self) -> PoolSettings {
+        let get = |(key, default, min, max): (&str, u32, u32, u32)| {
+            self.settings.as_ref().and_then(|s| s.get(key)).and_then(Value::as_u64).map_or(default, |n| n.clamp(u64::from(min), u64::from(max)) as u32)
+        };
+        let secs = |f| Duration::from_secs(u64::from(get(f)));
+        PoolSettings { max: get(registry::POOL_MAX), acquire: secs(registry::POOL_ACQUIRE), idle: secs(registry::POOL_IDLE), lifetime: secs(registry::POOL_LIFETIME) }
+    }
+
+    /// PostgreSQL, MySQL and MariaDB connections run through a pool.
+    pub fn pooled(&self) -> bool {
+        matches!(self.kind, DataSourceKind::Postgresql | DataSourceKind::Mysql | DataSourceKind::Mariadb)
+    }
+
     pub fn sqlite_path(&self) -> Option<&str> {
         self.settings.as_ref()?.get("path")?.as_str()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PoolSettings {
+    pub max: u32,
+    /// Longest wait for a free connection, connecting included.
+    pub acquire: Duration,
+    pub idle: Duration,
+    pub lifetime: Duration,
 }
 
 /// `project.dataset`, or `dataset` alone when the credential names the project.
@@ -223,6 +247,7 @@ fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, 
         let value = match (given.get(field.key), field.default) {
             (None | Some(Value::Null), Some(FieldDefault::Port(p))) => Value::from(p),
             (None | Some(Value::Null), Some(FieldDefault::Text(t))) => Value::from(t),
+            (None | Some(Value::Null), Some(FieldDefault::Integer(n))) => Value::from(n),
             (None | Some(Value::Null), None) if field.required => return Err(Error::invalid(format!("\"{}\" is required", field.key))),
             (None | Some(Value::Null), None) => continue,
             (Some(v), _) => v.clone(),
@@ -232,6 +257,7 @@ fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, 
             FieldType::Host => value.as_str().is_some_and(host_ok),
             FieldType::Choice => value.as_str().is_some_and(|s| field.choices.contains(&s)),
             FieldType::Path => value.as_str().is_some_and(|s| std::path::Path::new(s).is_absolute() && !s.contains('\0') && s.len() <= 4096),
+            FieldType::Integer => value.as_u64().is_some_and(|n| n >= u64::from(field.min.unwrap_or(0)) && n <= u64::from(field.max.unwrap_or(u32::MAX))),
             _ => value.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 128 && !s.contains('\0')),
         };
         if !ok {
@@ -240,6 +266,7 @@ fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, 
                 FieldType::Host => "a host name or IP address, without scheme, user or path".to_string(),
                 FieldType::Choice => format!("one of {}", field.choices.join(", ")),
                 FieldType::Path => "an absolute file path".to_string(),
+                FieldType::Integer => format!("a whole number from {} to {}", field.min.unwrap_or(0), field.max.unwrap_or(u32::MAX)),
                 _ => "a non-empty string of at most 128 characters".to_string(),
             };
             return Err(Error::invalid(format!("\"{}\" for {} must be {what}", field.key, spec.label)));
@@ -380,13 +407,27 @@ mod tests {
         assert_eq!(stored(DataSourceKind::Mysql, "require").endpoint().unwrap().tls, Tls::Require);
         assert_eq!(stored(DataSourceKind::Mariadb, "disable").endpoint().unwrap().tls, Tls::Disable);
         assert_eq!(stored(DataSourceKind::Postgresql, "prefer").endpoint().unwrap().tls, Tls::Prefer);
+        let old = stored(DataSourceKind::Postgresql, "verify").pool_settings();
+        assert_eq!((old.max, old.acquire, old.idle, old.lifetime), (2, Duration::from_secs(10), Duration::from_secs(60), Duration::from_secs(1800)), "saved before pools");
     }
 
     #[test]
     fn database_settings_get_defaults_and_a_target() {
         let pg = db("POSTGRESQL", json!({ "host": "db.example.com", "database": "ventas" })).unwrap();
         assert_eq!(pg.target, "db.example.com:5432/ventas");
-        assert_eq!(pg.settings.unwrap(), json!({ "host": "db.example.com", "port": 5432, "database": "ventas", "tls": "verify-full" }).as_object().unwrap().clone());
+        assert_eq!(
+            pg.settings.unwrap(),
+            json!({ "host": "db.example.com", "port": 5432, "database": "ventas", "tls": "verify-full",
+                    "poolMaxConnections": 2, "poolAcquireSeconds": 10, "poolIdleSeconds": 60, "poolLifetimeSeconds": 1800 })
+            .as_object()
+            .unwrap()
+            .clone()
+        );
+        assert_eq!(db("MYSQL", json!({ "host": "h", "poolMaxConnections": 16 })).unwrap().settings.unwrap()["poolMaxConnections"], 16);
+        for (key, bad) in [("poolMaxConnections", json!(0)), ("poolMaxConnections", json!(17)), ("poolIdleSeconds", json!(5)), ("poolAcquireSeconds", json!("10")), ("poolLifetimeSeconds", json!(1.5))] {
+            let e = db("POSTGRESQL", json!({ "host": "h", "database": "v", key: bad })).unwrap_err();
+            assert!(e.message.contains("whole number"), "{key}: {}", e.message);
+        }
         assert_eq!(db("MYSQL", json!({ "host": "h" })).unwrap().settings.unwrap()["tls"], "verify-identity");
         let my = db("MYSQL", json!({ "host": "::1", "tls": "disabled" })).unwrap();
         assert_eq!(my.target, "[::1]:3306");

@@ -227,6 +227,10 @@ pub type RunFuture = Pin<Box<dyn Future<Output = Result<Reading, Error>> + Send>
 /// Runs one query once. The dashboard store is the only implementation; tests use the same one.
 pub trait Source: Send + Sync + 'static {
     fn run(&self, query: &Query, board: &BoardRef, limits: RunLimits) -> RunFuture;
+    /// Queries the connection runs at once: the size of its pool.
+    fn concurrency(&self, _connection_id: &str) -> usize {
+        dashboard_core::DEFAULT_CONCURRENCY
+    }
     /// False while the window is hidden or minimised.
     fn window_visible(&self) -> bool {
         true
@@ -280,6 +284,10 @@ impl<R: Runtime> Source for AppSource<R> {
             let Some(state) = app.try_state::<Dashboard>() else { return Err(Error::new(ErrorKind::Storage, "Trama is starting")) };
             run_on(&state, &query, &board, limits).await
         })
+    }
+
+    fn concurrency(&self, connection_id: &str) -> usize {
+        self.0.try_state::<Dashboard>().and_then(|d| d.client(LOCAL).ok()).map_or(dashboard_core::DEFAULT_CONCURRENCY, |c| c.concurrency(connection_id))
     }
 
     fn window_visible(&self) -> bool {

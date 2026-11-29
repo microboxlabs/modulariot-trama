@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { localServer, type ActivityEvent, type Connection, type ConnectionTest, type Credential, type Problem, type Subject } from "../../dashboard/server";
 import { kindOf, sendsPlaintext, typeOf } from "../../connections/registry";
-import { ago, eventLine, problemLine, problemText, STAGE_LABEL, STATUS_LABEL, testLine } from "../../connections/format";
+import { ago, eventLine, poolLine, problemLine, problemText, STAGE_LABEL, STATUS_LABEL, testLine } from "../../connections/format";
 import { Operations } from "../Operations";
 import { message } from "./CredentialForm";
 import { CopyIcon, KindMark, OriginBadge, ServiceMark, StatusIcon, type StatusTone } from "./marks";
@@ -198,7 +198,7 @@ export function ConnectionDetail({
         <section aria-label="Datos">
           <h4>Datos</h4>
           <dl className="fields">
-            {type.fields.map((f) => {
+            {type.fields.filter((f) => !f.section).map((f) => {
               const v = f.key === "target" ? c.target : c.settings?.[f.key];
               if (v === undefined || v === "") return null;
               return (
@@ -242,6 +242,12 @@ export function ConnectionDetail({
               <dt>Consultas</dt>
               <dd>{h.useCount.toLocaleString("es")}</dd>
             </div>
+            {type.fields.some((f) => f.section === "pool") && (
+              <div className="field-pair">
+                <dt>Pool de conexiones</dt>
+                <dd>{poolLine(c)}</dd>
+              </div>
+            )}
           </dl>
         </section>
       </div>

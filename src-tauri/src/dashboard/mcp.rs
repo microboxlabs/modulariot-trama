@@ -76,6 +76,9 @@ pub fn view(c: &Connection) -> Value {
     if let Some(desc) = &d.description {
         v["description"] = desc.clone().into();
     }
+    if let Some(p) = &c.pool {
+        v["pool"] = json!(p);
+    }
     if let Some(at) = &c.health.last_used_at {
         v["lastUsedAt"] = at.clone().into();
         v["lastUsedBy"] = c.health.last_used_by.clone().into();

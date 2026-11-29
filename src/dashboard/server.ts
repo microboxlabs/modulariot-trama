@@ -90,6 +90,15 @@ export interface Connection {
   status: ConnectionStatus;
   health: Health;
   origin: Origin;
+  /** Connections of its pool in this app; absent until it first runs a query. */
+  pool?: PoolState;
+}
+
+export interface PoolState {
+  inUse: number;
+  idle: number;
+  max: number;
+  waiting: number;
 }
 
 export type CredentialChange =

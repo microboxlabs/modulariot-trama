@@ -10,7 +10,8 @@ use crate::error::{Error, ErrorKind, Result, Stage};
 use crate::oauth::{self, TokenCache};
 use crate::operations::{self, Operation, OperationInput, OperationKind};
 use crate::parse::is_operation_id;
-use crate::registry::TestKind;
+use crate::pool::{PoolState, Pools};
+use crate::registry::{self, TestKind};
 use crate::run::{self, QueryResult, RunLimits, MAX_CONCURRENT};
 use crate::schema::{self, Caps, Schema};
 use crate::sql::{self, Engine, Login, Statement};
@@ -78,6 +79,7 @@ pub struct Store {
     tokens: TokenCache,
     schemas: Mutex<HashMap<(String, String), (Instant, Arc<Schema>)>>,
     schema_caps: Caps,
+    pools: Pools,
 }
 
 pub const SCHEMA_TTL: Duration = Duration::from_secs(600);
@@ -129,6 +131,9 @@ fn reachable_after(e: &Error) -> Option<bool> {
         Stage::Http | Stage::Query | Stage::Limit | Stage::Timeout => Some(true),
     }
 }
+
+/// Runs per connection when it has no pool setting.
+pub const DEFAULT_CONCURRENCY: usize = registry::POOL_MAX.1 as usize;
 
 fn migrate(db: &mut Connection, cipher: &Cipher) -> Result<()> {
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -201,6 +206,7 @@ impl Store {
             tokens: TokenCache::default(),
             schemas: Mutex::default(),
             schema_caps: Caps::default(),
+            pools: Pools::default(),
         })
     }
 
@@ -300,6 +306,7 @@ impl Store {
         let kind = if existing.is_some() { EventKind::Updated } else { EventKind::Created };
         audit::note(&db, tenant, Subject::Connection, id, kind, actor)?;
         self.forget_schema(tenant, id);
+        self.pools.forget(tenant, id);
         Ok(row)
     }
 
@@ -332,6 +339,7 @@ impl Store {
         audit::forget(&tx, tenant, Subject::Connection, id)?;
         tx.commit()?;
         self.forget_schema(tenant, id);
+        self.pools.forget(tenant, id);
         Ok(())
     }
 
@@ -381,7 +389,8 @@ impl Store {
             None => None,
         };
         let input = credentials::parse_input_keeping(&Value::Object(body), existing.as_ref())?;
-        for user in self.credential_users(tenant, reference)? {
+        let users = self.credential_users(tenant, reference)?;
+        for user in &users {
             Self::accepts(user.kind, input.kind()).map_err(|_| {
                 Error::invalid(format!("\"{}\" uses this credential and does not take a {} credential", user.name, input.kind().as_str()))
             })?;
@@ -421,6 +430,9 @@ impl Store {
             ],
         )?;
         self.tokens.forget(&context(tenant, reference));
+        for user in &users {
+            self.pools.forget(tenant, &user.id);
+        }
         let event = if previous.is_some() { EventKind::Updated } else { EventKind::Created };
         audit::note(&db, tenant, Subject::Credential, reference, event, actor)?;
         let health = Some(audit::health(&db, tenant, Subject::Credential, reference)?);
@@ -535,13 +547,42 @@ impl Store {
                 let engine = Self::engine(kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", kind.spec().label)))?;
                 let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
                 let (username, password) = Self::login(cred.map(|(_, c)| c))?;
-                let st = match op {
-                    Some((op, parameters)) => Some(Statement { text: op.statement.clone().unwrap_or_default(), values: values(op, parameters)? }),
-                    None => None,
+                let login = Login { username: &username, password: &password };
+                let Some((op, parameters)) = op else {
+                    return sql::run(engine, &ep, &login, None, &limits).await;
                 };
-                sql::run(engine, &ep, &Login { username: &username, password: &password }, st.as_ref(), &limits).await
+                let st = Statement { text: op.statement.clone().unwrap_or_default(), values: values(op, parameters)? };
+                let (pool, waiting) = self.pools.checkout(tenant, &ds.id, engine, &ep, &login, &ds.pool_settings())?;
+                let result = sql::run_pooled(&pool, &waiting, &ep, &password, &st, &limits).await;
+                self.forget_pool_after(tenant, &ds.id, result.as_ref().err());
+                result
             }
         }
+    }
+
+    /// A pool whose server refused it or could not be reached opens fresh connections next time.
+    fn forget_pool_after(&self, tenant: &str, id: &str, error: Option<&Error>) {
+        if error.is_some_and(|e| matches!(e.stage, Some(Stage::Dns | Stage::Tcp | Stage::Tls | Stage::Auth | Stage::Config))) {
+            self.pools.forget(tenant, id);
+        }
+    }
+
+    /// In use, idle and waiting connections of a connection's pool; `None` until it first runs.
+    pub fn pool_state(&self, tenant: &str, id: &str) -> Option<PoolState> {
+        self.pools.state(tenant, id)
+    }
+
+    /// Runs the connection takes at once: its pool size, or `DEFAULT_CONCURRENCY`.
+    pub fn concurrency(&self, tenant: &str, id: &str) -> usize {
+        match self.get_datasource(tenant, id) {
+            Ok(Some(ds)) if ds.pooled() => ds.pool_settings().max as usize,
+            _ => DEFAULT_CONCURRENCY,
+        }
+    }
+
+    /// Closes every pool, waiting for connections in use to come back.
+    pub async fn close_pools(&self) {
+        self.pools.close_all().await;
     }
 
     fn record_both(&self, tenant: &str, ds: &DataSource, cred: Option<&str>, event: EventKind, actor: &Actor, operation: Option<&str>, result: Option<&Error>, uses: bool) -> Result<()> {
@@ -826,7 +867,9 @@ impl Store {
             self.execute(tenant, &ds, cred.as_ref(), Some((&op, parameters)), limits).await
         }
         .await;
-        self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.name), result.as_ref().err(), true)?;
+        if !result.as_ref().is_err_and(|e| e.kind == ErrorKind::Busy) {
+            self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.name), result.as_ref().err(), true)?;
+        }
         result
     }
 }
@@ -862,7 +905,10 @@ impl Store {
                 let engine = Self::engine(ds.kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", ds.kind.spec().label)))?;
                 let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
                 let (username, password) = Self::login(cred.as_ref().map(|(_, c)| c))?;
-                sql::catalog(engine, &ep, &Login { username: &username, password: &password }, rows, schema::SCHEMA_TIMEOUT).await?
+                let (pool, waiting) = self.pools.checkout(tenant, &ds.id, engine, &ep, &Login { username: &username, password: &password }, &ds.pool_settings())?;
+                let catalog = sql::catalog(&pool, &waiting, &ep, &password, rows, schema::SCHEMA_TIMEOUT).await;
+                self.forget_pool_after(tenant, &ds.id, catalog.as_ref().err());
+                catalog?
             };
             Ok(Arc::new(schema::build(catalog, caps)))
         }
@@ -975,6 +1021,20 @@ mod tests {
         let draft = s.test_draft("a", &json!({ "name": "Mapas", "type": "MAPBOX", "isActive": true }), &key("sk.secret-0123456789")).await.unwrap();
         assert!(!draft.success && draft.message.contains("sk."), "{draft:?}");
         assert!(!draft.message.contains("secret-0123456789"));
+    }
+
+    #[test]
+    fn a_connection_runs_as_many_queries_at_once_as_its_pool_holds() {
+        let s = store();
+        let pg = |max: Value| json!({ "name": "Ventas", "type": "POSTGRESQL", "isActive": true, "settings": { "host": "db.example.com", "database": "v", "poolMaxConnections": max } });
+        let ds = s.create_datasource("a", &pg(json!(5)), &me()).unwrap();
+        assert_eq!(s.concurrency("a", &ds.id), 5);
+        assert!(s.pool_state("a", &ds.id).is_none(), "no pool before the first run");
+        s.put_datasource("a", &ds.id, &pg(Value::Null), &me()).unwrap();
+        assert_eq!(s.concurrency("a", &ds.id), DEFAULT_CONCURRENCY);
+        assert!(s.put_datasource("a", &ds.id, &pg(json!(40)), &me()).is_err());
+        let lite = s.create_datasource("a", &json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": "/tmp/x.db" } }), &me()).unwrap();
+        assert_eq!((s.concurrency("a", &lite.id), s.concurrency("a", "missing")), (DEFAULT_CONCURRENCY, DEFAULT_CONCURRENCY));
     }
 
     #[test]

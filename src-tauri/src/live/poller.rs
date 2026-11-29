@@ -1,7 +1,7 @@
 //! Runs each watched query on its own task: at its interval while a node
 //! showing it is visible and the window is shown, sooner on demand, later
-//! after failures. A connection runs `PER_CONNECTION` queries at once and the
-//! poller `MAX_RUNNING`; the others wait in line.
+//! after failures. A connection runs as many queries at once as its pool
+//! holds connections, and the poller `MAX_RUNNING`; the others wait in line.
 
 use super::cache::Cache;
 use super::{classify, iso, limits, now, BoardRef, Failure, Origin, Query, Reading, Sink, Source, Status, Transport, Update, WatchRequest, DEFAULT_TIMEOUT_S, MAX_INTERVAL_S, MAX_TIMEOUT_S, MIN_TIMEOUT_S};
@@ -17,7 +17,6 @@ const REWRITE_AFTER: Duration = Duration::from_secs(60);
 const HIDDEN_RECHECK: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_secs(3600);
 const BUSY_RETRY: Duration = Duration::from_secs(5);
-pub const PER_CONNECTION: usize = 2;
 pub const MAX_RUNNING: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,7 +67,7 @@ struct Inner {
     cache: Cache,
     min_s: u64,
     entries: Mutex<HashMap<String, Entry>>,
-    slots: Mutex<HashMap<String, Arc<Semaphore>>>,
+    slots: Mutex<HashMap<String, (usize, Arc<Semaphore>)>>,
     all: Arc<Semaphore>,
 }
 
@@ -141,8 +140,18 @@ impl Inner {
         (shared, fresh)
     }
 
+    /// A new size takes effect for the runs that start after it; runs in progress finish on the old one.
     fn slot(&self, connection: &str) -> Arc<Semaphore> {
-        lock(&self.slots).entry(connection.to_string()).or_insert_with(|| Arc::new(Semaphore::new(PER_CONNECTION))).clone()
+        let size = self.source.concurrency(connection).clamp(1, MAX_RUNNING);
+        let mut slots = lock(&self.slots);
+        match slots.get(connection) {
+            Some((n, s)) if *n == size => s.clone(),
+            _ => {
+                let s = Arc::new(Semaphore::new(size));
+                slots.insert(connection.to_string(), (size, s.clone()));
+                s
+            }
+        }
     }
 
     async fn permits(&self, key: &str, cfg: &Config, shared: &Mutex<Shared>) -> (OwnedSemaphorePermit, OwnedSemaphorePermit) {

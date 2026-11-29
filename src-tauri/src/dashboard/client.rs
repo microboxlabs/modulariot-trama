@@ -2,7 +2,7 @@
 //! tenant to act in. Bodies are the server's JSON; only summaries come back.
 
 pub use dashboard_core::{Actor, CredentialSummary, DataSource, Error, ErrorKind};
-use dashboard_core::{ConnectionTest, Event, Health, Operation, QueryResult, RunLimits, Schema, Store, Subject};
+use dashboard_core::{ConnectionTest, Event, Health, Operation, PoolState, QueryResult, RunLimits, Schema, Store, Subject};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -71,6 +71,18 @@ impl DashboardClient {
 
     pub async fn test_credential(&self, reference: &str, actor: &Actor) -> Result<ConnectionTest, Error> {
         self.store.test_credential(&self.tenant, reference, actor).await
+    }
+
+    pub fn pool_state(&self, id: &str) -> Option<PoolState> {
+        self.store.pool_state(&self.tenant, id)
+    }
+
+    pub fn concurrency(&self, id: &str) -> usize {
+        self.store.concurrency(&self.tenant, id)
+    }
+
+    pub async fn close_pools(&self) {
+        self.store.close_pools().await;
     }
 
     pub fn health_all(&self, subject: Subject) -> Result<std::collections::HashMap<String, Health>, Error> {
