@@ -322,6 +322,18 @@ function Workspace({ project, projects, initialBoard, initialNote, desktop: proj
   const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
   const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
 
+  const createInFolder = async (folder: Project) => {
+    if (folder.id === project.id) return create();
+    try {
+      await flushRef.current();
+      const board = emptyBoard();
+      await createStorage(folder.id).save(board);
+      onOpenProject(folder.id, board.id);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const dispatcher = useMemo(
     () =>
       new AgentDispatcher({
@@ -545,7 +557,6 @@ function Workspace({ project, projects, initialBoard, initialNote, desktop: proj
           )}
         </div>
         <div id="sidebar-boards" className="sidebar-boards" inert={!showLabels}>
-          <button className="sidebar-create" aria-label="Nueva pizarra" onClick={create}><span aria-hidden="true">＋</span> Crear pizarra</button>
           <nav className="list">
             <div className="boards-heading">
               <h3 className="sidebar-label">Pizarras</h3>
@@ -558,7 +569,13 @@ function Workspace({ project, projects, initialBoard, initialNote, desktop: proj
             {folders.map(({ folder, list }) => {
               return (
                 <section key={folder.id} className="board-folder" aria-label={folder.name}>
-                  <h4 className="sidebar-label" title={folder.path}><FolderIcon />{folder.name}</h4>
+                  <div className="folder-heading">
+                    <h4 className="sidebar-label" title={folder.path}><FolderIcon />{folder.name}</h4>
+                    <button className="icon folder-create" aria-label={`Crear pizarra en ${folder.name}`}
+                      title="Crear pizarra" onClick={() => void createInFolder(folder)}>
+                      <PlusIcon />
+                    </button>
+                  </div>
                   {list === null && <div className="none">No se pudo leer la carpeta</div>}
                   {list?.length === 0 && <div className="none">Sin pizarras</div>}
                   {list?.map((b) => {
