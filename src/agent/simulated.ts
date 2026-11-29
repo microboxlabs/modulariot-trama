@@ -138,8 +138,40 @@ async function run(deps: Deps, s: Script, many: boolean) {
   await s.call("live_node_read", { boardId: s.board, nodeId: v });
   await s.think(700);
   await s.patch([{ op: "update_node", id: note, x: x + 900, y: y + 40 }, { op: "update_query", id: created.q, everySeconds: 60 }]);
-  if (many) await burst(s, x, y + 420);
+  await d3Views(s, connectionId, x, y + 420);
+  if (many) await burst(s, x, y + 1100);
   deps.presence.session(AGENT, { status: "done", app: "claude-code", text: null });
+}
+
+/** A map and a state matrix on their own queries: created, configured and resized. */
+async function d3Views(s: Script, connectionId: string, x: number, y: number) {
+  await s.think();
+  await s.call("board_focus", { boardId: s.board, region: { x, y, w: 1300, h: 600 }, note: "Agrego la flota en un mapa" });
+  const fleet = "select unidad, lat, lon, velocidad, estado, ts\nfrom posiciones_flota";
+  await s.call("query_run", { connectionId, statement: fleet }, true);
+  await s.think(600);
+  const made = await s.patch([
+    { op: "add_query", ref: "q", connectionId, statement: fleet, title: "Flota", everySeconds: 10 },
+    { op: "add_node", ref: "qn", kind: "query", x, y, queryId: "q" },
+    { op: "add_node", ref: "m", kind: "live", x: x + 340, y, view: { kind: "map", spec: { key: "unidad", lat: "lat", lon: "lon", time: "ts", state: "estado", value: "velocidad", label: "Flota" } } },
+    { op: "add_edge", from: "qn", to: "m" },
+  ]);
+  const ids = made.created as Record<string, string>;
+  await s.think(900);
+  await s.patch([{ op: "update_node", id: ids.m, w: 720, h: 460, view: { kind: "map", spec: { label: "Flota en ruta", unit: "km/h", trail: 16 } } }]);
+  await s.think();
+  const units = "select equipo, area, carga, estado\nfrom estado_equipos";
+  const matrix = await s.patch([
+    { op: "add_query", ref: "q", connectionId, statement: units, title: "Equipos", everySeconds: 10 },
+    { op: "add_node", ref: "qn", kind: "query", x, y: y + 500, queryId: "q" },
+    { op: "add_node", ref: "v", kind: "live", x: x + 340, y: y + 500, view: { kind: "matrix", spec: { key: "equipo", category: "area", state: "estado", value: "carga", label: "Equipos por área" } } },
+    { op: "add_edge", from: "qn", to: "v" },
+  ]);
+  const v = (matrix.created as Record<string, string>).v;
+  await s.think(800);
+  await s.patch([{ op: "update_node", id: v, x: x + 1100, y, w: 520, h: 460 }]);
+  await s.think(700);
+  await s.call("live_node_read", { boardId: s.board, nodeId: ids.m });
 }
 
 async function burst(s: Script, x: number, y: number) {
