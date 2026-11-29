@@ -255,7 +255,7 @@ button:focus-visible, input:focus-visible { outline: 0; box-shadow: 0 0 0 3px va
 .dialog-close { position: absolute; top: 10px; right: 10px; z-index: 1; }
 .dialog h2 { margin: 0 0 18px; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; outline: 0; }
 
-.settings { display: grid; grid-template-columns: 196px 1fr; width: min(840px, 100%); height: min(600px, 100%); overflow: hidden; }
+.settings { display: grid; grid-template-columns: 196px minmax(0, 1fr); width: min(1060px, 100%); height: min(720px, 100%); overflow: hidden; }
 .settings-nav {
   display: flex; flex-direction: column; gap: 2px; padding: 16px 10px;
   background: var(--panel); box-shadow: inset -1px 0 0 var(--line);
