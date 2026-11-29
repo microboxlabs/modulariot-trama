@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readAppearance, resolve, setAppearance } from "../theme";
 import { sharingApi } from "../sharing/api";
 import type { Info } from "../sharing/contract";
@@ -30,6 +30,7 @@ function DevSignIn({ info, onToken }: Readonly<{ info: Info; onToken: () => void
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => sharingApi(location.origin, () => null), []);
+  const input = useFocusOnMount<HTMLInputElement>();
   return (
     <form onSubmit={(e) => {
       e.preventDefault();
@@ -41,11 +42,29 @@ function DevSignIn({ info, onToken }: Readonly<{ info: Info; onToken: () => void
       }, (err: unknown) => setError(err instanceof Error ? err.message : String(err)));
     }}>
       <p className="shared-muted">Solo en desarrollo: el servidor {info.publicBaseUrl} entrega su propio token.</p>
-      <label>Correo<input type="email" value={email} autoFocus onChange={(e) => setEmail(e.target.value)} /></label>
+      <label>Correo<input ref={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
       <button type="submit" className="signin">Entrar en desarrollo</button>
       {error && <p className="shared-muted" role="alert">{error}</p>}
     </form>
   );
+}
+
+function useFocusOnMount<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return ref;
+}
+
+function OidcSignInButton({ onClick }: Readonly<{ onClick: () => void }>) {
+  const ref = useFocusOnMount<HTMLButtonElement>();
+  return <button ref={ref} className="signin" onClick={onClick}>Iniciar sesión</button>;
+}
+
+function GateMessage({ error, path, back }: Readonly<{ error: string | null; path: string; back: string | null }>) {
+  if (error) return <><h1>No se pudo abrir la pizarra</h1><p className="shared-muted">{error}</p></>;
+  if (path === CALLBACK_PATH) return <p className="shared-muted">Terminando el inicio de sesión…</p>;
+  if (path === SIGNED_OUT_PATH) return <><h1>Cerraste la sesión</h1>{back && <a className="signin" href={back}>Volver a la pizarra</a>}</>;
+  return <><h1>No encontramos esta pizarra</h1><p className="shared-muted">Revisa el enlace.</p></>;
 }
 
 function SilentSignIn({ run }: Readonly<{ run: () => void }>) {
@@ -100,9 +119,9 @@ export function ViewerApp() {
       <>
         <h1>{lead}</h1>
         <p className="shared-muted">Inicia sesión con tu cuenta de ModularIoT para verla.</p>
-        <button className="signin" autoFocus onClick={() => {
+        <OidcSignInButton onClick={() => {
           beginLogin(info.login!, path).catch(fail);
-        }}>Iniciar sesión</button>
+        }} />
       </>
     );
     return (
@@ -119,10 +138,7 @@ export function ViewerApp() {
       <div className="shared-gate">
         <div className="shared-gate-card">
           <TramaMark size={36} />
-          {error ? <><h1>No se pudo abrir la pizarra</h1><p className="shared-muted">{error}</p></>
-            : path === CALLBACK_PATH ? <p className="shared-muted">Terminando el inicio de sesión…</p>
-              : path === SIGNED_OUT_PATH ? <><h1>Cerraste la sesión</h1>{back && <a className="signin" href={back}>Volver a la pizarra</a>}</>
-                : <><h1>No encontramos esta pizarra</h1><p className="shared-muted">Revisa el enlace.</p></>}
+          <GateMessage error={error} path={path} back={back} />
         </div>
       </div>
     );

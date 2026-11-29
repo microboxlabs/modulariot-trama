@@ -66,7 +66,8 @@ const safePath = (p: unknown) => (typeof p === "string" && /^\/[0-9A-Za-z]{22}$/
 export function silentAllowed(now = Date.now()): boolean {
   if (read(SIGNED_OUT) !== null) return false;
   const last = Number(read(SILENT_AT) ?? 0);
-  return !(now - last < 60_000);
+  const elapsed = now - last;
+  return Number.isNaN(elapsed) || elapsed >= 60_000;
 }
 
 /** The share to go back to after signing out. */

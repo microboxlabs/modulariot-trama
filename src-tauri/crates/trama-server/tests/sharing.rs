@@ -952,7 +952,7 @@ fn org(name: &str, members: &[&str], teams: &[(&str, &str, &[&str])]) -> FakeOrg
     FakeOrg {
         name: name.into(),
         members: members.iter().map(|e| (e.to_string(), format!("Persona {}", e.split('@').next().unwrap()))).collect(),
-        teams: teams.iter().map(|(id, n, m)| (id.to_string(), n.to_string(), m.iter().map(|x| x.to_string()).collect())).collect(),
+        teams: teams.iter().map(|(id, n, m)| (id.to_string(), n.to_string(), m.iter().map(ToString::to_string).collect())).collect(),
     }
 }
 

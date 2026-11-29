@@ -274,7 +274,7 @@ impl Config {
         let mut img = vec!["'self'", "blob:", "data:"];
         let mut worker = "'none'";
         if mapbox {
-            connect.extend(MAPBOX_CONNECT.iter().map(|s| s.to_string()));
+            connect.extend(MAPBOX_CONNECT.iter().map(ToString::to_string));
             img.push("https://api.mapbox.com");
             worker = "blob:";
         }
