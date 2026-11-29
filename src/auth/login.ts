@@ -55,7 +55,7 @@ const CALLBACK_PAGE = `<!doctype html><html lang="es"><head><meta charset="utf-8
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 system-ui,-apple-system,sans-serif;background:#fcfcfb;color:#141414}
 main{text-align:center;padding:32px 36px;background:#fff;border-radius:16px;box-shadow:0 0 0 1px rgba(0,0,0,.05),0 8px 30px rgba(0,0,0,.06)}
 h1{font-size:18px;margin:0 0 6px}p{margin:0;color:#6b6b70}
-@media (prefers-color-scheme:dark){body{background:#0a1524;color:#e8eff7}main{background:#13233a;box-shadow:0 0 0 1px rgba(232,239,247,.08)}p{color:#9fb0c3}}</style></head>
+@media (prefers-color-scheme:dark){body{background:#111827;color:#f3f4f6}main{background:#1f2937;box-shadow:0 0 0 1px rgba(243,244,246,.08)}p{color:#9ca3af}}</style></head>
 <body><main><h1>Vuelve a ${BRAND.full}</h1><p>Ya puedes cerrar esta pestaña.</p></main></body></html>`;
 
 /** Desktop: loopback server from tauri-plugin-oauth, system browser, token exchange outside the WebView's CORS. */
