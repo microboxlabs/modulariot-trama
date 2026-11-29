@@ -151,8 +151,8 @@ async function run(deps: Deps, s: Script, many: boolean) {
 async function warnBrokenViews(s: Script) {
   const got = await s.call("board_get", { boardId: s.board });
   const nodes = Object.values((got.board as { nodes: Record<string, { id: string; kind: string }> }).nodes);
-  for (const n of nodes.filter((x) => x.kind === "live")) {
-    const read = await s.call("live_node_read", { boardId: s.board, nodeId: n.id, limit: 1 });
+  const reads = await Promise.all(nodes.filter((x) => x.kind === "live").map((n) => s.call("live_node_read", { boardId: s.board, nodeId: n.id, limit: 1 })));
+  for (const read of reads) {
     if (String(read.summary).includes("falta la columna")) console.warn("simulated agent left a broken view:", read.summary);
   }
 }
