@@ -1,5 +1,7 @@
 # ModularIoT Trama
 
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=microboxlabs_modulariot-trama&metric=alert_status)](https://sonarcloud.io/dashboard?id=microboxlabs_modulariot-trama)
+
 Trama is a desktop whiteboard for organizing notes and working with AI tools. Boards are stored in local project folders. AI tools can read and edit boards through Trama's MCP server.
 
 ## Development
