@@ -46,7 +46,7 @@ interface Props<Id extends string> {
 }
 
 /** Grid of marks. Arrows move, Enter picks; the search field lives with the caller. */
-export function Gallery<Id extends string>({ items, label, onPick, query = "", selected, compact, search }: Props<Id>) {
+export function Gallery<Id extends string>({ items, label, onPick, query = "", selected, compact, search }: Readonly<Props<Id>>) {
   const grid = useRef<HTMLDivElement>(null);
   const shown = shownItems(items, query);
 

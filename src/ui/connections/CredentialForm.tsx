@@ -100,7 +100,7 @@ interface Props {
   onChangeKind?: () => void;
 }
 
-export function CredentialForm({ existing, kind: newKind, onDone, onChangeKind }: Props) {
+export function CredentialForm({ existing, kind: newKind, onDone, onChangeKind }: Readonly<Props>) {
   const kind = existing?.kind ?? newKind ?? "USERNAME_PASSWORD";
   const [name, setName] = useState(existing?.name ?? "");
   const [fields, setFields] = useState<Fields>(existing?.fields ?? {});
