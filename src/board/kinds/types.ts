@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { Reading } from "../../live/data";
 
-export type RoleId = "time" | "value" | "series";
+export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state";
 
 export interface RoleDef {
   id: RoleId;
@@ -9,9 +9,17 @@ export interface RoleDef {
   /** Column type the role takes; "text" accepts any column. */
   type: "time" | "number" | "text";
   required: boolean;
+  /** Filled from the columns when a view is created even though it is optional. */
+  auto?: boolean;
 }
 
 export type Lod = "far" | "near";
+
+/** Extra settings a kind shows in the view dialog, besides roles, label and unit. */
+export type OptionDef =
+  | { id: string; label: string; type: "boolean" }
+  | { id: string; label: string; type: "choice"; choices: { value: string; label: string }[] }
+  | { id: string; label: string; type: "number"; min: number; max: number };
 
 /** What a kind draws into: node-local world units, (0, 0) at the node's top-left. */
 export interface Frame {
@@ -41,11 +49,12 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   category: string;
   /** One line for the palette. */
   description: string;
-  /** Rows and a spec to draw the palette preview with. */
-  sample(): { reading: Reading; spec: S };
+  /** Rows and a spec to draw the palette preview with; `step` advances the rows so the preview can move. */
+  sample(step?: number): { reading: Reading; spec: S };
   /** SVG path in a 16 x 16 box, for menus. */
   icon: string;
   roles: RoleDef[];
+  options?: OptionDef[];
   /** Spec with defaults; unknown fields are refused. */
   schema: z.ZodType<S>;
   /** Upgrades a stored spec of an older shape; returns it unchanged when current. */
@@ -59,6 +68,8 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   draw(ctx: CanvasRenderingContext2D, model: M, spec: S, frame: Frame): boolean;
   /** Key of what is under the pointer (a point, a value), or null; the view redraws when it changes. */
   hit(model: M, spec: S, frame: Frame, p: { x: number; y: number }): string | null;
+  /** Handles a click on the node in near view; returns true when the drawing changed. */
+  click?(model: M, spec: S, frame: Frame, p: { x: number; y: number }): boolean;
   /** One line of text describing what the node shows, for the agent and assistive tech. */
   summary(model: M, spec: S): string;
 }

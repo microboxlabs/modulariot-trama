@@ -70,3 +70,130 @@ export function sampleRows(n: number, value: (i: number) => number) {
   const rows = Array.from({ length: n }, (_, i) => ({ ts: new Date(end - (n - 1 - i) * 60_000).toISOString(), valor: Math.round(value(i) * 10) / 10 }));
   return { columns: ["ts", "valor"], rows, at: new Date(end).toISOString(), rowCount: n, truncated: false };
 }
+
+export interface TipLine {
+  label?: string;
+  value: string;
+  color?: string;
+}
+
+export interface Tip {
+  title: string;
+  lines: TipLine[];
+  /** Small text under the lines, such as the time of the value. */
+  foot?: string;
+}
+
+const TIP_LINE = 16;
+
+/** The hover card every kind uses: a title, value lines with an optional colour swatch, and a foot. */
+export function tooltip(ctx: CanvasRenderingContext2D, tip: Tip, at: { x: number; y: number }, bounds: { x: number; y: number; w: number; h: number }) {
+  ctx.save();
+  ctx.textBaseline = "top";
+  ctx.font = font(11.5, 650);
+  let tw = ctx.measureText(tip.title).width;
+  ctx.font = font(11, 500);
+  for (const l of tip.lines) tw = Math.max(tw, ctx.measureText((l.label ? l.label + "  " : "") + l.value).width + (l.color ? 14 : 0));
+  if (tip.foot) tw = Math.max(tw, ctx.measureText(tip.foot).width);
+  const w = Math.min(bounds.w - 8, tw + 18);
+  const h = 10 + TIP_LINE + tip.lines.length * TIP_LINE + (tip.foot ? TIP_LINE : 0);
+  let x = at.x + 12;
+  if (x + w > bounds.x + bounds.w - 4) x = at.x - 12 - w;
+  x = clampTo(x, bounds.x + 4, bounds.x + bounds.w - w - 4);
+  const y = clampTo(at.y - h / 2, bounds.y + 4, bounds.y + bounds.h - h - 4);
+  ctx.fillStyle = THEME.inverse;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 7);
+  ctx.fill();
+  ctx.fillStyle = THEME.onInverse;
+  ctx.font = font(11.5, 650);
+  ctx.fillText(fit(ctx, tip.title, w - 18), x + 9, y + 7);
+  ctx.font = font(11, 500);
+  tip.lines.forEach((l, i) => {
+    const ly = y + 7 + TIP_LINE * (i + 1);
+    let lx = x + 9;
+    if (l.color) {
+      ctx.fillStyle = l.color;
+      ctx.beginPath();
+      ctx.roundRect(lx, ly + 2.5, 8, 8, 2);
+      ctx.fill();
+      lx += 14;
+    }
+    ctx.fillStyle = THEME.onInverse;
+    ctx.globalAlpha = 0.72;
+    const label = l.label ? l.label + "  " : "";
+    ctx.fillText(label, lx, ly);
+    ctx.globalAlpha = 1;
+    ctx.fillText(fit(ctx, l.value, x + w - 9 - lx - ctx.measureText(label).width), lx + ctx.measureText(label).width, ly);
+  });
+  if (tip.foot) {
+    ctx.globalAlpha = 0.6;
+    ctx.fillText(fit(ctx, tip.foot, w - 18), x + 9, y + 7 + TIP_LINE * (tip.lines.length + 1));
+  }
+  ctx.restore();
+}
+
+function clampTo(v: number, lo: number, hi: number) {
+  if (v < lo) return lo;
+  return v > hi ? hi : v;
+}
+
+/** The view's title in far view, sized to the node; returns the y below it. */
+export function farTitle(ctx: CanvasRenderingContext2D, text: string, f: { w: number; h: number }): number {
+  const pad = Math.max(10, f.h * 0.06);
+  const size = clampTo(f.h * 0.09, 10, 40);
+  ctx.font = font(size, 600);
+  ctx.fillStyle = THEME.muted;
+  ctx.textBaseline = "top";
+  ctx.fillText(fit(ctx, text, f.w - pad * 2 - size), pad, pad);
+  return pad + size * 1.45;
+}
+
+/** A row of swatches and names; returns its height. */
+export function legend(ctx: CanvasRenderingContext2D, items: { label: string; color: string }[], x: number, y: number, maxW: number): number {
+  ctx.font = font(10.5, 550);
+  ctx.textBaseline = "middle";
+  let lx = x;
+  for (const it of items) {
+    const text = fit(ctx, it.label, 120);
+    const w = 14 + ctx.measureText(text).width;
+    if (lx + w > x + maxW) break;
+    ctx.fillStyle = it.color;
+    ctx.beginPath();
+    ctx.roundRect(lx, y + 2, 8, 8, 2);
+    ctx.fill();
+    ctx.fillStyle = THEME.muted;
+    ctx.fillText(text, lx + 12, y + 6.5);
+    lx += w + 12;
+  }
+  return 16;
+}
+
+/** Small muted text at the bottom right of the body, for notes such as "40 de 512 filas". */
+export function cornerNote(ctx: CanvasRenderingContext2D, text: string, f: { body: { x: number; y: number; w: number; h: number } }) {
+  ctx.font = font(10, 500);
+  ctx.fillStyle = THEME.faint;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(text, f.body.x + f.body.w - 10, f.body.y + f.body.h - 6);
+  ctx.textAlign = "left";
+}
+
+/** Deterministic noise in [-1, 1], for palette samples that move the same way every time. */
+export function noise(n: number): number {
+  const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+/** A reading of `rows` for palette samples. */
+export function sampleReading(rows: Record<string, unknown>[]) {
+  return { columns: Object.keys(rows[0] ?? {}), rows, at: new Date(Date.UTC(2026, 0, 1, 12)).toISOString(), rowCount: rows.length, truncated: false };
+}
+
+let scratch: CanvasRenderingContext2D | null | undefined;
+
+/** A 2D context for measuring text outside a draw call, or null where there is no canvas. */
+export function measureCtx(): CanvasRenderingContext2D | null {
+  if (scratch === undefined) scratch = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  return scratch;
+}

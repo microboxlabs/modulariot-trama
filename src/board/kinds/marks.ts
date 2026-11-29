@@ -1,0 +1,178 @@
+import { easeCubicInOut, easeCubicOut } from "d3-ease";
+import { interpolate } from "d3-interpolate";
+import type { Frame } from "./types";
+
+export type MarkValues = Record<string, number | string>;
+
+export type Phase = "enter" | "update" | "exit";
+
+export interface Mark<V extends MarkValues> {
+  key: string;
+  /** Current values, interpolated between the last two targets. */
+  v: V;
+  /** Target values of the latest reading. */
+  to: V;
+  /** 0 to 1 while entering, 1 to 0 while leaving. */
+  alpha: number;
+  phase: Phase;
+  /** Seconds when the latest change of this mark started. */
+  since: number;
+}
+
+interface Item<V extends MarkValues> extends Mark<V> {
+  at: (k: number) => V;
+  a0: number;
+  a1: number;
+  t0: number;
+  order: number;
+}
+
+export interface MarksOptions<V extends MarkValues> {
+  /** Seconds a change takes. */
+  duration?: number;
+  /** Values a new mark starts from; its target when absent. */
+  enter?: (to: V) => V;
+  /** Values a leaving mark goes to; where it is when absent. */
+  exit?: (v: V) => V;
+  /** Seconds of delay per position in the target list, for a short stagger. */
+  stagger?: number;
+}
+
+export const MOVE_S = 0.75;
+
+/**
+ * Keyed marks that keep their identity between readings: new keys enter,
+ * known keys move from where they are now, missing keys leave and are dropped
+ * when their exit ends.
+ */
+export class Marks<V extends MarkValues> {
+  private items = new Map<string, Item<V>>();
+  private list: Item<V>[] = [];
+  private readonly o: Required<Pick<MarksOptions<V>, "duration" | "stagger">> & MarksOptions<V>;
+
+  constructor(o: MarksOptions<V> = {}) {
+    this.o = { duration: MOVE_S, stagger: 0, ...o };
+  }
+
+  /** Sets the targets of a new reading at `t` seconds; their order is the drawing order. */
+  set(targets: Iterable<readonly [string, V]>, t: number): void {
+    const seen = new Set<string>();
+    let order = 0;
+    const animate = Number.isFinite(t);
+    for (const [key, to] of targets) {
+      seen.add(key);
+      const delay = this.o.stagger * order;
+      const old = this.items.get(key);
+      if (old) {
+        const from = { ...old.v };
+        Object.assign(old, { to, at: interpolate(from, to) as (k: number) => V, t0: t + delay, since: t, a0: old.alpha, a1: 1, order: order++ });
+        old.phase = "update";
+        if (!animate) this.finish(old);
+        continue;
+      }
+      const from = animate ? (this.o.enter?.(to) ?? to) : to;
+      const item: Item<V> = { key, v: { ...from }, to, alpha: animate ? 0 : 1, phase: "enter", since: t, at: interpolate({ ...from }, to) as (k: number) => V, a0: 0, a1: 1, t0: t + delay, order: order++ };
+      if (!animate) this.finish(item);
+      this.items.set(key, item);
+    }
+    for (const item of this.items.values()) {
+      if (seen.has(item.key) || item.phase === "exit") continue;
+      const to = this.o.exit?.(item.v) ?? { ...item.v };
+      Object.assign(item, { to, at: interpolate({ ...item.v }, to) as (k: number) => V, t0: t, since: t, a0: item.alpha, a1: 0, order: order++ });
+      item.phase = "exit";
+      if (!animate) this.items.delete(item.key);
+    }
+    this.list = [...this.items.values()].sort((a, b) => a.order - b.order);
+  }
+
+  private finish(item: Item<V>) {
+    item.v = item.to;
+    item.alpha = item.a1;
+    item.at = () => item.to;
+  }
+
+  /** Moves every mark to time `t`; returns true while any is still moving. */
+  step(t: number, reduced: boolean): boolean {
+    let busy = false;
+    let dropped = false;
+    for (const item of this.list) {
+      const raw = reduced ? 1 : (t - item.t0) / this.o.duration;
+      const k = raw < 0 ? 0 : Math.min(1, raw);
+      if (k < 1) busy = true;
+      const ease = item.phase === "update" ? easeCubicInOut(k) : easeCubicOut(k);
+      item.v = k >= 1 ? item.to : item.at(ease);
+      item.alpha = item.a0 + (item.a1 - item.a0) * ease;
+      if (k >= 1 && item.phase === "exit") {
+        this.items.delete(item.key);
+        dropped = true;
+      }
+    }
+    if (dropped) this.list = this.list.filter((i) => this.items.has(i.key));
+    return busy;
+  }
+
+  /** Marks in drawing order, leaving ones included. */
+  all(): readonly Mark<V>[] {
+    return this.list;
+  }
+
+  get(key: string): Mark<V> | undefined {
+    return this.items.get(key);
+  }
+
+  get size(): number {
+    return this.list.length;
+  }
+}
+
+/** Ease for a one-off effect that started at `since` and lasts `seconds`; 1 when done. */
+export function progress(f: Pick<Frame, "t" | "reduced">, since: number, seconds: number): number {
+  if (f.reduced) return 1;
+  const k = (f.t - since) / seconds;
+  if (k <= 0) return 0;
+  return k >= 1 ? 1 : easeCubicOut(k);
+}
+
+/** "far" below the near zoom, "mid" while one screen pixel is still more than ~1.2 world units, else "near". */
+export type Detail = "far" | "mid" | "near";
+
+export function detail(f: Pick<Frame, "lod" | "px">): Detail {
+  if (f.lod === "far") return "far";
+  return f.px > 1.2 ? "mid" : "near";
+}
+
+/** A scale domain that glides to its target, frame-rate independent. */
+export class Glide {
+  lo: number;
+  hi: number;
+  tlo: number;
+  thi: number;
+
+  constructor(lo = 0, hi = 1) {
+    this.lo = this.tlo = lo;
+    this.hi = this.thi = hi;
+  }
+
+  /** New target; the first one is taken at once when `snap`. */
+  to(lo: number, hi: number, snap = false) {
+    this.tlo = lo;
+    this.thi = hi;
+    if (snap) {
+      this.lo = lo;
+      this.hi = hi;
+    }
+  }
+
+  step(f: Pick<Frame, "dt" | "reduced">, rate = 6): boolean {
+    const eps = Math.abs(this.thi - this.tlo) * 0.0005 || 1e-9;
+    if (f.reduced || (Math.abs(this.lo - this.tlo) < eps && Math.abs(this.hi - this.thi) < eps)) {
+      this.lo = this.tlo;
+      this.hi = this.thi;
+      return false;
+    }
+    const k = 1 - Math.exp(-rate * f.dt);
+    this.lo += (this.tlo - this.lo) * k;
+    this.hi += (this.thi - this.hi) * k;
+    return true;
+  }
+}
