@@ -18,6 +18,7 @@ export const STAGE_LABEL: Record<Stage, string> = {
   http: "HTTP",
   query: "Consulta",
   limit: "Límite",
+  timeout: "Tiempo",
 };
 
 const STAGE_LINE: Record<Stage, string> = {
@@ -29,7 +30,8 @@ const STAGE_LINE: Record<Stage, string> = {
   auth: "Rechazó la credencial",
   http: "Respondió con un error",
   query: "Rechazó la consulta",
-  limit: "Pasó un límite de tiempo o tamaño",
+  limit: "Pasó un límite de filas o tamaño",
+  timeout: "No terminó dentro del límite de tiempo",
 };
 
 const EVENT_LABEL: Record<ActivityEvent["event"], string> = {

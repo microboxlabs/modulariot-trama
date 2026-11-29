@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyBoard, type BoardDoc } from "../board/document";
 import type { Connection } from "../dashboard/server";
-import { LiveClient, queryKey, shownStatus, type LiveTransport, type LiveUpdate, type WatchRequest } from "./client";
+import { failureMessage, LiveClient, queryKey, runText, shownStatus, type LiveTransport, type LiveUpdate, type WatchRequest } from "./client";
 
 function fake() {
   const requests: WatchRequest[] = [];
@@ -40,12 +40,13 @@ describe("LiveClient", () => {
     const f = fake();
     const live = LiveClient.create(f.transport, async () => CONNECTIONS);
     const doc = board();
+    doc.queries.q1.refresh.timeoutSeconds = 60;
     live.setDoc(doc);
     live.setVisible(["q1"]);
     await vi.advanceTimersByTimeAsync(200);
     expect(f.requests).toHaveLength(1);
     expect(f.requests[0].queries).toEqual([
-      { key: queryKey(doc.queries.q2), connectionId: "c", kind: "SQL", statement: "select v from t", parameters: doc.queries.q1.parameters, everySeconds: 10, visible: true, paused: false },
+      { key: queryKey(doc.queries.q2), connectionId: "c", kind: "SQL", statement: "select v from t", parameters: doc.queries.q1.parameters, everySeconds: 10, timeoutSeconds: 60, visible: true, paused: false },
     ]);
     expect(live.state("q1")).toEqual(live.state("q2"));
     expect(live.state("blank")?.status).toBe("sin_definir");
@@ -81,6 +82,41 @@ describe("LiveClient", () => {
     expect(live.state("q1")).toMatchObject({ status: "sin_conexion", reading });
     f.push({ key: "someone else", status: "vivo", paused: false, everySeconds: 10, origin: "live" });
     expect(live.version).toBe(4);
+  });
+
+  it("keeps a run's first event that came before the answer to watch, and takes the cached rows from that answer", async () => {
+    const doc = board();
+    const key = queryKey(doc.queries.q1);
+    const reading = { columns: ["v"], rows: [{ v: 1 }], at: "2026-11-29T08:00:00.000Z", rowCount: 1, truncated: false };
+    let push: (u: LiveUpdate) => void = () => {};
+    const transport: LiveTransport = {
+      watch: async (r) => {
+        if (!r.queries.length) return [];
+        push({ key, status: "atrasado", paused: false, everySeconds: 10, origin: "cache", readingAt: reading.at, runningSince: new Date().toISOString() });
+        return [{ key, status: "atrasado", paused: false, everySeconds: 10, origin: "cache", readingAt: reading.at, reading }];
+      },
+      refresh: async () => {},
+      read: async () => null,
+      listen: async (fn) => ((push = fn), () => {}),
+    };
+    const live = LiveClient.create(transport, async () => CONNECTIONS);
+    live.setDoc(doc);
+    await vi.advanceTimersByTimeAsync(200);
+    const s = live.state("q1")!;
+    expect(s.reading).toEqual(reading);
+    expect(s.runningSince).toBeDefined();
+  });
+
+  it("says how long a run takes once it passes 3 s, and how to raise a time limit", () => {
+    const at = Date.parse("2026-11-29T10:00:00Z");
+    const s: LiveUpdate = { key: "k", status: "cargando", paused: false, everySeconds: 10, origin: "none", runningSince: new Date(at).toISOString() };
+    expect(runText(s, at + 2000)).toBeNull();
+    expect(runText(s, at + 14_400)).toBe("Consultando… 14 s");
+    expect(runText({ ...s, queued: true }, at)).toBe("En cola…");
+    const timeout = { at: "", kind: "limit", stage: "timeout", message: "The statement did not finish within 20 seconds" };
+    expect(failureMessage(timeout)).toBe("La consulta no terminó en 20 s. Sube el límite de tiempo en el nodo de consulta, hasta 120 s.");
+    expect(failureMessage({ ...timeout, message: "The statement did not finish within 120 seconds" })).toMatch(/^La consulta no terminó en 120 s, el máximo/);
+    expect(failureMessage({ at: "", kind: "upstream", message: "The database refused the statement" })).toBe("The database refused the statement");
   });
 
   it("shows a live query as late after two and a half intervals", () => {

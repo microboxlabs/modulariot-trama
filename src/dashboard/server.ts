@@ -20,7 +20,7 @@ export type CredentialInput =
 export type CredentialKind = CredentialInput["kind"];
 export type Origin = "local" | "remote";
 export type HealthState = "active" | "untested" | "failing";
-export type Stage = "config" | "credential" | "dns" | "tcp" | "tls" | "auth" | "http" | "query" | "limit";
+export type Stage = "config" | "credential" | "dns" | "tcp" | "tls" | "auth" | "http" | "query" | "limit" | "timeout";
 
 export interface Problem {
   at: string;
@@ -182,6 +182,11 @@ export interface DbSchema {
   schemas: { name: string; tables: { name: string; kind: "table" | "view"; columns: { name: string; type: string }[] }[] }[];
 }
 
+export interface RunOptions {
+  timeoutSeconds?: number;
+  liveKey?: string;
+}
+
 export interface DashboardServer {
   listConnections(): Promise<Connection[]>;
   saveConnection(draft: ConnectionDraft): Promise<Connection>;
@@ -199,8 +204,11 @@ export interface DashboardServer {
   saveOperation(connectionId: string, id: string | undefined, input: OperationInput): Promise<Operation>;
   deleteOperation(connectionId: string, id: string): Promise<void>;
   runOperation(connectionId: string, id: string, parameters: Record<string, ParameterValue>, limit?: number): Promise<RunPreview>;
-  /** Runs a query body that is not stored, with the same rules as a stored operation. */
-  runQuery(connectionId: string, query: QueryInput, parameters: Record<string, ParameterValue>, limit?: number): Promise<RunPreview>;
+  /**
+   * Runs a query body that is not stored, with the same rules as a stored operation.
+   * `liveKey`: the board query key whose views take the rows when the run succeeds.
+   */
+  runQuery(connectionId: string, query: QueryInput, parameters: Record<string, ParameterValue>, limit?: number, options?: RunOptions): Promise<RunPreview>;
   /** Read-only schema of a SQL connection; kept for a while unless `refresh`. */
   connectionSchema(connectionId: string, refresh?: boolean): Promise<DbSchema>;
 }
@@ -233,7 +241,8 @@ function nativeServer(server: string): DashboardServer {
     saveOperation: (connectionId, id, input) => call("dashboard_operation_save", { connectionId, id: id ?? null, input }),
     deleteOperation: (connectionId, id) => call("dashboard_operation_delete", { connectionId, id }),
     runOperation: (connectionId, id, parameters, limit) => call("dashboard_operation_run", { connectionId, id, parameters, limit: limit ?? null }),
-    runQuery: (connectionId, query, parameters, limit) => call("dashboard_query_run", { connectionId, query, parameters, limit: limit ?? null }),
+    runQuery: (connectionId, query, parameters, limit, options) =>
+      call("dashboard_query_run", { connectionId, query, parameters, limit: limit ?? null, timeoutSeconds: options?.timeoutSeconds ?? null, liveKey: options?.liveKey ?? null }),
     connectionSchema: (connectionId, refresh) => call("dashboard_connection_schema", { connectionId, refresh: refresh ?? null }),
   };
 }

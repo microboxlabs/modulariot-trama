@@ -222,6 +222,8 @@ describe("queries, query nodes and live nodes in a patch", () => {
       "invalid_parameter", "invalid_parameter", "invalid_parameter", "unknown_query",
     ]);
     expect(codes(doc, [{ ...temp, everySeconds: 5 }, node])).toEqual(["invalid_interval", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, timeoutSeconds: 121 }, node])).toEqual(["invalid_timeout", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, timeoutSeconds: 4 }, node])).toEqual(["invalid_timeout", "unknown_query"]);
     expect(codes(doc, [{ ...temp, operationId: "x", url: "x" }, node])).toEqual(["unknown_field"]);
     expect(codes(doc, [temp])).toEqual(["query_without_node"]);
     expect(codes(doc, [temp, node, node])).toEqual(["query_in_use"]);
@@ -273,6 +275,20 @@ describe("queries, query nodes and live nodes in a patch", () => {
     expect(next.nodes.nq).toMatchObject({ w: 280, h: 56, spec: { expanded: false } });
     expect(codes(next, [{ op: "update_node", id: "nq", w: 600 }])).toEqual(["unknown_field"]);
     expect(codes(next, [{ op: "update_node", id: "n1", expanded: true }])).toEqual(["unknown_field"]);
+  });
+
+  it("keeps a query's time limit with its interval and changes either one alone", () => {
+    const added = run(emptyBoard(), [{ ...temp, timeoutSeconds: 90 }, { op: "add_node", kind: "query", x: 0, y: 0, queryId: "q" }]);
+    if ("problems" in added) throw new Error(JSON.stringify(added.problems));
+    const doc = produce(emptyBoard(), (d) => applyPlan(d, added.plan));
+    expect(doc.queries.q_1.refresh).toEqual({ everySeconds: 15, timeoutSeconds: 90 });
+    const r = run(doc, [{ op: "update_query", id: "q_1", everySeconds: 60 }]);
+    if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+    const next = produce(doc, (d) => applyPlan(d, r.plan));
+    expect(next.queries.q_1.refresh).toEqual({ everySeconds: 60, timeoutSeconds: 90 });
+    const t = run(next, [{ op: "update_query", id: "q_1", timeoutSeconds: 120 }]);
+    if ("problems" in t) throw new Error(JSON.stringify(t.problems));
+    expect(produce(next, (d) => applyPlan(d, t.plan)).queries.q_1.refresh).toEqual({ everySeconds: 60, timeoutSeconds: 120 });
   });
 
   it("counts queries in the revision", () => {

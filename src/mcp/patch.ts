@@ -5,6 +5,8 @@ import {
   isLive,
   MAX_REFRESH_S,
   MIN_REFRESH_S,
+  MAX_TIMEOUT_S,
+  MIN_TIMEOUT_S,
   newId as defaultNewId,
   OPEN,
   PILL,
@@ -61,7 +63,7 @@ export interface Plan {
 /** Connections of this computer by id, with the query kind their type runs (undefined: none). */
 export type Catalog = Map<string, QueryKind | undefined>;
 
-const QUERY_FIELDS = ["connectionId", "statement", "path", "parameters", "everySeconds", "title", "paused"];
+const QUERY_FIELDS = ["connectionId", "statement", "path", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
 
 const FIELDS: Record<string, string[]> = {
   add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "expanded", ...STYLE_FIELDS],
@@ -282,6 +284,16 @@ class Planner {
     return v;
   }
 
+  private timeout(): number | undefined {
+    const v = this.raw.timeoutSeconds;
+    if (v === undefined) return undefined;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < MIN_TIMEOUT_S || v > MAX_TIMEOUT_S) {
+      this.fail("invalid_timeout", `timeoutSeconds must be an integer from ${MIN_TIMEOUT_S} to ${MAX_TIMEOUT_S}.`);
+      return undefined;
+    }
+    return v;
+  }
+
   private view(current: LiveView | undefined): LiveView | undefined {
     const v = this.raw.view;
     if (!isObj(v) || Object.keys(v).some((k) => k !== "kind" && k !== "spec") || (v.spec !== undefined && !isObj(v.spec))) {
@@ -489,10 +501,12 @@ class Planner {
     const text = kind ? this.queryText(kind, {}) : undefined;
     const parameters = this.parameters() ?? [];
     const seconds = this.every() ?? DEFAULT_REFRESH_S;
+    const timeout = this.timeout();
     const extras = this.queryExtras();
     if (this.problems.length > before || !kind || !text) return;
     const id = this.newId("q");
-    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, parameters, refresh: { everySeconds: seconds }, ...extras };
+    const refresh = { everySeconds: seconds, ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) };
+    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, parameters, refresh, ...extras };
     if (!query.paused) delete query.paused;
     this.queries.set(id, query);
     this.added.set(id, this.index);
@@ -514,6 +528,7 @@ class Planner {
     const text = touchesText && kind ? this.queryText(kind, q) : undefined;
     const parameters = this.parameters();
     const seconds = this.every();
+    const timeout = this.timeout();
     const extras = this.queryExtras();
     if (this.problems.length > before) return;
     if (!QUERY_FIELDS.some((k) => this.raw[k] !== undefined)) {
@@ -525,7 +540,7 @@ class Planner {
       ...(moving ? { connectionId: this.raw.connectionId as string } : {}),
       ...text,
       ...(parameters ? { parameters } : {}),
-      ...(seconds === undefined ? {} : { refresh: { everySeconds: seconds } }),
+      refresh: { ...q.refresh, ...(seconds === undefined ? {} : { everySeconds: seconds }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) },
       ...extras,
     };
     if (!next.paused) delete next.paused;

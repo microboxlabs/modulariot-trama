@@ -1,10 +1,14 @@
 // The browser build has no native side: this stand-in runs queries against
 // the simulated server with the same rules as the native poller, without a cache.
+import { DEFAULT_TIMEOUT_S } from "../board/document";
 import { queryBody, valuesOf } from "../board/query";
 import { localServer } from "../dashboard/server";
 import type { LiveFailure, LiveStatus, LiveTransport, LiveUpdate, WatchedQuery } from "./client";
+import { onSeed } from "./seed";
 
 const MIN_S = 10;
+/** Runs at once on one connection, as in the native poller. */
+export const PER_CONNECTION = 2;
 
 interface Entry {
   q: WatchedQuery;
@@ -13,54 +17,74 @@ interface Entry {
   failures: number;
   timer: number;
   last: number;
+  running: boolean;
   state: LiveUpdate;
   hash: string;
 }
 
 function failureOf(e: unknown): { status: LiveStatus; error: LiveFailure } {
-  const err = e as Error & { stage?: string; kind?: string };
+  const err = e as Error & { stage?: string; kind?: string; engineCode?: string };
   const stage = err.stage;
   let status: LiveStatus = "error";
   if (err.kind === "credential") status = "falta_credencial";
   else if (stage === "tcp" || stage === "dns") status = "sin_conexion";
-  return { status, error: { at: new Date().toISOString(), kind: err.kind ?? "upstream", stage, message: err.message ?? String(e) } };
+  return { status, error: { at: new Date().toISOString(), kind: err.kind ?? "upstream", stage, message: err.message ?? String(e), ...(err.engineCode ? { engineCode: err.engineCode } : {}) } };
 }
 
 export function browserTransport(): LiveTransport {
   const entries = new Map<string, Entry>();
   const listeners = new Set<(u: LiveUpdate) => void>();
+  const busy = new Map<string, number>();
+  const line = new Map<string, (() => void)[]>();
   const emit = (u: LiveUpdate) => listeners.forEach((fn) => fn(u));
   const every = (e: Entry) => Math.max(MIN_S, e.q.everySeconds) * 1000 * Math.min(2 ** e.failures, 30);
+  const update = (key: string, e: Entry, patch: Partial<LiveUpdate>, withReading = false) => {
+    e.state = { ...e.state, ...patch };
+    if (entries.get(key) === e) emit(withReading ? e.state : { ...e.state, reading: undefined });
+  };
+
+  const slot = async (key: string, e: Entry) => {
+    const conn = e.q.connectionId;
+    if ((busy.get(conn) ?? 0) >= PER_CONNECTION) {
+      update(key, e, { queued: true });
+      await new Promise<void>((go) => line.set(conn, [...(line.get(conn) ?? []), go]));
+    }
+    busy.set(conn, (busy.get(conn) ?? 0) + 1);
+    return () => {
+      busy.set(conn, (busy.get(conn) ?? 1) - 1);
+      const next = line.get(conn)?.shift();
+      next?.();
+    };
+  };
 
   const run = async (key: string) => {
     const e = entries.get(key);
-    if (!e) return;
-    if (!e.state.reading && e.state.status !== "cargando") {
-      e.state = { ...e.state, status: "cargando" };
-      emit(e.state);
-    }
-    let next: LiveUpdate;
+    if (!e || e.running) return;
+    e.running = true;
+    const release = await slot(key, e);
+    update(key, e, { queued: false, status: e.state.status, runningSince: new Date().toISOString() });
+    let reading = e.state.reading;
+    let changed = false;
     try {
-      const r = await localServer().runQuery(e.q.connectionId, queryBody(e.q), valuesOf(e.q), 5000);
+      const r = await localServer().runQuery(e.q.connectionId, queryBody(e.q), valuesOf(e.q), 5000, { timeoutSeconds: e.q.timeoutSeconds });
       const at = new Date().toISOString();
       const hash = JSON.stringify([r.columns, r.rows]);
-      const changed = hash !== e.hash;
+      changed = hash !== e.hash;
       e.hash = hash;
       e.failures = 0;
-      const reading = { ...r, at };
-      next = { ...e.state, status: "vivo", origin: "live", readingAt: at, error: undefined, reading: changed ? reading : undefined };
-      e.state = { ...next, reading };
+      reading = { ...r, at };
+      e.state = { ...e.state, status: "vivo", origin: "live", readingAt: at, error: undefined };
     } catch (err) {
       e.failures++;
       const f = failureOf(err);
-      next = { ...e.state, status: f.status, error: f.error, reading: undefined };
-      e.state = { ...next, reading: e.state.reading };
+      e.state = { ...e.state, status: f.status === "error" && e.state.reading ? "atrasado" : f.status, error: f.error };
+    } finally {
+      release();
+      e.running = false;
     }
     e.last = Date.now();
-    next.lastRunAt = new Date(e.last).toISOString();
-    next.nextRunAt = new Date(e.last + every(e)).toISOString();
-    e.state = { ...e.state, lastRunAt: next.lastRunAt, nextRunAt: next.nextRunAt };
-    if (entries.get(key) === e) emit(next);
+    e.state = { ...e.state, reading, runningSince: undefined, lastRunAt: new Date(e.last).toISOString(), nextRunAt: new Date(e.last + every(e)).toISOString() };
+    if (entries.get(key) === e) emit(changed ? e.state : { ...e.state, reading: undefined });
     plan(key);
   };
 
@@ -72,6 +96,15 @@ export function browserTransport(): LiveTransport {
     const wait = Math.max(0, e.last + every(e) - Date.now());
     e.timer = window.setTimeout(() => void run(key), wait);
   };
+
+  onSeed((key, r) => {
+    const e = entries.get(key);
+    if (!e) return;
+    const at = new Date().toISOString();
+    e.hash = JSON.stringify([r.columns, r.rows]);
+    e.failures = 0;
+    update(key, e, { status: "vivo", origin: "live", readingAt: at, error: undefined, reading: { ...r, at } }, true);
+  });
 
   return {
     async watch(request) {
@@ -85,16 +118,17 @@ export function browserTransport(): LiveTransport {
       }
       for (const q of request.queries) {
         const old = entries.get(q.key);
+        const timeoutSeconds = q.timeoutSeconds ?? DEFAULT_TIMEOUT_S;
         if (old) {
           const seconds = Math.max(MIN_S, q.everySeconds);
-          const moved = seconds !== old.state.everySeconds || q.paused !== old.paused;
+          const moved = seconds !== old.state.everySeconds || q.paused !== old.paused || timeoutSeconds !== old.state.timeoutSeconds;
           Object.assign(old, { q, page: request.pageVisible, paused: q.paused });
-          old.state = { ...old.state, paused: q.paused, everySeconds: seconds };
+          old.state = { ...old.state, paused: q.paused, everySeconds: seconds, timeoutSeconds };
           if (old.last) old.state.nextRunAt = new Date(old.last + every(old)).toISOString();
           if (moved) emit({ ...old.state, reading: undefined });
         } else {
-          const state: LiveUpdate = { key: q.key, status: "cargando", paused: q.paused, everySeconds: Math.max(MIN_S, q.everySeconds), origin: "none" };
-          entries.set(q.key, { q, page: request.pageVisible, paused: q.paused, failures: 0, timer: 0, last: 0, state, hash: "" });
+          const state: LiveUpdate = { key: q.key, status: "cargando", paused: q.paused, everySeconds: Math.max(MIN_S, q.everySeconds), timeoutSeconds, origin: "none" };
+          entries.set(q.key, { q, page: request.pageVisible, paused: q.paused, failures: 0, timer: 0, last: 0, running: false, state, hash: "" });
           fresh.push(state);
         }
         plan(q.key);

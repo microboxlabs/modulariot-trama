@@ -1,4 +1,4 @@
-import { isQueryNode, queryKey, type BoardDoc, type BoardQuery } from "../board/document";
+import { isQueryNode, MAX_TIMEOUT_S, queryKey, timeoutOf, type BoardDoc, type BoardQuery } from "../board/document";
 import { isDefined } from "../board/query";
 import type { Connection } from "../dashboard/server";
 import { browserTransport } from "./browser";
@@ -31,7 +31,23 @@ export function toFailure(e: unknown): LiveFailure {
 /** The whole failure as text, for the error box and its copy button. */
 export function errorText(e: LiveFailure): string {
   const facts = [e.stage && `etapa ${e.stage}`, e.engineCode && `código ${e.engineCode}`, e.status && `HTTP ${e.status}`, `tipo ${e.kind}`].filter(Boolean).join(" · ");
-  return [e.message, facts, e.detail, `a las ${new Date(e.at).toLocaleTimeString("es")}`].filter(Boolean).join("\n");
+  return [failureMessage(e), facts, e.detail, `a las ${new Date(e.at).toLocaleTimeString("es")}`].filter(Boolean).join("\n");
+}
+
+export const isTimeout = (e: LiveFailure | undefined) => e?.kind === "limit" && e.stage === "timeout";
+
+/** The failure in words for the person, and what to do; a timeout says its limit and how to raise it. */
+export function failureLines(e: LiveFailure, timeoutSeconds?: number): [string, string?] {
+  if (!isTimeout(e)) return [e.message];
+  const n = Number(/(\d+) seconds/.exec(e.message)?.[1] ?? timeoutSeconds);
+  const limit = Number.isFinite(n) ? `${n} s` : "el límite de tiempo";
+  if (n >= MAX_TIMEOUT_S) return [`La consulta no terminó en ${limit}, el máximo`, "Acota la consulta o resume los datos en la base"];
+  return [`La consulta no terminó en ${limit}`, `Sube el límite de tiempo en el nodo de consulta, hasta ${MAX_TIMEOUT_S} s`];
+}
+
+export function failureMessage(e: LiveFailure, timeoutSeconds?: number): string {
+  const [what, todo] = failureLines(e, timeoutSeconds);
+  return todo ? `${what}. ${todo}.` : what;
 }
 
 /** What the runtime sends for one query key. `reading` only comes when the rows changed. */
@@ -46,13 +62,36 @@ export interface LiveUpdate {
   lastRunAt?: string;
   nextRunAt?: string;
   error?: LiveFailure;
+  timeoutSeconds?: number;
+  /** Start of the run in progress. */
+  runningSince?: string;
+  /** Waiting for a free slot on its connection. */
+  queued?: boolean;
 }
 
 export type QueryState = LiveUpdate;
 
+/** A run shows its elapsed time once it passes this many seconds. */
+const SHOW_RUN_S = 3;
+
+/** Seconds the run in progress has taken, once it is long enough to show. */
+export function runningFor(s: QueryState | undefined, now = Date.now()): number | null {
+  if (!s?.runningSince) return null;
+  const secs = Math.floor((now - Date.parse(s.runningSince)) / 1000);
+  return secs >= SHOW_RUN_S ? secs : null;
+}
+
+/** "Consultando… 14 s", "En cola…", or null when nothing worth showing is in progress. */
+export function runText(s: QueryState | undefined, now = Date.now()): string | null {
+  if (s?.queued) return "En cola…";
+  const secs = runningFor(s, now);
+  return secs === null ? null : `Consultando… ${secs} s`;
+}
+
 export interface WatchedQuery extends Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters" | "title"> {
   key: string;
   everySeconds: number;
+  timeoutSeconds: number;
   visible: boolean;
   paused: boolean;
 }
@@ -191,7 +230,7 @@ export class LiveClient {
     const q = queryId ? this.doc?.queries[queryId] : undefined;
     if (!q) return undefined;
     const key = queryKey(q);
-    const idle = (status: LiveStatus): QueryState => ({ key, status, paused: !!q.paused, everySeconds: q.refresh.everySeconds, origin: "none" });
+    const idle = (status: LiveStatus): QueryState => ({ key, status, paused: !!q.paused, everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), origin: "none" });
     if (!isDefined(q)) return idle("sin_definir");
     if (this.known && !this.known.some((c) => c.id === q.connectionId)) return idle("falta_conexion");
     const s = this.states.get(key);
@@ -223,6 +262,15 @@ export class LiveClient {
     this.changed();
   }
 
+  /** A run's first event can arrive before the answer to watch; that newer state stays and takes the rows. */
+  private applyFresh(u: LiveUpdate) {
+    const cur = this.states.get(u.key);
+    if (!cur) return this.apply(u);
+    if (cur.reading || !u.reading) return;
+    this.states.set(u.key, { ...cur, reading: u.reading, readingAt: cur.readingAt ?? u.readingAt, origin: cur.origin === "none" ? u.origin : cur.origin });
+    this.changed();
+  }
+
   /** Defined queries of query nodes on a connection of this computer. */
   private wanted(): Map<string, WatchedQuery> {
     const out = new Map<string, WatchedQuery>();
@@ -242,6 +290,7 @@ export class LiveClient {
         parameters: q.parameters,
         ...(q.title ? { title: q.title } : {}),
         everySeconds: Math.min(old?.everySeconds ?? Infinity, q.refresh.everySeconds),
+        timeoutSeconds: Math.max(old?.timeoutSeconds ?? 0, timeoutOf(q)),
         visible: this.visible.has(n.queryId!) || !!old?.visible,
         paused: !!q.paused && (old?.paused ?? true),
       });
@@ -271,7 +320,7 @@ export class LiveClient {
     }
     try {
       const fresh = await this.transport.watch(request);
-      for (const u of fresh) this.apply(u);
+      for (const u of fresh) this.applyFresh(u);
     } catch (e) {
       console.error("live_watch", e);
       this.lastRequest = "";

@@ -1,4 +1,4 @@
-import { isLive, isQueryNode, queryText, type BoardDoc, type BoardNode, type BoardQuery, type Rect } from "../board/document";
+import { isLive, isQueryNode, queryText, timeoutOf, type BoardDoc, type BoardNode, type BoardQuery, type Rect } from "../board/document";
 import { kindOf } from "../board/kinds";
 import { queryTitle } from "../board/query";
 
@@ -118,6 +118,9 @@ function queryChange(a: BoardQuery | undefined, b: BoardQuery | undefined, name:
   if (a.connectionId !== b.connectionId) return draft("config", "cambiando la conexión", `cambió la conexión de «${name}»`, { pulse: true });
   if (a.refresh.everySeconds !== b.refresh.everySeconds) {
     return draft("config", `cada ${b.refresh.everySeconds} s`, `cambió el intervalo de «${name}»`, { pulse: true });
+  }
+  if (a.refresh.timeoutSeconds !== b.refresh.timeoutSeconds) {
+    return draft("config", `límite de ${timeoutOf(b)} s`, `cambió el límite de tiempo de «${name}»`, { pulse: true });
   }
   if (!!a.paused !== !!b.paused) {
     return b.paused ? draft("config", "pausando", `pausó «${name}»`, { pulse: true }) : draft("config", "reanudando", `reanudó «${name}»`, { pulse: true });

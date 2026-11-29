@@ -310,6 +310,7 @@ export class AgentDispatcher {
       readingAt: state?.readingAt ?? null,
       fromCache: state?.origin === "cache",
       error: state?.error ?? null,
+      runningSince: state?.runningSince ?? null,
       columns: state?.reading?.columns ?? [],
       rows: sample,
       rowCount: state?.reading?.rowCount ?? 0,

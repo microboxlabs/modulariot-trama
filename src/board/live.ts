@@ -1,4 +1,4 @@
-import { shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
+import { failureLines, runText, shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
 import { ago, type Reading } from "../live/data";
 import { THEME } from "../theme";
 import type { LiveNode, LiveView } from "./document";
@@ -53,9 +53,10 @@ export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Rea
 }
 
 function stateTail(status: LiveStatus, state: QueryState | undefined): string {
-  if (status === "vivo") return "";
+  const run = runText(state);
+  if (status === "vivo") return run ? ` ${run}` : "";
   const when = state?.readingAt ? ", lectura " + ago(Date.parse(state.readingAt)) : "";
-  return ` Estado: ${STATUS_LABEL[status].toLowerCase()}${when}.`;
+  return ` Estado: ${STATUS_LABEL[status].toLowerCase()}${when}.${run ? ` ${run}` : ""}`;
 }
 
 /** Text for the agent and assistive tech: the kind's summary plus the state when it is not live. */
@@ -78,12 +79,15 @@ function colorOf(s: LiveStatus): string {
   return THEME.faint;
 }
 
-function waitingText(status: LiveStatus, state: QueryState | undefined): string {
-  if (status === "cargando") return "Cargando…";
-  if (status === "falta_credencial") return "Falta la credencial de la conexión";
-  if (status === "falta_conexion") return "Falta la conexión en este equipo";
-  if (status === "sin_definir") return "La consulta está sin definir";
-  return state?.error?.message ?? STATUS_LABEL[status];
+/** What a view without rows says, and a second, smaller line. */
+export function waitingLines(status: LiveStatus, state: QueryState | undefined, now = Date.now()): [string, string?] {
+  const run = runText(state, now);
+  if (status === "cargando") return [run ?? "Cargando…"];
+  if (status === "falta_credencial") return ["Falta la credencial de la conexión"];
+  if (status === "falta_conexion") return ["Falta la conexión en este equipo"];
+  if (status === "sin_definir") return ["La consulta está sin definir"];
+  const lines: [string, string?] = state?.error ? failureLines(state.error, state.timeoutSeconds) : [STATUS_LABEL[status]];
+  return run ? [lines[0], run] : lines;
 }
 
 export interface LiveDraw {
@@ -206,9 +210,13 @@ function drawTiny(ctx: CanvasRenderingContext2D, status: LiveStatus, o: LiveDraw
   return dot(ctx, status, o.w - r * 1.8, r * 1.8, r, o, changedAt);
 }
 
-function statusText(status: LiveStatus, state: QueryState | undefined): string {
-  if (status === "atrasado" && state?.readingAt) return `${STATUS_LABEL[status]} · ${ago(Date.parse(state.readingAt))}`;
-  return STATUS_LABEL[status];
+/** The header label; null when live and nothing is running long. */
+function statusText(status: LiveStatus, state: QueryState | undefined): string | null {
+  const run = runText(state);
+  if (status === "vivo") return run;
+  if (status === "cargando") return run ?? STATUS_LABEL[status];
+  const base = status === "atrasado" && state?.readingAt ? `${STATUS_LABEL[status]} · ${ago(Date.parse(state.readingAt))}` : STATUS_LABEL[status];
+  return run ? `${base} · ${run}` : base;
 }
 
 /** Title, state label and dot in near view. */
@@ -216,9 +224,9 @@ function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
   const title = e.info && e.spec ? e.info.title(e.spec) : (e.info?.label ?? "Vista");
   let right = o.w - 26;
   ctx.textBaseline = "middle";
-  if (status !== "vivo") {
+  const label = statusText(status, state);
+  if (label) {
     ctx.font = font(10.5, 500);
-    const label = statusText(status, state);
     const lw = ctx.measureText(label).width;
     ctx.fillStyle = status === "error" || status === "falta_credencial" ? THEME.danger : THEME.muted;
     ctx.fillText(label, right - lw, HEADER_H / 2 + 1);
@@ -259,7 +267,8 @@ function drawScaled(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
     busy = dot(ctx, status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
   }
 
-  return drawBody(ctx, e, status, state, o, f) || busy;
+  const running = !!state?.runningSince || !!state?.queued;
+  return drawBody(ctx, e, status, state, o, f) || busy || running;
 }
 
 /** The view itself, or why it cannot show yet; returns true while it animates. */
@@ -273,7 +282,14 @@ function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatu
     return false;
   }
   if (!e.reading) {
-    message(ctx, waitingText(status, state), f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12);
+    const size = f.lod === "far" ? clamp(o.h * 0.1, 12, 36) : 12;
+    const [main, sub] = waitingLines(status, state);
+    const { x, y, w, h } = f.body;
+    if (!sub) message(ctx, main, x, y, w, h, size);
+    else {
+      message(ctx, main, x, y - size * 0.75, w, h, size);
+      message(ctx, sub, x, y + size * 0.75, w, h, size * 0.9);
+    }
     return false;
   }
   const dim = status === "atrasado" || status === "sin_conexion" || status === "error";
