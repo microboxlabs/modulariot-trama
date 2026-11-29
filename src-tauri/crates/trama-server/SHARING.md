@@ -69,6 +69,8 @@ The header value is a platform slug, `[a-z0-9][a-z0-9-]{1,98}[a-z0-9]`. Reserved
 
 Shares belong to the organisation they were published in: the owner scope is `t:<slug>:u:<sub>`. Lists, connections and images are per organisation.
 
+A board has at most one share per user across organisations. Publishing a board the user already published in another organisation answers `409 already_shared` with `details.shareId` and `details.organization`. `GET /api/shares?scope=mine&boardId=` returns that share when the active organisation has none; its `organization` names where it is.
+
 Platform calls:
 
 | Call | Used for | Platform answer read |
@@ -76,7 +78,7 @@ Platform calls:
 | `GET /api/v1/orgs/{slug}/me/access` | Membership and teams of the caller | `200 {organization, baseRole, roles, permissions, teams: [{id, name}]}`; `baseRole` null or `403`: not a member. Needs a member. |
 | `GET /api/v1/orgs/{slug}/team/members` | Suggestions; checking email invitees | `200 {organization, members: [{userId, email, name, baseRole, status, ...}]}`. Only `status` `ACTIVE`. Needs `members:read` (every base role). |
 | `GET /api/v1/orgs/{slug}/team/teams` | Suggestions; checking team invitations | `200 [{id, name, description, source, members: [userId], roles, createdAt}]`. Needs `members:read`. |
-| `GET /api/v1/me/scopes` | The organisation's display name in `/api/me` | `200 [{organizationId, slug, displayName, ...}]`. |
+| `GET /api/v1/me/scopes` | `GET /api/organizations`; the organisation's display name in `/api/me` | `200 [{organizationId, slug, displayName, ...}]`. |
 
 | Platform status | Server answer |
 | --- | --- |
@@ -86,7 +88,7 @@ Platform calls:
 
 Requests have a timeout of `TRAMA_PLATFORM_TIMEOUT_SECONDS` and do not follow redirects. Logs name the path and the status, never the token.
 
-Answers are cached per user and organisation for `TRAMA_PLATFORM_CACHE_SECONDS`, refusals too. At most `TRAMA_PLATFORM_CACHE_ENTRIES` memberships are kept. A member who leaves the organisation loses access within that time. Open event streams check the viewer again every quarter of that time (1 to 60 s) and end with `revoked` reason `access`. While the platform cannot be reached, open streams stay open and new requests answer `503`.
+Answers are cached per user and organisation for `TRAMA_PLATFORM_CACHE_SECONDS`, refusals too. At most `TRAMA_PLATFORM_CACHE_ENTRIES` memberships are kept. A member who leaves the organisation loses access within that time. Open event streams check the viewer again every quarter of that time (1 to 60 s) and end with `revoked` reason `access`. While the platform cannot be reached, new requests answer `503` and open streams stay open for `TRAMA_PLATFORM_OFFLINE_GRACE_SECONDS` (default 900) after the platform last answered the viewer's membership. Then they end with `expired` reason `unverified`.
 
 On an `enlace` share a viewer whose membership cannot be read opens the board as `publico`.
 
@@ -106,6 +108,7 @@ People outside the organisation are invited to it in the platform. Without that,
 | `GET /healthz` | none | `200 {"status":"ok"}` |
 | `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`. `login` is `{issuer, clientId, audience, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
 | `GET /api/me` | session | `200 Identity`. With `platform`, `tenantName` is the platform's display name of the organisation. |
+| `GET /api/organizations` | session | `200 {"items": [{"slug", "name"}]}`, by name. `platform`: the caller's organisations from the platform, cached like memberships; `X-Trama-Organization` is not needed. `claims`: the token's tenant, or none. |
 | `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |
 | `POST /api/shares` | session | `201 ShareDetail` |
 | `GET /api/shares?scope=mine\|withMe&cursor=&limit=` | session | `200 SharePage` |
@@ -177,7 +180,7 @@ Secrets travel only in this request body. No endpoint returns them, and they are
 | `limit` | 1 to 100, default 20. |
 | `cursor` | `nextCursor` of the previous page. |
 
-Ordered by `updatedAt`, newest first. Items of `mine` carry `boardId`; items of `withMe` do not.
+Ordered by `updatedAt`, newest first. Items of `mine` carry `boardId`; items of `withMe` do not. Every item carries `organization`, the share's organisation slug or `null`.
 
 ### `PATCH /api/shares/{id}/access`, invites
 
@@ -224,7 +227,7 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
 | `version` | `{"version"}`. A new version replaced the current one: fetch `/api/view/{id}` again. Fresh `update` events follow. |
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
-| `expired` | `{}` at the token's `exp`. The stream ends; reconnect with a new token. |
+| `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
 
 A comment line is sent every 15 s. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them.
 
@@ -297,7 +300,7 @@ The platform API covers membership, teams and members for a regular member. Thes
 
 | Change | Route and shape | Permission | Removes |
 | --- | --- | --- | --- |
-| Organisation name in the access answer | `GET /api/v1/orgs/{slug}/me/access` adds `organizationName` (`displayName`, else `name`) | Unchanged (member) | The `GET /api/v1/me/scopes` call. That call evaluates every organisation and records a sign-in. |
+| Organisation name in the access answer | `GET /api/v1/orgs/{slug}/me/access` adds `organizationName` (`displayName`, else `name`) | Unchanged (member) | The `GET /api/v1/me/scopes` call for names. That call evaluates every organisation and records a sign-in. `GET /api/organizations` still needs it. |
 | Member search | `GET /api/v1/orgs/{slug}/team/members?q=&limit=` matching email and name, case-insensitive, `limit` 1 to 20, only `ACTIVE` members; same `MemberView` shape | `members:read` | Reading the full member list for each suggestion. |
 | One member by email | `GET /api/v1/orgs/{slug}/team/members/by-email/{email}` → `200 MemberView` or `404` | `members:read` | Reading the full member list to check an email invitee. |
 | One team | `GET /api/v1/orgs/{slug}/team/teams/{teamId}` → `200 TeamView` or `404` | `members:read` | Reading every team to check a team invitation. |

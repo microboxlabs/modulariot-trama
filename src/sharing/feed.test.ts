@@ -107,7 +107,7 @@ describe("ShareFeed", () => {
   });
 
   it("ends without reconnecting on revoked, expired or lost access", async () => {
-    for (const [event, data, reason] of [["revoked", { reason: "unpublished" }, "unpublished"], ["revoked", { reason: "access" }, "access"], ["expired", {}, "expired"]] as const) {
+    for (const [event, data, reason] of [["revoked", { reason: "unpublished" }, "unpublished"], ["revoked", { reason: "access" }, "access"], ["expired", {}, "expired"], ["expired", { reason: "unverified" }, "unverified"]] as const) {
       FakeSource.all = [];
       const { f, statuses } = feed(async () => ({ ticket: "t", expiresInSeconds: 60 }));
       f.start();

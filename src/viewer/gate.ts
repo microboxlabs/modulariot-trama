@@ -10,6 +10,7 @@ export type Gate =
   | { kind: "board"; view: View }
   | { kind: "signIn"; method: SignIn; expired?: boolean }
   | { kind: "forbidden" }
+  | { kind: "unverified" }
   | { kind: "notFound" }
   | { kind: "ended"; reason: EndReason }
   | { kind: "error"; message: string };
@@ -34,11 +35,13 @@ export function gateOfEnd(reason: EndReason, info: Pick<Info, "devAuth" | "login
   if (reason === "expired" || reason === "unauthenticated") return { kind: "signIn", method: signInMethod(info), expired: true };
   if (reason === "forbidden" || reason === "access") return { kind: "forbidden" };
   if (reason === "not_found") return { kind: "notFound" };
+  if (reason === "unverified") return { kind: "unverified" };
   return { kind: "ended", reason };
 }
 
 export const GATE_TEXT = {
   forbidden: { title: "No tienes acceso a esta pizarra", text: "Pide acceso a quien la compartió contigo." },
   notFound: { title: "No encontramos esta pizarra", text: "Revisa el enlace. Puede que ya no se comparta." },
+  unverified: { title: "No pudimos confirmar tu acceso", text: "La pizarra se cerró porque ModularIoT no responde. Vuelve a abrirla en unos minutos." },
   unpublished: { title: "Esta pizarra ya no se comparte", text: "Quien la compartió dejó de publicarla." },
 } as const;

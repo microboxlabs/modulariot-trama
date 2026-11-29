@@ -4,10 +4,10 @@
 use crate::auth::Identity;
 use crate::directory::BoxFuture;
 use crate::error::{ApiError, ApiResult};
-use crate::platform::{self, Platform};
+use crate::platform::{self, Organization, Platform};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The request header that names the active organisation in `platform` mode.
 pub const ORGANIZATION_HEADER: &str = "x-trama-organization";
@@ -30,6 +30,15 @@ pub trait Tenancy: Send + Sync {
 
     /// How often open event streams check the viewer again.
     fn recheck_every(&self) -> Option<Duration>;
+
+    /// The organisations `who` may name. Claims: the token's tenant.
+    fn organizations<'a>(&'a self, who: &'a Identity) -> BoxFuture<'a, ApiResult<Vec<Organization>>>;
+
+    /// When `who`'s membership of their tenant was last confirmed by the source of truth.
+    fn checked_at(&self, who: &Identity) -> Option<Instant>;
+
+    /// How long an open stream stays open while memberships cannot be checked.
+    fn offline_grace(&self) -> Option<Duration>;
 }
 
 pub struct ClaimsTenancy;
@@ -58,11 +67,26 @@ impl Tenancy for ClaimsTenancy {
     fn recheck_every(&self) -> Option<Duration> {
         None
     }
+
+    fn organizations<'a>(&'a self, who: &'a Identity) -> BoxFuture<'a, ApiResult<Vec<Organization>>> {
+        Box::pin(async move {
+            Ok(who.tenant.iter().map(|t| Organization { slug: t.clone(), name: who.tenant_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| t.clone()) }).collect())
+        })
+    }
+
+    fn checked_at(&self, _who: &Identity) -> Option<Instant> {
+        None
+    }
+
+    fn offline_grace(&self) -> Option<Duration> {
+        None
+    }
 }
 
 pub struct PlatformTenancy {
     pub platform: Arc<Platform>,
     pub team_url: Option<String>,
+    pub offline_grace: Duration,
 }
 
 impl PlatformTenancy {
@@ -135,6 +159,18 @@ impl Tenancy for PlatformTenancy {
 
     fn recheck_every(&self) -> Option<Duration> {
         Some((self.platform.ttl / 4).clamp(Duration::from_secs(1), Duration::from_secs(60)))
+    }
+
+    fn organizations<'a>(&'a self, who: &'a Identity) -> BoxFuture<'a, ApiResult<Vec<Organization>>> {
+        Box::pin(async move { Ok(self.platform.organizations(who).await?.to_vec()) })
+    }
+
+    fn checked_at(&self, who: &Identity) -> Option<Instant> {
+        self.platform.membership_checked_at(who, who.tenant.as_deref()?)
+    }
+
+    fn offline_grace(&self) -> Option<Duration> {
+        Some(self.offline_grace)
     }
 }
 

@@ -82,6 +82,7 @@ export const ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/healthz", auth: "none" },
   { method: "GET", path: "/api/info", auth: "none" },
   { method: "GET", path: "/api/me", auth: "session" },
+  { method: "GET", path: "/api/organizations", auth: "session" },
   { method: "PUT", path: "/api/assets/{name}", auth: "session" },
   { method: "POST", path: "/api/shares", auth: "session" },
   { method: "GET", path: "/api/shares", auth: "session" },
@@ -242,6 +243,14 @@ export interface ShareListItem {
   /** `invites` counts people and teams. */
   access: { general: GeneralAccess; invites: number };
   role: Extract<ViewerRole, "propietario" | "lector">;
+  /** The organisation the share was published in (platform slug); null without one. */
+  organization?: string | null;
+}
+
+/** An organisation the caller may name in `X-Trama-Organization` (`GET /api/organizations`). */
+export interface Organization {
+  slug: string;
+  name: string;
 }
 
 export interface SharePage {
@@ -296,4 +305,5 @@ export type ShareEvent =
   | { event: "update"; data: ShareUpdate }
   | { event: "version"; data: { version: number } }
   | { event: "revoked"; data: { reason: RevokedReason } }
-  | { event: "expired"; data: Record<string, never> };
+  /** `unverified`: the platform could not confirm access within the offline grace. */
+  | { event: "expired"; data: { reason?: "unverified" } };

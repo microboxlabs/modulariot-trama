@@ -104,6 +104,11 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
         map.get(key).filter(|(at, _)| at.elapsed() < self.ttl).map(|(_, v)| v.clone())
     }
 
+    /// When the entry for `key` was stored, expired or not, while it is kept.
+    pub fn stored_at(&self, key: &K) -> Option<Instant> {
+        self.lock().get(key).map(|(at, _)| *at)
+    }
+
     pub fn put(&self, key: K, value: V) {
         let mut map = self.lock();
         if map.len() >= self.cap && !map.contains_key(&key) {
@@ -136,7 +141,14 @@ pub struct Platform {
     access: Cache<Key, Option<Membership>>,
     members: Cache<Key, Arc<Vec<Member>>>,
     teams: Cache<Key, Arc<Vec<Team>>>,
-    names: Cache<String, Arc<Vec<(String, String)>>>,
+    organizations: Cache<String, Arc<Vec<Organization>>>,
+}
+
+/// One of the caller's organisations: platform slug and display name.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Organization {
+    pub slug: String,
+    pub name: String,
 }
 
 enum Reply<T> {
@@ -166,7 +178,7 @@ impl Platform {
             access: Cache::new(ttl, entries),
             members: Cache::new(ttl, small),
             teams: Cache::new(ttl, small),
-            names: Cache::new(ttl, entries),
+            organizations: Cache::new(ttl, entries),
         })
     }
 
@@ -247,20 +259,36 @@ impl Platform {
         Ok(list)
     }
 
-    /// The display name of `org` among `who`'s organisations, from `GET /api/v1/me/scopes`.
-    pub async fn organization_name(&self, who: &Identity, org: &str) -> ApiResult<Option<String>> {
-        let names = match self.names.get(&who.sub) {
-            Some(hit) => hit,
-            None => {
-                let list = match self.get::<Vec<ScopeDto>>(who, "/api/v1/me/scopes").await? {
-                    Reply::Ok(s) => Arc::new(s.into_iter().filter_map(|s| Some((s.slug, s.display_name.filter(|n| !n.trim().is_empty())?))).collect()),
-                    Reply::Forbidden => Arc::new(Vec::new()),
-                };
-                self.names.put(who.sub.clone(), Arc::clone(&list));
-                list
-            }
+    /// `who`'s organisations from `GET /api/v1/me/scopes`, without reserved slugs, by name.
+    pub async fn organizations(&self, who: &Identity) -> ApiResult<Arc<Vec<Organization>>> {
+        if let Some(hit) = self.organizations.get(&who.sub) {
+            return Ok(hit);
+        }
+        let mut list: Vec<Organization> = match self.get::<Vec<ScopeDto>>(who, "/api/v1/me/scopes").await? {
+            Reply::Ok(s) => s
+                .into_iter()
+                .filter_map(|s| {
+                    let slug = slug(&s.slug)?.to_string();
+                    let name = s.display_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| slug.clone());
+                    Some(Organization { slug, name })
+                })
+                .collect(),
+            Reply::Forbidden => Vec::new(),
         };
-        Ok(names.iter().find(|(s, _)| s == org).map(|(_, n)| n.clone()))
+        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.slug.cmp(&b.slug)));
+        let list = Arc::new(list);
+        self.organizations.put(who.sub.clone(), Arc::clone(&list));
+        Ok(list)
+    }
+
+    /// The display name of `org` among `who`'s organisations.
+    pub async fn organization_name(&self, who: &Identity, org: &str) -> ApiResult<Option<String>> {
+        Ok(self.organizations(who).await?.iter().find(|o| o.slug == org).map(|o| o.name.clone()))
+    }
+
+    /// When the platform last answered `who`'s membership of `org`.
+    pub fn membership_checked_at(&self, who: &Identity, org: &str) -> Option<Instant> {
+        self.access.stored_at(&key(who, org))
     }
 
     pub fn cached_memberships(&self) -> usize {

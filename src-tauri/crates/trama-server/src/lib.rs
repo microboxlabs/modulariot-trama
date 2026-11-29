@@ -100,7 +100,11 @@ impl App {
             other => return Err(format!("TRAMA_IDENTITY is claims or platform, not {other}")),
         };
         let tenancy: Box<dyn Tenancy> = match &platform {
-            Some(p) => Box::new(PlatformTenancy { platform: p.clone(), team_url: config.platform_team_url.clone().filter(|u| !u.trim().is_empty()) }),
+            Some(p) => Box::new(PlatformTenancy {
+                platform: p.clone(),
+                team_url: config.platform_team_url.clone().filter(|u| !u.trim().is_empty()),
+                offline_grace: Duration::from_secs(config.platform_offline_grace_seconds),
+            }),
             None => Box::new(ClaimsTenancy),
         };
         let directory: Box<dyn Directory> = match (config.directory.as_deref(), &platform) {
@@ -170,6 +174,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/healthz", get(api::health))
         .route("/api/info", get(api::info))
         .route("/api/me", get(api::me))
+        .route("/api/organizations", get(api::organizations))
         .route("/api/assets/{name}", put(api::put_asset).layer(asset_limit))
         .route("/api/shares", post(api::create_share).layer(publish_limit).get(api::list_shares))
         .route("/api/shares/{id}", get(api::share_detail).delete(api::unpublish))

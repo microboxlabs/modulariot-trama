@@ -25,21 +25,18 @@ export function useAuth() {
   const [state, setState] = useState<AuthState>({ status: "loading" });
   const pending = useRef<AbortController | null>(null);
   const token = useRef<string | null>(null);
-  const org = useRef<string | null>(null);
 
   const accept = useCallback(
     async (session: Session, persist: boolean) => {
       const identity = identityOf(session);
       if (isExpired(identity) || session.baseUrl !== config?.baseUrl) {
         token.current = null;
-        org.current = null;
         await store.clear();
         setState({ status: "signedOut", ...(isExpired(identity) && { note: EXPIRED }) });
         return;
       }
       if (persist) await store.write(session);
       token.current = session.accessToken;
-      org.current = session.organizationId ?? null;
       setState({ status: "signedIn", identity });
     },
     [config, store],
@@ -69,7 +66,6 @@ export function useAuth() {
     const id = window.setTimeout(
       () => {
         token.current = null;
-        org.current = null;
         void store.clear().then(() => setState({ status: "signedOut", note: EXPIRED }));
       },
       Math.min(Math.max(0, expiresAt - Date.now()), 2 ** 31 - 1),
@@ -99,15 +95,12 @@ export function useAuth() {
 
   const signOut = useCallback(async () => {
     token.current = null;
-    org.current = null;
     await store.clear().catch(fail);
     setState({ status: "signedOut" });
   }, [store]);
 
   /** The session's access token, for the sharing server; null when signed out. */
   const accessToken = useCallback(() => token.current, []);
-  /** The session's active organisation (platform slug); null when signed out or unknown. */
-  const organization = useCallback(() => org.current, []);
 
-  return { state, configured: !!config, baseUrl: config?.baseUrl ?? null, signIn, cancel, signOut, accessToken, organization };
+  return { state, configured: !!config, baseUrl: config?.baseUrl ?? null, signIn, cancel, signOut, accessToken };
 }

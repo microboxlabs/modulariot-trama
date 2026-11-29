@@ -1145,3 +1145,80 @@ async fn platform_down_answers_directory_unavailable() {
     closed.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organizations_and_boards_published_in_another_organisation() {
+    let dir = temp("platform-orgs");
+    let iss = issuer().await;
+    let (url, fake) = fake_platform().await;
+    {
+        let mut f = fake.lock().unwrap();
+        f.orgs.insert("planta-oeste".into(), org("Planta Oeste", &["duena4@example.com"], &[]));
+        f.orgs.insert("bodega-central".into(), org("Bodega Central", &["duena4@example.com"], &[]));
+        f.orgs.insert("ajena".into(), org("Ajena", &["otra4@example.com"], &[]));
+    }
+    let running = platform_server(&dir, &url, 300).await;
+    let c = Client::new(&running);
+    let owner = iss.token("owner-o", Some("duena4@example.com"), None);
+    let (status, orgs) = c.get("/api/organizations", Some(&owner)).await;
+    assert_eq!(status, StatusCode::OK, "{orgs}");
+    assert_eq!(orgs["items"], json!([{ "slug": "bodega-central", "name": "Bodega Central" }, { "slug": "planta-oeste", "name": "Planta Oeste" }]));
+    assert_eq!(c.get("/api/organizations", None).await.0, StatusCode::UNAUTHORIZED);
+
+    let req = || publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()]);
+    let (status, share) = c.org_post("/api/shares", &owner, "planta-oeste", req()).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    let board_id = share["boardId"].as_str().unwrap().to_string();
+
+    let (_, found) = c.org_get(&format!("/api/shares?scope=mine&boardId={board_id}"), &owner, "bodega-central").await;
+    assert_eq!((found["items"][0]["id"].as_str(), found["items"][0]["organization"].as_str(), found["items"][0]["role"].as_str()), (Some(id.as_str()), Some("planta-oeste"), Some("propietario")));
+    let (_, mine) = c.org_get("/api/shares?scope=mine", &owner, "bodega-central").await;
+    assert!(mine["items"].as_array().unwrap().is_empty(), "Por mí lists the active organisation only: {mine}");
+    let (status, refused) = c.org_post("/api/shares", &owner, "bodega-central", req()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!((refused["error"]["code"].as_str(), refused["error"]["details"]["shareId"].as_str(), refused["error"]["details"]["organization"].as_str()), (Some("already_shared"), Some(id.as_str()), Some("planta-oeste")));
+    let (_, own) = c.org_get(&format!("/api/shares?scope=mine&boardId={board_id}"), &owner, "planta-oeste").await;
+    assert_eq!(own["items"][0]["organization"], "planta-oeste");
+    running.stop().await;
+
+    let claims = server(&temp("claims-orgs"), true).await;
+    let c = Client::new(&claims);
+    let tenant = iss.token("claims-o", Some("claims@example.com"), Some("acme"));
+    assert_eq!(c.get("/api/organizations", Some(&tenant)).await.1["items"], json!([{ "slug": "acme", "name": "acme" }]));
+    let none = iss.token("claims-n", Some("solo@example.com"), None);
+    assert_eq!(c.get("/api/organizations", Some(&none)).await.1["items"], json!([]));
+    claims.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_streams_close_after_the_offline_grace() {
+    let dir = temp("platform-grace");
+    let iss = issuer().await;
+    let (url, fake) = fake_platform().await;
+    fake.lock().unwrap().orgs.insert("planta-gracia".into(), org("Planta Gracia", &["duena5@example.com", "colega5@example.com"], &[]));
+    let running = server_with(&dir, true, |c| {
+        c.identity = "platform".into();
+        c.platform_url = Some(url);
+        c.platform_cache_seconds = 1;
+        c.platform_offline_grace_seconds = 3;
+    })
+    .await;
+    let c = Client::new(&running);
+    let owner = iss.token("owner-g", Some("duena5@example.com"), None);
+    let colleague = iss.token("colleague-g", Some("colega5@example.com"), None);
+    let (status, share) = c.org_post("/api/shares", &owner, "planta-gracia", publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    c.post(&format!("/api/shares/{id}/invites"), Some(&owner), json!({ "emails": ["colega5@example.com"], "role": "lector" })).await;
+    let mut events = c.events(&format!("/api/view/{id}/events"), Some(&colleague)).await;
+    events.until("ready", |n, _| n == "ready").await;
+    fake.lock().unwrap().down = true;
+    let down_at = std::time::Instant::now();
+    let end = tokio::time::timeout(Duration::from_secs(15), events.until("expired", |n, _| n == "expired" || n == "revoked")).await.expect("the stream ends after the grace");
+    assert_eq!(end["reason"], "unverified", "{end}");
+    assert!(down_at.elapsed() >= Duration::from_secs(2), "the stream stayed open during the grace: {:?}", down_at.elapsed());
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

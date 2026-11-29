@@ -25,6 +25,7 @@ describe("viewer gate", () => {
     expect(gateOfEnd("unpublished", oidc)).toEqual({ kind: "ended", reason: "unpublished" });
     expect(gateOfEnd("access", oidc).kind).toBe("forbidden");
     expect(gateOfEnd("expired", oidc)).toEqual({ kind: "signIn", method: "oidc", expired: true });
+    expect(gateOfEnd("unverified", oidc)).toEqual({ kind: "unverified" });
   });
 
   it("builds an authorization code request with PKCE and the audience", () => {

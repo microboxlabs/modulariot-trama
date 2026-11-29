@@ -72,6 +72,11 @@
       "auth": "session"
     },
     {
+      "method": "GET",
+      "path": "/api/organizations",
+      "auth": "session"
+    },
+    {
       "method": "PUT",
       "path": "/api/assets/{name}",
       "auth": "session"

@@ -145,10 +145,26 @@ export type Screen =
   | { kind: "unreachable"; message: string }
   | { kind: "signedOut"; dev: boolean; note?: string }
   | { kind: "unpublished" }
-  | { kind: "published"; share: ShareDetail; changed: boolean };
+  | { kind: "published"; share: ShareDetail; changed: boolean }
+  | { kind: "elsewhere"; organization: Elsewhere };
+
+/** The board is published in another organisation than the active one. `member`: it is among the person's organisations. */
+export interface Elsewhere {
+  slug: string;
+  name: string;
+  member: boolean;
+}
+
+/** Where the owner's share of this board lives, when not in the active organisation. */
+export function elsewhereOf(item: { organization?: string | null } | null, active: string | null, list: readonly { slug: string; name: string }[]): Elsewhere | null {
+  const slug = item?.organization;
+  if (!slug || !active || slug === active) return null;
+  const found = list.find((o) => o.slug === slug);
+  return { slug, name: found?.name ?? slug, member: !!found };
+}
 
 /** `share`: undefined while it loads, null when the board is not shared. `published`: the document of the current version. */
-export function screenOf(state: SharingState, share: ShareDetail | null | undefined, local: BoardDoc, published: BoardDoc | null | undefined, devBuild: boolean): Screen {
+export function screenOf(state: SharingState, share: ShareDetail | null | undefined, local: BoardDoc, published: BoardDoc | null | undefined, devBuild: boolean, elsewhere: Elsewhere | null = null): Screen {
   switch (state.status) {
     case "unconfigured":
       return { kind: "unconfigured" };
@@ -159,6 +175,7 @@ export function screenOf(state: SharingState, share: ShareDetail | null | undefi
     case "signedOut":
       return { kind: "signedOut", dev: devBuild && state.info.devAuth, ...(state.note ? { note: state.note } : {}) };
   }
+  if (elsewhere) return { kind: "elsewhere", organization: elsewhere };
   if (share === undefined) return { kind: "loading" };
   if (share === null) return { kind: "unpublished" };
   return { kind: "published", share, changed: !!published && boardDigest(published) !== boardDigest(local) };

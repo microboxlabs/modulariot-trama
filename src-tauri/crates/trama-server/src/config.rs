@@ -82,6 +82,11 @@ pub struct Config {
     #[arg(long, env = "TRAMA_PLATFORM_TIMEOUT_SECONDS", default_value_t = 5)]
     pub platform_timeout_seconds: u64,
 
+    /// Seconds an open event stream stays open while the platform cannot be reached, counted from the
+    /// viewer's last successful membership check.
+    #[arg(long, env = "TRAMA_PLATFORM_OFFLINE_GRACE_SECONDS", default_value_t = 900)]
+    pub platform_offline_grace_seconds: u64,
+
     /// Page of the platform app where members are invited; the dialog links to it.
     #[arg(long, env = "TRAMA_PLATFORM_TEAM_URL")]
     pub platform_team_url: Option<String>,
