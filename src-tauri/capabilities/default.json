@@ -13,6 +13,8 @@
     "oauth:allow-start",
     "oauth:allow-cancel",
     "opener:default",
+    "updater:default",
+    "process:allow-restart",
     {
       "identifier": "http:default",
       "allow": [

@@ -43,6 +43,19 @@ export const KeyboardIcon = () => (
   </svg>
 );
 
+export const NewsIcon = () => (
+  <svg {...line}>
+    <rect x="2.5" y="2" width="11" height="12" rx="1.6" />
+    <path d="M5 5.2h6M5 8h6M5 10.8h3.6" />
+  </svg>
+);
+
+export const DownloadIcon = () => (
+  <svg {...line}>
+    <path d="M8 2.2v8M4.8 7.2 8 10.4l3.2-3.2M2.8 13.6h10.4" />
+  </svg>
+);
+
 export const SignOutIcon = () => (
   <svg {...line}>
     <path d="M6.5 13.5H3.8a1.3 1.3 0 0 1-1.3-1.3V3.8a1.3 1.3 0 0 1 1.3-1.3h2.7M10.5 11 13.5 8l-3-3M13.5 8H6" />

@@ -6,6 +6,7 @@ mod board_assets;
 mod dashboard;
 pub mod dictation;
 mod live;
+mod menu;
 pub mod mcp;
 mod prefs;
 mod project_bundle;
@@ -19,6 +20,10 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_oauth::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .menu(|app| menu::build(app))
+        .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .manage(projects::OpenedProjectFiles::default())
         .setup(|app| {
             let data = projects::app_data()?;

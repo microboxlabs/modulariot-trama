@@ -61,6 +61,8 @@ Not ready for production:
 - No key rotation for the credentials key.
 - No TLS in the server; run it behind a proxy that terminates TLS.
 
+See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
+
 ## License
 
 Copyright 2026 MicroboxLabs. Trama is licensed under the [Apache License 2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for app logos and their terms.
