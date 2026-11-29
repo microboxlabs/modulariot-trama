@@ -48,8 +48,8 @@ export interface SankeyModel {
 }
 
 export const MAX_LINKS = 150;
-const PARTICLE_S = 8;
-const PARTICLE_FADE_S = 1;
+const PARTICLE_S = 4;
+const PARTICLE_FADE_S = 0.8;
 
 const linkKey = (f: Pick<Flow, "source" | "target">) => `${f.source}→${f.target}`;
 

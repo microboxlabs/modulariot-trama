@@ -117,6 +117,8 @@ describe("sankey model", () => {
   it("idles once the marks and particles are done", () => {
     const m = sankey.update(null, reading(ROWS), sk(), 1);
     expect(sankey.draw(fakeCtx(), m, sk(), frame({ t: 1.2 }))).toBe(true);
+    expect(sankey.draw(fakeCtx(), m, sk(), frame({ t: 4 }))).toBe(true);
+    expect(sankey.draw(fakeCtx(), m, sk(), frame({ t: 5.5 }))).toBe(false);
     expect(sankey.draw(fakeCtx(), m, sk(), frame({ t: 30 }))).toBe(false);
     const quiet = sankey.update(null, reading(ROWS), sk({ particles: false }), 1);
     sankey.draw(fakeCtx(), quiet, sk({ particles: false }), frame({ t: 1 }));
