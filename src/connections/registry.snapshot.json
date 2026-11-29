@@ -201,6 +201,17 @@
       "test": "none"
     },
     {
+      "id": "MAPBOX",
+      "label": "Mapbox",
+      "available": true,
+      "fields": [],
+      "credentials": [
+        "API_KEY_QUERY"
+      ],
+      "credentialRequired": true,
+      "test": "http_get"
+    },
+    {
       "id": "SQLSERVER",
       "label": "Microsoft SQL Server",
       "available": false,

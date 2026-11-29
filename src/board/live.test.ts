@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { frameOf, layoutScale, levelOf, tileBox, type Level } from "./live";
+
+const zooms = (w: number, h: number, ks: number[]) => {
+  let prev: Level | undefined;
+  return ks.map((k) => (prev = levelOf(w, h, k, prev)));
+};
+
+describe("levelOf", () => {
+  it("keeps a large node near while it has room on screen", () => {
+    expect(levelOf(880, 560, 1)).toBe("near");
+    expect(levelOf(880, 560, 0.57)).toBe("near");
+    expect(levelOf(880, 560, 0.35)).toBe("near");
+    expect(levelOf(880, 560, 0.25)).toBe("far");
+    expect(levelOf(880, 560, 0.17)).toBe("far");
+    expect(levelOf(880, 560, 0.12)).toBe("tile");
+  });
+
+  it("uses the shorter side, and the node's own size at the text zoom when it is small", () => {
+    expect(levelOf(1200, 200, 0.8)).toBe("near");
+    expect(levelOf(1200, 200, 0.6)).toBe("far");
+    expect(levelOf(260, 180, 1)).toBe("near");
+    expect(levelOf(260, 180, 0.75)).toBe("near");
+    expect(levelOf(260, 180, 0.7)).toBe("far");
+    expect(levelOf(260, 180, 0.45)).toBe("tile");
+  });
+
+  it("does not flicker at a threshold", () => {
+    const out = zooms(880, 560, [0.34, 0.32, 0.33, 0.32, 0.31, 0.3, 0.33, 0.34, 0.35]);
+    expect(out).toEqual(["near", "near", "near", "near", "near", "far", "far", "far", "near"]);
+    const low = zooms(880, 560, [0.17, 0.16, 0.155, 0.15, 0.16, 0.165, 0.175]);
+    expect(low).toEqual(["far", "far", "far", "tile", "tile", "tile", "far"]);
+  });
+});
+
+describe("near layout", () => {
+  it("lays out larger below the text zoom so 12-unit text stays 9 px on screen", () => {
+    expect(layoutScale("near", 1)).toBe(1);
+    expect(layoutScale("far", 0.3)).toBe(1);
+    const g = layoutScale("near", 0.5);
+    expect(12 * g * 0.5).toBeCloseTo(9);
+    const f = frameOf({ w: 900, h: 600, px: 2, k: 0.5, level: "near", t: 0, dt: 0, reduced: true, hover: { x: 300, y: 150 } }, g);
+    expect(f).toMatchObject({ w: 600, h: 400, lod: "near", body: { y: 32, h: 368 }, hover: { x: 200, y: 100 } });
+    expect(f.px).toBeCloseTo(1 / 0.75);
+  });
+
+  it("puts tiles below the scaled header in near view and below the title in far view", () => {
+    expect(tileBox("near", 900, 600, 0.5)).toEqual({ x: 0, y: 48, w: 900, h: 552 });
+    const far = tileBox("far", 900, 600, 0.2);
+    expect(far.y).toBeGreaterThan(0);
+    expect(far.y + far.h).toBe(600);
+  });
+});

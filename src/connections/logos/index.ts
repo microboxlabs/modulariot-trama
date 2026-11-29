@@ -26,6 +26,7 @@ export const SERVICE_LOGOS: Record<TypeId, Choice> = {
   MARIADB: { file: "mariadb", day: "default", night: "mono", scale: 1.12, licence: "CC0-1.0" },
   SQLITE: { file: "sqlite", day: "mono", night: "mono", scale: 0.9, licence: "CC0-1.0" },
   BIGQUERY: { file: "google-bigquery", day: "default", night: "default", scale: 0.92, licence: "CC0-1.0" },
+  MAPBOX: { file: "mapbox", day: "mono", night: "mono", scale: 0.9, licence: "CC0-1.0" },
   SQLSERVER: { file: "microsoft-sql-server", day: "default", night: "default", licence: "MIT" },
   MONGODB: { file: "mongodb", day: "light", night: "dark", licence: "CC0-1.0" },
   REDIS: { file: "redis", day: "default", night: "default", scale: 0.94, licence: "CC0-1.0" },

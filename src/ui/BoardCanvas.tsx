@@ -4,6 +4,8 @@ import type { Assets } from "../board/assets";
 import type { NodeRef } from "../board/attach";
 import type { BoardStore } from "../board/store";
 import { BoardView } from "../board/view";
+import { BasemapLayer } from "../board/basemap/layer";
+import { fetchMapboxToken, tokenKey } from "../board/basemap/token";
 import type { LiveClient } from "../live/client";
 import { LiveLayer } from "./live/LiveLayer";
 import { NoteEditing } from "./note/NoteEditing";
@@ -24,15 +26,19 @@ interface Props {
   onToast: (message: string) => void;
   onPalette: (request: PaletteState) => void;
   onAttach: (refs: NodeRef[]) => void;
+  onOpenConnections: () => void;
 }
 
-export function BoardCanvas({ store, live, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach }: Readonly<Props>) {
+export function BoardCanvas({ store, live, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const basemapRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<BoardView | null>(null);
 
   useEffect(() => {
     const v = new BoardView(canvasRef.current!, store, onZoom);
+    const layer = new BasemapLayer(basemapRef.current!, canvasRef.current!, (now) => (now ? v.drawNow() : v.redraw()), (client) => v.hoverAt(client));
+    v.setBasemaps(layer);
     v.setOverlay(overlayRef.current);
     v.setLive(live);
     viewRef.current = v;
@@ -51,6 +57,25 @@ export function BoardCanvas({ store, live, assets, presence, mode, following, on
   }, [view, onPalette]);
 
   useEffect(() => view?.setMode(mode), [view, mode]);
+
+  useEffect(() => {
+    const layer = view?.basemapLayer();
+    if (!layer) return;
+    let key: string | null = null;
+    let seq = 0;
+    const load = () => {
+      const next = tokenKey(live.connections);
+      if (next === key) return;
+      key = next;
+      const mine = ++seq;
+      void fetchMapboxToken().then((token) => mine === seq && layer.setToken(token));
+    };
+    load();
+    const off = live.subscribe(load);
+    return () => {
+      off();
+    };
+  }, [view, live]);
 
   useEffect(() => view?.setAssets(assets), [view, assets]);
 
@@ -76,10 +101,11 @@ export function BoardCanvas({ store, live, assets, presence, mode, following, on
 
   return (
     <>
+      <div ref={basemapRef} className="basemap-layer" />
       <canvas ref={canvasRef} className="board" />
       <div ref={overlayRef} className="live-overlay" />
       {view && overlayRef.current && (
-        <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} />
+        <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} />
       )}
       {view && <NoteEditing view={view} store={store} assets={assets} onToast={onToast} />}
     </>

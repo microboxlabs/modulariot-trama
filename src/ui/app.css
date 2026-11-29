@@ -127,6 +127,19 @@ input { font: inherit; color: inherit; }
 
 .stage { position: relative; min-width: 0; }
 .board { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.basemap-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.basemap { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: var(--card); pointer-events: none; }
+.basemap.active { pointer-events: auto; }
+.basemap > .basemap-map { position: absolute; inset: 0; }
+.basemap.active::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--accent); pointer-events: none; z-index: 3; }
+.basemap-chip {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 3px 10px; border-radius: 999px;
+  background: var(--card); color: var(--muted); font: 500 11px var(--font); white-space: nowrap; box-shadow: 0 1px 4px var(--shadow);
+  opacity: 0; transition: opacity var(--fast) var(--ease); pointer-events: none;
+}
+.basemap.hover .basemap-chip, .basemap.active .basemap-chip { opacity: 1; }
+.basemap .mapboxgl-ctrl-bottom-right .mapboxgl-ctrl-attrib { margin: 0; padding: 0 5px; font-size: 10px; line-height: 15px; }
+.basemap .mapboxgl-ctrl-bottom-left .mapboxgl-ctrl { margin: 0 0 4px 6px; }
 .note-editor { position: absolute; left: 0; top: 0; margin: 0; transform-origin: 0 0; }
 
 .title {

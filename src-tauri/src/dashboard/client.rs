@@ -23,6 +23,11 @@ impl DashboardClient {
         self.store.list_datasources(&self.tenant)
     }
 
+    /// The public Mapbox token; only the map view of the app's own webview asks for it.
+    pub fn mapbox_token(&self) -> Result<Option<String>, Error> {
+        self.store.mapbox_token(&self.tenant)
+    }
+
     pub fn datasource(&self, id: &str) -> Result<Option<DataSource>, Error> {
         self.store.get_datasource(&self.tenant, id)
     }

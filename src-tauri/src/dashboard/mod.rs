@@ -174,6 +174,22 @@ pub async fn dashboard_connection_test_draft(state: State<'_>, server: String, b
     client.test_draft(&body, &credential).await.map_err(|e| e.message)
 }
 
+/// The app's own pages: the bundled `tauri://` origin, or the dev server on loopback.
+pub fn app_page(url: &tauri::Url) -> bool {
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "tauri.localhost"));
+    url.scheme() == "tauri" || (matches!(url.scheme(), "http" | "https") && loopback)
+}
+
+/// The public token of the Mapbox connection, for the board's tiled maps. Never logged or given to AI tools.
+#[tauri::command]
+pub async fn mapbox_public_token(state: State<'_>, webview: tauri::Webview) -> Result<Option<String>, String> {
+    let page = webview.url().map_err(|e| e.to_string())?;
+    if webview.label() != "main" || !app_page(&page) {
+        return Err("Solo la ventana de Trama puede pedir el token del mapa".into());
+    }
+    state.local.client()?.mapbox_token().map_err(|e| e.message)
+}
+
 #[tauri::command]
 pub async fn dashboard_credentials(state: State<'_>, server: String) -> Result<Vec<Credential>, String> {
     connections::credentials(&state.client(&server)?).map_err(|e| e.message)

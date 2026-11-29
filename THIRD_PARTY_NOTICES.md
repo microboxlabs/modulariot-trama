@@ -1,11 +1,17 @@
 # Third-party notices
 
+## Mapbox GL JS
+
+- Package `mapbox-gl` 3.36.0, loaded only when a map node shows Mapbox tiles.
+- Licence: Mapbox Web SDK licence (`node_modules/mapbox-gl/LICENSE.txt`), not open source. Use is allowed only with an active Mapbox account, under the Mapbox Terms of Service and Product Terms. Code related to billing, accounting or data collection may not be changed. The SDK sends limited de-identified usage data to Mapbox.
+- Maps keep the Mapbox wordmark and the attribution (© Mapbox © OpenStreetMap, Improve this map) visible. Thumbnails and snapshots draw the schematic map, never tiles.
+
 ## theSVG (app logos)
 
 - Source: https://github.com/GLINCKER/thesvg, commit `fb8fecae6cc048ebd25a595c94e54d14316b4871` (retrieved 2026-11-28).
 - Files: every non-wordmark variant in `public/icons/<slug>/` for claude, claude-code, codex, cursor, gemini, github-copilot, google-antigravity and grok. Originals in `design/logos/thesvg/`; cleaned copies in `src/ai/logos/`. The variant used per app is the table in `src/ai/logos/index.ts`.
 - Per-icon licence in the source manifest: claude and cursor CC0-1.0; claude-code, gemini, github-copilot, google-antigravity and grok MIT; codex "brand-use" (the site's trademark terms).
-- Connection and credential marks, same commit: every non-wordmark variant of postgresql, mysql, mariadb, sqlite, mongodb, redis, microsoft-sql-server, google-bigquery, oauth and google-cloud. Originals in `design/logos/thesvg/`; cleaned copies in `src/connections/logos/`; the variant per service is the table in `src/connections/logos/index.ts`. Licences in the source manifest: microsoft-sql-server and oauth MIT; the others CC0-1.0.
+- Connection and credential marks, same commit: every non-wordmark variant of postgresql, mysql, mariadb, sqlite, mongodb, redis, microsoft-sql-server, google-bigquery, oauth, google-cloud and mapbox. Originals in `design/logos/thesvg/`; cleaned copies in `src/connections/logos/`; the variant per service is the table in `src/connections/logos/index.ts`. Licences in the source manifest: microsoft-sql-server and oauth MIT; the others CC0-1.0.
 - The PostgREST mark (`postgrest-light.svg`, `postgrest-dark.svg`) comes from ModularIoT's app (`turbo-repo/apps/app/public/credential-logos/`); originals in `design/logos/modulariot/`.
 - The marks are trademarks of their respective owners and are used only to identify the apps and services Trama connects to. Trama is not affiliated with or endorsed by them.
 

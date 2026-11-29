@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { allowedEntries, type BoardAction, type BoardMode } from "../../board/access";
 import type { NodeRef } from "../../board/attach";
 import { dropUnusedQueries, isLive, isQueryNode, type BoardDoc, type BoardNode, type LiveNode, type QueryNode } from "../../board/document";
-import { kindOf, KINDS, mapSpec } from "../../board/kinds";
+import { kindOf, KINDS, mapSpec, parseSpec } from "../../board/kinds";
+import { BASEMAPS, TRAFFIC, type MapSpec } from "../../board/kinds/map.info";
 import { describeLive } from "../../board/live";
 import { isExpanded, queryTitle, sourceOf } from "../../board/query";
 import { metaLine } from "../../board/querynode";
@@ -29,6 +30,7 @@ interface Props {
   onEdit: (nodeId: string) => void;
   onToast: (message: string) => void;
   onAttach: (refs: NodeRef[]) => void;
+  onOpenConnections: () => void;
 }
 
 const FoldIcon = () => (
@@ -75,6 +77,56 @@ function QueryOverlay({ n, doc, store, view, live, mode }: Readonly<{ n: QueryNo
   );
 }
 
+/** Board zoom from which views draw their near detail (kinds/marks.ts `detail`). */
+const NEAR_DETAIL_K = 1 / 1.2;
+
+const LayerIcon = ({ d, size = 16 }: Readonly<{ d: string; size?: number }>) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={d} />
+  </svg>
+);
+
+const LAYERS_ICON = "M8 2.5l5.5 3l-5.5 3l-5.5-3zM2.5 8.2L8 11.2l5.5-3M2.5 10.9L8 13.9l5.5-3";
+
+const mapSpecOf = (n: LiveNode): MapSpec | null => {
+  const r = parseSpec("map", n.view.spec);
+  return "spec" in r ? (r.spec as MapSpec) : null;
+};
+
+function setMapSpec(store: BoardStore, id: string, patch: Partial<MapSpec>) {
+  store.edit((d) => {
+    const node = d.nodes[id];
+    if (!isLive(node) || node.view.kind !== "map") return;
+    const r = parseSpec("map", { ...node.view.spec, ...patch });
+    if ("spec" in r) node.view = { kind: "map", spec: r.spec };
+  });
+}
+
+function MapLayersMenu({ store, at, spec, onClose }: Readonly<{ store: BoardStore; at: { id: string; x: number; y: number }; spec: MapSpec; onClose: () => void }>) {
+  const schematic = spec.basemap === "esquematico";
+  return (
+    <div className="node-menu" style={{ left: Math.max(8, Math.min(at.x, window.innerWidth - 248)), top: Math.min(at.y, window.innerHeight - 340) }}>
+      <Menu
+        label="Capas del mapa"
+        items={[
+          { heading: "Mapa base" },
+          ...BASEMAPS.map((b) => ({ label: b.label, icon: <LayerIcon d={b.icon} />, checked: spec.basemap === b.id, run: () => setMapSpec(store, at.id, { basemap: b.id }) })),
+          "sep",
+          {
+            label: TRAFFIC.label,
+            icon: <LayerIcon d={TRAFFIC.icon} />,
+            checked: spec.traffic,
+            disabled: schematic,
+            hint: schematic ? "Necesita un mapa base de Mapbox" : undefined,
+            run: () => setMapSpec(store, at.id, { traffic: !spec.traffic }),
+          },
+        ]}
+        onClose={onClose}
+      />
+    </div>
+  );
+}
+
 function menuTargets(view: BoardView, id: string): string[] {
   const selected = view.selectedIds();
   return selected.includes(id) ? selected : [id];
@@ -88,19 +140,21 @@ function menuLabel(count: number, node: BoardNode | undefined): string {
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach, onOpenConnections }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
+  const [layersMenu, setLayersMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
   const runAction = useCallback((id: string, a: NodeAction, x: number, y: number) => {
     if (a.kind === "open_url") openExternal(a.url);
     else if (a.kind === "copy") navigator.clipboard.writeText(a.text).then(() => onToast("Copiado"), () => onToast("No se pudo copiar."));
     else if (a.kind === "attach_row") onAttach([{ nodeId: id, row: { column: a.column, key: a.key } }]);
+    else if (a.kind === "open_connections") onOpenConnections();
     else setActionMenu({ id, x, y, items: a.items });
-  }, [onAttach, onToast]);
+  }, [onAttach, onToast, onOpenConnections]);
 
   useEffect(() => {
     if (mode === "view") setBoardMenu(null);
@@ -136,6 +190,9 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
 
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
   const views = Object.values(doc.nodes).filter(isLive);
+  const maps = mode === "edit" ? views.filter((n) => n.view.kind === "map") : [];
+  const layersNode = layersMenu ? doc.nodes[layersMenu.id] : undefined;
+  const layersSpec = isLive(layersNode) ? mapSpecOf(layersNode) : null;
   const menuNode = menu ? doc.nodes[menu.id] : undefined;
 
   const changeKind = (n: LiveNode, kindId: string) => {
@@ -192,9 +249,28 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   return (
     <>
       {createPortal(
-        queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />),
+        <>
+          {queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />)}
+          {maps.map((n) => (
+            <div key={n.id} className="map-layers" data-node={n.id} data-min-k={NEAR_DETAIL_K}>
+              <button
+                className="map-layers-button"
+                aria-label="Capas del mapa"
+                title="Capas del mapa"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setLayersMenu({ id: n.id, x: r.right - 220, y: r.bottom + 6 });
+                }}
+              >
+                <LayerIcon d={LAYERS_ICON} />
+              </button>
+            </div>
+          ))}
+        </>,
         overlay,
       )}
+      {layersMenu && layersSpec && <MapLayersMenu store={store} at={layersMenu} spec={layersSpec} onClose={() => setLayersMenu(null)} />}
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 320) }}>
           <Menu label={menuLabel(menuIds.length, menuNode)} items={items} onClose={() => setMenu(null)} />

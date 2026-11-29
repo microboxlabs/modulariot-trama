@@ -191,3 +191,50 @@ async fn connections_round_trip_without_leaking_the_secret() {
     files_without_secret(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mapbox_token_reaches_the_app_only() {
+    const TOKEN: &str = "pk.public-0123456789-MAPTOKEN";
+    let dir = std::env::temp_dir().join(format!("trama-mapbox-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = Dashboard { local: Local::for_test(dir.clone(), "k".repeat(44)) };
+    let client = state.client("local").unwrap();
+    let guard = state.local.guard();
+    let me = Actor::person();
+    let mapbox = |value: &str| SaveInput {
+        id: None,
+        name: "Mapas".into(),
+        kind: "MAPBOX".into(),
+        description: None,
+        is_active: true,
+        target: None,
+        settings: None,
+        credential: CredentialChange::Set { value: json!({ "kind": "API_KEY_QUERY", "param": "access_token", "value": value }), name: None },
+    };
+
+    let refused = connections::save(&client, &guard, mapbox("sk.secret-0123456789"), &me).unwrap_err();
+    assert!(refused.message.contains("sk."), "{}", refused.message);
+    assert!(client.credentials().unwrap().is_empty(), "the refused credential is removed");
+    assert_eq!(client.mapbox_token().unwrap(), None);
+
+    connections::save(&client, &guard, mapbox(TOKEN), &me).unwrap();
+    assert_eq!(client.mapbox_token().unwrap().as_deref(), Some(TOKEN));
+    let listed = mcp::call(&state, "connection_list", &json!({}), "Claude Code").await;
+    assert_eq!(listed["ok"]["connections"][0]["type"], "MAPBOX", "{listed}");
+    let creds = mcp::call(&state, "credential_list", &json!({}), "Claude Code").await;
+    for answer in [&listed, &creds] {
+        assert!(!answer.to_string().contains("MAPTOKEN"), "{answer}");
+    }
+    for entry in std::fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
+        assert!(!String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).contains("MAPTOKEN"), "{:?}", entry.path());
+    }
+
+    let page = |u: &str| super::app_page(&tauri::Url::parse(u).unwrap());
+    assert!(page("tauri://localhost/") && page("http://localhost:1420/") && page("http://tauri.localhost/"));
+    assert!(!page("https://example.com/") && !page("http://localhost.example.com/"));
+
+    drop(client);
+    drop(state);
+    let _ = std::fs::remove_dir_all(&dir);
+}

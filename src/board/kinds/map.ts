@@ -11,9 +11,11 @@ import { full, num, withUnit } from "./format";
 import { info, type MapSpec } from "./map.info";
 import { detail, Glide, progress, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
-import type { Frame, LiveKind } from "./types";
+import type { Frame, LiveKind, Underlay } from "./types";
 
 type LonLat = [number, number];
+type Project = (ll: LonLat) => [number, number] | null;
+type Tiles = Extract<Underlay, { kind: "tiles" }>;
 
 interface Ent {
   key: string;
@@ -51,6 +53,8 @@ export interface MapModel {
   /** Marks drawn in the last frame, for hit testing. */
   drawn: Drawn[];
   missing: string | null;
+  /** Where the "no token" hint was drawn in the last frame. */
+  hint: Box | null;
 }
 
 export const MAX_UNITS = 3000;
@@ -78,7 +82,7 @@ function loadAtlas() {
 }
 
 function empty(missing: string | null): MapModel {
-  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], missing };
+  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], missing, hint: null };
 }
 
 interface Fix {
@@ -281,7 +285,11 @@ interface Box {
   h: number;
 }
 
-function boxOf(ctx: CanvasRenderingContext2D, s: MapSpec, f: Frame): Box {
+function boxOf(ctx: CanvasRenderingContext2D, s: MapSpec, f: Frame, tiles: Tiles | null): Box {
+  if (tiles) {
+    if (f.lod === "far") farTitle(ctx, info.title(s), f);
+    return { ...tiles.box };
+  }
   if (f.lod === "far") {
     const top = farTitle(ctx, info.title(s), f);
     const pad = Math.max(10, f.h * 0.04);
@@ -342,7 +350,7 @@ interface Mark {
   color: string;
 }
 
-function marksOf(m: MapModel, s: MapSpec, p: GeoProjection, f: Frame): Mark[] {
+function marksOf(m: MapModel, s: MapSpec, p: Project, f: Frame): Mark[] {
   const out: Mark[] = [];
   for (const e of m.ents.values()) {
     const a = alphaOf(e, f);
@@ -358,7 +366,7 @@ function marksOf(m: MapModel, s: MapSpec, p: GeoProjection, f: Frame): Mark[] {
 }
 
 /** Trails batched by colour and age, so 500 trails cost a few dozen strokes. */
-function drawTrails(ctx: CanvasRenderingContext2D, marks: Mark[], s: MapSpec, p: GeoProjection, f: Frame) {
+function drawTrails(ctx: CanvasRenderingContext2D, marks: Mark[], s: MapSpec, p: Project, f: Frame) {
   if (!s.trail) return;
   const groups = new Map<string, LonLat[][][]>();
   for (const k of marks) {
@@ -581,6 +589,12 @@ function stateCounts(m: MapModel): Map<State, number> {
 /** Live units and, when any, how many are in each flagged state, bottom left in far view. */
 const farCountSize = (h: number, px: number) => Math.max(11 * px, Math.min(h * 0.07, 30));
 
+/** Over tiles the counts go top left, clear of the logo and attribution at the bottom. */
+function countsBox(box: Box, f: Frame): Box {
+  const pad = Math.max(10, f.h * 0.04);
+  return { x: box.x + pad, y: box.y, w: box.w, h: pad - farCountSize(f.h, f.px) * 0.2 };
+}
+
 function farCounts(ctx: CanvasRenderingContext2D, m: MapModel, box: Box, f: Frame) {
   const size = farCountSize(f.h, f.px);
   ctx.font = font(size, 650);
@@ -602,12 +616,45 @@ function farCounts(ctx: CanvasRenderingContext2D, m: MapModel, box: Box, f: Fram
   }
 }
 
-function footNote(m: MapModel): string {
-  const parts = ["Mapa esquemático · sin teselas"];
+function footNote(m: MapModel, tiles: boolean): string {
+  const parts = tiles ? [] : ["Mapa esquemático · sin teselas"];
   if (m.total > MAX_UNITS) parts.push(`${num(MAX_UNITS)} de ${num(m.total)} unidades`);
   if (m.skipped) parts.push(`${num(m.skipped)} filas sin posición`);
   return parts.join(" · ");
 }
+
+const HINT = "Falta el token de Mapbox · Abrir Conexiones";
+
+/** A pill at the top left of the body that opens Conexiones. */
+function drawHint(ctx: CanvasRenderingContext2D, f: Frame): Box {
+  ctx.font = font(10.5, 600);
+  const w = ctx.measureText(HINT).width + 16;
+  const b = { x: f.body.x + 10, y: f.body.y + 8, w, h: 20 };
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = THEME.card;
+  ctx.strokeStyle = THEME.accent;
+  ctx.lineWidth = f.px;
+  ctx.beginPath();
+  ctx.roundRect(b.x, b.y, b.w, b.h, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = THEME.accentText;
+  ctx.textBaseline = "middle";
+  ctx.fillText(HINT, b.x + 8, b.y + b.h / 2 + 0.5);
+  return b;
+}
+
+/** Notes that the schematic map keeps in the corner, top left on tiles, which keep the corners for the attribution. */
+function tileNote(ctx: CanvasRenderingContext2D, text: string, box: Box) {
+  if (!text) return;
+  ctx.globalAlpha = 1;
+  ctx.font = font(10, 600);
+  ctx.fillStyle = THEME.ink;
+  ctx.textBaseline = "top";
+  haloText(ctx, text, box.x + 10, box.y + 8);
+}
+
+const inside = (b: Box | null, p: { x: number; y: number }) => !!b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
 function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame): { busy: boolean; r: number } {
   const r = (level === "near" ? 4 : 3.2) * Math.max(1, f.px * 0.9);
@@ -628,6 +675,33 @@ function moving(m: MapModel, f: Frame): boolean {
   return false;
 }
 
+type FootAt = { level: Detail; box: Box; geo: GeoProjection | null };
+
+function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project }): boolean {
+  const { level, box, geo, p } = at;
+  let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
+  const marks = marksOf(m, s, p, f);
+  m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
+  if (level === "far") {
+    drawClusters(ctx, marks, f);
+    return busy;
+  }
+  drawTrails(ctx, marks, s, p, f);
+  const out = drawMarks(ctx, marks, level, f);
+  busy ||= out.busy;
+  if (level === "near") drawLabels(ctx, marks, out.r, box);
+  return busy;
+}
+
+function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame, at: FootAt & { tiles: Tiles | null }) {
+  const { level, box, geo, tiles } = at;
+  if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
+  else if (geo) {
+    scaleBar(ctx, geo, box, f);
+    cornerNote(ctx, footNote(m, false), f);
+  } else tileNote(ctx, footNote(m, true), box);
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame): boolean {
   if (m.missing) {
     missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
@@ -637,31 +711,21 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
     message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
-  const glide = m.lon.step(f, 3.5) || m.lat.step(f, 3.5);
+  const tiles: Tiles | null = f.underlay?.kind === "tiles" ? f.underlay : null;
+  const glide = !tiles && (m.lon.step(f, 3.5) || m.lat.step(f, 3.5));
   const level = detail(f);
-  const box = boxOf(ctx, s, f);
-  const p = projectionOf(m, box);
+  const box = boxOf(ctx, s, f, tiles);
+  const geo = tiles ? null : projectionOf(m, box);
+  const p: Project = tiles ? tiles.project : (ll) => geo!(ll);
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
-  let busy = drawOutlines(ctx, m, s, p, f);
-  const marks = marksOf(m, s, p, f);
-  m.drawn = marks.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
-  if (level === "far") drawClusters(ctx, marks, f);
-  else {
-    drawTrails(ctx, marks, s, p, f);
-    const out = drawMarks(ctx, marks, level, f);
-    busy ||= out.busy;
-    if (level === "near") drawLabels(ctx, marks, out.r, box);
-  }
+  const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p });
   ctx.restore();
   ctx.globalAlpha = 1;
-  if (level === "far") farCounts(ctx, m, box, f);
-  else {
-    scaleBar(ctx, p, box, f);
-    cornerNote(ctx, footNote(m), f);
-  }
+  drawFoot(ctx, m, f, { level, box, geo, tiles });
+  m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
   const hover = level === "far" ? null : hoverKey(m, f.hover, f);
   const tip = hover ? tipOf(m, s, hover.key) : null;
   if (hover && tip) tooltip(ctx, tip, hover, f.body);
@@ -701,11 +765,19 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
-    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto" },
+    spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "temperatura", heading: null, label: "Camiones en ruta", unit: "°C", decimals: null, rules: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
+    if (inside(m.hint, p)) return "\u0000hint";
     return hoverKey(m, p, f)?.key ?? null;
+  },
+  click(m, _s, f, p) {
+    return f.lod === "near" && inside(m.hint, p) ? { kind: "open_connections" } : false;
+  },
+  camera(m) {
+    if (m.missing || !m.ents.size) return null;
+    return [m.lon.tlo, m.lat.tlo, m.lon.thi, m.lat.thi];
   },
   summary(m, s) {
     const name = `Mapa «${info.title(s)}»`;

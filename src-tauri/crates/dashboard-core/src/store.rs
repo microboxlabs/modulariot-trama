@@ -260,6 +260,9 @@ impl Store {
                 Self::accepts(input.kind, c.kind)?;
             }
         }
+        if input.kind == DataSourceKind::Mapbox {
+            self.check_mapbox(tenant, id, input.credential_ref.as_deref())?;
+        }
         let existing = self.get_datasource(tenant, id)?;
         if existing.as_ref().is_some_and(|d| d.kind != input.kind) {
             let wanted = input.kind.spec().operation;
@@ -298,6 +301,26 @@ impl Store {
         audit::note(&db, tenant, Subject::Connection, id, kind, actor)?;
         self.forget_schema(tenant, id);
         Ok(row)
+    }
+
+    /// One Mapbox connection per tenant, so the app has one token to use; its credential must be a public token.
+    fn check_mapbox(&self, tenant: &str, id: &str, credential: Option<&str>) -> Result<()> {
+        if self.list_datasources(tenant)?.iter().any(|d| d.kind == DataSourceKind::Mapbox && d.id != id) {
+            return Err(Error::invalid("There is already a Mapbox connection; edit that one"));
+        }
+        match credential.map(|r| self.resolve(tenant, r)).transpose()?.flatten() {
+            Some(input) => crate::mapbox::check(&input),
+            None => Ok(()),
+        }
+    }
+
+    /// The public token of the tenant's active Mapbox connection, for the app's map view only.
+    pub fn mapbox_token(&self, tenant: &str) -> Result<Option<String>> {
+        let Some(ds) = self.list_datasources(tenant)?.into_iter().find(|d| d.kind == DataSourceKind::Mapbox && d.is_active) else {
+            return Ok(None);
+        };
+        let Some(r) = &ds.credential_ref else { return Ok(None) };
+        Ok(self.resolve(tenant, r)?.as_ref().and_then(crate::mapbox::public_token))
     }
 
     /// Also removes the datasource's operations, status and activity. Its credential stays.
@@ -362,6 +385,9 @@ impl Store {
             Self::accepts(user.kind, input.kind()).map_err(|_| {
                 Error::invalid(format!("\"{}\" uses this credential and does not take a {} credential", user.name, input.kind().as_str()))
             })?;
+            if user.kind == DataSourceKind::Mapbox {
+                crate::mapbox::check(&input)?;
+            }
         }
         let name = name.or_else(|| previous.as_ref().map(|p| p.name.clone())).unwrap_or_else(|| reference.to_string());
         let preview = input.preview();
@@ -568,7 +594,12 @@ impl Store {
             return ConnectionTest::not_testable("This kind of credential needs a client this connection type does not use");
         }
         let limits = RunLimits { timeout: self.test_timeout, ..RunLimits::default() };
-        if ds.kind == DataSourceKind::Postgrest {
+        if ds.kind == DataSourceKind::Mapbox {
+            if let Some(Err(e)) = cred.map(|(_, input)| crate::mapbox::check(input)) {
+                return ConnectionTest::failed(&e);
+            }
+        }
+        if matches!(ds.kind, DataSourceKind::Postgrest | DataSourceKind::Mapbox) {
             let auth = match cred {
                 Some((r, input)) => self.http_auth(tenant, r, input, !draft).await,
                 None => Ok(Resolved::None),
@@ -920,6 +951,30 @@ mod tests {
         assert!(s.create_datasource("a", &wrong, &me()).is_err());
         s.remove_datasource("a", &a.id).unwrap();
         assert_eq!(s.credential_users("a", "login").unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mapbox_takes_one_connection_and_a_public_token_only() {
+        let s = store();
+        let key = |value: &str| json!({ "kind": "API_KEY_QUERY", "param": "access_token", "value": value });
+        s.put_credential("a", "secret", &key("sk.secret-0123456789"), &me()).unwrap();
+        s.put_credential("a", "public", &key("pk.public-0123456789"), &me()).unwrap();
+        let mapbox = |r: &str| json!({ "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": r });
+        let refused = s.create_datasource("a", &mapbox("secret"), &me()).unwrap_err();
+        assert!(refused.message.contains("sk."), "{}", refused.message);
+        assert_eq!(s.mapbox_token("a").unwrap(), None);
+        let ds = s.create_datasource("a", &mapbox("public"), &me()).unwrap();
+        assert_eq!(ds.target, crate::mapbox::TEST_URL);
+        assert_eq!(s.mapbox_token("a").unwrap().as_deref(), Some("pk.public-0123456789"));
+        assert_eq!(s.mapbox_token("b").unwrap(), None);
+        assert!(s.create_datasource("a", &mapbox("public"), &me()).unwrap_err().message.contains("already"));
+        assert!(s.put_datasource("a", &ds.id, &mapbox("public"), &me()).is_ok());
+        let swap = s.put_credential("a", "public", &key("sk.other-0123456789"), &me()).unwrap_err();
+        assert!(swap.message.contains("sk."), "{}", swap.message);
+        assert_eq!(s.mapbox_token("a").unwrap().as_deref(), Some("pk.public-0123456789"));
+        let draft = s.test_draft("a", &json!({ "name": "Mapas", "type": "MAPBOX", "isActive": true }), &key("sk.secret-0123456789")).await.unwrap();
+        assert!(!draft.success && draft.message.contains("sk."), "{draft:?}");
+        assert!(!draft.message.contains("secret-0123456789"));
     }
 
     #[test]

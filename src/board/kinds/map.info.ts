@@ -2,6 +2,22 @@ import { z } from "zod";
 import { rulesSchema } from "./color";
 import type { KindInfo } from "./types";
 
+export const BASEMAP_IDS = ["esquematico", "calles", "satelite", "satelite_calles", "claro", "oscuro", "segun_tema"] as const;
+export type BasemapId = (typeof BASEMAP_IDS)[number];
+
+/** Base layers in the order the pickers show them; icons are 16 x 16 paths. */
+export const BASEMAPS: { id: BasemapId; label: string; icon: string }[] = [
+  { id: "esquematico", label: "Esquemático", icon: "M2.5 8h11M8 2.5v11M3.6 4.6C5 6 5 10 3.6 11.4M12.4 4.6C11 6 11 10 12.4 11.4M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11z" },
+  { id: "calles", label: "Calles", icon: "M2.5 13.5L6 2.5M13.5 13.5L10 2.5M8 3.5v1.6M8 7.2v1.6M8 10.9v1.6" },
+  { id: "satelite", label: "Satélite", icon: "M5.2 5.2L3 3M3 3l2.7-.7M3 3l-.7 2.7M7 9l3-3M9.8 4.5l1.7 1.7M8.4 5.9L10.1 7.6M4.5 9.8l1.7 1.7M2.5 11.5l2 2M11 11a3.5 3.5 0 0 0 2.5-2.5" },
+  { id: "satelite_calles", label: "Satélite con calles", icon: "M2.5 2.5h11v11h-11zM2.5 10.5l4-3l3 2.5l4-4M6.5 2.5v5" },
+  { id: "claro", label: "Claro", icon: "M8 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6zM8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1" },
+  { id: "oscuro", label: "Oscuro", icon: "M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6z" },
+  { id: "segun_tema", label: "Según el tema", icon: "M8 2.5a5.5 5.5 0 1 0 0 11zM8 2.5a5.5 5.5 0 0 1 0 11" },
+];
+
+export const TRAFFIC = { label: "Tránsito", icon: "M5.5 2.5h5v11h-5zM8 4.6v.01M8 8v.01M8 11.4v.01" };
+
 const spec = z.strictObject({
   key: z.string().min(1),
   lat: z.string().min(1),
@@ -16,6 +32,8 @@ const spec = z.strictObject({
   rules: rulesSchema,
   trail: z.number().int().min(0).max(30).default(10),
   outline: z.enum(["auto", "none"]).default("auto"),
+  basemap: z.enum(BASEMAP_IDS).default("esquematico"),
+  traffic: z.boolean().default(false),
 });
 
 export type MapSpec = z.output<typeof spec>;
@@ -24,7 +42,7 @@ export const info: KindInfo<MapSpec> = {
   id: "map",
   label: "Mapa de posiciones",
   category: "Mapas",
-  description: "Unidades con latitud y longitud que se desplazan entre lecturas y dejan estela; mapa esquemático, sin teselas",
+  description: "Unidades con latitud y longitud que se desplazan entre lecturas y dejan estela, sobre un mapa esquemático o un mapa de Mapbox con calles, satélite y tránsito",
   icon: "M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.5 9.8 8 14 8 14zM8 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
   roles: [
     { id: "key", label: "Unidad", type: "text", required: true },
@@ -38,6 +56,8 @@ export const info: KindInfo<MapSpec> = {
   options: [
     { id: "trail", label: "Largo de la estela (lecturas)", type: "number", min: 0, max: 30 },
     { id: "outline", label: "Contornos de países", type: "choice", choices: [{ value: "auto", label: "Si la zona es amplia" }, { value: "none", label: "Ninguno" }] },
+    { id: "basemap", label: "Mapa base", type: "choice", choices: BASEMAPS.map((b) => ({ value: b.id, label: b.label, icon: b.icon })) },
+    { id: "traffic", label: "Tránsito en vivo", type: "boolean" },
   ],
   schema: spec,
   migrate: (raw) => raw,
