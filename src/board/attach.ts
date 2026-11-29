@@ -1,5 +1,6 @@
 import { isLive, isQueryNode, type BoardDoc, type BoardNode } from "./document";
 import { kindOf, parseSpec } from "./kinds";
+import { plainText } from "./note/markdown";
 import { queryTitle, sourceOf } from "./query";
 
 /** A board node handed to the conversation; `row` names one row of a table by its key column. */
@@ -40,7 +41,7 @@ export interface RefInfo extends NodeRef {
 const TITLE_MAX = 60;
 
 function noteTitle(n: BoardNode): string {
-  const text = typeof n.spec.text === "string" ? n.spec.text : "";
+  const text = typeof n.spec.text === "string" ? plainText(n.spec.text) : "";
   const first = text.split("\n").map((l) => l.trim()).find(Boolean);
   if (!first) return "Nota vacía";
   return first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first;

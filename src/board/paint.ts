@@ -1,7 +1,9 @@
 import { FONT, THEME } from "../theme";
-import type { BoardDoc } from "./document";
+import type { BoardDoc, BoardNode } from "./document";
 import { route, type Route } from "./edges";
 import { bounds } from "./geometry";
+import { canvasMeasure, layoutFor, paintNote } from "./note/paint";
+import { cardFill, noteStyle } from "./note/style";
 import { clampLines, wrapText } from "./text";
 
 export const PAD_X = 14;
@@ -55,6 +57,50 @@ export interface Snapshot {
   scale: number;
 }
 
+function snapshotEdges(ctx: CanvasRenderingContext2D, doc: BoardDoc, px: number) {
+  ctx.lineCap = "round";
+  ctx.strokeStyle = edgeInk();
+  ctx.fillStyle = edgeInk();
+  ctx.lineWidth = 1.5 * px;
+  for (const e of Object.values(doc.edges)) {
+    const a = doc.nodes[e.from];
+    const b = doc.nodes[e.to];
+    if (!a || !b) continue;
+    const r = route(a, b);
+    strokeRoute(ctx, r);
+    arrowHead(ctx, r, 7 * px);
+  }
+}
+
+function snapshotNode(ctx: CanvasRenderingContext2D, n: BoardNode, label: string | undefined, scale: number) {
+  ctx.save();
+  ctx.shadowColor = `rgba(${THEME.shadowRgb},${0.06 * Number(THEME.shadowK)})`;
+  ctx.shadowBlur = 10 * scale;
+  ctx.shadowOffsetY = 2 * scale;
+  ctx.beginPath();
+  ctx.roundRect(n.x, n.y, n.w, n.h, 12);
+  ctx.fillStyle = n.kind === "note" ? cardFill(noteStyle(n.spec).background, document.documentElement.dataset.theme === "night", THEME.card) : THEME.card;
+  ctx.fill();
+  ctx.restore();
+  ctx.lineWidth = 1 / scale;
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.08)`;
+  ctx.stroke();
+  const raw = label ?? (typeof n.spec.text === "string" ? n.spec.text : "");
+  ctx.save();
+  ctx.translate(n.x, n.y);
+  ctx.clip();
+  if (n.kind === "note") {
+    paintNote(ctx, layoutFor(raw, n.spec, n.w, n.h, canvasMeasure(ctx), () => null), { night: document.documentElement.dataset.theme === "night", far: false, image: () => null });
+  } else {
+    const empty = raw.trim() === "";
+    const { lines } = noteLines(ctx, empty ? "Nota vacía" : raw, n.w, n.h);
+    ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;
+    ctx.textBaseline = "top";
+    lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
+  }
+  ctx.restore();
+}
+
 /** Static PNG of a board region, drawn like the live board at rest. Live nodes show their `labels` text. */
 export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1400, labels: Record<string, string> = {}): Snapshot {
   const nodes = Object.values(doc.nodes).sort((a, b) => a.z - b.z);
@@ -73,39 +119,8 @@ export function snapshot(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1
   ctx.setTransform(scale, 0, 0, scale, -area.x * scale, -area.y * scale);
   const px = 1 / scale;
 
-  ctx.lineCap = "round";
-  ctx.strokeStyle = edgeInk();
-  ctx.fillStyle = edgeInk();
-  ctx.lineWidth = 1.5 * px;
-  for (const e of Object.values(doc.edges)) {
-    const a = doc.nodes[e.from];
-    const b = doc.nodes[e.to];
-    if (!a || !b) continue;
-    const r = route(a, b);
-    strokeRoute(ctx, r);
-    arrowHead(ctx, r, 7 * px);
-  }
-
-  for (const n of nodes) {
-    ctx.save();
-    ctx.shadowColor = `rgba(${THEME.shadowRgb},${0.06 * Number(THEME.shadowK)})`;
-    ctx.shadowBlur = 10 * scale;
-    ctx.shadowOffsetY = 2 * scale;
-    ctx.beginPath();
-    ctx.roundRect(n.x, n.y, n.w, n.h, 12);
-    ctx.fillStyle = THEME.card;
-    ctx.fill();
-    ctx.restore();
-    ctx.lineWidth = px;
-    ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.08)`;
-    ctx.stroke();
-    const raw = labels[n.id] ?? (typeof n.spec.text === "string" ? n.spec.text : "");
-    const empty = raw.trim() === "";
-    const { lines } = noteLines(ctx, empty ? "Nota vacía" : raw, n.w, n.h);
-    ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;
-    ctx.textBaseline = "top";
-    lines.forEach((line, i) => ctx.fillText(line, n.x + PAD_X, n.y + PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
-  }
+  snapshotEdges(ctx, doc, px);
+  for (const n of nodes) snapshotNode(ctx, n, labels[n.id], scale);
 
   const image = canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
   return { image, width, height, region: area, scale: Math.round(scale * 1000) / 1000 };

@@ -1,3 +1,4 @@
+import { DEFAULT_STYLE, STYLE_FIELDS, STYLE_VALUES, type NoteStyle } from "../board/note/style";
 import {
   DEFAULT_REFRESH_S,
   dropUnusedQueries,
@@ -42,7 +43,7 @@ type NodeFields = Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "view">>;
 
 type Resolved =
   | { op: "add_node"; node: Omit<BoardNode, "z"> }
-  | { op: "update_node"; id: string; fields: NodeFields; text?: string; expanded?: boolean }
+  | { op: "update_node"; id: string; fields: NodeFields; text?: string; expanded?: boolean; style?: Partial<NoteStyle> }
   | { op: "add_query"; id: string; query: BoardQuery }
   | { op: "update_query"; id: string; query: BoardQuery }
   | { op: "remove_query"; id: string }
@@ -63,8 +64,8 @@ export type Catalog = Map<string, QueryKind | undefined>;
 const QUERY_FIELDS = ["connectionId", "statement", "path", "parameters", "everySeconds", "title", "paused"];
 
 const FIELDS: Record<string, string[]> = {
-  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "expanded"],
-  update_node: ["op", "id", "x", "y", "w", "h", "text", "view", "expanded"],
+  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "expanded", ...STYLE_FIELDS],
+  update_node: ["op", "id", "x", "y", "w", "h", "text", "view", "expanded", ...STYLE_FIELDS],
   add_query: ["op", "ref", "kind", ...QUERY_FIELDS],
   update_query: ["op", "id", ...QUERY_FIELDS],
   remove_query: ["op", "id"],
@@ -217,6 +218,18 @@ class Planner {
     else if (v.length > MAX_TEXT) this.fail("text_too_long", `text must be at most ${MAX_TEXT} characters.`);
     else return v;
     return undefined;
+  }
+
+  /** The note style fields given in the operation. */
+  private style(): Partial<NoteStyle> {
+    const out: Partial<Record<keyof NoteStyle, string>> = {};
+    for (const k of STYLE_FIELDS) {
+      const v = this.raw[k];
+      if (v === undefined) continue;
+      if (typeof v !== "string" || !STYLE_VALUES[k].includes(v)) this.fail("invalid_style", `${k} must be one of ${STYLE_VALUES[k].join(", ")}.`);
+      else out[k] = v;
+    }
+    return out as Partial<NoteStyle>;
   }
 
   private bool(key: string): boolean | undefined {
@@ -396,15 +409,16 @@ class Planner {
     if (kind === "note") {
       this.refuse(["queryId", "view", "expanded"], "only for query and live nodes.");
       const t = this.text(true);
-      return { kind, w: this.size("w") ?? NOTE_W, h: this.size("h") ?? NOTE_H, spec: { text: t ?? "" } };
+      const style = Object.fromEntries(Object.entries(this.style()).filter(([k, v]) => DEFAULT_STYLE[k as keyof NoteStyle] !== v));
+      return { kind, w: this.size("w") ?? NOTE_W, h: this.size("h") ?? NOTE_H, spec: { text: t ?? "", ...style } };
     }
     if (kind === "live") {
-      this.refuse(["text", "queryId", "expanded"], "a live node shows the query node an edge connects it to.");
+      this.refuse(["text", "queryId", "expanded", ...STYLE_FIELDS], "a live node shows the query node an edge connects it to.");
       const view = this.view(undefined);
       const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };
       return view && { kind, w: this.size("w") ?? def.w, h: this.size("h") ?? def.h, spec: {}, view };
     }
-    this.refuse(["text", "view"], "a query node shows its query.");
+    this.refuse(["text", "view", ...STYLE_FIELDS], "a query node shows its query.");
     const queryId = this.query("queryId");
     if (queryId && [...this.nodes.values()].some((n) => n.kind === "query" && n.queryId === queryId)) {
       this.fail("query_in_use", "Another query node holds this query; add a query of its own.");
@@ -424,13 +438,15 @@ class Planner {
     const expanded = this.bool("expanded");
     if (n?.kind === "query" && !(expanded ?? isExpanded(n))) this.refuse(["w", "h"], "a folded query node has a fixed size.");
     const t = this.text(false);
+    const style = this.style();
     if (this.problems.length > before || !n) return;
-    if (!Object.keys(fields).length && t === undefined && expanded === undefined) {
-      this.fail("nothing_to_update", "Give at least one of x, y, w, h, text, view, expanded.");
+    const styled = Object.keys(style).length > 0;
+    if (!Object.keys(fields).length && t === undefined && expanded === undefined && !styled) {
+      this.fail("nothing_to_update", "Give at least one of x, y, w, h, text, view, expanded, background, font, size, align.");
       return;
     }
     this.nodes.set(n.id, { ...n, ...fields });
-    this.steps.push({ op: "update_node", id: n.id, fields, text: t, expanded });
+    this.steps.push({ op: "update_node", id: n.id, fields, text: t, expanded, ...(styled ? { style } : {}) });
   }
 
   /** x, y, w and h given in the operation. */
@@ -452,7 +468,7 @@ class Planner {
     if (!isLive(n)) this.refuse(["view"], "only live nodes have a view.");
     else if (this.raw.view !== undefined) fields.view = this.view(n.view);
     if (n.kind !== "query") this.refuse(["expanded"], "only query nodes fold.");
-    if (n.kind !== "note") this.refuse(["text"], "only notes have text.");
+    if (n.kind !== "note") this.refuse(["text", ...STYLE_FIELDS], "only notes have text and a style.");
   }
 
   private removeNode() {
@@ -614,6 +630,10 @@ function updateNode(draft: BoardDoc, s: Extract<Resolved, { op: "update_node" }>
   if (s.expanded !== undefined) setExpanded(n, s.expanded);
   Object.assign(n, s.fields);
   if (s.text !== undefined) n.spec.text = s.text;
+  for (const [k, v] of Object.entries(s.style ?? {})) {
+    if (DEFAULT_STYLE[k as keyof NoteStyle] === v) delete n.spec[k];
+    else n.spec[k] = v;
+  }
 }
 
 function applyStep(draft: BoardDoc, s: Resolved, nextZ: () => number) {

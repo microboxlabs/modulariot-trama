@@ -2,6 +2,7 @@ use tauri::Manager;
 mod ai;
 pub mod apps;
 mod attachments;
+mod board_assets;
 mod dashboard;
 pub mod dictation;
 mod live;
@@ -85,6 +86,11 @@ pub fn run() {
             projects::board_write,
             projects::board_set_archived,
             projects::board_delete,
+            board_assets::board_asset_put,
+            board_assets::board_asset_read,
+            board_assets::board_assets_prune,
+            board_assets::board_image_pick,
+            board_assets::board_image_source,
             prefs::ai_prefs_write,
             dictation::dictation_start,
             dictation::dictation_stop,

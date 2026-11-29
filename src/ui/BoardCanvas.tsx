@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { BoardMode } from "../board/access";
+import type { Assets } from "../board/assets";
 import type { NodeRef } from "../board/attach";
 import type { BoardStore } from "../board/store";
 import { BoardView } from "../board/view";
 import type { LiveClient } from "../live/client";
 import { LiveLayer } from "./live/LiveLayer";
+import { NoteEditing } from "./note/NoteEditing";
 import type { PaletteState } from "./live/ComponentPalette";
 import type { PresenceHub } from "../agent/presence";
 
 interface Props {
   store: BoardStore;
   live: LiveClient;
+  assets: Assets;
   presence: PresenceHub;
   mode: BoardMode;
   following: boolean;
@@ -23,7 +26,7 @@ interface Props {
   onAttach: (refs: NodeRef[]) => void;
 }
 
-export function BoardCanvas({ store, live, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach }: Readonly<Props>) {
+export function BoardCanvas({ store, live, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<BoardView | null>(null);
@@ -48,6 +51,8 @@ export function BoardCanvas({ store, live, presence, mode, following, onFollowCh
   }, [view, onPalette]);
 
   useEffect(() => view?.setMode(mode), [view, mode]);
+
+  useEffect(() => view?.setAssets(assets), [view, assets]);
 
   useEffect(() => {
     if (!view) return;
@@ -76,6 +81,7 @@ export function BoardCanvas({ store, live, presence, mode, following, onFollowCh
       {view && overlayRef.current && (
         <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} />
       )}
+      {view && <NoteEditing view={view} store={store} assets={assets} onToast={onToast} />}
     </>
   );
 }

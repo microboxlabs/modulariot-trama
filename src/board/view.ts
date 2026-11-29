@@ -43,19 +43,12 @@ import {
   type Flight,
   type Spring1,
 } from "./motion";
-import {
-  edgeInk,
-  edgeInkHover,
-  FONT_PX,
-  LINE_H,
-  NOTE_FONT,
-  PAD_BOTTOM,
-  PAD_TOP,
-  PAD_X,
-  arrowHead,
-  noteLines,
-  strokeRoute,
-} from "./paint";
+import { edgeInk, edgeInkHover, arrowHead, strokeRoute } from "./paint";
+import type { Assets } from "./assets";
+import type { Layout } from "./note/layout";
+import { toggleTask } from "./note/markdown";
+import { canvasMeasure, layoutFor, paintNote } from "./note/paint";
+import { cardFill, cssVars, METRICS, noteStyle } from "./note/style";
 import type { BoardStore } from "./store";
 import { AgentLayer, strokePartial } from "./agentlayer";
 import { planPlayback, type Playback, type PlayStep } from "../agent/playback";
@@ -160,8 +153,14 @@ interface Ghost {
 
 interface TextLayout {
   key: string;
-  lines: string[];
-  widths: number[];
+  layout: Layout;
+}
+
+/** The note being edited and the element its editor mounts in. */
+export interface NoteEdit {
+  id: string;
+  host: HTMLElement;
+  text: string;
 }
 
 const now = () => performance.now() / 1000;
@@ -210,7 +209,15 @@ export class BoardView {
   private lastSeen = new Map<string, BoardNode>();
   private text = new Map<string, TextLayout>();
   private editingId: string | null = null;
-  private editor: HTMLTextAreaElement;
+  private editor: HTMLDivElement;
+  private assets: Assets | null = null;
+  private offAssets: () => void = () => {};
+  /** A note started or stopped being edited; the editor mounts in `host`. */
+  onNoteEdit: ((edit: NoteEdit | null) => void) | null = null;
+  /** The editor's current Markdown, read when the edit ends. */
+  noteDraft: (() => string | null) | null = null;
+  /** A click on a link in a note. */
+  onOpenLink: ((href: string) => void) | null = null;
   private reduced = false;
   private renderMs: number[] = [];
   private visible = 0;
@@ -354,6 +361,18 @@ export class BoardView {
     return can(this.mode, action);
   }
 
+  /** The images notes of this project show. */
+  setAssets(assets: Assets | null) {
+    this.offAssets();
+    this.assets = assets;
+    this.offAssets = assets ? assets.onLoad(() => this.invalidate()) : () => {};
+    this.invalidate();
+  }
+
+  getAssets(): Assets | null {
+    return this.assets;
+  }
+
   /** The live client whose readings this view draws. */
   setLive(live: LiveClient | null) {
     this.offLive();
@@ -369,6 +388,7 @@ export class BoardView {
     this.resizeObserver.disconnect();
     this.abort.abort();
     this.editor.remove();
+    this.offAssets();
     cancelAnimationFrame(this.raf);
     clearTimeout(this.flowTimer);
     clearTimeout(this.trailTimer);
@@ -976,8 +996,13 @@ export class BoardView {
     const n = topHit(this.sorted(), p);
     const edge = n ? null : this.hitEdge(p);
     this.setHover(n?.id ?? null, edge, null);
-    if (n) c.style.cursor = this.can("move") ? "grab" : "default";
-    else c.style.cursor = edge ? "pointer" : "default";
+    c.style.cursor = this.restCursor(n, edge, p);
+  }
+
+  private restCursor(n: BoardNode | null | undefined, edge: string | null, p: Point): string {
+    if (!n) return edge ? "pointer" : "default";
+    if (this.noteHit(n.id, p)) return "pointer";
+    return this.can("move") ? "grab" : "default";
   }
 
   private listen() {
@@ -1309,6 +1334,7 @@ export class BoardView {
     } else if (g.clickId) {
       if (this.selected.size > 1) this.selectOnly([g.clickId]);
       this.clickLive(g.clickId);
+      this.clickNote(g.clickId, g.origin);
     }
   }
 
@@ -1447,30 +1473,12 @@ export class BoardView {
     this.invalidate();
   }
 
-  private createEditor(): HTMLTextAreaElement {
-    const ta = document.createElement("textarea");
-    ta.className = "note-editor";
-    ta.placeholder = "Escribe una nota";
-    ta.spellcheck = true;
-    ta.setAttribute("aria-label", "Texto de la nota");
-    ta.style.display = "none";
-    ta.style.font = NOTE_FONT;
-    ta.style.lineHeight = `${LINE_H}px`;
-    ta.style.padding = `${PAD_TOP}px ${PAD_X}px ${PAD_BOTTOM}px`;
-    const opts = { signal: this.abort.signal };
-    ta.addEventListener("blur", () => this.commitEdit(), opts);
-    ta.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
-          e.preventDefault();
-          this.commitEdit();
-        }
-      },
-      opts,
-    );
-    this.canvas.parentElement?.appendChild(ta);
-    return ta;
+  private createEditor(): HTMLDivElement {
+    const host = document.createElement("div");
+    host.className = "note-editor";
+    host.style.display = "none";
+    this.canvas.parentElement?.appendChild(host);
+    return host;
   }
 
   private startEdit(id: string) {
@@ -1479,13 +1487,26 @@ export class BoardView {
     this.editingId = id;
     this.selectOnly([id]);
     this.hovered = null;
-    const ta = this.editor;
-    ta.value = typeof n.spec.text === "string" ? n.spec.text : "";
-    ta.style.display = "block";
+    this.editor.style.display = "block";
+    this.styleEditor(n);
     this.placeEditor();
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+    this.onNoteEdit?.({ id, host: this.editor, text: typeof n.spec.text === "string" ? n.spec.text : "" });
     this.invalidate();
+  }
+
+  private styleEditor(n: BoardNode) {
+    const vars = cssVars(noteStyle(n.spec), document.documentElement.dataset.theme === "night");
+    for (const [k, v] of Object.entries(vars)) this.editor.style.setProperty(k, v);
+  }
+
+  /** The note being edited, if any. */
+  editingNote(): string | null {
+    return this.editingId;
+  }
+
+  /** Ends the note edit and keeps its text. */
+  endEdit() {
+    this.commitEdit();
   }
 
   private cancelEdit() {
@@ -1496,11 +1517,11 @@ export class BoardView {
   private commitEdit() {
     const id = this.editingId;
     if (!id) return;
-    const value = this.editor.value;
+    const value = this.noteDraft?.() ?? null;
     this.cancelEdit();
-    this.editor.blur();
+    this.onNoteEdit?.(null);
     const n = this.store.get().nodes[id];
-    if (n && n.spec.text !== value) {
+    if (n && value !== null && n.spec.text !== value) {
       this.store.edit((d) => {
         const node = d.nodes[id];
         if (node) node.spec.text = value;
@@ -1519,6 +1540,11 @@ export class BoardView {
     s.width = `${n.w}px`;
     s.height = `${n.h}px`;
     s.transform = `translate(${cam.x + a.x.p * cam.k}px, ${cam.y + a.y.p * cam.k}px) scale(${cam.k})`;
+    s.setProperty("--k", String(cam.k));
+    if (s.getPropertyValue("--note-for") !== `${n.id}:${n.spec.background}:${n.spec.font}:${n.spec.size}:${n.spec.align}`) {
+      s.setProperty("--note-for", `${n.id}:${n.spec.background}:${n.spec.font}:${n.spec.size}:${n.spec.align}`);
+      this.styleEditor(n);
+    }
   }
 
   /** The frame of a live node in near view with the pointer over it, or null. */
@@ -1890,17 +1916,47 @@ export class BoardView {
     }
   }
 
-  private layout(n: BoardNode, text: string, w: number, h: number): TextLayout {
-    const key = `${text}\u0000${w}\u0000${h}`;
+  private noteLayout(n: BoardNode, text: string, w: number, h: number): Layout {
+    const v = this.assets?.version ?? 0;
+    const sp = n.spec;
+    const key = `${text}\u0000${w}\u0000${h}\u0000${sp.background}${sp.font}${sp.size}${sp.align}\u0000${v}`;
     const cached = this.text.get(n.id);
-    if (cached?.key === key) return cached;
-    const out = { key, ...noteLines(this.ctx, text, w, h) };
-    this.text.set(n.id, out);
-    return out;
+    if (cached?.key === key) return cached.layout;
+    const board = this.store.get().id;
+    const layout = layoutFor(text, sp, w, h, canvasMeasure(this.ctx), (name) => this.assets?.size(board, name) ?? null);
+    this.text.set(n.id, { key, layout });
+    return layout;
+  }
+
+  /** The link or task box of a note under world point `p`. */
+  private noteHit(id: string, p: Point): { href: string } | { line: number } | null {
+    const n = this.store.get().nodes[id];
+    const a = this.anim.get(id);
+    if (n?.kind !== "note" || !a || id === this.editingId || this.cam.k * METRICS[noteStyle(n.spec).size].px < 5) return null;
+    const l = this.text.get(id)?.layout;
+    if (!l) return null;
+    const x = p.x - a.x.p;
+    const y = p.y - a.y.p;
+    const inside = (r: Rect) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    const link = l.links.find(inside);
+    if (link) return { href: link.href };
+    const check = this.can("editText") ? l.checks.find(inside) : undefined;
+    return check ? { line: check.line } : null;
+  }
+
+  private clickNote(id: string, p: Point) {
+    const hit = this.noteHit(id, p);
+    if (!hit) return;
+    if ("href" in hit) this.onOpenLink?.(hit.href);
+    else
+      this.store.edit((d) => {
+        const n = d.nodes[id];
+        if (n && typeof n.spec.text === "string") n.spec.text = toggleTask(n.spec.text, hit.line);
+      });
   }
 
   /** The card under a node: shadow by lift, border, and the ring while selected. */
-  private drawCard(w: number, h: number, px: number, lift: number, sel: number) {
+  private drawCard(w: number, h: number, px: number, lift: number, sel: number, fill = THEME.card) {
     const { ctx, cam, dpr } = this;
     const z = dpr * Math.min(1.2, cam.k);
 
@@ -1912,7 +1968,7 @@ export class BoardView {
     }
     ctx.beginPath();
     ctx.roundRect(0, 0, w, h, 12);
-    ctx.fillStyle = THEME.card;
+    ctx.fillStyle = fill;
     ctx.fill();
     ctx.restore();
 
@@ -1935,7 +1991,8 @@ export class BoardView {
 
   private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
     const { ctx, cam } = this;
-    this.drawCard(w, h, px, lift, sel);
+    const note = !isQueryNode(n) && !isLive(n);
+    this.drawCard(w, h, px, lift, sel, note ? cardFill(noteStyle(n.spec).background, document.documentElement.dataset.theme === "night", THEME.card) : THEME.card);
 
     if (isQueryNode(n)) {
       const doc = this.store.get();
@@ -1967,19 +2024,18 @@ export class BoardView {
   private drawNote(n: BoardNode, w: number, h: number) {
     const { ctx, cam } = this;
     const raw = this.agents.typed(n.id, now()) ?? (typeof n.spec.text === "string" ? n.spec.text : "");
-    const empty = raw.trim() === "";
-    const { lines, widths } = this.layout(n, empty ? "Nota vacía" : raw, w, h);
-    if (cam.k * FONT_PX < 5) {
-      ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
-      lines.forEach((_, i) => {
-        if (widths[i] > 0) ctx.fillRect(PAD_X, PAD_TOP + i * LINE_H + 5, widths[i], 10);
-      });
-      return;
-    }
-    ctx.font = NOTE_FONT;
-    ctx.fillStyle = empty ? THEME.faint : THEME.noteInk;
-    ctx.textBaseline = "top";
-    lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
+    const layout = this.noteLayout(n, raw, w, h);
+    const board = this.store.get().id;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(0, 0, w, h, 12);
+    ctx.clip();
+    paintNote(ctx, layout, {
+      night: document.documentElement.dataset.theme === "night",
+      far: cam.k * METRICS[noteStyle(n.spec).size].px < 5,
+      image: (name) => this.assets?.image(board, name) ?? null,
+    });
+    ctx.restore();
   }
 
   /** The edges, and the query and direction of each one that feeds a view; rebuilt when the board changes. */

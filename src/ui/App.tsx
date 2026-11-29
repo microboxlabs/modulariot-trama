@@ -10,6 +10,7 @@ import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
+import { boardAssets, createAssets } from "../board/assets";
 import { NameDialog } from "./NameDialog";
 import { Modal } from "./Modal";
 import { ProjectFolders } from "./ProjectFolders";
@@ -236,6 +237,7 @@ function Workspace({
   desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject,
 }: Readonly<WorkspaceProps>) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
+  const assets = useMemo(() => createAssets(project.id, isDesktop()), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
   const [newSession, setNewSession] = useState<AppId | null>(null);
@@ -560,9 +562,10 @@ function Workspace({
       const loaded = await storage.load(id);
       const board = await migrate(loaded);
       if (board !== loaded) await storage.save(board);
+      assets.files.prune(board.id, boardAssets(board)).catch(() => {});
       return show(new BoardStore(board));
     },
-    [storage, show, migrate],
+    [storage, show, migrate, assets],
   );
 
   const showNew = useCallback(
@@ -601,6 +604,7 @@ function Workspace({
       const deleted = await storage.remove(id, verify);
       if (!deleted) return false;
       removed = true;
+      assets.files.removeAll(id).catch(() => {});
       discardSave?.();
       const wasOpen = storeRef.current?.get().id === id;
       if (wasOpen) {
@@ -618,7 +622,7 @@ function Workspace({
         void resumeSave?.();
       }
     }
-  }, [storage, refreshAfterDeletion, fail]);
+  }, [storage, refreshAfterDeletion, fail, assets]);
 
   const createInFolder = async (folder: Project) => {
     if (folder.id === project.id) {
@@ -1047,7 +1051,7 @@ function Workspace({
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} />}
+        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} />}
 
         <div className="title">
           <TramaMark size={22} />
