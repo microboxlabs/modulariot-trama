@@ -5,7 +5,7 @@ import type { Organization } from "../sharing/contract";
 import type { OrganizationsState } from "../sharing/organizations";
 import { AppMark } from "./AppMark";
 import { PlugIcon } from "./Connections";
-import { ChevronIcon, GearIcon, KeyboardIcon, SearchIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
+import { ChevronIcon, DownloadIcon, GearIcon, KeyboardIcon, NewsIcon, SearchIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
 import type { SettingsSection } from "./Settings";
 
 function initials(name: string) {
@@ -35,9 +35,11 @@ interface Props {
   aiApp: AppId | null;
   onSettings: (section: SettingsSection) => void;
   onShortcuts: () => void;
+  onReleaseNotes: () => void;
+  onCheckUpdates?: () => void;
 }
 
-export function Account({ auth, organizations, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts }: Readonly<Props>) {
+export function Account({ auth, organizations, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -68,6 +70,8 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
           onClose={close}
           onSettings={onSettings}
           onShortcuts={onShortcuts}
+          onReleaseNotes={onReleaseNotes}
+          onCheckUpdates={onCheckUpdates}
           onSignOut={auth.signOut}
         />
       )}
@@ -150,6 +154,8 @@ interface MenuProps {
   onClose: (refocus: boolean) => void;
   onSettings: (section: SettingsSection) => void;
   onShortcuts: () => void;
+  onReleaseNotes: () => void;
+  onCheckUpdates?: () => void;
   onSignOut: () => void;
 }
 
@@ -178,7 +184,7 @@ function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: O
   );
 }
 
-function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onSignOut }: Readonly<MenuProps>) {
+function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"], .menu-search-input') ?? [])];
 
@@ -260,6 +266,16 @@ function UserMenu({ identity, organizations, onSwitchOrganization, compact, note
         <KeyboardIcon />
         <span className="menu-label">Atajos de teclado</span>
       </button>
+      <button role="menuitem" className="menu-row" onClick={run(onReleaseNotes)}>
+        <NewsIcon />
+        <span className="menu-label">Novedades</span>
+      </button>
+      {onCheckUpdates && (
+        <button role="menuitem" className="menu-row" onClick={run(onCheckUpdates)}>
+          <DownloadIcon />
+          <span className="menu-label">Buscar actualizaciones…</span>
+        </button>
+      )}
       {identity && (
         <>
           <hr className="menu-sep" />

@@ -35,6 +35,8 @@ tokio = { version = "1", features = ["net", "io-util", "io-std", "time", "sync",
 tempfile = "3"
 walkdir = "2"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tauri-plugin-updater = "=2.14.1"
+tauri-plugin-process = "=2.4.0"
 
 [dev-dependencies]
 trama-server = { path = "crates/trama-server" }
