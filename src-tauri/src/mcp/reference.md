@@ -109,7 +109,7 @@ A query never holds a URL with credentials or a secret.
 
 Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`) show its rows: an edge between the query node and a live node, in either direction, feeds that live node. One query node can feed several live nodes; a live node has one source, and a new edge from another query node replaces the old one. Removing a query node removes its query; its live nodes show "sin consulta".
 
-Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once. A connection runs two board queries at a time; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
+Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once. A connection runs as many board queries at once as its `poolMaxConnections` (default 2), and Trama runs at most six in all; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
 
 Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`; most take `unit` and `decimals` (0 to 6 or null).
 

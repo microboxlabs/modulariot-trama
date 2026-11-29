@@ -135,6 +135,11 @@ const SIM_SCHEMA: DbSchema = {
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const fresh = (): Health => ({ state: "untested", useCount: 0 });
 
+/** The statement without comments and string literals. */
+function executableSql(sql: string): string {
+  return sql.replaceAll(/--[^\n]*|\/\*[\s\S]*?\*\/|'[^']*'/g, " ");
+}
+
 export function simulatedServer({ fixtures = false } = {}): DashboardServer {
   const rows = new Map<string, Connection>();
   const creds = new Map<string, Credential & { secret: Record<string, string> }>();
@@ -467,7 +472,7 @@ export function simulatedServer({ fixtures = false } = {}): DashboardServer {
       const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
       if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
       const timeout = options?.timeoutSeconds ?? DEFAULT_TIMEOUT_S;
-      const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(query.statement ?? "")?.[1] ?? 0);
+      const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(executableSql(query.statement ?? ""))?.[1] ?? 0);
       if (sleep) await new Promise((r) => setTimeout(r, Math.min(sleep, timeout) * 1000));
       if (sleep > timeout) {
         throw Object.assign(new Error(`The statement did not finish within ${timeout} seconds`), { kind: "limit", stage: "timeout", engineCode: "57014" });
