@@ -386,7 +386,7 @@ function draw(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSp
 export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
   id: "timeseries",
   label: "Serie de tiempo",
-  category: "Series",
+  category: "Tiempo",
   description: "Líneas en el tiempo, una por serie",
   sample: () => ({
     reading: sampleRows(40, (i) => 21 + 2.5 * Math.sin(i / 5) + 0.8 * Math.sin(i * 1.7)),
