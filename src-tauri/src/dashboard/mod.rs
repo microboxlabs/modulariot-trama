@@ -166,6 +166,14 @@ pub async fn dashboard_connection_test(state: State<'_>, server: String, id: Str
     connections::test(&state.client(&server)?, &id, &Actor::person()).await.map_err(|e| e.message)
 }
 
+/// Tests an unsaved connection body with `{"ref": …}`, a credential body or null. Nothing is stored.
+#[tauri::command]
+pub async fn dashboard_connection_test_draft(state: State<'_>, server: String, body: Value, credential: Value) -> Result<ConnectionTest, String> {
+    let client = state.client(&server)?;
+    state.local.guard().check_body(&body).map_err(|e| e.message)?;
+    client.test_draft(&body, &credential).await.map_err(|e| e.message)
+}
+
 #[tauri::command]
 pub async fn dashboard_credentials(state: State<'_>, server: String) -> Result<Vec<Credential>, String> {
     connections::credentials(&state.client(&server)?).map_err(|e| e.message)

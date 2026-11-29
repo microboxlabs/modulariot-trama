@@ -142,6 +142,14 @@ pub struct Guard {
 }
 
 impl Guard {
+    pub fn check_body(&self, body: &Value) -> Result<(), Error> {
+        let kind = body.get("type").and_then(Value::as_str).and_then(DataSourceKind::parse);
+        match kind {
+            Some(k) => self.check(k, body.get("settings").and_then(Value::as_object)),
+            None => Ok(()),
+        }
+    }
+
     fn check(&self, kind: DataSourceKind, settings: Option<&Map<String, Value>>) -> Result<(), Error> {
         if kind != DataSourceKind::Sqlite {
             return Ok(());

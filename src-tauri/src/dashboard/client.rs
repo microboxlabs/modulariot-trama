@@ -43,6 +43,10 @@ impl DashboardClient {
         self.store.test_datasource(&self.tenant, id, actor).await
     }
 
+    pub async fn test_draft(&self, body: &Value, credential: &Value) -> Result<ConnectionTest, Error> {
+        self.store.test_draft(&self.tenant, body, credential).await
+    }
+
     pub fn credentials(&self) -> Result<Vec<CredentialSummary>, Error> {
         self.store.list_credentials(&self.tenant)
     }

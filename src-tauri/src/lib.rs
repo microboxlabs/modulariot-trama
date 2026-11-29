@@ -82,6 +82,7 @@ pub fn run() {
             dashboard::dashboard_connection_save,
             dashboard::dashboard_connection_delete,
             dashboard::dashboard_connection_test,
+            dashboard::dashboard_connection_test_draft,
             dashboard::dashboard_credentials,
             dashboard::dashboard_credential_save,
             dashboard::dashboard_credential_delete,

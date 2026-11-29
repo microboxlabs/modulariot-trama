@@ -427,12 +427,16 @@ impl Store {
     }
 
     /// HTTP auth, with an OAuth2 credential exchanged for a bearer token.
-    async fn http_auth(&self, tenant: &str, reference: &str, input: &CredentialInput) -> Result<Resolved> {
+    async fn http_auth(&self, tenant: &str, reference: &str, input: &CredentialInput, cached: bool) -> Result<Resolved> {
         match input.apply() {
             Resolved::OAuth2 { token_url, client_id, client_secret, scope, body_auth } => {
-                let version = self.describe_credential(tenant, reference)?.map(|c| c.updated_at).unwrap_or_default();
                 let req = oauth::Request { token_url: &token_url, client_id: &client_id, client_secret: &client_secret, scope: scope.as_deref(), body_auth };
-                let token = self.tokens.token(&self.http, &context(tenant, reference), &version, &req, self.test_timeout).await?;
+                let token = if cached {
+                    let version = self.describe_credential(tenant, reference)?.map(|c| c.updated_at).unwrap_or_default();
+                    self.tokens.token(&self.http, &context(tenant, reference), &version, &req, self.test_timeout).await?
+                } else {
+                    oauth::fetch(&self.http, &req, self.test_timeout).await?.0
+                };
                 Ok(Resolved::HttpAuth { headers: vec![("Authorization".into(), format!("Bearer {token}"))], query: vec![], custom: false })
             }
             other => Ok(other),
@@ -460,7 +464,7 @@ impl Store {
         match ds.kind {
             DataSourceKind::Postgrest => {
                 let auth = match cred {
-                    Some((r, input)) => self.http_auth(tenant, r, input).await?,
+                    Some((r, input)) => self.http_auth(tenant, r, input, true).await?,
                     None => Resolved::None,
                 };
                 let Some((op, parameters)) = op else {
@@ -529,28 +533,74 @@ impl Store {
             }
             Err(e) => return Err(e),
         };
-        if let Some((_, CredentialInput::ServiceAccount { .. } | CredentialInput::SshKey { .. })) = &cred {
-            return Ok(ConnectionTest::not_testable("This kind of credential needs a client this connection type does not use"));
+        let test = self.check(tenant, &ds, cred.as_ref(), false).await;
+        if test.testable {
+            let reference = cred.as_ref().map(|(r, _)| r.as_str());
+            self.record_both(tenant, &ds, reference, EventKind::Test, actor, None, test.error().as_ref(), false)?;
+        }
+        Ok(test)
+    }
+
+    async fn check(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> ConnectionTest {
+        if let Some((_, CredentialInput::ServiceAccount { .. } | CredentialInput::SshKey { .. })) = cred {
+            return ConnectionTest::not_testable("This kind of credential needs a client this connection type does not use");
         }
         let limits = RunLimits { timeout: self.test_timeout, ..RunLimits::default() };
-        let reference = cred.as_ref().map(|(r, _)| r.as_str());
-        let test = if ds.kind == DataSourceKind::Postgrest {
-            let auth = match &cred {
-                Some((r, input)) => self.http_auth(tenant, r, input).await,
+        if ds.kind == DataSourceKind::Postgrest {
+            let auth = match cred {
+                Some((r, input)) => self.http_auth(tenant, r, input, !draft).await,
                 None => Ok(Resolved::None),
             };
-            match auth {
+            return match auth {
                 Ok(auth) => test_connection::test_http(&self.http, &ds.target, &auth, limits.timeout).await,
                 Err(e) => ConnectionTest::failed(&e),
+            };
+        }
+        match self.execute(tenant, ds, cred, None, limits).await {
+            Ok(_) => ConnectionTest::passed("The database answered"),
+            Err(e) => ConnectionTest::failed(&e),
+        }
+    }
+
+    /// Tests a datasource body that is not saved, with a stored credential
+    /// (`{"ref": …}`), a credential body, or none. Nothing is recorded.
+    pub async fn test_draft(&self, tenant: &str, body: &Value, credential: &Value) -> Result<ConnectionTest> {
+        let input = datasources::parse_input(body)?;
+        let cred = match credential {
+            Value::Null => None,
+            Value::Object(m) if m.len() == 1 && m.contains_key("ref") => {
+                let r = m["ref"].as_str().ok_or_else(|| Error::invalid("\"ref\" must be a string"))?;
+                let found = self.resolve(tenant, r)?.ok_or_else(|| Error::not_found("Credential not found"))?;
+                Some((r.to_string(), found))
             }
-        } else {
-            match self.execute(tenant, &ds, cred.as_ref(), None, limits).await {
-                Ok(_) => ConnectionTest::passed("The database answered"),
-                Err(e) => ConnectionTest::failed(&e),
+            other => {
+                let mut body = other.as_object().cloned().ok_or_else(|| Error::invalid("The credential must be an object"))?;
+                body.remove("name");
+                Some(("draft".to_string(), credentials::parse_input(&Value::Object(body))?))
             }
         };
-        self.record_both(tenant, &ds, reference, EventKind::Test, actor, None, test.error().as_ref(), false)?;
-        Ok(test)
+        if let Some((_, c)) = &cred {
+            Self::accepts(input.kind, c.kind())?;
+        }
+        let spec = input.kind.spec();
+        if spec.test == TestKind::None {
+            return Ok(ConnectionTest::not_testable(&format!("{} connections cannot be tested here yet", spec.label)));
+        }
+        if cred.is_none() && spec.credential_required {
+            return Ok(ConnectionTest::failed(&Error::new(ErrorKind::Credential, "The connection has no credential yet").at(Stage::Credential)));
+        }
+        let ds = DataSource {
+            id: "draft".into(),
+            name: input.name,
+            kind: input.kind,
+            description: None,
+            is_active: true,
+            target: input.target,
+            credential_ref: cred.as_ref().map(|(r, _)| r.clone()),
+            settings: input.settings,
+            updated_at: crate::now(),
+        };
+        Ok(self.check(tenant, &ds, cred.as_ref(), true).await)
     }
 
     /// OAuth2: asks the token URL for a fresh token. Other kinds: tests the
@@ -819,6 +869,25 @@ mod tests {
         assert!(s.put_datasource("a", &ds.id, &to_pg, &me()).unwrap_err().message.contains("operations of another kind"));
         s.remove_datasource("a", &ds.id).unwrap();
         assert!(s.get_operation("a", &ds.id, "trips").unwrap().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn drafts_are_tested_without_saving() {
+        let s = store();
+        let dir = std::env::temp_dir().join(format!("trama-draft-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("d.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (a)").unwrap();
+        let body = |p: &str| json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": p } });
+        assert!(s.test_draft("a", &body(file.to_str().unwrap()), &Value::Null).await.unwrap().success);
+        let missing = s.test_draft("a", &body("/nonexistent/d.db"), &Value::Null).await.unwrap();
+        assert_eq!((missing.success, missing.stage), (false, Some(Stage::Config)));
+        let pg = json!({ "name": "x", "type": "POSTGRESQL", "isActive": true, "settings": { "host": "localhost", "database": "d" } });
+        assert_eq!(s.test_draft("a", &pg, &Value::Null).await.unwrap().stage, Some(Stage::Credential));
+        assert!(s.test_draft("a", &pg, &json!({ "kind": "BEARER", "token": "t" })).await.is_err());
+        assert!(s.list_datasources("a").unwrap().is_empty() && s.list_credentials("a").unwrap().is_empty());
+        assert!(s.health_all("a", Subject::Connection).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     const OLD_SCHEMA_ROWS: &str = "
