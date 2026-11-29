@@ -1,0 +1,148 @@
+name: Server Image
+
+# Tags:
+#   trunk:            ghcr.io/microboxlabs/trama-server:latest
+#   server-v<semver>: ghcr.io/microboxlabs/trama-server:<semver>
+#   every push:       ghcr.io/microboxlabs/trama-server:sha-<short>
+# Pull requests build and smoke-test the image without pushing.
+
+on:
+  push:
+    branches: [trunk]
+    tags: ['server-v*']
+    paths: &paths
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/crates/**'
+      - 'src/**'
+      - 'viewer/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'vite.viewer.config.ts'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/server-image.yml'
+  pull_request:
+    branches: [trunk]
+    paths: *paths
+  workflow_dispatch:
+
+env:
+  GHCR_REGISTRY: ghcr.io
+  IMAGE_OWNER: microboxlabs
+  IMAGE_NAME: trama-server
+
+jobs:
+  build:
+    name: Build and publish server image
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.GHCR_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=match,pattern=server-v(\d+\.\d+\.\d+.*),group=1
+            type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.title=${{ env.IMAGE_NAME }}
+            org.opencontainers.image.description=Trama sharing server and web viewer
+            org.opencontainers.image.vendor=MicroboxLabs
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Build image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.IMAGE_NAME }}:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Runs the image the way the chart does: read-only root, /data volume, /tmp tmpfs.
+      - name: Smoke-test the image
+        run: |
+          set -euo pipefail
+          key_dir="$(mktemp -d)"
+          openssl rand -base64 48 > "$key_dir/key"
+          chmod 755 "$key_dir"
+          chmod 644 "$key_dir/key"
+          docker run -d --name trama-smoke -p 8787:8787 \
+            --read-only --tmpfs /tmp --volume trama-smoke-data:/data \
+            --volume "$key_dir:/secrets:ro" \
+            -e TRAMA_SECRET_KEY_FILE=/secrets/key \
+            -e TRAMA_OIDC_ISSUER=https://issuer.invalid/ \
+            -e TRAMA_OIDC_AUDIENCE=smoke \
+            -e TRAMA_OIDC_JWKS_URL=https://issuer.invalid/.well-known/jwks.json \
+            -e TRAMA_PUBLIC_BASE_URL=https://trama.example.com \
+            "$IMAGE_NAME:ci"
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:8787/healthz >/dev/null 2>&1; then ready=yes; break; fi
+            sleep 1
+          done
+          if [[ "${ready:-no}" != "yes" ]]; then
+            docker logs trama-smoke >&2 || true
+            exit 1
+          fi
+          curl -fsS http://localhost:8787/api/info >/dev/null
+          status="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/api/me)"
+          [[ "$status" == "401" ]] || { echo "/api/me without a token returned $status" >&2; exit 1; }
+          curl -fsS http://localhost:8787/AAAAAAAAAAAAAAAAAAAAAA | grep -q '<div id="root">'
+          docker logs trama-smoke
+          docker rm -f trama-smoke
+
+      - name: Push image
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          provenance: true
+          sbom: true
+
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Image summary
+        if: github.event_name != 'pull_request'
+        run: |
+          {
+            echo "# Trama server image"
+            echo ""
+            echo "- Digest: \`${{ steps.push.outputs.digest }}\`"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
