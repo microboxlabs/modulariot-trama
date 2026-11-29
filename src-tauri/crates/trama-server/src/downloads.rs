@@ -153,6 +153,14 @@ fn write_atomic(dir: &FsPath, name: &str, bytes: &[u8]) -> io::Result<()> {
     sync_dir(dir)
 }
 
+fn names_in(dir: &FsPath) -> Vec<String> {
+    std::fs::read_dir(dir).map(|r| r.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default()
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> io::Result<T> + Send + 'static) -> io::Result<T> {
+    tokio::task::spawn_blocking(f).await.map_err(io::Error::other)?
+}
+
 fn dir_size(dir: &FsPath, except: &str) -> io::Result<u64> {
     let mut total = 0;
     match std::fs::read_dir(dir) {
@@ -427,7 +435,10 @@ pub async fn upload(State(app): State<Arc<App>>, Path((version, name)): Path<(St
     if versions.exists() {
         return published_already();
     }
-    let placed = std::fs::create_dir_all(&staging).and_then(|()| std::fs::rename(&part, staging.join(&name)));
+    let placed = match tokio::fs::create_dir_all(&staging).await {
+        Ok(()) => tokio::fs::rename(&part, staging.join(&name)).await,
+        Err(e) => Err(e),
+    };
     if let Err(e) = placed {
         return internal(e);
     }
@@ -504,7 +515,10 @@ pub async fn publish(State(app): State<Arc<App>>, Path(version): Path<String>, r
         return published_already();
     }
     let staging = d.root.join("staging").join(&version);
-    let staged: Vec<String> = std::fs::read_dir(&staging).map(|r| r.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default();
+    let staged = {
+        let staging = staging.clone();
+        blocking(move || Ok(names_in(&staging))).await.unwrap_or_default()
+    };
     let missing: Vec<&String> = wanted.keys().filter(|n| !staged.contains(n)).collect();
     let extra: Vec<&String> = staged.iter().filter(|n| !wanted.contains_key(*n)).collect();
     if !missing.is_empty() || !extra.is_empty() {
@@ -513,9 +527,8 @@ pub async fn publish(State(app): State<Arc<App>>, Path(version): Path<String>, r
     let mut files = BTreeMap::new();
     for (name, sum) in &wanted {
         let path = staging.join(name);
-        let (actual, size) = match tokio::task::spawn_blocking(move || sha256_file(&path)).await {
-            Ok(Ok(v)) => v,
-            Ok(Err(e)) => return internal(e),
+        let (actual, size) = match blocking(move || sha256_file(&path)).await {
+            Ok(v) => v,
             Err(e) => return internal(e),
         };
         if &actual != sum {
@@ -528,12 +541,19 @@ pub async fn publish(State(app): State<Arc<App>>, Path(version): Path<String>, r
     }
     let manifest = Published { version: version.clone(), published_at: now(), files };
     let installer = installer_of(&manifest.files);
-    let done = serde_json::to_vec_pretty(&manifest)
-        .map_err(io::Error::other)
-        .and_then(|bytes| write_atomic(&staging, "manifest.json", &bytes))
-        .and_then(|()| std::fs::rename(&staging, &target))
-        .and_then(|()| sync_dir(&d.root.join("versions")))
-        .and_then(|()| d.switch(&version, installer));
+    let done = match serde_json::to_vec_pretty(&manifest) {
+        Ok(bytes) => {
+            let (d, version) = (d.clone(), version.clone());
+            blocking(move || {
+                write_atomic(&staging, "manifest.json", &bytes)?;
+                std::fs::rename(&staging, &target)?;
+                sync_dir(&d.root.join("versions"))?;
+                d.switch(&version, installer)
+            })
+            .await
+        }
+        Err(e) => Err(io::Error::other(e)),
+    };
     if let Err(e) = done {
         return internal(e);
     }
@@ -568,10 +588,16 @@ pub async fn list(State(app): State<Arc<App>>, req: Request<Body>) -> Response {
         d.audit(client_of(&app, req.headers(), req.extensions()), "denied", "", json!({ "attempted": "list" }));
         return fail(StatusCode::UNAUTHORIZED, "unauthenticated", "Token de publicación inválido.");
     }
-    let mut all: Vec<Published> = std::fs::read_dir(d.root.join("versions")).map(|r| r.flatten().filter_map(|e| e.file_name().into_string().ok()).filter_map(|v| d.published(&v)).collect()).unwrap_or_default();
-    all.sort_by(|a, b| b.published_at.cmp(&a.published_at));
-    let staged: Vec<String> = std::fs::read_dir(d.root.join("staging")).map(|r| r.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default();
-    Json(json!({ "current": d.current().map(|c| c.version), "versions": all, "staged": staged })).into_response()
+    let read = blocking(move || {
+        let mut all: Vec<Published> = names_in(&d.root.join("versions")).iter().filter_map(|v| d.published(v)).collect();
+        all.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+        Ok(json!({ "current": d.current().map(|c| c.version), "versions": all, "staged": names_in(&d.root.join("staging")) }))
+    })
+    .await;
+    match read {
+        Ok(body) => Json(body).into_response(),
+        Err(e) => internal(e),
+    }
 }
 
 #[cfg(test)]

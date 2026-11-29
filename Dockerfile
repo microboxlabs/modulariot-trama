@@ -3,10 +3,10 @@
 
 FROM node:24.22.1-trixie-slim AS viewer
 WORKDIR /src
-RUN npm install --global pnpm@12.23.0
+RUN npm install --global --ignore-scripts pnpm@12.23.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --ignore-scripts
 COPY tsconfig.json vite.viewer.config.ts ./
 COPY viewer ./viewer
 COPY src ./src
