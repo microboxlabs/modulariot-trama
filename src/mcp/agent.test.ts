@@ -22,6 +22,11 @@ function fakeHost() {
       return d;
     },
     save: async (doc) => void disk.set(doc.id, doc),
+    remove: async (id, verify) => {
+      await verify();
+      disk.delete(id);
+      if (shown?.get().id === id) shown = null;
+    },
     open: async (id) => (shown = new BoardStore(disk.get(id)!)),
     show: async (doc) => {
       disk.set(doc.id, doc);
@@ -104,8 +109,25 @@ describe("AgentDispatcher", () => {
     const d = new AgentDispatcher(fakeHost().host);
     expect(code(await d.handle({ tool: "board_get", args: { boardId: "../../etc/passwd" }, client: "x" }))).toBe("invalid_arguments");
     expect(code(await d.handle({ tool: "board_get", args: { boardId: "b_nope" }, client: "x" }))).toBe("board_not_found");
-    expect(code(await d.handle({ tool: "board_delete", args: {}, client: "x" }))).toBe("unknown_tool");
+    expect(code(await d.handle({ tool: "board_delete", args: {}, client: "x" }))).toBe("invalid_arguments");
     expect(code(await d.handle({ tool: "board_create", args: { title: "" }, client: "x" }))).toBe("invalid_arguments");
+  });
+
+  it("deletes only the board and revision the agent read", async () => {
+    const { host, disk } = fakeHost();
+    const d = new AgentDispatcher(host);
+    const board = emptyBoard("Duplicada");
+    const other = emptyBoard(board.title);
+    disk.set(board.id, board);
+    disk.set(other.id, other);
+    const remove = (ifMatch?: string) => d.handle({ tool: "board_delete", args: { boardId: board.id, ifMatch }, client: "x" });
+    expect(code(await remove())).toBe("invalid_arguments");
+    expect(code(await remove("stale"))).toBe("revision_conflict");
+    expect([...disk.keys()]).toEqual([board.id, other.id]);
+
+    expect(ok(await remove(revision(board)))).toEqual({ boardId: board.id, deleted: true });
+    expect(code(await remove(revision(board)))).toBe("board_not_found");
+    expect([...disk.keys()]).toEqual([other.id]);
   });
 
   it("returns every invalid operation and changes nothing", async () => {

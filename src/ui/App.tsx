@@ -240,6 +240,7 @@ function Workspace({
   const viewRef = useRef<BoardView | null>(null);
   const flushRef = useRef<() => Promise<void>>(async () => {});
   const discardRef = useRef<() => void>(() => {});
+  const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
   const apps = useMemo(() => new AiApps(createAppsBackend()), []);
   useEffect(() => {
@@ -295,7 +296,13 @@ function Workspace({
   useEffect(() => setTitle(doc?.title ?? ""), [doc?.title]);
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const refresh = useCallback(() => storage.list().then(setBoards), [storage]);
+  const refreshVersion = useRef(0);
+  const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current;
+    const list = await storage.list();
+    if (version === refreshVersion.current) setBoards(list);
+    return list;
+  }, [storage]);
 
   useEffect(() => {
     const reload = () => void refresh().catch(fail);
@@ -339,6 +346,33 @@ function Workspace({
   const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
   const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
 
+  const removeBoard = useCallback(async (id: string, verify?: () => Promise<void>) => {
+    if (deletingBoards.current.has(id)) throw new Error("La pizarra ya se está eliminando.");
+    deletingBoards.current.add(id);
+    let removed = false;
+    try {
+      if (storeRef.current?.get().id === id) await flushRef.current();
+      await verify?.();
+      await storage.remove(id);
+      removed = true;
+      const wasOpen = storeRef.current?.get().id === id;
+      if (wasOpen) {
+        discardRef.current();
+        storeRef.current = null;
+        setStore(null);
+      }
+      setBoards((list) => list.filter((board) => board.id !== id));
+      const list = await refresh();
+      if (wasOpen && !storeRef.current) {
+        if (list.length) await openBoard(list[0].id);
+        else await showNew(emptyBoard());
+      }
+    } finally {
+      deletingBoards.current.delete(id);
+      if (!removed && storeRef.current?.get().id === id) void flushRef.current();
+    }
+  }, [storage, refresh, openBoard, showNew]);
+
   const createInFolder = async (folder: Project) => {
     if (folder.id === project.id) {
       setFolderExpanded(folder.id, true);
@@ -358,11 +392,12 @@ function Workspace({
   const dispatcher = useMemo(
     () =>
       new AgentDispatcher({
-        list: () => storage.list(),
+        list: refresh,
         project: () => ({ id: project.id, name: project.name, path: project.path }),
         projectAt: (dir) => projectAt(projects, dir),
         current: () => storeRef.current,
         load: (id) => storage.load(id),
+        remove: removeBoard,
         save: async (doc) => {
           await storage.save(doc);
           await refresh();
@@ -386,7 +421,7 @@ function Workspace({
           );
         },
       }),
-    [storage, refresh, openBoard, showNew, activity],
+    [storage, refresh, openBoard, showNew, removeBoard, activity],
   );
 
   useEffect(() => {
@@ -421,28 +456,14 @@ function Workspace({
     return () => clearTimeout(id);
   }, [toast]);
 
-  const remove = useCallback(
-    async (id: string) => {
-      setConfirmId(null);
-      try {
-        const current = id === store?.get().id;
-        if (current) discardRef.current();
-        await storage.remove(id);
-        const list = await storage.list();
-        setBoards(list);
-        if (current) await (list.length ? open(list[0].id) : create());
-      } catch (e) {
-        fail(e);
-      }
-    },
-    [storage, store, open, create],
-  );
+  const remove = (id: string) => {
+    setConfirmId(null);
+    void removeBoard(id).catch(fail);
+  };
 
   useEffect(() => {
-    storage
-      .list()
+    refresh()
       .then((list) => {
-        setBoards(list);
         const last = list.find((b) => b.id === history?.recent[0]);
         if (initialBoard) return open(initialBoard);
         return list.length ? open(last?.id ?? list[0].id) : create();
@@ -455,24 +476,28 @@ function Workspace({
   useEffect(() => {
     if (!store) return;
     let timer = 0;
-    const flush = async () => {
-      if (!timer) return;
+    let pendingSave = Promise.resolve();
+    let discarded = false;
+    const flush = () => {
+      if (discarded || !timer || deletingBoards.current.has(store.get().id)) return pendingSave;
       clearTimeout(timer);
       timer = 0;
-      try {
-        await storage.save({ ...store.get(), updatedAt: new Date().toISOString() });
-        setSaved(true);
+      const snapshot = store.get();
+      pendingSave = pendingSave.then(async () => {
+        await storage.save({ ...snapshot, updatedAt: new Date().toISOString() });
+        if (store.get() === snapshot) setSaved(true);
         await refresh();
-      } catch (e) {
-        fail(e);
-      }
+      }).catch(fail);
+      return pendingSave;
     };
     flushRef.current = flush;
     discardRef.current = () => {
+      discarded = true;
       clearTimeout(timer);
       timer = 0;
     };
     const unsubscribe = store.subscribe(() => {
+      if (discarded) return;
       setSaved(false);
       clearTimeout(timer);
       timer = window.setTimeout(flush, 400);

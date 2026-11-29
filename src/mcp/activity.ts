@@ -31,6 +31,7 @@ const TOOL_TEXT: Record<string, string> = {
   board_snapshot: "Revisando cómo quedó",
   board_patch: "Editando",
   board_create: "Creando una pizarra",
+  board_delete: "Eliminando una pizarra",
 };
 
 /** Last thing each agent did, for the live indicator. */

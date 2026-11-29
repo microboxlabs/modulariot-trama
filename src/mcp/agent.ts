@@ -39,6 +39,7 @@ export interface AgentHost {
   current(): BoardStore | null;
   load(id: string): Promise<BoardDoc>;
   save(doc: BoardDoc): Promise<void>;
+  remove(id: string, verify: () => Promise<void>): Promise<void>;
   /** Shows the board in the window and returns its live store. */
   open(id: string): Promise<BoardStore>;
   /** Saves and shows a new board. */
@@ -133,6 +134,20 @@ export class AgentDispatcher {
     }
   }
 
+  private async atRevision(id: string, ifMatch: unknown): Promise<BoardDoc> {
+    if (typeof ifMatch !== "string") {
+      throw new ToolError(fail("invalid_arguments", "ifMatch is required: pass the revision from board_get."));
+    }
+    const doc = await this.read(id);
+    const current = revision(doc);
+    if (ifMatch !== current) {
+      throw new ToolError(
+        fail("revision_conflict", "The board changed since that revision. Call board_get and plan again.", { currentRevision: current }),
+      );
+    }
+    return doc;
+  }
+
   private async tool(name: string, args: Record<string, unknown>, agent: string): Promise<unknown> {
     switch (name) {
       case "project_info": {
@@ -140,8 +155,9 @@ export class AgentDispatcher {
         return { project: { name, path } };
       }
       case "board_list": {
+        const list = await this.host.list();
         const open = this.host.current()?.get();
-        const boards = (await this.host.list()).map((b) => (open && b.id === open.id ? summarize(open) : b));
+        const boards = list.map((b) => (open && b.id === open.id ? summarize(open) : b));
         const { name, path } = this.host.project();
         return { project: { name, path }, openBoardId: open?.id ?? null, boards };
       }
@@ -164,6 +180,12 @@ export class AgentDispatcher {
       }
       case "board_patch":
         return this.patch(args, agent);
+      case "board_delete": {
+        const id = boardId(args);
+        await this.host.remove(id, async () => { await this.atRevision(id, args.ifMatch); });
+        this.host.onEdit({ agent, boardId: id, summary: "Eliminó una pizarra", touched: [] });
+        return { boardId: id, deleted: true };
+      }
       case "board_snapshot": {
         const doc = await this.read(boardId(args));
         const r = args.region as Record<string, unknown> | undefined;
@@ -185,16 +207,7 @@ export class AgentDispatcher {
 
   private async patch(args: Record<string, unknown>, agent: string) {
     const id = boardId(args);
-    if (typeof args.ifMatch !== "string") {
-      throw new ToolError(fail("invalid_arguments", "ifMatch is required: pass the revision from board_get."));
-    }
-    const doc = await this.read(id);
-    const current = revision(doc);
-    if (args.ifMatch !== current) {
-      throw new ToolError(
-        fail("revision_conflict", "The board changed since that revision. Call board_get and plan again.", { currentRevision: current }),
-      );
-    }
+    const doc = await this.atRevision(id, args.ifMatch);
     const planned = planPatch(doc, args.ops);
     if ("problems" in planned) {
       throw new ToolError(
