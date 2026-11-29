@@ -178,6 +178,27 @@ describe("describe", () => {
 });
 
 describe("projects", () => {
+  it("drains in-flight calls and rejects new calls while the project is paused", async () => {
+    const { host, disk } = fakeHost();
+    const d = new AgentDispatcher(host);
+    let finishWrite!: () => void;
+    const write = new Promise<void>((resolve) => { finishWrite = resolve; });
+    const show = host.show;
+    host.show = async (doc) => {
+      await write;
+      return show(doc);
+    };
+    const create = { tool: "board_create", args: { title: "Ideas" }, client: "x" };
+    const pending = d.handle(create);
+    const paused = d.pause().then(() => expect(disk.size).toBe(1));
+    expect(code(await d.handle(create))).toBe("project_busy");
+    finishWrite();
+    await paused;
+    expect(code(await pending)).toBe("ok");
+    d.resume();
+    expect(code(await d.handle(create))).toBe("ok");
+  });
+
   it("refuses an agent working inside another Trama project and names the open one", async () => {
     const d = new AgentDispatcher(fakeHost().host);
     const r = await d.handle({ tool: "board_list", args: {}, client: "x", cwd: "/home/ana/Trama/Dos/trabajo" });
