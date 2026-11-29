@@ -1,0 +1,44 @@
+// What the web viewer shows for a share link, from the server's answer.
+import { ShareError } from "../sharing/api";
+import { SHARE_ID_LENGTH, type Info, type View } from "../sharing/contract";
+import type { EndReason } from "../sharing/feed";
+
+export type SignIn = "oidc" | "dev" | "none";
+
+export type Gate =
+  | { kind: "loading" }
+  | { kind: "board"; view: View }
+  | { kind: "signIn"; method: SignIn; expired?: boolean }
+  | { kind: "forbidden" }
+  | { kind: "notFound" }
+  | { kind: "ended"; reason: EndReason }
+  | { kind: "error"; message: string };
+
+export function shareIdOf(pathname: string): string | null {
+  const id = pathname.replace(/^\/+|\/+$/g, "");
+  return id.length === SHARE_ID_LENGTH && /^[0-9A-Za-z]+$/.test(id) ? id : null;
+}
+
+export const signInMethod = (info: Pick<Info, "devAuth" | "login"> | null): SignIn => (info?.login ? "oidc" : info?.devAuth ? "dev" : "none");
+
+export function gateOf(error: unknown, info: Pick<Info, "devAuth" | "login"> | null): Gate {
+  if (!(error instanceof ShareError)) return { kind: "error", message: error instanceof Error ? error.message : String(error) };
+  if (error.status === 401) return { kind: "signIn", method: signInMethod(info) };
+  if (error.status === 403) return { kind: "forbidden" };
+  if (error.status === 404) return { kind: "notFound" };
+  return { kind: "error", message: error.message };
+}
+
+/** A live feed that ended turns into a gate; an expired session asks to sign in again. */
+export function gateOfEnd(reason: EndReason, info: Pick<Info, "devAuth" | "login"> | null): Gate {
+  if (reason === "expired" || reason === "unauthenticated") return { kind: "signIn", method: signInMethod(info), expired: true };
+  if (reason === "forbidden" || reason === "access") return { kind: "forbidden" };
+  if (reason === "not_found") return { kind: "notFound" };
+  return { kind: "ended", reason };
+}
+
+export const GATE_TEXT = {
+  forbidden: { title: "No tienes acceso a esta pizarra", text: "Pide acceso a quien la compartió contigo." },
+  notFound: { title: "No encontramos esta pizarra", text: "Revisa el enlace. Puede que ya no se comparta." },
+  unpublished: { title: "Esta pizarra ya no se comparte", text: "Quien la compartió dejó de publicarla." },
+} as const;

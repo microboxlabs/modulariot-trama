@@ -1,0 +1,137 @@
+import { useEffect, useMemo, useState } from "react";
+import { readAppearance, resolve, setAppearance } from "../theme";
+import { sharingApi } from "../sharing/api";
+import type { Info } from "../sharing/contract";
+import { SharedView } from "../ui/sharing/SharedView";
+import { TramaMark } from "../ui/Logo";
+import { beginLogin, CALLBACK_PATH, completeLogin, forgetToken, keepToken, viewerToken } from "./auth";
+import { shareIdOf, type Gate } from "./gate";
+
+const ContrastIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.8" />
+    <path d="M8 2.2v11.6a5.8 5.8 0 0 0 0-11.6z" fill="currentColor" />
+  </svg>
+);
+
+function ThemeButton() {
+  const [night, setNight] = useState(() => resolve(readAppearance()) === "night");
+  return (
+    <button className="icon" aria-label={night ? "Modo día" : "Modo noche"} title={night ? "Modo día" : "Modo noche"} onClick={() => {
+      setAppearance(document.documentElement, night ? "day" : "night");
+      setNight(!night);
+    }}>
+      <ContrastIcon />
+    </button>
+  );
+}
+
+function DevSignIn({ info, onToken }: Readonly<{ info: Info; onToken: () => void }>) {
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const api = useMemo(() => sharingApi(location.origin, () => null), []);
+  return (
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      const clean = email.trim().toLowerCase();
+      if (!clean.includes("@")) return setError("Escribe un correo.");
+      api.devToken({ sub: `dev:${clean}`, email: clean, name: clean.split("@")[0], tenant: clean.split("@")[1] }).then((t) => {
+        keepToken(t.accessToken, t.expiresIn);
+        onToken();
+      }, (err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+    }}>
+      <p className="shared-muted">Solo en desarrollo: el servidor {info.publicBaseUrl} entrega su propio token.</p>
+      <label>Correo<input type="email" value={email} autoFocus onChange={(e) => setEmail(e.target.value)} /></label>
+      <button type="submit" className="signin">Entrar en desarrollo</button>
+      {error && <p className="shared-muted" role="alert">{error}</p>}
+    </form>
+  );
+}
+
+/** The web viewer of shared boards: `/<shareId>`, read-only, live. */
+export function ViewerApp() {
+  const api = useMemo(() => sharingApi(location.origin, () => viewerToken()), []);
+  const [info, setInfo] = useState<Info | null>(null);
+  const [session, setSession] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [path, setPath] = useState(location.pathname);
+  const shareId = shareIdOf(path);
+
+  useEffect(() => {
+    api.info().then(setInfo, () => setError("No se pudo contactar al servidor."));
+  }, [api]);
+
+  useEffect(() => {
+    if (!info?.login || location.pathname !== CALLBACK_PATH) return;
+    completeLogin(info.login).then(
+      (back) => {
+        history.replaceState(null, "", back);
+        setPath(back);
+        setSession((n) => n + 1);
+      },
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+    );
+  }, [info]);
+
+  useEffect(() => {
+    if (shareId) document.title = "Trama";
+  }, [shareId]);
+
+  const signIn = (gate: Extract<Gate, { kind: "signIn" }>) => {
+    const lead = gate.expired ? "Tu sesión venció." : "Esta pizarra necesita una sesión.";
+    if (gate.method === "dev" && info) return (
+      <>
+        <h1>{lead}</h1>
+        <DevSignIn info={info} onToken={() => setSession((n) => n + 1)} />
+      </>
+    );
+    if (gate.method === "oidc" && info?.login) return (
+      <>
+        <h1>{lead}</h1>
+        <p className="shared-muted">Inicia sesión con tu cuenta de ModularIoT para verla.</p>
+        <button className="signin" autoFocus onClick={() => {
+          forgetToken();
+          beginLogin(info.login!, path).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+        }}>Iniciar sesión</button>
+      </>
+    );
+    return (
+      <>
+        <h1>{lead}</h1>
+        <p className="shared-muted">Este servidor no tiene inicio de sesión configurado.</p>
+      </>
+    );
+  };
+
+  if (error || !shareId || path === CALLBACK_PATH) {
+    return (
+      <div className="shared-gate">
+        <div className="shared-gate-card">
+          <TramaMark size={36} />
+          {error ? <><h1>No se pudo abrir la pizarra</h1><p className="shared-muted">{error}</p></>
+            : path === CALLBACK_PATH ? <p className="shared-muted">Terminando el inicio de sesión…</p>
+              : <><h1>No encontramos esta pizarra</h1><p className="shared-muted">Revisa el enlace.</p></>}
+        </div>
+      </div>
+    );
+  }
+
+  if (!info) return <div className="shared-gate" aria-busy="true" />;
+
+  return (
+    <SharedView
+      api={api}
+      shareId={shareId}
+      info={info}
+      session={session}
+      signIn={signIn}
+      onTitle={(t) => (document.title = `${t} · Trama`)}
+      actions={
+        <>
+          <a href={`trama://share/${shareId}`} title="Abrir en la app de Trama (próximamente)">Abrir en Trama</a>
+          <ThemeButton />
+        </>
+      }
+    />
+  );
+}
