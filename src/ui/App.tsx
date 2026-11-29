@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { emptyBoard, type BoardDoc, type BoardSummary } from "../board/document";
+import { emptyBoard, isActiveBoard, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import type { BoardView, PerfStats } from "../board/view";
 import { AiApps, appInfo, createAppsBackend, unusable } from "../ai/apps";
 import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
-import { createProjects, projectAt, type Project, type ProjectsState } from "../projects/projects";
+import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
 import { Modal } from "./Modal";
 import { Session } from "../session/session";
@@ -16,6 +16,7 @@ import { AgentStatus } from "./AgentStatus";
 import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
 import { BoardCanvas } from "./BoardCanvas";
+import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButton";
 import { useAuth } from "../auth/useAuth";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
@@ -59,6 +60,10 @@ export function App() {
     [],
   );
   useEffect(() => void run(api.state()), [api, run]);
+  const importProject = useCallback(async (source?: string) => {
+    const next = await api.importBundle(source);
+    if (next) setState(next);
+  }, [api]);
   if (!state) {
     return <div className="app-loading">{error ?? ""}</div>;
   }
@@ -76,6 +81,8 @@ export function App() {
       onRevealProject={(board) => api.reveal(state.current.id, board)}
       onCreateProject={async (name) => setState(await api.create(name))}
       onAddFolder={() => run(api.addFolder())}
+      onImportProject={importProject}
+      onExportProject={() => api.exportBundle(state.current)}
     />
   );
 }
@@ -92,10 +99,13 @@ interface WorkspaceProps {
   onRevealProject: (board?: string) => Promise<void>;
   onCreateProject: (name: string) => Promise<void>;
   onAddFolder: () => void;
+  onImportProject: (source?: string) => Promise<void>;
+  onExportProject: () => Promise<boolean>;
 }
 
 const LAST_SESSION = "trama:last-session:";
 const PEEKED = "trama:session-peeked";
+const BOARD_FAVORITES = "trama:board-favorites";
 
 function readLocal(key: string) {
   try {
@@ -115,7 +125,7 @@ function writeLocal(key: string, value: string) {
 
 function Workspace({
   project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
-  desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder,
+  desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject,
 }: WorkspaceProps) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
@@ -157,6 +167,19 @@ function Workspace({
   );
   const desktop = useMemo(isDesktop, []);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
+  const [boardPreview, setBoardPreview] = useState<BoardPreviewTarget | null>(null);
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(readLocal(BOARD_FAVORITES) ?? "[]");
+      return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => writeLocal(BOARD_FAVORITES, JSON.stringify(favorites)), [favorites]);
+  const [recentsExpanded, setRecentsExpanded] = useState(true);
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
+  const [recentOrder, setRecentOrder] = useState<string[] | null>(null);
   const historyKey = "trama:board-history:" + project.id;
   const [history, setHistory] = useState<{ recent: string[]; seen: Record<string, string> } | null>(() => {
     try {
@@ -221,9 +244,7 @@ function Workspace({
     setPeeking(false);
     setSidebarOpen(open);
     writeLocal("trama:sidebar", open ? "open" : "closed");
-    if (!open) {
-      setConfirmId(null);
-    }
+    if (!open) setBoardPreview(null);
   };
   const [naming, setNaming] = useState<"carpeta" | "proyecto" | null>(null);
   const [nameError, setNameError] = useState("");
@@ -238,7 +259,7 @@ function Workspace({
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [saved, setSaved] = useState(true);
   const viewRef = useRef<BoardView | null>(null);
-  const flushRef = useRef<() => Promise<void>>(async () => {});
+  const flushRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
@@ -266,7 +287,6 @@ function Workspace({
   }, [onboarding, showOnboarding]);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const storeRef = useRef<BoardStore | null>(null);
   const celebrateNext = useRef(false);
@@ -279,7 +299,7 @@ function Workspace({
     setHistory((previous) => {
       const seen = previous?.seen ?? Object.fromEntries(boards.map((b) => [b.id, b.updatedAt]));
       const recent = previous?.recent ?? [];
-      const visible = boards.find((b) => b.id === visibleBoard);
+      const visible = boards.find((b) => b.id === visibleBoard && isActiveBoard(b));
       if (!visible) return previous ?? { seen, recent };
       if (previous && recent[0] === visible.id && seen[visible.id] === visible.updatedAt) return previous;
       return {
@@ -291,11 +311,30 @@ function Workspace({
   useEffect(() => {
     if (history) writeLocal(historyKey, JSON.stringify(history));
   }, [history, historyKey]);
-  const changed = new Set(boards.filter((b) => history && history.seen[b.id] !== b.updatedAt).map((b) => b.id));
+  const changed = new Set(boards.filter(isActiveBoard).filter((b) => history && history.seen[b.id] !== b.updatedAt).map((b) => b.id));
   const [title, setTitle] = useState("");
   useEffect(() => setTitle(doc?.title ?? ""), [doc?.title]);
 
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
+  const importProject = useCallback(async (source?: string) => {
+    try {
+      if (await flushRef.current()) await onImportProject(source);
+    } catch (error) {
+      fail(error);
+    }
+  }, [fail, onImportProject]);
+  const exportProject = async () => {
+    try {
+      if (await flushRef.current() && await onExportProject()) setToast("Proyecto exportado");
+    } catch (error) {
+      fail(error);
+    }
+  };
+  useEffect(() => {
+    if (!projectsDesktop) return;
+    const subscription = listenForProjectFiles(importProject, fail).catch(fail);
+    return () => { void subscription.then((unlisten) => unlisten?.()); };
+  }, [projectsDesktop, importProject, fail]);
   const refreshVersion = useRef(0);
   const refresh = useCallback(async () => {
     const version = ++refreshVersion.current;
@@ -303,6 +342,12 @@ function Workspace({
     if (version === refreshVersion.current) setBoards(list);
     return list;
   }, [storage]);
+  const refreshFolder = useCallback(async (folder: Project) => {
+    if (folder.id === project.id) return refresh();
+    const list = await createStorage(folder.id).list();
+    setOtherBoards((previous) => ({ ...previous, [folder.id]: list }));
+    return list;
+  }, [project.id, refresh]);
 
   useEffect(() => {
     const reload = () => void refresh().catch(fail);
@@ -351,7 +396,8 @@ function Workspace({
   const refreshAfterDeletion = useCallback(async (wasOpen: boolean) => {
     const list = await refresh();
     if (!wasOpen || storeRef.current) return;
-    if (list.length) await openBoard(list[0].id);
+    const next = list.find(isActiveBoard);
+    if (next) await openBoard(next.id);
     else await showNew(emptyBoard());
   }, [refresh, openBoard, showNew]);
 
@@ -407,7 +453,7 @@ function Workspace({
   const dispatcher = useMemo(
     () =>
       new AgentDispatcher({
-        list: refresh,
+        list: () => refresh().then((list) => list.filter(isActiveBoard)),
         project: () => ({ id: project.id, name: project.name, path: project.path }),
         projectAt: (dir) => projectAt(projects, dir),
         current: () => storeRef.current,
@@ -471,17 +517,13 @@ function Workspace({
     return () => clearTimeout(id);
   }, [toast]);
 
-  const remove = (id: string) => {
-    setConfirmId(null);
-    void removeBoard(id).catch(fail);
-  };
-
   useEffect(() => {
     refresh()
       .then((list) => {
-        const last = list.find((b) => b.id === history?.recent[0]);
+        const available = list.filter(isActiveBoard);
+        const last = available.find((b) => b.id === history?.recent[0]);
         if (initialBoard) return open(initialBoard);
-        return list.length ? open(last?.id ?? list[0].id) : create();
+        return available.length ? open(last?.id ?? available[0].id) : create();
       })
       .catch(fail);
     // Runs once at start.
@@ -491,18 +533,28 @@ function Workspace({
   useEffect(() => {
     if (!store) return;
     let timer = 0;
-    let pendingSave = Promise.resolve();
+    let pendingSave = Promise.resolve(true);
     let discarded = false;
+    let dirty = false;
     const flush = () => {
-      if (discarded || !timer || deletingBoards.current.has(store.get().id)) return pendingSave;
+      if (discarded || deletingBoards.current.has(store.get().id)) return pendingSave;
       clearTimeout(timer);
       timer = 0;
-      const snapshot = store.get();
       pendingSave = pendingSave.then(async () => {
-        await storage.save({ ...snapshot, updatedAt: new Date().toISOString() });
-        if (store.get() === snapshot) setSaved(true);
-        await refresh();
-      }).catch(fail);
+        if (discarded || !dirty) return true;
+        const snapshot = store.get();
+        dirty = false;
+        try {
+          await storage.save({ ...snapshot, updatedAt: new Date().toISOString() });
+        } catch (e) {
+          dirty = true;
+          fail(e);
+          return false;
+        }
+        if (storeRef.current === store && !dirty) setSaved(true);
+        await refresh().catch(fail);
+        return true;
+      });
       return pendingSave;
     };
     flushRef.current = flush;
@@ -513,6 +565,7 @@ function Workspace({
     };
     const unsubscribe = store.subscribe(() => {
       if (discarded) return;
+      dirty = true;
       setSaved(false);
       clearTimeout(timer);
       timer = window.setTimeout(flush, 400);
@@ -567,6 +620,62 @@ function Workspace({
     });
   };
 
+  const renameBoard = async (folder: Project, id: string, name: string) => {
+    try {
+      const current = storeRef.current;
+      if (folder.id === project.id && current?.get().id === id) {
+        current.edit((board) => { board.title = name; });
+        return;
+      }
+      const source = createStorage(folder.id);
+      await source.save({ ...await source.load(id), title: name, updatedAt: new Date().toISOString() });
+      await refreshFolder(folder);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const archiveBoard = async (folder: Project, id: string, archived: boolean) => {
+    try {
+      const current = folder.id === project.id && storeRef.current?.get().id === id ? storeRef.current : null;
+      if (current && !await flushRef.current()) return;
+      const archivedAt = await createStorage(folder.id).setArchived(id, archived);
+      current?.setArchivedAt(archivedAt);
+      const available = (await refreshFolder(folder)).filter(isActiveBoard);
+      if (current && storeRef.current === current && archived) {
+        await (available.length ? open(available[0].id) : create());
+      }
+      setToast(archived ? "Pizarra archivada" : "Pizarra restaurada");
+    } catch (e) { fail(e); }
+  };
+
+  const openInFolder = async (folder: Project, id: string) => {
+    if (folder.id === project.id) await open(id);
+    else {
+      await flushRef.current();
+      onOpenProject(folder.id, id);
+    }
+  };
+
+  const boardItem = (folder: Project, board: BoardSummary, className?: string) => {
+    const active = folder.id === project.id && board.id === doc?.id;
+    const name = active ? doc.title : board.title;
+    const key = `${folder.id}:${board.id}`;
+    return (
+      <BoardButton key={key} name={name} active={active} className={className} favorite={favorites.includes(key)}
+        shownPreviewId={showLabels ? boardPreview?.id : undefined}
+        changed={folder.id === project.id && changed.has(board.id)} archived={!!board.archivedAt}
+        meta={`${folder.name} · ${board.nodeCount} ${board.nodeCount === 1 ? "nodo" : "nodos"} · ${ago(board.updatedAt)}`}
+        onOpen={() => void openInFolder(folder, board.id)}
+        onRename={(next) => void renameBoard(folder, board.id, next)}
+        onArchive={() => void archiveBoard(folder, board.id, !board.archivedAt)}
+        onFavorite={() => setFavorites((previous) => previous.includes(key)
+          ? previous.filter((favorite) => favorite !== key) : [key, ...previous])}
+        onPreview={setBoardPreview}
+        onPreviewEnd={(anchor) => setBoardPreview((previous) => previous?.anchor === anchor ? null : previous)} />
+    );
+  };
+
   useEffect(() => {
     if (!noteTarget || store?.get().id !== noteTarget.board) return;
     const frame = requestAnimationFrame(() => {
@@ -576,8 +685,12 @@ function Workspace({
     return () => cancelAnimationFrame(frame);
   }, [noteTarget, store]);
 
-  const folders = projects.map((folder) => ({ folder, list: folder.id === project.id ? boards : otherBoards[folder.id] }));
-  const recentBoards = (history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id) ?? []).slice(0, 4);
+  const allFolders = projects.map((folder) => ({ folder, list: folder.id === project.id ? boards : otherBoards[folder.id] }));
+  const folders = allFolders.map(({ folder, list }) => ({ folder, list: list?.filter(isActiveBoard) ?? list }));
+  const favoriteBoards = folders.flatMap(({ folder, list }) => (list ?? [])
+    .filter((board) => favorites.includes(`${folder.id}:${board.id}`)).map((board) => ({ folder, board })));
+  const archivedBoards = allFolders.flatMap(({ folder, list }) => (list ?? []).filter((b) => !isActiveBoard(b)).map((board) => ({ folder, board })));
+  const recentBoards = (recentOrder ?? history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id && isActiveBoard(b)) ?? []).slice(0, 4);
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
 
   return (
@@ -627,6 +740,14 @@ function Workspace({
                 </button>
               )}
             </div>
+            {favoriteBoards.length > 0 && (
+              <section className="board-folder favorite-boards" aria-label="Favoritas">
+                <h3 className="sidebar-section-title">Favoritas</h3>
+                <div className="folder-boards">
+                  {favoriteBoards.map(({ folder, board }) => boardItem(folder, board, "recent-board"))}
+                </div>
+              </section>
+            )}
             {folders.map(({ folder, list }) => {
               const folderExpanded = !collapsedFolders.has(folder.id);
               const folderBoards = `folder-boards-${folder.id}`;
@@ -638,7 +759,6 @@ function Workspace({
                         aria-expanded={folderExpanded} aria-controls={folderBoards}
                         onClick={() => {
                           setFolderExpanded(folder.id, !folderExpanded);
-                          if (folderExpanded && folder.id === project.id) setConfirmId(null);
                         }}>
                         <FolderIcon open={folderExpanded} />
                         <span>{folder.name}</span>
@@ -652,76 +772,49 @@ function Workspace({
                   <div id={folderBoards} className="folder-boards" hidden={!folderExpanded}>
                     {list === null && <div className="none">No se pudo leer la carpeta</div>}
                     {list?.length === 0 && <div className="none">Sin pizarras</div>}
-                    {list?.map((b) => {
-                      const inProject = folder.id === project.id;
-                      const active = inProject && b.id === doc?.id;
-                      const name = active ? doc.title : b.title;
-                      if (inProject && confirmId === b.id) {
-                        return (
-                          <div
-                            key={b.id}
-                            className="item confirm"
-                            role="alertdialog"
-                            aria-label={`Eliminar ${name}`}
-                            onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
-                          >
-                            <span className="item-title">¿Eliminar «{name}»?</span>
-                            <span className="item-meta">No se puede deshacer.</span>
-                            <span className="confirm-actions">
-                              <button className="danger" autoFocus onClick={() => remove(b.id)}>
-                                Eliminar
-                              </button>
-                              <button className="link" onClick={() => setConfirmId(null)}>
-                                Cancelar
-                              </button>
-                            </span>
-                          </div>
-                        );
-                      }
-                      return (
-                        <div key={b.id} className={active ? "item-row on" : "item-row"}>
-                          <button className="item" aria-current={active ? "page" : undefined} onClick={async () => {
-                            if (inProject) await open(b.id);
-                            else {
-                              await flushRef.current();
-                              onOpenProject(folder.id, b.id);
-                            }
-                          }}>
-                            <span className="item-title">{name} {inProject && changed.has(b.id) && <span className="change-badge">Cambios</span>}</span>
-                            <span className="item-meta">
-                              {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
-                            </span>
-                          </button>
-                          {inProject && <button
-                            className="item-delete"
-                            title="Eliminar pizarra"
-                            aria-label={`Eliminar ${name}`}
-                            onClick={() => setConfirmId(b.id)}
-                          >
-                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
-                            </svg>
-                          </button>}
-                        </div>
-                      );
-                    })}
+                    {list?.map((board) => boardItem(folder, board))}
                   </div>
                 </section>
               );
             })}
             {recentBoards.length > 0 && (
-              <>
-                <h3 className="sidebar-section-title">Recientes</h3>
-                {recentBoards.map((board) => (
-                  <button key={board.id} className="recent-board" onClick={() => void open(board.id)}>
-                    <span className="item-title">{board.title}</span>
-                    {changed.has(board.id) && <span className="change-badge">Cambios</span>}
-                  </button>
-                ))}
-              </>
+              <section className="board-folder recent-boards" aria-label="Recientes">
+                <div className="folder-heading">
+                  <h3 className="sidebar-section-title">
+                    <button type="button" className="folder-toggle"
+                      aria-expanded={recentsExpanded} aria-controls="recent-boards-list"
+                      onClick={() => setRecentsExpanded(!recentsExpanded)}>
+                      Recientes
+                    </button>
+                  </h3>
+                </div>
+                <div id="recent-boards-list" className="folder-boards" hidden={!recentsExpanded}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === "mouse") setRecentOrder(history?.recent ?? []);
+                  }}
+                  onPointerLeave={() => setRecentOrder(null)}>
+                  {recentBoards.map((board) => boardItem(project, board, "recent-board"))}
+                </div>
+              </section>
+            )}
+            {archivedBoards.length > 0 && (
+              <section className="board-folder recent-boards" aria-label="Archivadas">
+                <div className="folder-heading">
+                  <h3 className="sidebar-section-title">
+                    <button type="button" className="folder-toggle" aria-expanded={archivedExpanded}
+                      aria-controls="archived-boards-list" onClick={() => setArchivedExpanded(!archivedExpanded)}>
+                      Archivadas
+                    </button>
+                  </h3>
+                </div>
+                <div id="archived-boards-list" className="folder-boards" hidden={!archivedExpanded}>
+                  {archivedBoards.map(({ folder, board }) => boardItem(folder, board))}
+                </div>
+              </section>
             )}
           </nav>
         </div>
+        {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
         <Account compact={!showLabels} auth={auth} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)} />
       </aside>
       <main className="stage">
@@ -738,6 +831,7 @@ function Workspace({
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           />
           <span className={saved ? "state" : "state busy"}>{saved ? "Guardado" : "Guardando"}</span>
+          {doc?.archivedAt && <span className="state">Archivada</span>}
         </div>
 
         {doc && nodeCount === 0 && !showOnboarding && (
@@ -835,6 +929,8 @@ function Workspace({
             onRevealBoard={() => doc && void onRevealProject(doc.id).catch(fail)}
             onNewProject={() => startNaming("proyecto")}
             onAddFolder={onAddFolder}
+            onImportProject={() => void importProject()}
+            onExportProject={() => void exportProject()}
             onShowSession={() => setPanel(true)}
             onNewConversation={(app) => void startSession(app, "new")}
             onResume={(app, id) => {

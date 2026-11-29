@@ -5,6 +5,7 @@
 
 use crate::mcp::channel::IDENTIFIER;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -325,6 +326,47 @@ pub fn project_reveal(reg: Reg, id: String, board: Option<String>) -> Result<(),
 }
 
 #[tauri::command]
+pub async fn project_export(reg: Reg<'_>, id: String, destination: PathBuf) -> Result<(), String> {
+    let project = reg.snapshot().projects.into_iter().find(|project| project.id == id)
+        .ok_or("Proyecto desconocido.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::project_bundle::export(&project.path, &project.name, &destination)
+            .map_err(|error| format!("No se pudo exportar el proyecto. {error}"))
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_import(reg: Reg<'_>, source: PathBuf, parent: PathBuf) -> Result<ProjectsState, String> {
+    let imported = tauri::async_runtime::spawn_blocking(move || {
+        crate::project_bundle::import(&source, &parent)
+            .map_err(|error| format!("No se pudo importar el proyecto. {error}"))
+    }).await.map_err(|error| error.to_string())??;
+    let project = reg.add(&imported.path, Some(&imported.name)).map_err(|error| {
+        format!("El proyecto quedó en «{}». No se pudo abrir en Trama. {error}", imported.path.display())
+    })?;
+    Ok(state_of(&reg, project))
+}
+
+#[derive(Default)]
+pub struct OpenedProjectFiles(Mutex<Vec<PathBuf>>);
+
+#[tauri::command]
+pub fn project_opened_files(files: tauri::State<'_, OpenedProjectFiles>) -> Vec<PathBuf> {
+    std::mem::take(&mut *files.0.lock().unwrap())
+}
+
+#[cfg(target_os = "macos")]
+pub fn queue_opened_files(app: &tauri::AppHandle, urls: Vec<tauri::Url>) {
+    use tauri::{Emitter, Manager};
+    let files: Vec<_> = urls.into_iter().filter_map(|url| url.to_file_path().ok())
+        .filter(|path| crate::project_bundle::is_project_file(path)).collect();
+    if !files.is_empty() {
+        app.state::<OpenedProjectFiles>().0.lock().unwrap().extend(files);
+        let _ = app.emit("project-files-opened", ());
+    }
+}
+
+#[tauri::command]
 pub fn boards_list(reg: Reg, project: String) -> Result<Vec<String>, String> {
     let dir = reg.root(&project)?.join(BOARDS);
     let mut out = vec![];
@@ -348,9 +390,64 @@ pub fn board_read(reg: Reg, project: String, id: String) -> Result<String, Strin
 pub fn board_write(reg: Reg, project: String, id: String, text: String) -> Result<(), String> {
     let path = board_path(&reg.root(&project)?, &id)?;
     let _guard = reg.board_writes.lock().unwrap();
+    write_board_content(&path, &text)
+}
+
+const ARCHIVED_AT: &str = "archivedAt";
+
+fn write_board_content(path: &Path, text: &str) -> Result<(), String> {
+    let saved_archive = match std::fs::read_to_string(path) {
+        Ok(current) => serde_json::from_str::<Map<String, Value>>(&current).ok()
+            .map(|mut fields| fields.remove(ARCHIVED_AT)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(saved_archive) = saved_archive {
+        let mut fields = board_fields(text)?;
+        if fields.get(ARCHIVED_AT) != saved_archive.as_ref() {
+            match saved_archive {
+                Some(value) => { fields.insert(ARCHIVED_AT.into(), value); }
+                None => { fields.remove(ARCHIVED_AT); }
+            }
+            return write_board_file(path, &Value::Object(fields).to_string());
+        }
+    }
+    write_board_file(path, text)
+}
+
+fn board_fields(text: &str) -> Result<Map<String, Value>, String> {
+    serde_json::from_str(text).map_err(|e| e.to_string())
+}
+
+fn write_board_file(path: &Path, text: &str) -> Result<(), String> {
     let tmp = path.with_extension("trama.tmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn board_set_archived(
+    reg: Reg, project: String, id: String, archived: bool, updated_at: String,
+) -> Result<Option<String>, String> {
+    let path = board_path(&reg.root(&project)?, &id)?;
+    let _guard = reg.board_writes.lock().unwrap();
+    archive_board_file(&path, archived, &updated_at)
+}
+
+fn archive_board_file(path: &Path, archived: bool, updated_at: &str) -> Result<Option<String>, String> {
+    let mut fields = board_fields(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)?;
+    let archive_date = if archived {
+        let date = fields.get(ARCHIVED_AT).and_then(Value::as_str).filter(|date| !date.is_empty())
+            .unwrap_or(updated_at).to_owned();
+        fields.insert(ARCHIVED_AT.into(), Value::String(date.clone()));
+        Some(date)
+    } else {
+        fields.remove(ARCHIVED_AT);
+        None
+    };
+    fields.insert("updatedAt".into(), Value::String(updated_at.into()));
+    write_board_file(path, &Value::Object(fields).to_string())?;
+    Ok(archive_date)
 }
 
 #[tauri::command]
@@ -395,6 +492,29 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "updated");
         assert!(remove_board_file(&path, Some("updated")).unwrap());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn archive_and_content_writes_preserve_each_others_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("board.trama");
+        let read = || {
+            serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap()
+        };
+        let edited = r#"{"archivedAt":"","nodes":{"latest":{"id":"latest"}}}"#;
+        write_board_content(&path, edited).unwrap();
+        assert_eq!(archive_board_file(&path, true, "first").unwrap().as_deref(), Some("first"));
+        assert_eq!(read()["nodes"]["latest"]["id"], "latest");
+
+        write_board_content(&path, r#"{"title":"Editada","archivedAt":""}"#).unwrap();
+        assert_eq!(read()["title"], "Editada");
+        assert_eq!(archive_board_file(&path, true, "later").unwrap().as_deref(), Some("first"));
+        let stale = read().to_string();
+
+        assert_eq!(archive_board_file(&path, false, "restored").unwrap(), None);
+        write_board_content(&path, &stale).unwrap();
+        assert!(read().get(ARCHIVED_AT).is_none());
+        assert_eq!(read()["title"], "Editada");
     }
 
     #[test]
