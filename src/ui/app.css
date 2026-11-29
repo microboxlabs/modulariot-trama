@@ -716,20 +716,28 @@ kbd {
 .sidebar-start { display: flex; align-items: center; justify-content: space-between; }
 .sidebar-search { margin-right: 9px; }
 .boards-heading, .folder-heading { display: flex; align-items: center; justify-content: space-between; padding-right: 2px; }
-.boards-heading .sidebar-label, .folder-heading .sidebar-label { margin-block: 0; }
+.boards-heading .sidebar-section-title { display: flex; align-items: center; gap: 7px; margin-block: 0; }
+.sidebar-heading, .sidebar-section-title { color: var(--ink); font-size: 14px; font-weight: 600; }
+.sidebar-section-title { margin: 14px 10px 4px; }
 .board-folder { display: flex; flex-direction: column; }
-.board-folder h4 { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.folder-heading h4 { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; }
+.folder-toggle {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 32px;
+  padding: 6px 10px; border-radius: 8px; text-align: left; color: var(--muted);
+}
+.folder-toggle:hover, .folder-toggle:focus-visible { background: var(--hover); color: var(--ink); }
+.folder-toggle svg { flex: none; }
+.folder-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-boards { margin-left: 17px; padding-left: 5px; border-left: 1px solid var(--line); }
 .folder-create { flex: none; }
 @media (hover: hover) {
   .folder-create { opacity: 0; pointer-events: none; }
   .folder-heading:hover .folder-create, .folder-create:focus-visible { opacity: 1; pointer-events: auto; }
 }
-.board-folder h4 svg { flex: none; }
-.sidebar-heading { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 4px 18px; color: var(--muted); font-size: 12px; }
+.sidebar-heading { position: relative; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 4px 18px; }
 .sidebar-heading > svg { flex: none; }
 .sidebar-heading .change-badge { margin-left: auto; }
 .app[data-sidebar-labels="false"] .sidebar-heading .change-badge { position: absolute; left: 12px; top: -2px; font-size: 10px; padding: 1px 4px; }
-.sidebar-label { margin: 12px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .recent-board { display: flex; align-items: center; gap: 8px; text-align: left; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 .recent-board:hover { background: var(--hover); }
 .recent-board .item-title { font-weight: 400; }

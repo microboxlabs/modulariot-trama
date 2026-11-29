@@ -38,6 +38,16 @@ function ago(iso: string) {
 /** Loads the projects and shows the current one; switching remounts the workspace. */
 export function App() {
   const api = useMemo(createProjects, []);
+  const [collapsedFolders, setCollapsedFolders] = useState(() => new Set<string>());
+  const setFolderExpanded = (id: string, expanded: boolean) => {
+    setCollapsedFolders((previous) => {
+      if (expanded === !previous.has(id)) return previous;
+      const next = new Set(previous);
+      if (expanded) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const [state, setState] = useState<(ProjectsState & { initialBoard?: string; initialNote?: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = useCallback(
@@ -57,6 +67,8 @@ export function App() {
       key={state.current.id}
       project={state.current}
       projects={state.projects}
+      collapsedFolders={collapsedFolders}
+      setFolderExpanded={setFolderExpanded}
       desktop={api.desktop}
       initialBoard={state.initialBoard}
       initialNote={state.initialNote}
@@ -71,6 +83,8 @@ export function App() {
 interface WorkspaceProps {
   project: Project;
   projects: Project[];
+  collapsedFolders: ReadonlySet<string>;
+  setFolderExpanded: (id: string, expanded: boolean) => void;
   desktop: boolean;
   initialBoard?: string;
   initialNote?: string;
@@ -99,7 +113,10 @@ function writeLocal(key: string, value: string) {
   }
 }
 
-function Workspace({ project, projects, initialBoard, initialNote, desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder }: WorkspaceProps) {
+function Workspace({
+  project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
+  desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder,
+}: WorkspaceProps) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const session = useMemo(() => new Session(project.id), [project.id]);
   const [panel, setPanel] = useState(false);
@@ -208,15 +225,15 @@ function Workspace({ project, projects, initialBoard, initialNote, desktop: proj
       setConfirmId(null);
     }
   };
-  const [naming, setNaming] = useState<"sección" | "proyecto" | null>(null);
+  const [naming, setNaming] = useState<"carpeta" | "proyecto" | null>(null);
   const [nameError, setNameError] = useState("");
   const [creatingFolder, setCreatingFolder] = useState(false);
-  const startNaming = (kind: "sección" | "proyecto") => {
+  const startNaming = (kind: "carpeta" | "proyecto") => {
     setNameError("");
     setNaming(kind);
   };
-  const namingTitle = naming === "sección" ? "Nueva sección" : "Nuevo proyecto";
-  const nameLabel = naming === "sección" ? "Nombre de la sección" : "Nombre del proyecto";
+  const namingTitle = naming === "carpeta" ? "Nueva carpeta" : "Nuevo proyecto";
+  const nameLabel = naming === "carpeta" ? "Nombre de la carpeta" : "Nombre del proyecto";
   const [zoom, setZoom] = useState(100);
   const [stats, setStats] = useState<PerfStats | null>(null);
   const [saved, setSaved] = useState(true);
@@ -323,11 +340,15 @@ function Workspace({ project, projects, initialBoard, initialNote, desktop: proj
   const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
 
   const createInFolder = async (folder: Project) => {
-    if (folder.id === project.id) return create();
+    if (folder.id === project.id) {
+      setFolderExpanded(folder.id, true);
+      return create();
+    }
     try {
       await flushRef.current();
       const board = emptyBoard();
       await createStorage(folder.id).save(board);
+      setFolderExpanded(folder.id, true);
       onOpenProject(folder.id, board.id);
     } catch (e) {
       fail(e);
@@ -559,84 +580,98 @@ function Workspace({ project, projects, initialBoard, initialNote, desktop: proj
         <div id="sidebar-boards" className="sidebar-boards" inert={!showLabels}>
           <nav className="list">
             <div className="boards-heading">
-              <h3 className="sidebar-label">Pizarras</h3>
+              <h3 className="sidebar-section-title"><FolderIcon />Pizarras</h3>
               {projectsDesktop && (
-                <button className="icon" aria-label="Crear sección" title="Crear sección" onClick={() => startNaming("sección")}>
+                <button className="icon" aria-label="Crear carpeta" title="Crear carpeta" onClick={() => startNaming("carpeta")}>
                   <PlusIcon />
                 </button>
               )}
             </div>
             {folders.map(({ folder, list }) => {
+              const folderExpanded = !collapsedFolders.has(folder.id);
+              const folderBoards = `folder-boards-${folder.id}`;
               return (
                 <section key={folder.id} className="board-folder" aria-label={folder.name}>
                   <div className="folder-heading">
-                    <h4 className="sidebar-label" title={folder.path}><FolderIcon />{folder.name}</h4>
+                    <h4>
+                      <button type="button" className="folder-toggle" title={folder.path}
+                        aria-expanded={folderExpanded} aria-controls={folderBoards}
+                        onClick={() => {
+                          setFolderExpanded(folder.id, !folderExpanded);
+                          if (folderExpanded && folder.id === project.id) setConfirmId(null);
+                        }}>
+                        <FolderIcon open={folderExpanded} />
+                        <span>{folder.name}</span>
+                      </button>
+                    </h4>
                     <button className="icon folder-create" aria-label={`Crear pizarra en ${folder.name}`}
                       title="Crear pizarra" onClick={() => void createInFolder(folder)}>
                       <PlusIcon />
                     </button>
                   </div>
-                  {list === null && <div className="none">No se pudo leer la carpeta</div>}
-                  {list?.length === 0 && <div className="none">Sin pizarras</div>}
-                  {list?.map((b) => {
-                    const inProject = folder.id === project.id;
-                    const active = inProject && b.id === doc?.id;
-                    const name = active ? doc.title : b.title;
-                    if (inProject && confirmId === b.id) {
+                  <div id={folderBoards} className="folder-boards" hidden={!folderExpanded}>
+                    {list === null && <div className="none">No se pudo leer la carpeta</div>}
+                    {list?.length === 0 && <div className="none">Sin pizarras</div>}
+                    {list?.map((b) => {
+                      const inProject = folder.id === project.id;
+                      const active = inProject && b.id === doc?.id;
+                      const name = active ? doc.title : b.title;
+                      if (inProject && confirmId === b.id) {
+                        return (
+                          <div
+                            key={b.id}
+                            className="item confirm"
+                            role="alertdialog"
+                            aria-label={`Eliminar ${name}`}
+                            onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
+                          >
+                            <span className="item-title">¿Eliminar «{name}»?</span>
+                            <span className="item-meta">No se puede deshacer.</span>
+                            <span className="confirm-actions">
+                              <button className="danger" autoFocus onClick={() => remove(b.id)}>
+                                Eliminar
+                              </button>
+                              <button className="link" onClick={() => setConfirmId(null)}>
+                                Cancelar
+                              </button>
+                            </span>
+                          </div>
+                        );
+                      }
                       return (
-                        <div
-                          key={b.id}
-                          className="item confirm"
-                          role="alertdialog"
-                          aria-label={`Eliminar ${name}`}
-                          onKeyDown={(e) => e.key === "Escape" && setConfirmId(null)}
-                        >
-                          <span className="item-title">¿Eliminar «{name}»?</span>
-                          <span className="item-meta">No se puede deshacer.</span>
-                          <span className="confirm-actions">
-                            <button className="danger" autoFocus onClick={() => remove(b.id)}>
-                              Eliminar
-                            </button>
-                            <button className="link" onClick={() => setConfirmId(null)}>
-                              Cancelar
-                            </button>
-                          </span>
+                        <div key={b.id} className={active ? "item-row on" : "item-row"}>
+                          <button className="item" aria-current={active ? "page" : undefined} onClick={async () => {
+                            if (inProject) await open(b.id);
+                            else {
+                              await flushRef.current();
+                              onOpenProject(folder.id, b.id);
+                            }
+                          }}>
+                            <span className="item-title">{name} {inProject && changed.has(b.id) && <span className="change-badge">Cambios</span>}</span>
+                            <span className="item-meta">
+                              {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
+                            </span>
+                          </button>
+                          {inProject && <button
+                            className="item-delete"
+                            title="Eliminar pizarra"
+                            aria-label={`Eliminar ${name}`}
+                            onClick={() => setConfirmId(b.id)}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
+                            </svg>
+                          </button>}
                         </div>
                       );
-                    }
-                    return (
-                      <div key={b.id} className={active ? "item-row on" : "item-row"}>
-                        <button className="item" aria-current={active ? "page" : undefined} onClick={async () => {
-                          if (inProject) await open(b.id);
-                          else {
-                            await flushRef.current();
-                            onOpenProject(folder.id, b.id);
-                          }
-                        }}>
-                          <span className="item-title">{name} {inProject && changed.has(b.id) && <span className="change-badge">Cambios</span>}</span>
-                          <span className="item-meta">
-                            {b.nodeCount} {b.nodeCount === 1 ? "nodo" : "nodos"} · {ago(b.updatedAt)}
-                          </span>
-                        </button>
-                        {inProject && <button
-                          className="item-delete"
-                          title="Eliminar pizarra"
-                          aria-label={`Eliminar ${name}`}
-                          onClick={() => setConfirmId(b.id)}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
-                          </svg>
-                        </button>}
-                      </div>
-                    );
-                  })}
+                    })}
+                  </div>
                 </section>
               );
             })}
             {recentBoards.length > 0 && (
               <>
-                <h3 className="sidebar-label">Recientes</h3>
+                <h3 className="sidebar-section-title">Recientes</h3>
                 {recentBoards.map((board) => (
                   <button key={board.id} className="recent-board" onClick={() => void open(board.id)}>
                     <span className="item-title">{board.title}</span>

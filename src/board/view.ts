@@ -885,7 +885,7 @@ export class BoardView {
     } else if (key === "escape") {
       this.selectOnly([]);
       this.invalidate();
-    } else if (key === "enter" && this.single()) {
+    } else if (key === "enter" && !(e.target instanceof HTMLButtonElement) && this.single()) {
       e.preventDefault();
       this.startEdit(this.single()!.id);
     } else if (mod && key === "a") {

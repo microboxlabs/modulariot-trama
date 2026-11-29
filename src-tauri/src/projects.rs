@@ -416,17 +416,23 @@ mod tests {
     fn registry_creates_opens_and_lays_out_projects() {
         let parent = temp("parent");
         let reg = Projects::load(parent.join("projects.json"));
-        let p = reg.current_or_default(&parent).unwrap();
-        assert_eq!(p.name, DEFAULT_NAME);
-        assert!(p.path.join(BOARDS).is_dir() && p.path.join(WORK).is_dir());
-        let claude = std::fs::read_to_string(p.path.join("CLAUDE.md")).unwrap();
+        let default_project = reg.current_or_default(&parent).unwrap();
+        assert_eq!(default_project.name, DEFAULT_NAME);
+        assert!(default_project.path.join(BOARDS).is_dir() && default_project.path.join(WORK).is_dir());
+        let claude = std::fs::read_to_string(default_project.path.join("CLAUDE.md")).unwrap();
         assert!(claude.contains(BEGIN) && claude.contains("board_reference"));
-        let q = reg.create(&parent, "Ventas").unwrap();
-        assert_ne!(p.id, q.id);
-        assert_eq!(reg.snapshot().current.as_deref(), Some(q.id.as_str()));
+        let sales = reg.create(&parent, "Ventas").unwrap();
+        assert_ne!(default_project.id, sales.id);
+        assert_eq!(reg.snapshot().current.as_deref(), Some(sales.id.as_str()));
         assert!(reg.create(&parent, "Ventas").is_err());
+        let design = reg.create(&parent, "Diseño").unwrap();
+        let delivery = reg.create(&parent, "Entrega").unwrap();
         let again = Projects::load(parent.join("projects.json"));
-        assert_eq!(again.current_or_default(&parent).unwrap().id, q.id);
-        assert_eq!(reg.add(&q.path, None).unwrap().id, q.id);
+        assert_eq!(again.current_or_default(&parent).unwrap().id, delivery.id);
+        for project in [&default_project, &sales, &design, &delivery] {
+            assert_eq!(again.root(&project.id).unwrap(), project.path);
+            assert!(project.path.join(BOARDS).is_dir());
+        }
+        assert_eq!(reg.add(&sales.path, None).unwrap().id, sales.id);
     }
 }
