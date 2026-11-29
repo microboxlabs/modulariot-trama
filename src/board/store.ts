@@ -27,6 +27,7 @@ export class BoardStore {
   private undoStack: Change[] = [];
   private redoStack: Change[] = [];
   private listeners = new Set<Listener>();
+  private editsPaused = false;
 
   constructor(doc: BoardDoc) {
     this.doc = doc;
@@ -39,7 +40,13 @@ export class BoardStore {
     return () => this.listeners.delete(fn);
   };
 
+  pauseEdits(): () => void {
+    this.editsPaused = true;
+    return () => { this.editsPaused = false; };
+  }
+
   edit(recipe: (draft: BoardDoc) => void, origin?: Origin): Patch[] {
+    if (this.editsPaused) return [];
     const [next, patches, inverse] = produceWithPatches(this.doc, recipe);
     if (patches.length === 0) return patches;
     this.doc = next;
@@ -50,6 +57,7 @@ export class BoardStore {
   }
 
   undo(): boolean {
+    if (this.editsPaused) return false;
     const change = this.undoStack.pop();
     if (!change) return false;
     this.doc = applyPatches(this.doc, change.inverse);
@@ -59,6 +67,7 @@ export class BoardStore {
   }
 
   redo(): boolean {
+    if (this.editsPaused) return false;
     const change = this.redoStack.pop();
     if (!change) return false;
     this.doc = applyPatches(this.doc, change.patches);

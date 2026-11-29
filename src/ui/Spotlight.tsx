@@ -30,7 +30,7 @@ export function Spotlight({ projects, currentProject, currentBoard, onOpen, onCl
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let active = true;
-    Promise.all(projects.map(async (project) => ({
+    void Promise.all(projects.map(async (project) => ({
       project, docs: await createStorage(project.id).documents().catch(() => null),
     }))).then((loaded) => { if (active) setGroups(loaded); });
     return () => { active = false; };
@@ -93,11 +93,11 @@ export function Spotlight({ projects, currentProject, currentBoard, onOpen, onCl
       </div>
       <div id="search-results" ref={list} role="listbox" aria-label="Resultados" className="spotlight-results">
         {hits.map((hit, i) => (
-          <div key={JSON.stringify([hit.project.id, hit.board?.id])} id={`hit-${i}`} role="option" aria-selected={active === i}
+          <button type="button" tabIndex={-1} key={JSON.stringify([hit.project.id, hit.board?.id])} id={`hit-${i}`} role="option" aria-selected={active === i}
             className="spotlight-result" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(hit)}>
             <span>{hit.board?.title ?? hit.project.name}</span>
             <small>{!hit.board && <FolderIcon />}{hit.detail}</small>
-          </div>
+          </button>
         ))}
       </div>
       {!hits.length && <p role="status">{groups.length ? "Sin resultados" : "Buscando…"}</p>}

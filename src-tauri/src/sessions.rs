@@ -151,7 +151,7 @@ pub fn claude_settings(exe: &Path, log: &Path) -> Value {
     }
     let status = format!("{} statusline", shell_quote(&exe.to_string_lossy()));
     json!({
-        "permissions": { "allow": ["mcp__trama"] },
+        "permissions": { "allow": ["mcp__trama"], "ask": ["mcp__trama__board_delete"] },
         "hooks": hooks,
         "statusLine": { "type": "command", "command": status },
     })
@@ -579,6 +579,7 @@ mod tests {
     fn builds_claude_settings_with_trama_permissions_and_all_hooks() {
         let s = claude_settings(Path::new("/Apps/Trama/trama"), Path::new("/data/events.jsonl"));
         assert_eq!(s["permissions"]["allow"], json!(["mcp__trama"]));
+        assert_eq!(s["permissions"]["ask"], json!(["mcp__trama__board_delete"]));
         for e in HOOK_EVENTS {
             let cmd = s["hooks"][e][0]["hooks"][0]["command"].as_str().unwrap();
             assert!(cmd.ends_with(&format!("'/Apps/Trama/trama' hook {e}")), "{cmd}");

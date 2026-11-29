@@ -95,6 +95,7 @@ export function toolLabel(tool: string | null): string {
     board_snapshot: "revisando cómo quedó",
     board_reference: "leyendo la guía de Trama",
     board_create: "creando una pizarra",
+    board_delete: "eliminando una pizarra",
     board_open: "abriendo una pizarra",
     Bash: "ejecutando un comando",
     Read: "leyendo archivos",

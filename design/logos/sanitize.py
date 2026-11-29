@@ -2,8 +2,9 @@
 # whitelisted attributes, allows only local url(#id) references, prefixes ids, and with --mono
 # draws every shape with currentColor. Simple class rules in a <style> block become attributes.
 # Geometry is not changed.
-# Usage: python3 -I sanitize.py <in.svg> <out.svg> <id-prefix> [--mono]
-import re, sys
+# Usage: python3 -I sanitize.py <id-prefix> [--mono] < in.svg > out.svg
+import re
+import sys
 import xml.etree.ElementTree as ET
 
 SVG = "http://www.w3.org/2000/svg"
@@ -19,9 +20,9 @@ ATTRS = {"d", "fill", "fill-rule", "clip-rule", "fill-opacity", "viewBox", "cx",
 COLOR = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d.,\s%]+\)|[\d.]+)$")
 LOCAL = re.compile(r"^url\(#([A-Za-z0-9_\-:.]+)\)$")
 
-src, out, prefix = sys.argv[1], sys.argv[2], sys.argv[3]
+prefix = sys.argv[1]
 mono = "--mono" in sys.argv
-root = ET.parse(src).getroot()
+root = ET.parse(sys.stdin.buffer).getroot()
 
 CLASSES = {}
 for style in root.iter(f"{{{SVG}}}style"):
@@ -78,4 +79,4 @@ ET.register_namespace("", SVG)
 cleaned = clean(root)
 cleaned.set("xmlns", SVG)
 text = ET.tostring(cleaned, encoding="unicode").replace(f' xmlns:ns0="{SVG}"', "").replace("ns0:", "")
-open(out, "w").write(text + "\n")
+sys.stdout.write(text + "\n")

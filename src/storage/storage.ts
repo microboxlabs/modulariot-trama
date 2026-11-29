@@ -5,7 +5,7 @@ export interface BoardStorage {
   documents(): Promise<BoardDoc[]>;
   load(id: string): Promise<BoardDoc>;
   save(doc: BoardDoc): Promise<void>;
-  remove(id: string): Promise<void>;
+  remove(id: string, verify?: (stored: BoardDoc | null) => void): Promise<boolean>;
   setArchived(id: string, archived: boolean): Promise<void>;
 }
 
@@ -51,8 +51,11 @@ class BrowserStorage extends BoardCollection implements BoardStorage {
   async save(doc: BoardDoc) {
     localStorage.setItem(KEY + doc.id, JSON.stringify(doc));
   }
-  async remove(id: string) {
+  async remove(id: string, verify?: (stored: BoardDoc | null) => void) {
+    const text = localStorage.getItem(KEY + id);
+    verify?.(text === null ? null : parseBoard(text));
     localStorage.removeItem(KEY + id);
+    return true;
   }
 }
 
@@ -80,8 +83,12 @@ class ProjectStorage extends BoardCollection implements BoardStorage {
   async save(doc: BoardDoc) {
     await invoke("board_write", { project: this.project, id: doc.id, text: JSON.stringify(doc) });
   }
-  async remove(id: string) {
-    await invoke("board_delete", { project: this.project, id });
+  async remove(id: string, verify?: (stored: BoardDoc | null) => void) {
+    const args = { project: this.project, id };
+    if (!verify) return invoke<boolean>("board_delete", args);
+    const expected = await invoke<string>("board_read", args).catch(() => null);
+    verify(expected === null ? null : parseBoard(expected));
+    return invoke<boolean>("board_delete", { ...args, expected });
   }
 }
 

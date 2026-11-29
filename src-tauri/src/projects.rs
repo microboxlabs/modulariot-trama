@@ -128,6 +128,7 @@ pub fn ensure_layout(root: &Path, name: &str) -> Result<(), String> {
 pub struct Projects {
     file: PathBuf,
     state: Mutex<Registry>,
+    board_writes: Mutex<()>,
 }
 
 impl Projects {
@@ -136,7 +137,7 @@ impl Projects {
             .ok()
             .and_then(|t| serde_json::from_str::<Registry>(&t).ok())
             .unwrap_or_default();
-        Self { file, state: Mutex::new(state) }
+        Self { file, state: Mutex::new(state), board_writes: Mutex::new(()) }
     }
 
     fn save(&self, r: &Registry) -> Result<(), String> {
@@ -387,16 +388,31 @@ pub fn board_read(reg: Reg, project: String, id: String) -> Result<String, Strin
 #[tauri::command]
 pub fn board_write(reg: Reg, project: String, id: String, text: String) -> Result<(), String> {
     let path = board_path(&reg.root(&project)?, &id)?;
+    let _guard = reg.board_writes.lock().unwrap();
     let tmp = path.with_extension("trama.tmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn board_delete(reg: Reg, project: String, id: String) -> Result<(), String> {
-    match std::fs::remove_file(board_path(&reg.root(&project)?, &id)?) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+pub fn board_delete(reg: Reg, project: String, id: String, expected: Option<String>) -> Result<bool, String> {
+    let path = board_path(&reg.root(&project)?, &id)?;
+    let _guard = reg.board_writes.lock().unwrap();
+    remove_board_file(&path, expected.as_deref())
+}
+
+fn remove_board_file(path: &Path, expected: Option<&str>) -> Result<bool, String> {
+    if let Some(expected) = expected {
+        match std::fs::read_to_string(path) {
+            Ok(current) if current == expected => {}
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(expected.is_none()),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -410,6 +426,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn conditional_board_delete_preserves_changed_content() {
+        let path = temp("conditional-delete").join("board.trama");
+        std::fs::write(&path, "updated").unwrap();
+        assert!(!remove_board_file(&path, Some("old")).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "updated");
+        assert!(remove_board_file(&path, Some("updated")).unwrap());
+        assert!(!path.exists());
     }
 
     #[test]

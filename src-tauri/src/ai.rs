@@ -116,23 +116,24 @@ pub struct Sent {
 /// documented link, Cursor by opening it (the composer copies the prompt).
 #[tauri::command]
 pub async fn ai_send(id: String, prompt: String) -> Result<Sent, String> {
-    blocking(move || {
-        let app = AppId::parse(&id)?;
-        let prompt: String = prompt.chars().take(12_000).collect();
-        match app {
-            AppId::ClaudeDesktop => {
-                let url = format!("claude://claude.ai/new?q={}", encode(&prompt));
-                Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
-                Ok(Sent { prefilled: true })
-            }
-            AppId::Cursor => {
-                Command::new("/usr/bin/open").args(["-a", "Cursor"]).status().map_err(|e| e.to_string())?;
-                Ok(Sent { prefilled: false })
-            }
-            _ => Err("Esta app se ejecuta dentro de Trama: usa la sesión del proyecto.".into()),
+    blocking(move || send_to_app(&id, &prompt)).await
+}
+
+fn send_to_app(id: &str, prompt: &str) -> Result<Sent, String> {
+    let app = AppId::parse(id)?;
+    match app {
+        AppId::ClaudeDesktop => {
+            let prompt: String = prompt.chars().take(12_000).collect();
+            let url = format!("claude://claude.ai/new?q={}", encode(&prompt));
+            Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
+            Ok(Sent { prefilled: true })
         }
-    })
-    .await
+        AppId::Cursor => {
+            Command::new("/usr/bin/open").args(["-a", "Cursor"]).status().map_err(|e| e.to_string())?;
+            Ok(Sent { prefilled: false })
+        }
+        _ => Err("Esta app se ejecuta dentro de Trama: usa la sesión del proyecto.".into()),
+    }
 }
 
 #[derive(Serialize)]

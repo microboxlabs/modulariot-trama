@@ -30,7 +30,11 @@ export function operationId(name: string, taken: string[]): string | undefined {
     .slice(0, 120);
   if (!base) return undefined;
   let id = base;
-  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
+  let suffix = 2;
+  while (taken.includes(id)) {
+    id = `${base}-${suffix}`;
+    suffix += 1;
+  }
   return id;
 }
 

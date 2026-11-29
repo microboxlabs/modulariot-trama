@@ -3,6 +3,20 @@ import { emptyBoard, noteNode, parseBoard, summarize } from "./document";
 import { BoardStore } from "./store";
 
 describe("BoardStore", () => {
+  it("holds edits and undo while a deletion is pending, then resumes after failure", async () => {
+    const store = new BoardStore(emptyBoard());
+    const initial = store.get();
+    const resume = store.pauseEdits();
+    await Promise.resolve();
+    expect(store.edit((doc) => { doc.title = "Pending"; })).toEqual([]);
+    expect(store.undo()).toBe(false);
+    expect(store.redo()).toBe(false);
+    expect(store.get()).toBe(initial);
+    resume();
+    store.edit((doc) => { doc.title = "Resumed"; });
+    expect(store.get().title).toBe("Resumed");
+  });
+
   it("undoes and redoes an added node", () => {
     const store = new BoardStore(emptyBoard());
     const node = noteNode(0, 0, 1);

@@ -260,6 +260,8 @@ function Workspace({
   const [saved, setSaved] = useState(true);
   const viewRef = useRef<BoardView | null>(null);
   const flushRef = useRef<() => Promise<boolean>>(async () => true);
+  const discardRef = useRef<() => void>(() => {});
+  const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
   const apps = useMemo(() => new AiApps(createAppsBackend()), []);
   useEffect(() => {
@@ -333,13 +335,19 @@ function Workspace({
     const subscription = listenForProjectFiles(importProject, fail).catch(fail);
     return () => { void subscription.then((unlisten) => unlisten?.()); };
   }, [projectsDesktop, importProject, fail]);
-  const refresh = useCallback(() => storage.list().then(setBoards), [storage]);
-  const refreshFolder = useCallback(async (folder: Project) => {
-    const list = await createStorage(folder.id).list();
-    if (folder.id === project.id) setBoards(list);
-    else setOtherBoards((previous) => ({ ...previous, [folder.id]: list }));
+  const refreshVersion = useRef(0);
+  const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current;
+    const list = await storage.list();
+    if (version === refreshVersion.current) setBoards(list);
     return list;
-  }, [project.id]);
+  }, [storage]);
+  const refreshFolder = useCallback(async (folder: Project) => {
+    if (folder.id === project.id) return refresh();
+    const list = await createStorage(folder.id).list();
+    setOtherBoards((previous) => ({ ...previous, [folder.id]: list }));
+    return list;
+  }, [project.id, refresh]);
 
   useEffect(() => {
     const reload = () => void refresh().catch(fail);
@@ -357,12 +365,14 @@ function Workspace({
   const show = useCallback((next: BoardStore) => {
     storeRef.current = next;
     setStore(next);
+    setSaved(true);
     return next;
   }, []);
 
   const openBoard = useCallback(
     async (id: string) => {
       if (storeRef.current?.get().id === id) return storeRef.current;
+      if (deletingBoards.current.has(id)) throw new Error("La pizarra se está eliminando.");
       await flushRef.current();
       return show(new BoardStore(await storage.load(id)));
     },
@@ -383,6 +393,47 @@ function Workspace({
   const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
   const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
 
+  const refreshAfterDeletion = useCallback(async (wasOpen: boolean) => {
+    const list = await refresh();
+    if (!wasOpen || storeRef.current) return;
+    const next = list.find(isActiveBoard);
+    if (next) await openBoard(next.id);
+    else await showNew(emptyBoard());
+  }, [refresh, openBoard, showNew]);
+
+  const removeBoard = useCallback(async (id: string, verify?: (stored: BoardDoc | null) => void) => {
+    if (deletingBoards.current.has(id)) throw new Error("La pizarra ya se está eliminando.");
+    const current = storeRef.current;
+    const isOpen = current?.get().id === id;
+    const resumeSave = isOpen ? flushRef.current : undefined;
+    const discardSave = isOpen ? discardRef.current : undefined;
+    const resumeEdits = isOpen ? current.pauseEdits() : undefined;
+    deletingBoards.current.add(id);
+    let removed = false;
+    try {
+      await resumeSave?.();
+      const deleted = await storage.remove(id, verify);
+      if (!deleted) return false;
+      removed = true;
+      discardSave?.();
+      const wasOpen = storeRef.current?.get().id === id;
+      if (wasOpen) {
+        discardRef.current();
+        storeRef.current = null;
+        setStore(null);
+      }
+      setBoards((list) => list.filter((board) => board.id !== id));
+      await refreshAfterDeletion(wasOpen).catch(fail);
+      return true;
+    } finally {
+      deletingBoards.current.delete(id);
+      if (!removed) {
+        resumeEdits?.();
+        void resumeSave?.();
+      }
+    }
+  }, [storage, refreshAfterDeletion, fail]);
+
   const createInFolder = async (folder: Project) => {
     if (folder.id === project.id) {
       setFolderExpanded(folder.id, true);
@@ -402,11 +453,12 @@ function Workspace({
   const dispatcher = useMemo(
     () =>
       new AgentDispatcher({
-        list: () => storage.list().then((list) => list.filter(isActiveBoard)),
+        list: () => refresh().then((list) => list.filter(isActiveBoard)),
         project: () => ({ id: project.id, name: project.name, path: project.path }),
         projectAt: (dir) => projectAt(projects, dir),
         current: () => storeRef.current,
         load: (id) => storage.load(id),
+        remove: removeBoard,
         save: async (doc) => {
           await storage.save(doc);
           await refresh();
@@ -430,7 +482,7 @@ function Workspace({
           );
         },
       }),
-    [storage, refresh, openBoard, showNew, activity],
+    [storage, refresh, openBoard, showNew, removeBoard, activity],
   );
 
   useEffect(() => {
@@ -466,10 +518,8 @@ function Workspace({
   }, [toast]);
 
   useEffect(() => {
-    storage
-      .list()
+    refresh()
       .then((list) => {
-        setBoards(list);
         const available = list.filter(isActiveBoard);
         const last = available.find((b) => b.id === history?.recent[0]);
         if (initialBoard) return open(initialBoard);
@@ -484,8 +534,9 @@ function Workspace({
     if (!store) return;
     let timer = 0;
     let pendingSave = Promise.resolve(true);
+    let discarded = false;
     const flush = () => {
-      if (!timer) return pendingSave;
+      if (discarded || !timer || deletingBoards.current.has(store.get().id)) return pendingSave;
       clearTimeout(timer);
       timer = 0;
       const snapshot = store.get();
@@ -503,7 +554,13 @@ function Workspace({
       return pendingSave;
     };
     flushRef.current = flush;
+    discardRef.current = () => {
+      discarded = true;
+      clearTimeout(timer);
+      timer = 0;
+    };
     const unsubscribe = store.subscribe(() => {
+      if (discarded) return;
       setSaved(false);
       clearTimeout(timer);
       timer = window.setTimeout(flush, 400);

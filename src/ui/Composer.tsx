@@ -119,12 +119,12 @@ export function Composer(props: Props) {
         addFiles(e.payload.map(fromPicked));
         field.current?.focus();
       }).then((u) => (gone ? u() : (off = u))),
-    );
+    ).catch(() => { if (!gone) onToast("No se pudo activar la recepción de archivos arrastrados."); });
     return () => {
       gone = true;
       off();
     };
-  }, [addFiles]);
+  }, [addFiles, onToast]);
 
   const pick = async () => {
     if (!isDesktop()) {
@@ -393,7 +393,11 @@ export function Composer(props: Props) {
     <div className="composer-dock">
       <div
         className={`composer${dictating ? " dictating" : ""}${files.length ? " has-files" : ""}`}
-        onClick={(e) => e.target === e.currentTarget && field.current?.focus()}
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget || e.button !== 0) return;
+          e.preventDefault();
+          field.current?.focus();
+        }}
       >
         {dict.phase === "error" && (
           <div className="composer-alert" role="alert">
