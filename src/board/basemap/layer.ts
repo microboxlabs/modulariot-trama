@@ -90,10 +90,10 @@ export class BasemapLayer {
    * the same frame; `false` for a redraw on the next frame.
    */
   constructor(
-    private host: HTMLElement,
-    private canvas: HTMLElement,
-    private onChange: (now: boolean) => void,
-    private onPointer: (client: { x: number; y: number } | null) => void,
+    private readonly host: HTMLElement,
+    private readonly canvas: HTMLElement,
+    private readonly onChange: (now: boolean) => void,
+    private readonly onPointer: (client: { x: number; y: number } | null) => void,
   ) {}
 
   setToken(token: string | null) {
