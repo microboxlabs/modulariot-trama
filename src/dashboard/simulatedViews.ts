@@ -136,8 +136,8 @@ const presionPorSensor: Generator = (now) => {
   return rows;
 };
 
-const UNIT_STATES = ["en ruta", "en ruta", "en ruta", "detenido", "en carga", "en ruta", "sin señal", "detenido"];
-const SLOT_MS = 120_000;
+const UNIT_STATES = ["en ruta", "en ruta", "en ruta", "en ruta", "en carga", "en ruta", "detenido", "en ruta", "en carga", "sin señal"];
+const SLOT_MS = 300_000;
 
 /** 40 vehicles and their state changes over the last three hours, one row per change. */
 const estadosUnidad: Generator = (now) => {
@@ -146,10 +146,10 @@ const estadosUnidad: Generator = (now) => {
   const first = last - Math.ceil(10_800_000 / SLOT_MS);
   for (let u = 0; u < 40; u++) {
     for (let k = first; k <= last; k++) {
-      if (k !== first && noise(u * 97 + k) < 0.35) continue;
+      if (k !== first && noise(u * 97 + k) < 0.45) continue;
       const at = k * SLOT_MS + Math.floor((noise(u * 13 + k * 7) + 1) * 0.45 * SLOT_MS);
       if (at > now) continue;
-      const pick = Math.floor((noise(u * 31 + k * 3) + 1) * 4) % UNIT_STATES.length;
+      const pick = Math.floor((noise(u * 31 + k * 3) + 1) * 5) % UNIT_STATES.length;
       rows.push({ unidad: `V-${String(201 + u)}`, desde: new Date(at).toISOString(), estado: UNIT_STATES[pick] });
     }
   }

@@ -1,10 +1,10 @@
-import { scaleTime } from "d3-scale";
 import { toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { diverging, sequential } from "./color";
-import { cornerNote, farTitle, fit, font, haloText, message, noise, sampleReading, tooltip } from "./draw";
-import { bucketLabel, compact, full, num, withUnit } from "./format";
+import { farTitle, fit, font, haloText, message, noise, sampleReading, tooltip } from "./draw";
+import { compact, full, num, withUnit } from "./format";
 import { info, type HorizonSpec } from "./horizon.info";
+import { timeAxis } from "./timeaxis";
 import { detail, Glide, Marks } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
@@ -28,7 +28,7 @@ export interface HorizonModel {
   order: string[];
   rows: Marks<LaneV>;
   x: Glide;
-  /** Largest absolute value; `hi` is the height of the folded bands. */
+  /** Values the bands fold between: the lowest value (zero with negatives) to the largest. */
   scale: Glide;
   negative: boolean;
   /** Series in the reading before the cap. */
@@ -109,6 +109,7 @@ function update(prev: HorizonModel | null, r: Reading, s: HorizonSpec, t: number
   let lo = Infinity;
   let hi = -Infinity;
   let peak = 0;
+  let lowest = Infinity;
   let dropped = 0;
   let negative = false;
   for (const key of order) {
@@ -119,6 +120,7 @@ function update(prev: HorizonModel | null, r: Reading, s: HorizonSpec, t: number
     hi = Math.max(hi, points.at(-1)![0]);
     for (const [, v] of points) {
       peak = Math.max(peak, Math.abs(v));
+      lowest = Math.min(lowest, v);
       if (v < 0) negative = true;
     }
     const before = fresh ? [] : kept(m.lanes.get(key), points[0][0], m.x.lo);
@@ -128,7 +130,8 @@ function update(prev: HorizonModel | null, r: Reading, s: HorizonSpec, t: number
   m.order = order;
   m.rows.set(order.map((k, y) => [k, { y }] as const), t);
   if (order.length) m.x.to(lo === hi ? lo - 30_000 : lo, hi === lo ? hi + 30_000 : hi, fresh);
-  m.scale.to(0, peak || 1, fresh);
+  const base = negative || lowest >= peak ? 0 : lowest;
+  m.scale.to(base, peak > base ? peak : base + 1, fresh);
   m.negative = negative;
   m.seriesCount = byKey.size;
   m.dropped = dropped;
@@ -179,7 +182,7 @@ function lowerBound(points: readonly Point[], t: number): number {
 function bandColors(bands: number, sign: 1 | -1): string[] {
   return Array.from({ length: bands }, (_, b) => {
     const k = (b + 1) / bands;
-    return sign === 1 ? sequential(0.15 + 0.8 * k) : diverging(0.3 + 0.7 * k);
+    return sign === 1 ? sequential(0.08 + 0.85 * k) : diverging(0.25 + 0.75 * k);
   });
 }
 
@@ -188,6 +191,7 @@ interface RowDraw {
   y: number;
   h: number;
   step: number;
+  base: number;
   colors: string[];
   sign: 1 | -1;
 }
@@ -209,7 +213,7 @@ function drawBands(ctx: CanvasRenderingContext2D, L: Layout, d: RowDraw) {
   const first = d.points[0];
   const last = d.points.at(-1)!;
   d.colors.forEach((color, b) => {
-    const base = b * d.step;
+    const base = d.base + b * d.step;
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(L.sx(first[0]), bottom);
@@ -231,45 +235,29 @@ function drawRow(ctx: CanvasRenderingContext2D, m: HorizonModel, s: HorizonSpec,
   ctx.clip();
   ctx.fillStyle = `rgba(${THEME.strokeRgb},0.03)`;
   ctx.fillRect(L.x, y, L.w, h);
-  const step = (m.scale.hi || 1) / s.bands;
-  drawBands(ctx, L, { points, y, h, step, colors: bandColors(s.bands, 1), sign: 1 });
-  if (m.negative) drawBands(ctx, L, { points, y, h, step, colors: bandColors(s.bands, -1), sign: -1 });
+  const step = (m.scale.hi - m.scale.lo || 1) / s.bands;
+  drawBands(ctx, L, { points, y, h, step, base: m.scale.lo, colors: bandColors(s.bands, 1), sign: 1 });
+  if (m.negative) drawBands(ctx, L, { points, y, h, step, base: 0, colors: bandColors(s.bands, -1), sign: -1 });
   ctx.restore();
 }
 
 function labelSize(L: Layout, f: Frame): number {
-  const size = Math.max(8, Math.min(12, L.rowH * 0.62));
-  return size / f.px >= 7 && L.rowH >= size * 0.9 ? size : 0;
+  const size = Math.max(8, Math.min(11, L.rowH * 0.8));
+  return size / f.px >= 6.5 && L.rowH >= size * 0.9 ? size : 0;
 }
 
 function drawLabels(ctx: CanvasRenderingContext2D, m: HorizonModel, s: HorizonSpec, L: Layout, f: Frame, y: number, lane: Lane) {
   const size = labelSize(L, f);
   if (!size) return;
-  ctx.font = font(size, 600);
+  ctx.font = font(size, 550);
   ctx.textBaseline = "middle";
   ctx.fillStyle = THEME.ink;
   const mid = y + L.rowH / 2;
   haloText(ctx, fit(ctx, lane.key, L.w * 0.4), L.x + 4, mid);
   if (detail(f) !== "near" || !lane.last) return;
   ctx.textAlign = "right";
-  ctx.font = font(size, 650);
+  ctx.font = font(size, 600);
   haloText(ctx, withUnit(num(lane.last[1], m.decimals), s.unit), L.x + L.w - 4, mid);
-  ctx.textAlign = "left";
-}
-
-function drawAxis(ctx: CanvasRenderingContext2D, m: HorizonModel, L: Layout) {
-  const x = scaleTime().domain([m.x.lo, m.x.hi]).range([L.x, L.x + L.w]);
-  const ticks = x.ticks(Math.max(2, Math.floor(L.w / 90)));
-  const span = ticks.length > 1 ? ticks[1].getTime() - ticks[0].getTime() : 60_000;
-  ctx.font = font(10.5);
-  ctx.fillStyle = THEME.faint;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  for (const tk of ticks) {
-    const text = bucketLabel(tk.getTime(), span);
-    const half = ctx.measureText(text).width / 2;
-    ctx.fillText(text, Math.min(Math.max(x(tk), L.x + half), L.x + L.w - half), L.y + L.h + 6);
-  }
   ctx.textAlign = "left";
 }
 
@@ -318,7 +306,8 @@ function noteOf(m: HorizonModel, s: HorizonSpec, L: Layout): string {
   const hidden = m.seriesCount - Math.min(L.fits, m.order.length);
   if (hidden > 0) parts.push(`y ${num(hidden)} series más`);
   if (m.dropped > 0) parts.push(`${num(MAX_POINTS)} puntos por serie`);
-  parts.push(`banda: ${withUnit(compact(m.scale.thi / s.bands, m.decimals), s.unit)}`);
+  if (m.scale.tlo) parts.push(`desde ${withUnit(compact(m.scale.tlo, m.decimals), s.unit)}`);
+  parts.push(`banda de ${withUnit(compact((m.scale.thi - m.scale.tlo) / s.bands, m.decimals), s.unit)}`);
   return parts.join(" · ");
 }
 
@@ -354,10 +343,9 @@ function draw(ctx: CanvasRenderingContext2D, m: HorizonModel, s: HorizonSpec, f:
   const L = layoutOf(m, f, top);
   drawRows(ctx, m, s, L, f);
   if (level !== "far") {
-    drawAxis(ctx, m, L);
+    timeAxis(ctx, [m.x.lo, m.x.hi], { x: L.x, w: L.w, y: L.y + L.h + 6 }, level === "near" ? noteOf(m, s, L) : "");
     const h = hoverOf(m, L, f.hover);
     if (h) drawHover(ctx, m, s, L, f, h);
-    else if (level === "near") cornerNote(ctx, noteOf(m, s, L), { body: { ...f.body, h: f.body.h - 16 } });
   }
   return moving || sliding || scaling;
 }

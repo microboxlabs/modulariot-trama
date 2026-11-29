@@ -46,7 +46,7 @@ describe("horizon update", () => {
     expect(horizon.update(null, r, spec(), 0).order).toEqual(["S0", "S1", "S2"]);
     const m = horizon.update(null, r, spec({ sort: "value" }), 0);
     expect(m.order).toEqual(["S2", "S1", "S0"]);
-    expect(m.scale.thi).toBe(24);
+    expect([m.scale.tlo, m.scale.thi]).toEqual([0, 24]);
     expect(m.lanes.get("S1")?.last).toEqual([Date.parse(minute(4)), 14]);
   });
 

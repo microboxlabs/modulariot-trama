@@ -86,11 +86,10 @@ describe("timeline update", () => {
     const r = reading([{ u: "B", t: minute(0), e: "ok" }, { u: "A", t: minute(0), e: "ok" }, { u: "C", t: minute(0), e: "crítico" }]);
     expect(timeline.update(null, r, spec(), 0).order).toEqual(["A", "B", "C"]);
     expect(timeline.update(null, r, spec({ sort: "state" }), 0).order).toEqual(["C", "A", "B"]);
-    const many = Array.from({ length: MAX_SPANS + 10 }, (_, i) => ({ u: `U-${i % (MAX_LANES + 20)}`, t: new Date(Date.UTC(2026, 10, 29) + i * 1000).toISOString(), e: "ok" }));
+    const many = Array.from({ length: MAX_SPANS + 10 }, (_, i) => ({ u: `U-${i % (MAX_LANES + 20)}`, t: new Date(Date.UTC(2026, 10, 29) + i * 1000).toISOString(), e: i % 2 ? "ok" : "aviso" }));
     const m = timeline.update(null, reading(many), spec(), 0);
     expect(m.lanes.size).toBe(MAX_LANES);
     expect(m.dropped).toBe(10);
-    expect(m.spanCount).toBe(MAX_SPANS);
   });
 
   it("handles a missing column and empty readings", () => {
@@ -114,5 +113,20 @@ describe("timeline hover", () => {
     expect(duration(12 * 60_000)).toBe("12 min");
     expect(duration(185 * 60_000)).toBe("3 h 05 min");
     expect(duration(52 * 3_600_000)).toBe("2 d 4 h");
+  });
+});
+
+describe("timeline repeats", () => {
+  it("joins rows that repeat the state of the row before", () => {
+    const r = reading([
+      { u: "A", t: minute(0), e: "en ruta" },
+      { u: "A", t: minute(10), e: "en ruta" },
+      { u: "A", t: minute(20), e: "detenido" },
+    ]);
+    const spans = timeline.update(null, r, spec(), 0).lanes.get("A")!.spans;
+    expect(spans.map((sp) => [sp.start, sp.end])).toEqual([
+      [Date.parse(minute(0)), Date.parse(minute(20))],
+      [Date.parse(minute(20)), Date.parse(AT)],
+    ]);
   });
 });

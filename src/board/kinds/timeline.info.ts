@@ -21,7 +21,7 @@ export type TimelineSpec = z.output<typeof spec>;
 export const info: KindInfo<TimelineSpec> = {
   id: "timeline",
   label: "Línea de tiempo",
-  category: "Estado",
+  category: "Tiempo",
   description: "Qué le pasó a cada unidad en las últimas horas: tramos de estado por carril que avanzan con el tiempo",
   icon: "M1.5 4h5M8 4h6.5M1.5 8h2.5M5.5 8h9M1.5 12h8M11 12h3.5",
   roles: [

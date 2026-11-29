@@ -1,9 +1,9 @@
-import { scaleTime } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, legend, measureCtx, message, noise, sampleReading, tooltip, type TipLine } from "./draw";
-import { bucketLabel, full, num, withUnit } from "./format";
+import { farTitle, fit, font, legend, measureCtx, message, noise, sampleReading, tooltip, type TipLine } from "./draw";
+import { full, num, withUnit } from "./format";
+import { timeAxis } from "./timeaxis";
 import { detail, Glide, Marks, progress } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import { info, type TimelineSpec } from "./timeline.info";
@@ -45,6 +45,7 @@ export interface TimelineModel {
   colors: KeyColors;
   /** Units in the reading before the cap. */
   laneCount: number;
+  /** State spans in the kept lanes. */
   spanCount: number;
   /** Rows left out by the span cap (the oldest). */
   dropped: number;
@@ -87,7 +88,19 @@ function stateOf(raw: Raw, s: TimelineSpec): State | null {
   return stateOfText(raw.text) ?? stateOfValue(raw.value, s.rules);
 }
 
-function spansOf(list: Raw[], s: TimelineSpec, now: number, born: (id: string) => number): Span[] {
+/** Drops rows that repeat the state of the row before them in the same unit, so one state is one span. */
+function changes(list: Raw[], s: TimelineSpec): Raw[] {
+  const out: Raw[] = [];
+  for (const raw of list) {
+    const prev = out.at(-1);
+    const same = prev && prev.end === null && raw.end === null && prev.text === raw.text && stateOf(prev, s) === stateOf(raw, s);
+    if (!same) out.push(raw);
+  }
+  return out;
+}
+
+function spansOf(all: Raw[], s: TimelineSpec, now: number, born: (id: string) => number): Span[] {
+  const list = changes(all, s);
   return list.map((raw, i) => {
     const next = list[i + 1];
     const open = raw.end === null && !next;
@@ -149,10 +162,16 @@ function update(prev: TimelineModel | null, r: Reading, s: TimelineSpec, t: numb
   const lo = span === null ? first : now - span;
   m.x.to(lo, now > lo ? now : lo + 60_000, fresh);
   m.laneCount = byKey.size;
-  m.spanCount = raws.length;
+  m.spanCount = kept.reduce((n, l) => n + l.spans.length, 0);
   m.dropped = all.length - raws.length;
   m.decimals = s.value ? (s.decimals ?? decimalsIn(r.rows, s.value)) : 0;
   return m;
+}
+
+/** Normal spans recede so warnings and critical ones stand out. */
+function weightOf(sp: Span): number {
+  if (sp.state === "ok") return 0.42;
+  return sp.state ? 0.92 : 0.7;
 }
 
 function colorOf(m: TimelineModel, sp: Span): string {
@@ -207,8 +226,8 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TimelineModel, f: Frame, top
   const n = Math.max(1, m.order.length);
   const fits = Math.max(1, Math.min(n, Math.floor(h / (MIN_LANE_PX * f.px))));
   const laneH = h / fits;
-  const raw = Math.max(8, Math.min(12, laneH * 0.68));
-  const size = level !== "far" && raw / f.px >= 7 && laneH >= raw * 0.95 ? raw : 0;
+  const raw = Math.max(8, Math.min(12, laneH * 0.8));
+  const size = level !== "far" && raw / f.px >= 6.5 && laneH >= raw * 0.95 ? raw : 0;
   const labelX = f.body.x + side;
   const x = labelX + labelWidth(ctx, m, f.body.w - side * 2, size);
   const w = Math.max(10, f.body.x + f.body.w - side - x);
@@ -234,7 +253,7 @@ function drawLane(ctx: CanvasRenderingContext2D, m: TimelineModel, L: Layout, f:
     if (sp.end < m.x.lo || sp.start > m.x.hi) continue;
     const b = spanBox(sp, L, f, y);
     ctx.globalAlpha = b.alpha * (hover && hover !== sp.id ? 0.55 : 1);
-    ctx.fillStyle = withAlpha(colorOf(m, sp), 0.88);
+    ctx.fillStyle = withAlpha(colorOf(m, sp), weightOf(sp));
     ctx.fillRect(b.x, b.y, b.w, b.h);
   }
   ctx.globalAlpha = 1;
@@ -269,22 +288,6 @@ function drawLanes(ctx: CanvasRenderingContext2D, m: TimelineModel, L: Layout, f
     ctx.restore();
   }
   ctx.restore();
-}
-
-function drawAxis(ctx: CanvasRenderingContext2D, m: TimelineModel, L: Layout) {
-  const x = scaleTime().domain([m.x.lo, m.x.hi]).range([L.x, L.x + L.w]);
-  const ticks = x.ticks(Math.max(2, Math.floor(L.w / 90)));
-  const span = ticks.length > 1 ? ticks[1].getTime() - ticks[0].getTime() : 60_000;
-  ctx.font = font(10.5);
-  ctx.fillStyle = THEME.faint;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  for (const tk of ticks) {
-    const text = bucketLabel(tk.getTime(), span);
-    const half = ctx.measureText(text).width / 2;
-    ctx.fillText(text, Math.min(Math.max(x(tk), L.x + half), L.x + L.w - half), L.y + L.fits * L.laneH + 6);
-  }
-  ctx.textAlign = "left";
 }
 
 /** "45 s", "12 min", "3 h 05 min", "2 d 4 h". */
@@ -356,25 +359,29 @@ function critical(m: TimelineModel): number {
   return n;
 }
 
-function farHeading(m: TimelineModel, s: TimelineSpec): string {
+/** Title, then the unit count and how many are critical now; returns the y below them. */
+function farHeading(ctx: CanvasRenderingContext2D, m: TimelineModel, s: TimelineSpec, f: Frame): number {
+  const top = farTitle(ctx, kind.title(s), f);
+  const size = Math.max(9, Math.min(24, f.h * 0.055));
   const crit = critical(m);
   const tail = crit ? ` · ${num(crit)} en crítico` : "";
-  return `${kind.title(s)} · ${num(m.laneCount)} unidades${tail}`;
+  ctx.font = font(size, 550);
+  ctx.textBaseline = "top";
+  ctx.fillStyle = crit ? stateColor("critico") : THEME.faint;
+  const pad = Math.max(10, f.h * 0.06);
+  ctx.fillText(fit(ctx, `${num(m.laneCount)} unidades${tail}`, f.w - pad * 2), pad, top - size * 0.2);
+  return top + size * 1.2;
 }
 
 function drawChrome(ctx: CanvasRenderingContext2D, m: TimelineModel, s: TimelineSpec, L: Layout, f: Frame, hover: Span | null) {
   const level = detail(f);
   if (level === "far") return;
-  drawAxis(ctx, m, L);
+  timeAxis(ctx, [m.x.lo, m.x.hi], { x: L.x, w: L.w, y: L.y + L.fits * L.laneH + 6 }, level === "near" ? noteOf(m, L) : "");
   if (level === "near") {
     const items = legendItems(m);
     if (items.length) legend(ctx, items, L.labelX, f.body.y + 6, f.body.w - 24);
   }
   if (hover) drawHover(ctx, m, s, L, f, hover);
-  else if (level === "near") {
-    const note = noteOf(m, L);
-    if (note) cornerNote(ctx, note, { body: { ...f.body, h: f.body.h - 16 } });
-  }
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: TimelineModel, s: TimelineSpec, f: Frame): boolean {
@@ -389,7 +396,7 @@ function draw(ctx: CanvasRenderingContext2D, m: TimelineModel, s: TimelineSpec, 
   const level = detail(f);
   const moving = m.rows.step(f.t, f.reduced);
   const sliding = m.x.step(f, 4);
-  const top = level === "far" ? farTitle(ctx, farHeading(m, s), f) : f.body.y;
+  const top = level === "far" ? farHeading(ctx, m, s, f) : f.body.y;
   const L = layoutOf(ctx, m, f, top);
   const hover = level === "far" ? null : hoverOf(m, L, f, f.hover);
   drawLanes(ctx, m, L, f, hover?.id ?? null);

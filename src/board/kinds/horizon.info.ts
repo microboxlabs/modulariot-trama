@@ -17,7 +17,7 @@ export type HorizonSpec = z.output<typeof spec>;
 export const info: KindInfo<HorizonSpec> = {
   id: "horizon",
   label: "Horizonte",
-  category: "Series",
+  category: "Tiempo",
   description: "Muchas series en poco alto: bandas plegadas que avanzan con la ventana de tiempo",
   icon: "M1.5 4.5h13M1.5 8h13M1.5 11.5h13M2 4.5l3-2 3 1 3-1.5 3 1M2 8l3-1 3-2 3 1 3-.5M2 11.5l3-1.5 3 .5 3-2 3 1",
   roles: [
