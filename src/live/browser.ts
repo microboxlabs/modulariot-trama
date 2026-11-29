@@ -86,8 +86,12 @@ export function browserTransport(): LiveTransport {
       for (const q of request.queries) {
         const old = entries.get(q.key);
         if (old) {
+          const seconds = Math.max(MIN_S, q.everySeconds);
+          const moved = seconds !== old.state.everySeconds || q.paused !== old.paused;
           Object.assign(old, { q, page: request.pageVisible, paused: q.paused });
-          old.state = { ...old.state, paused: q.paused, everySeconds: Math.max(MIN_S, q.everySeconds) };
+          old.state = { ...old.state, paused: q.paused, everySeconds: seconds };
+          if (old.last) old.state.nextRunAt = new Date(old.last + every(old)).toISOString();
+          if (moved) emit({ ...old.state, reading: undefined });
         } else {
           const state: LiveUpdate = { key: q.key, status: "cargando", paused: q.paused, everySeconds: Math.max(MIN_S, q.everySeconds), origin: "none" };
           entries.set(q.key, { q, page: request.pageVisible, paused: q.paused, failures: 0, timer: 0, last: 0, state, hash: "" });

@@ -93,6 +93,42 @@ fn connection(state: &Dashboard, kind: &str, settings: Value, credential: Creden
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_interval_is_sent_with_the_next_run_moved() {
+    let dir = temp("interval");
+    let file = dir.join("data").join("sensores.db");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("create table t (v text); insert into t values ('1');").unwrap();
+    let state = store(&dir);
+    let conn = connection(&state, "SQLITE", json!({ "path": file.to_str().unwrap() }), CredentialChange::None);
+    let query = sql(&conn, "select v from t");
+    let sink = Arc::new(Collect::default());
+    let poller = Poller::new(Arc::new(Direct(state.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1);
+    let every = |s: u64| {
+        let mut r = watch_query("k1", &query, true, false);
+        r.queries.iter_mut().for_each(|q| q.every_seconds = s);
+        r
+    };
+
+    poller.watch(every(10)).unwrap();
+    let live = sink.until(0, "a reading", |u| u.status == Status::Vivo).await;
+    assert_eq!(live.every_seconds, 10);
+    let ran = chrono::DateTime::parse_from_rfc3339(live.last_run_at.as_deref().unwrap()).unwrap();
+
+    let mark = sink.len();
+    poller.watch(every(300)).unwrap();
+    let moved = sink.until(mark, "the new interval", |u| u.every_seconds == 300).await;
+    let next = chrono::DateTime::parse_from_rfc3339(moved.next_run_at.as_deref().unwrap()).unwrap();
+    assert_eq!((next - ran).num_seconds(), 300);
+    assert_eq!((moved.status, moved.reading.is_none()), (Status::Vivo, true));
+
+    let mark = sink.len();
+    poller.watch(every(300)).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(sink.len(), mark, "an unchanged request sends nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sqlite_query_streams_caches_and_keeps_data_when_it_fails() {
     let dir = temp("sqlite");
     let file = dir.join("data").join("sensores.db");
