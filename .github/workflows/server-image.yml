@@ -87,6 +87,7 @@ jobs:
           set -euo pipefail
           key_dir="$(mktemp -d)"
           openssl rand -base64 48 > "$key_dir/key"
+          chmod 755 "$key_dir"
           chmod 644 "$key_dir/key"
           docker run -d --name trama-smoke -p 8787:8787 \
             --read-only --tmpfs /tmp --volume trama-smoke-data:/data \
