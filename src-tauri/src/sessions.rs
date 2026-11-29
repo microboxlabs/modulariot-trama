@@ -3,7 +3,7 @@
 //! sessions also report what they do through hooks (`trama hook <event>`).
 
 use crate::apps::{self, AppId};
-use crate::mcp::channel::IDENTIFIER;
+use crate::mcp::channel::{self, HOST_PID_ENV, IDENTIFIER};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -228,6 +228,8 @@ pub fn launch_with(app: AppId, exe: &Path, dir: &Path, project_name: &str, promp
                 format!("mcp_servers.trama.command={}", json!(exe.to_string_lossy())),
                 "-c".into(),
                 "mcp_servers.trama.args=[\"mcp\"]".into(),
+                "-c".into(),
+                format!("mcp_servers.trama.env_vars=[\"{HOST_PID_ENV}\"]"),
             ]);
             model("--model", &mut args)?;
             for img in &o.images {
@@ -351,6 +353,7 @@ impl Sessions {
         cmd.env("COLORTERM", "truecolor");
         cmd.env("PATH", apps::child_path_for(&launch.program));
         cmd.env("TRAMA_PROJECT", project_id);
+        cmd.env(HOST_PID_ENV, std::process::id().to_string());
         let mut child = pty.slave.spawn_command(cmd).map_err(|e| format!("No se pudo iniciar: {e}"))?;
         drop(pty.slave);
         let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
@@ -506,8 +509,8 @@ fn forward(args: Value) {
     args["project"] = json!(std::env::var("TRAMA_PROJECT").ok());
     if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
         rt.block_on(async {
-            let call = crate::mcp::channel::Call { tool: "__hook".into(), args, client: "hook".into(), cwd: None };
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), crate::mcp::channel::send(crate::mcp::channel::read_endpoint(), call)).await;
+            let call = channel::Call { tool: "__hook".into(), args, client: "hook".into(), cwd: None };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), channel::send(call)).await;
         });
     }
 }

@@ -31,6 +31,9 @@ tauri-plugin-http = "2"
 tauri-plugin-oauth = "2"
 tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["net", "io-util", "io-std", "time", "sync", "macros", "rt-multi-thread"] }
+tempfile = "3"
+walkdir = "2"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 rmcp = { version = "=3.10.0", default-features = false, features = ["client", "server", "base64", "transport-io"] }

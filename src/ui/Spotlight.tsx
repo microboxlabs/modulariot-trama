@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BoardDoc } from "../board/document";
+import { isActiveBoard, type BoardDoc } from "../board/document";
 import type { Project } from "../projects/projects";
 import { createStorage } from "../storage/storage";
 import { FolderIcon, SearchIcon } from "./icons";
@@ -39,7 +39,7 @@ export function Spotlight({ projects, currentProject, currentBoard, onOpen, onCl
   const index = useMemo(() => groups.map(({ project, docs }) => ({
     project,
     folder: fold(project.name),
-    boards: (docs ?? []).map((saved) => {
+    boards: (docs ?? []).filter(isActiveBoard).map((saved) => {
       const board = currentProject === project.id && currentBoard?.id === saved.id ? currentBoard : saved;
       const notes = Object.values(board.nodes).flatMap((node) => typeof node.spec?.text === "string"
         ? [{ id: node.id, text: node.spec.text, key: fold(node.spec.text) }] : []);

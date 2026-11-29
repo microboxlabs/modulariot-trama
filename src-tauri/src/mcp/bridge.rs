@@ -25,7 +25,7 @@ pub struct Bridge {
 
 impl Bridge {
     pub fn to_app() -> Self {
-        Self::with_forward(Arc::new(|call| Box::pin(async move { channel::send(channel::read_endpoint(), call).await })))
+        Self::with_forward(Arc::new(|call| Box::pin(channel::send(call))))
     }
 
     pub fn with_forward(forward: Forward) -> Self {
