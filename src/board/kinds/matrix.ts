@@ -130,7 +130,7 @@ function take(g: Group, key: string): number {
 
 function release(m: MatrixModel, c: Cell) {
   const g = m.groups.find((x) => x.name === c.group);
-  if (g && g.slots[c.slot] === c.key) g.slots[c.slot] = null;
+  if (g?.slots[c.slot] === c.key) g.slots[c.slot] = null;
 }
 
 /** Drops cells whose exit ended, trims free slots at the end and empty groups. */
@@ -436,7 +436,7 @@ function liveIn(m: MatrixModel, g: Group): Cell[] {
   const out: Cell[] = [];
   for (const k of g.slots) {
     const c = k === null ? undefined : m.cells.get(k);
-    if (c && c.goneAt === null) out.push(c);
+    if (c?.goneAt === null) out.push(c);
   }
   return out;
 }
@@ -554,7 +554,7 @@ function cellAt(m: MatrixModel, L: Layout, p: { x: number; y: number }): Cell | 
     const col = Math.floor((p.x - b.x) / L.c);
     const key = b.group.slots[Math.floor((p.y - b.y) / L.c) * L.cols + col];
     const c = key ? m.cells.get(key) : undefined;
-    return c && c.goneAt === null ? c : null;
+    return c?.goneAt === null ? c : null;
   }
   return null;
 }

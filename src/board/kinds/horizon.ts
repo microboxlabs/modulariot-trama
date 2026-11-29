@@ -98,6 +98,31 @@ function kept(old: Lane | undefined, first: number, from: number): Point[] {
   return old.points.filter(([t]) => t >= from && t < first);
 }
 
+interface Extent {
+  lo: number;
+  hi: number;
+  peak: number;
+  lowest: number;
+  dropped: number;
+  negative: boolean;
+}
+
+/** The newest points of a series, oldest first, widening `e` to cover them. */
+function lanePoints(raw: ReadonlyMap<number, number>, e: Extent): Point[] {
+  const all = [...raw];
+  all.sort((a, b) => a[0] - b[0]);
+  e.dropped += Math.max(0, all.length - MAX_POINTS);
+  const points: Point[] = all.slice(-MAX_POINTS);
+  e.lo = Math.min(e.lo, points[0][0]);
+  e.hi = Math.max(e.hi, points.at(-1)![0]);
+  for (const [, v] of points) {
+    e.peak = Math.max(e.peak, Math.abs(v));
+    e.lowest = Math.min(e.lowest, v);
+    if (v < 0) e.negative = true;
+  }
+  return points;
+}
+
 function update(prev: HorizonModel | null, r: Reading, s: HorizonSpec, t: number): HorizonModel {
   const missing = missingColumn(r, [s.time, s.value, s.series]);
   if (missing) return empty(missing);
@@ -106,26 +131,13 @@ function update(prev: HorizonModel | null, r: Reading, s: HorizonSpec, t: number
   const byKey = collect(r, s);
   const order = orderKeys(byKey, s).slice(0, MAX_SERIES);
   const lanes = new Map<string, Lane>();
-  let lo = Infinity;
-  let hi = -Infinity;
-  let peak = 0;
-  let lowest = Infinity;
-  let dropped = 0;
-  let negative = false;
+  const e: Extent = { lo: Infinity, hi: -Infinity, peak: 0, lowest: Infinity, dropped: 0, negative: false };
   for (const key of order) {
-    const all = [...byKey.get(key)!].sort((a, b) => a[0] - b[0]);
-    dropped += Math.max(0, all.length - MAX_POINTS);
-    const points: Point[] = all.slice(-MAX_POINTS);
-    lo = Math.min(lo, points[0][0]);
-    hi = Math.max(hi, points.at(-1)![0]);
-    for (const [, v] of points) {
-      peak = Math.max(peak, Math.abs(v));
-      lowest = Math.min(lowest, v);
-      if (v < 0) negative = true;
-    }
+    const points = lanePoints(byKey.get(key)!, e);
     const before = fresh ? [] : kept(m.lanes.get(key), points[0][0], m.x.lo);
     lanes.set(key, { key, points: [...before, ...points], last: points.at(-1)! });
   }
+  const { lo, hi, peak, lowest, dropped, negative } = e;
   m.lanes = lanes;
   m.order = order;
   m.rows.set(order.map((k, y) => [k, { y }] as const), t);

@@ -93,7 +93,7 @@ function changes(list: Raw[], s: TimelineSpec): Raw[] {
   const out: Raw[] = [];
   for (const raw of list) {
     const prev = out.at(-1);
-    const same = prev && prev.end === null && raw.end === null && prev.text === raw.text && stateOf(prev, s) === stateOf(raw, s);
+    const same = prev?.end === null && raw.end === null && prev.text === raw.text && stateOf(prev, s) === stateOf(raw, s);
     if (!same) out.push(raw);
   }
   return out;
@@ -127,6 +127,21 @@ function knownIds(m: TimelineModel): Set<string> {
   return ids;
 }
 
+function groupByKey(raws: readonly Raw[]): Map<string, Raw[]> {
+  const byKey = new Map<string, Raw[]>();
+  for (const raw of raws) {
+    const list = byKey.get(raw.key);
+    if (list) list.push(raw);
+    else byKey.set(raw.key, [raw]);
+  }
+  return byKey;
+}
+
+/** Names that are not states get a categorical slot in order of appearance. */
+function slotNames(m: TimelineModel, lanes: readonly Lane[]) {
+  for (const lane of lanes) for (const sp of lane.spans) if (sp.text && !sp.state) m.colors.slot(sp.text);
+}
+
 function update(prev: TimelineModel | null, r: Reading, s: TimelineSpec, t: number): TimelineModel {
   const missing = missingColumn(r, [s.key, s.time, s.end, s.state, s.value]);
   if (missing) return empty(missing);
@@ -141,18 +156,13 @@ function update(prev: TimelineModel | null, r: Reading, s: TimelineSpec, t: numb
     m.lastBorn = t;
     return t;
   };
-  const byKey = new Map<string, Raw[]>();
-  for (const raw of raws) {
-    const list = byKey.get(raw.key);
-    if (list) list.push(raw);
-    else byKey.set(raw.key, [raw]);
-  }
+  const byKey = groupByKey(raws);
   const lanes = [...byKey].map(([key, list]): Lane => {
     const spans = spansOf(list, s, now, born);
     return { key, spans, current: spans.at(-1) ?? null };
   });
   const kept = orderLanes(lanes, s).slice(0, MAX_LANES);
-  for (const lane of kept) for (const sp of lane.spans) if (sp.text && !sp.state) m.colors.slot(sp.text);
+  slotNames(m, kept);
   m.lanes = new Map(kept.map((l) => [l.key, l]));
   m.order = kept.map((l) => l.key);
   m.rows.set(m.order.map((k, y) => [k, { y }] as const), t);
@@ -327,8 +337,7 @@ function tipLines(m: TimelineModel, s: TimelineSpec, sp: Span): TipLine[] {
   const name = sp.state ? STATE_LABEL[sp.state] : sp.text;
   if (sp.text || sp.state) lines.push({ label: "Estado", value: sp.text || name, color: colorOf(m, sp) });
   if (sp.value !== null) lines.push({ label: "Valor", value: withUnit(num(sp.value, m.decimals), s.unit) });
-  lines.push({ label: "Desde", value: full(new Date(sp.start)) });
-  lines.push({ label: "Hasta", value: sp.open ? "ahora" : full(new Date(sp.end)) });
+  lines.push({ label: "Desde", value: full(new Date(sp.start)) }, { label: "Hasta", value: sp.open ? "ahora" : full(new Date(sp.end)) });
   if (sp.end > sp.start) lines.push({ label: "Duración", value: duration(sp.end - sp.start) });
   return lines;
 }

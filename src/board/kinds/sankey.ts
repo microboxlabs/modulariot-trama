@@ -309,7 +309,7 @@ function columnsOf(m: SankeyModel): number[] {
 function labelRoom(cols: number[], box: Box, n: Mark<NodeV>, left: boolean): number {
   const w = n.v.x1 - n.v.x0;
   if (left) {
-    const prev = cols.filter((c) => c < Math.round(n.to.x0) - 1).at(-1);
+    const prev = cols.findLast((c) => c < Math.round(n.to.x0) - 1);
     return prev === undefined ? n.v.x0 - box.x - 6 : (n.v.x0 - prev - w) / 2 - 6;
   }
   const next = cols.find((c) => c > Math.round(n.to.x0) + 1);

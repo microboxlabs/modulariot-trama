@@ -198,7 +198,7 @@ function capped(byKey: Map<string, Fix[]>, s: MapSpec): [string, Fix[]][] {
     const st = stateOf(f.at(-1)!.row, s.value ? toNumber(f.at(-1)!.row[s.value]) : null, s).state;
     return st ? SEVERITY[st] : 0;
   };
-  return list.sort((a, b) => rank(b) - rank(a) || a[0].localeCompare(b[0])).slice(0, MAX_UNITS);
+  return list.toSorted((a, b) => rank(b) - rank(a) || a[0].localeCompare(b[0])).slice(0, MAX_UNITS);
 }
 
 /** Target extent: refits only when units leave the shown area or gather in a much smaller part of it. */
@@ -528,8 +528,8 @@ function scaleBar(ctx: CanvasRenderingContext2D, p: GeoProjection, box: Box, f: 
   const b = p.invert?.([x0 + box.w * 0.25, y]);
   if (!a || !b) return;
   const km = geoDistance(a, b) * 6371;
-  if (!(km > 0)) return;
-  const nice = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].filter((d) => d <= km).at(-1) ?? km;
+  if (Number.isNaN(km) || km <= 0) return;
+  const nice = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].findLast((d) => d <= km) ?? km;
   const w = (box.w * 0.25 * nice) / km;
   ctx.globalAlpha = 1;
   ctx.strokeStyle = THEME.faint;
