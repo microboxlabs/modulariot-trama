@@ -1,0 +1,50 @@
+name: Publish desktop update
+
+# Runs when the owner publishes a draft desktop release. Until vars.TRAMA_UPDATES_TARGET is set
+# it does nothing, and installed apps keep the version they have.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish again, e.g. desktop-v0.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: vars.TRAMA_UPDATES_TARGET != '' && startsWith(github.event.release.tag_name || inputs.tag, 'desktop-v')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TARGET: ${{ vars.TRAMA_UPDATES_TARGET }}
+    steps:
+      - name: Download the release files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir updates
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D updates \
+            -p 'Trama_*' -p latest.json -p SHA256SUMS.txt
+          (cd updates && shasum -a 256 -c SHA256SUMS.txt)
+          test -f updates/latest.json
+
+      - name: Publish to a public releases repository
+        if: startsWith(vars.TRAMA_UPDATES_TARGET, 'github:')
+        env:
+          GH_TOKEN: ${{ secrets.TRAMA_UPDATES_TOKEN }}
+        run: |
+          repo="${TARGET#github:}"
+          gh release view "$TAG" -R "$repo" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$repo" --title "Trama ${TAG#desktop-v}" --notes "Trama ${TAG#desktop-v} para macOS." --latest
+          gh release upload "$TAG" -R "$repo" updates/* --clobber
+
+      - name: Refuse an unknown target
+        if: ${{ !startsWith(vars.TRAMA_UPDATES_TARGET, 'github:') }}
+        run: |
+          echo "::error::TRAMA_UPDATES_TARGET=$TARGET is not supported. See RELEASING.md, section Update hosting."
+          exit 1
