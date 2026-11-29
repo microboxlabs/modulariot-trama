@@ -1,30 +1,15 @@
 import { forceCollide, forceSimulation, forceX, forceY, type Simulation, type SimulationNodeDatum } from "d3-force";
 import { interpolateRgb } from "d3-interpolate";
 import { scaleLinear } from "d3-scale";
-import { z } from "zod";
 import type { Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { rulesSchema, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type Rule, type State } from "./color";
+import { STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type Rule, type State } from "./color";
 import { cornerNote, farTitle, fit, font, legend, message, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { compact, full, num, withUnit } from "./format";
 import { detail, Glide, progress } from "./marks";
 import { decimalsIn, latestByKey, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
-
-const spec = z.strictObject({
-  key: z.string().min(1),
-  value: z.string().min(1),
-  time: z.string().min(1).nullable().default(null),
-  state: z.string().min(1).nullable().default(null),
-  label: z.string().max(80).default(""),
-  unit: z.string().max(16).default(""),
-  decimals: z.number().int().min(0).max(6).nullable().default(null),
-  rules: rulesSchema,
-  min: z.number().nullable().default(null),
-  max: z.number().nullable().default(null),
-});
-
-export type BeeswarmSpec = z.output<typeof spec>;
+import { info, type BeeswarmSpec } from "./beeswarm.info";
 
 interface Dot extends SimulationNodeDatum {
   key: string;
@@ -479,10 +464,9 @@ const SAMPLE_RULES: Rule[] = [
 ];
 
 export const kind: LiveKind<BeeswarmSpec, BeeswarmModel> = {
-  id: "beeswarm",
-  label: "Enjambre",
-  category: "Estado",
-  description: "Un punto por elemento sobre su valor; se ve quién está fuera de rango ahora",
+  ...info,
+  update,
+  draw,
   sample: (step = 0) => ({
     reading: sampleReading(
       Array.from({ length: 60 }, (_, u) => {
@@ -493,26 +477,11 @@ export const kind: LiveKind<BeeswarmSpec, BeeswarmModel> = {
     ),
     spec: { key: "unidad", value: "temperatura", time: null, state: null, label: "Temperatura por unidad", unit: "°C", decimals: 1, rules: SAMPLE_RULES, min: null, max: null },
   }),
-  icon: "M2 13.5h12M4 10.5h.01M6.5 9h.01M6.5 11.5h.01M9 10h.01M9 7.5h.01M11.5 10.5h.01M13 8h.01",
-  roles: [
-    { id: "key", label: "Elemento", type: "text", required: true },
-    { id: "value", label: "Valor", type: "number", required: true },
-    { id: "time", label: "Tiempo", type: "time", required: false },
-    { id: "state", label: "Estado", type: "text", required: false, auto: true },
-  ],
-  options: [
-    { id: "min", label: "Mínimo del eje", type: "number", min: -1e12, max: 1e12 },
-    { id: "max", label: "Máximo del eje", type: "number", min: -1e12, max: 1e12 },
-  ],
-  schema: spec,
-  migrate: (raw) => raw,
-  size: { w: 520, h: 260 },
-  title: (s) => s.label || s.value,
-  update,
-  draw,
   hit(m, s, f, p) {
     if (m.missing || detail(f) === "far") return null;
     return hoveredDot(m, m.box ?? nearBox(m, s, f), p)?.key ?? null;
   },
   summary,
 };
+
+export type { BeeswarmSpec };

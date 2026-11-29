@@ -1,5 +1,6 @@
 import { timer, type Timer } from "d3-timer";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { onKindLoaded } from "../../board/kinds";
 import { THEME, THEME_EVENT } from "../../theme";
 import { Gallery, shownItems, type GalleryItem } from "../connections/Gallery";
 import { Modal } from "../Modal";
@@ -109,7 +110,9 @@ function Preview({ entry }: Readonly<{ entry: PaletteEntry }>) {
     cell.addEventListener("focus", play);
     cell.addEventListener("blur", pause);
     window.addEventListener(THEME_EVENT, again);
+    const offKinds = onKindLoaded(again);
     return () => {
+      offKinds();
       stop();
       pause();
       cell.removeEventListener("pointerenter", play);

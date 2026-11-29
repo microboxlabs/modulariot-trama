@@ -1,5 +1,4 @@
 import { sankey as d3Sankey, sankeyJustify, sankeyLeft, type SankeyGraph } from "d3-sankey";
-import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, withAlpha } from "./color";
@@ -8,19 +7,7 @@ import { compact, num, pct, withUnit } from "./format";
 import { detail, Marks, type Mark } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
-
-const spec = z.strictObject({
-  source: z.string().min(1),
-  target: z.string().min(1),
-  value: z.string().min(1),
-  label: z.string().max(80).default(""),
-  unit: z.string().max(16).default(""),
-  decimals: z.number().int().min(0).max(6).nullable().default(null),
-  particles: z.boolean().default(true),
-  align: z.enum(["justify", "left"]).default("justify"),
-});
-
-export type SankeySpec = z.output<typeof spec>;
+import { info, type SankeySpec } from "./sankey.info";
 
 export interface Flow {
   source: string;
@@ -496,30 +483,13 @@ function sampleRowsAt(step: number) {
 }
 
 export const kind: LiveKind<SankeySpec, SankeyModel> = {
-  id: "sankey",
-  label: "Flujo",
-  category: "Flujos y relaciones",
-  description: "Volúmenes que pasan entre etapas; los enlaces engrosan y los nodos se reordenan con cada lectura",
+  ...info,
+  update,
+  draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { source: "origen", target: "destino", value: "pedidos", label: "Pedidos por canal y bodega", unit: "", decimals: null, particles: true, align: "justify" },
   }),
-  icon: "M2 4h2.5c4 0 4 8 8 8H14M2 4h2.5c4 0 4-1 8-1H14M1.5 2.5v3M14.5 1.5v3M14.5 10.5v3",
-  roles: [
-    { id: "source", label: "Origen", type: "text", required: true },
-    { id: "target", label: "Destino", type: "text", required: true },
-    { id: "value", label: "Valor", type: "number", required: true },
-  ],
-  options: [
-    { id: "particles", label: "Partículas al llegar cada lectura", type: "boolean" },
-    { id: "align", label: "Alineación", type: "choice", choices: [{ value: "justify", label: "Finales a la derecha" }, { value: "left", label: "Por etapa desde la izquierda" }] },
-  ],
-  schema: spec,
-  migrate: (raw) => raw,
-  size: { w: 560, h: 340 },
-  title: (s) => s.label || `${s.source} → ${s.target}`,
-  update,
-  draw,
   hit(m, s, f, p) {
     const ctx = measureCtx();
     if (ctx && !m.missing) layout(m, s, boxOf(ctx, s, f));
@@ -536,3 +506,5 @@ export const kind: LiveKind<SankeySpec, SankeyModel> = {
     return `${name}: ${m.nodes.size} nodos, ${m.flows.length} enlaces, total ${total}; mayores: ${top.join(", ")}${omitted}.`;
   },
 };
+
+export type { SankeySpec };

@@ -1,28 +1,95 @@
 import type { z } from "zod";
 import { detectRoles, type Reading } from "../../live/data";
-import { kind as beeswarm } from "./beeswarm";
-import { kind as graph } from "./graph";
+import { info as beeswarm } from "./beeswarm.info";
+import { info as graph } from "./graph.info";
 import { kind as heatmap } from "./heatmap";
 import { kind as indicator } from "./indicator";
 import { kind as ranking } from "./ranking";
-import { kind as sankey } from "./sankey";
+import { info as sankey } from "./sankey.info";
 import { kind as stream } from "./stream";
 import { kind as table } from "./table";
 import { kind as timeseries } from "./timeseries";
-import { kind as treemap } from "./treemap";
-import type { LiveKind } from "./types";
+import { info as treemap } from "./treemap.info";
+import type { KindInfo, LiveKind } from "./types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyKind = LiveKind<any, any>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyInfo = KindInfo<any>;
+
+interface Slot {
+  info: AnyInfo;
+  impl?: AnyKind;
+  load?: () => Promise<{ kind: AnyKind }>;
+  pending?: Promise<AnyKind | undefined>;
+  failed?: boolean;
+}
+
+const eager = (k: AnyKind): Slot => ({ info: k, impl: k });
+const lazy = (info: AnyInfo, load: () => Promise<{ kind: AnyKind }>): Slot => ({ info, load });
+
+const SLOTS: Slot[] = [
+  eager(timeseries),
+  eager(heatmap),
+  eager(indicator),
+  eager(ranking),
+  lazy(beeswarm, () => import("./beeswarm")),
+  eager(stream),
+  lazy(treemap, () => import("./treemap")),
+  lazy(sankey, () => import("./sankey")),
+  lazy(graph, () => import("./graph")),
+  eager(table),
+];
+const byId = new Map(SLOTS.map((s) => [s.info.id, s]));
+const listeners = new Set<() => void>();
 
 /** Every view kind a live node can take. A new kind is one module and one entry here. */
-export const KINDS: AnyKind[] = [timeseries, heatmap, indicator, ranking, beeswarm, stream, treemap, sankey, graph, table];
+export const KINDS: AnyInfo[] = SLOTS.map((s) => s.info);
 
-export const kindOf = (id: string): AnyKind | undefined => KINDS.find((k) => k.id === id);
+export const kindOf = (id: string): AnyInfo | undefined => byId.get(id)?.info;
+
+/** Loads the drawing code of a kind; resolves to undefined for unknown kinds or a failed load. */
+export function loadKind(id: string): Promise<AnyKind | undefined> {
+  const s = byId.get(id);
+  if (!s) return Promise.resolve(undefined);
+  if (s.impl) return Promise.resolve(s.impl);
+  s.pending ??= s.load!().then(
+    (m) => {
+      s.impl = m.kind;
+      for (const fn of listeners) fn();
+      return s.impl;
+    },
+    (e: unknown) => {
+      console.warn(`view kind ${id}:`, e);
+      s.failed = true;
+      for (const fn of listeners) fn();
+      return undefined;
+    },
+  );
+  return s.pending;
+}
+
+/** The drawing code of a kind when it has loaded; otherwise starts loading it and returns undefined. */
+export function implOf(id: string): AnyKind | undefined {
+  const s = byId.get(id);
+  if (s && !s.impl && !s.failed) void loadKind(id);
+  return s?.impl;
+}
+
+/** True when the drawing code of a kind could not load. */
+export const kindFailed = (id: string) => !!byId.get(id)?.failed;
+
+/** Calls `fn` each time a kind finishes loading; returns the unsubscribe. */
+export function onKindLoaded(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export const loadAllKinds = () => Promise.all(KINDS.map((k) => loadKind(k.id)));
 
 export type SpecResult = { spec: Record<string, unknown> } | { problem: string };
 
-export const keysOf = (k: AnyKind) => Object.keys((k.schema as unknown as z.ZodObject).shape);
+export const keysOf = (k: AnyInfo) => Object.keys((k.schema as unknown as z.ZodObject).shape);
 
 function problemOf(error: z.ZodError): string {
   return error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
@@ -53,4 +120,4 @@ export function mapSpec(from: Record<string, unknown>, toKind: string, reading?:
   return parseSpec(toKind, kept);
 }
 
-export type { AnyKind };
+export type { AnyInfo, AnyKind };

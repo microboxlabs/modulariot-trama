@@ -3,7 +3,7 @@ import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveView, type Rect } from "./document";
 import { drawLive, lodAt, syncEntry, type LiveEntry } from "./live";
-import { kindOf } from "./kinds";
+import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
 import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
@@ -269,6 +269,10 @@ export class BoardView {
     window.addEventListener(THEME_EVENT, () => this.invalidate(), { signal: this.abort.signal });
     const offLogo = onLogoLoad(() => this.invalidate());
     this.abort.signal.addEventListener("abort", offLogo);
+    const offKinds = onKindLoaded(() => this.invalidate());
+    this.abort.signal.addEventListener("abort", offKinds);
+    const idle = setTimeout(() => void loadAllKinds(), 2500);
+    this.abort.signal.addEventListener("abort", () => clearTimeout(idle));
     this.agents = new AgentLayer(
       {
         rectOf: (id) => this.rectOf(id),
@@ -1040,12 +1044,13 @@ export class BoardView {
 
   private wheel(e: WheelEvent) {
     e.preventDefault();
-    this.manualCamera();
-    this.lastInput = now();
-    const p = this.local(e);
     let lines = 1;
     if (e.deltaMode === 1) lines = 33;
     else if (e.deltaMode === 2) lines = this.h;
+    if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && this.scrollLive(e.deltaY * lines)) return;
+    this.manualCamera();
+    this.lastInput = now();
+    const p = this.local(e);
     const trackpad = e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
     if (e.ctrlKey || e.metaKey) {
       this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * lines * 0.0105));
@@ -1434,6 +1439,16 @@ export class BoardView {
     const p = { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p };
     const frame = { w: n.w, h: n.h, body: { x: 0, y: 32, w: n.w, h: n.h - 32 }, px: 1 / this.cam.k, lod: "near" as const, t: now(), dt: 0, reduced: this.reduced, hover: p };
     return { n, e: e as Required<Pick<LiveEntry, "kind" | "spec">> & LiveEntry, p, frame };
+  }
+
+  /** Scrolls the hovered live node's content when its kind scrolls; false when the board should move instead. */
+  private scrollLive(dy: number): boolean {
+    const lf = this.hovered ? this.liveFrame(this.hovered) : null;
+    if (!lf?.e.kind.scroll || this.gesture.kind !== "none") return false;
+    if (!lf.e.kind.scroll(lf.e.model, lf.e.spec, lf.frame, dy / this.cam.k)) return false;
+    this.lastInput = now();
+    this.invalidate();
+    return true;
   }
 
   private clickLive(id: string) {
