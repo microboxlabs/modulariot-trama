@@ -17,14 +17,14 @@ interface Props {
 const ALL = "all:";
 
 /** Points one query, or every query that named the same missing connection, at `to`, as one step. */
-export function pointQueries(store: BoardStore, queryId: string, to: string, everyone: boolean) {
+export function pointQueries(store: BoardStore, queryId: string, to: string, everyone: boolean, known: readonly Connection[] | null) {
   const from = store.get().queries[queryId]?.connectionId;
   store.edit((d) => {
     for (const [id, q] of Object.entries(d.queries)) {
       if (id === queryId || (everyone && q.connectionId === from)) q.connectionId = to;
     }
   });
-  rememberConnection(to);
+  rememberConnection(to, known);
 }
 
 /**
@@ -39,7 +39,7 @@ export function ConnectionPicker({ store, live, queryId, query, options, compact
   const onChange = (value: string) => {
     if (!value) return;
     const everyone = value.startsWith(ALL);
-    pointQueries(store, queryId, everyone ? value.slice(ALL.length) : value, everyone);
+    pointQueries(store, queryId, everyone ? value.slice(ALL.length) : value, everyone, known);
   };
 
   return (

@@ -113,8 +113,14 @@ function Preview({ entry }: Readonly<{ entry: PaletteEntry }>) {
       window.removeEventListener(THEME_EVENT, again);
     };
   }, [entry]);
-  return <canvas ref={ref} className="palette-preview" style={{ width: PREVIEW.w, height: PREVIEW.h }} aria-hidden="true" />;
+  return (
+    <span className="palette-preview" aria-hidden="true">
+      <canvas ref={ref} style={{ width: PREVIEW.w, height: PREVIEW.h }} />
+    </span>
+  );
 }
+
+const markOf = (e: PaletteEntry) => () => <Preview entry={e} />;
 
 /** Why the palette opened: views for one query node, or anything for a place on the board. */
 export interface PaletteState {
@@ -136,7 +142,7 @@ export function ComponentPalette({ request, onPick, onClose }: Readonly<Props>) 
   const search = useRef<HTMLInputElement>(null);
   const entries = useMemo(() => grouped(PALETTE.filter((e) => !request.viewsOnly || e.view)), [request.viewsOnly]);
   const items = useMemo<GalleryItem[]>(
-    () => entries.map((e) => ({ id: e.id, label: e.label, blurb: e.description, keywords: `${e.keywords} ${e.category}`, available: true, group: e.category, mark: () => <Preview entry={e} /> })),
+    () => entries.map((e) => ({ id: e.id, label: e.label, blurb: e.description, keywords: `${e.keywords} ${e.category}`, available: true, group: e.category, mark: markOf(e) })),
     [entries],
   );
   const pick = (id: string) => {

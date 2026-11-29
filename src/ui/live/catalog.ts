@@ -21,17 +21,24 @@ export async function operationsOf(server: Pick<DashboardServer, "listOperations
   return list.map((o) => ({ id: o.id, kind: o.kind, name: o.name, statement: o.statement, path: o.path, parameters: o.parameters }));
 }
 
+/** Connection ids as the dashboard server makes them; anything else in storage is ignored. */
+const CONNECTION_ID = /^[\w.:-]{1,128}$/;
+
 export function lastConnection(): string | null {
   try {
-    return localStorage.getItem(LAST);
+    const id = localStorage.getItem(LAST);
+    return id && CONNECTION_ID.test(id) ? id : null;
   } catch {
     return null;
   }
 }
 
-export function rememberConnection(id: string) {
+/** Remembers a connection of `known` as the default for new queries; other ids are not stored. */
+export function rememberConnection(id: string, known: readonly Connection[] | null) {
+  const c = known?.find((x) => x.id === id);
+  if (!c || !CONNECTION_ID.test(c.id)) return;
   try {
-    localStorage.setItem(LAST, id);
+    localStorage.setItem(LAST, c.id);
   } catch {
     // Private windows refuse storage; the choice is only a default.
   }
