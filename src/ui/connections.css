@@ -45,3 +45,30 @@
 .conn-buttons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .conn-delete { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: 12px; color: var(--muted); }
 .link.conn-danger { color: var(--danger); }
+
+.conn-ops { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.conn-op { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--panel); }
+.conn-op-head { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: start; }
+.conn-op-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+.conn-run { display: flex; flex-direction: column; gap: 8px; }
+.conn-run input, .conn-param input, .conn-param select {
+  width: 100%; min-width: 0; padding: 6px 9px; border: 0; border-radius: 8px; outline: 0;
+  background: var(--canvas); color: var(--ink); box-shadow: inset 0 0 0 1px var(--lineStrong);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; user-select: text; -webkit-user-select: text;
+}
+.conn-param select { font: 12.5px var(--font); }
+.conn-run input:focus, .conn-param input:focus, .conn-param select:focus { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
+.conn-param { display: grid; grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1.2fr) auto auto; gap: 6px; align-items: center; }
+.conn-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.conn-check input { width: auto; accent-color: var(--ink); }
+.conn-op-editor { box-shadow: 0 0 0 1px var(--lineStrong); }
+.conn-preview { display: flex; flex-direction: column; gap: 6px; }
+.conn-preview-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.conn-table-wrap { max-height: 280px; overflow: auto; border-radius: 8px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.conn-table { border-collapse: collapse; width: max-content; min-width: 100%; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); user-select: text; -webkit-user-select: text; }
+.conn-table th, .conn-table td { padding: 5px 10px; text-align: left; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); }
+.conn-table th { position: sticky; top: 0; background: var(--panel); font-weight: 600; color: var(--muted); }
+.conn-table tr:last-child td { border-bottom: 0; }
+.conn-table td.empty { color: var(--faint); }
+.secondary.small.on { background: var(--active); }
+@media (max-width: 640px) { .conn-param { grid-template-columns: 1fr 1fr; } }

@@ -10,6 +10,7 @@ import {
   type CredentialKind,
   type DataSourceKind,
 } from "../dashboard/server";
+import { Operations } from "./Operations";
 import "./connections.css";
 
 export const PlugIcon = () => (
@@ -126,6 +127,7 @@ function withTest(c: Connection, t: ConnectionTest): Connection {
 function Row({ c, onEdit, onTested }: { c: Connection; onEdit: () => void; onTested: (t: ConnectionTest) => void }) {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ops, setOps] = useState(false);
   const status = STATUS[c.status];
   const test = () => {
     setTesting(true);
@@ -157,7 +159,11 @@ function Row({ c, onEdit, onTested }: { c: Connection; onEdit: () => void; onTes
         <button className="secondary small" onClick={onEdit}>
           {c.status === "missing_credential" ? "Agregar credencial" : "Editar"}
         </button>
+        <button className={ops ? "secondary small on" : "secondary small"} aria-expanded={ops} onClick={() => setOps(!ops)}>
+          Operaciones
+        </button>
       </div>
+      {ops && <Operations connection={c} />}
     </section>
   );
 }
