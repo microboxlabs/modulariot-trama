@@ -10,6 +10,7 @@ use crate::error::{Error, ErrorKind, Result, Stage};
 use crate::oauth::{self, TokenCache};
 use crate::operations::{self, Operation, OperationInput, OperationKind};
 use crate::parse::is_operation_id;
+use crate::net::{check_host, url_host, AddressPolicy, PolicyResolver};
 use crate::pool::{PoolState, Pools};
 use crate::registry::{self, TestKind};
 use crate::run::{self, QueryResult, RunLimits, MAX_CONCURRENT};
@@ -80,6 +81,7 @@ pub struct Store {
     schemas: Mutex<HashMap<(String, String), (Instant, Arc<Schema>)>>,
     schema_caps: Caps,
     pools: Pools,
+    policy: Option<AddressPolicy>,
 }
 
 pub const SCHEMA_TTL: Duration = Duration::from_secs(600);
@@ -207,7 +209,51 @@ impl Store {
             schemas: Mutex::default(),
             schema_caps: Caps::default(),
             pools: Pools::default(),
+            policy: None,
         })
+    }
+
+    /// Connects only to addresses `policy` allows, and refuses SQLite files and
+    /// CA certificate paths, which name files of this computer. For a store
+    /// that runs connections other people uploaded.
+    pub fn restrict(&mut self, policy: AddressPolicy) -> Result<()> {
+        self.http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(PolicyResolver(policy.clone())))
+            .build()
+            .map_err(|e| Error::new(ErrorKind::Storage, format!("HTTP client: {e}")))?;
+        self.policy = Some(policy);
+        Ok(())
+    }
+
+    /// Runs the store starts at once across all connections; `MAX_CONCURRENT` by default.
+    pub fn set_max_running(&mut self, runs: usize) {
+        self.running = Semaphore::new(runs.max(1));
+    }
+
+    async fn check_reach(&self, ds: &DataSource, cred: Option<&(String, CredentialInput)>, timeout: Duration) -> Result<()> {
+        let Some(policy) = &self.policy else { return Ok(()) };
+        let mut hosts = Vec::new();
+        match ds.kind {
+            DataSourceKind::Sqlite => return Err(Error::new(ErrorKind::Unsupported, "SQLite files cannot be opened here").at(Stage::Config)),
+            DataSourceKind::Postgrest => hosts.extend(url_host(&ds.target)),
+            _ => {
+                if let Some(ep) = ds.endpoint() {
+                    if ep.ca_cert.is_some() {
+                        return Err(Error::invalid("A CA certificate path cannot be read here").at(Stage::Config));
+                    }
+                    hosts.push((ep.host, ep.port));
+                }
+            }
+        }
+        if let Some((_, CredentialInput::OAuth2ClientCredentials { token_url, .. })) = cred {
+            hosts.extend(url_host(token_url));
+        }
+        for (host, port) in hosts {
+            check_host(policy, &host, port, timeout).await?;
+        }
+        Ok(())
     }
 
     pub fn set_test_timeout(&mut self, timeout: Duration) {
@@ -521,6 +567,7 @@ impl Store {
 
     /// Connects and runs `st`, or only checks the connection when `None`.
     async fn execute(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: Option<(&OperationInput, &Value)>, limits: RunLimits) -> Result<QueryResult> {
+        self.check_reach(ds, cred, limits.timeout).await?;
         match ds.kind {
             DataSourceKind::Postgrest => {
                 let auth = match cred {
@@ -635,6 +682,9 @@ impl Store {
             return ConnectionTest::not_testable("This kind of credential needs a client this connection type does not use");
         }
         let limits = RunLimits { timeout: self.test_timeout, ..RunLimits::default() };
+        if let Err(e) = self.check_reach(ds, cred, limits.timeout).await {
+            return ConnectionTest::failed(&e);
+        }
         if ds.kind == DataSourceKind::Mapbox {
             if let Some(Err(e)) = cred.map(|(_, input)| crate::mapbox::check(input)) {
                 return ConnectionTest::failed(&e);
@@ -896,6 +946,7 @@ impl Store {
             if !ds.is_active {
                 return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
             }
+            self.check_reach(&ds, None, schema::SCHEMA_TIMEOUT).await?;
             let rows = schema::rows_wanted(caps);
             let catalog = if ds.kind == DataSourceKind::Sqlite {
                 let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
@@ -1021,6 +1072,35 @@ mod tests {
         let draft = s.test_draft("a", &json!({ "name": "Mapas", "type": "MAPBOX", "isActive": true }), &key("sk.secret-0123456789")).await.unwrap();
         assert!(!draft.success && draft.message.contains("sk."), "{draft:?}");
         assert!(!draft.message.contains("secret-0123456789"));
+    }
+
+    #[tokio::test]
+    async fn a_restricted_store_refuses_local_files_and_refused_addresses() {
+        let mut s = store();
+        s.restrict(Arc::new(crate::net::is_public)).unwrap();
+        async fn run(s: &Store, id: String) -> Result<QueryResult> {
+            s.run_query("a", &id, &json!({ "kind": "SQL", "statement": "select 1" }), &json!({}), RunLimits::default(), &Actor::person()).await
+        }
+        s.put_credential("a", "login", &json!({ "kind": "USERNAME_PASSWORD", "username": "u", "password": "pw-0123456789" }), &me()).unwrap();
+        let pg = |host: &str, extra: Value| {
+            let mut settings = json!({ "host": host, "database": "v", "tls": "disable" });
+            settings.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            json!({ "name": "Ventas", "type": "POSTGRESQL", "isActive": true, "credentialRef": "login", "settings": settings })
+        };
+        let local = s.create_datasource("a", &pg("127.0.0.1", json!({})), &me()).unwrap();
+        let e = run(&s, local.id).await.unwrap_err();
+        assert_eq!((e.kind, e.stage), (ErrorKind::Invalid, Some(Stage::Dns)), "{e:?}");
+        let named = s.create_datasource("a", &pg("localhost", json!({})), &me()).unwrap();
+        assert_eq!(run(&s, named.id).await.unwrap_err().stage, Some(Stage::Dns));
+        let file = std::env::temp_dir().join(format!("restricted-{}.db", std::process::id()));
+        rusqlite::Connection::open(&file).unwrap();
+        let lite = s.create_datasource("a", &json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": file.to_str().unwrap() } }), &me()).unwrap();
+        assert_eq!(run(&s, lite.id).await.unwrap_err().kind, ErrorKind::Unsupported);
+        let _ = std::fs::remove_file(&file);
+        let rest = s.create_datasource("a", &json!({ "name": "Api", "type": "POSTGREST", "isActive": true, "target": "http://127.0.0.1:9/" }), &me()).unwrap();
+        let q = json!({ "kind": "HTTP_GET", "path": "x" });
+        let e = s.run_query("a", &rest.id, &q, &json!({}), RunLimits::default(), &me()).await.unwrap_err();
+        assert_eq!(e.stage, Some(Stage::Dns), "{e:?}");
     }
 
     #[test]

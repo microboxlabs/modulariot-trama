@@ -9,7 +9,7 @@ pub mod credentials;
 pub mod datasources;
 mod error;
 pub mod mapbox;
-mod net;
+pub mod net;
 mod oauth;
 pub mod operations;
 mod parse;
