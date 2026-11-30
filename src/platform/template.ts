@@ -8,23 +8,79 @@ export const GEO_TEMPLATE_ID = "plantilla-vista-geografica";
 export const POSITIONS_PATH = "control-tower/map/positions";
 export const SIGNAL_PATH = "control-tower/map/assets/{unidad}/signal";
 
-/** symptoms_condition: 0 stable, 1 under observation, 2 compromised, 3 critical, 4 code black. */
+/** symptoms_condition with the platform's names: 0 stable, 1 under observation, 2 compromised, 3 critical, 4 code black. */
 export const CONDITION_RULES = [
-  { min: 0, max: 1, state: "ok" },
-  { min: 1, max: 2, state: "aviso" },
-  { min: 2, max: null, state: "critico" },
+  { min: 0, max: 1, state: "ok", label: "Estable" },
+  { min: 1, max: 2, state: "aviso", label: "En observación" },
+  { min: 2, max: 3, state: "aviso", label: "Condición comprometida" },
+  { min: 3, max: 4, state: "critico", label: "Condición crítica" },
+  { min: 4, max: null, state: "critico", label: "Código negro" },
 ] as const;
 
-/** The platform greys a pin whose signal is lost or whose engine is off. */
-export const INACTIVE = [
-  { column: "signal.state", values: ["offline"], label: "Sin señal" },
-  { column: "sensors.engine_status", values: ["false"], label: "Motor apagado" },
+/**
+ * The platform's pin: colour from speed_limit_condition, badge from symptoms_condition. Its web app
+ * derives lost_signal (signal.state offline at the newest frame) and engine_off (sensors.engine_status,
+ * else engine_status, reads false, 0 or off) from the positions answer; these flags do the same.
+ */
+export const MARKER = {
+  style: "modulariot",
+  speed: "speed_limit_condition",
+  condition: "symptoms_condition",
+  lostSignal: { column: "signal.state", values: ["offline"], label: "Sin señal", newest: "signal.last_frame_at", since: "signal.offline_since" },
+  engineOff: { column: "sensors.engine_status", fallback: ["engine_status"], values: ["false", "0", "off"], label: "Motor apagado" },
+} as const;
+
+/** The platform's English symptom names in its Spanish strings. */
+const SYMPTOM_NAMES: [string, string][] = [
+  ["Continuous drive check", "Conducción máxima continua"],
+  ["Route Deviation", "Desviación de ruta"],
+  ["Off Hours Driving", "Conducción fuera de horario"],
+  ["Speed Limit Standard", "Exceso de límite de velocidad"],
+  ["Double Driver Rotation Check", "Validación cambio doble conductor"],
+  ["Risk Zone Stop", "Detención en zona de riesgo"],
+  ["Lost Signal", "Perdida de reportabilidad GPS"],
+  ["Speed Limit", "Exceso de límite de velocidad"],
+  ["Check Load Securing Absence", "Ausencia de Amarre y Sujeción"],
+  ["Continuous resting check", "Incumplimiento de descanso nocturno"],
+  ["Night Risk Stay", "Pernoctación en zona de riesgo"],
+  ["Night Driving", "Conducción nocturna"],
+  ["Bad Sign", "Mala señal"],
+  ["Speed Limit Custom", "Exceso de límite de velocidad"],
+  ["Deviation_Eta_Late", "Plan de Ruta Atrasado"],
+  ["Deviation_Eta_Early", "Plan de Ruta Adelantado"],
+  ["Fatigue And Drowsiness", "Fatiga y Somnolencia"],
+  ["Fatigue And Drowsiness Sensor", "Sensor de Fatiga y Somnolencia"],
 ];
 
-/** What the platform's pin popup shows that the positions answer has. */
-export const POPUP_COLUMNS = ["trip_id", "timestamp", "signal.state", "signal.offline_since", "symptoms_condition", "associate_symptoms", "speed", "speed_limit", "speed_limit_zone", "telcom_gps_provider"];
+/** The platform's pin popup, in its order and words. */
+export const POPUP_COLUMNS = ["asset_id", "timestamp", "trip_id", "engine_status", "signal.state", "symptoms_condition", "associate_symptoms", "speed", "speed_limit", "speed_limit_source", "gps_provider"];
 
-const TABLE_COLUMNS = ["asset_id", "timestamp", "speed", "signal.state", "symptoms_condition", "trip_id", "driver_name", "carrier_name", "telcom_gps_provider"];
+const SIGNAL_STATES = [
+  { value: "online", text: "Con señal", state: "ok" },
+  { value: "offline", text: "Sin señal", state: "inactivo" },
+  { value: "unknown", text: "Sin datos del detector" },
+] as const;
+
+export const POPUP_FIELDS = [
+  { column: "asset_id", label: "Patente" },
+  { column: "timestamp", label: "Fecha y hora", format: "datetime" },
+  { column: "trip_id", label: "Viaje" },
+  { column: "engine_status", label: "Motor", values: [{ value: "off", text: "Motor apagado", state: "inactivo" }, { value: "false", text: "Motor apagado", state: "inactivo" }, { value: "0", text: "Motor apagado", state: "inactivo" }, { value: "on", text: "" }, { value: "true", text: "" }, { value: "1", text: "" }] },
+  { column: "signal.state", label: "Estado de señal", with: "signal.offline_since", values: [{ value: "offline", text: "Sin señal", state: "inactivo" }, { value: "online", text: "" }, { value: "unknown", text: "" }] },
+  { column: "symptoms_condition", label: "Condición", format: "pill", values: CONDITION_RULES.map((r) => ({ value: String(r.min), text: r.label, state: r.state })) },
+  { column: "associate_symptoms", label: "Síntomas activos", format: "list", item: "symptom_name", values: SYMPTOM_NAMES.map(([value, text]) => ({ value, text })) },
+  { column: "speed", label: "Velocidad", unit: "km/h", limit: "speed_limit" },
+  { column: "speed_limit", label: "Límite de velocidad", unit: "km/h", with: "speed_limit_zone" },
+  { column: "speed_limit_source", label: "Fuente del límite", format: "words" },
+  { column: "gps_provider", label: "Proveedor de GPS", format: "words" },
+  { column: "state", label: "Estado de señal", format: "pill", values: SIGNAL_STATES.map((v) => ({ ...v })) },
+  { column: "offline_since", label: "Sin señal desde", format: "relative" },
+  { column: "last_frame_at", label: "Último reporte", format: "relative" },
+  { column: "silence_s", label: "Silencio actual", format: "duration" },
+  { column: "expected_s", label: "Silencio esperado", format: "duration" },
+];
+
+const TABLE_COLUMNS = ["asset_id", "timestamp", "speed", "engine_status", "signal.state", "symptoms_condition", "trip_id", "driver_name", "carrier_name", "gps_provider"];
 
 export interface Template {
   queries: Record<string, BoardQuery>;
@@ -64,9 +120,9 @@ export function geoTemplate(x: number, y: number, z: number): Template {
       value: "symptoms_condition",
       label: "Vista geográfica",
       rules: CONDITION_RULES.map((r) => ({ ...r })),
-      inactive: INACTIVE.map((r) => ({ ...r, values: [...r.values] })),
+      marker: structuredClone(MARKER),
       trail: 10,
-      detail: { columns: POPUP_COLUMNS, lookup: { query: signalId, parameter: "unidad" } },
+      detail: { columns: POPUP_COLUMNS, lookup: { query: signalId, parameter: "unidad" }, fields: structuredClone(POPUP_FIELDS) },
     },
   };
   const table: LiveView = {

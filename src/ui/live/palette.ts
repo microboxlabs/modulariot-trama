@@ -7,7 +7,10 @@ import { THEME } from "../../theme";
 import { FILTER_SIZE, type FilterSpec } from "../../board/filter";
 import { drawFilterNode } from "../../board/filternode";
 import { platformConfigured } from "../../platform/config";
-import { GEO_TEMPLATE_ID } from "../../platform/template";
+import { geoTemplate, GEO_TEMPLATE_ID } from "../../platform/template";
+import { platformAnswer, shape } from "../../dashboard/simulatedPlatform";
+import type { Reading } from "../../live/data";
+import { isLive } from "../../board/document";
 
 /** One thing the palette can add: a view kind, a note or a query node alone. */
 export interface PaletteEntry {
@@ -82,40 +85,42 @@ interface Sample {
 
 const samples = new Map<string, Sample>();
 
-/** One model per kind, built from its sample on first use. */
-function sampleOf(k: AnyKind): Sample {
-  let m = samples.get(k.id);
+type SampleOf = (step: number) => { reading: Reading; spec: Record<string, unknown> };
+
+/** One model per kind (or template), built from its sample on first use. */
+function sampleOf(k: AnyKind, id = k.id, sample: SampleOf = k.sample): Sample {
+  let m = samples.get(id);
   if (!m) {
-    const { reading, spec } = k.sample(0);
+    const { reading, spec } = sample(0);
     const parsed = parseSpec(k.id, spec);
     const s = "spec" in parsed ? parsed.spec : spec;
     m = { model: k.update(null, reading, s, -Infinity), spec: s, step: 0 };
-    samples.set(k.id, m);
+    samples.set(id, m);
   }
   return m;
 }
 
 /** Feeds the kind's next sample reading at `t` seconds, so the preview moves like a live view. */
-function advanceKind(info: AnyInfo, t: number) {
+function advanceKind(info: AnyInfo, t: number, id = info.id, sample?: SampleOf) {
   const k = implOf(info.id);
   if (!k) return;
-  const m = sampleOf(k);
+  const m = sampleOf(k, id, sample);
   m.step++;
-  m.model = k.update(m.model, k.sample(m.step).reading, m.spec, t);
+  m.model = k.update(m.model, (sample ?? k.sample)(m.step).reading, m.spec, t);
 }
 
 /** Width in world units a view preview is laid out at; the preview scales it to the card. */
 const PREVIEW_WORLD_W = 300;
 
 /** Draws the sample filling a `w` × `h` preview; with `t` it animates and returns true while it moves. */
-function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }): boolean {
+function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }, id = info.id, sample?: SampleOf): boolean {
   const k = implOf(info.id);
   if (!k) {
     ctx.fillStyle = `rgba(${THEME.strokeRgb},0.06)`;
     for (let i = 0; i < 3; i++) ctx.fillRect(14, 16 + i * (area.h - 32) / 3, (area.w - 28) * (0.8 - i * 0.2), (area.h - 32) / 6);
     return false;
   }
-  const { model, spec } = sampleOf(k);
+  const { model, spec } = sampleOf(k, id, sample);
   const scale = area.w / PREVIEW_WORLD_W;
   const w = PREVIEW_WORLD_W;
   const h = area.h / scale;
@@ -125,6 +130,16 @@ function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: numbe
 }
 
 const mapKind = KINDS.find((k) => k.id === "map");
+
+const GEO_START = Date.parse("2026-11-30T12:00:00Z");
+
+/** The template's map over the simulated platform's fleet. */
+const geoSample: SampleOf = (step) => {
+  const rows = shape(platformAnswer(["control-tower", "map", "positions"], GEO_START + step * 10_000));
+  const reading = { columns: [...new Set(rows.flatMap((r) => Object.keys(r)))], rows, at: new Date(GEO_START).toISOString(), rowCount: rows.length, truncated: false } as Reading;
+  const map = geoTemplate(0, 0, 0).nodes.filter(isLive).find((n) => n.view.kind === "map");
+  return { reading, spec: { ...map?.view.spec, label: "", trail: 0 } };
+};
 
 /** Ready-made groups of nodes; only in a build with a ModularIoT platform. */
 const TEMPLATES: PaletteEntry[] = platformConfigured() && mapKind
@@ -136,8 +151,8 @@ const TEMPLATES: PaletteEntry[] = platformConfigured() && mapKind
       keywords: "flota mapa geográfica posiciones plantilla organización",
       view: false,
       size: mapKind.size,
-      fill: (ctx, area, t) => drawKind(mapKind, ctx, area, t),
-      advance: (t) => advanceKind(mapKind, t),
+      fill: (ctx, area, t) => drawKind(mapKind, ctx, area, t, GEO_TEMPLATE_ID, geoSample),
+      advance: (t) => advanceKind(mapKind, t, GEO_TEMPLATE_ID, geoSample),
     }]
   : [];
 

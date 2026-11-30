@@ -113,8 +113,10 @@ const PLACES: [string, number, number][] = [
   ["Colina", -70.6747, -33.2014],
 ];
 const CARRIERS = ["Transportes Andes", "Logística Sur", "Carga Norte"];
-const PROVIDERS = ["gps_norte", "rastreo-sur"];
-const SYMPTOMS = ["Exceso de velocidad", "Detención prolongada", "Desvío de ruta", "Conducción nocturna"];
+/** `gps_provider` is the official name of the integration that sent the frame. */
+const PROVIDERS = ["GPS_Norte", "rastreo-sur", "Satelital Centro"];
+/** The evaluator's symptom names, in English as the platform stores them. */
+const SYMPTOMS = ["Speed Limit", "Route Deviation", "Risk Zone Stop", "Night Driving", "Continuous drive check"];
 const UNITS = 24;
 const STEP_MS = 10_000;
 
@@ -131,8 +133,11 @@ interface Unit {
   heading: number;
   limit: number;
   offline: boolean;
-  engineOff: boolean;
+  /** Engine sensor: true, false, or null when the device reports none (the platform then says "Off"). */
+  engine: boolean | null;
   condition: number;
+  /** speed_limit_condition: null in the evaluator's case mode; 1–4 from the GPS database's speed symptoms. */
+  speedLevel: number | null;
   at: string;
 }
 
@@ -140,22 +145,27 @@ function unitAt(u: number, now: number): Unit {
   const step = Math.floor(now / STEP_MS);
   const [, lon0, lat0] = PLACES[u % PLACES.length];
   const offline = u % 11 === 7;
-  const engineOff = !offline && u % 9 === 4;
+  let engine: boolean | null = true;
+  if (u % 9 === 4) engine = false;
+  else if (u % 13 === 6) engine = null;
+  const parked = engine !== true;
   const t = offline ? step - 400 : step;
-  const angle = (u * 0.7 + t * 0.012) % (Math.PI * 2);
+  const angle = parked ? u * 0.7 : (u * 0.7 + t * 0.012) % (Math.PI * 2);
   const radius = 0.01 + (u % 5) * 0.004;
-  const speed = engineOff ? 0 : Math.round(30 + 60 * noise(u * 31 + t));
+  const speed = parked ? 0 : Math.round(30 + 60 * noise(u * 31 + t));
   const condition = [0, 0, 0, 1, 0, 2, 0, 3, 0, 0, 1, 4][u % 12];
+  const speedLevel = [null, null, 1, null, 3, null, null, null, 4, null, 2, null][u % 12];
   return {
-    id: `${String.fromCharCode(65 + (u % 26))}${String.fromCharCode(66 + ((u * 7) % 24))}${String(1000 + u * 37).slice(-4)}`,
+    id: `${String.fromCodePoint(65 + (u % 26))}${String.fromCodePoint(66 + ((u * 7) % 24))}${String(1000 + u * 37).slice(-4)}`,
     lon: lon0 + radius * Math.cos(angle),
     lat: lat0 + radius * Math.sin(angle),
     speed,
     heading: Math.round(((angle * 180) / Math.PI + 90) % 360),
     limit: u % 3 === 0 ? 60 : 90,
     offline,
-    engineOff,
+    engine,
     condition,
+    speedLevel,
     at: new Date(t * STEP_MS).toISOString(),
   };
 }
@@ -166,36 +176,39 @@ function signalOf(u: Unit, now: number): Row {
   return { state: "offline", offline_since: u.at, last_frame_at: u.at, silence_s: silence, expected_s: 120 };
 }
 
+/** One row of the positions answer, with the field names and values the platform sends. */
 function position(i: number, now: number): Row {
   const u = unitAt(i, now);
   const symptoms = u.condition ? [{ symptom_name: SYMPTOMS[i % SYMPTOMS.length], icu_condition: u.condition }] : [];
-  return {
+  const onTrip = i % 4 !== 3;
+  const row: Row = {
+    trip_id: onTrip ? `V-${20500 + i}` : null,
+    driver_name: onTrip ? `Conductor ${i + 1}` : null,
+    carrier_name: onTrip ? CARRIERS[i % CARRIERS.length] : null,
+    start_time: onTrip ? new Date(Date.parse(u.at) - 3_600_000).toISOString() : null,
+    estimated_arrival_time: null,
     asset_id: u.id,
-    assetid: u.id,
-    location: ewkb(u.lon, u.lat),
+    route: onTrip ? `${PLACES[i % PLACES.length][0]} - ${PLACES[(i + 3) % PLACES.length][0]}` : " - ",
     timestamp: u.at,
+    location: ewkb(u.lon, u.lat),
     speed: u.speed,
+    is_moving: u.speed > 0,
     heading: u.heading,
-    is_moving: u.speed > 3,
-    engine_status: u.engineOff ? "off" : "on",
-    sensors: { engine_status: !u.engineOff, odometer: 120_000 + i * 913, gyroscope: null, asset_load: null, acceleration: { x_axis: 0, y_axis: 0, z_axis: 1, g_force: null } },
-    signal: signalOf(u, now),
+    request_id: `r-${i}-${Date.parse(u.at)}`,
+    engine_status: u.engine === true ? "On" : "Off",
+    speed_limit_condition: u.speedLevel,
     symptoms_condition: u.condition,
     associate_symptoms: symptoms,
-    trip_id: i % 4 === 3 ? null : `V-${20500 + i}`,
-    in_trip: i % 4 !== 3,
-    driver_name: `Conductor ${i + 1}`,
-    carrier_name: CARRIERS[i % CARRIERS.length],
-    route: `${PLACES[i % PLACES.length][0]} - ${PLACES[(i + 3) % PLACES.length][0]}`,
-    speed_limit: u.limit,
-    speed_limit_source: "osm",
-    speed_limit_zone: u.limit === 60 ? "urbana" : "interurbana",
-    speed_limit_condition: u.speed > u.limit ? 1 : 0,
-    telcom_gps_provider: PROVIDERS[i % PROVIDERS.length],
-    type: "camion",
-    status: "active",
-    client_id: "demo",
+    gps_provider: PROVIDERS[i % PROVIDERS.length],
+    in_trip: onTrip,
+    signal: signalOf(u, now),
   };
+  if (u.speedLevel !== null) {
+    row.speed_limit = u.limit;
+    row.speed_limit_source = "osm";
+    row.speed_limit_zone = u.limit === 60 ? "urbana" : "interurbana";
+  }
+  return row;
 }
 
 function positions(now: number): Row[] {

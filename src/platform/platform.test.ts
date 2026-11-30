@@ -13,6 +13,7 @@ import { platformApiBase, platformConfigured, PLATFORM_CONNECTION_ID } from "./c
 import { geoTemplate, GEO_TEMPLATE_ID, PLATE_FILTER, POPUP_COLUMNS, POSITIONS_PATH, SIGNAL_PATH } from "./template";
 import { filterSpecOf, isFilterNode } from "../board/filter";
 import { Feeds } from "../board/feed";
+import { stateNames } from "../board/kinds/rows";
 import type { QueryState } from "../live/client";
 
 const API = "https://api.example.com";
@@ -75,7 +76,7 @@ describe("the simulated platform", () => {
     expect((await mine()).session).toEqual({ state: "signed_in", organization: "norte", organizationName: "Org norte" });
     expect((await mine()).target).toBe(`${API}/api/v1/orgs/norte`);
     const run = await server.runQuery(PLATFORM_CONNECTION_ID, positions, {}, 500);
-    for (const c of ["asset_id", "location.lat", "location.lon", "timestamp", "heading", "symptoms_condition", "signal.state", "sensors.engine_status", ...POPUP_COLUMNS]) expect(run.columns).toContain(c);
+    for (const c of ["asset_id", "location.lat", "location.lon", "timestamp", "heading", "symptoms_condition", "signal.state", "engine_status", "gps_provider", ...POPUP_COLUMNS]) expect(run.columns).toContain(c);
     const unit = String(run.rows[0].asset_id);
     const one = await server.runQuery(PLATFORM_CONNECTION_ID, signal, { unidad: unit }, 1);
     expect(one.rows[0].state).toMatch(/online|offline/);
@@ -132,7 +133,8 @@ describe("Vista geográfica", () => {
     expect(map.view.kind).toBe("map");
     const spec = parseSpec("map", map.view.spec);
     expect("spec" in spec).toBe(true);
-    expect(map.view.spec.detail).toEqual({ columns: POPUP_COLUMNS, lookup: { query: queries[1][0], parameter: "unidad" } });
+    expect(map.view.spec.detail).toMatchObject({ columns: POPUP_COLUMNS, lookup: { query: queries[1][0], parameter: "unidad" } });
+    expect(map.view.spec.marker).toMatchObject({ style: "modulariot", speed: "speed_limit_condition", condition: "symptoms_condition" });
     expect("spec" in parseSpec("table", table.view.spec)).toBe(true);
     const queryNodes = t.nodes.filter((n) => n.kind === "query");
     const filter = t.nodes.find(isFilterNode)!;
@@ -153,10 +155,18 @@ describe("Vista geográfica", () => {
     const m = map.update(null, { ...reading, at: new Date().toISOString() }, parsed.spec as never, 0);
     const states = new Map([...m.ents.values()].map((e) => [e.key, e.state]));
     for (const row of reading.rows) {
-      const off = row["signal.state"] === "offline" || row["sensors.engine_status"] === false;
+      const lost = row["signal.state"] === "offline";
+      const off = !lost && row.engine_status === "Off";
       const c = Number(row.symptoms_condition);
-      expect(states.get(String(row.asset_id))).toBe(off ? "inactivo" : c === 0 ? "ok" : c === 1 ? "aviso" : "critico");
+      let state = "critico";
+      if (lost || off) state = "inactivo";
+      else if (c === 0) state = "ok";
+      else if (c <= 2) state = "aviso";
+      expect(states.get(String(row.asset_id))).toBe(state);
+      expect(m.ents.get(String(row.asset_id))!.pin).toMatchObject({ lost, off, condition: c });
     }
+    const pins = [...m.ents.values()].map((e) => e.pin!);
+    expect(pins.some((p) => p.lost) && pins.some((p) => p.off) && pins.some((p) => p.speed === 4)).toBe(true);
     expect(m.ents.size).toBe(reading.rowCount);
   });
 
@@ -182,6 +192,47 @@ describe("Vista geográfica", () => {
     expect(searchOf(m, parsed.spec as never, plate.toLowerCase())[0]).toMatchObject({ key: plate, title: plate });
     const trip = reading.rows[2];
     expect(searchOf(m, parsed.spec as never, String(trip.trip_id).toLowerCase())).toEqual([expect.objectContaining({ key: trip.asset_id, match: `trip_id: ${trip.trip_id}` })]);
+  });
+});
+
+/** Positions as the platform answers: api_modular_map_positions, then the case levels and signal the modulith adds. */
+const AT = "2026-11-30T11:48:00Z";
+const POSITIONS_ANSWER = [
+  { trip_id: "V-1", driver_name: "Conductor", carrier_name: "Transportes", start_time: AT, estimated_arrival_time: null, asset_id: "AA1001", route: "A - B", timestamp: AT, location: ewkb(-70.6, -33.4), speed: 0, is_moving: false, heading: 90, request_id: "r1", engine_status: "Off", speed_limit_condition: null, symptoms_condition: 2, associate_symptoms: [{ symptom_name: "Route Deviation", icu_condition: 2 }], gps_provider: "GPS_Norte", in_trip: true, signal: { state: "online", offline_since: null, last_frame_at: AT, silence_s: 30, expected_s: 120 } },
+  { trip_id: null, driver_name: null, carrier_name: null, start_time: null, estimated_arrival_time: null, asset_id: "AA1002", route: " - ", timestamp: AT, location: ewkb(-70.61, -33.41), speed: 0, is_moving: false, heading: 0, request_id: "r2", engine_status: "On", speed_limit_condition: null, symptoms_condition: 0, associate_symptoms: [], gps_provider: "rastreo-sur", in_trip: false, signal: { state: "offline", offline_since: AT, last_frame_at: AT, silence_s: 720, expected_s: 120 } },
+  { trip_id: "V-3", driver_name: "Otro", carrier_name: "Carga", start_time: AT, estimated_arrival_time: null, asset_id: "AA1003", route: "C - D", timestamp: AT, location: ewkb(-70.62, -33.42), speed: 72, is_moving: true, heading: 180, request_id: "r3", engine_status: "On", speed_limit_condition: 4, speed_limit: 60, speed_limit_source: "osm", speed_limit_zone: "urbana", symptoms_condition: 3, associate_symptoms: [{ symptom_name: "Speed Limit", icu_condition: 3 }], gps_provider: "GPS_Norte", in_trip: true, signal: { state: "online", offline_since: null, last_frame_at: AT, silence_s: 10, expected_s: 120 } },
+];
+
+describe("Vista geográfica on the platform's answer", () => {
+  it("reads provider, engine and lost signal from the fields the platform's popup reads", async () => {
+    const rows = shape(POSITIONS_ANSWER as never);
+    const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+    const reading = { columns, rows, at: AT, rowCount: rows.length, truncated: false } as never;
+    const [mapNode] = geoTemplate(0, 0, 1).nodes.filter(isLive);
+    const parsed = parseSpec("map", mapNode.view.spec);
+    if (!("spec" in parsed)) throw new Error(parsed.problem);
+    const spec = parsed.spec as never;
+    const { kind: map } = await import("../board/kinds/map");
+    const m = map.update(null, reading, spec, 0);
+    const now = Date.parse(AT) + 12 * 60_000;
+    const card = (key: string) => {
+      const c = map.detail!(m, spec, key, { edit: false, now })!;
+      return { state: c.state?.label, rows: Object.fromEntries(c.rows.map((r) => [r.label, r.value])) };
+    };
+    expect(card("AA1001")).toEqual({
+      state: "Motor apagado",
+      rows: { Patente: "AA1001", "Fecha y hora": expect.stringMatching(/^30\/11\/2026 /), Viaje: "V-1", Motor: "Motor apagado", Condición: "Condición comprometida", "Síntomas activos": "Desviación de ruta", Velocidad: "0 km/h", "Proveedor de GPS": "GPS Norte" },
+    });
+    expect(card("AA1002")).toEqual({ state: "Sin señal", rows: { Patente: "AA1002", "Fecha y hora": expect.any(String), "Estado de señal": "Sin señal · hace 12 min", Condición: "Estable", Velocidad: "0 km/h", "Proveedor de GPS": "rastreo sur" } });
+    expect(card("AA1003")).toMatchObject({ state: "Condición crítica", rows: { Velocidad: "72 km/h · 12 km/h por encima del límite", "Límite de velocidad": "60 km/h · urbana", "Fuente del límite": "osm", "Síntomas activos": "Exceso de límite de velocidad" } });
+    expect(m.ents.get("AA1001")!.pin).toMatchObject({ off: true, lost: false, condition: 2, speed: null, label: "Motor apagado" });
+    expect(m.ents.get("AA1002")!.pin).toMatchObject({ off: false, lost: true, label: "Sin señal", since: Date.parse(AT) });
+    expect(m.ents.get("AA1003")!.pin).toMatchObject({ off: false, lost: false, condition: 3, speed: 4 });
+  });
+
+  it("names the filter's states in the platform's words", () => {
+    const [mapNode] = geoTemplate(0, 0, 1).nodes.filter(isLive);
+    expect(stateNames(mapNode.view.spec as never)).toEqual({ ok: "Estable", aviso: "En observación · Condición comprometida", critico: "Condición crítica · Código negro", inactivo: "Sin señal · Motor apagado" });
   });
 });
 
