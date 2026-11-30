@@ -5,6 +5,7 @@ use crate::parse::{is_parameter_name, text_fits};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 pub const MAX_PARAMETERS: usize = 100;
 pub const MAX_OPERATIONS: usize = 100;
@@ -247,65 +248,86 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
         return Err(Error::invalid("\"name\" must be a non-empty string of at most 200 characters"));
     }
     match op.kind {
-        OperationKind::HttpGet => {
-            if op.statement.is_some() {
-                return Err(Error::invalid("An HTTP_GET operation takes \"path\", not \"statement\""));
-            }
-            let path = op.path.as_deref().ok_or_else(|| Error::invalid("\"path\" is required for HTTP_GET"))?;
-            path_segments(path)?;
-            op.path = Some(path.trim_start_matches('/').to_string());
-            if op.rows.as_deref().is_some_and(|r| !is_rows_path(r)) {
-                return Err(Error::invalid("\"rows\" is a dot path such as data or data.items: 1 to 8 keys of letters, digits, _ or -"));
-            }
-        }
-        OperationKind::Sql => {
-            if op.rows.is_some() || op.paging.is_some() {
-                return Err(Error::invalid("A SQL operation takes no \"rows\" or \"paging\""));
-            }
-            if op.path.is_some() {
-                return Err(Error::invalid("A SQL operation takes \"statement\", not \"path\""));
-            }
-            let statement = op.statement.as_deref().map(str::trim).unwrap_or_default();
-            if statement.is_empty() || statement.chars().count() > MAX_STATEMENT || statement.contains('\0') {
-                return Err(Error::invalid(format!("\"statement\" must be one SQL statement of at most {MAX_STATEMENT} characters")));
-            }
-            if op.isolation.tenant_parameter.is_some() {
-                return Err(Error::invalid("SQL operations take no tenantParameter; scope the data with the database user's grants"));
-            }
-            op.statement = Some(statement.to_string());
-        }
+        OperationKind::HttpGet => check_http(&mut op)?,
+        OperationKind::Sql => check_sql(&mut op)?,
     }
-    if op.parameters.len() > MAX_PARAMETERS {
+    let seen = check_parameters(&op.parameters)?;
+    if let Some(p) = &op.paging {
+        check_paging(p, &seen)?;
+    }
+    check_path_parameters(&op)?;
+    check_isolation(&op.isolation, &seen)?;
+    Ok(op)
+}
+
+fn check_http(op: &mut OperationInput) -> Result<()> {
+    if op.statement.is_some() {
+        return Err(Error::invalid("An HTTP_GET operation takes \"path\", not \"statement\""));
+    }
+    let path = op.path.as_deref().ok_or_else(|| Error::invalid("\"path\" is required for HTTP_GET"))?;
+    path_segments(path)?;
+    op.path = Some(path.trim_start_matches('/').to_string());
+    if op.rows.as_deref().is_some_and(|r| !is_rows_path(r)) {
+        return Err(Error::invalid("\"rows\" is a dot path such as data or data.items: 1 to 8 keys of letters, digits, _ or -"));
+    }
+    Ok(())
+}
+
+fn check_sql(op: &mut OperationInput) -> Result<()> {
+    if op.rows.is_some() || op.paging.is_some() {
+        return Err(Error::invalid("A SQL operation takes no \"rows\" or \"paging\""));
+    }
+    if op.path.is_some() {
+        return Err(Error::invalid("A SQL operation takes \"statement\", not \"path\""));
+    }
+    let statement = op.statement.as_deref().map(str::trim).unwrap_or_default();
+    if statement.is_empty() || statement.chars().count() > MAX_STATEMENT || statement.contains('\0') {
+        return Err(Error::invalid(format!("\"statement\" must be one SQL statement of at most {MAX_STATEMENT} characters")));
+    }
+    if op.isolation.tenant_parameter.is_some() {
+        return Err(Error::invalid("SQL operations take no tenantParameter; scope the data with the database user's grants"));
+    }
+    op.statement = Some(statement.to_string());
+    Ok(())
+}
+
+/// The declared parameter names, once each checked.
+fn check_parameters(parameters: &[Parameter]) -> Result<HashSet<&str>> {
+    if parameters.len() > MAX_PARAMETERS {
         return Err(Error::invalid(format!("An operation declares at most {MAX_PARAMETERS} parameters")));
     }
-    let mut seen = std::collections::HashSet::new();
-    for p in &op.parameters {
+    let mut seen = HashSet::new();
+    for p in parameters {
         if !is_parameter_name(&p.name) {
             return Err(Error::invalid(format!("Parameter \"{}\" must match [A-Za-z_][A-Za-z0-9_]* (at most 128)", p.name)));
         }
         if !seen.insert(p.name.as_str()) {
             return Err(Error::invalid(format!("Parameter \"{}\" is declared twice", p.name)));
         }
-        if let Some(c) = &p.constant {
-            if !type_matches(p.kind, c) {
-                return Err(Error::invalid(format!("The const of \"{}\" must be a {}", p.name, type_name(p.kind))));
-            }
+        if p.constant.as_ref().is_some_and(|c| !type_matches(p.kind, c)) {
+            return Err(Error::invalid(format!("The const of \"{}\" must be a {}", p.name, type_name(p.kind))));
         }
     }
-    if let Some(p) = &op.paging {
-        let ok = is_parameter_name(&p.page)
-            && is_parameter_name(&p.size)
-            && p.page != p.size
-            && !seen.contains(p.page.as_str())
-            && !seen.contains(p.size.as_str())
-            && (1..=crate::run::MAX_ROWS as u32).contains(&p.page_size)
-            && p.first.is_none_or(|f| f <= 1);
-        if !ok {
-            return Err(Error::invalid(
-                "\"paging\" is {\"page\", \"size\", \"pageSize\", \"first\"?}: two query parameter names the operation does not declare, a page size of 1 to 5,000 and a first page of 0 or 1",
-            ));
-        }
+    Ok(seen)
+}
+
+fn check_paging(p: &Paging, seen: &HashSet<&str>) -> Result<()> {
+    let ok = is_parameter_name(&p.page)
+        && is_parameter_name(&p.size)
+        && p.page != p.size
+        && !seen.contains(p.page.as_str())
+        && !seen.contains(p.size.as_str())
+        && (1..=crate::run::MAX_ROWS as u32).contains(&p.page_size)
+        && p.first.is_none_or(|f| f <= 1);
+    if !ok {
+        return Err(Error::invalid(
+            "\"paging\" is {\"page\", \"size\", \"pageSize\", \"first\"?}: two query parameter names the operation does not declare, a page size of 1 to 5,000 and a first page of 0 or 1",
+        ));
     }
+    Ok(())
+}
+
+fn check_path_parameters(op: &OperationInput) -> Result<()> {
     for name in op.path.as_deref().into_iter().flat_map(|p| p.split('/')).filter_map(placeholder) {
         let Some(p) = op.parameters.iter().find(|p| p.name == name) else {
             return Err(Error::invalid(format!("The path uses {{{name}}} but no parameter \"{name}\" is declared")));
@@ -314,16 +336,17 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
             return Err(Error::invalid(format!("\"{name}\" goes in the path and must be a string or number parameter")));
         }
     }
-    match (&op.isolation.credential_scoped, &op.isolation.tenant_parameter) {
-        (Some(true), None) => {}
-        (None, Some(name)) if is_parameter_name(name) && !seen.contains(name.as_str()) => {}
-        _ => {
-            return Err(Error::invalid(
-                "\"isolation\" is {\"credentialScoped\": true} or {\"tenantParameter\": \"<name>\"} with a name no parameter declares",
-            ))
-        }
+    Ok(())
+}
+
+fn check_isolation(isolation: &Isolation, seen: &HashSet<&str>) -> Result<()> {
+    match (&isolation.credential_scoped, &isolation.tenant_parameter) {
+        (Some(true), None) => Ok(()),
+        (None, Some(name)) if is_parameter_name(name) && !seen.contains(name.as_str()) => Ok(()),
+        _ => Err(Error::invalid(
+            "\"isolation\" is {\"credentialScoped\": true} or {\"tenantParameter\": \"<name>\"} with a name no parameter declares",
+        )),
     }
-    Ok(op)
 }
 
 /// Each declared parameter with its value: the const, the supplied value, or
