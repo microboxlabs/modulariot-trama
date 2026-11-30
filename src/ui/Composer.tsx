@@ -20,6 +20,7 @@ import { AttachedCards, type AttachedNode, type DrawNode } from "./NodeAttachmen
 const WAIT_MS = 5 * 60_000;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const CMD = MAC ? "⌘" : "Ctrl+";
+const FILE_MANAGER = MAC ? "Finder" : "el Explorador";
 
 interface Props {
   apps: AiApps;
@@ -579,13 +580,13 @@ export function Composer(props: Props) {
                 { label: "Nueva pizarra", run: props.onNewBoard },
                 { label: "Buscar pizarra…", run: props.onSearchBoards },
                 ...(props.desktop ? [
-                  { label: "Mostrar pizarra en Finder", run: props.onRevealBoard, disabled: !board },
+                  { label: `Mostrar pizarra en ${FILE_MANAGER}`, run: props.onRevealBoard, disabled: !board },
                   "sep" as const,
                   { label: "Nuevo proyecto…", run: props.onNewProject },
                   { label: "Abrir carpeta existente…", run: props.onAddFolder },
                   { label: "Importar proyecto…", run: props.onImportProject },
                   { label: "Exportar proyecto…", run: props.onExportProject },
-                  { label: "Abrir proyecto en Finder", run: props.onRevealProject },
+                  { label: `Abrir proyecto en ${FILE_MANAGER}`, run: props.onRevealProject },
                 ] : []),
                 ...(others.length ? [{ heading: "Cambiar a" }] : []),
                 ...others.map((p) => ({ label: p.name, run: () => props.onOpenProject(p.id) })),

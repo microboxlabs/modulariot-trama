@@ -239,6 +239,9 @@ pub fn settings_url(pane: &str) -> Option<&'static str> {
 #[tauri::command]
 pub fn dictation_settings(pane: String) -> Result<(), String> {
     let url = settings_url(&pane).ok_or("Panel desconocido.")?;
+    if !cfg!(target_os = "macos") {
+        return Err("El dictado solo está disponible en macOS.".into());
+    }
     std::process::Command::new("/usr/bin/open").arg(url).status().map(|_| ()).map_err(|e| e.to_string())
 }
 

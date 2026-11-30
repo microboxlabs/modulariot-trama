@@ -6,6 +6,8 @@ import { Menu, type MenuEntry } from "./Menu";
 import { Modal } from "./Modal";
 import { NameDialog } from "./NameDialog";
 
+const FILE_MANAGER = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "Finder" : "el Explorador";
+
 interface Section {
   id: string;
   name: string;
@@ -225,7 +227,7 @@ function FolderMenu({
       run: (button) => sectionAnchor ? closeSection() : setSectionAnchor(button), stay: true },
     ...(desktop ? [
       "sep" as const,
-      { label: "Mostrar en Finder", icon: <FolderIcon open />, shortcut: "O", run: onReveal },
+      { label: `Mostrar en ${FILE_MANAGER}`, icon: <FolderIcon open />, shortcut: "O", run: onReveal },
       { label: "Exportar…", icon: <ExportIcon />, shortcut: "E", run: onExport },
       "sep" as const,
       { label: "Quitar…", icon: <CloseIcon />, shortcut: "Q", run: onRemove },

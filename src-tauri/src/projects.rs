@@ -385,14 +385,25 @@ pub fn project_remove(reg: Reg, id: String) -> Result<ProjectsState, String> {
 #[tauri::command]
 pub fn project_reveal(reg: Reg, id: String, board: Option<String>) -> Result<(), String> {
     let root = reg.root(&id)?;
-    let mut open = std::process::Command::new("/usr/bin/open");
-    if let Some(id) = board {
-        open.arg("-R").arg(board_path(&root, &id)?);
-    } else {
-        open.arg(root);
+    #[cfg(windows)]
+    {
+        let opened = match board {
+            Some(id) => tauri_plugin_opener::reveal_item_in_dir(board_path(&root, &id)?),
+            None => tauri_plugin_opener::open_path(&root, None::<&str>),
+        };
+        opened.map_err(|_| "No se pudo abrir el Explorador de archivos".to_string())
     }
-    let status = open.status().map_err(|e| e.to_string())?;
-    if status.success() { Ok(()) } else { Err("No se pudo abrir Finder".into()) }
+    #[cfg(not(windows))]
+    {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        if let Some(id) = board {
+            open.arg("-R").arg(board_path(&root, &id)?);
+        } else {
+            open.arg(root);
+        }
+        let status = open.status().map_err(|e| e.to_string())?;
+        if status.success() { Ok(()) } else { Err("No se pudo abrir Finder".into()) }
+    }
 }
 
 #[tauri::command]

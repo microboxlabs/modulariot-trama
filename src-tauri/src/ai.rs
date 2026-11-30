@@ -125,10 +125,19 @@ fn send_to_app(id: &str, prompt: &str) -> Result<Sent, String> {
         AppId::ClaudeDesktop => {
             let prompt: String = prompt.chars().take(12_000).collect();
             let url = format!("claude://claude.ai/new?q={}", encode(&prompt));
+            #[cfg(windows)]
+            tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+            #[cfg(not(windows))]
             Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
             Ok(Sent { prefilled: true })
         }
         AppId::Cursor => {
+            #[cfg(windows)]
+            {
+                let exe = apps::app_bundle(AppId::Cursor).or_else(|| apps::find_bin("cursor")).ok_or("La app no está instalada.")?;
+                Command::new(exe).spawn().map_err(|e| e.to_string())?;
+            }
+            #[cfg(not(windows))]
             Command::new("/usr/bin/open").args(["-a", "Cursor"]).status().map_err(|e| e.to_string())?;
             Ok(Sent { prefilled: false })
         }
