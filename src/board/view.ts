@@ -1789,7 +1789,8 @@ export class BoardView {
       const n = nodes[el.dataset.node!];
       const minK = Number(el.dataset.minK ?? READABLE_K);
       const near = el.dataset.near === undefined || this.entries.get(el.dataset.node!)?.level === "near";
-      const shown = !!r && !!n && near && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
+      const onScreen = !!r && !!n && near && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
+      const shown = onScreen && !this.coveredBy(n, r, nodes);
       el.style.visibility = shown ? "visible" : "hidden";
       if (!r || !n || !shown) continue;
       el.style.width = `${n.w}px`;
@@ -1797,6 +1798,16 @@ export class BoardView {
       el.style.transform = `translate(${r.x}px, ${r.y}px) scale(${r.w / n.w})`;
       el.style.setProperty("--k", String(r.w / n.w));
     }
+  }
+
+  /** Whether a node drawn above `n` overlaps it: DOM controls cannot go under a card drawn on the canvas. */
+  private coveredBy(n: BoardNode, r: { x: number; y: number; w: number; h: number }, nodes: Record<string, BoardNode>): boolean {
+    for (const m of Object.values(nodes)) {
+      if (m.z <= n.z) continue;
+      const o = this.screenRect(m.id);
+      if (o && o.x < r.x + r.w && o.x + o.w > r.x && o.y < r.y + r.h && o.y + o.h > r.y) return true;
+    }
+    return false;
   }
 
   /** Repositions the overlay elements after React changed them. */
