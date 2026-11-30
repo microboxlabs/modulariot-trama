@@ -75,7 +75,11 @@ fn private_dir(dir: &std::path::Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        // A mounted volume's root belongs to another user, so its mode cannot be changed.
+        match std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => tracing::warn!(dir = %dir.display(), "kept the directory's mode: {e}"),
+            other => other.map_err(|e| format!("{}: {e}", dir.display()))?,
+        }
     }
     Ok(())
 }
