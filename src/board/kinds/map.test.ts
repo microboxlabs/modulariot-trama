@@ -253,7 +253,7 @@ describe("map", () => {
   it("draws ModularIoT pins: hit on the drop, clusters of pins, the platform's card and no redraw at rest", () => {
     const marker = { style: "modulariot" as const, speed: "sl", condition: "c", lostSignal: { column: "sig", values: ["offline"] }, engineOff: { column: "eng", values: ["off"] } };
     const s = spec({ marker, heading: "h", value: "c", rules: [{ min: 0, max: 1, state: "ok", label: "Estable" }, { min: 1, max: null, state: "critico", label: "Crítico" }] });
-    const rows = [at("A", -33, -70, { sl: 4, c: 1, h: 90 }), at("B", -33.0002, -70.0002, { sl: 2, c: 3, sig: "offline" }), at("C", -34, -71, { sl: null, c: 0, eng: "Off", h: 0 })];
+    const rows = [at("A", -33, -70, { sl: 4, c: 1, h: 90, eng: "on" }), at("B", -33.0002, -70.0002, { sl: 2, c: 3, sig: "offline", eng: "off" }), at("C", -34, -71, { sl: null, c: 0, eng: "Off", h: 0 })];
     const m = map.update(null, reading(rows), s, 0);
     expect([...m.ents.values()].map((e) => [e.key, e.state, e.pin?.lost, e.pin?.off])).toEqual([["A", "critico", false, false], ["B", "inactivo", true, false], ["C", "inactivo", false, true]]);
     map.draw(fakeCtx(), m, s, frame({ t: 1000 }));
@@ -265,5 +265,7 @@ describe("map", () => {
     expect(map.hit(m, s, f, { x: c.x, y: c.y - c.h! * 0.45 })).toBe("C");
     expect(map.hit(m, s, f, { x: c.x + c.h! * 0.45, y: c.y - c.h! * 0.45 })).toBeNull();
     expect(map.detail!(m, s, "C", { edit: false, now: 0 })!.state).toEqual({ label: "Motor apagado", color: expect.any(String) });
+    expect(map.detail!(m, s, "C", { edit: false, now: 0 })!.rows.map((r) => r.label)).toContain("eng");
+    expect(map.detail!(m, s, "B", { edit: false, now: 0 })!.rows.map((r) => r.label)).not.toContain("eng");
   });
 });

@@ -1156,11 +1156,13 @@ function pillOf(m: MapModel, s: MapSpec, e: Ent): { label: string; color: string
 export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolean; now: number }): DetailCard | null {
   const e = m.ents.get(key);
   if (!e) return null;
+  const off = s.marker.engineOff;
+  const engine = e.pin?.lost && off ? new Set([off.column, ...(off.fallback ?? [])]) : null;
   return {
     key,
     title: s.name ? keyText(e.row[s.name]) : e.key,
     state: pillOf(m, s, e),
-    rows: detailColumns(m, s).map((c) => detailRow(m, s, e, c, o.now)).filter((r): r is DetailRow => !!r),
+    rows: detailColumns(m, s).filter((c) => !engine?.has(c)).map((c) => detailRow(m, s, e, c, o.now)).filter((r): r is DetailRow => !!r),
     gone: e.goneAt !== null,
     actions: actionItems(s.actions, e.row, s.key, o.edit, "Agregar a la conversación"),
     lookup: s.detail.lookup,
