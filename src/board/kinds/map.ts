@@ -14,7 +14,8 @@ import { info, type MapSpec } from "./map.info";
 import { detail, Glide, progress, type Detail } from "./marks";
 import { decimalsIn, flagHolds, keyText, missingColumn, stateOfRow, ENGINE_OFF, LOST_SIGNAL } from "./rows";
 import { fieldRow, isEmpty, sinceText } from "./fields";
-import { badgeOf, clusterHeight, clusterLook, drawBadge, drawCount, drawDrop, drawPinLabel, onDrop, pinAngle, pinLook } from "./pin/pin";
+import { badgeOf, clusterLook, drawBadge, drawCount, drawDrop, drawPinLabel, onDrop, pinAngle, pinLook } from "./pin/pin";
+import { CLUSTER_BADGE, clusterHeight, separate } from "./pin/cluster";
 import type { DetailCard, DetailRow, Frame, LiveKind, SearchHit, Underlay } from "./types";
 
 type LonLat = [number, number];
@@ -856,7 +857,7 @@ function cellGrid(points: readonly OverlapPoint[], cell: (v: number) => number):
 export function overlaps(points: readonly OverlapPoint[], radius: number): string[][] {
   const cell = (v: number) => Math.floor(v / radius);
   const grid = cellGrid(points, cell);
-  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || points[a].key.localeCompare(points[b].key);
+  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || (points[a].key < points[b].key ? -1 : points[a].key > points[b].key ? 1 : 0);
   const taken = new Set<number>();
   const nearOf = (i: number): number[] => {
     const p = points[i];
@@ -884,9 +885,9 @@ const rankOf = (e: Ent) => (e.state ? SEVERITY[e.state] : -1);
  * Folds overlapping units into bubbles at near zoom. Units fade between their dot and the bubble as they
  * join or leave one; the selected unit and units leaving the data stay dots.
  */
-function foldOverlaps(m: MapModel, marks: Mark[], r: number, f: Frame): { dots: Mark[]; bubbles: (Bubble & { a: number; states: Map<State | "", number> })[]; busy: boolean } {
+function foldOverlaps(m: MapModel, marks: Mark[], group: (points: OverlapPoint[]) => string[][], f: Frame): { dots: Mark[]; bubbles: (Bubble & { a: number; states: Map<State | "", number> })[]; busy: boolean } {
   const free = marks.filter((k) => k.e.goneAt === null && k.e.key !== m.sel);
-  const groups = overlaps(free.map((k) => ({ key: k.e.key, x: k.x, y: k.y, rank: rankOf(k.e) })), r * OVERLAP);
+  const groups = group(free.map((k) => ({ key: k.e.key, x: k.x, y: k.y, rank: rankOf(k.e) })));
   const inGroup = new Set(groups.flat());
   let busy = false;
   const fade = (e: Ent) => {
@@ -970,7 +971,8 @@ function moving(m: MapModel, f: Frame): boolean {
 }
 
 /** Height of a ModularIoT pin, in world units; it keeps its screen size when the board zooms out. */
-const pinHeight = (f: Frame) => 28 * Math.max(1, f.px * 0.9);
+const PIN_PX = 28;
+const pinHeight = (f: Frame) => PIN_PX * Math.max(1, f.px * 0.9);
 /** Units at most this many on their own get the grey pins' labels. */
 const FEW_LABELS = 8;
 
@@ -998,7 +1000,9 @@ function pinLabelText(e: Ent): string | null {
 /** The platform's pins: drops turned to their heading with the symptom badge, clusters as larger drops with the count. */
 function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: Frame, at: { level: Detail; box: Box; p: Project }): boolean {
   const h = pinHeight(f);
-  const fold = foldOverlaps(m, marks, h * 0.45, f);
+  const pinsOf = (keys: string[]) => keys.map((key) => m.ents.get(key)?.pin).filter((u): u is Pin => !!u);
+  const badged = (keys: string[]) => clusterLook(pinsOf(keys)).badge !== null;
+  const fold = foldOverlaps(m, marks, (points) => separate(points, overlaps(points, h * 0.45 * OVERLAP), h, h / PIN_PX, badged), f);
   const alone = fold.dots.filter((k) => !k.e.clustered);
   const turns = new Map(fold.dots.map((k) => [k.e.key, pinTurn(k, at.p)]));
   m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y, a: turns.get(k.e.key), h }));
@@ -1018,14 +1022,18 @@ function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: 
     const badge = badgeOf(pin.condition);
     if (badge) drawBadge(ctx, badge, k.x, k.y, a, size);
   }
-  for (const b of fold.bubbles) {
-    const units = b.keys.map((key) => m.ents.get(key)?.pin).filter((u): u is Pin => !!u);
-    const c = clusterLook(units);
-    const ch = clusterHeight(h, b.keys.length);
+  const clusters = fold.bubbles.map((b) => ({ b, c: clusterLook(pinsOf(b.keys)), ch: clusterHeight(h, b.keys.length) }));
+  for (const { b, c, ch } of clusters) {
     ctx.globalAlpha = b.a;
     drawDrop(ctx, c.look, b.x, b.y, 0, ch);
-    if (c.badge) drawBadge(ctx, c.badge, b.x, b.y, 0, ch, 0.7);
-    drawCount(ctx, b.keys.length, b.x, b.y, h);
+  }
+  for (const { b, c, ch } of clusters) {
+    ctx.globalAlpha = b.a;
+    if (c.badge) drawBadge(ctx, c.badge, b.x, b.y, 0, ch, CLUSTER_BADGE.scale, CLUSTER_BADGE.at);
+  }
+  for (const { b, ch } of clusters) {
+    ctx.globalAlpha = b.a;
+    drawCount(ctx, b.keys.length, b.x, b.y, ch, h / PIN_PX);
   }
   ctx.globalAlpha = 1;
   if (at.level !== "near") return busy;
@@ -1057,7 +1065,8 @@ function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, 
   }
   drawTrails(ctx, marks, s, p, f);
   if (isPinStyle(s)) return drawPins(ctx, m, marks, f, { level, box, p }) || busy;
-  const fold = foldOverlaps(m, marks, markRadius(level, f), f);
+  const r = markRadius(level, f);
+  const fold = foldOverlaps(m, marks, (points) => overlaps(points, r * OVERLAP), f);
   const alone = fold.dots.filter((k) => !k.e.clustered);
   m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
   m.bubbles = fold.bubbles;

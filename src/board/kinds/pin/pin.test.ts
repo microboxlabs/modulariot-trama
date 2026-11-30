@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { badgeOf, clusterHeight, clusterLook, onDrop, PIN_COLORS, pinAngle, pinLook, tipOffset } from "./pin";
+import { badgeOf, clusterLook, onDrop, PIN_COLORS, pinAngle, pinLook, tipOffset } from "./pin";
 
 const deg = (r: number) => Math.round(((r * 180) / Math.PI + 360) % 360);
 
@@ -21,13 +21,10 @@ describe("ModularIoT pin", () => {
     expect([0, 1, 2, 3, 4, 5, null].map(badgeOf)).toEqual([null, "observation", "compromissed", "critical_condition", "code_black", null, null]);
   });
 
-  it("gives a cluster its highest speed and symptom conditions, never grey, growing with the count up to 70", () => {
+  it("gives a cluster its highest speed and symptom conditions, never grey", () => {
     const c = clusterLook([{ speed: 1, condition: 0 }, { speed: 4, condition: 2 }, { speed: null, condition: 3 }]);
     expect(c).toMatchObject({ speed: 4, condition: 3, badge: "critical_condition", look: { color: PIN_COLORS.angry, grey: false } });
     expect(clusterLook([{ speed: null, condition: null }]).look.color).toBe(PIN_COLORS.happy);
-    expect(clusterHeight(50, 2)).toBeCloseTo(70 * (1 + 2 / 70));
-    expect(clusterHeight(50, 70)).toBe(140);
-    expect(clusterHeight(50, 500)).toBe(140);
   });
 
   it("turns with the heading and with the map's bearing", () => {

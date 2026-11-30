@@ -2,6 +2,7 @@
 // centre) whose colour follows the speed-limit condition, a symptom badge at its tip, and grey states.
 import { font } from "../draw";
 import { notifyKindsChanged } from "../index";
+import { countPill } from "./cluster";
 
 export type Face = "happy" | "serious" | "angry" | "disconnected";
 
@@ -47,9 +48,6 @@ export function clusterLook(units: readonly PinUnit[]): { look: PinLook; badge: 
   const condition = Math.max(0, ...units.map((u) => u.condition ?? 0));
   return { look: pinLook(speed, false, false), badge: badgeOf(condition), speed, condition };
 }
-
-/** Height of a cluster's drop for `n` units, from a single pin's height: it grows up to 70 units. */
-export const clusterHeight = (single: number, n: number) => single * 1.4 * (1 + Math.min(70, n) / 70);
 
 const METERS_PER_DEGREE = 111_320;
 const STEP_METERS = 10;
@@ -218,12 +216,12 @@ function cellOf(b: Badge): HTMLCanvasElement | null {
   return c;
 }
 
-/** The symptom badge of a pin of height `h`: `size` tall, its bottom centre `h / 2` ahead of the anchor. */
-export function drawBadge(ctx: CanvasRenderingContext2D, b: Badge, x: number, y: number, a: number, h: number, scale = 1) {
+/** The symptom badge of a pin of height `h`: `0.7 h × scale` tall, its bottom centre `h × at` ahead of the anchor. */
+export function drawBadge(ctx: CanvasRenderingContext2D, b: Badge, x: number, y: number, a: number, h: number, scale = 1, at = 0.5) {
   const img = cellOf(b);
   if (!img) return;
   const size = h * 0.7 * scale;
-  const [ox, oy] = tipOffset(a, h * 0.5);
+  const [ox, oy] = tipOffset(a, h * at);
   ctx.save();
   ctx.translate(x + ox, y + oy);
   ctx.rotate(a);
@@ -231,27 +229,23 @@ export function drawBadge(ctx: CanvasRenderingContext2D, b: Badge, x: number, y:
   ctx.restore();
 }
 
-/** The cluster count: a yellow pill below and left of the anchor, sized like the platform's for `single`-tall pins. */
-export function drawCount(ctx: CanvasRenderingContext2D, n: number, x: number, y: number, single: number) {
-  const k = (single / 50) * (1 + Math.min(100, n) / 100);
-  const size = 12 * k;
-  const text = String(n);
-  ctx.font = font(size, 600);
-  const w = ctx.measureText(text).width + 16 * k;
-  const h = size + 12 * k;
-  const cx = x - 20 * k;
-  const cy = y + 18 * k;
+/** The cluster count: a yellow pill below and left of the anchor of a cluster drop of height `h`. */
+export function drawCount(ctx: CanvasRenderingContext2D, n: number, x: number, y: number, h: number, px: number) {
+  const p = countPill(n, h, px);
+  const cx = x + p.dx;
+  const cy = y + p.dy;
   ctx.beginPath();
-  ctx.roundRect(cx - w / 2, cy - h / 2, w, h, h / 2);
+  ctx.roundRect(cx - p.w / 2, cy - p.h / 2, p.w, p.h, p.h / 2);
   ctx.fillStyle = "#FDE047";
   ctx.fill();
-  ctx.lineWidth = 3 * (single / 50);
+  ctx.lineWidth = 2 * px;
   ctx.strokeStyle = "#ffffff";
   ctx.stroke();
+  ctx.font = font(p.size, 650);
   ctx.fillStyle = "#000000";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, cx, cy + 0.5 * k);
+  ctx.fillText(String(n), cx, cy + 0.5 * px);
   ctx.textAlign = "left";
 }
 
