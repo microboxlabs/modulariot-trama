@@ -4,8 +4,8 @@ import type { BoardView } from "../../board/view";
 
 const FIND_KEYS = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘F" : "Ctrl F";
 
-/** Board zoom from which the search shows; it keeps its size on screen. */
-const SEARCH_MIN_K = 0.35;
+/** Board zoom from which the map's buttons show; they keep their size on screen. */
+export const MAP_BUTTONS_MIN_K = 0.35;
 
 const SearchIcon = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
@@ -24,7 +24,7 @@ interface Props {
   onPick: (key: string) => void;
 }
 
-/** "Buscar…" on a map node: units whose key, name or card text match, and a jump to the one picked. */
+/** A magnifier on a map node that opens a field to find a unit by key, name or card text and jump to it. */
 export function MapSearch({ view, id, open, besideLayers, onOpen, onPick }: Readonly<Props>) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -69,14 +69,14 @@ export function MapSearch({ view, id, open, besideLayers, onOpen, onPick }: Read
   };
 
   return (
-    <div className="map-search" data-node={id} data-min-k={SEARCH_MIN_K}>
+    <div className="map-search" data-node={id} data-min-k={MAP_BUTTONS_MIN_K}>
       <div className={besideLayers ? "map-search-box beside" : "map-search-box"}>
         {open ? (
           <div className="map-search-panel" onPointerDown={(e) => e.stopPropagation()}>
             <div className="map-search-field">
               <SearchIcon />
               <input
-                ref={input} value={q} placeholder="Buscar…" aria-label="Buscar una unidad en el mapa" spellCheck={false} autoComplete="off"
+                ref={input} value={q} placeholder="Ir a un vehículo…" aria-label="Ir a un vehículo del mapa" spellCheck={false} autoComplete="off"
                 role="combobox" aria-expanded={hits.length > 0} aria-controls={`map-search-${id}`}
                 onChange={(e) => {
                   setQ(e.target.value);
@@ -105,9 +105,8 @@ export function MapSearch({ view, id, open, besideLayers, onOpen, onPick }: Read
             )}
           </div>
         ) : (
-          <button type="button" className="map-search-button" aria-label="Buscar en el mapa" title={`Buscar en el mapa (${FIND_KEYS})`} onPointerDown={(e) => e.stopPropagation()} onClick={() => onOpen(true)}>
+          <button type="button" className="map-search-button" aria-label="Ir a un vehículo" aria-keyshortcuts={FIND_KEYS === "⌘F" ? "Meta+F" : "Control+F"} title={`Ir a un vehículo (${FIND_KEYS})`} onPointerDown={(e) => e.stopPropagation()} onClick={() => onOpen(true)}>
             <SearchIcon />
-            <span>Buscar…</span>
           </button>
         )}
       </div>

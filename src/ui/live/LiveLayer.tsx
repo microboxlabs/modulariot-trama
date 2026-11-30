@@ -21,7 +21,7 @@ import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
 import { FilterOverlay, filterLine } from "./FilterNode";
-import { MapSearch } from "./MapSearch";
+import { MAP_BUTTONS_MIN_K, MapSearch } from "./MapSearch";
 import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
 import "./live.css";
 
@@ -80,9 +80,6 @@ function QueryOverlay({ n, doc, store, view, live, mode }: Readonly<{ n: QueryNo
     </div>
   );
 }
-
-/** Board zoom from which views draw their near detail (kinds/marks.ts `detail`). */
-const NEAR_DETAIL_K = 1 / 1.2;
 
 const LayerIcon = ({ d, size = 16 }: Readonly<{ d: string; size?: number }>) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -292,7 +289,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
               }} />
           ))}
           {maps.map((n) => (
-            <div key={n.id} className="map-layers" data-node={n.id} data-min-k={NEAR_DETAIL_K}>
+            <div key={n.id} className="map-layers" data-node={n.id} data-min-k={MAP_BUTTONS_MIN_K}>
               <button
                 className="map-layers-button"
                 aria-label="Capas del mapa"
