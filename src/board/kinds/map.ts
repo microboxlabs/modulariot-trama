@@ -36,7 +36,7 @@ import { detail, Glide, progress, type Detail } from "./marks";
 import { decimalsIn, flagHolds, givesStates, keyText, missingColumn, stateOfRow, ENGINE_OFF, LOST_SIGNAL } from "./rows";
 import { fieldRow, isEmpty, sinceText } from "./fields";
 import { badgeOf, clusterLook, drawBadge, drawCount, drawDrop, drawPinLabel, onDrop, pinAngle, pinLook } from "./pin/pin";
-import { CLUSTER_BADGE, clusterHeight, separate } from "./pin/cluster";
+import { CLUSTER_BADGE, clusterHeight, compareKeys, separate } from "./pin/cluster";
 import type { DetailCard, DetailRow, Frame, LiveKind, NodeAction, SearchHit, Underlay } from "./types";
 
 type LonLat = [number, number];
@@ -324,7 +324,7 @@ function focusBox(m: MapModel): Camera | null {
     return f.box;
   }
   const e = m.ents.get(f.key);
-  if (!e || e.goneAt !== null) return null;
+  if (e?.goneAt !== null) return null;
   const [lon, lat] = e.pos;
   const half = Math.min(FOCUS_SPAN, m.span) / 2;
   const cos = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
@@ -907,7 +907,7 @@ function cellGrid(points: readonly OverlapPoint[], cell: (v: number) => number):
 export function overlaps(points: readonly OverlapPoint[], radius: number): string[][] {
   const cell = (v: number) => Math.floor(v / radius);
   const grid = cellGrid(points, cell);
-  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || (points[a].key < points[b].key ? -1 : points[a].key > points[b].key ? 1 : 0);
+  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || compareKeys(points[a].key, points[b].key);
   const taken = new Set<number>();
   const nearOf = (i: number): number[] => {
     const p = points[i];
@@ -1047,6 +1047,20 @@ function pinLabelText(e: Ent): string | null {
   return e.pin.since === null ? e.pin.label : `${e.pin.label} · ${sinceText(e.pin.since, Date.now())}`;
 }
 
+/** One pin with its pulse, selection ring and badge; true while the pulse animates. */
+function drawPin(ctx: CanvasRenderingContext2D, m: MapModel, k: Mark, a: number, size: number, h: number, f: Frame): boolean {
+  const pin = k.e.pin;
+  if (!pin) return false;
+  ctx.globalAlpha = k.a;
+  const busy = drawPulse(ctx, k, h * 0.25, f);
+  ctx.globalAlpha = k.a;
+  if (k.e.key === m.sel) drawPinRing(ctx, k.x, k.y, size, f);
+  drawDrop(ctx, pinLook(pin.speed, pin.lost, pin.off), k.x, k.y, a, size);
+  const badge = badgeOf(pin.condition);
+  if (badge) drawBadge(ctx, badge, k.x, k.y, a, size);
+  return busy;
+}
+
 /** The platform's pins: drops turned to their heading with the symptom badge, clusters as larger drops with the count. */
 function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: Frame, at: { level: Detail; box: Box; p: Project }): boolean {
   const h = pinHeight(f);
@@ -1060,17 +1074,7 @@ function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: 
   const hover = at.level === "far" || bubbleAt(m, f.hover) ? null : hoverKey(m, f.hover, f)?.key;
   let busy = fold.busy;
   for (const k of fold.dots) {
-    const pin = k.e.pin;
-    if (!pin) continue;
-    const a = turns.get(k.e.key) ?? 0;
-    const size = k.e.key === hover ? h * 1.12 : h;
-    ctx.globalAlpha = k.a;
-    if (drawPulse(ctx, k, h * 0.25, f)) busy = true;
-    ctx.globalAlpha = k.a;
-    if (k.e.key === m.sel) drawPinRing(ctx, k.x, k.y, size, f);
-    drawDrop(ctx, pinLook(pin.speed, pin.lost, pin.off), k.x, k.y, a, size);
-    const badge = badgeOf(pin.condition);
-    if (badge) drawBadge(ctx, badge, k.x, k.y, a, size);
+    if (drawPin(ctx, m, k, turns.get(k.e.key) ?? 0, k.e.key === hover ? h * 1.12 : h, h, f)) busy = true;
   }
   const clusters = fold.bubbles.map((b) => ({ b, c: clusterLook(pinsOf(b.keys)), ch: clusterHeight(h, b.keys.length) }));
   for (const { b, c, ch } of clusters) {
@@ -1079,16 +1083,20 @@ function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: 
   }
   for (const { b, c, ch } of clusters) {
     ctx.globalAlpha = b.a;
-    if (c.badge) drawBadge(ctx, c.badge, b.x, b.y, 0, ch, CLUSTER_BADGE.scale, CLUSTER_BADGE.at);
+    if (c.badge) drawBadge(ctx, c.badge, b.x, b.y, 0, ch, CLUSTER_BADGE);
   }
   for (const { b, ch } of clusters) {
     ctx.globalAlpha = b.a;
     drawCount(ctx, b.keys.length, b.x, b.y, ch, h / PIN_PX);
   }
   ctx.globalAlpha = 1;
-  if (at.level !== "near") return busy;
+  if (at.level === "near") drawPinLabels(ctx, m, alone, h, f, at.box);
+  return busy;
+}
+
+function drawPinLabels(ctx: CanvasRenderingContext2D, m: MapModel, alone: Mark[], h: number, f: Frame, box: Box) {
   const labelled = new Set<string>();
-  const shown = alone.filter((k) => inside(at.box, k));
+  const shown = alone.filter((k) => inside(box, k));
   for (const k of shown) {
     const text = shown.length <= FEW_LABELS || k.e.key === m.sel ? pinLabelText(k.e) : null;
     if (!text || k.a < 0.6) continue;
@@ -1097,8 +1105,7 @@ function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: 
     drawPinLabel(ctx, text, k.x + h * 0.4, k.y, f.px);
   }
   ctx.globalAlpha = 1;
-  drawLabels(ctx, alone.filter((k) => !labelled.has(k.e.key)), h * 0.25, at.box);
-  return busy;
+  drawLabels(ctx, alone.filter((k) => !labelled.has(k.e.key)), h * 0.25, box);
 }
 
 type FootAt = { level: Detail; box: Box; geo: GeoProjection | null };
@@ -1281,17 +1288,21 @@ export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolea
 
 const fold = (v: string) => v.trim().toLocaleLowerCase("es").normalize("NFD").replace(/\p{M}/gu, "");
 
-/** Units whose key, name or card columns contain `q`: title matches first, those that start with it before. */
-export function searchOf(m: MapModel, s: MapSpec, q: string, max = 8): SearchHit[] {
-  const f = fold(q);
-  if (!f) return [];
+/** `starts` when a text starts with `f`, `starts + 1` when one contains it, else -1. */
+function matchRank(texts: string[], f: string, starts: number): number {
+  if (texts.some((t) => t.startsWith(f))) return starts;
+  return texts.some((t) => t.includes(f)) ? starts + 1 : -1;
+}
+
+type Ranked = { rank: number; hit: SearchHit };
+
+function unitHits(m: MapModel, s: MapSpec, f: string): Ranked[] {
   const cols = detailColumns(m, s);
-  const ranked: { rank: number; hit: SearchHit }[] = [];
+  const ranked: Ranked[] = [];
   for (const e of m.ents.values()) {
     if (e.goneAt !== null) continue;
     const title = s.name ? keyText(e.row[s.name]) : e.key;
-    const titles = [title, e.key].map(fold);
-    let rank = titles.some((t) => t.startsWith(f)) ? 0 : titles.some((t) => t.includes(f)) ? 1 : -1;
+    let rank = matchRank([title, e.key].map(fold), f, 0);
     let match: string | undefined;
     if (rank < 0) {
       const col = cols.find((c) => fold(cellText(e.row[c])).includes(f));
@@ -1301,14 +1312,26 @@ export function searchOf(m: MapModel, s: MapSpec, q: string, max = 8): SearchHit
     }
     ranked.push({ rank, hit: { key: e.key, title, state: pillOf(m, s, e), ...(match ? { match } : {}) } });
   }
+  return ranked;
+}
+
+function layerHits(m: MapModel, f: string): Ranked[] {
+  const ranked: Ranked[] = [];
   for (const l of m.layers) {
     if (!l.visible) continue;
     for (const it of l.items) {
-      const t = fold(it.name);
-      const rank = t.startsWith(f) ? 3 : t.includes(f) ? 4 : -1;
+      const rank = matchRank([fold(it.name)], f, 3);
       if (rank >= 0) ranked.push({ rank, hit: { key: it.key, title: it.name, state: null, layer: l.name } });
     }
   }
+  return ranked;
+}
+
+/** Units whose key, name or card columns contain `q`: title matches first, those that start with it before. */
+export function searchOf(m: MapModel, s: MapSpec, q: string, max = 8): SearchHit[] {
+  const f = fold(q);
+  if (!f) return [];
+  const ranked = [...unitHits(m, s, f), ...layerHits(m, f)];
   ranked.sort((a, b) => a.rank - b.rank || a.hit.title.localeCompare(b.hit.title, "es", { numeric: true }));
   return ranked.slice(0, max).map((r) => r.hit);
 }
@@ -1445,7 +1468,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     const item = m.sel ? layerItem(m, m.sel) : null;
     if (item) return { key: item.it.key, at: item.it.geo.anchor };
     const e = m.sel ? m.ents.get(m.sel) : undefined;
-    return e && e.goneAt === null ? { key: e.key, at: e.pos } : null;
+    return e?.goneAt === null ? { key: e.key, at: e.pos } : null;
   },
   layers: (m, s, feeds) => setLayers(m, feeds, s),
   select: (m, _s, key) => select(m, key),

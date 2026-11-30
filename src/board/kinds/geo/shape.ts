@@ -74,13 +74,13 @@ export function wkbGeometry(hex: string): Raw | null {
     const raw = view.getUint32(at + 1, le);
     at += 5;
     let dims = 2;
-    if (raw & 0x8000_0000) dims++;
-    if (raw & 0x4000_0000) dims++;
-    if (raw & 0x2000_0000) {
+    if (raw & 0x80_00_00_00) dims++;
+    if (raw & 0x40_00_00_00) dims++;
+    if (raw & 0x20_00_00_00) {
       need(4);
       at += 4;
     }
-    let type = raw & 0x0fff_ffff;
+    let type = raw & 0x0f_ff_ff_ff;
     if (type > 1000) {
       dims += Math.floor(type / 1000) === 3 ? 2 : 1;
       type %= 1000;
@@ -114,16 +114,24 @@ export function wkbGeometry(hex: string): Raw | null {
     at += 4;
     return Array.from({ length: n }, read).flat();
   };
+  const lines = (): Pos[][] => {
+    const h = header();
+    if (h.type !== 2) throw new RangeError("type");
+    return [ring(h.le, h.dims)];
+  };
+  const areas = (): Pos[][] => {
+    const h = header();
+    if (h.type !== 3) throw new RangeError("type");
+    return rings(h.le, h.dims);
+  };
   try {
     const { le, type, dims } = header();
     let out: Raw | null = null;
     if (type === 1) out = { type: "point", at: point(le, dims) };
     else if (type === 2) out = { type: "line", parts: [ring(le, dims)] };
     else if (type === 3) out = { type: "area", parts: rings(le, dims) };
-    else if (type === 5)
-      out = { type: "line", parts: many(le, () => { const h = header(); if (h.type !== 2) throw new RangeError("type"); return [ring(h.le, h.dims)]; }) };
-    else if (type === 6)
-      out = { type: "area", parts: many(le, () => { const h = header(); if (h.type !== 3) throw new RangeError("type"); return rings(h.le, h.dims); }) };
+    else if (type === 5) out = { type: "line", parts: many(le, lines) };
+    else if (type === 6) out = { type: "area", parts: many(le, areas) };
     if (!out || at !== bytes.length) return null;
     if (out.type !== "point" && !out.parts.some((p) => p.length >= 2)) return null;
     return out;
@@ -235,23 +243,29 @@ function radiusOf(...from: (Record<string, unknown> | null)[]): number | null {
   return null;
 }
 
+function readCell(cell: unknown, extra: ReturnType<typeof jsonObject>): { raw: Raw; props: ReturnType<typeof jsonObject> } | null {
+  if (typeof cell === "string" && !cell.trimStart().startsWith("{")) {
+    const raw = wkbGeometry(cell.trim());
+    return raw ? { raw, props: extra } : null;
+  }
+  const o = jsonObject(cell);
+  if (!o) return null;
+  const feature = o.type === "Feature";
+  const geom = feature ? object(o.geometry) : o;
+  const raw = geom ? fromGeoJson(geom) : null;
+  if (!raw) return null;
+  return { raw, props: feature ? { ...object(o.properties), ...extra } : extra };
+}
+
 /**
  * A shape from a geometry cell: a GeoJSON Feature or geometry (object or JSON text) or hex WKB.
  * `extra` is an optional properties cell. A Point with a radius, or a Polygon whose properties say
  * `shape: "circle"` with `center` and `radius_m`, becomes a circle.
  */
 export function parseGeometry(cell: unknown, extra?: unknown): Geo | null {
-  let raw: Raw | null = null;
-  let props = jsonObject(extra);
-  if (typeof cell === "string" && !cell.trimStart().startsWith("{")) raw = wkbGeometry(cell.trim());
-  else {
-    const o = jsonObject(cell);
-    if (!o) return null;
-    const geom = o.type === "Feature" ? object(o.geometry) : o;
-    if (o.type === "Feature") props = { ...object(o.properties), ...props };
-    raw = geom ? fromGeoJson(geom) : null;
-  }
-  if (!raw) return null;
+  const read = readCell(cell, jsonObject(extra));
+  if (!read) return null;
+  const { raw, props } = read;
   const circle = props?.shape === "circle";
   if (raw.type === "point") {
     const r = radiusOf(props);
@@ -263,6 +277,14 @@ export function parseGeometry(cell: unknown, extra?: unknown): Geo | null {
     if (r && isPos(center)) return toGeo({ type: "area", parts: [circleRing(center, r)] }, true);
   }
   return toGeo(raw, circle && raw.type === "area");
+}
+
+/** Squared distance from (px, py) to the segment from the origin to (dx, dy), `len` its squared length. */
+function segmentDistance2(px: number, py: number, dx: number, dy: number, len: number): number {
+  if (len === 0) return px * px + py * py;
+  const k = Math.max(0, Math.min(1, (px * dx + py * dy) / len));
+  const ex = px - k * dx, ey = py - k * dy;
+  return ex * ex + ey * ey;
 }
 
 /** Douglas–Peucker on flat x, y pairs: points within `tol` of the simplified line are dropped; ends stay. */
@@ -282,14 +304,7 @@ export function simplify(flat: Float64Array, tol: number, closed: boolean): Floa
     const len = dx * dx + dy * dy;
     let worst = -1, far = t2;
     for (let i = a + 1; i < b; i++) {
-      const px = flat[i * 2] - ax, py = flat[i * 2 + 1] - ay;
-      let d: number;
-      if (len === 0) d = px * px + py * py;
-      else {
-        const k = Math.max(0, Math.min(1, (px * dx + py * dy) / len));
-        const ex = px - k * dx, ey = py - k * dy;
-        d = ex * ex + ey * ey;
-      }
+      const d = segmentDistance2(flat[i * 2] - ax, flat[i * 2 + 1] - ay, dx, dy, len);
       if (d > far) {
         far = d;
         worst = i;
@@ -300,11 +315,16 @@ export function simplify(flat: Float64Array, tol: number, closed: boolean): Floa
       stack.push(a, worst, worst, b);
     }
   }
-  let kept = 0;
-  for (let i = 0; i < n; i++) kept += keep[i];
-  if (closed && kept < 4) return flat;
-  const out = new Float64Array(kept * 2);
-  for (let i = 0, j = 0; i < n; i++) {
+  return kept(flat, keep, closed);
+}
+
+/** The pairs `keep` marks, or `flat` itself when a closed ring would keep fewer than 4. */
+function kept(flat: Float64Array, keep: Uint8Array, closed: boolean): Float64Array {
+  let count = 0;
+  for (const k of keep) count += k;
+  if (closed && count < 4) return flat;
+  const out = new Float64Array(count * 2);
+  for (let i = 0, j = 0; i < keep.length; i++) {
     if (!keep[i]) continue;
     out[j++] = flat[i * 2];
     out[j++] = flat[i * 2 + 1];

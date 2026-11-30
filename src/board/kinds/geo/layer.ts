@@ -2,6 +2,7 @@
 import { cellText, toNumber, type Reading, type Row } from "../../../live/data";
 import { categorical } from "../color";
 import { font } from "../draw";
+import { compareKeys } from "../pin/cluster";
 import type { LayerColumns, LayerSpec } from "../map.info";
 import { inArea, jsonObject, lineDistance2, mercX, mercY, parseGeometry, simplify, wkbGeometry, type Geo } from "./shape";
 
@@ -92,6 +93,8 @@ const looksGeometry = (v: unknown) => {
 };
 
 /** The layer's columns: the config's, the rest inferred from the reading. */
+const autoKind = (geometry: string | null) => (geometry ? "shapes" : "points");
+
 export function resolveColumns(spec: LayerSpec, r: Reading | undefined): { kind: "points" | "shapes"; cols: Resolved } {
   const cols = r?.columns ?? [];
   const c = spec.columns;
@@ -102,7 +105,7 @@ export function resolveColumns(spec: LayerSpec, r: Reading | undefined): { kind:
   const properties = c.properties ?? (prefix && cols.includes(`${prefix}.properties`) ? `${prefix}.properties` : null);
   const lat = c.lat ?? find(cols, /^(lat|latitude|latitud)$/i);
   const lon = c.lon ?? find(cols, /^(lon|lng|longitude|longitud)$/i);
-  const kind = spec.kind === "auto" ? (geometry ? "shapes" : "points") : spec.kind;
+  const kind = spec.kind === "auto" ? autoKind(geometry) : spec.kind;
   return {
     kind,
     cols: {
@@ -122,9 +125,24 @@ export function resolveColumns(spec: LayerSpec, r: Reading | undefined): { kind:
 /** The column the layer needs and the reading lacks, if any. */
 export function missingOf(l: Pick<DataLayer, "kind" | "cols" | "reading">): string | null {
   if (!l.reading) return null;
-  if (l.kind === "shapes") return l.cols.geometry ? (l.reading.columns.includes(l.cols.geometry) ? null : l.cols.geometry) : "geometría";
+  if (l.kind === "shapes") {
+    const g = l.cols.geometry;
+    if (!g) return "geometría";
+    return l.reading.columns.includes(g) ? null : g;
+  }
   for (const c of [l.cols.lat, l.cols.lon]) if (!c || !l.reading.columns.includes(c)) return c ?? (l.cols.lat ? "longitud" : "latitud");
   return null;
+}
+
+const sameCell = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && a[0] === b[0] && a[1] === b[1]);
+
+function geoOf(l: DataLayer, row: Row, cell: unknown): Geo | null {
+  const c = l.cols;
+  if (l.kind === "shapes") return parseGeometry(cell, c.properties ? row[c.properties] : undefined);
+  const lon = toNumber(row[c.lon!]);
+  const lat = toNumber(row[c.lat!]);
+  if (lon === null || lat === null || Math.abs(lat) > 85 || Math.abs(lon) > 180) return null;
+  return parseGeometry({ type: "Point", coordinates: [lon, lat] });
 }
 
 function itemOf(l: DataLayer, row: Row, i: number, prev: Map<string, Item> | undefined): Item | null {
@@ -134,14 +152,7 @@ function itemOf(l: DataLayer, row: Row, i: number, prev: Map<string, Item> | und
   if (l.kind === "shapes") cell = row[c.geometry!];
   else cell = [row[c.lon!], row[c.lat!]];
   const old = prev?.get(id);
-  let geo: Geo | null;
-  if (old && (old.cell === cell || (Array.isArray(cell) && Array.isArray(old.cell) && cell[0] === old.cell[0] && cell[1] === old.cell[1]))) geo = old.geo;
-  else if (l.kind === "shapes") geo = parseGeometry(cell, c.properties ? row[c.properties] : undefined);
-  else {
-    const lon = toNumber(row[c.lon!]);
-    const lat = toNumber(row[c.lat!]);
-    geo = lon === null || lat === null || Math.abs(lat) > 85 || Math.abs(lon) > 180 ? null : parseGeometry({ type: "Point", coordinates: [lon, lat] });
-  }
+  const geo = old && sameCell(old.cell, cell) ? old.geo : geoOf(l, row, cell);
   if (!geo) return null;
   const tone = c.color ? cellText(row[c.color]).trim() : "";
   const kindText = c.kind ? cellText(row[c.kind]).toLowerCase() : "";
@@ -318,52 +329,64 @@ const priority = (it: Item) => (it.inner ? 0 : 1e9) + it.geo.radiusM;
 
 type Size = (it: Item) => { w: number; h: number };
 
+type Group = { x0: number; y0: number; x1: number; y1: number; cx: number; cy: number; members: Item[] };
+type GroupBox = Omit<Group, "members">;
+const GROUP_CELL = 256;
+
+function groupCells(g: Pick<Group, "x0" | "y0" | "x1" | "y1">): string[] {
+  const out: string[] = [];
+  for (let gx = Math.floor(g.x0 / GROUP_CELL); gx <= Math.floor(g.x1 / GROUP_CELL); gx++) {
+    for (let gy = Math.floor(g.y0 / GROUP_CELL); gy <= Math.floor(g.y1 / GROUP_CELL); gy++) out.push(`${gx}:${gy}`);
+  }
+  return out;
+}
+
+/** The group overlapping `r` whose anchor is closest to its anchor. */
+function nearestGroup(grid: Map<string, Group[]>, r: GroupBox): Group | null {
+  let best: Group | null = null;
+  let bd = Infinity;
+  const seen = new Set<Group>();
+  for (const id of groupCells(r)) {
+    for (const g of grid.get(id) ?? []) {
+      if (seen.has(g)) continue;
+      seen.add(g);
+      if (!(g.x0 < r.x1 && r.x0 < g.x1 && g.y0 < r.y1 && r.y0 < g.y1)) continue;
+      const d = Math.hypot(g.cx - r.cx, g.cy - r.cy);
+      if (d < bd) {
+        bd = d;
+        best = g;
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * Pills that would overlap at `zoom`, grouped: each item, highest priority first, joins the group whose
  * leader's pill (plus MARGIN) it touches, the nearest when several; a group's area never grows.
  */
 export function groupOverlaps(items: Item[], zoom: number, size: Size): Item[][] {
   const world = 512 * 2 ** zoom;
-  const order = [...items].sort((a, b) => priority(b) - priority(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  type G = { x0: number; y0: number; x1: number; y1: number; cx: number; cy: number; members: Item[] };
-  const groups: G[] = [];
-  const CELL = 256;
-  const grid = new Map<string, G[]>();
-  const cells = (g: Pick<G, "x0" | "y0" | "x1" | "y1">) => {
-    const out: string[] = [];
-    for (let gx = Math.floor(g.x0 / CELL); gx <= Math.floor(g.x1 / CELL); gx++) for (let gy = Math.floor(g.y0 / CELL); gy <= Math.floor(g.y1 / CELL); gy++) out.push(`${gx}:${gy}`);
-    return out;
-  };
+  const order = [...items].sort((a, b) => priority(b) - priority(a) || compareKeys(a.id, b.id));
+  const groups: Group[] = [];
+  const grid = new Map<string, Group[]>();
   for (const it of order) {
     const x = mercX(it.geo.anchor[0]) * world;
     const y = mercY(it.geo.anchor[1]) * world;
     const { w, h } = size(it);
     const cy = y + dyOf(it, h);
     const r = { x0: x - w / 2 - MARGIN / 2, x1: x + w / 2 + MARGIN / 2, y0: cy - h / 2 - MARGIN / 2, y1: cy + h / 2 + MARGIN / 2, cx: x, cy: y };
-    let best: G | null = null;
-    let bd = Infinity;
-    const seen = new Set<G>();
-    for (const id of cells(r)) {
-      for (const g of grid.get(id) ?? []) {
-        if (seen.has(g)) continue;
-        seen.add(g);
-        if (!(g.x0 < r.x1 && r.x0 < g.x1 && g.y0 < r.y1 && r.y0 < g.y1)) continue;
-        const d = Math.hypot(g.cx - r.cx, g.cy - r.cy);
-        if (d < bd) {
-          bd = d;
-          best = g;
-        }
-      }
+    const best = nearestGroup(grid, r);
+    if (best) {
+      best.members.push(it);
+      continue;
     }
-    if (best) best.members.push(it);
-    else {
-      const g = { ...r, members: [it] };
-      groups.push(g);
-      for (const id of cells(g)) {
-        const list = grid.get(id);
-        if (list) list.push(g);
-        else grid.set(id, [g]);
-      }
+    const g = { ...r, members: [it] };
+    groups.push(g);
+    for (const id of groupCells(g)) {
+      const list = grid.get(id);
+      if (list) list.push(g);
+      else grid.set(id, [g]);
     }
   }
   return groups.map((g) => g.members);
@@ -396,7 +419,10 @@ export function groupText(members: Item[]): string {
     else if (it.geo.kind === "point") points++;
     else areas++;
   }
-  const part = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : "");
+  const part = (n: number, one: string, many: string) => {
+    if (!n) return "";
+    return `${n} ${n === 1 ? one : many}`;
+  };
   return [part(areas, "geocerca", "geocercas"), part(lines, "trayecto", "trayectos"), part(points, "lugar", "lugares")].filter(Boolean).join(" · ");
 }
 
@@ -423,7 +449,11 @@ function icon(name: keyof typeof ICON_PATHS): Path2D | null {
   }
   return p;
 }
-const iconOf = (it: Item): keyof typeof ICON_PATHS => (it.geo.kind === "line" ? "line" : it.geo.kind === "point" ? "point" : it.geo.circle ? "circle" : "area");
+function iconOf(it: Item): keyof typeof ICON_PATHS {
+  if (it.geo.kind === "line") return "line";
+  if (it.geo.kind === "point") return "point";
+  return it.geo.circle ? "circle" : "area";
+}
 
 const PILL = {
   day: { text: "#111827", fill: "#ffffff", border: "#E5E7EB" },
@@ -454,24 +484,31 @@ function drawIcon(ctx: CanvasRenderingContext2D, name: keyof typeof ICON_PATHS, 
   ctx.restore();
 }
 
+function pillPalette(hot: boolean, dark: boolean) {
+  if (hot) return PILL.hot;
+  return dark ? PILL.night : PILL.day;
+}
+
+/** A pill's size and lines; sets the font they are measured in. */
+function pillText(ctx: CanvasRenderingContext2D, g: Item[]): { w: number; h: number; lines: string[] } {
+  const lead = g[0];
+  if (g.length === 1) {
+    const { w, h, lines } = labelOf(ctx, lead);
+    ctx.font = nameFont(lead.inner);
+    return { w, h, lines };
+  }
+  ctx.font = GROUP_FONT;
+  const text = groupText(g);
+  return { w: Math.ceil(PAD_L + ICON + GAP + ctx.measureText(text).width + PAD_R), h: CHIP_H, lines: [text] };
+}
+
 /** One pill at its anchor (x, y) in frame units; returns its box. */
 function drawPill(ctx: CanvasRenderingContext2D, g: Item[], x: number, y: number, v: MapView, hot: boolean): { x: number; y: number; w: number; h: number } {
   const px = v.px;
   const lead = g[0];
-  const pal = hot ? PILL.hot : v.dark ? PILL.night : PILL.day;
+  const pal = pillPalette(hot, v.dark);
   const k = hot ? 1.15 : 1;
-  let w: number, h: number, lines: string[];
-  if (g.length === 1) {
-    const lab = labelOf(ctx, lead);
-    ({ w, h, lines } = lab);
-    ctx.font = nameFont(lead.inner);
-  } else {
-    ctx.font = GROUP_FONT;
-    const text = groupText(g);
-    lines = [text];
-    w = Math.ceil(PAD_L + ICON + GAP + ctx.measureText(text).width + PAD_R);
-    h = CHIP_H;
-  }
+  const { w, h, lines } = pillText(ctx, g);
   const s = px * k;
   const W = w * s, H = h * s;
   const cx = x, cy = y + dyOf(lead, h) * px;
@@ -483,7 +520,8 @@ function drawPill(ctx: CanvasRenderingContext2D, g: Item[], x: number, y: number
   ctx.lineWidth = (hot ? 2 : 1) * px;
   ctx.strokeStyle = pal.border;
   ctx.stroke();
-  drawIcon(ctx, g.length === 1 ? iconOf(lead) : "area", bx + PAD_L * s, cy - (ICON / 2) * s, ICON * s, hot ? pal.text : g.length === 1 ? lead.color : PLACE_BLUE);
+  const tint = g.length === 1 ? lead.color : PLACE_BLUE;
+  drawIcon(ctx, g.length === 1 ? iconOf(lead) : "area", bx + PAD_L * s, cy - (ICON / 2) * s, ICON * s, hot ? pal.text : tint);
   ctx.save();
   ctx.scale(s, s);
   ctx.fillStyle = pal.text;
@@ -506,23 +544,29 @@ function pathOf(it: Item, z: number): { path: Path2D; scale: number } | null {
   const scale = 1 / Math.max(x1 - x0, y1 - y0, 1e-12);
   let path = it.paths.get(z);
   if (!path) {
-    const tol = (0.5 / (512 * 2 ** z)) * scale;
-    path = new Path2D();
-    for (const part of it.geo.parts) {
-      const local = new Float64Array(part.length);
-      for (let i = 0; i < part.length; i += 2) {
-        local[i] = (part[i] - x0) * scale;
-        local[i + 1] = (part[i + 1] - y0) * scale;
-      }
-      const s = z >= BUCKETS - 1 ? local : simplify(local, tol, it.geo.kind === "area");
-      path.moveTo(s[0], s[1]);
-      for (let i = 2; i < s.length; i += 2) path.lineTo(s[i], s[i + 1]);
-      if (it.geo.kind === "area") path.closePath();
-    }
+    path = buildPath(it, z, scale);
     if (it.paths.size >= 3) it.paths.delete(it.paths.keys().next().value!);
     it.paths.set(z, path);
   }
   return { path, scale };
+}
+
+function buildPath(it: Item, z: number, scale: number): Path2D {
+  const [x0, y0] = it.geo.bbox;
+  const tol = (0.5 / (512 * 2 ** z)) * scale;
+  const path = new Path2D();
+  for (const part of it.geo.parts) {
+    const local = new Float64Array(part.length);
+    for (let i = 0; i < part.length; i += 2) {
+      local[i] = (part[i] - x0) * scale;
+      local[i + 1] = (part[i + 1] - y0) * scale;
+    }
+    const s = z >= BUCKETS - 1 ? local : simplify(local, tol, it.geo.kind === "area");
+    path.moveTo(s[0], s[1]);
+    for (let i = 2; i < s.length; i += 2) path.lineTo(s[i], s[i + 1]);
+    if (it.geo.kind === "area") path.closePath();
+  }
+  return path;
 }
 
 const visibleIn = (it: Item, v: MapView, pad: number) => {
@@ -535,6 +579,44 @@ const withAlpha = (hex: string, a: number) => {
   const n = Number.parseInt(h.slice(1), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 };
+
+function areaAlpha(on: boolean, inner: boolean): number {
+  if (on) return 0.5;
+  return inner ? 0.38 : 0.22;
+}
+
+function drawPath(ctx: CanvasRenderingContext2D, it: Item, p: { path: Path2D; scale: number }, v: MapView, s: number, on: boolean) {
+  const [x0, y0] = it.geo.bbox;
+  const k = 1 / p.scale;
+  ctx.save();
+  ctx.transform(v.m[0] * k, v.m[1] * k, v.m[2] * k, v.m[3] * k, v.m[0] * x0 + v.m[2] * y0 + v.m[4], v.m[1] * x0 + v.m[3] * y0 + v.m[5]);
+  const unit = v.px / (s * k);
+  if (it.geo.kind === "area") {
+    ctx.fillStyle = withAlpha(it.color, areaAlpha(on, it.inner));
+    ctx.fill(p.path, "evenodd");
+    ctx.lineWidth = (on ? 3.5 : 1.5) * unit;
+    ctx.strokeStyle = it.color;
+  } else {
+    ctx.lineWidth = (on ? 4 : 2.5) * unit;
+    ctx.strokeStyle = withAlpha(it.color, on ? 1 : 0.8);
+  }
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke(p.path);
+  ctx.restore();
+}
+
+function drawPoint(ctx: CanvasRenderingContext2D, it: Item, v: MapView, on: boolean) {
+  const [x, y] = apply(v.m, it.geo.parts[0][0], it.geo.parts[0][1]);
+  const r = (on ? 6 : 4.5) * v.px;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = it.color;
+  ctx.fill();
+  ctx.lineWidth = 1.5 * v.px;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+}
 
 /** Polygons, lines and points of one layer; `hot` is the hovered or selected key. Returns how many were drawn. */
 export function drawShapes(ctx: CanvasRenderingContext2D, l: DataLayer, v: MapView, hot: ReadonlySet<string>): number {
@@ -551,37 +633,11 @@ export function drawShapes(ctx: CanvasRenderingContext2D, l: DataLayer, v: MapVi
     }
     const p = pathOf(it, z);
     if (!p) continue;
-    const [x0, y0] = it.geo.bbox;
-    const k = 1 / p.scale;
-    const on = hot.has(it.key);
-    ctx.save();
-    ctx.transform(v.m[0] * k, v.m[1] * k, v.m[2] * k, v.m[3] * k, v.m[0] * x0 + v.m[2] * y0 + v.m[4], v.m[1] * x0 + v.m[3] * y0 + v.m[5]);
-    const unit = v.px / (s * k);
-    if (it.geo.kind === "area") {
-      ctx.fillStyle = withAlpha(it.color, on ? 0.5 : it.inner ? 0.38 : 0.22);
-      ctx.fill(p.path, "evenodd");
-      ctx.lineWidth = (on ? 3.5 : 1.5) * unit;
-      ctx.strokeStyle = it.color;
-    } else {
-      ctx.lineWidth = (on ? 4 : 2.5) * unit;
-      ctx.strokeStyle = withAlpha(it.color, on ? 1 : 0.8);
-    }
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    ctx.stroke(p.path);
-    ctx.restore();
+    drawPath(ctx, it, p, v, s, hot.has(it.key));
     n++;
   }
   for (const it of points) {
-    const [x, y] = apply(v.m, it.geo.parts[0][0], it.geo.parts[0][1]);
-    const r = (hot.has(it.key) ? 6 : 4.5) * v.px;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = it.color;
-    ctx.fill();
-    ctx.lineWidth = 1.5 * v.px;
-    ctx.strokeStyle = "#ffffff";
-    ctx.stroke();
+    drawPoint(ctx, it, v, hot.has(it.key));
     n++;
   }
   return n;
@@ -596,7 +652,7 @@ export function drawLabels(ctx: CanvasRenderingContext2D, l: DataLayer, v: MapVi
   const out: Pill[] = [];
   const hotOnes: { g: Item[]; x: number; y: number }[] = [];
   const margin = 200 * v.px;
-  const [vx0, vy0, vx1, vy1] = [apply(v.m, v.view[0], v.view[1]), apply(v.m, v.view[2], v.view[3])].flatMap((p) => p);
+  const [vx0, vy0, vx1, vy1] = [apply(v.m, v.view[0], v.view[1]), apply(v.m, v.view[2], v.view[3])].flat();
   const [lx, hx] = [Math.min(vx0, vx1) - margin, Math.max(vx0, vx1) + margin];
   const [ly, hy] = [Math.min(vy0, vy1) - margin, Math.max(vy0, vy1) + margin];
   for (const g of l.groups.list) {
@@ -613,32 +669,40 @@ export function drawLabels(ctx: CanvasRenderingContext2D, l: DataLayer, v: MapVi
   return out;
 }
 
+function hitsShape(it: Item, mx: number, my: number, tol: number): boolean {
+  if (it.geo.kind === "area") return inArea(it.geo, mx, my);
+  if (it.geo.kind === "line") return lineDistance2(it.geo, mx, my) <= tol * tol;
+  return (it.geo.parts[0][0] - mx) ** 2 + (it.geo.parts[0][1] - my) ** 2 <= tol * tol;
+}
+
+/** The smallest shape of one layer under map point (mx, my). */
+function layerShapeAt(l: DataLayer, zoom: number, mx: number, my: number, tol: number): Item | null {
+  let best: Item | null = null;
+  let bestArea = Infinity;
+  for (const it of l.items) {
+    const [x0, y0, x1, y1] = it.geo.bbox;
+    if (mx < x0 - tol || mx > x1 + tol || my < y0 - tol || my > y1 + tol || !shown(l, it, zoom)) continue;
+    if (!hitsShape(it, mx, my, tol)) continue;
+    const area = it.geo.kind === "area" ? (x1 - x0) * (y1 - y0) : 0;
+    if (area < bestArea) {
+      bestArea = area;
+      best = it;
+    }
+  }
+  return best;
+}
+
 /** The topmost shape under frame point (x, y): areas by containment, smallest first; lines and points within 6 px. */
 export function shapeAt(layers: DataLayer[], v: MapView, x: number, y: number): Item | null {
   const [mx, my] = apply(v.inv, x, y);
   const tol = (6 * v.px) / Math.hypot(v.m[0], v.m[1]);
-  let best: Item | null = null;
-  let bestArea = Infinity;
   for (let li = layers.length - 1; li >= 0; li--) {
     const l = layers[li];
     if (!l.visible || (v.zoom < l.minZoom && l.kind === "shapes")) continue;
-    for (const it of l.items) {
-      const [x0, y0, x1, y1] = it.geo.bbox;
-      if (mx < x0 - tol || mx > x1 + tol || my < y0 - tol || my > y1 + tol || !shown(l, it, v.zoom)) continue;
-      let hit = false;
-      if (it.geo.kind === "area") hit = inArea(it.geo, mx, my);
-      else if (it.geo.kind === "line") hit = lineDistance2(it.geo, mx, my) <= tol * tol;
-      else hit = (it.geo.parts[0][0] - mx) ** 2 + (it.geo.parts[0][1] - my) ** 2 <= tol * tol;
-      if (!hit) continue;
-      const area = it.geo.kind === "area" ? (x1 - x0) * (y1 - y0) : 0;
-      if (area < bestArea) {
-        bestArea = area;
-        best = it;
-      }
-    }
+    const best = layerShapeAt(l, v.zoom, mx, my, tol);
     if (best) return best;
   }
-  return best;
+  return null;
 }
 
 export const pillAt = (pills: Pill[], x: number, y: number) => pills.findLast((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) ?? null;

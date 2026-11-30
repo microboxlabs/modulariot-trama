@@ -217,7 +217,7 @@ function cellOf(b: Badge): HTMLCanvasElement | null {
 }
 
 /** The symptom badge of a pin of height `h`: `0.7 h × scale` tall, its bottom centre `h × at` ahead of the anchor. */
-export function drawBadge(ctx: CanvasRenderingContext2D, b: Badge, x: number, y: number, a: number, h: number, scale = 1, at = 0.5) {
+export function drawBadge(ctx: CanvasRenderingContext2D, b: Badge, x: number, y: number, a: number, h: number, { scale = 1, at = 0.5 }: { scale?: number; at?: number } = {}) {
   const img = cellOf(b);
   if (!img) return;
   const size = h * 0.7 * scale;

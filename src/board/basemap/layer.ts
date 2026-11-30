@@ -371,7 +371,7 @@ export class BasemapLayer {
 
   private showReframe(live: Live) {
     const on = live.shown && !this.cameras.follows(live.id);
-    if (live.reframe && live.reframe.hidden === on) live.reframe.hidden = !on;
+    if (live.reframe?.hidden === on) live.reframe.hidden = !on;
   }
 
   /** Goes back to the fitted view that follows the data. */

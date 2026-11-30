@@ -52,6 +52,61 @@ interface Item {
   box: Box;
 }
 
+const cellId = (gx: number, gy: number) => gx * 65_536 + gy;
+
+function gridOf(live: readonly Item[], cell: number): Map<number, number[]> {
+  const grid = new Map<number, number[]>();
+  live.forEach((it, i) => {
+    const k = cellId(Math.floor(it.box.x0 / cell), Math.floor(it.box.y0 / cell));
+    const list = grid.get(k);
+    if (list) list.push(i);
+    else grid.set(k, [i]);
+  });
+  return grid;
+}
+
+function nearOf(live: readonly Item[], grid: Map<number, number[]>, cell: number, i: number, gone: Set<number>): number[] {
+  const box = live[i].box;
+  const gx = Math.floor(box.x0 / cell);
+  const gy = Math.floor(box.y0 / cell);
+  const near: number[] = [];
+  for (let x = gx - 1; x <= gx + 1; x++) {
+    for (let y = gy - 1; y <= gy + 1; y++) {
+      for (const j of grid.get(cellId(x, y)) ?? []) if (j !== i && !gone.has(j) && hits(box, live[j].box)) near.push(j);
+    }
+  }
+  return near;
+}
+
+/** One pass: each cluster, the largest first, takes in what it touches. Returns the remaining items, or null when nothing merged. */
+function mergePass(live: Item[], boxOf: (it: Item) => Box): Item[] | null {
+  let cell = 1;
+  for (const it of live) cell = Math.max(cell, it.box.x1 - it.box.x0, it.box.y1 - it.box.y0);
+  const grid = gridOf(live, cell);
+  const order = live.map((_, i) => i).filter((i) => live[i].keys.length > 1).sort((a, b) => live[b].keys.length - live[a].keys.length || a - b);
+  const gone = new Set<number>();
+  let merged = false;
+  for (const i of order) {
+    if (gone.has(i)) continue;
+    const near = nearOf(live, grid, cell, i, gone);
+    if (!near.length) continue;
+    const it = live[i];
+    for (const j of near) {
+      gone.add(j);
+      it.keys.push(...live[j].keys);
+      it.sx += live[j].sx;
+      it.sy += live[j].sy;
+    }
+    it.box = boxOf(it);
+    merged = true;
+  }
+  const rest = live.filter((_, i) => !gone.has(i));
+  return merged ? rest : null;
+}
+
+/** Plain string order, as `<` compares. */
+export const compareKeys = (a: string, b: string) => (a < b ? -1 : Number(a > b));
+
 /**
  * Grows `groups` (keys of overlapping units, from `overlaps`) until no cluster's drawn footprint touches another
  * cluster or a pin: a cluster takes in every unit or cluster it touches, the largest first, and the pass repeats
@@ -85,41 +140,12 @@ export function separate(points: readonly SpreadPoint[], groups: readonly string
 
   let live = items;
   for (let pass = 0; pass < 32; pass++) {
-    let cell = 1;
-    for (const it of live) cell = Math.max(cell, it.box.x1 - it.box.x0, it.box.y1 - it.box.y0);
-    const grid = new Map<number, number[]>();
-    const id = (gx: number, gy: number) => gx * 65_536 + gy;
-    live.forEach((it, i) => {
-      const k = id(Math.floor(it.box.x0 / cell), Math.floor(it.box.y0 / cell));
-      const list = grid.get(k);
-      if (list) list.push(i);
-      else grid.set(k, [i]);
-    });
-    const order = live.map((_, i) => i).filter((i) => live[i].keys.length > 1).sort((a, b) => live[b].keys.length - live[a].keys.length || a - b);
-    const gone = new Set<number>();
-    let merged = false;
-    for (const i of order) {
-      if (gone.has(i)) continue;
-      const it = live[i];
-      const gx = Math.floor(it.box.x0 / cell);
-      const gy = Math.floor(it.box.y0 / cell);
-      const near: number[] = [];
-      for (let x = gx - 1; x <= gx + 1; x++) for (let y = gy - 1; y <= gy + 1; y++) for (const j of grid.get(id(x, y)) ?? []) if (j !== i && !gone.has(j) && hits(it.box, live[j].box)) near.push(j);
-      if (!near.length) continue;
-      for (const j of near) {
-        gone.add(j);
-        it.keys.push(...live[j].keys);
-        it.sx += live[j].sx;
-        it.sy += live[j].sy;
-      }
-      it.box = boxOf(it);
-      merged = true;
-    }
-    live = live.filter((_, i) => !gone.has(i));
-    if (!merged) break;
+    const next = mergePass(live, boxOf);
+    if (!next) break;
+    live = next;
   }
-  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || (points[a].key < points[b].key ? -1 : points[a].key > points[b].key ? 1 : 0);
-  return live.filter((it) => it.keys.length > 1).map((it) => it.keys.sort(byRank).map((i) => points[i].key));
+  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || compareKeys(points[a].key, points[b].key);
+  return live.filter((it) => it.keys.length > 1).map((it) => it.keys.toSorted(byRank).map((i) => points[i].key));
 }
 
 /** True when two drawn footprints share any area: the invariant `separate` keeps for clusters. */
