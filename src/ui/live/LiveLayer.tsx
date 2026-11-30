@@ -21,6 +21,7 @@ import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
 import { FilterOverlay, filterLine } from "./FilterNode";
+import { MapSearch } from "./MapSearch";
 import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
 import "./live.css";
 
@@ -153,6 +154,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
+  const [search, setSearch] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
@@ -182,6 +184,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
     view.onBoardMenu = (at, x, y) => setBoardMenu({ at, x, y });
     view.onNodeOpen = onEdit;
     view.onNodeAction = runAction;
+    view.onMapSearch = setSearch;
     view.connectionOf = (id) => {
       const list = live.connections;
       if (!list) return undefined;
@@ -200,6 +203,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
       view.onBoardMenu = null;
       view.onNodeOpen = null;
       view.onNodeAction = null;
+      view.onMapSearch = null;
       view.queryStale = () => false;
     };
   }, [view, live, store, onEdit, runAction]);
@@ -208,7 +212,8 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
   const filters = Object.values(doc.nodes).filter(isFilterNode);
   const views = Object.values(doc.nodes).filter(isLive);
-  const maps = mode === "edit" ? views.filter((n) => n.view.kind === "map") : [];
+  const allMaps = views.filter((n) => n.view.kind === "map");
+  const maps = mode === "edit" ? allMaps : [];
   const layersNode = layersMenu ? doc.nodes[layersMenu.id] : undefined;
   const layersSpec = isLive(layersNode) ? mapSpecOf(layersNode) : null;
   const menuNode = menu ? doc.nodes[menu.id] : undefined;
@@ -279,6 +284,13 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
         <>
           {queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />)}
           {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={mode === "edit"} />)}
+          {allMaps.map((n) => (
+            <MapSearch key={n.id} view={view} id={n.id} open={search === n.id} besideLayers={mode === "edit"} onOpen={(o) => setSearch(o ? n.id : null)}
+              onPick={(key) => {
+                view.goToMark(n.id, key);
+                cards.open({ id: n.id, key });
+              }} />
+          ))}
           {maps.map((n) => (
             <div key={n.id} className="map-layers" data-node={n.id} data-min-k={NEAR_DETAIL_K}>
               <button

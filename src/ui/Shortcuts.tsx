@@ -41,6 +41,7 @@ const GROUPS: { title: string; rows: [string, string[]][] }[] = [
     title: "Vista",
     rows: [
       ["Buscar en Trama", [`${MOD} K`]],
+      ["Buscar una unidad en el mapa seleccionado", [`${MOD} F`]],
       ["Desplazar", ["Espacio + arrastrar", "Botón central", "Dos dedos"]],
       ["Acercar / alejar", [`${MOD} +`, `${MOD} −`, "Pellizcar"]],
       ["Ajustar a la pantalla", [`${MOD} 0`]],

@@ -13,7 +13,7 @@ import { full, num, withUnit } from "./format";
 import { info, type MapSpec } from "./map.info";
 import { detail, Glide, progress, type Detail } from "./marks";
 import { decimalsIn, keyText, missingColumn, stateOfRow } from "./rows";
-import type { DetailCard, DetailRow, Frame, LiveKind, Underlay } from "./types";
+import type { DetailCard, DetailRow, Frame, LiveKind, SearchHit, Underlay } from "./types";
 
 type LonLat = [number, number];
 type Project = (ll: LonLat) => [number, number] | null;
@@ -1013,6 +1013,33 @@ export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolea
   };
 }
 
+const fold = (v: string) => v.trim().toLocaleLowerCase("es").normalize("NFD").replace(/\p{M}/gu, "");
+
+/** Units whose key, name or card columns contain `q`: title matches first, those that start with it before. */
+export function searchOf(m: MapModel, s: MapSpec, q: string, max = 8): SearchHit[] {
+  const f = fold(q);
+  if (!f) return [];
+  const cols = detailColumns(m, s);
+  const ranked: { rank: number; hit: SearchHit }[] = [];
+  for (const e of m.ents.values()) {
+    if (e.goneAt !== null) continue;
+    const title = s.name ? keyText(e.row[s.name]) : e.key;
+    const titles = [title, e.key].map(fold);
+    let rank = titles.some((t) => t.startsWith(f)) ? 0 : titles.some((t) => t.includes(f)) ? 1 : -1;
+    let match: string | undefined;
+    if (rank < 0) {
+      const col = cols.find((c) => fold(cellText(e.row[c])).includes(f));
+      if (!col) continue;
+      rank = 2;
+      match = `${col}: ${cellText(e.row[col])}`;
+    }
+    const label = e.stateText || (e.state ? STATE_LABEL[e.state] : "");
+    ranked.push({ rank, hit: { key: e.key, title, state: label ? { label, color: colorOf(m, s, e) } : null, ...(match ? { match } : {}) } });
+  }
+  ranked.sort((a, b) => a.rank - b.rank || a.hit.title.localeCompare(b.hit.title, "es", { numeric: true }));
+  return ranked.slice(0, max).map((r) => r.hit);
+}
+
 function select(m: MapModel, key: string | null) {
   m.sel = key;
   if (key) m.focus = { kind: "unit", key };
@@ -1092,6 +1119,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   },
   select: (m, _s, key) => select(m, key),
   detail: detailOf,
+  search: (m, s, q, max) => searchOf(m, s, q, max),
   anchor(m, key) {
     const d = m.drawn.find((x) => x.key === key) ?? m.bubbles.find((b) => b.keys.includes(key));
     return d ? { x: d.x, y: d.y } : null;

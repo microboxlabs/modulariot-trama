@@ -12,6 +12,7 @@ import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
 import { MarkCards, useMarkCards, type RunLookup } from "../live/MarkCard";
 import { FilterOverlay, filterLine } from "../live/FilterNode";
+import { MapSearch } from "../live/MapSearch";
 import { isFilterNode } from "../../board/filter";
 import "../live/live.css";
 
@@ -55,6 +56,7 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
+  const [search, setSearch] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
 
@@ -76,8 +78,10 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
     view.onNodeMenu = (id, x, y) => setMenu({ id, x, y });
     view.onNodeAction = runAction;
     view.onOpenLink = openExternal;
+    view.onMapSearch = setSearch;
     view.connectionOf = () => undefined;
     return () => {
+      view.onMapSearch = null;
       view.onNodeMenu = null;
       view.onNodeAction = null;
       view.onOpenLink = null;
@@ -99,6 +103,13 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
         <>
           {queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />)}
           {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={false} />)}
+          {views.filter((n) => n.view.kind === "map").map((n) => (
+            <MapSearch key={n.id} view={view} id={n.id} open={search === n.id} besideLayers={false} onOpen={(o) => setSearch(o ? n.id : null)}
+              onPick={(key) => {
+                view.goToMark(n.id, key);
+                cards.open({ id: n.id, key });
+              }} />
+          ))}
           <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} lookup={lookup} />
         </>,
         overlay,

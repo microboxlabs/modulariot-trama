@@ -160,7 +160,7 @@ describe("Vista geográfica", () => {
     expect(m.ents.size).toBe(reading.rowCount);
   });
 
-  it("narrows the fleet to a typed plate", async () => {
+  it("narrows the fleet to a typed plate, and the map search finds it ignoring case", async () => {
     const server = simulatedServer({ platform: API });
     await server.setPlatformSession(session("norte"));
     const reading = { ...(await server.runQuery(PLATFORM_CONNECTION_ID, positions, {}, 500)), at: new Date().toISOString() };
@@ -175,6 +175,13 @@ describe("Vista geográfica", () => {
     const feeds = new Feeds();
     const source = { state: (id: string | undefined) => (id === queryId ? state : undefined) };
     for (const v of [mapNode, tableNode]) expect(feeds.state(doc, v.id, source)!.reading!.rows.map((r) => r.asset_id)).toEqual([plate]);
+    const parsed = parseSpec("map", mapNode.view.spec);
+    if (!("spec" in parsed)) throw new Error(parsed.problem);
+    const { kind: map, searchOf } = await import("../board/kinds/map");
+    const m = map.update(null, reading, parsed.spec as never, 0);
+    expect(searchOf(m, parsed.spec as never, plate.toLowerCase())[0]).toMatchObject({ key: plate, title: plate });
+    const trip = reading.rows[2];
+    expect(searchOf(m, parsed.spec as never, String(trip.trip_id).toLowerCase())).toEqual([expect.objectContaining({ key: trip.asset_id, match: `trip_id: ${trip.trip_id}` })]);
   });
 });
 

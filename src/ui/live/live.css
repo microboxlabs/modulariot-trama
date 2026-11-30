@@ -249,3 +249,25 @@
 .fn-seg button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px var(--shadow); }
 .fn-remove { align-self: flex-start; margin-left: -6px; color: var(--danger); }
 
+.map-search { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.map-search-box { position: absolute; top: 40px; right: 8px; transform: scale(calc(1 / var(--k, 1))); transform-origin: 100% 0; pointer-events: auto; }
+.map-search-box.beside { right: 42px; }
+.map-search-button {
+  height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border-radius: 8px; font-size: 12px;
+  background: var(--card); color: var(--muted); box-shadow: 0 1px 4px var(--shadow), inset 0 0 0 1px var(--line);
+}
+.map-search-button:hover { color: var(--ink); }
+.map-search-panel {
+  width: 248px; border-radius: 10px; background: var(--card); color: var(--ink); overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow), 0 2px 6px var(--shadow);
+}
+.map-search-field { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; color: var(--muted); }
+.map-search-field input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 12.5px var(--font); user-select: text; -webkit-user-select: text; }
+.map-search-hits { list-style: none; margin: 0; padding: 4px; max-height: 240px; overflow: auto; box-shadow: inset 0 1px 0 var(--line); }
+.map-search-hits button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; text-align: left; font-size: 12px; }
+.map-search-hits button.on { background: var(--hover); }
+.map-search-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--pill); }
+.map-search-title { flex: none; font-weight: 600; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-search-match { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-search-state { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; }
+.map-search-none { padding: 6px 8px; color: var(--muted); }

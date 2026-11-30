@@ -69,6 +69,15 @@ export interface DetailRow {
   color?: string;
 }
 
+/** A mark that matches a search, with what its result line shows. */
+export interface SearchHit {
+  key: string;
+  title: string;
+  state: { label: string; color: string } | null;
+  /** The cell that matched when it is not the title, such as "conductor: Ana". */
+  match?: string;
+}
+
 /** What a detail card shows of one mark. */
 export interface DetailCard {
   key: string;
@@ -134,6 +143,8 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   select?(model: M, spec: S, key: string | null): void;
   /** What the detail card of mark `key` shows; null when the model never had it. `now` is epoch ms. */
   detail?(model: M, spec: S, key: string, o: { edit: boolean; now: number }): DetailCard | null;
+  /** Marks whose text contains `q`, ignoring case and accents, best first; at most `max`. */
+  search?(model: M, spec: S, q: string, max?: number): SearchHit[];
   /** Where mark `key` was drawn in the last frame, in frame units; null when it was not drawn. */
   anchor?(model: M, key: string): { x: number; y: number } | null;
 }

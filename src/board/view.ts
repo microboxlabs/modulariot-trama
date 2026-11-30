@@ -6,7 +6,7 @@ import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VI
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
-import type { DetailCard, NodeAction } from "./kinds/types";
+import type { DetailCard, NodeAction, SearchHit } from "./kinds/types";
 import { edgeFlow, isExpanded, keepOneSource, nextViewSpot, outputsOf, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
 import { Feeds } from "./feed";
 import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type FilterSpec } from "./filter";
@@ -279,6 +279,8 @@ export class BoardView {
   connectionOf: (id: string) => { name: string; type: string } | null | undefined = () => undefined;
   /** True while the editor of a query node holds text that has not run. */
   queryStale: (nodeId: string) => boolean = () => false;
+  /** Cmd F (Ctrl F) on a selected map asked for its search box. */
+  onMapSearch: ((id: string) => void) | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -1488,6 +1490,13 @@ export class BoardView {
     if (key === "backspace" || key === "delete") {
       e.preventDefault();
       this.deleteSelected();
+    } else if (key === "f" && mod && !e.shiftKey) {
+      const one = this.single() ?? undefined;
+      if (isLive(one) && one.view.kind === "map" && this.onMapSearch) {
+        e.preventDefault();
+        if (this.cam.k < READABLE_K) this.focusNode(one.id, true);
+        this.onMapSearch(one.id);
+      }
     } else if (key === "escape") {
       this.selectOnly([]);
       this.invalidate();
@@ -2230,6 +2239,24 @@ export class BoardView {
     this.selectOnly([id]);
     this.flyToNodes([id, ...outputs.map((o) => o.id)]);
     return id;
+  }
+
+  /** Units of map node `id` whose key, name or card columns contain `q`. */
+  searchMarks(id: string, q: string): SearchHit[] {
+    const e = this.entries.get(id);
+    if (!e?.kind?.search || !e.spec || !e.model) return [];
+    return e.kind.search(e.model, e.spec, q);
+  }
+
+  /** Brings unit `key` of map node `id` into view: selects it, frames it close and brings the node on screen. */
+  goToMark(id: string, key: string) {
+    const r = this.store.get().nodes[id];
+    if (!r) return;
+    this.basemaps?.refit(id);
+    this.selectMark(id, key);
+    const shown = this.screenRect(id);
+    const off = !shown || shown.x < 0 || shown.y < 0 || shown.x + shown.w > this.w || shown.y + shown.h > this.h;
+    if (off || this.entries.get(id)?.level !== "near") this.focusNode(id, true);
   }
 
   /** A note's text, or grey bars in its place when it is too small to read. */
