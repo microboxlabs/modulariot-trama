@@ -1,7 +1,7 @@
 // "Vista geográfica": the platform's fleet map on the ModularIoT connection, as board nodes.
 import { newId, PILL, VIEW_GAP, type BoardEdge, type BoardNode, type BoardQuery, type LiveView } from "../board/document";
 import { queryNode, viewNode } from "../board/query";
-import { FILTER_SIZE, type FilterSpec } from "../board/filter";
+import { EMPTY_FILTER, FILTER_SIZE } from "../board/filter";
 import { PLATFORM_CONNECTION_ID } from "./config";
 
 export const GEO_TEMPLATE_ID = "plantilla-vista-geografica";
@@ -89,9 +89,6 @@ export interface Template {
   size: { w: number; h: number };
 }
 
-/** The platform's "Patente" chip, empty until someone types a plate. */
-export const PLATE_FILTER: FilterSpec = { conditions: [{ op: "contains", column: "asset_id", value: "", label: "Patente" }], text: "" };
-
 const MAP = { w: 720, h: 460 };
 const TABLE = { w: 720, h: 320 };
 
@@ -134,7 +131,7 @@ export function geoTemplate(x: number, y: number, z: number): Template {
   const vx = fx + FILTER_SIZE.w + VIEW_GAP;
   const pos = queryNode(positionsId, qx, y, z, false);
   const sig = queryNode(signalId, qx, y + PILL.h + 40, z + 1, false);
-  const filter: BoardNode = { id: newId("n"), kind: "filter", x: fx, y: y + (PILL.h - FILTER_SIZE.h) / 2, ...FILTER_SIZE, z: z + 1, spec: structuredClone(PLATE_FILTER) };
+  const filter: BoardNode = { id: newId("n"), kind: "filter", x: fx, y: y + (PILL.h - FILTER_SIZE.h) / 2, ...FILTER_SIZE, z: z + 1, spec: structuredClone(EMPTY_FILTER) };
   const mapNode = viewNode(map, vx, y, MAP.w, MAP.h, z + 2);
   const tableNode = viewNode(table, vx, y + MAP.h + 40, TABLE.w, TABLE.h, z + 3);
   const edge = (from: string, to: string): BoardEdge => ({ id: newId("e"), from, to });

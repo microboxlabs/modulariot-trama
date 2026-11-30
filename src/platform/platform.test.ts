@@ -10,8 +10,8 @@ import { publishPlan } from "../sharing/plan";
 import { TYPE_ITEMS } from "../ui/connections/Gallery";
 import { PALETTE } from "../ui/live/palette";
 import { platformApiBase, platformConfigured, PLATFORM_CONNECTION_ID } from "./config";
-import { geoTemplate, GEO_TEMPLATE_ID, PLATE_FILTER, POPUP_COLUMNS, POSITIONS_PATH, SIGNAL_PATH } from "./template";
-import { filterSpecOf, isFilterNode } from "../board/filter";
+import { geoTemplate, GEO_TEMPLATE_ID, POPUP_COLUMNS, POSITIONS_PATH, SIGNAL_PATH } from "./template";
+import { filterSpecOf, isFilterNode, quickHint, textColumns } from "../board/filter";
 import { Feeds } from "../board/feed";
 import { stateNames } from "../board/kinds/rows";
 import type { QueryState } from "../live/client";
@@ -138,7 +138,8 @@ describe("Vista geográfica", () => {
     expect("spec" in parseSpec("table", table.view.spec)).toBe(true);
     const queryNodes = t.nodes.filter((n) => n.kind === "query");
     const filter = t.nodes.find(isFilterNode)!;
-    expect(filterSpecOf(filter)).toEqual(PLATE_FILTER);
+    expect(filter.spec).toEqual({ conditions: [], text: "" });
+    expect(filterSpecOf(filter)).toEqual({ conditions: [], text: "" });
     expect(t.edges.map((e) => [e.from, e.to])).toEqual([[queryNodes[0].id, filter.id], [filter.id, map.id], [filter.id, table.id]]);
     expect(t.nodes.map((n) => n.z)).toEqual([5, 6, 6, 7, 8]);
   });
@@ -170,7 +171,7 @@ describe("Vista geográfica", () => {
     expect(m.ents.size).toBe(reading.rowCount);
   });
 
-  it("narrows the fleet to a typed plate, and the map search finds it ignoring case", async () => {
+  it("narrows the fleet to a plate typed in the quick box, and the map search finds it ignoring case", async () => {
     const server = simulatedServer({ platform: API });
     await server.setPlatformSession(session("norte"));
     const reading = { ...(await server.runQuery(PLATFORM_CONNECTION_ID, positions, {}, 500)), at: new Date().toISOString() };
@@ -179,12 +180,13 @@ describe("Vista geográfica", () => {
     const filter = t.nodes.find(isFilterNode)!;
     const [mapNode, tableNode] = t.nodes.filter(isLive);
     const plate = String(reading.rows[3].asset_id);
-    doc.nodes[filter.id] = { ...filter, spec: { conditions: [{ ...PLATE_FILTER.conditions[0], value: plate.toLowerCase() }], text: "" } };
+    doc.nodes[filter.id] = { ...filter, spec: { conditions: [], text: plate.toLowerCase() } };
     const queryId = Object.keys(t.queries)[0];
     const state: QueryState = { key: queryId, status: "vivo", paused: false, everySeconds: 30, origin: "live", reading };
     const feeds = new Feeds();
     const source = { state: (id: string | undefined) => (id === queryId ? state : undefined) };
     for (const v of [mapNode, tableNode]) expect(feeds.state(doc, v.id, source)!.reading!.rows.map((r) => r.asset_id)).toEqual([plate]);
+    expect(quickHint(textColumns(reading), feeds.columnLabels(doc, filter.id))).toBe("Filtrar por patente, viaje…");
     const parsed = parseSpec("map", mapNode.view.spec);
     if (!("spec" in parsed)) throw new Error(parsed.problem);
     const { kind: map, searchOf } = await import("../board/kinds/map");
