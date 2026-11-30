@@ -169,7 +169,7 @@ describe("Vista geográfica", () => {
       let state = "critico";
       if (lost || off) state = "inactivo";
       else if (c === 0) state = "ok";
-      else if (c <= 2) state = "aviso";
+      else if (c <= 2 || c === 6) state = "aviso";
       expect(states.get(String(row.asset_id))).toBe(state);
       expect(m.ents.get(String(row.asset_id))!.pin).toMatchObject({ lost, off, condition: c });
     }
@@ -241,7 +241,7 @@ describe("Vista geográfica on the platform's answer", () => {
 
   it("names the filter's states in the platform's words", () => {
     const [mapNode] = geoTemplate(0, 0, 1).nodes.filter(isLive);
-    expect(stateNames(mapNode.view.spec as never)).toEqual({ ok: "Estable", aviso: "En observación · Condición comprometida", critico: "Condición crítica · Código negro", inactivo: "Sin señal · Motor apagado" });
+    expect(stateNames(mapNode.view.spec as never)).toEqual({ ok: "Estable", aviso: "En observación · Condición comprometida · Tratamiento", critico: "Condición crítica · Código negro", inactivo: "Sin señal · Motor apagado" });
   });
 });
 

@@ -174,8 +174,9 @@ interface Unit {
   offline: boolean;
   /** Engine sensor: true, false, or null when the device reports none (the platform then says "Off"). */
   engine: boolean | null;
+  /** symptoms_condition: 0 stable, 1–4 rising, 6 under treatment. */
   condition: number;
-  /** speed_limit_condition: null in the evaluator's case mode; 1–4 from the GPS database's speed symptoms. */
+  /** speed_limit_condition: null in the evaluator's case mode; 0–4 from the GPS database's speed symptoms. */
   speedLevel: number | null;
   at: string;
 }
@@ -192,8 +193,8 @@ function unitAt(u: number, now: number): Unit {
   const angle = parked ? u * 0.7 : (u * 0.7 + t * 0.012) % (Math.PI * 2);
   const radius = u < UNITS ? 0.01 + (u % 5) * 0.004 : 0.02 + noise(u) * (u % 3 === 0 ? 1.2 : 0.15);
   const speed = parked ? 0 : Math.round(30 + 60 * noise(u * 31 + t));
-  const condition = [0, 0, 0, 1, 0, 2, 0, 3, 0, 0, 1, 4][u % 12];
-  const speedLevel = [null, null, 1, null, 3, null, null, null, 4, null, 2, null][u % 12];
+  const condition = [0, 0, 0, 1, 0, 2, 0, 3, 6, 0, 1, 4][u % 12];
+  const speedLevel = [null, null, 1, null, 3, null, 0, null, 4, null, 2, null][(u + Math.floor(u / 12)) % 12];
   return {
     id: `${String.fromCodePoint(65 + (u % 26))}${String.fromCodePoint(66 + ((u * 7) % 24))}${u < UNITS ? String(1000 + u * 37).slice(-4) : String(u).padStart(4, "0")}`,
     lon: lon0 + radius * Math.cos(angle),
@@ -219,7 +220,7 @@ function signalOf(u: Unit, now: number): Row {
 function position(i: number, now: number): Row {
   const u = unitAt(i, now);
   const symptoms = u.condition ? [{ symptom_name: SYMPTOMS[i % SYMPTOMS.length], icu_condition: u.condition }] : [];
-  const onTrip = i % 4 !== 3;
+  const onTrip = (i + Math.floor(i / 12)) % 4 !== 3;
   const row: Row = {
     trip_id: onTrip ? `V-${20500 + i}` : null,
     driver_name: onTrip ? `Conductor ${i + 1}` : null,

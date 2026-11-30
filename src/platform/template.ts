@@ -35,13 +35,14 @@ export const PLACES_LAYER = {
   },
 } as const;
 
-/** symptoms_condition with the platform's names: 0 stable, 1 under observation, 2 compromised, 3 critical, 4 code black. */
+/** symptoms_condition with the platform's names: 0 stable, 1 under observation, 2 compromised, 3 critical, 4 code black, 6 under treatment. */
 export const CONDITION_RULES = [
   { min: 0, max: 1, state: "ok", label: "Estable" },
   { min: 1, max: 2, state: "aviso", label: "En observación" },
   { min: 2, max: 3, state: "aviso", label: "Condición comprometida" },
   { min: 3, max: 4, state: "critico", label: "Condición crítica" },
-  { min: 4, max: null, state: "critico", label: "Código negro" },
+  { min: 4, max: 5, state: "critico", label: "Código negro" },
+  { min: 6, max: 7, state: "aviso", label: "Tratamiento" },
 ] as const;
 
 /**
@@ -55,6 +56,17 @@ export const MARKER = {
   condition: "symptoms_condition",
   lostSignal: { column: "signal.state", values: ["offline"], label: "Sin señal", newest: "signal.last_frame_at", since: "signal.offline_since" },
   engineOff: { column: "sensors.engine_status", fallback: ["engine_status"], values: ["false", "0", "off"], label: "Motor apagado" },
+} as const;
+
+/** The platform's trip filter: `in_trip` is not drawn on the pin, so the map declares it as a facet. */
+export const TRIP_FACET = {
+  column: "in_trip",
+  label: "Estados de viaje",
+  glyph: "trip",
+  options: [
+    { label: "Con viaje", values: ["true"], color: "#2563EB" },
+    { label: "Sin viaje", values: ["false"], color: "#DC2626" },
+  ],
 } as const;
 
 /** The platform's English symptom names in its Spanish strings. */
@@ -147,6 +159,7 @@ export function geoTemplate(x: number, y: number, z: number): Template {
       label: "Vista geográfica",
       rules: CONDITION_RULES.map((r) => ({ ...r })),
       marker: structuredClone(MARKER),
+      facets: [structuredClone(TRIP_FACET)],
       trail: 10,
       detail: { columns: POPUP_COLUMNS, lookup: { query: signalId, parameter: "unidad" }, fields: structuredClone(POPUP_FIELDS) },
     },
