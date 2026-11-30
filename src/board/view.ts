@@ -846,7 +846,10 @@ export class BoardView {
     const n = this.store.get().nodes[id];
     if (!isQueryNode(n)) return;
     const next = open ?? !isExpanded(n);
-    this.store.edit((d) => setExpanded(d.nodes[id], next));
+    this.store.edit((d) => {
+      setExpanded(d.nodes[id], next);
+      if (next && d.nodes[id].z < topZ(d)) d.nodes[id].z = topZ(d) + 1;
+    });
     if (next) this.focusNode(id, false);
   }
 
