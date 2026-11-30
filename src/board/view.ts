@@ -54,6 +54,7 @@ import { AgentLayer, strokePartial } from "./agentlayer";
 import { planPlayback, type Playback, type PlayStep } from "../agent/playback";
 import type { PresenceHub } from "../agent/presence";
 import type { BasemapLayer } from "./basemap/layer";
+import type { Template } from "../platform/template";
 
 export interface PerfStats {
   renders: number;
@@ -745,6 +746,25 @@ export class BoardView {
     });
     this.selectOnly([ids.queryNode]);
     this.focusNode(ids.queryNode, true);
+    return ids;
+  }
+
+  /** Adds the nodes `make` builds, centred on a world point where they fit, in one step. */
+  addTemplate(make: (x: number, y: number, z: number) => Template, c = this.center()): string[] {
+    const { size } = make(0, 0, 0);
+    const spot = this.freeSpot({ x: c.x - size.w / 2, y: c.y - size.h / 2, ...size }, this.store.get());
+    const ids: string[] = [];
+    this.store.edit((d) => {
+      const t = make(spot.x, spot.y, topZ(d) + 1);
+      Object.assign(d.queries, t.queries);
+      for (const n of t.nodes) {
+        d.nodes[n.id] = n;
+        ids.push(n.id);
+      }
+      for (const e of t.edges) d.edges[e.id] = e;
+    });
+    this.selectOnly(ids);
+    this.flyToNodes(ids);
     return ids;
   }
 

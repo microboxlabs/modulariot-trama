@@ -168,7 +168,7 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
         "operation_list" => &["connectionId"],
         "operation_save" => &["connectionId", "id", "name", "kind", "description", "isActive", "path", "statement", "parameters", "isolation"],
         "operation_run" => &["connectionId", "operationId", "parameters", "limit", "boardId"],
-        "query_run" => &["connectionId", "kind", "statement", "path", "parameters", "limit", "timeoutSeconds", "boardId"],
+        "query_run" => &["connectionId", "kind", "statement", "path", "rows", "parameters", "limit", "timeoutSeconds", "boardId"],
         "connection_schema" => &["connectionId", "schema", "table", "refresh"],
         _ => &[],
     };
@@ -426,7 +426,7 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
     };
     let mut body = Map::new();
     body.insert("kind".into(), kind.into());
-    for key in ["statement", "path"] {
+    for key in ["statement", "path", "rows"] {
         if let Some(v) = args.get(key) {
             body.insert(key.into(), v.clone());
         }

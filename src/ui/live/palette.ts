@@ -4,6 +4,8 @@ import { noteLines, PAD_TOP, PAD_X, LINE_H, FONT_PX } from "../../board/paint";
 import { drawQueryNode, READABLE_K } from "../../board/querynode";
 import { emptyQuery } from "../../board/query";
 import { THEME } from "../../theme";
+import { platformConfigured } from "../../platform/config";
+import { GEO_TEMPLATE_ID } from "../../platform/template";
 
 /** One thing the palette can add: a view kind, a note or a query node alone. */
 export interface PaletteEntry {
@@ -95,7 +97,25 @@ function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: numbe
   return k.draw(ctx, model, spec, frame);
 }
 
+const mapKind = KINDS.find((k) => k.id === "map");
+
+/** Ready-made groups of nodes; only in a build with a ModularIoT platform. */
+const TEMPLATES: PaletteEntry[] = platformConfigured() && mapKind
+  ? [{
+      id: GEO_TEMPLATE_ID,
+      label: "Vista geográfica",
+      description: "La flota de tu organización en un mapa, con la ficha de cada unidad y una tabla",
+      category: "Plantillas",
+      keywords: "flota mapa geográfica posiciones plantilla organización",
+      view: false,
+      size: mapKind.size,
+      fill: (ctx, area, t) => drawKind(mapKind, ctx, area, t),
+      advance: (t) => advanceKind(mapKind, t),
+    }]
+  : [];
+
 export const PALETTE: PaletteEntry[] = [
+  ...TEMPLATES,
   { id: QUERY_ID, label: "Consulta", description: "Una consulta sola, sin vista", category: "Consulta", keywords: "sql query consulta datos", view: false, size: { w: 280, h: 56 }, draw: drawQuery },
   ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, fill: (ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }) => drawKind(k, ctx, area, t), advance: (t: number) => advanceKind(k, t) })),
   { id: NOTE_ID, label: "Nota", description: "Texto libre en una tarjeta", category: "Texto", keywords: "nota texto note", view: false, size: { w: 220, h: 140 }, draw: drawNote },

@@ -940,6 +940,7 @@ impl Store {
     /// Runs a query body on the ModularIoT connection with `session`, or fails
     /// with a credential error without one. Same limits and records as other
     /// runs; the answer is shaped (`run::shape`). A restricted store refuses it.
+    #[allow(clippy::too_many_arguments)]
     pub async fn run_platform_query(&self, tenant: &str, session: Option<&platform::Session>, target: &str, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult> {
         if self.policy.is_some() {
             return Err(Error::new(ErrorKind::Unsupported, "ModularIoT queries run only in the desktop app"));

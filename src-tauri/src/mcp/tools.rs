@@ -88,7 +88,8 @@ fn with_style(mut schema: Value) -> Value {
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
     let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters." });
-    let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"." });
+    let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"; a whole segment {name} takes that parameter." });
+    let rows = json!({ "type": ["string", "null"], "description": "HTTP_GET: dot path to the rows in the answer, such as \"data\"; null clears it." });
     json!({
         "oneOf": [
             with_style(json!({
@@ -199,6 +200,7 @@ fn op_schema() -> Value {
                     "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind; must match it." },
                     "statement": statement,
                     "path": path,
+                    "rows": rows,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit of one run. Default 20; raise it for heavy aggregations." },
@@ -217,6 +219,7 @@ fn op_schema() -> Value {
                     "connectionId": { "type": "string" },
                     "statement": statement,
                     "path": path,
+                    "rows": rows,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120 },
@@ -542,7 +545,8 @@ pub fn all() -> Vec<Tool> {
                     "connectionId": { "type": "string" },
                     "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind." },
                     "statement": { "type": "string", "description": "SQL: one read-only statement." },
-                    "path": { "type": "string", "description": "HTTP_GET: path relative to the connection URL." },
+                    "path": { "type": "string", "description": "HTTP_GET: path relative to the connection URL; a {name} segment takes that parameter." },
+                    "rows": { "type": "string", "description": "HTTP_GET: dot path to the rows in the answer, such as data. Optional." },
                     "parameters": params_schema(),
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit. Default 20." },

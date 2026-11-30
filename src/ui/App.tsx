@@ -26,6 +26,7 @@ import { BoardCanvas } from "./BoardCanvas";
 import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButton";
 import { EXPIRED, useAuth } from "../auth/useAuth";
 import { platformApiBase } from "../platform/config";
+import { geoTemplate, GEO_TEMPLATE_ID } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
@@ -547,6 +548,11 @@ function Workspace({
     if (!view) return;
     if (entry.id === NOTE_ID) {
       view.addNoteAt(request.at ?? view.center());
+      return;
+    }
+    if (entry.id === GEO_TEMPLATE_ID) {
+      view.addTemplate(geoTemplate, request.at);
+      void live.reloadConnections();
       return;
     }
     const source = request.queryNodeId ?? (request.at ? null : view.selectedQueryNode());

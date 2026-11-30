@@ -215,6 +215,12 @@ describe("queries, query nodes and live nodes in a patch", () => {
     expect(codes(doc, [{ ...temp, kind: "HTTP_GET" }, node])).toEqual(["kind_mismatch", "unknown_query"]);
     expect(codes(doc, [{ op: "add_query", ref: "q", connectionId: "api", statement: "select 1" }, node])).toEqual(["kind_mismatch", "unknown_query"]);
     expect(codes(doc, [{ op: "add_query", ref: "q", connectionId: "api", path: "../admin" }, node])).toEqual(["invalid_path", "unknown_query"]);
+    const signal = { op: "add_query", ref: "q", connectionId: "api", path: "assets/{unidad}/signal", rows: "data" };
+    expect(codes(doc, [{ ...signal, parameters: [{ name: "unidad", type: "string", value: "AB12" }] }, node])).toEqual([]);
+    expect(codes(doc, [signal, node])).toEqual(["missing_parameter", "unknown_query"]);
+    expect(codes(doc, [{ ...signal, rows: "a..b", parameters: [{ name: "unidad", type: "string", value: "AB12" }] }, node])).toEqual(["invalid_rows", "unknown_query"]);
+    expect(codes(doc, [{ ...temp, rows: "data" }, node])).toEqual(["invalid_rows", "unknown_query"]);
+    expect(codes(doc, [{ op: "add_query", ref: "q", connectionId: "api", path: "assets/x{unidad}" }, node])).toEqual(["invalid_path", "unknown_query"]);
     expect(codes(doc, [{ ...temp, statement: "select 1; delete from t" }, node])).toEqual(["multiple_statements", "unknown_query"]);
     expect(codes(doc, [{ ...temp, statement: "select ';' as a -- x; y\n;" }, node])).toEqual([]);
     expect(codes(doc, [{ ...temp, parameters: [{ name: "sala", type: "string", required: true }] }, node])).toEqual(["missing_parameter", "unknown_query"]);
