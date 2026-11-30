@@ -1,7 +1,7 @@
 import { failureLines, isTimeout, runText, shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
 import { ago, type Reading } from "../live/data";
 import { THEME } from "../theme";
-import type { LiveNode, LiveView } from "./document";
+import { ORGANIZATION_SCOPED, type LiveNode, type LiveView } from "./document";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
 import { farTitleH, fit, font, message } from "./kinds/draw";
 import type { Frame, Lod, Underlay } from "./kinds/types";
@@ -84,6 +84,7 @@ function colorOf(s: LiveStatus): string {
 export function waitingLines(status: LiveStatus, state: QueryState | undefined, now = Date.now()): [string, string?] {
   const run = runText(state, now);
   if (status === "cargando") return [run ?? "Cargando…"];
+  if (status === "falta_credencial" && state?.key.startsWith(`["${ORGANIZATION_SCOPED}"`)) return ["Inicia sesión en ModularIoT para ver estos datos", "Cuenta › Iniciar sesión"];
   if (status === "falta_credencial") return ["Falta la credencial de la conexión"];
   if (status === "falta_conexion") return ["Falta la conexión en este equipo"];
   if (status === "sin_definir") return ["La consulta está sin definir"];

@@ -1,0 +1,227 @@
+// The browser build's stand-in for the ModularIoT organisation API: the map
+// endpoints with the platform's field names, and the native side's shaping.
+import type { ParameterValue } from "./server";
+
+type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+type Row = Record<string, Json>;
+
+const TEXT_MAX = 2048;
+const LIST_MAX = 100;
+const fits = (s: string) => [...s].length <= TEXT_MAX;
+
+/** Longitude and latitude of a hex WKB or EWKB 2D point. */
+export function wkbPoint(hex: string): [number, number] | null {
+  if (!(hex.length === 42 || hex.length === 50) || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const bytes = new Uint8Array(hex.length / 2).map((_, i) => Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16));
+  if (bytes[0] > 1) return null;
+  const le = bytes[0] === 1;
+  const view = new DataView(bytes.buffer);
+  const kind = view.getUint32(1, le);
+  const start = kind & 0x2000_0000 ? 9 : 5;
+  if ((kind & ~0x2000_0000) !== 1 || bytes.length !== start + 16) return null;
+  const lon = view.getFloat64(start, le);
+  const lat = view.getFloat64(start + 8, le);
+  return Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [lon, lat] : null;
+}
+
+/** Hex EWKB of a point with SRID 4326, as the platform sends `location`. */
+export function ewkb(lon: number, lat: number): string {
+  const view = new DataView(new ArrayBuffer(25));
+  view.setUint8(0, 1);
+  view.setUint32(1, 0x2000_0001, true);
+  view.setUint32(5, 4326, true);
+  view.setFloat64(9, lon, true);
+  view.setFloat64(17, lat, true);
+  return [...new Uint8Array(view.buffer)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function leaf(v: Json): Json {
+  const nested = Array.isArray(v) ? v.length > LIST_MAX || v.some((i) => typeof i === "object" && i !== null) : typeof v === "object" && v !== null;
+  if (!nested) return v;
+  const text = JSON.stringify(v);
+  return fits(text) ? text : null;
+}
+
+function flatten(row: Row): Row {
+  const out: Row = {};
+  const put = (key: string, v: Json) => {
+    const point = typeof v === "string" ? wkbPoint(v) : null;
+    if (point) {
+      out[`${key}.lon`] = point[0];
+      out[`${key}.lat`] = point[1];
+    }
+    out[key] = leaf(v);
+  };
+  for (const [key, v] of Object.entries(row)) {
+    if (v && typeof v === "object" && !Array.isArray(v)) for (const [field, inner] of Object.entries(v)) put(`${key}.${field}`, inner);
+    else put(key, v);
+  }
+  return out;
+}
+
+const upstream = (message: string, status?: number, stage = "http") => Object.assign(new Error(message), { kind: "upstream", stage, ...(status ? { status } : {}) });
+
+/** dashboard-core's `run::shape`: the value at `rows`, an object as one row, objects flattened one level. */
+export function shape(body: Json, rows?: string): Row[] {
+  let v = body;
+  if (rows) {
+    for (const key of rows.split(".")) {
+      if (!v || typeof v !== "object" || Array.isArray(v) || !(key in v)) throw upstream(`The answer has no "${rows}"`);
+      v = v[key];
+    }
+  }
+  const items = Array.isArray(v) ? v : v && typeof v === "object" ? [v] : v === null ? [] : null;
+  if (!items) throw upstream("The answer is not a list of rows or one object");
+  return items.map((item) => (item && typeof item === "object" && !Array.isArray(item) ? flatten(item) : (item as unknown as Row)));
+}
+
+const SEGMENT = /^[A-Za-z0-9_.~-]+$/;
+const PLACEHOLDER = /^\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
+
+/** The path's segments with `{name}` filled, as dashboard-core checks them; the names used. */
+export function resolvePath(path: string, values: Record<string, ParameterValue | undefined>): { segments: string[]; used: string[] } {
+  const raw = path.replace(/^\//, "");
+  const bad = () => Object.assign(new Error('"path" must be a relative path such as rpc/trips_by_day: segments of letters, digits, _ . ~ - or a {parameter}, without .., ? or #'), { kind: "invalid" });
+  if (!raw || raw.length > 1024) throw bad();
+  const segments: string[] = [];
+  const used: string[] = [];
+  for (const s of raw.split("/")) {
+    const name = PLACEHOLDER.exec(s)?.[1];
+    if (name) {
+      const value = values[name];
+      if (value === undefined || value === null) throw Object.assign(new Error(`"${name}" is required: the path uses it`), { kind: "invalid" });
+      const text = String(value);
+      if (!text.trim() || [...text].length > 256 || text === "." || text === ".." || /[/\\\p{Cc}]/u.test(text)) {
+        throw Object.assign(new Error(`"${name}" goes in the path: one segment of 1 to 256 characters, without / or \\, and not . or ..`), { kind: "invalid" });
+      }
+      segments.push(text);
+      used.push(name);
+    } else if (!SEGMENT.test(s) || s === "." || s === "..") throw bad();
+    else segments.push(s);
+  }
+  return { segments, used };
+}
+
+const PLACES: [string, number, number][] = [
+  ["Santiago centro", -70.6506, -33.4378],
+  ["Maipú", -70.7574, -33.5108],
+  ["Puente Alto", -70.5757, -33.6117],
+  ["Quilicura", -70.7298, -33.3654],
+  ["Pudahuel", -70.7814, -33.4428],
+  ["San Bernardo", -70.7004, -33.5922],
+  ["Lampa", -70.8768, -33.2853],
+  ["Colina", -70.6747, -33.2014],
+];
+const CARRIERS = ["Transportes Andes", "Logística Sur", "Carga Norte"];
+const PROVIDERS = ["gps_norte", "rastreo-sur"];
+const SYMPTOMS = ["Exceso de velocidad", "Detención prolongada", "Desvío de ruta", "Conducción nocturna"];
+const UNITS = 24;
+const STEP_MS = 10_000;
+
+function noise(n: number): number {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+interface Unit {
+  id: string;
+  lon: number;
+  lat: number;
+  speed: number;
+  heading: number;
+  limit: number;
+  offline: boolean;
+  engineOff: boolean;
+  condition: number;
+  at: string;
+}
+
+function unitAt(u: number, now: number): Unit {
+  const step = Math.floor(now / STEP_MS);
+  const [, lon0, lat0] = PLACES[u % PLACES.length];
+  const offline = u % 11 === 7;
+  const engineOff = !offline && u % 9 === 4;
+  const t = offline ? step - 400 : step;
+  const angle = (u * 0.7 + t * 0.012) % (Math.PI * 2);
+  const radius = 0.01 + (u % 5) * 0.004;
+  const speed = engineOff ? 0 : Math.round(30 + 60 * noise(u * 31 + t));
+  const condition = [0, 0, 0, 1, 0, 2, 0, 3, 0, 0, 1, 4][u % 12];
+  return {
+    id: `${String.fromCharCode(65 + (u % 26))}${String.fromCharCode(66 + ((u * 7) % 24))}${String(1000 + u * 37).slice(-4)}`,
+    lon: lon0 + radius * Math.cos(angle),
+    lat: lat0 + radius * Math.sin(angle),
+    speed,
+    heading: Math.round(((angle * 180) / Math.PI + 90) % 360),
+    limit: u % 3 === 0 ? 60 : 90,
+    offline,
+    engineOff,
+    condition,
+    at: new Date(t * STEP_MS).toISOString(),
+  };
+}
+
+function signalOf(u: Unit, now: number): Row {
+  if (!u.offline) return { state: "online", last_frame_at: u.at, silence_s: 10, expected_s: 120 };
+  const silence = Math.round((now - Date.parse(u.at)) / 1000);
+  return { state: "offline", offline_since: u.at, last_frame_at: u.at, silence_s: silence, expected_s: 120 };
+}
+
+function position(i: number, now: number): Row {
+  const u = unitAt(i, now);
+  const symptoms = u.condition ? [{ symptom_name: SYMPTOMS[i % SYMPTOMS.length], icu_condition: u.condition }] : [];
+  return {
+    asset_id: u.id,
+    assetid: u.id,
+    location: ewkb(u.lon, u.lat),
+    timestamp: u.at,
+    speed: u.speed,
+    heading: u.heading,
+    is_moving: u.speed > 3,
+    engine_status: u.engineOff ? "off" : "on",
+    sensors: { engine_status: !u.engineOff, odometer: 120_000 + i * 913, gyroscope: null, asset_load: null, acceleration: { x_axis: 0, y_axis: 0, z_axis: 1, g_force: null } },
+    signal: signalOf(u, now),
+    symptoms_condition: u.condition,
+    associate_symptoms: symptoms,
+    trip_id: i % 4 === 3 ? null : `V-${20500 + i}`,
+    in_trip: i % 4 !== 3,
+    driver_name: `Conductor ${i + 1}`,
+    carrier_name: CARRIERS[i % CARRIERS.length],
+    route: `${PLACES[i % PLACES.length][0]} - ${PLACES[(i + 3) % PLACES.length][0]}`,
+    speed_limit: u.limit,
+    speed_limit_source: "osm",
+    speed_limit_zone: u.limit === 60 ? "urbana" : "interurbana",
+    speed_limit_condition: u.speed > u.limit ? 1 : 0,
+    telcom_gps_provider: PROVIDERS[i % PROVIDERS.length],
+    type: "camion",
+    status: "active",
+    client_id: "demo",
+  };
+}
+
+function positions(now: number): Row[] {
+  return Array.from({ length: UNITS }, (_, i) => position(i, now));
+}
+
+const notFound = () => upstream("La plataforma no encontró este recurso en la organización activa.", 404);
+
+/** The answer of `GET /api/v1/orgs/{org}/<segments>`, as the platform sends it. */
+export function platformAnswer(segments: string[], now = Date.now()): Json {
+  const path = segments.join("/");
+  const all = positions(now);
+  if (path === "control-tower/map/positions") return all;
+  if (path === "control-tower/map/summary") {
+    const offline = all.filter((p) => (p.signal as Row).state === "offline").length;
+    return { total_assets: all.length, in_trip: all.filter((p) => p.in_trip).length, offline, with_symptoms: all.filter((p) => (p.symptoms_condition as number) > 0).length };
+  }
+  if (path === "control-tower/map/conditions") {
+    const names = ["Stable", "Under Observation", "Compromised condition", "Critical condition", "Code Black"];
+    return Object.fromEntries(names.map((n, level) => [n, all.filter((p) => p.symptoms_condition === level).length]));
+  }
+  const [a, b, c, asset, last] = segments;
+  if (a === "control-tower" && b === "map" && c === "assets" && last === "signal" && segments.length === 5) {
+    const found = all.find((p) => p.asset_id === asset);
+    if (!found) throw notFound();
+    return found.signal;
+  }
+  throw notFound();
+}

@@ -63,7 +63,7 @@ export interface Plan {
 /** Connections of this computer by id, with the query kind their type runs (undefined: none). */
 export type Catalog = Map<string, QueryKind | undefined>;
 
-const QUERY_FIELDS = ["connectionId", "statement", "path", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
+const QUERY_FIELDS = ["connectionId", "statement", "path", "rows", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
 
 const FIELDS: Record<string, string[]> = {
   add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "expanded", ...STYLE_FIELDS],
@@ -108,8 +108,14 @@ function skipTo(s: string, from: number, end: string): number {
 
 function validPath(path: string): boolean {
   const p = path.replace(/^\//, "");
-  return p.length > 0 && p.length <= MAX_PATH && p.split("/").every((s) => PATH_SEGMENT.test(s) && s !== "." && s !== "..");
+  return p.length > 0 && p.length <= MAX_PATH && p.split("/").every((s) => PATH_PARAMETER.test(s) || (PATH_SEGMENT.test(s) && s !== "." && s !== ".."));
 }
+
+const PATH_PARAMETER = /^\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
+const ROWS_PATH = /^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64}){0,7}$/;
+
+/** Names the path's `{name}` segments use. */
+const pathParameters = (path: string | undefined) => (path ?? "").split("/").flatMap((s) => PATH_PARAMETER.exec(s)?.[1] ?? []);
 
 /** Checks the operations of one patch against the board as it would be after the earlier ones. */
 class Planner {
@@ -377,9 +383,29 @@ class Planner {
       return undefined;
     }
     const p = path ?? q.path;
-    if (typeof p !== "string" || !validPath(p)) this.fail("invalid_path", "path is relative, such as rpc/trips_by_day: letters, digits, _ . ~ - and /, no .., ? or #.");
+    if (typeof p !== "string" || !validPath(p)) this.fail("invalid_path", "path is relative, such as rpc/trips_by_day: letters, digits, _ . ~ - and /, or a whole segment {parameter}; no .., ? or #.");
     else return { path: p.replace(/^\//, "") };
     return undefined;
+  }
+
+  /** `{name}` segments must name declared string or number parameters. */
+  private checkPathParameters(q: Pick<BoardQuery, "kind" | "path" | "parameters">) {
+    if (q.kind !== "HTTP_GET") return;
+    for (const name of pathParameters(q.path)) {
+      const p = q.parameters.find((x) => x.name === name);
+      if (!p || p.type === "boolean") this.fail("missing_parameter", `The path uses {${name}}: declare a string or number parameter "${name}".`);
+    }
+  }
+
+  private queryRows(kind: QueryKind | undefined): { rows?: string } | null | undefined {
+    const { rows } = this.raw;
+    if (rows === undefined) return undefined;
+    if (rows === null) return null;
+    if (kind !== "HTTP_GET" || typeof rows !== "string" || !ROWS_PATH.test(rows)) {
+      this.fail("invalid_rows", "rows is HTTP_GET only: a dot path such as data or data.items, 1 to 8 keys of letters, digits, _ or -.");
+      return undefined;
+    }
+    return { rows };
   }
 
   private queryExtras(): Partial<Pick<BoardQuery, "title" | "paused">> | undefined {
@@ -503,10 +529,12 @@ class Planner {
     const seconds = this.every() ?? DEFAULT_REFRESH_S;
     const timeout = this.timeout();
     const extras = this.queryExtras();
+    const rows = this.queryRows(kind);
+    if (kind && text) this.checkPathParameters({ kind, path: text.path, parameters });
     if (this.problems.length > before || !kind || !text) return;
     const id = this.newId("q");
     const refresh = { everySeconds: seconds, ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) };
-    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, parameters, refresh, ...extras };
+    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, ...(rows ?? {}), parameters, refresh, ...extras };
     if (!query.paused) delete query.paused;
     this.queries.set(id, query);
     this.added.set(id, this.index);
@@ -530,6 +558,8 @@ class Planner {
     const seconds = this.every();
     const timeout = this.timeout();
     const extras = this.queryExtras();
+    const rows = this.queryRows(kind);
+    this.checkPathParameters({ kind: q.kind, path: text?.path ?? q.path, parameters: parameters ?? q.parameters });
     if (this.problems.length > before) return;
     if (!QUERY_FIELDS.some((k) => this.raw[k] !== undefined)) {
       this.fail("nothing_to_update", `Give at least one of ${QUERY_FIELDS.join(", ")}.`);
@@ -542,7 +572,9 @@ class Planner {
       ...(parameters ? { parameters } : {}),
       refresh: { ...q.refresh, ...(seconds === undefined ? {} : { everySeconds: seconds }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) },
       ...extras,
+      ...(rows ?? {}),
     };
+    if (rows === null || q.kind !== "HTTP_GET") delete next.rows;
     if (!next.paused) delete next.paused;
     if (next.title === "") delete next.title;
     this.queries.set(id!, next);

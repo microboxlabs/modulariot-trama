@@ -15,7 +15,7 @@ export type AuthState =
   | { status: "pending" }
   | { status: "signedIn"; identity: Identity };
 
-const EXPIRED = "Tu sesión venció. Inicia sesión de nuevo.";
+export const EXPIRED = "Tu sesión venció. Inicia sesión de nuevo.";
 
 export type Auth = ReturnType<typeof useAuth>;
 

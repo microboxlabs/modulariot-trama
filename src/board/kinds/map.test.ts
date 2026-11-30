@@ -15,7 +15,7 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
   name: null,
-  label: "", unit: "", decimals: null, rules: [], states: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null }, ...over,
+  label: "", unit: "", decimals: null, rules: [], states: [], inactive: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null }, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -200,6 +200,16 @@ describe("map", () => {
     expect(m.bubbles.map((b) => b.keys)).toEqual([["C", "B", "A"]]);
     expect(map.detail!(m, s, "A", { edit: false, now: 0 })!.state?.label).toBe("sin señal");
     expect(map.summary(m, s)).toMatch(/1 en crítico, 1 sin señal/);
+  });
+
+  it("makes units inactive by other columns before their value rules", () => {
+    const rules = [{ min: 0, max: 1, state: "ok" as const }, { min: 1, max: 2, state: "aviso" as const }, { min: 2, max: null, state: "critico" as const }];
+    const s = spec({ value: "c", rules, inactive: [{ column: "signal.state", values: ["offline"], label: "Sin señal" }, { column: "sensors.engine_status", values: ["false"], label: "Motor apagado" }] });
+    const rows = [at("A", -33, -70, { c: 3, "signal.state": "Offline" }), at("B", -33, -70, { c: 0, "sensors.engine_status": false }), at("C", -33, -70, { c: 1, "signal.state": "online" }), at("D", -33, -70, { c: 4, "signal.state": "online" })];
+    const m = map.update(null, reading(rows), s, 0);
+    expect([..."ABCD"].map((k) => m.ents.get(k)!.state)).toEqual(["inactivo", "inactivo", "aviso", "critico"]);
+    expect(map.detail!(m, s, "B", { edit: false, now: 0 })!.state?.label).toBe("Motor apagado");
+    expect("problem" in parseSpec("map", { key: "u", lat: "lat", lon: "lon", inactive: [{ column: "x", values: [] }] })).toBe(true);
   });
 
   it("groups marks that overlap on screen, worst first", () => {

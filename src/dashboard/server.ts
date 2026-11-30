@@ -3,7 +3,7 @@
 import { isDesktop } from "../storage/storage";
 import { simulatedServer } from "./simulated";
 
-export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY" | "MAPBOX";
+export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY" | "MAPBOX" | "MODULARIOT";
 
 export type CredentialInput =
   | { kind: "NONE" }
@@ -92,6 +92,23 @@ export interface Connection {
   origin: Origin;
   /** Connections of its pool in this app; absent until it first runs a query. */
   pool?: PoolState;
+  /** The ModularIoT connection only. */
+  session?: PlatformSessionView;
+}
+
+export interface PlatformSessionView {
+  state: "signed_in" | "expired" | "none";
+  organization?: string;
+  organizationName?: string;
+}
+
+/** What the window tells the native side about the ModularIoT session; held in memory there. */
+export interface PlatformSessionInput {
+  apiBase: string | null;
+  token: string | null;
+  organization: string | null;
+  organizationName: string | null;
+  expired: boolean;
 }
 
 export interface PoolState {
@@ -148,6 +165,7 @@ export interface QueryInput {
   kind: OperationKind;
   title?: string;
   path?: string;
+  rows?: string;
   statement?: string;
   parameters: Omit<OperationParameter, "const">[];
 }
@@ -220,6 +238,8 @@ export interface DashboardServer {
   runQuery(connectionId: string, query: QueryInput, parameters: Record<string, ParameterValue>, limit?: number, options?: RunOptions): Promise<RunPreview>;
   /** Read-only schema of a SQL connection; kept for a while unless `refresh`. */
   connectionSchema(connectionId: string, refresh?: boolean): Promise<DbSchema>;
+  /** The ModularIoT session of the window, or none. */
+  setPlatformSession(session: PlatformSessionInput): Promise<void>;
 }
 
 /** The datasource body of a draft, as dashboard-core takes it. */
@@ -253,6 +273,10 @@ function nativeServer(server: string): DashboardServer {
     runQuery: (connectionId, query, parameters, limit, options) =>
       call("dashboard_query_run", { connectionId, query, parameters, limit: limit ?? null, timeoutSeconds: options?.timeoutSeconds ?? null, liveKey: options?.liveKey ?? null }),
     connectionSchema: (connectionId, refresh) => call("dashboard_connection_schema", { connectionId, refresh: refresh ?? null }),
+    setPlatformSession: async (session) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("platform_session_set", { session });
+    },
   };
 }
 

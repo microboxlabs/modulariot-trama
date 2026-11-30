@@ -12,8 +12,12 @@ import type {
   Health,
   Operation,
   Origin,
+  PlatformSessionInput,
+  PlatformSessionView,
   Settings,
 } from "./server";
+import { platformApiBase, PLATFORM_CONNECTION_ID } from "../platform/config";
+import { platformAnswer, resolvePath, shape } from "./simulatedPlatform";
 import { DEFAULT_TIMEOUT_S } from "../board/document";
 import { seed } from "../live/seed";
 import { VIEW_GENERATORS, VIEW_OPERATIONS, VIEW_SCHEMA, VIEW_TABLES } from "./simulatedViews";
@@ -143,8 +147,50 @@ function executableSql(sql: string): string {
 /** The browser build's stand-in; `exportCredential` exists for the dev-only publish path. */
 export type SimulatedServer = DashboardServer & { exportCredential(ref: string): Record<string, string> | null };
 
-export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
+function simSession(): string | null {
+  try {
+    return localStorage.getItem("trama:sim-session");
+  } catch {
+    return null;
+  }
+}
+
+/** `platform`: the ModularIoT API base, or null for a build without a platform. */
+export function simulatedServer({ fixtures = false, platform = platformApiBase() }: { fixtures?: boolean; platform?: string | null } = {}): SimulatedServer {
   const rows = new Map<string, Connection>();
+  let session: PlatformSessionInput | null = null;
+  /** The browser build cannot sign in to a platform; `trama:sim-session` = signed_in, expired or forbidden stands in for it. */
+  const sessionView = (): PlatformSessionView => {
+    if (session?.token && session.organization) return { state: "signed_in", organization: session.organization, organizationName: session.organizationName ?? session.organization };
+    const sim = fixtures ? simSession() : null;
+    if (sim === "signed_in" || sim === "forbidden") return { state: "signed_in", organization: "flota-demo", organizationName: "Flota de demostración" };
+    return { state: session?.expired || sim === "expired" ? "expired" : "none" };
+  };
+  const platformHealth: Health = { state: "untested", useCount: 0 };
+  const platformConnection = (): Connection | null => {
+    if (!platform) return null;
+    const s = sessionView();
+    const target = s.organization ? `${platform}/api/v1/orgs/${s.organization}` : platform;
+    return { id: PLATFORM_CONNECTION_ID, name: "ModularIoT", type: "MODULARIOT", isActive: true, target, updatedAt: new Date().toISOString(), credential: null, status: s.state === "signed_in" ? platformHealth.state : "missing_credential", health: { ...platformHealth }, origin: "local", session: s };
+  };
+  const runPlatform = (query: Parameters<SimulatedServer["runQuery"]>[1], parameters: Record<string, unknown>) => {
+    if (!platform) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
+    if (query.kind !== "HTTP_GET") throw Object.assign(new Error("A ModularIoT connection runs HTTP_GET queries"), { kind: "unsupported" });
+    const s = sessionView();
+    const fail = (e: Error) => {
+      platformHealth.lastError = { at: new Date().toISOString(), stage: "auth", message: e.message };
+      throw e;
+    };
+    if (s.state !== "signed_in") fail(Object.assign(new Error(s.state === "expired" ? "Tu sesión de ModularIoT venció o ya no es válida. Inicia sesión de nuevo." : "No hay una sesión de ModularIoT. Inicia sesión para leer estos datos."), { kind: "credential", stage: s.state === "expired" ? "auth" : "credential", ...(s.state === "expired" ? { status: 401 } : {}) }));
+    if (fixtures && simSession() === "forbidden") fail(Object.assign(new Error("Tu usuario no tiene permiso para ver estos datos en la organización activa."), { kind: "upstream", stage: "auth", status: 403 }));
+    const values = parameters as Record<string, string | number | boolean | undefined>;
+    const { segments } = resolvePath(query.path ?? "", values);
+    const all = shape(platformAnswer(segments), query.rows) as Record<string, unknown>[];
+    if (all.some((r) => Object.keys(r).length > 100)) throw Object.assign(new Error("A row has more than 100 columns"), { kind: "limit", stage: "limit" });
+    Object.assign(platformHealth, { state: "active", lastUsedAt: new Date().toISOString(), lastUsedBy: "usuario", useCount: platformHealth.useCount + 1, lastError: undefined });
+    const columns = [...new Set(all.flatMap((r) => Object.keys(r)))];
+    return { columns, rows: all, rowCount: all.length, truncated: false };
+  };
   const creds = new Map<string, Credential & { secret: Record<string, string> }>();
   const ops = new Map<string, Operation>();
   const log = new Map<string, ActivityEvent[]>();
@@ -359,9 +405,14 @@ export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
       return { ...secret, kind: c.kind };
     },
     async listConnections() {
-      return [...rows.values()].map(refresh).sort((a, b) => a.name.localeCompare(b.name));
+      const mine = platformConnection();
+      return [...rows.values()].map(refresh).concat(mine ? [mine] : []).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async setPlatformSession(next) {
+      session = next;
     },
     async saveConnection(d) {
+      if (d.type === "MODULARIOT" || d.id === PLATFORM_CONNECTION_ID) throw new Error("The ModularIoT connection is part of Trama and is not created");
       if (d.type === "POSTGREST" && !/^https:\/\//.test(d.target ?? "")) throw new Error("A PostgREST datasource target must use https");
       const old = d.id ? rows.get(d.id) : undefined;
       const id = old?.id ?? `sim-${++n}`;
@@ -474,6 +525,14 @@ export function simulatedServer({ fixtures = false } = {}): SimulatedServer {
       return SIM_SCHEMA;
     },
     async runQuery(connectionId, query, parameters, limit, options) {
+      if (connectionId === PLATFORM_CONNECTION_ID) {
+        const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
+        if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
+        const all = runPlatform(query, parameters);
+        if (options?.liveKey) seed(options.liveKey, all);
+        const max = limit ?? 50;
+        return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+      }
       const conn = rows.get(connectionId);
       if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
       if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);

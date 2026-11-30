@@ -12,7 +12,7 @@
 - Files: every non-wordmark variant in `public/icons/<slug>/` for claude, claude-code, codex, cursor, gemini, github-copilot, google-antigravity and grok. Originals in `design/logos/thesvg/`; cleaned copies in `src/ai/logos/`. The variant used per app is the table in `src/ai/logos/index.ts`.
 - Per-icon licence in the source manifest: claude and cursor CC0-1.0; claude-code, gemini, github-copilot, google-antigravity and grok MIT; codex "brand-use" (the site's trademark terms).
 - Connection and credential marks, same commit: every non-wordmark variant of postgresql, mysql, mariadb, sqlite, mongodb, redis, microsoft-sql-server, google-bigquery, oauth, google-cloud and mapbox. Originals in `design/logos/thesvg/`; cleaned copies in `src/connections/logos/`; the variant per service is the table in `src/connections/logos/index.ts`. Licences in the source manifest: microsoft-sql-server and oauth MIT; the others CC0-1.0.
-- The PostgREST mark (`postgrest-light.svg`, `postgrest-dark.svg`) comes from ModularIoT's app (`turbo-repo/apps/app/public/credential-logos/`); originals in `design/logos/modulariot/`.
+- The PostgREST mark (`postgrest-light.svg`, `postgrest-dark.svg`) comes from ModularIoT's app (`turbo-repo/apps/app/public/credential-logos/`); originals in `design/logos/modulariot/`. The ModularIoT mark (`modulariot-light.svg`, `modulariot-dark.svg`) is ModularIoT's `public/logo2.svg`, with its ink colour fixed per theme.
 - The marks are trademarks of their respective owners and are used only to identify the apps and services Trama connects to. Trama is not affiliated with or endorsed by them.
 
 ```

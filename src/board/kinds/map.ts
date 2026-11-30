@@ -162,7 +162,13 @@ function posAt(e: Ent, t: number, reduced: boolean): LonLat {
   return geoInterpolate(e.path[i], e.path[i + 1])(at - i);
 }
 
+const folded = (v: string) => v.trim().toLocaleLowerCase("es").normalize("NFD").replace(/\p{M}/gu, "");
+
 function stateOf(row: Row, value: number | null, s: MapSpec): { state: State | null; text: string } {
+  for (const rule of s.inactive) {
+    const cell = row[rule.column];
+    if (cell !== null && cell !== undefined && rule.values.some((v) => folded(v) === folded(cellText(cell)))) return { state: "inactivo", text: rule.label ?? STATE_LABEL.inactivo };
+  }
   if (s.state) {
     const text = cellText(row[s.state]);
     return { state: stateOfText(row[s.state], s.states) ?? stateOfValue(value, s.rules), text };
@@ -1064,7 +1070,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "velocidad", heading: null, name: null, label: "Camiones en ruta", unit: "km/h", decimals: null, rules: [],
-      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
+      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;

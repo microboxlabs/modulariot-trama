@@ -1,4 +1,4 @@
-import { isQueryNode, MAX_TIMEOUT_S, queryKey, timeoutOf, type BoardDoc, type BoardQuery } from "../board/document";
+import { isQueryNode, MAX_TIMEOUT_S, ORGANIZATION_SCOPED, queryKey, timeoutOf, type BoardDoc, type BoardQuery } from "../board/document";
 import { isDefined } from "../board/query";
 import type { Connection } from "../dashboard/server";
 import type { Reading, Row } from "./data";
@@ -87,7 +87,7 @@ export function runText(s: QueryState | undefined, now = Date.now()): string | n
   return secs === null ? null : `Consultando… ${secs} s`;
 }
 
-export interface WatchedQuery extends Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters" | "title"> {
+export interface WatchedQuery extends Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "rows" | "parameters" | "title"> {
   key: string;
   everySeconds: number;
   timeoutSeconds: number;
@@ -244,6 +244,16 @@ export class LiveClient {
     return this.loading;
   }
 
+  /** The active organisation of the ModularIoT connection, as the runtime reports it. */
+  get organization(): string | null {
+    return this.known?.find((c) => c.id === ORGANIZATION_SCOPED)?.session?.organization ?? null;
+  }
+
+  /** The runtime's key of `q`: its text, and the organisation for a ModularIoT query. */
+  keyOf(q: Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters"> & Partial<BoardQuery>): string {
+    return queryKey(q, this.organization);
+  }
+
   /** Query ids with a node of theirs in the viewport. */
   setVisible(queryIds: Iterable<string>) {
     const next = new Set(queryIds);
@@ -257,7 +267,7 @@ export class LiveClient {
     const q = queryId ? this.doc?.queries[queryId] : undefined;
     if (!q) return undefined;
     if (this.remote) return this.states.get(queryId!);
-    const key = queryKey(q);
+    const key = this.keyOf(q);
     const idle = (status: LiveStatus): QueryState => ({ key, status, paused: !!q.paused, everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), origin: "none" });
     if (!isDefined(q)) return idle("sin_definir");
     if (this.known && !this.known.some((c) => c.id === q.connectionId)) return idle("falta_conexion");
@@ -267,13 +277,13 @@ export class LiveClient {
 
   refresh(queryId: string) {
     const q = this.doc?.queries[queryId];
-    if (q) void this.transport.refresh(this.remote ? queryId : queryKey(q));
+    if (q) void this.transport.refresh(this.remote ? queryId : this.keyOf(q));
   }
 
   /** Latest state of a query of any board: this board's memory first, then the runtime and its cache. */
   async read(q: BoardQuery): Promise<QueryState | null> {
     if (this.remote) return null;
-    const key = queryKey(q);
+    const key = this.keyOf(q);
     const mine = this.states.get(key);
     if (mine?.reading) return mine;
     return (await this.transport.read(key)) ?? mine ?? null;
@@ -289,7 +299,7 @@ export class LiveClient {
     if (!doc || !q) return Promise.reject(new Error("La consulta de detalle ya no está en la pizarra."));
     if (!this.transport.lookup) return Promise.reject(new Error("Esta pizarra no puede consultar el detalle."));
     if (!this.remote && !q.parameters.some((p) => p.name === parameter)) return Promise.reject(new Error(`La consulta de detalle no tiene el parámetro «${parameter}».`));
-    const id = this.remote ? `${nodeId}\u0000${key}` : `${queryKey(q)}\u0000${parameter}\u0000${key}`;
+    const id = this.remote ? `${nodeId}\u0000${key}` : `${this.keyOf(q)}\u0000${parameter}\u0000${key}`;
     const now = Date.now();
     for (const [k, v] of this.lookups) if (now - v.at > LOOKUP_TTL_MS) this.lookups.delete(k);
     const hit = this.lookups.get(id);
@@ -303,7 +313,7 @@ export class LiveClient {
         query: {
           connectionId: q.connectionId,
           kind: q.kind,
-          ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path }),
+          ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}) }),
           parameters: q.parameters,
           ...(q.title ? { title: q.title } : {}),
           timeoutSeconds: timeoutOf(q),
@@ -362,13 +372,13 @@ export class LiveClient {
     for (const n of Object.values(doc.nodes)) {
       const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
       if (!isDefined(q) || !known.some((c) => c.id === q.connectionId)) continue;
-      const key = queryKey(q);
+      const key = this.keyOf(q);
       const old = out.get(key);
       out.set(key, {
         key,
         connectionId: q.connectionId,
         kind: q.kind,
-        ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path }),
+        ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}) }),
         parameters: q.parameters,
         ...(q.title ? { title: q.title } : {}),
         everySeconds: Math.min(old?.everySeconds ?? Infinity, q.refresh.everySeconds),

@@ -1,4 +1,5 @@
 import { produce } from "immer";
+import { platformConfigured } from "../platform/config";
 import { emptyBoard, isLive, isQueryNode, summarize, type BoardDoc, type BoardNode, type BoardQuery, type BoardSummary, type QueryKind } from "../board/document";
 import { queryTitle, sourceOf, viewsOf } from "../board/query";
 import { describeLive } from "../board/live";
@@ -214,7 +215,7 @@ export class AgentDispatcher {
     switch (name) {
       case "project_info": {
         const { name, path } = this.host.project();
-        return { project: { name, path } };
+        return { project: { name, path }, platform: platformConfigured() };
       }
       case "board_list": {
         const list = await this.host.list();

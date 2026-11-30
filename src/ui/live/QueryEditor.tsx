@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_TIMEOUT_S, MAX_REFRESH_S, MAX_TIMEOUT_S, MIN_REFRESH_S, MIN_TIMEOUT_S, queryKey, timeoutOf, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
+import { DEFAULT_TIMEOUT_S, MAX_REFRESH_S, MAX_TIMEOUT_S, MIN_REFRESH_S, MIN_TIMEOUT_S, timeoutOf, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
 import { fitView } from "../../board/kinds/fit";
 import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
 import type { BoardStore } from "../../board/store";
@@ -238,7 +238,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
     const next: BoardQuery = { ...query, ...parts };
     setProbe((p) => ({ ...p, busy: true }));
     localServer()
-      .runQuery(query.connectionId, queryBody(next), valuesOf(next), PROBE_ROWS, { timeoutSeconds: timeoutOf(query), liveKey: queryKey(next) })
+      .runQuery(query.connectionId, queryBody(next), valuesOf(next), PROBE_ROWS, { timeoutSeconds: timeoutOf(query), liveKey: live.keyOf(next) })
       .then((r) => {
         const reading: Reading = { ...r, at: new Date().toISOString() };
         setProbe({ busy: false, reading });

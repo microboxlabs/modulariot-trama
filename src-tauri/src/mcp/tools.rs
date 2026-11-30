@@ -2,6 +2,18 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{json, Value};
 
 pub const REFERENCE: &str = include_str!("reference.md");
+/// Appended only when the app has a ModularIoT platform (`project_info` says `platform: true`).
+pub const PLATFORM_REFERENCE: &str = include_str!("platform.md");
+
+/// The board reference, with the ModularIoT section when `project_info` reports a platform.
+pub fn reference(project_info: &Value) -> String {
+    let mut text = REFERENCE.to_string();
+    if project_info.pointer("/ok/platform") == Some(&Value::Bool(true)) {
+        text.push('\n');
+        text.push_str(PLATFORM_REFERENCE);
+    }
+    text
+}
 pub const REFERENCE_URI: &str = "trama://reference";
 
 pub const INSTRUCTIONS: &str = "Trama is the person's live board app. Everything you do with these tools appears in their Trama window as you do it. Read board_reference (or the trama://reference resource) once before editing. Edit in small board_patch steps so the person can follow and undo each one.";

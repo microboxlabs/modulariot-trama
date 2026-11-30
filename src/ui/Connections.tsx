@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { localServer, type Connection, type Credential, type CredentialKind } from "../dashboard/server";
 import { CREATABLE, kindOf, sendsPlaintext, typeOf, type TypeId } from "../connections/registry";
-import { ago, connectionMatches, credentialMatches, STATUS_LABEL } from "../connections/format";
+import { ago, connectionMatches, credentialMatches, SESSION_LABEL, STATUS_LABEL } from "../connections/format";
 import { motionVars } from "./onboarding/motion";
 import { ConnectionForm } from "./connections/ConnectionForm";
 import { CredentialForm, message } from "./connections/CredentialForm";
-import { ConnectionDetail, CredentialDetail } from "./connections/Details";
+import { ConnectionDetail, CredentialDetail, PlatformDetail } from "./connections/Details";
 import { Gallery, kindItems, shownItems, TYPE_ITEMS, type GalleryItem } from "./connections/Gallery";
 import { KindMark, OriginBadge, PlugIcon, SearchIcon, ServiceMark, StatusIcon } from "./connections/marks";
 import "./connections.css";
@@ -35,7 +35,32 @@ function used(at: string | undefined): string {
   return at ? `Usada ${ago(at)}` : "Sin uso";
 }
 
+function PlatformCard({ c, onOpen, index }: { c: Connection; onOpen: () => void; index: number }) {
+  const session = c.session!;
+  const signedIn = session.state === "signed_in";
+  return (
+    <button className="conn-card" onClick={onOpen} style={{ ["--i" as string]: Math.min(index, 10) }} aria-label={`${c.name}, ${SESSION_LABEL[session.state]}`}>
+      <div className="card-top">
+        <ServiceMark type={c.type} size={30} />
+        <div className="card-title">
+          <span className="app-name">{c.name}</span>
+          <span className="app-sub">{signedIn ? (session.organizationName ?? session.organization) : "Tu organización"}</span>
+        </div>
+        <StatusIcon status={signedIn ? c.status : "missing_credential"} label={SESSION_LABEL[session.state]} />
+      </div>
+      <div className="card-target">
+        <span className="mono">{c.target}</span>
+      </div>
+      <div className="card-foot">
+        <span className={signedIn ? "cred-mini" : "cred-mini warn"}>{SESSION_LABEL[session.state]}</span>
+        <span className="card-used">{used(c.health.lastUsedAt)}</span>
+      </div>
+    </button>
+  );
+}
+
 function ConnectionCard({ c, onOpen, index }: { c: Connection; onOpen: () => void; index: number }) {
+  if (c.session) return <PlatformCard c={c} onOpen={onOpen} index={index} />;
   const type = typeOf(c.type);
   return (
     <button className="conn-card" onClick={onOpen} style={{ ["--i" as string]: Math.min(index, 10) }} aria-label={`${c.name}, ${type.label}, ${STATUS_LABEL[c.status]}`}>
@@ -94,7 +119,7 @@ function CredentialCard({ c, onOpen, index }: { c: Credential; onOpen: () => voi
   );
 }
 
-export function Connections() {
+export function Connections({ onSignIn }: Readonly<{ onSignIn?: () => void }> = {}) {
   const server = localServer();
   const [tab, setTab] = useState<Tab>("connections");
   const [view, setView] = useState<View>({ kind: "list" });
@@ -223,6 +248,8 @@ export function Connections() {
         }}
       />
     );
+  } else if (view.kind === "connection" && connection?.session) {
+    body = <PlatformDetail key={connection.id} connection={connection} onSignIn={onSignIn} />;
   } else if (view.kind === "connection" && connection) {
     body = (
       <ConnectionDetail

@@ -24,7 +24,8 @@ import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
 import { BoardCanvas } from "./BoardCanvas";
 import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButton";
-import { useAuth } from "../auth/useAuth";
+import { EXPIRED, useAuth } from "../auth/useAuth";
+import { platformApiBase } from "../platform/config";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
@@ -497,6 +498,20 @@ function Workspace({
   const visibleBoard = doc?.id;
   const live = useMemo(() => LiveClient.create(createTransport(desktop), () => localServer().listConnections()), [desktop]);
   useEffect(() => () => live.dispose(), [live]);
+  const platformApi = useMemo(() => platformApiBase(), []);
+  const accessToken = auth.accessToken;
+  useEffect(() => {
+    if (!platformApi || auth.state.status === "loading" || auth.state.status === "pending") return;
+    const active = organizations.active;
+    const session = {
+      apiBase: platformApi,
+      token: auth.state.status === "signedIn" ? accessToken() : null,
+      organization: active,
+      organizationName: sharing.organizations.nameOf(active),
+      expired: auth.state.status === "signedOut" && auth.state.note === EXPIRED,
+    };
+    localServer().setPlatformSession(session).then(() => live.reloadConnections(), (e: unknown) => console.error("platform session", e));
+  }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
   const [remapping, setRemapping] = useState(false);

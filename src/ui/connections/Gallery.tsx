@@ -15,7 +15,7 @@ export interface GalleryItem<Id extends string = string> {
   group?: string;
 }
 
-export const TYPE_ITEMS: GalleryItem<TypeId>[] = TYPES.map((t) => ({
+export const TYPE_ITEMS: GalleryItem<TypeId>[] = TYPES.filter((t) => !t.builtin).map((t) => ({
   id: t.id,
   label: t.label,
   blurb: t.available ? t.blurb : "Próximamente",

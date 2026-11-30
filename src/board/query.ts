@@ -32,10 +32,10 @@ export function valuesOf(q: Pick<BoardQuery, "parameters">): Record<string, Para
 }
 
 /** The query body of dashboard-core's `run_query`: no connection, no values. */
-export function queryBody(q: Pick<BoardQuery, "kind" | "statement" | "path" | "parameters" | "title">) {
+export function queryBody(q: Pick<BoardQuery, "kind" | "statement" | "path" | "rows" | "parameters" | "title">) {
   return {
     kind: q.kind,
-    ...(q.kind === "SQL" ? { statement: q.statement ?? "" } : { path: q.path ?? "" }),
+    ...(q.kind === "SQL" ? { statement: q.statement ?? "" } : { path: q.path ?? "", ...(q.rows ? { rows: q.rows } : {}) }),
     parameters: q.parameters.map((p) => ({ name: p.name, type: p.type, ...(p.required ? { required: true } : {}) })),
     ...(q.title?.trim() ? { title: q.title.trim() } : {}),
   };

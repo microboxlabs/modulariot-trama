@@ -30,6 +30,12 @@ export const detailSchema = z
 
 export type MapDetail = z.output<typeof detailSchema>;
 
+/** Columns and values that make a unit `inactivo` before its state or value, such as a lost signal or the engine off. */
+export const inactiveSchema = z
+  .array(z.strictObject({ column: column, values: z.array(z.string().trim().min(1).max(80)).min(1).max(8), label: z.string().trim().min(1).max(40).optional() }))
+  .max(4)
+  .default([]);
+
 const spec = z.strictObject({
   key: z.string().min(1),
   lat: z.string().min(1),
@@ -44,6 +50,7 @@ const spec = z.strictObject({
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   rules: rulesSchema,
   states: stateMapSchema,
+  inactive: inactiveSchema,
   trail: z.number().int().min(0).max(30).default(10),
   outline: z.enum(["auto", "none"]).default("auto"),
   basemap: z.enum(BASEMAP_IDS).default("esquematico"),
