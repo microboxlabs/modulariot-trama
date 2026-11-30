@@ -112,12 +112,39 @@ const PLACES: [string, number, number][] = [
   ["Lampa", -70.8768, -33.2853],
   ["Colina", -70.6747, -33.2014],
 ];
+/** Where units past the first UNITS run: ports and cities along the coast, for a fleet scaled up in the browser build. */
+const COAST: [string, number, number][] = [
+  ["Lima", -77.0428, -12.0464],
+  ["Arequipa", -71.5375, -16.409],
+  ["Arica", -70.3126, -18.4783],
+  ["Iquique", -70.1357, -20.2133],
+  ["Antofagasta", -70.4, -23.65],
+  ["Copiapó", -70.3314, -27.3668],
+  ["La Serena", -71.2542, -29.9027],
+  ["Valparaíso", -71.6127, -33.0472],
+  ["San Antonio", -71.6123, -33.5933],
+  ["Rancagua", -70.7397, -34.1708],
+  ["Talca", -71.6554, -35.4264],
+  ["Concepción", -73.0498, -36.827],
+  ["Temuco", -72.5904, -38.7359],
+  ["Puerto Montt", -72.9424, -41.4693],
+];
 const CARRIERS = ["Transportes Andes", "Logística Sur", "Carga Norte"];
 /** `gps_provider` is the official name of the integration that sent the frame. */
 const PROVIDERS = ["GPS_Norte", "rastreo-sur", "Satelital Centro"];
 /** The evaluator's symptom names, in English as the platform stores them. */
 const SYMPTOMS = ["Speed Limit", "Route Deviation", "Risk Zone Stop", "Night Driving", "Continuous drive check"];
 const UNITS = 24;
+
+/** Units the simulator sends: 24, or `trama:sim-units` (up to 5,000) to try a large fleet. */
+function unitCount(): number {
+  try {
+    const n = Number(globalThis.localStorage?.getItem("trama:sim-units"));
+    return Number.isInteger(n) && n > 0 ? Math.min(5000, n) : UNITS;
+  } catch {
+    return UNITS;
+  }
+}
 const STEP_MS = 10_000;
 
 function noise(n: number): number {
@@ -143,7 +170,7 @@ interface Unit {
 
 function unitAt(u: number, now: number): Unit {
   const step = Math.floor(now / STEP_MS);
-  const [, lon0, lat0] = PLACES[u % PLACES.length];
+  const [, lon0, lat0] = u < UNITS ? PLACES[u % PLACES.length] : COAST[u % COAST.length];
   const offline = u % 11 === 7;
   let engine: boolean | null = true;
   if (u % 9 === 4) engine = false;
@@ -151,12 +178,12 @@ function unitAt(u: number, now: number): Unit {
   const parked = engine !== true;
   const t = offline ? step - 400 : step;
   const angle = parked ? u * 0.7 : (u * 0.7 + t * 0.012) % (Math.PI * 2);
-  const radius = 0.01 + (u % 5) * 0.004;
+  const radius = u < UNITS ? 0.01 + (u % 5) * 0.004 : 0.02 + noise(u) * (u % 3 === 0 ? 1.2 : 0.15);
   const speed = parked ? 0 : Math.round(30 + 60 * noise(u * 31 + t));
   const condition = [0, 0, 0, 1, 0, 2, 0, 3, 0, 0, 1, 4][u % 12];
   const speedLevel = [null, null, 1, null, 3, null, null, null, 4, null, 2, null][u % 12];
   return {
-    id: `${String.fromCodePoint(65 + (u % 26))}${String.fromCodePoint(66 + ((u * 7) % 24))}${String(1000 + u * 37).slice(-4)}`,
+    id: `${String.fromCodePoint(65 + (u % 26))}${String.fromCodePoint(66 + ((u * 7) % 24))}${u < UNITS ? String(1000 + u * 37).slice(-4) : String(u).padStart(4, "0")}`,
     lon: lon0 + radius * Math.cos(angle),
     lat: lat0 + radius * Math.sin(angle),
     speed,
@@ -212,7 +239,7 @@ function position(i: number, now: number): Row {
 }
 
 function positions(now: number): Row[] {
-  return Array.from({ length: UNITS }, (_, i) => position(i, now));
+  return Array.from({ length: unitCount() }, (_, i) => position(i, now));
 }
 
 const notFound = () => upstream("La plataforma no encontró este recurso en la organización activa.", 404);
