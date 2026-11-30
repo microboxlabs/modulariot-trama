@@ -123,6 +123,14 @@ pub fn no_session() -> Error {
     Error::new(ErrorKind::Credential, "No hay una sesión de ModularIoT. Inicia sesión para leer estos datos.").at(Stage::Credential)
 }
 
+/// `explain`, naming the places catalogue when a query on it is refused.
+pub fn explain_for(path: &str, e: Error) -> Error {
+    if e.status == Some(403) && (path == "places" || path.starts_with("places/")) {
+        return Error::new(ErrorKind::Upstream, "Tu usuario no tiene permiso para ver los lugares de esta organización.").at(Stage::Auth).with_status(403);
+    }
+    explain(e)
+}
+
 /// The platform's 401, 403 and 404 in words for the person.
 pub fn explain(e: Error) -> Error {
     match e.status {
@@ -180,5 +188,7 @@ mod tests {
         assert!(explain(up(403)).message.contains("permiso"));
         assert!(explain(up(404)).message.contains("no encontró"));
         assert_eq!(explain(up(500)).message, "x");
+        assert!(explain_for("places/items", up(403)).message.contains("lugares"));
+        assert!(explain_for("control-tower/map/positions", up(403)).message.contains("estos datos"));
     }
 }

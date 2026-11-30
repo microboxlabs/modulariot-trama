@@ -17,6 +17,20 @@ export interface QueryParameter {
   value?: ParameterValue;
 }
 
+/**
+ * HTTP_GET on the ModularIoT connection: one run reads pages `first`, `first + 1`, … with `page` and `size`
+ * query parameters until a page has fewer than `pageSize` rows. At most MAX_PAGES pages; the rows and
+ * bytes of all pages count against the run's limits.
+ */
+export interface QueryPaging {
+  page: string;
+  size: string;
+  pageSize: number;
+  first?: number;
+}
+
+export const MAX_PAGES = 10;
+
 /** A query the board keeps with its own text. The connection is only a reference; no URL, credential or secret. */
 export interface BoardQuery {
   connectionId: string;
@@ -27,6 +41,7 @@ export interface BoardQuery {
   path?: string;
   /** HTTP_GET only: dot path to the rows in the answer. */
   rows?: string;
+  paging?: QueryPaging;
   parameters: QueryParameter[];
   /** `timeoutSeconds`: the time limit of one run, DEFAULT_TIMEOUT_S when absent. */
   refresh: { everySeconds: number; timeoutSeconds?: number };
@@ -73,6 +88,7 @@ export function queryKey(q: Pick<BoardQuery, "connectionId" | "kind" | "statemen
   const params = q.parameters.map((p) => [p.name, p.type, !!p.required, p.value ?? null]);
   const key: unknown[] = [q.connectionId, q.kind, queryText(q).trim(), params];
   if (q.rows) key.push({ rows: q.rows });
+  if (q.paging) key.push({ paging: q.paging });
   if (q.connectionId === ORGANIZATION_SCOPED) key.push({ org: organization });
   return JSON.stringify(key);
 }

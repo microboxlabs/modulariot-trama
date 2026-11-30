@@ -591,6 +591,9 @@ impl Store {
                 let url = operations::request_url(&ds.target, op, tenant, parameters)?;
                 let mut declared: Vec<&str> = op.parameters.iter().map(|p| p.name.as_str()).collect();
                 declared.extend(op.isolation.tenant_parameter.as_deref());
+                if op.paging.is_some() {
+                    return Err(Error::new(ErrorKind::Unsupported, "Paging runs only on the ModularIoT connection"));
+                }
                 let answer = op.rows.as_deref().map_or(run::Answer::Rows, |r| run::Answer::Shaped(Some(r)));
                 run::execute(&self.http, url, &declared, &auth, limits, answer).await
             }
@@ -956,7 +959,11 @@ impl Store {
             let url = platform::request_url(session, &op, parameters)?;
             let auth = Resolved::HttpAuth { headers: vec![("Authorization".into(), session.bearer())], query: vec![], custom: false };
             let declared: Vec<&str> = op.parameters.iter().map(|p| p.name.as_str()).collect();
-            run::execute(&self.http, url, &declared, &auth, limits, run::Answer::Shaped(op.rows.as_deref())).await.map_err(platform::explain)
+            let explain = |e| platform::explain_for(op.path.as_deref().unwrap_or_default(), e);
+            match &op.paging {
+                Some(paging) => run::execute_paged(&self.http, url, &declared, &auth, limits, op.rows.as_deref(), paging).await.map_err(explain),
+                None => run::execute(&self.http, url, &declared, &auth, limits, run::Answer::Shaped(op.rows.as_deref())).await.map_err(explain),
+            }
         }
         .await;
         if !result.as_ref().is_err_and(|e| e.kind == ErrorKind::Busy) {

@@ -87,7 +87,7 @@ export function runText(s: QueryState | undefined, now = Date.now()): string | n
   return secs === null ? null : `Consultando… ${secs} s`;
 }
 
-export interface WatchedQuery extends Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "rows" | "parameters" | "title"> {
+export interface WatchedQuery extends Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "rows" | "paging" | "parameters" | "title"> {
   key: string;
   everySeconds: number;
   timeoutSeconds: number;
@@ -313,7 +313,7 @@ export class LiveClient {
         query: {
           connectionId: q.connectionId,
           kind: q.kind,
-          ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}) }),
+          ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) }),
           parameters: q.parameters,
           ...(q.title ? { title: q.title } : {}),
           timeoutSeconds: timeoutOf(q),
@@ -378,7 +378,7 @@ export class LiveClient {
         key,
         connectionId: q.connectionId,
         kind: q.kind,
-        ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}) }),
+        ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) }),
         parameters: q.parameters,
         ...(q.title ? { title: q.title } : {}),
         everySeconds: Math.min(old?.everySeconds ?? Infinity, q.refresh.everySeconds),

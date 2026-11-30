@@ -9,6 +9,7 @@ import {
   MIN_TIMEOUT_S,
   newId as defaultNewId,
   OPEN,
+  ORGANIZATION_SCOPED,
   PILL,
   topZ,
   type BoardDoc,
@@ -18,6 +19,7 @@ import {
   type LiveView,
   type ParameterType,
   type QueryKind,
+  type QueryPaging,
   type QueryParameter,
 } from "../board/document";
 import { MIN_H, MIN_W } from "../board/geometry";
@@ -64,7 +66,7 @@ export interface Plan {
 /** Connections of this computer by id, with the query kind their type runs (undefined: none). */
 export type Catalog = Map<string, QueryKind | undefined>;
 
-const QUERY_FIELDS = ["connectionId", "statement", "path", "rows", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
+const QUERY_FIELDS = ["connectionId", "statement", "path", "rows", "paging", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
 
 const FIELDS: Record<string, string[]> = {
   add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "expanded", "filter", ...STYLE_FIELDS],
@@ -409,6 +411,32 @@ class Planner {
     return { rows };
   }
 
+  /** `paging` of an HTTP_GET on the ModularIoT connection; null clears it. */
+  private queryPaging(kind: QueryKind | undefined, connectionId: string, parameters: BoardQuery["parameters"]): { paging?: QueryPaging } | null | undefined {
+    const { paging } = this.raw;
+    if (paging === undefined) return undefined;
+    if (paging === null) return null;
+    const p = paging as Partial<QueryPaging> & Record<string, unknown>;
+    const name = (v: unknown) => typeof v === "string" && PARAM_NAME.test(v) && !parameters.some((x) => x.name === v);
+    const ok =
+      kind === "HTTP_GET" &&
+      connectionId === ORGANIZATION_SCOPED &&
+      typeof p === "object" &&
+      Object.keys(p).every((k) => ["page", "size", "pageSize", "first"].includes(k)) &&
+      name(p.page) &&
+      name(p.size) &&
+      p.page !== p.size &&
+      Number.isInteger(p.pageSize) &&
+      p.pageSize! >= 1 &&
+      p.pageSize! <= 5000 &&
+      (p.first === undefined || p.first === 0 || p.first === 1);
+    if (!ok) {
+      this.fail("invalid_paging", "paging is for HTTP_GET on modulariot: { page, size, pageSize (1 to 5000), first? (0 or 1) }, with page and size two query parameter names the query does not declare.");
+      return undefined;
+    }
+    return { paging: { page: p.page!, size: p.size!, pageSize: p.pageSize!, ...(p.first === undefined ? {} : { first: p.first }) } };
+  }
+
   private queryExtras(): Partial<Pick<BoardQuery, "title" | "paused">> | undefined {
     const { title } = this.raw;
     if (title !== undefined && (typeof title !== "string" || title.trim().length > MAX_TITLE)) {
@@ -555,11 +583,12 @@ class Planner {
     const timeout = this.timeout();
     const extras = this.queryExtras();
     const rows = this.queryRows(kind);
+    const paging = this.queryPaging(kind, this.raw.connectionId as string, parameters);
     if (kind && text) this.checkPathParameters({ kind, path: text.path, parameters });
     if (this.problems.length > before || !kind || !text) return;
     const id = this.newId("q");
     const refresh = { everySeconds: seconds, ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) };
-    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, ...(rows ?? {}), parameters, refresh, ...extras };
+    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, ...(rows ?? {}), ...(paging ?? {}), parameters, refresh, ...extras };
     if (!query.paused) delete query.paused;
     this.queries.set(id, query);
     this.added.set(id, this.index);
@@ -584,6 +613,7 @@ class Planner {
     const timeout = this.timeout();
     const extras = this.queryExtras();
     const rows = this.queryRows(kind);
+    const paging = this.queryPaging(kind, (this.raw.connectionId as string | undefined) ?? q.connectionId, parameters ?? q.parameters);
     this.checkPathParameters({ kind: q.kind, path: text?.path ?? q.path, parameters: parameters ?? q.parameters });
     if (this.problems.length > before) return;
     if (!QUERY_FIELDS.some((k) => this.raw[k] !== undefined)) {
@@ -598,8 +628,10 @@ class Planner {
       refresh: { ...q.refresh, ...(seconds === undefined ? {} : { everySeconds: seconds }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) },
       ...extras,
       ...(rows ?? {}),
+      ...(paging ?? {}),
     };
     if (rows === null || q.kind !== "HTTP_GET") delete next.rows;
+    if (paging === null || next.connectionId !== ORGANIZATION_SCOPED || (q.paging && parameters?.some((p) => p.name === q.paging!.page || p.name === q.paging!.size))) delete next.paging;
     if (!next.paused) delete next.paused;
     if (next.title === "") delete next.title;
     this.queries.set(id!, next);

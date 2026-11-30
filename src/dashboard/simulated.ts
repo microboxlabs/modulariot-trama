@@ -14,11 +14,12 @@ import type {
   Origin,
   PlatformSessionInput,
   PlatformSessionView,
+  QueryInput,
   Settings,
 } from "./server";
 import { platformApiBase, PLATFORM_CONNECTION_ID } from "../platform/config";
 import { platformAnswer, resolvePath, shape } from "./simulatedPlatform";
-import { DEFAULT_TIMEOUT_S } from "../board/document";
+import { DEFAULT_TIMEOUT_S, MAX_PAGES } from "../board/document";
 import { seed } from "../live/seed";
 import { VIEW_GENERATORS, VIEW_OPERATIONS, VIEW_SCHEMA, VIEW_TABLES } from "./simulatedViews";
 
@@ -147,6 +148,29 @@ function executableSql(sql: string): string {
 /** The browser build's stand-in; `exportCredential` exists for the dev-only publish path. */
 export type SimulatedServer = DashboardServer & { exportCredential(ref: string): Record<string, string> | null };
 
+const PAGE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const limitError = (message: string) => Object.assign(new Error(message), { kind: "limit", stage: "limit" });
+
+/** dashboard-core's paged run: pages until one is short, at most MAX_PAGES, the rows of all pages within 5,000. */
+export function pagedRows(query: Pick<QueryInput, "paging" | "parameters">, fetch: (extra: Record<string, number>) => Record<string, unknown>[]): Record<string, unknown>[] {
+  const p = query.paging;
+  if (!p) return fetch({});
+  const declared = new Set(query.parameters.map((x) => x.name));
+  if (!PAGE_NAME.test(p.page) || !PAGE_NAME.test(p.size) || p.page === p.size || declared.has(p.page) || declared.has(p.size)) {
+    throw Object.assign(new Error('"paging" names two query parameters the query does not declare'), { kind: "invalid" });
+  }
+  if (!Number.isInteger(p.pageSize) || p.pageSize < 1 || p.pageSize > 5000) throw Object.assign(new Error('"paging.pageSize" is 1 to 5,000'), { kind: "invalid" });
+  const first = p.first ?? 0;
+  const out: Record<string, unknown>[] = [];
+  for (let page = first; page < first + MAX_PAGES; page++) {
+    const rows = fetch({ [p.page]: page, [p.size]: p.pageSize });
+    out.push(...rows);
+    if (out.length > 5000) throw limitError("The answer has more than 5000 rows");
+    if (rows.length < p.pageSize) return out;
+  }
+  throw limitError(`The answer has more than ${MAX_PAGES} pages of ${p.pageSize} rows`);
+}
+
 function simSession(): string | null {
   try {
     return localStorage.getItem("trama:sim-session");
@@ -184,8 +208,9 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
     if (s.state !== "signed_in") fail(Object.assign(new Error(s.state === "expired" ? "Tu sesión de ModularIoT venció o ya no es válida. Inicia sesión de nuevo." : "No hay una sesión de ModularIoT. Inicia sesión para leer estos datos."), { kind: "credential", stage: s.state === "expired" ? "auth" : "credential", ...(s.state === "expired" ? { status: 401 } : {}) }));
     if (fixtures && simSession() === "forbidden") fail(Object.assign(new Error("Tu usuario no tiene permiso para ver estos datos en la organización activa."), { kind: "upstream", stage: "auth", status: 403 }));
     const values = parameters as Record<string, string | number | boolean | undefined>;
-    const { segments } = resolvePath(query.path ?? "", values);
-    const all = shape(platformAnswer(segments), query.rows) as Record<string, unknown>[];
+    const { segments, used } = resolvePath(query.path ?? "", values);
+    const params = Object.fromEntries(Object.entries(values).filter(([k]) => !used.includes(k)));
+    const all = pagedRows(query, (extra) => shape(platformAnswer(segments, Date.now(), { ...params, ...extra }), query.rows) as Record<string, unknown>[]);
     if (all.some((r) => Object.keys(r).length > 100)) throw Object.assign(new Error("A row has more than 100 columns"), { kind: "limit", stage: "limit" });
     Object.assign(platformHealth, { state: "active", lastUsedAt: new Date().toISOString(), lastUsedBy: "usuario", useCount: platformHealth.useCount + 1, lastError: undefined });
     const columns = [...new Set(all.flatMap((r) => Object.keys(r)))];

@@ -1,5 +1,6 @@
 // A dashboard server as Trama uses it: connections, credentials and operations.
 // Requests go through the native side; the webview never sees a stored secret.
+import type { QueryPaging } from "../board/document";
 import { isDesktop } from "../storage/storage";
 import { simulatedServer } from "./simulated";
 
@@ -166,6 +167,7 @@ export interface QueryInput {
   title?: string;
   path?: string;
   rows?: string;
+  paging?: QueryPaging;
   statement?: string;
   parameters: Omit<OperationParameter, "const">[];
 }

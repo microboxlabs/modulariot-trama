@@ -102,6 +102,7 @@ fn op_schema() -> Value {
     let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters." });
     let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"; a whole segment {name} takes that parameter." });
     let rows = json!({ "type": ["string", "null"], "description": "HTTP_GET: dot path to the rows in the answer, such as \"data\"; null clears it." });
+    let paging = json!({ "type": ["object", "null"], "description": "HTTP_GET on modulariot: read every page in one run. page and size are two query parameter names the query does not declare; Trama asks pages first, first+1, … until one has fewer than pageSize rows (at most 10 pages and 5,000 rows). null clears it.", "properties": { "page": { "type": "string" }, "size": { "type": "string" }, "pageSize": { "type": "integer", "minimum": 1, "maximum": 5000 }, "first": { "enum": [0, 1], "description": "First page number. Default 0." } }, "required": ["page", "size", "pageSize"], "additionalProperties": false });
     json!({
         "oneOf": [
             with_style(json!({
@@ -230,6 +231,7 @@ fn op_schema() -> Value {
                     "statement": statement,
                     "path": path,
                     "rows": rows,
+                    "paging": paging,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit of one run. Default 20; raise it for heavy aggregations." },
@@ -249,6 +251,7 @@ fn op_schema() -> Value {
                     "statement": statement,
                     "path": path,
                     "rows": rows,
+                    "paging": paging,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120 },
@@ -576,6 +579,7 @@ pub fn all() -> Vec<Tool> {
                     "statement": { "type": "string", "description": "SQL: one read-only statement." },
                     "path": { "type": "string", "description": "HTTP_GET: path relative to the connection URL; a {name} segment takes that parameter." },
                     "rows": { "type": "string", "description": "HTTP_GET: dot path to the rows in the answer, such as data. Optional." },
+                    "paging": { "type": "object", "description": "HTTP_GET on modulariot: {page, size, pageSize, first?} to read every page, as in add_query.", "properties": { "page": { "type": "string" }, "size": { "type": "string" }, "pageSize": { "type": "integer", "minimum": 1, "maximum": 5000 }, "first": { "enum": [0, 1] } }, "required": ["page", "size", "pageSize"], "additionalProperties": false },
                     "parameters": params_schema(),
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit. Default 20." },

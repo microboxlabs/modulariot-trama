@@ -3,6 +3,7 @@
 
 use crate::credentials::{header_problem, Resolved};
 use crate::error::{Error, ErrorKind, Result, Stage};
+use crate::operations::Paging;
 use crate::parse::text_fits;
 use crate::test_connection::apply;
 use reqwest::{Client, Url};
@@ -17,6 +18,13 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 pub const MAX_CONCURRENT: usize = 8;
 const MAX_LIST: usize = 100;
+/// Pages one paged run reads at most.
+pub const MAX_PAGES: u32 = 10;
+/// The rows of all pages of a paged run take at most this many times the byte limit; each page, the limit.
+pub const PAGED_BYTES: usize = 4;
+/// Characters a GeoJSON geometry cell may hold, coordinates rounded to 6 decimals (about 0.1 m).
+pub const MAX_GEOMETRY: usize = 65_536;
+const GEOMETRY_TYPES: [&str; 6] = ["Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"];
 /// Header names an operation may send; they come from the credential only.
 pub const ALLOWED_HEADERS: [&str; 3] = ["authorization", "x-api-key", "apikey"];
 
@@ -83,10 +91,34 @@ pub(crate) fn transport_stage(e: &(dyn std::error::Error + 'static)) -> Stage {
     }
 }
 
+fn is_geometry_map(m: &Map<String, Value>) -> bool {
+    m.get("type").and_then(Value::as_str).is_some_and(|t| GEOMETRY_TYPES.contains(&t)) && m.get("coordinates").is_some_and(Value::is_array)
+}
+
+fn is_geometry(v: &Value) -> bool {
+    v.as_object().is_some_and(is_geometry_map)
+}
+
+/// A GeoJSON geometry as `leaf` writes it: up to MAX_GEOMETRY characters.
+fn geometry_text(s: &str) -> bool {
+    s.len() <= MAX_GEOMETRY * 4
+        && s.chars().count() <= MAX_GEOMETRY
+        && s.starts_with("{\"type\":\"")
+        && serde_json::from_str::<Value>(s).is_ok_and(|v| is_geometry(&v))
+}
+
+fn round6(v: Value) -> Value {
+    match v {
+        Value::Number(n) => n.as_f64().and_then(|f| serde_json::Number::from_f64((f * 1e6).round() / 1e6)).map_or(Value::Number(n), Value::Number),
+        Value::Array(items) => Value::Array(items.into_iter().map(round6).collect()),
+        other => other,
+    }
+}
+
 fn flat(v: &Value) -> bool {
     match v {
         Value::Null | Value::Bool(_) | Value::Number(_) => true,
-        Value::String(s) => text_fits(s),
+        Value::String(s) => text_fits(s) || geometry_text(s),
         Value::Array(items) => items.len() <= MAX_LIST && items.iter().all(|i| !matches!(i, Value::Array(_) | Value::Object(_)) && flat(i)),
         Value::Object(_) => false,
     }
@@ -102,10 +134,13 @@ pub enum Answer<'a> {
 }
 
 /// The value at the dot path `rows` (the whole answer without one); an object
-/// there is one row. Each row's object values become `column.field` columns;
+/// there is one row. Each row's object values other than GeoJSON geometries
+/// become `column.field` columns;
 /// a value below that, or a list holding objects or lists, becomes its JSON
-/// text, or null when the text is over 2,048 characters. A text that is a
-/// hex WKB or EWKB 2D point also gives `column.lon` and `column.lat`.
+/// text, or null when the text is over 2,048 characters; a GeoJSON geometry
+/// keeps `type` and `coordinates` (rounded to 6 decimals) up to MAX_GEOMETRY
+/// characters. A text that is a hex WKB or EWKB 2D point also gives
+/// `column.lon` and `column.lat`.
 pub fn shape(body: Value, rows: Option<&str>) -> Result<Value> {
     let mut v = body;
     if let Some(path) = rows {
@@ -139,7 +174,7 @@ fn flatten(row: Map<String, Value>) -> Map<String, Value> {
     };
     for (key, value) in row {
         match value {
-            Value::Object(inner) => {
+            Value::Object(inner) if !is_geometry_map(&inner) => {
                 for (field, v) in inner {
                     put(format!("{key}.{field}"), v);
                 }
@@ -184,6 +219,13 @@ fn leaf(v: Value) -> Value {
     if !nested {
         return v;
     }
+    if is_geometry(&v) {
+        let Value::Object(mut g) = v else { return Value::Null };
+        let kind = g.remove("type").unwrap_or(Value::Null);
+        let coordinates = round6(g.remove("coordinates").unwrap_or(Value::Null));
+        let text = serde_json::json!({ "type": kind, "coordinates": coordinates }).to_string();
+        return if text.chars().count() <= MAX_GEOMETRY { Value::String(text) } else { Value::Null };
+    }
     let text = v.to_string();
     if text_fits(&text) { Value::String(text) } else { Value::Null }
 }
@@ -224,8 +266,7 @@ pub fn validate_rows_from(body: Value, limits: &RunLimits, source: &str) -> Resu
     Ok(result)
 }
 
-pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential: &Resolved, limits: RunLimits, answer: Answer<'_>) -> Result<QueryResult> {
-    limits.check()?;
+fn check_credential(credential: &Resolved, declared: &[&str]) -> Result<()> {
     if !matches!(credential, Resolved::None | Resolved::HttpAuth { .. }) {
         return Err(Error::new(ErrorKind::Credential, "This kind of credential cannot be sent with an HTTP operation").at(Stage::Credential));
     }
@@ -245,6 +286,11 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
             return Err(Error::invalid(format!("The credential and the operation both use the query parameter \"{name}\"")));
         }
     }
+    Ok(())
+}
+
+/// One GET within `limits`: the answer as JSON.
+async fn get_json(http: &Client, mut url: Url, credential: &Resolved, limits: &RunLimits) -> Result<Value> {
     let headers =
         apply(&mut url, credential).ok_or_else(|| Error::new(ErrorKind::Credential, "The credential cannot be sent as a request header").at(Stage::Credential))?;
     let mut req = http
@@ -256,55 +302,101 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
     for (k, v) in headers {
         req = req.header(k, v);
     }
+    let mut res = req.send().await.map_err(|e| {
+        if e.is_timeout() {
+            timed_out("The target", limits.timeout)
+        } else {
+            let stage = transport_stage(&e);
+            Error::new(ErrorKind::Upstream, "Could not reach the target").at(stage)
+        }
+    })?;
+    let status = res.status();
+    if status.is_redirection() {
+        return Err(upstream("The target answered with a redirect, which is not followed", Some(status.as_u16())));
+    }
+    if status == 401 || status == 403 {
+        return Err(upstream("The target refused the credential", Some(status.as_u16())).at(Stage::Auth));
+    }
+    if !status.is_success() || status == 206 {
+        return Err(upstream(&format!("The target answered {}", status.as_u16()), Some(status.as_u16())));
+    }
+    let range = res.headers().get("content-range").map(|v| v.to_str().unwrap_or("?").to_string());
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| {
+        if e.is_timeout() {
+            timed_out("The target", limits.timeout)
+        } else {
+            upstream("The target cut the answer short", None)
+        }
+    })? {
+        if body.len() + chunk.len() > limits.max_bytes {
+            return Err(limit(format!("The answer is larger than {} bytes", limits.max_bytes)));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let json: Value = serde_json::from_slice(&body).map_err(|_| upstream("The target did not answer with JSON", None))?;
+    if let Some(range) = range {
+        let count = json.as_array().map(Vec::len);
+        let expected = match count {
+            Some(0) => "*/0".to_string(),
+            Some(n) => format!("0-{}/{n}", n - 1),
+            None => String::new(),
+        };
+        if range != expected {
+            return Err(limit("The target returned only part of the rows (Content-Range); narrow the operation"));
+        }
+    }
+    Ok(json)
+}
+
+pub async fn execute(http: &Client, url: Url, declared: &[&str], credential: &Resolved, limits: RunLimits, answer: Answer<'_>) -> Result<QueryResult> {
+    limits.check()?;
+    check_credential(credential, declared)?;
     let work = async {
-        let mut res = req.send().await.map_err(|e| {
-            if e.is_timeout() {
-                timed_out("The target", limits.timeout)
-            } else {
-                let stage = transport_stage(&e);
-                Error::new(ErrorKind::Upstream, "Could not reach the target").at(stage)
-            }
-        })?;
-        let status = res.status();
-        if status.is_redirection() {
-            return Err(upstream("The target answered with a redirect, which is not followed", Some(status.as_u16())));
-        }
-        if status == 401 || status == 403 {
-            return Err(upstream("The target refused the credential", Some(status.as_u16())).at(Stage::Auth));
-        }
-        if !status.is_success() || status == 206 {
-            return Err(upstream(&format!("The target answered {}", status.as_u16()), Some(status.as_u16())));
-        }
-        let range = res.headers().get("content-range").map(|v| v.to_str().unwrap_or("?").to_string());
-        let mut body = Vec::new();
-        while let Some(chunk) = res.chunk().await.map_err(|e| {
-            if e.is_timeout() {
-                timed_out("The target", limits.timeout)
-            } else {
-                upstream("The target cut the answer short", None)
-            }
-        })? {
-            if body.len() + chunk.len() > limits.max_bytes {
-                return Err(limit(format!("The answer is larger than {} bytes", limits.max_bytes)));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let json: Value = serde_json::from_slice(&body).map_err(|_| upstream("The target did not answer with JSON", None))?;
-        if let Some(range) = range {
-            let count = json.as_array().map(Vec::len);
-            let expected = match count {
-                Some(0) => "*/0".to_string(),
-                Some(n) => format!("0-{}/{n}", n - 1),
-                None => String::new(),
-            };
-            if range != expected {
-                return Err(limit("The target returned only part of the rows (Content-Range); narrow the operation"));
-            }
-        }
+        let json = get_json(http, url, credential, &limits).await?;
         match answer {
             Answer::Rows => validate_rows(json, &limits),
             Answer::Shaped(rows) => validate_rows(shape(json, rows)?, &limits),
         }
+    };
+    match tokio::time::timeout(limits.timeout, work).await {
+        Ok(r) => r,
+        Err(_) => Err(timed_out("The target", limits.timeout)),
+    }
+}
+
+/// Reads pages `first`, `first + 1`, … of a shaped answer, adding `paging.page` and `paging.size` to the
+/// query, until a page has fewer than `page_size` rows. At most MAX_PAGES pages and `limits.max_rows`
+/// rows; each page within `limits.max_bytes` and all of them within PAGED_BYTES times it; one time limit for all.
+pub async fn execute_paged(http: &Client, url: Url, declared: &[&str], credential: &Resolved, limits: RunLimits, rows: Option<&str>, paging: &Paging) -> Result<QueryResult> {
+    limits.check()?;
+    check_credential(credential, declared)?;
+    if declared.contains(&paging.page.as_str()) || declared.contains(&paging.size.as_str()) {
+        return Err(Error::invalid("\"paging\" uses a parameter name the operation declares"));
+    }
+    let work = async {
+        let first = paging.first.unwrap_or(0);
+        let mut all = Vec::new();
+        let mut bytes = 0usize;
+        for page in first..first + MAX_PAGES {
+            let mut u = url.clone();
+            u.query_pairs_mut().append_pair(&paging.page, &page.to_string()).append_pair(&paging.size, &paging.page_size.to_string());
+            let json = get_json(http, u, credential, &limits).await?;
+            let got = validate_rows(shape(json, rows)?, &limits)?.rows;
+            let n = got.len();
+            bytes += serde_json::to_vec(&got).map_or(usize::MAX, |b| b.len());
+            all.extend(got);
+            if all.len() > limits.max_rows {
+                return Err(limit(format!("The answer has more than {} rows", limits.max_rows)));
+            }
+            if bytes > limits.max_bytes.saturating_mul(PAGED_BYTES) {
+                return Err(limit(format!("The pages are larger than {} bytes", limits.max_bytes.saturating_mul(PAGED_BYTES))));
+            }
+            if n < paging.page_size as usize {
+                return Ok(QueryResult { rows: all });
+            }
+        }
+        Err(limit(format!("The answer has more than {MAX_PAGES} pages of {} rows", paging.page_size)))
     };
     match tokio::time::timeout(limits.timeout, work).await {
         Ok(r) => r,
@@ -348,6 +440,23 @@ mod tests {
         assert!(shape(json!(5), None).is_err());
         let big = json!([{ "a": [{ "t": "x".repeat(3000) }] }]);
         assert_eq!(shape(big, None).unwrap(), json!([{ "a": null }]));
+    }
+
+    #[test]
+    fn keeps_long_geometries_rounded_and_refuses_other_long_text() {
+        let l = RunLimits::default();
+        let ring: Vec<Value> = (0..200).map(|i| json!([-70.123456789 + f64::from(i) * 1e-4, -33.987654321])).collect();
+        let body = json!([{ "id": "g", "geojson": { "type": "Feature", "properties": { "shape": "circle" }, "geometry": { "type": "Polygon", "coordinates": [ring] } } }]);
+        let rows = validate_rows(shape(body, None).unwrap(), &l).unwrap().rows;
+        let text = rows[0]["geojson.geometry"].as_str().unwrap();
+        assert!(text.len() > 2048, "a geometry may pass the text limit");
+        assert!(text.starts_with("{\"type\":\"Polygon\",\"coordinates\":[[[-70.123457,-33.987654]"));
+        assert_eq!(rows[0]["geojson.properties"], json!("{\"shape\":\"circle\"}"));
+        let huge: Vec<Value> = (0..8000).map(|i| json!([-70.123456 + f64::from(i) * 1e-6, -33.654321])).collect();
+        assert_eq!(shape(json!([{ "g": { "type": "LineString", "coordinates": huge } }]), None).unwrap(), json!([{ "g": null }]));
+        assert_eq!(shape(json!([{ "g": { "type": "Point", "coordinates": [1.0, 2.0] } }]), None).unwrap(), json!([{ "g": "{\"type\":\"Point\",\"coordinates\":[1.0,2.0]}" }]));
+        let fake = format!("{{\"type\":\"Polygon\",\"x\":\"{}\"}}", "y".repeat(3000));
+        assert!(validate_rows(json!([{ "a": fake }]), &l).is_err(), "only real geometries pass");
     }
 
     #[test]

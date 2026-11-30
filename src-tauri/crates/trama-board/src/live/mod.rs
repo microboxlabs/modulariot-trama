@@ -45,6 +45,8 @@ pub struct Query {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paging: Option<dashboard_core::operations::Paging>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +69,9 @@ impl Query {
         }
         if let Some(r) = &self.rows {
             body.insert("rows".into(), r.clone().into());
+        }
+        if let Some(p) = &self.paging {
+            body.insert("paging".into(), serde_json::to_value(p).unwrap_or(Value::Null));
         }
         if let Some(t) = &self.title {
             body.insert("title".into(), t.clone().into());
@@ -382,6 +387,7 @@ mod tests {
             statement: Some("select 1".into()),
             path: None,
             rows: None,
+            paging: None,
             scope: None,
             parameters: vec![p("unidad", "string", json!("U-1")), p("n", "number", json!(1)), p("b", "boolean", json!(false))],
             title: None,

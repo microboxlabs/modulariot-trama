@@ -29,7 +29,7 @@ pub use pool::PoolState;
 pub use error::{Error, ErrorKind, Stage};
 pub use operations::{Operation, OperationKind, ParameterType};
 pub use schema::Schema;
-pub use run::{shape, QueryResult, RunLimits, MAX_BYTES, MAX_COLUMNS, DEFAULT_TIMEOUT, MAX_CONCURRENT, MAX_ROWS, MAX_TIMEOUT};
+pub use run::{shape, QueryResult, RunLimits, MAX_BYTES, MAX_COLUMNS, DEFAULT_TIMEOUT, MAX_CONCURRENT, MAX_GEOMETRY, MAX_PAGES, MAX_ROWS, MAX_TIMEOUT};
 pub use store::{Store, DEFAULT_CONCURRENCY, MIN_KEY_LENGTH};
 pub use test_connection::ConnectionTest;
 

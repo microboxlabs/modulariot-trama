@@ -68,6 +68,19 @@ fn yes() -> bool {
     true
 }
 
+/// Pages of an `HTTP_GET` answer read in one run: `page` and `size` are query
+/// parameters the engine adds; it stops at a page shorter than `page_size`.
+/// See `run::execute_paged` for the caps.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Paging {
+    pub page: String,
+    pub size: String,
+    pub page_size: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<u32>,
+}
+
 /// The body that creates or replaces an operation.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -84,6 +97,9 @@ pub struct OperationInput {
     /// `HTTP_GET` only: dot path to the rows in the answer; see `run::shape`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<String>,
+    /// `HTTP_GET` only, on the ModularIoT connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paging: Option<Paging>,
     /// `SQL` only: one read-only statement; parameters bind in declaration order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,
@@ -186,6 +202,8 @@ pub struct QueryInput {
     #[serde(default)]
     pub rows: Option<String>,
     #[serde(default)]
+    pub paging: Option<Paging>,
+    #[serde(default)]
     pub statement: Option<String>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
@@ -216,6 +234,7 @@ pub fn parse_query(body: &Value) -> Result<OperationInput> {
         is_active: true,
         path: q.path,
         rows: q.rows,
+        paging: q.paging,
         statement: q.statement,
         parameters: q.parameters,
         isolation: Isolation::default(),
@@ -240,8 +259,8 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
             }
         }
         OperationKind::Sql => {
-            if op.rows.is_some() {
-                return Err(Error::invalid("A SQL operation takes no \"rows\""));
+            if op.rows.is_some() || op.paging.is_some() {
+                return Err(Error::invalid("A SQL operation takes no \"rows\" or \"paging\""));
             }
             if op.path.is_some() {
                 return Err(Error::invalid("A SQL operation takes \"statement\", not \"path\""));
@@ -271,6 +290,20 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
             if !type_matches(p.kind, c) {
                 return Err(Error::invalid(format!("The const of \"{}\" must be a {}", p.name, type_name(p.kind))));
             }
+        }
+    }
+    if let Some(p) = &op.paging {
+        let ok = is_parameter_name(&p.page)
+            && is_parameter_name(&p.size)
+            && p.page != p.size
+            && !seen.contains(p.page.as_str())
+            && !seen.contains(p.size.as_str())
+            && (1..=crate::run::MAX_ROWS as u32).contains(&p.page_size)
+            && p.first.is_none_or(|f| f <= 1);
+        if !ok {
+            return Err(Error::invalid(
+                "\"paging\" is {\"page\", \"size\", \"pageSize\", \"first\"?}: two query parameter names the operation does not declare, a page size of 1 to 5,000 and a first page of 0 or 1",
+            ));
         }
     }
     for name in op.path.as_deref().into_iter().flat_map(|p| p.split('/')).filter_map(placeholder) {

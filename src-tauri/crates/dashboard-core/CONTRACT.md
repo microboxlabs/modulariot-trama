@@ -170,6 +170,7 @@ The body that creates or replaces an operation. Unknown fields are refused.
 | `isActive` | boolean | Default `true`. An inactive operation does not run. |
 | `path` | string | `HTTP_GET` only, required. Relative to the datasource `target`. Segments of `A-Z a-z 0-9 _ . ~ -`, or a whole segment `{name}` naming a declared string or number parameter; no `..`, `?` or `#`. One leading `/` is dropped. At most 1,024 characters. |
 | `rows` | string | `HTTP_GET` only, optional. Dot path to the rows in the answer, 1 to 8 keys of `A-Z a-z 0-9 _ -`. With it the answer is shaped (Shaping). |
+| `paging` | object | `HTTP_GET` on `MODULARIOT` only, optional. `{"page", "size", "pageSize", "first"?}`: see Paging. Other connections refuse it with `unsupported`. |
 | `statement` | string | `SQL` only, required. One statement, at most 20,000 characters, trimmed. |
 | `parameters` | array of parameter | Default `[]`. At most 100. Names are unique. |
 | `isolation` | object | Default `{"credentialScoped": true}`. Or `{"tenantParameter": "<name>"}`, `HTTP_GET` only. |
@@ -277,6 +278,7 @@ Applies to queries with `rows` and to every `MODULARIOT` query. PostgREST querie
 | Rows | The value at the `rows` path, or the whole answer. An object is one row; `null` is no rows; a missing key or any other value is `upstream`. |
 | Objects | A column holding an object becomes one column per field, `column.field`. |
 | Deeper values | An object below that, or a list holding objects or lists or over 100 items, becomes its JSON text; `null` when the text is over 2,048 characters. |
+| Geometries | A GeoJSON geometry (`type` Point, MultiPoint, LineString, MultiLineString, Polygon or MultiPolygon, with `coordinates`), as a column or a field, stays one column: its `type` and `coordinates` as JSON text, coordinates rounded to 6 decimals, `null` over 65,536 characters. |
 | Points | A text column that is a hex WKB or EWKB 2D point also gives `column.lon` and `column.lat`. |
 
 Limits apply to the shaped rows.
@@ -287,7 +289,7 @@ Limits apply to the shaped rows.
 | Rows | 5,000 |
 | Size | 2 MiB of JSON, counted while reading |
 | Columns per row | 100 |
-| Values | text, number, boolean, null, or a list of up to 100 of those |
+| Values | text up to 2,048 characters (a geometry's text up to 65,536), number, boolean, null, or a list of up to 100 of those |
 | Running at once | 8 per store |
 | `content-range` | When present, must be `0-(n-1)/n` or `*/0` |
 
@@ -304,8 +306,24 @@ Limits apply to the shaped rows.
 | 401 | `credential`, stage `auth`, status 401. |
 | 403 | `upstream`, stage `auth`, status 403: no permission in the organisation. |
 | 404 | `upstream`, stage `http`, status 404. |
+| 403 on `places/…` | As 403, with a message that names the organisation's places. |
 | Records | Under connection id `modulariot`, as other runs. |
 | Restricted store | Refused with `unsupported`. |
+
+### Paging
+
+A query with `paging` reads several pages in one run and returns their rows in order.
+
+| Rule | Value |
+| --- | --- |
+| Request | The query pairs, then `<page>=<n>&<size>=<pageSize>`, for n = `first` (0 or 1, default 0), `first + 1`, … |
+| Names | `page` and `size` are parameter names, different, and not declared by the query. |
+| `pageSize` | 1 to 5,000. |
+| Stop | At the first page with fewer than `pageSize` rows. |
+| Pages | At most 10; a tenth full page fails the run with `limit`. |
+| Rows | All pages within the row limit. |
+| Size | Each page within the size limit; all pages within 4 times it (8 MiB by default). |
+| Time | One time limit for all pages. |
 
 ## Restricted store
 

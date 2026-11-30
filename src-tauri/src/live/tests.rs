@@ -65,7 +65,7 @@ fn board() -> BoardRef {
 }
 
 fn sql(conn: &str, statement: &str) -> Query {
-    Query { connection_id: conn.into(), kind: "SQL".into(), statement: Some(statement.into()), path: None, rows: None, parameters: vec![], title: Some("Lecturas".into()), scope: None }
+    Query { connection_id: conn.into(), kind: "SQL".into(), statement: Some(statement.into()), path: None, rows: None, paging: None, parameters: vec![], title: Some("Lecturas".into()), scope: None }
 }
 
 fn watch_query(key: &str, query: &Query, visible: bool, paused: bool) -> WatchRequest {
@@ -767,7 +767,7 @@ async fn organisation_queries_run_read_and_cache_only_under_the_active_organisat
     let sink = Arc::new(Collect::default());
     let cache = || Cache::new(dir.join("cache"), 1 << 20, 10);
     let poller = Poller::new(tokio::runtime::Handle::current(), source.clone(), sink.clone(), cache(), 1);
-    let q = Query { connection_id: "modulariot".into(), kind: "HTTP_GET".into(), statement: None, path: Some("control-tower/map/positions".into()), rows: None, parameters: vec![], title: None, scope: Some("forged".into()) };
+    let q = Query { connection_id: "modulariot".into(), kind: "HTTP_GET".into(), statement: None, path: Some("control-tower/map/positions".into()), rows: None, paging: None, parameters: vec![], title: None, scope: Some("forged".into()) };
     let key = |org: &str| format!(r#"["modulariot","HTTP_GET","control-tower/map/positions",[],{{"org":"{org}"}}]"#);
 
     poller.watch(many(&[(&key("norte"), &q), (&key("sur"), &q), (r#"["modulariot","HTTP_GET","x",[]]"#, &q)], None)).unwrap();
