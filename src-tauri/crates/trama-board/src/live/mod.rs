@@ -43,10 +43,15 @@ pub struct Query {
     pub statement: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The organisation a query of a scoped connection runs for, set by the runtime, never by the board.
+    #[serde(skip)]
+    pub scope: Option<String>,
 }
 
 impl Query {
@@ -59,6 +64,9 @@ impl Query {
         }
         if let Some(p) = &self.path {
             body.insert("path".into(), p.clone().into());
+        }
+        if let Some(r) = &self.rows {
+            body.insert("rows".into(), r.clone().into());
         }
         if let Some(t) = &self.title {
             body.insert("title".into(), t.clone().into());
@@ -214,6 +222,39 @@ pub fn classify(e: &Error) -> Option<Status> {
     }
 }
 
+/// Whose data a connection reads: the same for everyone, or the active organisation's (`None` when signed out).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Shared,
+    Organization(Option<String>),
+}
+
+/// A query key of a scoped connection ends with `{"org": <slug or null>}`, so readings, the cache and lookups of two organisations never share a key.
+pub fn key_names(key: &str, organization: Option<&str>) -> bool {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(key) else { return false };
+    let Some(Value::Object(last)) = items.last() else { return false };
+    last.len() == 1 && last.get("org") == Some(&organization.map_or(Value::Null, |o| Value::String(o.into())))
+}
+
+/// The connection id a board query key starts with.
+pub fn key_connection(key: &str) -> Option<String> {
+    match serde_json::from_str::<Value>(key) {
+        Ok(Value::Array(items)) => items.first().and_then(Value::as_str).map(str::to_string),
+        _ => None,
+    }
+}
+
+/// Whether `key` may be read now: a key of a scoped connection must name that connection first and the current organisation last.
+pub fn key_allowed(source: &dyn Source, key: &str, connection_id: Option<&str>) -> bool {
+    let named = key_connection(key);
+    let conn = connection_id.map(str::to_string).or_else(|| named.clone());
+    let Some(conn) = conn else { return true };
+    match source.scope(&conn) {
+        Scope::Shared => named.is_none_or(|n| matches!(source.scope(&n), Scope::Shared)),
+        Scope::Organization(org) => named.as_deref() == Some(conn.as_str()) && key_names(key, org.as_deref()),
+    }
+}
+
 pub type RunFuture = Pin<Box<dyn Future<Output = Result<Reading, Error>> + Send>>;
 
 /// Runs one query once against a dashboard store.
@@ -222,6 +263,9 @@ pub trait Source: Send + Sync + 'static {
     /// Queries the connection runs at once: the size of its pool.
     fn concurrency(&self, _connection_id: &str) -> usize {
         dashboard_core::DEFAULT_CONCURRENCY
+    }
+    fn scope(&self, _connection_id: &str) -> Scope {
+        Scope::Shared
     }
     /// False while the window is hidden or minimised.
     fn window_visible(&self) -> bool {
@@ -337,6 +381,8 @@ mod tests {
             kind: "SQL".into(),
             statement: Some("select 1".into()),
             path: None,
+            rows: None,
+            scope: None,
             parameters: vec![p("unidad", "string", json!("U-1")), p("n", "number", json!(1)), p("b", "boolean", json!(false))],
             title: None,
         }
@@ -354,6 +400,17 @@ mod tests {
         assert!(with_value(&q, "n", "C-205").is_err());
         assert_eq!(with_value(&q, "b", "true").unwrap().parameters[2].value, Some(json!(true)));
         assert!(with_value(&q, "otro", "x").is_err());
+    }
+
+    #[test]
+    fn scoped_keys_name_their_organisation() {
+        assert!(key_names(r#"["modulariot","HTTP_GET","p",[],{"org":"norte"}]"#, Some("norte")));
+        assert!(!key_names(r#"["modulariot","HTTP_GET","p",[],{"org":"norte"}]"#, Some("sur")));
+        assert!(!key_names(r#"["modulariot","HTTP_GET","p",[],{"org":"norte"}]"#, None));
+        assert!(key_names(r#"["modulariot","HTTP_GET","p",[],{"org":null}]"#, None));
+        assert!(!key_names(r#"["modulariot","HTTP_GET","p",[]]"#, Some("norte")));
+        assert!(!key_names("not json", Some("norte")));
+        assert!(!key_names(r#"["m",{"org":"norte","x":1}]"#, Some("norte")));
     }
 
     #[test]

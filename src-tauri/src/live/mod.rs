@@ -6,13 +6,14 @@
 mod tests;
 
 use crate::dashboard::{Dashboard, LOCAL};
+use dashboard_core::platform::CONNECTION_ID;
 use dashboard_core::{Actor, Error, ErrorKind, RunLimits};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use trama_board::live::{cache, now, poller, reading_of, with_value, BoardRef, Failure, Query, Reading, RunFuture, Sink, Source, Transport, Update, WatchRequest, MIN_INTERVAL_S};
+use trama_board::live::{cache, now, poller, reading_of, with_value, BoardRef, Failure, Query, Reading, RunFuture, Scope, Sink, Source, Transport, Update, WatchRequest, MIN_INTERVAL_S};
 
 pub const EVENT: &str = "live-update";
 const ACTOR: &str = "Nodo vivo";
@@ -21,6 +22,10 @@ pub async fn run_on(dashboard: &Dashboard, query: &Query, board: &BoardRef, limi
     let client = dashboard.client(LOCAL).map_err(|e| Error::new(ErrorKind::Storage, e))?;
     let actor = Actor::agent(ACTOR, Some(board.title.clone()).filter(|t| !t.is_empty()));
     let (body, values) = query.body();
+    if query.connection_id == CONNECTION_ID {
+        let result = client.run_platform_query(&body, &values, limits, &actor, Some(query.scope.as_deref())).await?;
+        return Ok(reading_of(result));
+    }
     Ok(reading_of(client.run_query(&query.connection_id, &body, &values, limits, &actor).await?))
 }
 
@@ -37,6 +42,13 @@ impl<R: Runtime> Source for AppSource<R> {
 
     fn concurrency(&self, connection_id: &str) -> usize {
         self.0.try_state::<Dashboard>().and_then(|d| d.client(LOCAL).ok()).map_or(dashboard_core::DEFAULT_CONCURRENCY, |c| c.concurrency(connection_id))
+    }
+
+    fn scope(&self, connection_id: &str) -> Scope {
+        if connection_id != CONNECTION_ID {
+            return Scope::Shared;
+        }
+        Scope::Organization(self.0.try_state::<Dashboard>().and_then(|d| d.platform.organization()))
     }
 
     fn window_visible(&self) -> bool {

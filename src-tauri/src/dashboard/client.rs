@@ -2,6 +2,8 @@
 //! tenant to act in. Bodies are the server's JSON; only summaries come back.
 
 pub use dashboard_core::{Actor, CredentialSummary, DataSource, Error, ErrorKind};
+use super::platform::{Platform, SessionView};
+use dashboard_core::platform::{self as miot, CONNECTION_ID};
 use dashboard_core::{ConnectionTest, Event, Health, Operation, PoolState, QueryResult, RunLimits, Schema, Store, Subject};
 use serde_json::Value;
 use std::sync::Arc;
@@ -12,11 +14,49 @@ pub struct DashboardClient {
     tenant: String,
     /// `local` or `remote`, shown next to every object of this server.
     pub origin: &'static str,
+    platform: Option<Arc<Platform>>,
 }
 
 impl DashboardClient {
     pub fn new(store: Arc<Store>, tenant: &str, origin: &'static str) -> Self {
-        Self { store, tenant: tenant.into(), origin }
+        Self { store, tenant: tenant.into(), origin, platform: None }
+    }
+
+    pub fn with_platform(mut self, platform: Arc<Platform>) -> Self {
+        self.platform = Some(platform);
+        self
+    }
+
+    /// The ModularIoT platform, when the app has one.
+    fn platform(&self) -> Option<&Platform> {
+        self.platform.as_deref().filter(|p| p.configured())
+    }
+
+    /// The ModularIoT connection's session state; `None` when the app has no platform.
+    pub fn platform_view(&self) -> Option<SessionView> {
+        self.platform()?.view()
+    }
+
+    pub fn platform_target(&self) -> String {
+        self.platform().map(Platform::target).unwrap_or_default()
+    }
+
+    /// Runs a query on the ModularIoT connection. With `expected`, only while that organisation is still the active one.
+    pub async fn run_platform_query(&self, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor, expected: Option<Option<&str>>) -> Result<QueryResult, Error> {
+        let Some(platform) = self.platform() else { return Err(Error::not_found("Datasource not found")) };
+        let session = platform.session();
+        if let Some(want) = expected {
+            if session.as_ref().map(|s| s.organization()) != want {
+                return Err(miot::no_session());
+            }
+        }
+        let result = self.store.run_platform_query(&self.tenant, session.as_ref(), &platform.target(), query, parameters, limits, actor).await;
+        if let (Err(e), Some(s)) = (&result, &session) {
+            if e.kind == ErrorKind::Credential && e.status == Some(401) {
+                platform.expire(s);
+            }
+        }
+        result
     }
 
     pub fn datasources(&self) -> Result<Vec<DataSource>, Error> {
@@ -29,6 +69,9 @@ impl DashboardClient {
     }
 
     pub fn datasource(&self, id: &str) -> Result<Option<DataSource>, Error> {
+        if id == CONNECTION_ID {
+            return Ok(self.platform().map(|p| miot::datasource(&p.target())));
+        }
         self.store.get_datasource(&self.tenant, id)
     }
 
@@ -120,6 +163,9 @@ impl DashboardClient {
 
     /// `query` is a query body: kind, statement or path, declared parameters and an optional title.
     pub async fn run_query(&self, connection: &str, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult, Error> {
+        if connection == CONNECTION_ID {
+            return self.run_platform_query(query, parameters, limits, actor, None).await;
+        }
         self.store.run_query(&self.tenant, connection, query, parameters, limits, actor).await
     }
 

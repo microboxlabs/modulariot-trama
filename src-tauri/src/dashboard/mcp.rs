@@ -64,6 +64,7 @@ pub fn view(c: &Connection) -> Value {
         "status": c.status,
         "origin": c.origin,
         "credential": match (&d.credential_ref, &c.credential) {
+            _ if c.session.is_some() => Value::from("the person's ModularIoT session"),
             (_, Some(s)) => json!({ "ref": s.reference, "name": s.name, "kind": s.kind }),
             (None, None) if !d.kind.spec().credential_required => Value::from("none needed"),
             (_, None) => Value::from("missing"),
@@ -72,6 +73,12 @@ pub fn view(c: &Connection) -> Value {
     });
     if let Some(s) = &d.settings {
         v["settings"] = Value::Object(s.clone());
+    }
+    if let Some(s) = &c.session {
+        v["session"] = json!(s.state);
+        if let Some(o) = &s.organization {
+            v["organization"] = json!({ "slug": o, "name": s.organization_name.as_deref().unwrap_or(o) });
+        }
     }
     if let Some(desc) = &d.description {
         v["description"] = desc.clone().into();
@@ -169,13 +176,17 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
         return reply;
     }
     if tool == "connection_types" {
-        return json!({ "ok": super::registry() });
+        return json!({ "ok": super::registry(state.platform.configured()) });
     }
     let client = match state.client(LOCAL) {
         Ok(c) => c,
         Err(e) => return error("connections_unavailable", &e),
     };
     let actor = Actor::agent(client_name, None);
+    let on_platform = ["connectionId", "id"].iter().any(|k| args.get(*k).and_then(Value::as_str) == Some(dashboard_core::platform::CONNECTION_ID));
+    if on_platform && matches!(tool, "connection_test" | "operation_list" | "operation_save" | "operation_run" | "connection_schema") {
+        return error("not_supported", "The ModularIoT connection keeps no operations and has no schema or test: use query_run with a path and add_query.");
+    }
     match tool {
         "credential_list" => match connections::credentials(&client) {
             Ok(list) => {

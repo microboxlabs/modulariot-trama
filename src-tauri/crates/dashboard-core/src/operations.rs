@@ -81,6 +81,9 @@ pub struct OperationInput {
     /// `HTTP_GET` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// `HTTP_GET` only: dot path to the rows in the answer; see `run::shape`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
     /// `SQL` only: one read-only statement; parameters bind in declaration order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,
@@ -117,11 +120,43 @@ fn type_matches(kind: ParameterType, v: &Value) -> bool {
     }
 }
 
+/// The parameter a `{name}` segment takes its value from.
+pub fn placeholder(segment: &str) -> Option<&str> {
+    segment.strip_prefix('{')?.strip_suffix('}').filter(|n| is_parameter_name(n))
+}
+
+pub const MAX_PATH_VALUE: usize = 256;
+
+/// A parameter value placed in the path: one segment, URL-encoded when the URL is built.
+pub fn path_value(name: &str, v: &Value) -> Result<String> {
+    let text = match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return Err(Error::invalid(format!("\"{name}\" goes in the path and must be text or a number"))),
+    };
+    let ok = !text.trim().is_empty()
+        && text.chars().count() <= MAX_PATH_VALUE
+        && text != "."
+        && text != ".."
+        && !text.chars().any(|c| c == '/' || c == '\\' || c.is_control());
+    if ok {
+        Ok(text)
+    } else {
+        Err(Error::invalid(format!("\"{name}\" goes in the path: one segment of 1 to {MAX_PATH_VALUE} characters, without / or \\, and not . or ..")))
+    }
+}
+
+/// `rows`: 1 to 8 keys of letters, digits, _ or -, joined by dots.
+pub fn is_rows_path(path: &str) -> bool {
+    let keys: Vec<&str> = path.split('.').collect();
+    path.len() <= 128 && keys.len() <= 8 && keys.iter().all(|k| !k.is_empty() && k.len() <= 64 && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+}
+
 fn path_segments(path: &str) -> Result<Vec<&str>> {
     let path = path.strip_prefix('/').unwrap_or(path);
     let bad = || {
         Error::invalid(
-            "\"path\" must be a relative path such as rpc/trips_by_day: segments of letters, digits, _ . ~ -, without .., ? or #",
+            "\"path\" must be a relative path such as rpc/trips_by_day: segments of letters, digits, _ . ~ - or a {parameter}, without .., ? or #",
         )
     };
     if path.is_empty() || path.len() > MAX_PATH {
@@ -129,7 +164,8 @@ fn path_segments(path: &str) -> Result<Vec<&str>> {
     }
     let segments: Vec<&str> = path.split('/').collect();
     let segment_ok = |s: &&str| {
-        !s.is_empty() && *s != "." && *s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '~' | '-'))
+        placeholder(s).is_some()
+            || (!s.is_empty() && *s != "." && *s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '~' | '-')))
     };
     if segments.iter().all(segment_ok) {
         Ok(segments)
@@ -147,6 +183,8 @@ pub struct QueryInput {
     pub title: Option<String>,
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default)]
+    pub rows: Option<String>,
     #[serde(default)]
     pub statement: Option<String>,
     #[serde(default)]
@@ -177,6 +215,7 @@ pub fn parse_query(body: &Value) -> Result<OperationInput> {
         description: None,
         is_active: true,
         path: q.path,
+        rows: q.rows,
         statement: q.statement,
         parameters: q.parameters,
         isolation: Isolation::default(),
@@ -196,8 +235,14 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
             let path = op.path.as_deref().ok_or_else(|| Error::invalid("\"path\" is required for HTTP_GET"))?;
             path_segments(path)?;
             op.path = Some(path.trim_start_matches('/').to_string());
+            if op.rows.as_deref().is_some_and(|r| !is_rows_path(r)) {
+                return Err(Error::invalid("\"rows\" is a dot path such as data or data.items: 1 to 8 keys of letters, digits, _ or -"));
+            }
         }
         OperationKind::Sql => {
+            if op.rows.is_some() {
+                return Err(Error::invalid("A SQL operation takes no \"rows\""));
+            }
             if op.path.is_some() {
                 return Err(Error::invalid("A SQL operation takes \"statement\", not \"path\""));
             }
@@ -226,6 +271,14 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
             if !type_matches(p.kind, c) {
                 return Err(Error::invalid(format!("The const of \"{}\" must be a {}", p.name, type_name(p.kind))));
             }
+        }
+    }
+    for name in op.path.as_deref().into_iter().flat_map(|p| p.split('/')).filter_map(placeholder) {
+        let Some(p) = op.parameters.iter().find(|p| p.name == name) else {
+            return Err(Error::invalid(format!("The path uses {{{name}}} but no parameter \"{name}\" is declared")));
+        };
+        if p.kind == ParameterType::Boolean {
+            return Err(Error::invalid(format!("\"{name}\" goes in the path and must be a string or number parameter")));
         }
     }
     match (&op.isolation.credential_scoped, &op.isolation.tenant_parameter) {
@@ -273,6 +326,25 @@ pub fn resolve_values<'a>(op: &'a OperationInput, supplied: &Value) -> Result<Ve
     Ok(out)
 }
 
+/// The path's segments with each `{name}` replaced by its value, and the names it used.
+pub fn resolved_path<'a>(op: &'a OperationInput, values: &[(&Parameter, Option<Value>)]) -> Result<(Vec<String>, Vec<&'a str>)> {
+    let path = op.path.as_deref().ok_or_else(|| Error::invalid("The operation has no path"))?;
+    let mut used = Vec::new();
+    let mut out = Vec::new();
+    for segment in path_segments(path)? {
+        match placeholder(segment) {
+            Some(name) => {
+                let value = values.iter().find(|(p, _)| p.name == name).and_then(|(_, v)| v.as_ref());
+                let value = value.ok_or_else(|| Error::invalid(format!("\"{name}\" is required: the path uses it")))?;
+                out.push(path_value(name, value)?);
+                used.push(name);
+            }
+            None => out.push(segment.to_string()),
+        }
+    }
+    Ok((out, used))
+}
+
 /// The URL to call: the datasource target, the operation path as segments,
 /// then the parameters as query pairs. Every value is encoded by `url`.
 pub fn request_url(target: &str, op: &OperationInput, tenant: &str, supplied: &Value) -> Result<Url> {
@@ -281,14 +353,14 @@ pub fn request_url(target: &str, op: &OperationInput, tenant: &str, supplied: &V
         return Err(Error::invalid("The connection URL has a query string; operations need a base URL without one"));
     }
     let values = resolve_values(op, supplied)?;
-    let path = op.path.as_deref().ok_or_else(|| Error::invalid("The operation has no path"))?;
-    url.path_segments_mut()
-        .map_err(|_| Error::invalid("The connection URL cannot take a path"))?
-        .pop_if_empty()
-        .extend(path_segments(path)?);
+    let (segments, in_path) = resolved_path(op, &values)?;
+    url.path_segments_mut().map_err(|_| Error::invalid("The connection URL cannot take a path"))?.pop_if_empty().extend(&segments);
     {
         let mut query = url.query_pairs_mut();
         for (p, value) in &values {
+            if in_path.contains(&p.name.as_str()) {
+                continue;
+            }
             let Some(value) = value else { continue };
             let text = match value {
                 Value::String(s) => s.clone(),
@@ -399,6 +471,34 @@ mod tests {
         ] {
             assert!(parse_query(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn substitutes_path_parameters_as_one_encoded_segment() {
+        let q = |path: &str, params: Value| parse_query(&json!({ "kind": "HTTP_GET", "path": path, "parameters": params }));
+        let o = q("assets/{unidad}/signal", json!([{ "name": "unidad", "type": "string", "required": true }, { "name": "n", "type": "number" }])).unwrap();
+        let url = request_url("https://data.example.com/v1", &o, "local", &json!({ "unidad": "C 20%?#", "n": 2 })).unwrap();
+        assert_eq!(url.as_str(), "https://data.example.com/v1/assets/C%2020%25%3F%23/signal?n=2");
+        for bad in ["a/b", "..", ".", "", " ", "a\\b", "a\u{0}"] {
+            assert!(request_url("https://data.example.com/v1", &o, "local", &json!({ "unidad": bad })).is_err(), "{bad:?}");
+        }
+        assert!(request_url("https://data.example.com/v1", &o, "local", &json!({})).is_err());
+        assert!(request_url("https://data.example.com/v1", &o, "local", &json!({ "unidad": "x".repeat(257) })).is_err());
+        let n = q("assets/{id}", json!([{ "name": "id", "type": "number", "required": true }])).unwrap();
+        assert_eq!(request_url("https://data.example.com/v1", &n, "local", &json!({ "id": 7 })).unwrap().path(), "/v1/assets/7");
+        assert!(q("assets/{otro}", json!([])).is_err(), "undeclared placeholder");
+        assert!(q("assets/{b}", json!([{ "name": "b", "type": "boolean" }])).is_err());
+        assert!(q("assets/x{a}", json!([{ "name": "a", "type": "string" }])).is_err(), "a placeholder is a whole segment");
+    }
+
+    #[test]
+    fn rows_is_a_dot_path_of_http_queries() {
+        let q = |b: Value| parse_query(&b);
+        assert_eq!(q(json!({ "kind": "HTTP_GET", "path": "a", "rows": "data.items" })).unwrap().rows.as_deref(), Some("data.items"));
+        for bad in ["", "a..b", "a b", "a[0]", "$.a", &"a.".repeat(9)] {
+            assert!(q(json!({ "kind": "HTTP_GET", "path": "a", "rows": bad })).is_err(), "{bad}");
+        }
+        assert!(q(json!({ "kind": "SQL", "statement": "select 1", "rows": "data" })).is_err());
     }
 
     #[test]

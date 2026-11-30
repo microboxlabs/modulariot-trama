@@ -102,6 +102,8 @@ struct RawQuery {
     statement: Option<String>,
     #[serde(default)]
     path: Option<String>,
+    #[serde(default)]
+    rows: Option<String>,
     parameters: Vec<Parameter>,
     refresh: RawRefresh,
     #[serde(default)]
@@ -172,7 +174,7 @@ fn query(key: &str, raw: &Value) -> Result<BoardQuery, Invalid> {
             return Err(invalid(format!("{field}.parameters.{}", p.name), "El valor no es del tipo declarado"));
         }
     }
-    let query = Query { connection_id: q.connection_id, kind: q.kind, statement: q.statement, path: q.path, parameters: q.parameters, title: q.title };
+    let query = Query { connection_id: q.connection_id, kind: q.kind, statement: q.statement, path: q.path, rows: q.rows, parameters: q.parameters, title: q.title, scope: None };
     let (body, values) = query.body();
     let op = dashboard_core::operations::parse_query(&body).map_err(|e| invalid(&field, e.message))?;
     dashboard_core::operations::resolve_values(&op, &values).map_err(|e| invalid(&field, e.message))?;

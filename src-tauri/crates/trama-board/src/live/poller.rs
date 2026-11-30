@@ -4,7 +4,7 @@
 //! holds connections, and the poller `MAX_RUNNING`; the others wait in line.
 
 use super::cache::Cache;
-use super::{classify, iso, limits, now, BoardRef, Failure, Origin, Query, Reading, Sink, Source, Status, Transport, Update, WatchRequest, DEFAULT_TIMEOUT_S, MAX_INTERVAL_S, MAX_TIMEOUT_S, MIN_TIMEOUT_S};
+use super::{classify, key_allowed, Scope, iso, limits, now, BoardRef, Failure, Origin, Query, Reading, Sink, Source, Status, Transport, Update, WatchRequest, DEFAULT_TIMEOUT_S, MAX_INTERVAL_S, MAX_TIMEOUT_S, MIN_TIMEOUT_S};
 use dashboard_core::ErrorKind;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -296,8 +296,11 @@ impl Inner {
         Ran::Done
     }
 
-    async fn lookup(&self, query: Query, board: BoardRef, timeout: Option<u64>) -> Result<Reading, dashboard_core::Error> {
-        let id = Sha256::digest(serde_json::to_vec(&query).unwrap_or_default()).to_vec();
+    async fn lookup(&self, mut query: Query, board: BoardRef, timeout: Option<u64>) -> Result<Reading, dashboard_core::Error> {
+        if let Scope::Organization(org) = self.source.scope(&query.connection_id) {
+            query.scope = org;
+        }
+        let id = Sha256::digest(serde_json::to_vec(&(&query, &query.scope)).unwrap_or_default()).to_vec();
         if let Some((at, r)) = lock(&self.lookups).get(&id) {
             if at.elapsed() < LOOKUP_TTL {
                 return Ok(r.clone());
@@ -384,7 +387,13 @@ impl Transport for Poller {
     fn watch(&self, request: WatchRequest) -> Result<Vec<Update>, String> {
         super::check(&request)?;
         let mut wanted: HashMap<String, Config> = HashMap::new();
-        for q in request.queries {
+        for mut q in request.queries {
+            if !key_allowed(self.inner.source.as_ref(), &q.key, Some(&q.query.connection_id)) {
+                continue;
+            }
+            if let Scope::Organization(org) = self.inner.source.scope(&q.query.connection_id) {
+                q.query.scope = org;
+            }
             let every = q.every_seconds.clamp(self.inner.min_s, MAX_INTERVAL_S);
             let timeout = q.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_S).clamp(MIN_TIMEOUT_S, MAX_TIMEOUT_S);
             let cfg = wanted.entry(q.key).or_insert_with(|| Config {
@@ -460,6 +469,9 @@ impl Transport for Poller {
     }
 
     fn read(&self, key: &str) -> Option<Update> {
+        if !key_allowed(self.inner.source.as_ref(), key, None) {
+            return None;
+        }
         if let Some(e) = lock(&self.inner.entries).get(key) {
             return Some(view(key, &lock(&e.shared), Some(&e.tx.borrow()), true));
         }
@@ -475,6 +487,9 @@ impl Transport for Poller {
 
     /// Writes the cache under the same lock as a run of `key`, so the cache keeps the last reading sent.
     fn seed(&self, key: &str, reading: Reading) {
+        if !key_allowed(self.inner.source.as_ref(), key, None) {
+            return;
+        }
         let write = |r: &Reading| {
             if let Err(e) = self.inner.cache.write(key, r) {
                 eprintln!("live cache: {e}");

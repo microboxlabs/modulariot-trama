@@ -320,6 +320,17 @@
       "test": "http_get"
     },
     {
+      "id": "MODULARIOT",
+      "label": "ModularIoT",
+      "available": true,
+      "builtin": true,
+      "fields": [],
+      "credentials": [],
+      "credentialRequired": false,
+      "test": "none",
+      "operation": "HTTP_GET"
+    },
+    {
       "id": "SQLSERVER",
       "label": "Microsoft SQL Server",
       "available": false,

@@ -92,6 +92,71 @@ fn flat(v: &Value) -> bool {
     }
 }
 
+/// How an answer becomes rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer<'a> {
+    /// A JSON array of flat objects, as PostgREST sends.
+    Rows,
+    /// See `shape`; the dot path to the rows, if any.
+    Shaped(Option<&'a str>),
+}
+
+/// The value at the dot path `rows` (the whole answer without one); an object
+/// there is one row. Each row's object values become `column.field` columns;
+/// a value below that, or a list holding objects or lists, becomes its JSON
+/// text, or null when the text is over 2,048 characters.
+pub fn shape(body: Value, rows: Option<&str>) -> Result<Value> {
+    let mut v = body;
+    if let Some(path) = rows {
+        for key in path.split('.') {
+            v = match v {
+                Value::Object(mut m) => m.remove(key).ok_or_else(|| upstream(&format!("The answer has no \"{path}\""), None))?,
+                _ => return Err(upstream(&format!("The answer has no \"{path}\""), None)),
+            };
+        }
+    }
+    let items = match v {
+        Value::Array(items) => items,
+        Value::Object(o) => vec![Value::Object(o)],
+        Value::Null => vec![],
+        _ => return Err(upstream("The answer is not a list of rows or one object", None)),
+    };
+    Ok(Value::Array(items.into_iter().map(|item| match item {
+        Value::Object(row) => Value::Object(flatten(row)),
+        other => other,
+    }).collect()))
+}
+
+fn flatten(row: Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (key, value) in row {
+        match value {
+            Value::Object(inner) => {
+                for (field, v) in inner {
+                    out.insert(format!("{key}.{field}"), leaf(v));
+                }
+            }
+            other => {
+                out.insert(key, leaf(other));
+            }
+        }
+    }
+    out
+}
+
+fn leaf(v: Value) -> Value {
+    let nested = match &v {
+        Value::Object(_) => true,
+        Value::Array(items) => items.len() > MAX_LIST || items.iter().any(|i| matches!(i, Value::Array(_) | Value::Object(_))),
+        _ => false,
+    };
+    if !nested {
+        return v;
+    }
+    let text = v.to_string();
+    if text_fits(&text) { Value::String(text) } else { Value::Null }
+}
+
 pub fn validate_rows(body: Value, limits: &RunLimits) -> Result<QueryResult> {
     validate_rows_from(body, limits, "The target")
 }
@@ -128,7 +193,7 @@ pub fn validate_rows_from(body: Value, limits: &RunLimits, source: &str) -> Resu
     Ok(result)
 }
 
-pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential: &Resolved, limits: RunLimits) -> Result<QueryResult> {
+pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential: &Resolved, limits: RunLimits, answer: Answer<'_>) -> Result<QueryResult> {
     limits.check()?;
     if !matches!(credential, Resolved::None | Resolved::HttpAuth { .. }) {
         return Err(Error::new(ErrorKind::Credential, "This kind of credential cannot be sent with an HTTP operation").at(Stage::Credential));
@@ -205,7 +270,10 @@ pub async fn execute(http: &Client, mut url: Url, declared: &[&str], credential:
                 return Err(limit("The target returned only part of the rows (Content-Range); narrow the operation"));
             }
         }
-        validate_rows(json, &limits)
+        match answer {
+            Answer::Rows => validate_rows(json, &limits),
+            Answer::Shaped(rows) => validate_rows(shape(json, rows)?, &limits),
+        }
     };
     match tokio::time::timeout(limits.timeout, work).await {
         Ok(r) => r,
@@ -227,6 +295,21 @@ mod tests {
         assert!(validate_rows(json!([{ "a": "x".repeat(2049) }]), &l).is_err());
         assert!(validate_rows(json!([1]), &l).is_err());
         assert!(validate_rows(json!({ "rows": [] }), &l).is_err());
+    }
+
+    #[test]
+    fn shapes_nested_answers_into_flat_rows() {
+        let l = RunLimits::default();
+        let body = json!([{ "id": "A", "signal": { "state": "offline", "silence_s": 90 }, "sensors": { "acceleration": { "x": 1 } }, "symptoms": [{ "n": 1 }], "tags": ["a"] }]);
+        let rows = validate_rows(shape(body, None).unwrap(), &l).unwrap().rows;
+        assert_eq!(serde_json::Value::Object(rows[0].clone()), json!({ "id": "A", "signal.state": "offline", "signal.silence_s": 90, "sensors.acceleration": "{\"x\":1}", "symptoms": "[{\"n\":1}]", "tags": ["a"] }));
+        let one = shape(json!({ "state": "online" }), None).unwrap();
+        assert_eq!(one, json!([{ "state": "online" }]));
+        assert_eq!(shape(json!({ "data": { "items": [{ "a": 1 }] } }), Some("data.items")).unwrap(), json!([{ "a": 1 }]));
+        assert!(shape(json!({ "data": [] }), Some("rows")).is_err());
+        assert!(shape(json!(5), None).is_err());
+        let big = json!([{ "a": [{ "t": "x".repeat(3000) }] }]);
+        assert_eq!(shape(big, None).unwrap(), json!([{ "a": null }]));
     }
 
     #[test]

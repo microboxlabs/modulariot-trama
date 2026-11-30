@@ -11,6 +11,7 @@ use crate::oauth::{self, TokenCache};
 use crate::operations::{self, Operation, OperationInput, OperationKind};
 use crate::parse::is_operation_id;
 use crate::net::{check_host, url_host, AddressPolicy, PolicyResolver};
+use crate::platform;
 use crate::pool::{PoolState, Pools};
 use crate::registry::{self, TestKind};
 use crate::run::{self, QueryResult, RunLimits, MAX_CONCURRENT};
@@ -307,6 +308,9 @@ impl Store {
 
     /// PUT: create or replace under `id`.
     pub fn put_datasource(&self, tenant: &str, id: &str, body: &Value, actor: &Actor) -> Result<DataSource> {
+        if id == platform::CONNECTION_ID {
+            return Err(Error::invalid("That connection id is reserved"));
+        }
         let input = datasources::parse_input(body)?;
         if let Some(r) = &input.credential_ref {
             if let Some(c) = self.describe_credential(tenant, r)? {
@@ -587,7 +591,8 @@ impl Store {
                 let url = operations::request_url(&ds.target, op, tenant, parameters)?;
                 let mut declared: Vec<&str> = op.parameters.iter().map(|p| p.name.as_str()).collect();
                 declared.extend(op.isolation.tenant_parameter.as_deref());
-                run::execute(&self.http, url, &declared, &auth, limits).await
+                let answer = op.rows.as_deref().map_or(run::Answer::Rows, |r| run::Answer::Shaped(Some(r)));
+                run::execute(&self.http, url, &declared, &auth, limits, answer).await
             }
             DataSourceKind::Sqlite => {
                 let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
@@ -932,6 +937,33 @@ impl Store {
 }
 
 impl Store {
+    /// Runs a query body on the ModularIoT connection with `session`, or fails
+    /// with a credential error without one. Same limits and records as other
+    /// runs; the answer is shaped (`run::shape`). A restricted store refuses it.
+    pub async fn run_platform_query(&self, tenant: &str, session: Option<&platform::Session>, target: &str, query: &Value, parameters: &Value, limits: RunLimits, actor: &Actor) -> Result<QueryResult> {
+        if self.policy.is_some() {
+            return Err(Error::new(ErrorKind::Unsupported, "ModularIoT queries run only in the desktop app"));
+        }
+        let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
+        let op = operations::parse_query(query)?;
+        let ds = platform::datasource(target);
+        let result = async {
+            if op.kind != OperationKind::HttpGet {
+                return Err(Error::new(ErrorKind::Unsupported, "A ModularIoT connection runs HTTP_GET queries"));
+            }
+            let session = session.ok_or_else(platform::no_session)?;
+            let url = platform::request_url(session, &op, parameters)?;
+            let auth = Resolved::HttpAuth { headers: vec![("Authorization".into(), session.bearer())], query: vec![], custom: false };
+            let declared: Vec<&str> = op.parameters.iter().map(|p| p.name.as_str()).collect();
+            run::execute(&self.http, url, &declared, &auth, limits, run::Answer::Shaped(op.rows.as_deref())).await.map_err(platform::explain)
+        }
+        .await;
+        if !result.as_ref().is_err_and(|e| e.kind == ErrorKind::Busy) {
+            self.record_both(tenant, &ds, None, EventKind::Run, actor, Some(&op.name), result.as_ref().err(), true)?;
+        }
+        result
+    }
+
     /// Tables, views and columns of a SQL connection, cached for `SCHEMA_TTL`
     /// unless `refresh`. Each read from the database is recorded as a schema read.
     pub async fn connection_schema(&self, tenant: &str, id: &str, refresh: bool, actor: &Actor) -> Result<Arc<Schema>> {

@@ -166,6 +166,7 @@ Rules, checked before anything is stored:
 | Rule | Error |
 | --- | --- |
 | A board query names a connection missing from `confirm.connectionIds` | `connection_not_listed` |
+| A board query uses the ModularIoT connection (`modulariot`), or a `MODULARIOT` connection is uploaded | `platform_session_not_publishable` |
 | `confirm` lists differ from the ids sent, or a credential no connection names | `upload_list_mismatch` |
 | A connection's `credentialRef` is not among the credentials sent | `credential_not_listed` |
 | A connection no query uses | `connection_unused` |
@@ -272,7 +273,7 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | `not_found` | 404 |
 | `already_shared`, `not_live` | 409 |
 | `body_too_large` | 413 |
-| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `private_address`, `host_unresolvable`, `asset_missing`, `too_many_invites`, `invitee_not_member`, `key_not_shown` | 422 |
+| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `platform_session_not_publishable`, `private_address`, `host_unresolvable`, `asset_missing`, `too_many_invites`, `invitee_not_member`, `key_not_shown` | 422 |
 | `rate_limited` | 429 |
 | `internal` | 500 |
 | `lookup_failed` | 502 |

@@ -17,9 +17,10 @@ pub enum DataSourceKind {
     Sqlite,
     Bigquery,
     Mapbox,
+    Modulariot,
 }
 
-const KINDS: [DataSourceKind; 7] = [
+const KINDS: [DataSourceKind; 8] = [
     DataSourceKind::Postgrest,
     DataSourceKind::Postgresql,
     DataSourceKind::Mysql,
@@ -27,6 +28,7 @@ const KINDS: [DataSourceKind; 7] = [
     DataSourceKind::Sqlite,
     DataSourceKind::Bigquery,
     DataSourceKind::Mapbox,
+    DataSourceKind::Modulariot,
 ];
 
 impl DataSourceKind {
@@ -39,6 +41,7 @@ impl DataSourceKind {
             DataSourceKind::Sqlite => "SQLITE",
             DataSourceKind::Bigquery => "BIGQUERY",
             DataSourceKind::Mapbox => "MAPBOX",
+            DataSourceKind::Modulariot => "MODULARIOT",
         }
     }
 
@@ -297,6 +300,9 @@ pub fn parse_input(body: &Value) -> Result<DataSourceInput> {
         .and_then(Value::as_str)
         .and_then(DataSourceKind::parse)
         .ok_or_else(|| Error::invalid(format!("\"type\" must be one of {names}")))?;
+    if kind.spec().builtin {
+        return Err(Error::invalid(format!("The {} connection is part of Trama and is not created", kind.spec().label)));
+    }
     let is_active = raw.get("isActive").and_then(Value::as_bool).ok_or_else(|| Error::invalid("\"isActive\" must be a boolean"))?;
     let (target, settings) = match kind {
         DataSourceKind::Postgrest | DataSourceKind::Bigquery => {

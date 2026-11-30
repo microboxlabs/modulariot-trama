@@ -124,6 +124,7 @@ pub fn run() {
             dashboard::dashboard_query_run,
             dashboard::dashboard_connection_schema,
             dashboard::mapbox_public_token,
+            dashboard::platform_session_set,
             sharing::share_publish,
             live::live_watch,
             live::live_refresh,
