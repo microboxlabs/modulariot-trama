@@ -137,7 +137,9 @@ input { font: inherit; color: inherit; }
   background: var(--card); color: var(--muted); font: 500 11px var(--font); white-space: nowrap; box-shadow: 0 1px 4px var(--shadow);
   opacity: 0; transition: opacity var(--fast) var(--ease); pointer-events: none;
 }
-.basemap.hover .basemap-chip, .basemap.active .basemap-chip { opacity: 1; }
+.basemap.hover .basemap-chip, .basemap.active .basemap-chip, .map-reframe.hover .basemap-chip, .map-reframe.active .basemap-chip { opacity: 1; }
+.map-reframe .basemap-chip { top: 40px; transform: translateX(-50%) scale(calc(1 / var(--k, 1))); transform-origin: 50% 0; }
+.map-reframe.explored:not(.active) .basemap-chip { display: none; }
 .map-reframe { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 .map-reframe-button {
   position: absolute; top: 40px; left: 8px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; padding: 0; border-radius: 8px;

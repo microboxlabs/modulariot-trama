@@ -74,6 +74,10 @@ export interface CommitView {
 
 const night = () => document.documentElement.dataset.theme === "night";
 
+const HINT = "Clic para explorar el mapa";
+/** Someone explored a map in this session, so the hint stays away. */
+let explored = false;
+
 /**
  * Mapbox GL maps under the board canvas, one per map node that asks for tiles,
  * placed where the board punches a hole in the node's body. Marks stay on the
@@ -184,7 +188,12 @@ export class BasemapLayer {
     this.release();
     this.active = id;
     live.el.classList.add("active");
+    live.controls?.classList.add("active");
     live.chip.textContent = "Explorando el mapa · Esc para soltar";
+    if (!explored) {
+      explored = true;
+      for (const l of this.alive.values()) l.controls?.classList.add("explored");
+    }
     this.canvas.style.pointerEvents = "none";
     this.handlers(live.map, true);
     const ac = new AbortController();
@@ -215,7 +224,8 @@ export class BasemapLayer {
     const live = this.alive.get(id);
     if (live) {
       live.el.classList.remove("active");
-      live.chip.textContent = "Clic para explorar el mapa";
+      live.controls?.classList.remove("active");
+      live.chip.textContent = HINT;
       this.handlers(live.map, false);
     }
     this.onPointer(null);
@@ -259,8 +269,8 @@ export class BasemapLayer {
     holder.className = "basemap-map";
     const chip = document.createElement("div");
     chip.className = "basemap-chip";
-    chip.textContent = "Clic para explorar el mapa";
-    el.append(holder, chip);
+    chip.textContent = HINT;
+    el.append(holder);
     const cw = Math.max(1, Math.round(item.body.w * v.k));
     const ch = Math.max(1, Math.round(item.body.h * v.k));
     el.style.width = `${cw}px`;
@@ -297,6 +307,7 @@ export class BasemapLayer {
     map.addControl(new gl.AttributionControl({ compact: false }), "bottom-right");
     const live: Live = { id, el, chip, controls: null, reframe: null, map, ready: false, styled: false, style: item.style!, traffic: item.traffic, cw, ch, k0: v.k, body: item.body, fitted: item.camera && !remembered ? key(item.camera) : "", ease: false, selKey: null, shown: false };
     this.addReframe(live);
+    (live.controls ?? el).append(chip);
     map.on("load", () => {
       live.ready = true;
       this.onChange(false);
@@ -340,7 +351,7 @@ export class BasemapLayer {
   private addReframe(live: Live) {
     if (!this.controls) return;
     const box = document.createElement("div");
-    box.className = "map-reframe";
+    box.className = explored ? "map-reframe explored" : "map-reframe";
     box.dataset.node = live.id;
     box.dataset.minK = String(REFRAME_MIN_K);
     const button = document.createElement("button");
@@ -420,7 +431,9 @@ export class BasemapLayer {
     const sy = h / live.ch;
     const scale = Math.abs(sx - 1) > 1e-3 || Math.abs(sy - 1) > 1e-3 ? ` scale(${sx}, ${sy})` : "";
     live.el.style.transform = `translate(${x}px, ${y}px)${scale}`;
-    live.el.classList.toggle("hover", v.hovered === live.id && this.active !== live.id);
+    const hover = v.hovered === live.id && this.active !== live.id;
+    live.el.classList.toggle("hover", hover);
+    live.controls?.classList.toggle("hover", hover);
     if (live.ready && !live.shown) {
       live.shown = true;
       live.el.style.visibility = "visible";
@@ -447,6 +460,7 @@ export class BasemapLayer {
   }
 
   private hide(live: Live) {
+    live.controls?.classList.remove("hover");
     if (!live.shown) return;
     live.shown = false;
     live.el.style.visibility = "hidden";
