@@ -11,6 +11,8 @@ import { shownStatus, STATUS_LABEL, type LiveClient } from "../../live/client";
 import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
 import { MarkCards, useMarkCards, type RunLookup } from "../live/MarkCard";
+import { FilterOverlay, filterLine } from "../live/FilterNode";
+import { isFilterNode } from "../../board/filter";
 import "../live/live.css";
 
 interface Props {
@@ -52,6 +54,7 @@ function SharedQuery({ n, store, view, live }: Readonly<{ n: QueryNode; store: B
 export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
+  useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
 
@@ -84,21 +87,25 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
 
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
   const views = Object.values(doc.nodes).filter(isLive);
+  const filters = Object.values(doc.nodes).filter(isFilterNode);
   const menuNode = menu ? doc.nodes[menu.id] : undefined;
-  const items: MenuEntry[] | null = isQueryNode(menuNode) ? [{ label: isExpanded(menuNode) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(menuNode.id) }] : null;
+  let items: MenuEntry[] | null = null;
+  if (isQueryNode(menuNode)) items = [{ label: isExpanded(menuNode) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(menuNode.id) }];
+  else if (isFilterNode(menuNode)) items = [{ label: "Restablecer", hint: "Vuelve a las condiciones publicadas", run: () => view.feeds.reset(menuNode.id), disabled: !view.feeds.overridden(menuNode) }];
 
   return (
     <>
       {createPortal(
         <>
           {queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />)}
+          {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={false} />)}
           <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} lookup={lookup} />
         </>,
         overlay,
       )}
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 120) }}>
-          <Menu label="Consulta" items={items} onClose={() => setMenu(null)} />
+          <Menu label={isFilterNode(menuNode) ? "Filtro" : "Consulta"} items={items} onClose={() => setMenu(null)} />
         </div>
       )}
       {actionMenu && (
@@ -115,9 +122,10 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
           const q = doc.queries[n.queryId];
           return <li key={n.id}>Consulta «{queryTitle(q)}»: {STATUS_LABEL[shownStatus(live.state(n.queryId))]}</li>;
         })}
+        {filters.map((n) => <li key={n.id}>{filterLine(view, live, doc, n)}</li>)}
         {views.map((n) => {
           const source = sourceOf(doc, n.id);
-          return <li key={n.id}>{describeLive(n, live.state(source?.queryId), view.liveEntry(n.id), !source)}</li>;
+          return <li key={n.id}>{describeLive(n, view.feedState(n.id), view.liveEntry(n.id), !source)}</li>;
         })}
       </ul>
     </>

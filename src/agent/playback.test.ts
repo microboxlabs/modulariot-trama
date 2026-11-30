@@ -34,6 +34,18 @@ describe("diffSteps", () => {
     expect(steps[2]).toMatchObject({ corner: "se", done: "redimensionó «Serie»", from: { w: 360 }, to: { w: 500 } });
   });
 
+  it("names filters when they are added or their conditions change", () => {
+    const before = board();
+    const added = produce(before, (d) => {
+      d.nodes.nf = { id: "nf", kind: "filter", x: 0, y: 300, w: 380, h: 96, z: 5, spec: { conditions: [], text: "" } };
+    });
+    const changed = produce(added, (d) => {
+      d.nodes.nf.spec = { conditions: [], text: "norte" };
+    });
+    expect(diffSteps(before, added, ["nf"]).map((s) => s.label)).toEqual(["añadiendo un filtro"]);
+    expect(diffSteps(added, changed, ["nf"]).map((s) => [s.label, s.done])).toEqual([["ajustando el filtro", "ajustó el filtro"]]);
+  });
+
   it("removes edges together with their node and changes of view kind pulse", () => {
     const before = board();
     const after = produce(before, (d) => {

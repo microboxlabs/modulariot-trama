@@ -20,6 +20,8 @@ import { MarkCards, useMarkCards, type RunLookup } from "./MarkCard";
 import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
+import { FilterOverlay, filterLine } from "./FilterNode";
+import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
 import "./live.css";
 
 interface Props {
@@ -136,14 +138,21 @@ function menuTargets(view: BoardView, id: string): string[] {
 function menuLabel(count: number, node: BoardNode | undefined): string {
   if (count > 1) return "Selección";
   if (isQueryNode(node)) return "Consulta";
+  if (isFilterNode(node)) return "Filtro";
   if (isLive(node)) return "Vista";
   return "Nota";
 }
+
+const filterSpecHas = (view: BoardView, n: FilterNode) => {
+  const s = view.feeds.specOf(n);
+  return s.conditions.length > 0 || s.text !== "";
+};
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
 export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach, onOpenConnections }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
+  useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
@@ -197,6 +206,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   useLayoutEffect(() => view.refreshOverlays());
 
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
+  const filters = Object.values(doc.nodes).filter(isFilterNode);
   const views = Object.values(doc.nodes).filter(isLive);
   const maps = mode === "edit" ? views.filter((n) => n.view.kind === "map") : [];
   const layersNode = layersMenu ? doc.nodes[layersMenu.id] : undefined;
@@ -204,7 +214,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   const menuNode = menu ? doc.nodes[menu.id] : undefined;
 
   const changeKind = (n: LiveNode, kindId: string) => {
-    const state = live.state(sourceOf(doc, n.id)?.queryId);
+    const state = view.feedState(n.id);
     const from = view.liveEntry(n.id)?.spec ?? n.view.spec;
     const r = mapSpec(from, kindId, state?.reading);
     if ("problem" in r) {
@@ -238,6 +248,14 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
     ];
   };
 
+  const filterItems = (n: FilterNode): Entry[] => [
+    { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }), needs: "add" },
+    { label: "Quitar las condiciones", run: () => store.edit((d) => { if (d.nodes[n.id]) d.nodes[n.id].spec = { ...EMPTY_FILTER, conditions: [] }; }), disabled: !filterSpecHas(view, n), needs: "editView" },
+    { label: "Restablecer", hint: "Vuelve a las condiciones de la pizarra", run: () => view.feeds.reset(n.id), disabled: !view.feeds.overridden(n) },
+    "sep",
+    { label: "Eliminar filtro", hint: "Sus vistas quedan sin consulta", run: () => removeNode(store, n.id), needs: "delete" },
+  ];
+
   const menuIds = menu ? menuTargets(view, menu.id) : [];
   const attachItem: Entry = {
     label: menuIds.length > 1 ? `Agregar ${menuIds.length} a la conversación` : "Agregar a la conversación",
@@ -251,6 +269,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   if (menuNode && menuIds.length > 1) items = allowedEntries(mode, [attachItem]);
   else if (isQueryNode(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...queryItems(menuNode)]);
   else if (isLive(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...viewItems(menuNode)]);
+  else if (isFilterNode(menuNode)) items = allowedEntries(mode, filterItems(menuNode));
   else if (menuNode) items = allowedEntries(mode, [attachItem, "sep", ...noteItems(menuNode)]);
   if (items?.length === 0) items = null;
 
@@ -259,6 +278,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
       {createPortal(
         <>
           {queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />)}
+          {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={mode === "edit"} />)}
           {maps.map((n) => (
             <div key={n.id} className="map-layers" data-node={n.id} data-min-k={NEAR_DETAIL_K}>
               <button
@@ -319,9 +339,10 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
           const meta = metaLine({ connection: connection && { name: connection.name, type: connection.type }, status: shownStatus(state), state, now: Date.now(), query: q });
           return <li key={n.id}>Consulta «{queryTitle(q)}»: {meta}</li>;
         })}
+        {filters.map((n) => <li key={n.id}>{filterLine(view, live, doc, n)}</li>)}
         {views.map((n) => {
           const source = sourceOf(doc, n.id);
-          return <li key={n.id}>{describeLive(n, live.state(source?.queryId), view.liveEntry(n.id), !source)}</li>;
+          return <li key={n.id}>{describeLive(n, view.feedState(n.id), view.liveEntry(n.id), !source)}</li>;
         })}
       </ul>
     </>

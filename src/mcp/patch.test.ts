@@ -33,6 +33,45 @@ const problems = (doc: BoardDoc, ops: unknown) => {
   return "problems" in r ? r.problems.map((p) => [p.index, p.code]) : [];
 };
 
+describe("filter nodes", () => {
+  function fed(): BoardDoc {
+    const doc = emptyBoard("Flota");
+    doc.queries.q = { connectionId: "c", kind: "SQL", statement: "select 1", parameters: [], refresh: { everySeconds: 30 } };
+    doc.nodes.nq = { id: "nq", kind: "query", x: 0, y: 0, w: 280, h: 56, z: 1, spec: {}, queryId: "q" };
+    doc.nodes.nv = { id: "nv", kind: "live", x: 800, y: 0, w: 520, h: 320, z: 2, spec: {}, view: { kind: "table", spec: {} } };
+    doc.edges.e = { id: "e", from: "nq", to: "nv" };
+    return doc;
+  }
+
+  it("puts a filter between a query and its view and updates its conditions", () => {
+    const doc = fed();
+    const p = plan(doc, [
+      { op: "add_node", ref: "f", kind: "filter", x: 360, y: 0, filter: { conditions: [{ op: "contains", column: "unidad", label: "Patente" }] } },
+      { op: "add_edge", from: "nq", to: "f" },
+      { op: "add_edge", from: "f", to: "nv" },
+    ]);
+    const next = produce(doc, (d) => applyPlan(d, p));
+    expect(next.nodes.n_1).toMatchObject({ kind: "filter", w: 380, h: 96, spec: { conditions: [{ op: "contains", column: "unidad", value: "", label: "Patente" }], text: "" } });
+    expect(next.edges.e).toBeUndefined();
+    expect(sourceOf(next, "nv")?.id).toBe("nq");
+    const q = plan(next, [{ op: "update_node", id: "n_1", filter: { text: "norte" } }]);
+    const after = produce(next, (d) => applyPlan(d, q));
+    expect(after.nodes.n_1.spec).toEqual({ conditions: [{ op: "contains", column: "unidad", value: "", label: "Patente" }], text: "norte" });
+  });
+
+  it("refuses conditions of another shape and filters on other nodes", () => {
+    const doc = fed();
+    expect(problems(doc, [{ op: "add_node", kind: "filter", x: 0, y: 0, filter: { conditions: [{ op: "like", column: "a" }] } }])).toEqual([[0, "invalid_filter"]]);
+    expect(problems(doc, [{ op: "add_node", kind: "filter", x: 0, y: 0, filter: { sql: "x" } }])).toEqual([[0, "invalid_filter"]]);
+    expect(problems(doc, [{ op: "update_node", id: "nv", filter: { text: "a" } }])).toEqual([[0, "unknown_field"]]);
+  });
+
+  it("lists filter nodes in the tool schema and the reference", () => {
+    expect(rust).toContain(`"kind": { "const": "filter" }`);
+    for (const op of ["contains", "equals", "in", "range", "is", "state"]) expect(reference).toContain(`| \`${op}\` |`);
+  });
+});
+
 describe("planPatch", () => {
   it("adds notes with refs and connects them in one patch", () => {
     const doc = board();

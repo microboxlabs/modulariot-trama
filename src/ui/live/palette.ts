@@ -4,6 +4,8 @@ import { noteLines, PAD_TOP, PAD_X, LINE_H, FONT_PX } from "../../board/paint";
 import { drawQueryNode, READABLE_K } from "../../board/querynode";
 import { emptyQuery } from "../../board/query";
 import { THEME } from "../../theme";
+import { FILTER_SIZE, type FilterSpec } from "../../board/filter";
+import { drawFilterNode } from "../../board/filternode";
 import { platformConfigured } from "../../platform/config";
 import { GEO_TEMPLATE_ID } from "../../platform/template";
 
@@ -28,6 +30,7 @@ export interface PaletteEntry {
 
 export const NOTE_ID = "note";
 export const QUERY_ID = "query";
+export const FILTER_ID = "filter";
 
 const SAMPLE_NOTE = "Revisar la carga de la sala 3 antes del turno de noche";
 
@@ -45,6 +48,30 @@ function drawQuery(ctx: CanvasRenderingContext2D, scale: number) {
     connection: { name: "Sensores", type: "POSTGRESQL" }, status: "vivo", now: 0,
     state: { key: "", status: "vivo", paused: false, everySeconds: 30, origin: "live" },
   });
+}
+
+const FILTER_SAMPLE: FilterSpec = { conditions: [{ op: "contains", column: "unidad", value: "C-2", label: "Unidad" }, { op: "state", states: ["critico", "aviso"] }], text: "" };
+let filterStep = 0;
+
+/** A filter node over the map's sample rows; its count moves with the sample. */
+function drawFilter(ctx: CanvasRenderingContext2D, area: { w: number; h: number }): boolean {
+  const size = FILTER_SIZE;
+  const scale = Math.min((area.w - 24) / size.w, (area.h - 20) / size.h);
+  ctx.translate((area.w - size.w * scale) / 2, (area.h - size.h * scale) / 2);
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  ctx.roundRect(0, 0, size.w, size.h, 12);
+  ctx.fillStyle = THEME.card;
+  ctx.fill();
+  ctx.lineWidth = 1 / scale;
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.14)`;
+  ctx.stroke();
+  const received = 480 + (filterStep % 5) * 3;
+  const kept = 6 + ((filterStep * 7) % 5);
+  const rows = (n: number) => Array.from({ length: n }, () => ({}));
+  const input = { columns: [], rows: rows(received), at: "", rowCount: received, truncated: false };
+  drawFilterNode(ctx, { ...size, px: 1 / scale, k: 1, spec: FILTER_SAMPLE, input, root: input, output: { ...input, rows: rows(kept), rowCount: kept }, status: "vivo", unbound: false, chips: true });
+  return false;
 }
 
 interface Sample {
@@ -117,6 +144,7 @@ const TEMPLATES: PaletteEntry[] = platformConfigured() && mapKind
 export const PALETTE: PaletteEntry[] = [
   ...TEMPLATES,
   { id: QUERY_ID, label: "Consulta", description: "Una consulta sola, sin vista", category: "Consulta", keywords: "sql query consulta datos", view: false, size: { w: 280, h: 56 }, draw: drawQuery },
+  { id: FILTER_ID, label: "Filtro", description: "Deja pasar a las vistas solo las filas que cumplen sus condiciones", category: "Consulta", keywords: "filtro filtrar buscar patente condición", view: false, size: FILTER_SIZE, fill: drawFilter, advance: () => filterStep++ },
   ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, fill: (ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }) => drawKind(k, ctx, area, t), advance: (t: number) => advanceKind(k, t) })),
   { id: NOTE_ID, label: "Nota", description: "Texto libre en una tarjeta", category: "Texto", keywords: "nota texto note", view: false, size: { w: 220, h: 140 }, draw: drawNote },
 ];

@@ -48,6 +48,18 @@ fn view_schema() -> Value {
     })
 }
 
+fn filter_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "Filter nodes: `conditions` (up to 12, all must hold; ops contains, equals, in, range, is, state) and `text` (searches the text columns). Each one given replaces the current one. board_reference lists the condition shapes.",
+        "properties": {
+            "conditions": { "type": "array", "maxItems": 12, "items": { "type": "object" } },
+            "text": { "type": "string", "maxLength": 200 }
+        },
+        "additionalProperties": false
+    })
+}
+
 fn params_schema() -> Value {
     json!({
         "type": "array",
@@ -141,9 +153,25 @@ fn op_schema() -> Value {
                 "required": ["op", "kind", "x", "y", "view"],
                 "additionalProperties": false
             },
+            {
+                "type": "object",
+                "description": "Add a filter node: it takes the rows of the query or filter node an edge connects to it and passes only the matching ones to the views and filters it feeds. Default 380 x 96. board_reference lists the conditions.",
+                "properties": {
+                    "op": { "const": "add_node" },
+                    "ref": { "type": "string", "description": "Optional name for this new node." },
+                    "kind": { "const": "filter" },
+                    "x": num("Left edge in world units."),
+                    "y": num("Top edge in world units."),
+                    "w": num("Width, 96 to 4000."),
+                    "h": num("Height, 64 to 4000."),
+                    "filter": filter_schema()
+                },
+                "required": ["op", "kind", "x", "y"],
+                "additionalProperties": false
+            },
             with_style(json!({
                 "type": "object",
-                "description": "Change an existing node: position and size; text and style (background, font, size, align) for notes; view for live nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
+                "description": "Change an existing node: position and size; text and style (background, font, size, align) for notes; view for live nodes; filter for filter nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
                 "properties": {
                     "op": { "const": "update_node" },
                     "id": { "type": "string", "description": "Node id or a ref added earlier in this patch." },
@@ -153,6 +181,7 @@ fn op_schema() -> Value {
                     "h": num("New height, 64 to 4000."),
                     "text": { "type": "string", "description": "New Markdown text (notes only)." },
                     "view": view_schema(),
+                    "filter": filter_schema(),
                     "expanded": { "type": "boolean", "description": "Query nodes: open or fold." }
                 },
                 "required": ["op", "id"],
@@ -170,7 +199,7 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Draw a directed arrow from one node to another. An edge between a query node and a live node makes that query node the live node's only source.",
+                "description": "Draw a directed arrow from one node to another. An edge from a query or filter node into a live or filter node makes it that node's only input.",
                 "properties": {
                     "op": { "const": "add_edge" },
                     "ref": { "type": "string", "description": "Optional name for the new edge; its id is returned under this name." },
@@ -331,12 +360,12 @@ pub fn all() -> Vec<Tool> {
         ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
         tool(
             "live_node_read",
-            "Read what a query node or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
+            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
             json!({
                 "type": "object",
                 "properties": {
                     "boardId": { "type": "string", "description": BOARD_ID },
-                    "nodeId": { "type": "string", "description": "Id of a query node or live node from board_get." },
+                    "nodeId": { "type": "string", "description": "Id of a query, filter or live node from board_get." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Rows to return, the latest ones. Default 50." }
                 },
                 "required": ["boardId", "nodeId"],

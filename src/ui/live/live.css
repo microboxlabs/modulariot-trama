@@ -190,3 +190,62 @@
 .mc-list-state { color: var(--muted); font-size: 11.5px; }
 .live-form .rule.state-map { grid-template-columns: 2fr 1.2fr 28px; }
 .live-form .detail-columns { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+.fnode { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; color: var(--ink); font-size: 12px; }
+.fn-row {
+  position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: var(--card); border-radius: 0 0 12px 12px;
+}
+.fn-row::-webkit-scrollbar { display: none; }
+.fn-row > * { pointer-events: auto; flex: none; }
+.fn-quick {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 13px; color: var(--muted);
+  background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line);
+}
+.fn-quick:focus-within { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
+.fn-quick input { width: 72px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 12px var(--font); }
+.fn-chip {
+  display: inline-flex; align-items: center; height: 26px; padding: 0 2px 0 10px; border-radius: 13px; max-width: 220px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--muted);
+}
+.fn-chip.on { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.fn-chip-label { padding: 0; font: 500 12px var(--font); color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fn-chip-input {
+  min-width: 2ch; margin-left: 4px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink);
+  font: 600 12px var(--font); user-select: text; -webkit-user-select: text;
+}
+.fn-chip-input::placeholder { color: var(--faint); font-weight: 500; }
+.fn-chip-x { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 11px; color: var(--faint); font-size: 15px; line-height: 1; }
+.fn-chip-x:hover { background: var(--hover); color: var(--ink); }
+.fn-add { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 13px; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.fn-add:hover { color: var(--ink); background: var(--hover); }
+.fn-link { padding: 3px 6px; border-radius: 6px; font-size: 11.5px; color: var(--muted); }
+.fn-link:hover { color: var(--ink); background: var(--hover); }
+.fn-reset { position: absolute; top: 12px; right: 30px; pointer-events: auto; }
+.fn-pop {
+  position: absolute; z-index: 6; width: 240px; max-height: 320px; overflow: auto; padding: 10px; border-radius: 12px; background: var(--card); color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow), 0 2px 6px var(--shadow); pointer-events: auto; font-size: 12px;
+  display: flex; flex-direction: column; gap: 8px; animation: pop-in var(--mid) var(--ease-out); transform-origin: top left;
+}
+.fn-pop-title { margin: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
+.fn-empty { margin: 0; color: var(--muted); }
+.fn-cols, .fn-values { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.fn-cols button { width: 100%; padding: 5px 8px; border-radius: 7px; text-align: left; font: 12px var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fn-cols button:hover { background: var(--hover); }
+.fn-values label { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 7px; cursor: pointer; }
+.fn-values label:hover { background: var(--hover); }
+.fn-values label span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fn-n { color: var(--faint); font-variant-numeric: tabular-nums; }
+.fn-text, .fn-range { display: flex; gap: 6px; }
+.fn-range label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+.fn-pop :is(input:not([type="checkbox"]), select) {
+  min-width: 0; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px; outline: 0; background: var(--canvas); color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--lineStrong); font: 12px var(--font); user-select: text; -webkit-user-select: text;
+}
+.fn-text select { width: auto; flex: none; }
+.fn-pop :is(input, select):focus { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
+.fn-seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line); }
+.fn-seg button { flex: 1; height: 24px; border-radius: 6px; font-size: 12px; color: var(--muted); }
+.fn-seg button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px var(--shadow); }
+.fn-remove { align-self: flex-start; margin-left: -6px; color: var(--danger); }
+

@@ -7,12 +7,12 @@ import type { Atlas } from "./atlas";
 import { notifyKindsChanged } from "./index";
 import { actionItems } from "./actions";
 import { cellCols, cellRow, type CellCol } from "./cells";
-import { KeyColors, SEVERITY, STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
+import { KeyColors, SEVERITY, STATE_LABEL, sequential, stateColor, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
 import { info, type MapSpec } from "./map.info";
 import { detail, Glide, progress, type Detail } from "./marks";
-import { decimalsIn, keyText, missingColumn } from "./rows";
+import { decimalsIn, keyText, missingColumn, stateOfRow } from "./rows";
 import type { DetailCard, DetailRow, Frame, LiveKind, Underlay } from "./types";
 
 type LonLat = [number, number];
@@ -162,20 +162,7 @@ function posAt(e: Ent, t: number, reduced: boolean): LonLat {
   return geoInterpolate(e.path[i], e.path[i + 1])(at - i);
 }
 
-const folded = (v: string) => v.trim().toLocaleLowerCase("es").normalize("NFD").replace(/\p{M}/gu, "");
-
-function stateOf(row: Row, value: number | null, s: MapSpec): { state: State | null; text: string } {
-  for (const rule of s.inactive) {
-    const cell = row[rule.column];
-    if (cell !== null && cell !== undefined && rule.values.some((v) => folded(v) === folded(cellText(cell)))) return { state: "inactivo", text: rule.label ?? STATE_LABEL.inactivo };
-  }
-  if (s.state) {
-    const text = cellText(row[s.state]);
-    return { state: stateOfText(row[s.state], s.states) ?? stateOfValue(value, s.rules), text };
-  }
-  const state = stateOfValue(value, s.rules);
-  return { state, text: state ? STATE_LABEL[state] : "" };
-}
+const stateOf = stateOfRow;
 
 function moveEnt(e: Ent, fixes: Fix[], trail: number, t: number, animate: boolean) {
   const newer = fixes.filter((f) => e.t === null || f.t === null || f.t > e.t);

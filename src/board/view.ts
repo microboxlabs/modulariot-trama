@@ -1,13 +1,16 @@
 import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
-import { shownStatus, type LiveClient } from "../live/client";
+import { shownStatus, type LiveClient, type QueryState } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
 import type { DetailCard, NodeAction } from "./kinds/types";
-import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
+import { edgeFlow, isExpanded, keepOneSource, nextViewSpot, outputsOf, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
+import { Feeds } from "./feed";
+import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type FilterSpec } from "./filter";
+import { drawFilterNode } from "./filternode";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
@@ -239,6 +242,8 @@ export class BoardView {
   private splashes: { x: number; y: number; at: number }[] = [];
   private live: LiveClient | null = null;
   private offLive: () => void = () => {};
+  /** Rows each view and filter gets, and the filter conditions of this session. */
+  readonly feeds = new Feeds();
   private entries = new Map<string, LiveEntry>();
   private pointer: Point | null = null;
   private hitKey: string | null = null;
@@ -248,7 +253,7 @@ export class BoardView {
   private flowClock = new FlowClock();
   private flowTimer = 0;
   private idleFlow = new IdleFlow();
-  private feeds: { doc: BoardDoc | null; list: BoardEdge[]; byEdge: Map<string, Feed> } = { doc: null, list: [], byEdge: new Map() };
+  private edgeFeeds: { doc: BoardDoc | null; list: BoardEdge[]; byEdge: Map<string, Feed> } = { doc: null, list: [], byEdge: new Map() };
   private flows = { doc: null as BoardDoc | null, version: -1, second: -1, byQuery: new Map<string, FlowMode>() };
   private flowFrame = { t: 0, pass: -1, px: 1, reduced: false, night: false };
   private routes = new Map<string, CachedRoute>();
@@ -294,6 +299,8 @@ export class BoardView {
     this.abort.signal.addEventListener("abort", offLogo);
     const offKinds = onKindLoaded(() => this.invalidate());
     this.abort.signal.addEventListener("abort", offKinds);
+    const offFeeds = this.feeds.subscribe(() => this.invalidate());
+    this.abort.signal.addEventListener("abort", offFeeds);
     const idle = setTimeout(() => void loadAllKinds(), 2500);
     this.abort.signal.addEventListener("abort", () => clearTimeout(idle));
     this.agents = new AgentLayer(
@@ -343,7 +350,9 @@ export class BoardView {
       this.anim.set(n.id, newAnim(n, t + delay, 0));
     });
     for (const id of Object.keys(doc.edges)) this.edgeBorn.set(id, this.reduced ? -Infinity : t + 0.2);
+    this.feeds.reset();
     this.unsubscribe = store.subscribe(() => {
+      this.feeds.prune(this.store.get());
       this.syncAnim();
       if (this.agents.stale(this.store.get())) this.finishRuns(this.agents.fastForward(now()));
       this.invalidate();
@@ -355,6 +364,7 @@ export class BoardView {
   setMode(mode: BoardMode) {
     if (this.mode === mode) return;
     this.mode = mode;
+    this.feeds.reset();
     if (mode === "view") {
       this.commitEdit();
       if (this.gesture.kind !== "pan") this.gesture = { kind: "none" };
@@ -692,10 +702,10 @@ export class BoardView {
     return this.toWorld(this.w / 2, this.h / 2);
   }
 
-  /** The query node when it is the only selected node. */
+  /** The query or filter node when it is the only selected node. */
   selectedQueryNode(): string | null {
     const n = this.single();
-    return n && isQueryNode(n) ? n.id : null;
+    return n && (isQueryNode(n) || isFilterNode(n)) ? n.id : null;
   }
 
   /** Adds an empty note at the centre of the view and starts editing it. */
@@ -783,11 +793,11 @@ export class BoardView {
     return id;
   }
 
-  /** Adds another view of a query node, below its other views. */
+  /** Adds another view of a query or filter node, below its other views. */
   addView(queryNodeId: string, view: LiveView): string {
     const doc = this.store.get();
     const source = doc.nodes[queryNodeId];
-    if (!isQueryNode(source)) return "";
+    if (!isQueryNode(source) && !isFilterNode(source)) return "";
     const size = kindOf(view.kind)?.size ?? { w: 360, h: 220 };
     const spot = nextViewSpot(doc, source, size);
     let id = "";
@@ -1528,7 +1538,7 @@ export class BoardView {
     for (const id of ids) {
       const n = d.nodes[id];
       if (!isLive(n)) continue;
-      const reading = this.live?.state(sourceOf(d, id)?.queryId)?.reading;
+      const reading = this.feeds.state(d, id, this.live)?.reading;
       const fitted = reading ? fitView(n.view, reading) : null;
       if (fitted) n.view = fitted;
     }
@@ -2126,7 +2136,7 @@ export class BoardView {
 
   private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
     const { ctx, cam } = this;
-    const note = !isQueryNode(n) && !isLive(n);
+    const note = n.kind === "note";
     this.drawCard(w, h, px, lift, sel, note ? cardFill(noteStyle(n.spec).background, document.documentElement.dataset.theme === "night", THEME.card) : THEME.card);
 
     if (isQueryNode(n)) {
@@ -2144,13 +2154,18 @@ export class BoardView {
       this.drawLiveNode(n, w, h, px);
       return;
     }
+    if (isFilterNode(n)) {
+      this.drawFilter(n, w, h, px);
+      return;
+    }
     if (n.id !== this.editingId) this.drawNote(n, w, h);
   }
 
   private drawLiveNode(n: LiveNode, w: number, h: number, px: number) {
     const { ctx, cam } = this;
-    const source = sourceOf(this.store.get(), n.id);
-    const state = this.live?.state(source?.queryId);
+    const doc = this.store.get();
+    const source = sourceOf(doc, n.id);
+    const state = this.feeds.state(doc, n.id, this.live);
     const t = now();
     const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
     this.entries.set(n.id, entry);
@@ -2161,6 +2176,60 @@ export class BoardView {
     const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
     const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
     if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
+  }
+
+  private drawFilter(n: BoardNode, w: number, h: number, px: number) {
+    const doc = this.store.get();
+    const source = sourceOf(doc, n.id);
+    const root = this.live?.state(source?.queryId);
+    const look = {
+      w, h, px, k: this.cam.k, spec: this.feeds.specOf(n), input: this.feeds.input(doc, n.id, this.live), output: this.feeds.state(doc, n.id, this.live)?.reading,
+      root: root?.reading, status: shownStatus(root), unbound: !source, chips: this.thumbing || !this.overlay,
+    };
+    drawFilterNode(this.ctx, look);
+  }
+
+  /** The state a view or filter node shows: its query's, with the rows its filters let through. */
+  feedState(id: string): QueryState | undefined {
+    return this.feeds.state(this.store.get(), id, this.live);
+  }
+
+  /** Rows coming into a view or filter node, before its own conditions. */
+  feedInput(id: string) {
+    return this.feeds.input(this.store.get(), id, this.live);
+  }
+
+  /**
+   * Adds a filter node. With a query or filter node `after`, the filter takes its rows and the views it
+   * fed directly; otherwise it goes at `c` without an input.
+   */
+  addFilter(c = this.center(), after: string | null = null, spec: FilterSpec = EMPTY_FILTER): string {
+    const doc = this.store.get();
+    const up = after ? doc.nodes[after] : undefined;
+    const source = isQueryNode(up) || isFilterNode(up) ? up : undefined;
+    const size = FILTER_SIZE;
+    const at = source ? { x: source.x + source.w + VIEW_GAP, y: source.y + source.h / 2 - size.h / 2 } : { x: c.x - size.w / 2, y: c.y - size.h / 2 };
+    const outputs = source ? outputsOf(doc, source.id) : [];
+    let id = "";
+    this.store.edit((d) => {
+      const spot = source ? { ...at, ...size } : this.freeSpot({ ...at, ...size }, d);
+      id = newId("n");
+      d.nodes[id] = { id, kind: "filter", x: Math.round(spot.x), y: Math.round(spot.y), w: size.w, h: size.h, z: topZ(d) + 1, spec: structuredClone(spec) };
+      if (!source) return;
+      const shift = size.w + VIEW_GAP;
+      for (const o of outputs) {
+        for (const [eid, e] of Object.entries(d.edges)) if ((e.from === source.id && e.to === o.id) || (e.to === source.id && e.from === o.id)) delete d.edges[eid];
+        const eid = newId("e");
+        d.edges[eid] = { id: eid, from: id, to: o.id };
+        const node = d.nodes[o.id];
+        if (node && node.x < source.x + source.w + shift + 40) node.x += shift;
+      }
+      const eid = newId("e");
+      d.edges[eid] = { id: eid, from: source.id, to: id };
+    });
+    this.selectOnly([id]);
+    this.flyToNodes([id, ...outputs.map((o) => o.id)]);
+    return id;
   }
 
   /** A note's text, or grey bars in its place when it is too small to read. */
@@ -2184,17 +2253,16 @@ export class BoardView {
   /** The edges, and the query and direction of each one that feeds a view; rebuilt when the board changes. */
   private syncFeeds(): BoardEdge[] {
     const doc = this.store.get();
-    if (this.feeds.doc === doc) return this.feeds.list;
+    if (this.edgeFeeds.doc === doc) return this.edgeFeeds.list;
     const byEdge = new Map<string, Feed>();
     const list = Object.values(doc.edges);
     for (const e of list) {
-      const a = doc.nodes[e.from];
-      const b = doc.nodes[e.to];
-      const [q, v] = isQueryNode(a) ? [a, b] : [b, a];
-      if (!isQueryNode(q) || !isLive(v) || sourceOf(doc, v.id)?.id !== q.id) continue;
-      byEdge.set(e.id, { queryId: q.queryId, reversed: q !== a, phase: phaseOf(e.id) });
+      const flow = edgeFlow(doc, e.id);
+      const q = flow && (isQueryNode(flow.from) ? flow.from : sourceOf(doc, flow.from.id));
+      if (!flow || !q) continue;
+      byEdge.set(e.id, { queryId: q.queryId, reversed: flow.from.id !== e.from, phase: phaseOf(e.id) });
     }
-    this.feeds = { doc, list, byEdge };
+    this.edgeFeeds = { doc, list, byEdge };
     this.routes.clear();
     return list;
   }
@@ -2271,7 +2339,7 @@ export class BoardView {
     if (enter <= 0) return "none";
     const r = this.routeOf(e.id, a, b);
     if (!this.onScreen(r)) return "none";
-    const feed = this.feeds.byEdge.get(e.id);
+    const feed = this.edgeFeeds.byEdge.get(e.id);
     const bursts = feed ? this.flowClock.burstsOf(feed.queryId) : undefined;
     const mode = (feed && this.flows.byQuery.get(feed.queryId)) ?? "still";
     const glow = this.reduced ? highlight(bursts, t) : 0;

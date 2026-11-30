@@ -153,7 +153,7 @@ Body `PublishRequest`:
 
 | Field | Rule |
 | --- | --- |
-| `board` | A `miot-board` v5 document, at most 4 MiB. Checked again on the server (structure, ids, node and edge references, query fields, refresh 10 to 86 400 s, timeout 5 to 120 s, parameter values match their type, the statement or path passes the dashboard query rules). A query with `legacy` is refused. Every query must be held by a query node. |
+| `board` | A `miot-board` v5 document, at most 4 MiB. Checked again on the server (structure, ids, node and edge references, query fields, refresh 10 to 86 400 s, timeout 5 to 120 s, parameter values match their type, the statement or path passes the dashboard query rules). A query with `legacy` is refused. Every query must be held by a query node. A filter node's `spec` holds only `conditions` (a list of at most 12 objects) and `text`. |
 | `connections` | `[{ "id", "connection": <Datasource body, CONTRACT.md> }]`. `id` is the desktop connection id. At most 50. |
 | `credentials` | `[{ "ref", "credential": <Credential body with every secret field> }]`. |
 | `confirm` | `{ "connectionIds": [...], "credentialRefs": [...] }`: the ids the person confirmed. Each list must equal the ids sent. |
@@ -226,7 +226,7 @@ Ends open streams (`revoked`, reason `unpublished`), deletes the share, its vers
 
 Returns `View`: the current document for viewers, the owner's name, the viewer's role, and `mapboxToken`: `TRAMA_MAPBOX_PUBLIC_TOKEN` when the board has a map view, else `null`. Without it the viewer draws maps without tiles. Each call is recorded as a `view`.
 
-The document keeps nodes, edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
+The document keeps nodes (filter nodes with their conditions), edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
 
 Images and the thumbnail need the same access. Fetch them with the `Authorization` header and show them through a blob URL. Assets answer only names the current version uses.
 
@@ -242,7 +242,7 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
 
-A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS` (default 20, below the usual 60 s proxy idle timeout). The response carries `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and is never compressed. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them. The one exception is the map lookup below, which binds a key the map already shows.
+A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS` (default 20, below the usual 60 s proxy idle timeout). The response carries `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and is never compressed. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them. A viewer's changes to filter conditions narrow the rows already sent to that browser and never reach the server. The one exception is the map lookup below, which binds a key the map already shows.
 
 One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings stay in memory only.
 
@@ -253,7 +253,7 @@ Body `{"node", "key"}`. Runs the lookup of map node `node` (`detail.lookup` in i
 | Check | Error |
 | --- | --- |
 | At most `TRAMA_LOOKUPS_PER_MINUTE` lookups per viewer of the share; anonymous viewers of a link share share one budget | `429 rate_limited` |
-| `node` is a map of the current version whose lookup query exists and declares the parameter | `404 not_found` |
+| `node` is a map of the current version whose lookup query exists and declares the parameter; the map's rows come from a query node directly or through filter nodes | `404 not_found` |
 | A viewer holds the event stream, so the map's query has a reading | `409 not_live` |
 | `key` is in the map's `key` column of that latest reading, and fits the parameter's type | `422 key_not_shown` |
 

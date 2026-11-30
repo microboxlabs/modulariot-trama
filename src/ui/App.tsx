@@ -46,7 +46,8 @@ import { kindOfConnection, operationsOf, rememberConnection, startConnection } f
 import { RemapDialog } from "./live/RemapDialog";
 import { ViewDialog } from "./live/ViewDialog";
 import { ComponentPalette, type PaletteState } from "./live/ComponentPalette";
-import { NOTE_ID, type PaletteEntry } from "./live/palette";
+import { FILTER_ID, NOTE_ID, type PaletteEntry } from "./live/palette";
+import { isFilterNode } from "../board/filter";
 import { isAttachKey, isPaletteKey } from "./live/keys";
 import { newView } from "../board/kinds/fit";
 import type { Point } from "../board/geometry";
@@ -556,8 +557,12 @@ function Workspace({
       return;
     }
     const source = request.queryNodeId ?? (request.at ? null : view.selectedQueryNode());
+    if (entry.id === FILTER_ID) {
+      view.addFilter(request.at ?? view.center(), source);
+      return;
+    }
     const node = source && entry.view ? storeRef.current?.get().nodes[source] : undefined;
-    if (node && isQueryNode(node)) view.addView(node.id, newView(entry.id, live.state(node.queryId)?.reading));
+    if (node && (isQueryNode(node) || isFilterNode(node))) view.addView(node.id, newView(entry.id, view.feedState(node.id)?.reading));
     else newLive(entry.view ? entry.id : null, request.at).catch((e: unknown) => console.error("palette", e));
   }, [live, newLive]);
   useEffect(() => {

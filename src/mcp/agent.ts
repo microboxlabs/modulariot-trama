@@ -2,6 +2,8 @@ import { produce } from "immer";
 import { platformConfigured } from "../platform/config";
 import { emptyBoard, isLive, isQueryNode, summarize, type BoardDoc, type BoardNode, type BoardQuery, type BoardSummary, type QueryKind } from "../board/document";
 import { queryTitle, sourceOf, viewsOf } from "../board/query";
+import { boardFeed } from "../board/feed";
+import { conditionText, filterSpecOf, isActive, isFilterNode } from "../board/filter";
 import { describeLive } from "../board/live";
 import { shownStatus, type QueryState } from "../live/client";
 import { snapshot } from "../board/paint";
@@ -266,7 +268,7 @@ export class AgentDispatcher {
     const doc = await this.read(boardId(args));
     const region = args.region === undefined ? undefined : regionOf(args.region);
     const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
-    const shown = Object.values(doc.nodes).filter((n) => isLive(n) || isQueryNode(n));
+    const shown = Object.values(doc.nodes).filter((n) => isLive(n) || isQueryNode(n) || isFilterNode(n));
     const labels = Object.fromEntries(await Promise.all(shown.map(async (n) => [n.id, (await this.describeNode(doc, n)).summary] as const)));
     return snapshot(doc, region, max, labels);
   }
@@ -291,10 +293,15 @@ export class AgentDispatcher {
   private async describeNode(doc: BoardDoc, node: BoardNode) {
     const source = isQueryNode(node) ? node : sourceOf(doc, node.id);
     const query = source ? doc.queries[source.queryId] : undefined;
-    const state = query ? await this.host.liveRead(query) : null;
+    const read = query ? await this.host.liveRead(query) : null;
+    const state = isQueryNode(node) ? read : (boardFeed(doc, node.id, read ?? undefined) ?? null);
     let summary: string;
     if (isLive(node)) summary = describeLive(node, state ?? undefined, undefined, !source);
-    else {
+    else if (isFilterNode(node)) {
+      const conditions = filterSpecOf(node).conditions.filter(isActive).map(conditionText);
+      const passed = state?.reading ? `, ${state.reading.rows.length} filas pasan` : "";
+      summary = `Filtro${conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones"}${source ? "" : ", sin consulta"}${passed}.`;
+    } else {
       const n = state?.reading?.rowCount;
       const rows = n === undefined ? "" : `, ${n} filas`;
       summary = `Consulta «${queryTitle(query)}»: ${shownStatus(state ?? undefined)}${rows}.`;
@@ -307,7 +314,7 @@ export class AgentDispatcher {
     if (extra.length) throw new ToolError(fail("invalid_arguments", `Unknown argument(s): ${extra.join(", ")}.`));
     const doc = await this.read(boardId(args));
     const node = typeof args.nodeId === "string" ? doc.nodes[args.nodeId] : undefined;
-    if (!node || !(isLive(node) || isQueryNode(node))) throw new ToolError(fail("node_not_found", "nodeId must be a query or live node of this board. Call board_get."));
+    if (!node || !(isLive(node) || isQueryNode(node) || isFilterNode(node))) throw new ToolError(fail("node_not_found", "nodeId must be a query, filter or live node of this board. Call board_get."));
     const limit = args.limit ?? SAMPLE_ROWS;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_SAMPLE_ROWS) {
       throw new ToolError(fail("invalid_arguments", `limit must be an integer from 1 to ${MAX_SAMPLE_ROWS}.`));
@@ -321,6 +328,7 @@ export class AgentDispatcher {
       queryNodeId: source?.id ?? null,
       queryId: source?.queryId ?? null,
       ...(isLive(node) ? { view: node.view } : { views: viewsOf(doc, node.id).map((v) => v.id) }),
+      ...(isFilterNode(node) ? { filter: filterSpecOf(node) } : {}),
       query: query ?? null,
       summary,
       status: shownStatus(state ?? undefined),

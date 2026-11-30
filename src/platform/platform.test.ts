@@ -10,7 +10,10 @@ import { publishPlan } from "../sharing/plan";
 import { TYPE_ITEMS } from "../ui/connections/Gallery";
 import { PALETTE } from "../ui/live/palette";
 import { platformApiBase, platformConfigured, PLATFORM_CONNECTION_ID } from "./config";
-import { geoTemplate, GEO_TEMPLATE_ID, POPUP_COLUMNS, POSITIONS_PATH, SIGNAL_PATH } from "./template";
+import { geoTemplate, GEO_TEMPLATE_ID, PLATE_FILTER, POPUP_COLUMNS, POSITIONS_PATH, SIGNAL_PATH } from "./template";
+import { filterSpecOf, isFilterNode } from "../board/filter";
+import { Feeds } from "../board/feed";
+import type { QueryState } from "../live/client";
 
 const API = "https://api.example.com";
 const kept = new Map<string, string>();
@@ -132,8 +135,10 @@ describe("Vista geográfica", () => {
     expect(map.view.spec.detail).toEqual({ columns: POPUP_COLUMNS, lookup: { query: queries[1][0], parameter: "unidad" } });
     expect("spec" in parseSpec("table", table.view.spec)).toBe(true);
     const queryNodes = t.nodes.filter((n) => n.kind === "query");
-    expect(t.edges.map((e) => [e.from, e.to])).toEqual([[queryNodes[0].id, map.id], [queryNodes[0].id, table.id]]);
-    expect(t.nodes.map((n) => n.z)).toEqual([5, 6, 7, 8]);
+    const filter = t.nodes.find(isFilterNode)!;
+    expect(filterSpecOf(filter)).toEqual(PLATE_FILTER);
+    expect(t.edges.map((e) => [e.from, e.to])).toEqual([[queryNodes[0].id, filter.id], [filter.id, map.id], [filter.id, table.id]]);
+    expect(t.nodes.map((n) => n.z)).toEqual([5, 6, 6, 7, 8]);
   });
 
   it("maps the simulated fleet: offline and engine-off units are inactive, conditions give states", async () => {
@@ -153,6 +158,23 @@ describe("Vista geográfica", () => {
       expect(states.get(String(row.asset_id))).toBe(off ? "inactivo" : c === 0 ? "ok" : c === 1 ? "aviso" : "critico");
     }
     expect(m.ents.size).toBe(reading.rowCount);
+  });
+
+  it("narrows the fleet to a typed plate", async () => {
+    const server = simulatedServer({ platform: API });
+    await server.setPlatformSession(session("norte"));
+    const reading = { ...(await server.runQuery(PLATFORM_CONNECTION_ID, positions, {}, 500)), at: new Date().toISOString() };
+    const t = geoTemplate(0, 0, 1);
+    const doc: BoardDoc = { ...emptyBoard(), queries: t.queries, nodes: Object.fromEntries(t.nodes.map((n) => [n.id, n])), edges: Object.fromEntries(t.edges.map((e) => [e.id, e])) };
+    const filter = t.nodes.find(isFilterNode)!;
+    const [mapNode, tableNode] = t.nodes.filter(isLive);
+    const plate = String(reading.rows[3].asset_id);
+    doc.nodes[filter.id] = { ...filter, spec: { conditions: [{ ...PLATE_FILTER.conditions[0], value: plate.toLowerCase() }], text: "" } };
+    const queryId = Object.keys(t.queries)[0];
+    const state: QueryState = { key: queryId, status: "vivo", paused: false, everySeconds: 30, origin: "live", reading };
+    const feeds = new Feeds();
+    const source = { state: (id: string | undefined) => (id === queryId ? state : undefined) };
+    for (const v of [mapNode, tableNode]) expect(feeds.state(doc, v.id, source)!.reading!.rows.map((r) => r.asset_id)).toEqual([plate]);
   });
 });
 

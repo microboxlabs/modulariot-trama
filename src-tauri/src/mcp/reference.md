@@ -44,6 +44,7 @@ A board is a JSON document:
 | `note` | `spec: { "text": string, "background"?, "font"?, "size"?, "align"? }` | A card with Markdown text and a style. See Notes. |
 | `query` | `queryId`, `spec: { "expanded": boolean }` | Holds one query of the board. Folded 280 × 56, open 480 × 540 by default. See Live nodes. |
 | `live` | `view: { kind, spec }` | Shows the rows of the query node an edge connects it to. See Live nodes. |
+| `filter` | `spec: { "conditions": [...], "text": string }` | Lets through only the rows that pass its conditions, to the views and filters it feeds. Default 380 × 96. See Filter nodes. |
 
 ## Notes
 
@@ -170,6 +171,27 @@ Steps:
 States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value.
+
+## Filter nodes
+
+A filter node sits between a query node and views: query node → filter → views. An edge from a query node or a filter to a filter (in that direction, or either direction from a query node) feeds the filter; a view fed by a filter shows only the rows it lets through. Filters chain. Like a view, a filter has one input, and a new edge replaces the old one. Views fed by the same filter show the same rows, so a map and a table under one filter are filtered together. The filter works on the rows Trama already read: it never changes the query or what runs on the connection.
+
+`spec.text` searches every text column (contains, ignoring case and accents). `spec.conditions` (up to 12, all must hold; a condition with nothing to compare lets every row through):
+
+| `op` | Fields | Passes when |
+| --- | --- | --- |
+| `contains` | `column`, `value` | the cell contains `value`, ignoring case and accents |
+| `equals` | `column`, `value` | the cell equals `value`, ignoring case and accents |
+| `in` | `column`, `values` (up to 50) | the cell equals one of `values` |
+| `range` | `column`, `min`, `max` (numbers or `null`) | the cell is a number from `min` to `max`, both inclusive |
+| `is` | `column`, `value` (`true`, `false` or `null`) | the cell reads as that boolean (`true`, `"false"`, `"sí"`, `1`…) |
+| `state` | `states` (`ok`, `aviso`, `critico`, `inactivo`) | the row's state is one of them, by the `rules`, `state`/`states` and `inactive` of the first view below the filter that has them |
+
+Each condition takes an optional `label` (up to 40 characters) that its chip shows instead of the column name, such as `"Patente"`. Empty cells never match `contains`, `equals`, `in` or `range`.
+
+Example: `{"op": "add_node", "ref": "f", "kind": "filter", "x": 360, "y": 0, "filter": {"conditions": [{"op": "contains", "column": "asset_id", "value": "", "label": "Patente"}, {"op": "state", "states": ["critico"]}]}}`, then `add_edge` from the query node to `f` and from `f` to each view. `update_node` with `filter` replaces `conditions` and `text` when given and keeps the other. `live_node_read` on a filter returns the rows it lets through.
+
+People can change a filter's conditions on the board; in view mode and on a shared board the change lasts for their session only and is not saved.
 
 ## Attached nodes
 

@@ -1,3 +1,4 @@
+import { isFilterNode, type FilterNode } from "./filter";
 import {
   DEFAULT_REFRESH_S,
   isLive,
@@ -43,40 +44,101 @@ export function queryBody(q: Pick<BoardQuery, "kind" | "statement" | "path" | "r
 
 const bindings = new WeakMap<BoardDoc, Map<string, string>>();
 
-/** View node id -> id of the query node connected to it by an edge, in either direction. */
+const isSource = (n: BoardNode | undefined) => isQueryNode(n) || isFilterNode(n);
+const takesInput = (n: BoardNode | undefined) => isLive(n) || isFilterNode(n);
+
+/**
+ * For an edge between `a` (from) and `b` (to): [upstream, downstream] when it carries rows. A query
+ * node feeds a filter or a view in either direction; a filter feeds a view in either direction and
+ * another filter in the edge's direction.
+ */
+function flowOf(a: BoardNode | undefined, b: BoardNode | undefined): [BoardNode, BoardNode] | null {
+  if (!a || !b) return null;
+  if (isQueryNode(a) && takesInput(b)) return [a, b];
+  if (isQueryNode(b) && takesInput(a)) return [b, a];
+  if (isFilterNode(a) && takesInput(b)) return [a, b];
+  if (isFilterNode(b) && isLive(a)) return [b, a];
+  return null;
+}
+
+/** Node id -> id of the query or filter node that feeds it. */
 function bindingsOf(doc: BoardDoc): Map<string, string> {
   let m = bindings.get(doc);
   if (m) return m;
   m = new Map();
   for (const e of Object.values(doc.edges)) {
-    const a = doc.nodes[e.from];
-    const b = doc.nodes[e.to];
-    if (isQueryNode(a) && isLive(b)) m.set(b.id, a.id);
-    else if (isQueryNode(b) && isLive(a)) m.set(a.id, b.id);
+    const f = flowOf(doc.nodes[e.from], doc.nodes[e.to]);
+    if (f) m.set(f[1].id, f[0].id);
   }
   bindings.set(doc, m);
   return m;
 }
 
-/** The query node that feeds a view node, if any. */
+/** The upstream and downstream ends of an edge that carries rows, or null. */
+export function edgeFlow(doc: BoardDoc, edgeId: string): { from: BoardNode; to: BoardNode } | null {
+  const e = doc.edges[edgeId];
+  const f = e ? flowOf(doc.nodes[e.from], doc.nodes[e.to]) : null;
+  return f && bindingsOf(doc).get(f[1].id) === f[0].id ? { from: f[0], to: f[1] } : null;
+}
+
+/** The query or filter node that feeds a view or filter node directly. */
+export function inputOf(doc: BoardDoc, id: string): QueryNode | FilterNode | undefined {
+  const up = bindingsOf(doc).get(id);
+  const n = up ? doc.nodes[up] : undefined;
+  return isQueryNode(n) || isFilterNode(n) ? n : undefined;
+}
+
+/** Filter nodes between a node and its query node, nearest the query first; the node itself when it is a filter. */
+export function filtersAbove(doc: BoardDoc, id: string): FilterNode[] {
+  const out: FilterNode[] = [];
+  const seen = new Set<string>();
+  let n: BoardNode | undefined = doc.nodes[id];
+  while (n && !seen.has(n.id)) {
+    seen.add(n.id);
+    if (isFilterNode(n)) out.unshift(n);
+    if (isQueryNode(n)) return out;
+    n = inputOf(doc, n.id);
+  }
+  return out;
+}
+
+/** The query node that feeds a view or filter node, through any filters. */
 export function sourceOf(doc: BoardDoc, viewId: string): QueryNode | undefined {
-  const id = bindingsOf(doc).get(viewId);
-  const n = id ? doc.nodes[id] : undefined;
+  const seen = new Set<string>([viewId]);
+  let n = inputOf(doc, viewId);
+  while (isFilterNode(n) && !seen.has(n.id)) {
+    seen.add(n.id);
+    n = inputOf(doc, n.id);
+  }
   return isQueryNode(n) ? n : undefined;
 }
 
-/** The query a view node shows, through its query node. */
+/** The query a node shows, through its query node and filters. */
 export function queryIdOf(doc: BoardDoc, n: BoardNode): string | undefined {
   if (isQueryNode(n)) return n.queryId;
-  return isLive(n) ? sourceOf(doc, n.id)?.queryId : undefined;
+  return takesInput(n) ? sourceOf(doc, n.id)?.queryId : undefined;
 }
 
-export function viewsOf(doc: BoardDoc, queryNodeId: string): LiveNode[] {
+/** Nodes fed directly by a query or filter node. */
+export function outputsOf(doc: BoardDoc, id: string): BoardNode[] {
+  const out: BoardNode[] = [];
+  for (const [down, up] of bindingsOf(doc)) if (up === id && doc.nodes[down]) out.push(doc.nodes[down]);
+  return out;
+}
+
+/** Views a query or filter node feeds, directly or through filters. */
+export function viewsOf(doc: BoardDoc, nodeId: string): LiveNode[] {
   const out: LiveNode[] = [];
-  for (const [view, source] of bindingsOf(doc)) {
-    const n = doc.nodes[view];
-    if (source === queryNodeId && isLive(n)) out.push(n);
-  }
+  const seen = new Set<string>([nodeId]);
+  const walk = (id: string) => {
+    for (const n of outputsOf(doc, id)) {
+      if (seen.has(n.id)) continue;
+      seen.add(n.id);
+      if (isLive(n)) out.push(n);
+      else walk(n.id);
+    }
+  };
+  walk(nodeId);
   return out;
 }
 
@@ -85,22 +147,18 @@ export function queryNodeOf(doc: BoardDoc, queryId: string): QueryNode | undefin
 }
 
 /**
- * After an edge between `a` and `b` was added: when it joins a query node and
- * a view node, the view keeps only that query node as its source.
+ * After an edge was added: when it carries rows into a view or a filter, that node keeps it as its
+ * only input.
  */
 export function keepOneSource(draft: BoardDoc, edgeId: string) {
   const e = draft.edges[edgeId];
-  if (!e) return;
-  const a = draft.nodes[e.from];
-  const b = draft.nodes[e.to];
-  let view: string | undefined;
-  if (isQueryNode(a) && isLive(b)) view = b.id;
-  else if (isQueryNode(b) && isLive(a)) view = a.id;
-  if (!view) return;
+  const f = e ? flowOf(draft.nodes[e.from], draft.nodes[e.to]) : null;
+  if (!f) return;
+  const down = f[1].id;
   for (const [id, other] of Object.entries(draft.edges)) {
-    if (id === edgeId || (other.from !== view && other.to !== view)) continue;
-    const far = draft.nodes[other.from === view ? other.to : other.from];
-    if (isQueryNode(far)) delete draft.edges[id];
+    if (id === edgeId || (other.from !== down && other.to !== down)) continue;
+    const g = flowOf(draft.nodes[other.from], draft.nodes[other.to]);
+    if (g && g[1].id === down && isSource(g[0])) delete draft.edges[id];
   }
 }
 
