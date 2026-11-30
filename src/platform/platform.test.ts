@@ -10,7 +10,8 @@ import { publishPlan } from "../sharing/plan";
 import { TYPE_ITEMS } from "../ui/connections/Gallery";
 import { PALETTE } from "../ui/live/palette";
 import { platformApiBase, platformConfigured, PLATFORM_CONNECTION_ID } from "./config";
-import { geoTemplate, GEO_TEMPLATE_ID, POPUP_COLUMNS, POSITIONS_PATH, SIGNAL_PATH } from "./template";
+import { geoTemplate, GEO_TEMPLATE_ID, PLACES_PATH, POPUP_COLUMNS, POSITIONS_PATH, SIGNAL_PATH } from "./template";
+import { inputOf, layerInputsOf, sourceOf } from "../board/query";
 import { filterSpecOf, isFilterNode, quickHint, textColumns } from "../board/filter";
 import { Feeds } from "../board/feed";
 import { stateNames } from "../board/kinds/rows";
@@ -124,10 +125,11 @@ describe("live keys", () => {
 });
 
 describe("Vista geográfica", () => {
-  it("creates the positions and signal queries, a map with the lookup and a table", () => {
+  it("creates the positions, signal and places queries, a map with the lookup and a geofence layer, and a table", () => {
     const t = geoTemplate(100, 200, 5);
     const queries = Object.entries(t.queries);
-    expect(queries.map(([, q]) => [q.connectionId, q.path])).toEqual([[PLATFORM_CONNECTION_ID, POSITIONS_PATH], [PLATFORM_CONNECTION_ID, SIGNAL_PATH]]);
+    expect(queries.map(([, q]) => [q.connectionId, q.path])).toEqual([[PLATFORM_CONNECTION_ID, POSITIONS_PATH], [PLATFORM_CONNECTION_ID, SIGNAL_PATH], [PLATFORM_CONNECTION_ID, PLACES_PATH]]);
+    expect(queries[2][1]).toMatchObject({ refresh: { everySeconds: 600 }, paging: { page: "page", size: "size", pageSize: 500 }, title: "Geocercas" });
     expect(queries[0][1].refresh.everySeconds).toBe(30);
     const [map, table] = t.nodes.filter(isLive);
     expect(map.view.kind).toBe("map");
@@ -140,8 +142,13 @@ describe("Vista geográfica", () => {
     const filter = t.nodes.find(isFilterNode)!;
     expect(filter.spec).toEqual({ conditions: [], text: "" });
     expect(filterSpecOf(filter)).toEqual({ conditions: [], text: "" });
-    expect(t.edges.map((e) => [e.from, e.to])).toEqual([[queryNodes[0].id, filter.id], [filter.id, map.id], [filter.id, table.id]]);
-    expect(t.nodes.map((n) => n.z)).toEqual([5, 6, 6, 7, 8]);
+    expect(t.edges.map((e) => [e.from, e.to])).toEqual([[queryNodes[0].id, filter.id], [filter.id, map.id], [filter.id, table.id], [queryNodes[2].id, map.id]]);
+    expect(t.nodes.map((n) => n.z)).toEqual([5, 6, 6, 6, 7, 8]);
+    expect((spec as { spec: { layers: unknown[] } }).spec.layers).toEqual([expect.objectContaining({ source: queryNodes[2].id, name: "Geocercas", kind: "shapes", visible: true })]);
+    const doc: BoardDoc = { ...emptyBoard(), queries: t.queries, nodes: Object.fromEntries(t.nodes.map((n) => [n.id, n])), edges: Object.fromEntries(t.edges.map((e) => [e.id, e])) };
+    expect(inputOf(doc, map.id)?.id).toBe(filter.id);
+    expect(layerInputsOf(doc, map.id).map((n) => n.id)).toEqual([queryNodes[2].id]);
+    expect(sourceOf(doc, map.id)?.queryId).toBe(queries[0][0]);
   });
 
   it("maps the simulated fleet: offline and engine-off units are inactive, conditions give states", async () => {

@@ -7,6 +7,33 @@ import { PLATFORM_CONNECTION_ID } from "./config";
 export const GEO_TEMPLATE_ID = "plantilla-vista-geografica";
 export const POSITIONS_PATH = "control-tower/map/positions";
 export const SIGNAL_PATH = "control-tower/map/assets/{unidad}/signal";
+export const PLACES_PATH = "places/items";
+
+/** The places catalogue as one query: every page of 500 (the platform's default), refreshed every 10 minutes. */
+export const PLACES_QUERY: Omit<BoardQuery, "connectionId"> = {
+  kind: "HTTP_GET",
+  path: PLACES_PATH,
+  paging: { page: "page", size: "size", pageSize: 500 },
+  parameters: [],
+  refresh: { everySeconds: 600, timeoutSeconds: 60 },
+  title: "Geocercas",
+};
+
+/** The map layer of the places query: polygons, circles and inner geofences as areas, routes as lines. */
+export const PLACES_LAYER = {
+  name: "Geocercas",
+  kind: "shapes",
+  columns: { geometry: "geojson.geometry", properties: "geojson.properties", key: "id", label: "name", color: "color", kind: "kind", parent: "parentId" },
+  detail: {
+    columns: ["externalCode", "kind", "address", "updatedAt"],
+    fields: [
+      { column: "externalCode", label: "Código" },
+      { column: "kind", label: "Tipo", values: [{ value: "geofence", text: "Geocerca" }, { value: "inner_geofence", text: "Geocerca interior" }, { value: "route", text: "Trayecto" }] },
+      { column: "address", label: "Dirección" },
+      { column: "updatedAt", label: "Actualizada", format: "datetime" },
+    ],
+  },
+} as const;
 
 /** symptoms_condition with the platform's names: 0 stable, 1 under observation, 2 compromised, 3 critical, 4 code black. */
 export const CONDITION_RULES = [
@@ -96,6 +123,8 @@ const TABLE = { w: 720, h: 320 };
 export function geoTemplate(x: number, y: number, z: number): Template {
   const positionsId = newId("q");
   const signalId = newId("q");
+  const placesId = newId("q");
+  const places: BoardQuery = { connectionId: PLATFORM_CONNECTION_ID, ...structuredClone(PLACES_QUERY) } as BoardQuery;
   const positions: BoardQuery = { connectionId: PLATFORM_CONNECTION_ID, kind: "HTTP_GET", path: POSITIONS_PATH, parameters: [], refresh: { everySeconds: 30 }, title: "Posiciones de la flota" };
   const signal: BoardQuery = {
     connectionId: PLATFORM_CONNECTION_ID,
@@ -131,14 +160,16 @@ export function geoTemplate(x: number, y: number, z: number): Template {
   const vx = fx + FILTER_SIZE.w + VIEW_GAP;
   const pos = queryNode(positionsId, qx, y, z, false);
   const sig = queryNode(signalId, qx, y + PILL.h + 40, z + 1, false);
+  const geo = queryNode(placesId, qx, y + (PILL.h + 40) * 2, z + 1, false);
+  map.spec.layers = [{ source: geo.id, ...structuredClone(PLACES_LAYER) }];
   const filter: BoardNode = { id: newId("n"), kind: "filter", x: fx, y: y + (PILL.h - FILTER_SIZE.h) / 2, ...FILTER_SIZE, z: z + 1, spec: structuredClone(EMPTY_FILTER) };
   const mapNode = viewNode(map, vx, y, MAP.w, MAP.h, z + 2);
   const tableNode = viewNode(table, vx, y + MAP.h + 40, TABLE.w, TABLE.h, z + 3);
   const edge = (from: string, to: string): BoardEdge => ({ id: newId("e"), from, to });
   return {
-    queries: { [positionsId]: positions, [signalId]: signal },
-    nodes: [pos, sig, filter, mapNode, tableNode],
-    edges: [edge(pos.id, filter.id), edge(filter.id, mapNode.id), edge(filter.id, tableNode.id)],
+    queries: { [positionsId]: positions, [signalId]: signal, [placesId]: places },
+    nodes: [pos, sig, geo, filter, mapNode, tableNode],
+    edges: [edge(pos.id, filter.id), edge(filter.id, mapNode.id), edge(filter.id, tableNode.id), edge(geo.id, mapNode.id)],
     size: { w: vx - x + MAP.w, h: MAP.h + 40 + TABLE.h },
   };
 }

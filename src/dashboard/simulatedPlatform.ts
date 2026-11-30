@@ -7,7 +7,15 @@ type Row = Record<string, Json>;
 
 const TEXT_MAX = 2048;
 const LIST_MAX = 100;
+/** A GeoJSON geometry's text may run to this many characters, with coordinates rounded to 6 decimals. */
+export const GEOMETRY_MAX = 65_536;
 const fits = (s: string) => [...s].length <= TEXT_MAX;
+const GEOMETRY_TYPES = new Set(["Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"]);
+
+const isGeometry = (v: Json): v is { [k: string]: Json } =>
+  !!v && typeof v === "object" && !Array.isArray(v) && typeof v.type === "string" && GEOMETRY_TYPES.has(v.type) && Array.isArray(v.coordinates);
+
+const round6 = (v: Json): Json => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : Array.isArray(v) ? v.map(round6) : v);
 
 /** Longitude and latitude of a hex WKB or EWKB 2D point. */
 export function wkbPoint(hex: string): [number, number] | null {
@@ -38,6 +46,10 @@ export function ewkb(lon: number, lat: number): string {
 function leaf(v: Json): Json {
   const nested = Array.isArray(v) ? v.length > LIST_MAX || v.some((i) => typeof i === "object" && i !== null) : typeof v === "object" && v !== null;
   if (!nested) return v;
+  if (isGeometry(v)) {
+    const text = JSON.stringify({ type: v.type, coordinates: round6(v.coordinates) });
+    return text.length <= GEOMETRY_MAX ? text : null;
+  }
   const text = JSON.stringify(v);
   return fits(text) ? text : null;
 }
@@ -53,7 +65,7 @@ function flatten(row: Row): Row {
     out[key] = leaf(v);
   };
   for (const [key, v] of Object.entries(row)) {
-    if (v && typeof v === "object" && !Array.isArray(v)) for (const [field, inner] of Object.entries(v)) put(`${key}.${field}`, inner);
+    if (v && typeof v === "object" && !Array.isArray(v) && !isGeometry(v)) for (const [field, inner] of Object.entries(v as Record<string, Json>)) put(`${key}.${field}`, inner);
     else put(key, v);
   }
   return out;
@@ -61,7 +73,7 @@ function flatten(row: Row): Row {
 
 const upstream = (message: string, status?: number, stage = "http") => Object.assign(new Error(message), { kind: "upstream", stage, ...(status ? { status } : {}) });
 
-/** dashboard-core's `run::shape`: the value at `rows`, an object as one row, objects flattened one level. */
+/** dashboard-core's `run::shape`: the value at `rows`, an object as one row, objects other than geometries flattened one level. */
 export function shape(body: Json, rows?: string): Row[] {
   let v = body;
   if (rows) {
@@ -244,9 +256,123 @@ function positions(now: number): Row[] {
 
 const notFound = () => upstream("La plataforma no encontró este recurso en la organización activa.", 404);
 
-/** The answer of `GET /api/v1/orgs/{org}/<segments>`, as the platform sends it. */
-export function platformAnswer(segments: string[], now = Date.now()): Json {
+/** `trama:sim-places`: how many geofences the simulator sends (up to 4,000), or "forbidden" for a user without places:view. */
+function placesSetting(): { count: number; forbidden: boolean } {
+  try {
+    const v = globalThis.localStorage?.getItem("trama:sim-places") ?? "";
+    if (v === "forbidden") return { count: 0, forbidden: true };
+    const n = Number(v);
+    return { count: Number.isInteger(n) && n > 0 ? Math.min(4000, n) : 300, forbidden: false };
+  } catch {
+    return { count: 300, forbidden: false };
+  }
+}
+
+const PLACE_COLORS = [null, "#1C64F2", "#0E9F6E", "#E3A008", "#E02424", "#7E3AF2", null];
+const PLACE_NAMES = ["Bodega", "Centro de distribución", "Planta", "Patio", "Zona de descarga", "Terminal", "Base", "Punto de control"];
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
+/** A rough polygon around (lon, lat) with `n` vertices and a radius of about `m` metres. */
+function blob(lon: number, lat: number, m: number, n: number, seed: number): number[][] {
+  const dLat = m / 111_320;
+  const dLon = dLat / Math.cos((lat * Math.PI) / 180);
+  const ring = Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2;
+    const k = 0.7 + 0.3 * noise(seed * 17 + i);
+    return [r6(lon + Math.cos(a) * dLon * k), r6(lat + Math.sin(a) * dLat * k)];
+  });
+  return [...ring, ring[0]];
+}
+
+function circle(lon: number, lat: number, m: number): number[][] {
+  const dLat = m / 111_320;
+  const dLon = dLat / Math.cos((lat * Math.PI) / 180);
+  return Array.from({ length: 49 }, (_, i) => [r6(lon + Math.cos((i / 48) * Math.PI * 2) * dLon), r6(lat + Math.sin((i / 48) * Math.PI * 2) * dLat)]);
+}
+
+/** Where place `i` is and about how large. */
+function spot(i: number): { lon: number; lat: number; metres: number } {
+  const home = i % 5 === 4 ? COAST[i % COAST.length] : PLACES[i % PLACES.length];
+  const spread = i % 5 === 4 ? 0.25 : 0.18;
+  return { lon: home[1] + (noise(i * 3 + 1) - 0.5) * spread * 2, lat: home[2] + (noise(i * 7 + 2) - 0.5) * spread * 2, metres: 120 + noise(i * 11) * 900 };
+}
+
+/** One place, with the fields `PlaceView` has; `i` picks its kind: polygons, some with holes, circles, inner geofences and routes. */
+function place(i: number, total: number): Row {
+  const { lon, lat, metres } = spot(i);
+  let kind = "geofence";
+  let parentId: string | null = null;
+  let geojson: Json;
+  const routes = Math.round(total * 0.08);
+  const inners = Math.round(total * 0.12);
+  if (i < routes) {
+    kind = "route";
+    const steps = 6 + (i % 20);
+    const coords = Array.from({ length: steps }, (_, k) => [r6(lon + k * 0.01 + Math.sin(k + i) * 0.004), r6(lat + Math.cos(k * 0.7 + i) * 0.006 - k * 0.004)]);
+    geojson = { type: "Feature", properties: { kind: "route", width_m: 50, waypoints: [] }, geometry: { type: "LineString", coordinates: coords } };
+  } else if (i < routes + inners) {
+    kind = "inner_geofence";
+    const parent = routes + inners + ((i - routes) % Math.max(1, Math.round(total * 0.05)));
+    parentId = uuid(parent + 1);
+    const p = spot(parent);
+    const a = noise(i * 5) * Math.PI * 2;
+    const off = (p.metres * 0.4) / 111_320;
+    const clon = p.lon + (Math.cos(a) * off) / Math.cos((p.lat * Math.PI) / 180);
+    const clat = p.lat + Math.sin(a) * off;
+    geojson = { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [blob(clon, clat, Math.min(90, p.metres * 0.22), 7, i)] } };
+  } else if (i % 9 === 0) {
+    geojson = { type: "Feature", properties: { shape: "circle", center: [r6(lon), r6(lat)], radius_m: Math.round(metres) }, geometry: { type: "Polygon", coordinates: [circle(lon, lat, metres)] } };
+  } else if (i % 13 === 0) {
+    geojson = { type: "Feature", properties: { radius_m: Math.round(metres * 0.6) }, geometry: { type: "Point", coordinates: [r6(lon), r6(lat)] } };
+  } else {
+    const outer = blob(lon, lat, metres, i % 50 === 1 ? 140 : 8 + (i % 24), i);
+    const rings = i % 7 === 0 ? [outer, blob(lon, lat, metres * 0.35, 6, i + 1).reverse()] : [outer];
+    geojson = { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: rings } };
+  }
+  const name = `${PLACE_NAMES[i % PLACE_NAMES.length]} ${i + 1}`;
+  return {
+    id: uuid(i + 1),
+    kind,
+    parentId,
+    externalCode: `G-${String(i + 1).padStart(4, "0")}`,
+    name: kind === "inner_geofence" ? `Andén ${(i % 6) + 1}` : kind === "route" ? `Ruta ${i + 1}` : name,
+    icon: null,
+    color: PLACE_COLORS[i % PLACE_COLORS.length],
+    address: null,
+    categories: { selectable: false, values: [] },
+    metadata: {},
+    geojson,
+    validFrom: "2026-01-01T00:00:00Z",
+    validUntil: null,
+    currentVersion: "1",
+    createdAt: "2026-01-01T00:00:00Z",
+    createdBy: "sistema",
+    updatedAt: "2026-01-01T00:00:00Z",
+    updatedBy: "sistema",
+    inners: null,
+  };
+}
+
+const PLACE_KINDS = new Set(["geofence", "inner_geofence", "route"]);
+
+/** `places/items`: the organisation's places, `page` (0-based) of `size` (1 to 2,000, default 500), optionally of one `kind`. */
+function places(params: Record<string, unknown>): Json {
+  const { count, forbidden } = placesSetting();
+  if (forbidden) throw upstream("Tu usuario no tiene permiso para ver los lugares de esta organización.", 403, "auth");
+  const size = params.size === undefined ? 500 : Number(params.size);
+  const page = params.page === undefined ? 0 : Number(params.page);
+  if (!Number.isInteger(size) || size < 1 || size > 2000 || !Number.isInteger(page) || page < 0) throw upstream("The target answered 400", 400);
+  const kind = typeof params.kind === "string" && PLACE_KINDS.has(params.kind) ? params.kind : null;
+  const all = Array.from({ length: count }, (_, i) => place(i, count)).filter((p) => !kind || p.kind === kind);
+  return all.slice(page * size, page * size + size);
+}
+
+/** The answer of `GET /api/v1/orgs/{org}/<segments>?<params>`, as the platform sends it. */
+export function platformAnswer(segments: string[], now = Date.now(), params: Record<string, unknown> = {}): Json {
   const path = segments.join("/");
+  if (path === "places/items") return places(params);
   const all = positions(now);
   if (path === "control-tower/map/positions") return all;
   if (path === "control-tower/map/summary") {
