@@ -325,7 +325,10 @@ function ViewBody({ view, connection, credential, credentials, gallery, nav, onS
         onEdit={() => open({ kind: "edit-credential", ref: credential.ref })}
         onDeleted={() => back()}
         onChanged={reload}
-        onOpenConnection={(id) => (setTab("connections"), open({ kind: "connection", id }))}
+        onOpenConnection={(id) => {
+          setTab("connections");
+          open({ kind: "connection", id });
+        }}
       />
     );
   }
@@ -355,7 +358,10 @@ function ConnectionBody({ view, connection, credentials, nav, onSignIn }: Readon
       onEdit={() => open({ kind: "edit", id: connection.id })}
       onDeleted={() => back()}
       onChanged={reload}
-      onOpenCredential={(ref) => (setTab("credentials"), open({ kind: "credential", ref }))}
+      onOpenCredential={(ref) => {
+        setTab("credentials");
+        open({ kind: "credential", ref });
+      }}
     />
   );
 }
