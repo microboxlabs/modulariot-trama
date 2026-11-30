@@ -7,13 +7,37 @@ import type { Atlas } from "./atlas";
 import { notifyKindsChanged } from "./index";
 import { actionItems } from "./actions";
 import { cellCols, cellRow, type CellCol } from "./cells";
-import { KeyColors, SEVERITY, STATE_LABEL, sequential, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
+import { KeyColors, SEVERITY, STATE_LABEL, sequential, stateColor, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
-import { info, type MapSpec } from "./map.info";
+import { defaultLayer, info, type MapSpec } from "./map.info";
+import {
+  affineOf,
+  apply,
+  boundsOfItems,
+  boxAtZoom,
+  drawLabels as drawLayerLabels,
+  drawShapes,
+  kindLabel,
+  pillAt,
+  shapeAt,
+  splitKey,
+  syncLayer,
+  viewOf,
+  zoomToSplit,
+  type DataLayer,
+  type Item,
+  type LayerFeed,
+  type MapView,
+  type Pill,
+} from "./geo/layer";
+import { mercX, mercY } from "./geo/shape";
 import { detail, Glide, progress, type Detail } from "./marks";
-import { decimalsIn, keyText, missingColumn } from "./rows";
-import type { DetailCard, DetailRow, Frame, LiveKind, Underlay } from "./types";
+import { decimalsIn, flagHolds, givesStates, keyText, missingColumn, stateOfRow, ENGINE_OFF, LOST_SIGNAL } from "./rows";
+import { fieldRow, isEmpty, sinceText } from "./fields";
+import { badgeOf, clusterLook, drawBadge, drawCount, drawDrop, drawPinLabel, onDrop, pinAngle, pinLook } from "./pin/pin";
+import { CLUSTER_BADGE, clusterHeight, compareKeys, separate } from "./pin/cluster";
+import type { DetailCard, DetailRow, Frame, LiveKind, NodeAction, SearchHit, Underlay } from "./types";
 
 type LonLat = [number, number];
 type Project = (ll: LonLat) => [number, number] | null;
@@ -40,6 +64,19 @@ interface Ent {
   /** Drawn inside a cluster bubble at near zoom, and since when. */
   clustered: boolean;
   clusteredAt: number;
+  /** What the ModularIoT pin shows; null with other markers. */
+  pin: Pin | null;
+}
+
+interface Pin {
+  speed: number | null;
+  condition: number | null;
+  lost: boolean;
+  off: boolean;
+  /** Text beside the pin while it is grey. */
+  label: string | null;
+  /** When the lost signal started. */
+  since: number | null;
 }
 
 type Camera = [number, number, number, number];
@@ -51,6 +88,9 @@ interface Drawn {
   key: string;
   x: number;
   y: number;
+  /** A pin's screen angle and height, for hit testing on its drop. */
+  a?: number;
+  h?: number;
 }
 
 interface Bubble {
@@ -85,6 +125,14 @@ export interface MapModel {
   cols: CellCol[];
   /** Colour per distinct value of each toned column, kept across readings. */
   tones: Map<string, KeyColors>;
+  /** Inputs after the first, in the spec's order. */
+  layers: DataLayer[];
+  /** Name pills drawn in the last frame. */
+  pills: Pill[];
+  /** The projection of the last frame, for layer hit tests. */
+  geo: MapView | null;
+  /** Layer item or pill under the pointer. */
+  hot: string | null;
 }
 
 export const MAX_UNITS = 3000;
@@ -112,8 +160,19 @@ function loadAtlas() {
   );
 }
 
-function empty(missing: string | null): MapModel {
-  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], bubbles: [], missing, hint: null, sel: null, focus: null, span: 1, cols: [], tones: new Map() };
+function empty(missing: string | null, layers: DataLayer[] = []): MapModel {
+  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], bubbles: [], missing, hint: null, sel: null, focus: null, span: 1, cols: [], tones: new Map(), layers, pills: [], geo: null, hot: null };
+}
+
+const liveUnits = (m: MapModel) => [...m.ents.values()].some((e) => e.goneAt === null);
+const layerItems = (m: MapModel) => m.layers.some((l) => l.visible && l.items.length > 0);
+
+/** Item `key` of a data layer, with its layer. */
+function layerItem(m: MapModel, key: string): { l: DataLayer; it: Item } | null {
+  const k = splitKey(key);
+  const l = k ? m.layers.find((x) => x.source === k.source) : undefined;
+  const it = l?.byId.get(k!.id);
+  return l && it ? { l, it } : null;
 }
 
 interface Fix {
@@ -162,14 +221,7 @@ function posAt(e: Ent, t: number, reduced: boolean): LonLat {
   return geoInterpolate(e.path[i], e.path[i + 1])(at - i);
 }
 
-function stateOf(row: Row, value: number | null, s: MapSpec): { state: State | null; text: string } {
-  if (s.state) {
-    const text = cellText(row[s.state]);
-    return { state: stateOfText(row[s.state], s.states) ?? stateOfValue(value, s.rules), text };
-  }
-  const state = stateOfValue(value, s.rules);
-  return { state, text: state ? STATE_LABEL[state] : "" };
-}
+const stateOf = stateOfRow;
 
 function moveEnt(e: Ent, fixes: Fix[], trail: number, t: number, animate: boolean) {
   const newer = fixes.filter((f) => e.t === null || f.t === null || f.t > e.t);
@@ -212,6 +264,7 @@ function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, an
     row: last.row,
     clustered: false,
     clusteredAt: -Infinity,
+    pin: null,
   };
   if (old) {
     moveEnt(e, fixes, s.trail, t, animate);
@@ -226,7 +279,29 @@ function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, an
   e.heading = headingOf(e, last.row, s);
   e.t = last.t;
   e.row = last.row;
+  e.pin = pinOf(last.row, s);
   return e;
+}
+
+const isPinStyle = (s: MapSpec) => s.marker.style === "modulariot";
+
+function pinOf(row: Row, s: MapSpec): Pin | null {
+  if (!isPinStyle(s)) return null;
+  const mk = s.marker;
+  const lost = !!mk.lostSignal && flagHolds(row, mk.lostSignal, s.time);
+  const off = !lost && !!mk.engineOff && flagHolds(row, mk.engineOff, s.time);
+  let label: string | null = null;
+  if (lost) label = mk.lostSignal!.label ?? LOST_SIGNAL;
+  else if (off) label = mk.engineOff!.label ?? ENGINE_OFF;
+  const since = lost && mk.lostSignal!.since ? toTime(row[mk.lostSignal!.since]) : null;
+  return {
+    speed: mk.speed ? toNumber(row[mk.speed]) : null,
+    condition: mk.condition ? toNumber(row[mk.condition]) : null,
+    lost,
+    off,
+    label,
+    since,
+  };
 }
 
 /** Units in order of what to keep under the cap: worst state first, then by key. */
@@ -267,6 +342,10 @@ function refit(m: MapModel, snap: boolean) {
     so = Math.min(so, u.pos[1]);
     n = Math.max(n, u.pos[1]);
   }
+  if (!Number.isFinite(w)) {
+    const b = boundsOfItems(m.layers.filter((l) => l.visible).flatMap((l) => l.items));
+    if (b) [w, so, e, n] = b;
+  }
   if (!Number.isFinite(w)) return;
   const midLat = (so + n) / 2;
   const cos = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
@@ -300,9 +379,9 @@ function valueRange(m: MapModel): [number, number] | null {
 
 function update(prev: MapModel | null, r: Reading, s: MapSpec, t: number): MapModel {
   const missing = missingColumn(r, [s.key, s.lat, s.lon, s.time, s.state, s.value, s.heading]);
-  if (missing) return empty(missing);
+  if (missing) return empty(missing, prev?.layers);
   const fresh = !prev || !!prev.missing;
-  const m = fresh ? empty(null) : prev;
+  const m = fresh ? empty(null, prev?.layers) : prev;
   const animate = Number.isFinite(t) && !fresh;
   const { byKey, skipped } = fixesByKey(r.rows, s);
   const kept = capped(byKey, s);
@@ -340,6 +419,7 @@ function toneColumns(m: MapModel, r: Reading, s: MapSpec) {
 }
 
 function colorOf(m: MapModel, s: MapSpec, e: Ent): string {
+  if (e.pin) return pinLook(e.pin.speed, e.pin.lost, e.pin.off).color;
   if (e.state) return stateColor(e.state);
   if (s.state || s.rules.length) return THEME.faint;
   if (e.value !== null && m.range && m.range[1] > m.range[0]) return sequential(0.45 + 0.55 * ((e.value - m.range[0]) / (m.range[1] - m.range[0])));
@@ -350,7 +430,7 @@ function colorOf(m: MapModel, s: MapSpec, e: Ent): string {
 const DIM = 0.5;
 
 function alphaOf(e: Ent, f: Frame): number {
-  const born = progress(f, e.bornAt, ENTER_S) * (e.state === "inactivo" ? DIM : 1);
+  const born = progress(f, e.bornAt, ENTER_S) * (e.state === "inactivo" && !e.pin ? DIM : 1);
   if (e.goneAt === null) return born;
   return born * (1 - progress(f, e.goneAt, EXIT_S));
 }
@@ -421,6 +501,7 @@ function drawGraticule(ctx: CanvasRenderingContext2D, m: MapModel, p: GeoProject
 
 interface Mark {
   e: Ent;
+  ll: LonLat;
   x: number;
   y: number;
   a: number;
@@ -435,8 +516,9 @@ function marksOf(m: MapModel, s: MapSpec, p: Project, f: Frame): Mark[] {
       m.ents.delete(e.key);
       continue;
     }
-    const xy = p(posAt(e, f.t, f.reduced));
-    if (xy) out.push({ e, x: xy[0], y: xy[1], a, color: colorOf(m, s, e) });
+    const ll = posAt(e, f.t, f.reduced);
+    const xy = p(ll);
+    if (xy) out.push({ e, ll, x: xy[0], y: xy[1], a, color: colorOf(m, s, e) });
   }
   const sev = (k: Mark) => {
     if (k.e.key === m.sel) return 9;
@@ -664,21 +746,36 @@ function bubbleAt(m: MapModel, p: { x: number; y: number } | null): Bubble | nul
   return m.bubbles.find((b) => (b.x - p.x) ** 2 + (b.y - p.y) ** 2 <= (b.r + 2) ** 2) ?? null;
 }
 
-function bubbleTip(m: MapModel, b: Bubble): Tip {
-  const counts = new Map<State | "", number>();
-  for (const k of b.keys) {
-    const st = m.ents.get(k)?.state ?? "";
-    counts.set(st, (counts.get(st) ?? 0) + 1);
+/** Units per state text, worst state first: "Estable 2", "Motor apagado 1". */
+function textCounts(m: MapModel, keys: Iterable<string>): { label: string; n: number; state: State | null }[] {
+  const out = new Map<string, { label: string; n: number; state: State | null }>();
+  for (const k of keys) {
+    const e = m.ents.get(k);
+    if (!e) continue;
+    const label = e.stateText || (e.state ? STATE_LABEL[e.state] : "Sin estado");
+    const c = out.get(label) ?? { label, n: 0, state: e.state };
+    c.n++;
+    out.set(label, c);
   }
-  const lines = RING_ORDER.filter((st) => counts.get(st)).map((st) => ({ label: st ? STATE_LABEL[st] : "Sin estado", value: num(counts.get(st)!), color: st ? stateColor(st) : undefined }));
+  const rank = (st: State | null) => RING_ORDER.indexOf(st ?? "");
+  return [...out.values()].sort((a, b) => rank(a.state) - rank(b.state) || b.n - a.n);
+}
+
+function bubbleTip(m: MapModel, b: Bubble): Tip {
+  const lines = textCounts(m, b.keys).map((c) => ({ label: c.label, value: num(c.n), color: c.state ? stateColor(c.state) : undefined }));
   return { title: `${num(b.keys.length)} unidades`, lines, foot: "Clic para acercar o elegir una" };
 }
 
 function hoverKey(m: MapModel, p: { x: number; y: number } | null, f: Frame): Drawn | null {
   if (!p) return null;
+  for (let i = m.drawn.length - 1; i >= 0; i--) {
+    const d = m.drawn[i];
+    if (d.h !== undefined && onDrop(p, d.x, d.y, d.a ?? 0, d.h)) return d;
+  }
   let best: Drawn | null = null;
   let bd = (10 * f.px) ** 2;
   for (const d of m.drawn) {
+    if (d.h !== undefined) continue;
     const dd = (d.x - p.x) ** 2 + (d.y - p.y) ** 2;
     if (dd < bd) {
       bd = dd;
@@ -712,10 +809,12 @@ function farCounts(ctx: CanvasRenderingContext2D, m: MapModel, box: Box, f: Fram
   const live = [...m.ents.values()].filter((e) => e.goneAt === null).length;
   const parts: [string, string][] = [[num(live), THEME.ink]];
   const counts = stateCounts(m);
-  for (const st of ["critico", "aviso", "inactivo"] as const) {
+  for (const st of ["critico", "aviso"] as const) {
     const n = counts.get(st);
     if (n) parts.push([`${num(n)} ${STATE_LABEL[st].toLowerCase()}`, stateColor(st)]);
   }
+  const grey = [...m.ents.values()].filter((e) => e.goneAt === null && e.state === "inactivo").map((e) => e.key);
+  for (const c of textCounts(m, grey)) parts.push([`${num(c.n)} ${c.label.toLowerCase()}`, stateColor("inactivo")]);
   ctx.globalAlpha = 1;
   for (const [text, color] of parts) {
     ctx.fillStyle = color;
@@ -733,11 +832,17 @@ function footNote(m: MapModel, tiles: boolean): string {
 
 const HINT = "Falta el token de Mapbox · Abrir Conexiones";
 
+/** Left inset of notes at the top left of the body: clear of the legend's buttons when the map has any. */
+function noteLeft(s: MapSpec): number {
+  const legend = (isPinStyle(s) && (!!s.marker.condition || !!s.marker.speed)) || s.facets.length > 0 || (!isPinStyle(s) && givesStates(s));
+  return legend ? 50 : 10;
+}
+
 /** A pill at the top left of the body that opens Conexiones. */
-function drawHint(ctx: CanvasRenderingContext2D, f: Frame): Box {
+function drawHint(ctx: CanvasRenderingContext2D, f: Frame, left: number): Box {
   ctx.font = font(10.5, 600);
   const w = ctx.measureText(HINT).width + 16;
-  const b = { x: f.body.x + 10, y: f.body.y + 8, w, h: 20 };
+  const b = { x: f.body.x + left, y: f.body.y + 8, w, h: 20 };
   ctx.globalAlpha = 1;
   ctx.fillStyle = THEME.card;
   ctx.strokeStyle = THEME.accent;
@@ -753,22 +858,22 @@ function drawHint(ctx: CanvasRenderingContext2D, f: Frame): Box {
 }
 
 /** Notes that the schematic map keeps in the corner, top left on tiles, which keep the corners for the attribution. */
-function tileNote(ctx: CanvasRenderingContext2D, text: string, box: Box) {
+function tileNote(ctx: CanvasRenderingContext2D, text: string, box: Box, left: number) {
   if (!text) return;
   ctx.globalAlpha = 1;
   ctx.font = font(10, 600);
   ctx.fillStyle = THEME.ink;
   ctx.textBaseline = "top";
-  haloText(ctx, text, box.x + 10, box.y + 8);
+  haloText(ctx, text, box.x + left, box.y + 8);
 }
 
 const inside = (b: Box | null, p: { x: number; y: number }) => !!b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
 const markRadius = (level: Detail, f: Frame) => (level === "near" ? 4 : 3.2) * Math.max(1, f.px * 0.9);
 
-function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame, sel: string | null): { busy: boolean; r: number } {
+function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame, sel: string | null, style: MapSpec["marker"]["style"]): { busy: boolean; r: number } {
   const r = markRadius(level, f);
-  const arrows = marks.length <= (level === "near" ? 150 : 60);
+  const arrows = style === "arrow" || (style === "auto" && marks.length <= (level === "near" ? 150 : 60));
   let busy = false;
   for (const k of marks) {
     if (drawPulse(ctx, k, r, f)) busy = true;
@@ -802,7 +907,7 @@ function cellGrid(points: readonly OverlapPoint[], cell: (v: number) => number):
 export function overlaps(points: readonly OverlapPoint[], radius: number): string[][] {
   const cell = (v: number) => Math.floor(v / radius);
   const grid = cellGrid(points, cell);
-  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || points[a].key.localeCompare(points[b].key);
+  const byRank = (a: number, b: number) => points[b].rank - points[a].rank || compareKeys(points[a].key, points[b].key);
   const taken = new Set<number>();
   const nearOf = (i: number): number[] => {
     const p = points[i];
@@ -830,9 +935,9 @@ const rankOf = (e: Ent) => (e.state ? SEVERITY[e.state] : -1);
  * Folds overlapping units into bubbles at near zoom. Units fade between their dot and the bubble as they
  * join or leave one; the selected unit and units leaving the data stay dots.
  */
-function foldOverlaps(m: MapModel, marks: Mark[], r: number, f: Frame): { dots: Mark[]; bubbles: (Bubble & { a: number; states: Map<State | "", number> })[]; busy: boolean } {
+function foldOverlaps(m: MapModel, marks: Mark[], group: (points: OverlapPoint[]) => string[][], f: Frame): { dots: Mark[]; bubbles: (Bubble & { a: number; states: Map<State | "", number> })[]; busy: boolean } {
   const free = marks.filter((k) => k.e.goneAt === null && k.e.key !== m.sel);
-  const groups = overlaps(free.map((k) => ({ key: k.e.key, x: k.x, y: k.y, rank: rankOf(k.e) })), r * OVERLAP);
+  const groups = group(free.map((k) => ({ key: k.e.key, x: k.x, y: k.y, rank: rankOf(k.e) })));
   const inGroup = new Set(groups.flat());
   let busy = false;
   const fade = (e: Ent) => {
@@ -915,11 +1020,137 @@ function moving(m: MapModel, f: Frame): boolean {
   return false;
 }
 
+/** Height of a ModularIoT pin, in world units; it keeps its screen size when the board zooms out. */
+const PIN_PX = 28;
+const pinHeight = (f: Frame) => PIN_PX * Math.max(1, f.px * 0.9);
+/** Units at most this many on their own get the grey pins' labels. */
+const FEW_LABELS = 8;
+
+function pinTurn(k: Mark, p: Project): number {
+  return pinAngle(p, k.ll, k.e.heading ?? 0);
+}
+
+function drawPinRing(ctx: CanvasRenderingContext2D, x: number, y: number, h: number, f: Frame) {
+  const r = h * 0.3 + 5 * f.px;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.strokeStyle = THEME.card;
+  ctx.lineWidth = 4 * f.px;
+  ctx.stroke();
+  ctx.strokeStyle = THEME.accent;
+  ctx.lineWidth = 2 * f.px;
+  ctx.stroke();
+}
+
+function pinLabelText(e: Ent): string | null {
+  if (!e.pin?.label) return null;
+  return e.pin.since === null ? e.pin.label : `${e.pin.label} · ${sinceText(e.pin.since, Date.now())}`;
+}
+
+/** One pin with its pulse, selection ring and badge; true while the pulse animates. */
+function drawPin(ctx: CanvasRenderingContext2D, m: MapModel, k: Mark, a: number, size: number, h: number, f: Frame): boolean {
+  const pin = k.e.pin;
+  if (!pin) return false;
+  ctx.globalAlpha = k.a;
+  const busy = drawPulse(ctx, k, h * 0.25, f);
+  ctx.globalAlpha = k.a;
+  if (k.e.key === m.sel) drawPinRing(ctx, k.x, k.y, size, f);
+  drawDrop(ctx, pinLook(pin.speed, pin.lost, pin.off), k.x, k.y, a, size);
+  const badge = badgeOf(pin.condition);
+  if (badge) drawBadge(ctx, badge, k.x, k.y, a, size);
+  return busy;
+}
+
+/** The platform's pins: drops turned to their heading with the symptom badge, clusters as larger drops with the count. */
+function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: Frame, at: { level: Detail; box: Box; p: Project }): boolean {
+  const h = pinHeight(f);
+  const pinsOf = (keys: string[]) => keys.map((key) => m.ents.get(key)?.pin).filter((u): u is Pin => !!u);
+  const badged = (keys: string[]) => clusterLook(pinsOf(keys)).badge !== null;
+  const fold = foldOverlaps(m, marks, (points) => separate(points, overlaps(points, h * 0.45 * OVERLAP), h, h / PIN_PX, badged), f);
+  const alone = fold.dots.filter((k) => !k.e.clustered);
+  const turns = new Map(fold.dots.map((k) => [k.e.key, pinTurn(k, at.p)]));
+  m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y, a: turns.get(k.e.key), h }));
+  m.bubbles = fold.bubbles.map((b) => ({ ...b, r: clusterHeight(h, b.keys.length) * 0.3 }));
+  const hover = at.level === "far" || bubbleAt(m, f.hover) ? null : hoverKey(m, f.hover, f)?.key;
+  let busy = fold.busy;
+  for (const k of fold.dots) {
+    if (drawPin(ctx, m, k, turns.get(k.e.key) ?? 0, k.e.key === hover ? h * 1.12 : h, h, f)) busy = true;
+  }
+  const clusters = fold.bubbles.map((b) => ({ b, c: clusterLook(pinsOf(b.keys)), ch: clusterHeight(h, b.keys.length) }));
+  for (const { b, c, ch } of clusters) {
+    ctx.globalAlpha = b.a;
+    drawDrop(ctx, c.look, b.x, b.y, 0, ch);
+  }
+  for (const { b, c, ch } of clusters) {
+    ctx.globalAlpha = b.a;
+    if (c.badge) drawBadge(ctx, c.badge, b.x, b.y, 0, ch, CLUSTER_BADGE);
+  }
+  for (const { b, ch } of clusters) {
+    ctx.globalAlpha = b.a;
+    drawCount(ctx, b.keys.length, b.x, b.y, ch, h / PIN_PX);
+  }
+  ctx.globalAlpha = 1;
+  if (at.level === "near") drawPinLabels(ctx, m, alone, h, f, at.box);
+  return busy;
+}
+
+function drawPinLabels(ctx: CanvasRenderingContext2D, m: MapModel, alone: Mark[], h: number, f: Frame, box: Box) {
+  const labelled = new Set<string>();
+  const shown = alone.filter((k) => inside(box, k));
+  for (const k of shown) {
+    const text = shown.length <= FEW_LABELS || k.e.key === m.sel ? pinLabelText(k.e) : null;
+    if (!text || k.a < 0.6) continue;
+    labelled.add(k.e.key);
+    ctx.globalAlpha = k.a;
+    drawPinLabel(ctx, text, k.x + h * 0.4, k.y, f.px);
+  }
+  ctx.globalAlpha = 1;
+  drawLabels(ctx, alone.filter((k) => !labelled.has(k.e.key)), h * 0.25, box);
+}
+
 type FootAt = { level: Detail; box: Box; geo: GeoProjection | null };
 
-function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project }): boolean {
+const DARK_BASEMAPS = new Set<MapSpec["basemap"]>(["oscuro", "satelite", "satelite_calles"]);
+const nightTheme = () => typeof document !== "undefined" && document.documentElement.dataset.theme === "night";
+
+/** Whether name pills go dark: on dark, satellite and hybrid tiles, or on the schematic map in the night theme. */
+function darkPills(s: MapSpec, tiles: boolean): boolean {
+  if (!tiles || s.basemap === "segun_tema") return nightTheme();
+  return DARK_BASEMAPS.has(s.basemap);
+}
+
+/** The keys drawn highlighted: the hovered item or pill and the selected item. */
+function hotKeys(m: MapModel): Set<string> {
+  const out = new Set<string>();
+  if (m.hot) out.add(m.hot);
+  if (m.sel && splitKey(m.sel)) out.add(m.sel);
+  return out;
+}
+
+/** Shapes, then names, of the map's data layers; units draw over them. The hovered item comes from the last frame's pills. */
+function drawDataLayers(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: { level: Detail; box: Box; p: Project; tiles: boolean }) {
+  const last = m.pills;
+  m.pills = [];
+  m.geo = null;
+  m.hot = null;
+  if (!m.layers.length) return;
+  const affine = affineOf(at.p, mercX((m.lon.lo + m.lon.hi) / 2), mercY((m.lat.lo + m.lat.hi) / 2));
+  if (!affine) return;
+  const v = viewOf(affine, at.box, f.px, darkPills(s, at.tiles));
+  m.geo = v;
+  if (f.hover && at.level !== "far" && !hoverKey(m, f.hover, f) && !bubbleAt(m, f.hover)) {
+    m.hot = pillAt(last, f.hover.x, f.hover.y)?.members[0].key ?? shapeAt(m.layers, v, f.hover.x, f.hover.y)?.key ?? null;
+  }
+  const hot = hotKeys(m);
+  for (const l of m.layers) drawShapes(ctx, l, v, hot);
+  if (at.level === "far") return;
+  for (const l of m.layers) m.pills.push(...drawLayerLabels(ctx, l, v, hot));
+}
+
+function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project; tiles: boolean }): boolean {
   const { level, box, geo, p } = at;
   let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
+  drawDataLayers(ctx, m, s, f, at);
   const marks = marksOf(m, s, p, f);
   m.bubbles = [];
   if (level === "far") {
@@ -928,30 +1159,32 @@ function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, 
     return busy;
   }
   drawTrails(ctx, marks, s, p, f);
-  const fold = foldOverlaps(m, marks, markRadius(level, f), f);
+  if (isPinStyle(s)) return drawPins(ctx, m, marks, f, { level, box, p }) || busy;
+  const r = markRadius(level, f);
+  const fold = foldOverlaps(m, marks, (points) => overlaps(points, r * OVERLAP), f);
   const alone = fold.dots.filter((k) => !k.e.clustered);
   m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
   m.bubbles = fold.bubbles;
-  const out = drawMarks(ctx, fold.dots, level, f, m.sel);
+  const out = drawMarks(ctx, fold.dots, level, f, m.sel, s.marker.style);
   drawBubbles(ctx, fold.bubbles, f);
   busy ||= out.busy || fold.busy;
   if (level === "near") drawLabels(ctx, alone, out.r, box);
   return busy;
 }
 
-function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame, at: FootAt & { tiles: Tiles | null }) {
+function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { tiles: Tiles | null }) {
   const { level, box, geo, tiles } = at;
   if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
   else if (geo) {
     scaleBar(ctx, geo, box, f);
     cornerNote(ctx, footNote(m, false), f);
-  } else tileNote(ctx, footNote(m, true), box);
+  } else tileNote(ctx, footNote(m, true), box, noteLeft(s));
 }
 
 /** Draws the message shown instead of the map; false when there is a map to draw. */
 function drawEmpty(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame): boolean {
   if (m.missing) missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
-  else if (!m.ents.size) message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
+  else if (!m.ents.size && !layerItems(m)) message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
   else return false;
   return true;
 }
@@ -976,11 +1209,11 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
-  const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p });
+  const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p, tiles: !!tiles });
   ctx.restore();
   ctx.globalAlpha = 1;
-  drawFoot(ctx, m, f, { level, box, geo, tiles });
-  m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
+  drawFoot(ctx, m, s, f, { level, box, geo, tiles });
+  m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f, noteLeft(s)) : null;
   drawTips(ctx, m, s, f, level);
   return busy || glide || moving(m, f);
 }
@@ -992,9 +1225,12 @@ function detailColumns(m: MapModel, s: MapSpec): string[] {
   return m.cols.map((c) => c.name).filter((c) => !skip.has(c)).slice(0, 12);
 }
 
-function detailRow(m: MapModel, s: MapSpec, e: Ent, name: string, now: number): DetailRow {
+function detailRow(m: MapModel, s: MapSpec, e: Ent, name: string, now: number): DetailRow | null {
   const col = m.cols.find((c) => c.name === name);
+  const field = s.detail.fields.find((x) => x.column === name);
+  if (field) return fieldRow(field, e.row, col, now);
   const v = e.row[name];
+  if (isEmpty(v)) return null;
   const value = name === s.value;
   const row = cellRow(name, v, col, { unit: value ? s.unit : "", decimals: value ? s.decimals : null, relative: name === s.time, now });
   const fmt = s.formats.find((x) => x.column === name);
@@ -1005,26 +1241,140 @@ function detailRow(m: MapModel, s: MapSpec, e: Ent, name: string, now: number): 
   return row;
 }
 
+/** The state pill of a unit: its state's colour, or its mark's when it has no state. */
+function pillOf(m: MapModel, s: MapSpec, e: Ent): { label: string; color: string } | null {
+  const label = e.stateText || (e.state ? STATE_LABEL[e.state] : "");
+  if (!label) return null;
+  return { label, color: e.state ? stateColor(e.state) : colorOf(m, s, e) };
+}
+
+/** The card of a data layer's item: its name, its kind as the pill and its row. */
+function layerDetail(m: MapModel, key: string, now: number): DetailCard | null {
+  const found = layerItem(m, key);
+  if (!found) return null;
+  const { l, it } = found;
+  const skip = new Set([l.cols.geometry, l.cols.properties, l.cols.label, l.cols.lat, l.cols.lon, l.cols.color].filter((c): c is string => !!c));
+  const cols = cellCols(l.reading ?? { columns: [], rows: [] });
+  const names = l.spec.detail.columns ?? cols.map((c) => c.name).filter((c) => !skip.has(c) && !/(^|\.)(geojson|geometry)(\.|$)/i.test(c)).slice(0, 12);
+  const rows = names
+    .map((name) => {
+      const field = l.spec.detail.fields.find((x) => x.column === name);
+      const col = cols.find((c) => c.name === name);
+      if (field) return fieldRow(field, it.row, col, now);
+      const v = it.row[name];
+      return isEmpty(v) ? null : cellRow(name, v, col, { now });
+    })
+    .filter((r): r is DetailRow => !!r);
+  return { key, title: it.name, state: { label: `${kindLabel(it)} · ${l.name}`, color: it.color }, rows, gone: false, actions: [], lookup: null, fields: l.spec.detail.fields };
+}
+
 export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolean; now: number }): DetailCard | null {
+  if (splitKey(key)) return layerDetail(m, key, o.now);
   const e = m.ents.get(key);
   if (!e) return null;
-  const stateLabel = e.stateText || (e.state ? STATE_LABEL[e.state] : "");
+  const off = s.marker.engineOff;
+  const engine = e.pin?.lost && off ? new Set([off.column, ...(off.fallback ?? [])]) : null;
   return {
     key,
     title: s.name ? keyText(e.row[s.name]) : e.key,
-    state: stateLabel ? { label: stateLabel, color: colorOf(m, s, e) } : null,
-    rows: detailColumns(m, s).map((c) => detailRow(m, s, e, c, o.now)),
+    state: pillOf(m, s, e),
+    rows: detailColumns(m, s).filter((c) => !engine?.has(c)).map((c) => detailRow(m, s, e, c, o.now)).filter((r): r is DetailRow => !!r),
     gone: e.goneAt !== null,
     actions: actionItems(s.actions, e.row, s.key, o.edit, "Agregar a la conversación"),
     lookup: s.detail.lookup,
+    fields: s.detail.fields,
   };
+}
+
+const fold = (v: string) => v.trim().toLocaleLowerCase("es").normalize("NFD").replace(/\p{M}/gu, "");
+
+/** `starts` when a text starts with `f`, `starts + 1` when one contains it, else -1. */
+function matchRank(texts: string[], f: string, starts: number): number {
+  if (texts.some((t) => t.startsWith(f))) return starts;
+  return texts.some((t) => t.includes(f)) ? starts + 1 : -1;
+}
+
+type Ranked = { rank: number; hit: SearchHit };
+
+function unitHits(m: MapModel, s: MapSpec, f: string): Ranked[] {
+  const cols = detailColumns(m, s);
+  const ranked: Ranked[] = [];
+  for (const e of m.ents.values()) {
+    if (e.goneAt !== null) continue;
+    const title = s.name ? keyText(e.row[s.name]) : e.key;
+    let rank = matchRank([title, e.key].map(fold), f, 0);
+    let match: string | undefined;
+    if (rank < 0) {
+      const col = cols.find((c) => fold(cellText(e.row[c])).includes(f));
+      if (!col) continue;
+      rank = 2;
+      match = `${col}: ${cellText(e.row[col])}`;
+    }
+    ranked.push({ rank, hit: { key: e.key, title, state: pillOf(m, s, e), ...(match ? { match } : {}) } });
+  }
+  return ranked;
+}
+
+function layerHits(m: MapModel, f: string): Ranked[] {
+  const ranked: Ranked[] = [];
+  for (const l of m.layers) {
+    if (!l.visible) continue;
+    for (const it of l.items) {
+      const rank = matchRank([fold(it.name)], f, 3);
+      if (rank >= 0) ranked.push({ rank, hit: { key: it.key, title: it.name, state: null, layer: l.name } });
+    }
+  }
+  return ranked;
+}
+
+/** Units whose key, name or card columns contain `q`: title matches first, those that start with it before. */
+export function searchOf(m: MapModel, s: MapSpec, q: string, max = 8): SearchHit[] {
+  const f = fold(q);
+  if (!f) return [];
+  const ranked = [...unitHits(m, s, f), ...layerHits(m, f)];
+  ranked.sort((a, b) => a.rank - b.rank || a.hit.title.localeCompare(b.hit.title, "es", { numeric: true }));
+  return ranked.slice(0, max).map((r) => r.hit);
 }
 
 function select(m: MapModel, key: string | null) {
   m.sel = key;
-  if (key) m.focus = { kind: "unit", key };
-  else if (m.focus?.kind === "unit") m.focus = null;
+  const item = key ? layerItem(m, key) : null;
+  const box = item ? boundsOfItems([item.it]) : null;
+  if (box) m.focus = { kind: "box", box, keys: [] };
+  else if (key && !item) m.focus = { kind: "unit", key };
+  else if (m.focus?.kind === "unit" || (m.focus?.kind === "box" && !m.focus.keys.length)) m.focus = null;
   refit(m, false);
+}
+
+/** Feeds the inputs after the first into their layers, in the order the spec lists them. */
+function setLayers(m: MapModel, feeds: LayerFeed[], s: MapSpec) {
+  const prev = new Map(m.layers.map((l) => [l.source, l]));
+  const order = (f: LayerFeed) => {
+    const i = s.layers.findIndex((c) => c.source === f.source);
+    return i < 0 ? s.layers.length : i;
+  };
+  const sorted = feeds.toSorted((a, b) => order(a) - order(b));
+  const before = layerItems(m);
+  m.layers = sorted.map((f, i) => syncLayer(prev.get(f.source), s.layers.find((c) => c.source === f.source) ?? defaultLayer(f.source), f, i));
+  if (m.sel && splitKey(m.sel) && !layerItem(m, m.sel)) m.sel = null;
+  if (!liveUnits(m) && !before && layerItems(m)) refit(m, true);
+}
+
+/** Click on a name pill: one name frames its shape and opens its card; a group zooms in until it splits. */
+function clickPill(m: MapModel, pill: Pill, f: Frame): NodeAction | boolean {
+  const lead = pill.members[0];
+  if (pill.members.length === 1) {
+    select(m, lead.key);
+    return { kind: "detail", key: lead.key, frame: true };
+  }
+  const v = m.geo;
+  if (!v) return false;
+  const size = (it: Item) => it.label ?? { w: 120, h: 24 };
+  const z = zoomToSplit(pill.members, v.zoom, size) + 0.4;
+  const box = boxAtZoom(pill.members, z, (f.body.w / f.px) * 0.85, (f.body.h / f.px) * 0.85);
+  m.focus = { kind: "box", box, keys: [] };
+  refit(m, false);
+  return { kind: "reframe" };
 }
 
 const ROUTES: LonLat[][] = [
@@ -1057,21 +1407,35 @@ function sampleRowsAt(step: number) {
   });
 }
 
+/** Columns that decide which units exist and where: a change to one of them frames the map again. */
+const FRAMING = ["key", "lat", "lon", "time"] as const;
+
+/** Keeps the camera, focus and selection across a spec change that does not move or replace units. */
+function carry(m: MapModel, prev: MapSpec, next: MapSpec): MapModel | null {
+  if (m.missing || FRAMING.some((c) => prev[c] !== next[c])) return null;
+  return m;
+}
+
 export const kind: LiveKind<MapSpec, MapModel> = {
   ...info,
   update,
+  carry,
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "velocidad", heading: null, name: null, label: "Camiones en ruta", unit: "km/h", decimals: null, rules: [],
-      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
+      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] }, facets: [], filter: [], layers: [] },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
     if (inside(m.hint, p)) return "\u0000hint";
     const b = bubbleAt(m, p);
     if (b) return `\u0000bubble:${b.keys[0]}`;
-    return hoverKey(m, p, f)?.key ?? null;
+    const unit = hoverKey(m, p, f)?.key;
+    if (unit) return unit;
+    const pill = pillAt(m.pills, p.x, p.y);
+    if (pill) return `\u0000pill:${pill.members[0].key}:${pill.members.length}`;
+    return m.geo ? (shapeAt(m.layers, m.geo, p.x, p.y)?.key ?? null) : null;
   },
   click(m, _s, f, p) {
     if (f.lod === "near" && inside(m.hint, p)) return { kind: "open_connections" };
@@ -1083,6 +1447,13 @@ export const kind: LiveKind<MapSpec, MapModel> = {
       select(m, hit.key);
       return { kind: "detail", key: hit.key };
     }
+    const pill = pillAt(m.pills, p.x, p.y);
+    if (pill) return clickPill(m, pill, f);
+    const shape = m.geo ? shapeAt(m.layers, m.geo, p.x, p.y) : null;
+    if (shape) {
+      select(m, shape.key);
+      return { kind: "detail", key: shape.key };
+    }
     if (m.focus?.kind === "box") {
       m.focus = null;
       refit(m, false);
@@ -1090,12 +1461,27 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     return false;
   },
   camera(m) {
-    if (m.missing || !m.ents.size) return null;
+    if (m.missing || (!m.ents.size && !layerItems(m))) return null;
     return [m.lon.tlo, m.lat.tlo, m.lon.thi, m.lat.thi];
   },
+  selected(m) {
+    const item = m.sel ? layerItem(m, m.sel) : null;
+    if (item) return { key: item.it.key, at: item.it.geo.anchor };
+    const e = m.sel ? m.ents.get(m.sel) : undefined;
+    return e?.goneAt === null ? { key: e.key, at: e.pos } : null;
+  },
+  layers: (m, s, feeds) => setLayers(m, feeds, s),
   select: (m, _s, key) => select(m, key),
   detail: detailOf,
+  search: (m, s, q, max) => searchOf(m, s, q, max),
   anchor(m, key) {
+    const pill = m.pills.find((x) => x.members.some((it) => it.key === key));
+    if (pill) return { x: pill.x + pill.w / 2, y: pill.y + pill.h };
+    const item = layerItem(m, key);
+    if (item && m.geo) {
+      const [x, y] = apply(m.geo.m, mercX(item.it.geo.anchor[0]), mercY(item.it.geo.anchor[1]));
+      return { x, y };
+    }
     const d = m.drawn.find((x) => x.key === key) ?? m.bubbles.find((b) => b.keys.includes(key));
     return d ? { x: d.x, y: d.y } : null;
   },
@@ -1103,7 +1489,9 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     const name = `Mapa «${info.title(s)}»`;
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     const live = [...m.ents.values()].filter((e) => e.goneAt === null);
-    if (!live.length) return `${name}: sin posiciones.`;
+    const layers = m.layers.filter((l) => l.items.length).map((l) => `capa «${l.name}» con ${num(l.items.length)} ${l.kind === "shapes" ? "formas" : "puntos"}${l.visible ? "" : " (oculta)"}`);
+    const layerText = layers.length ? `; ${layers.join(", ")}` : "";
+    if (!live.length) return `${name}: sin posiciones${layerText}.`;
     const counts = stateCounts(m);
     const states = (["critico", "aviso", "inactivo"] as const).filter((st) => counts.get(st)).map((st) => (st === "inactivo" ? `${counts.get(st)} sin señal` : `${counts.get(st)} en ${STATE_LABEL[st].toLowerCase()}`));
     const lat = (m.lat.tlo + m.lat.thi) / 2;
@@ -1113,7 +1501,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     const tail = worst.length ? `; en crítico: ${worst.join(", ")}` : "";
     const cap = m.total > MAX_UNITS ? ` (de ${num(m.total)})` : "";
     const stateText = states.length ? `, ${states.join(", ")}` : "";
-    return `${name}: ${num(live.length)} unidades${cap}${stateText}; zona centrada en ${num(lat, 3)}, ${num(lon, 3)}, unos ${num(Math.max(1, km))} km de ancho${tail}.`;
+    return `${name}: ${num(live.length)} unidades${cap}${stateText}; zona centrada en ${num(lat, 3)}, ${num(lon, 3)}, unos ${num(Math.max(1, km))} km de ancho${tail}${layerText}.`;
   },
 };
 

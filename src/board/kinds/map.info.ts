@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { actionsSchema, formatsSchema } from "./actions";
 import { rulesSchema, stateMapSchema } from "./color";
+import { fieldsSchema } from "./fields";
 import type { KindInfo } from "./types";
+import { conditionSchema, MAX_CONDITIONS } from "../filter";
 
 export const BASEMAP_IDS = ["esquematico", "calles", "satelite", "satelite_calles", "claro", "oscuro", "segun_tema"] as const;
 export type BasemapId = (typeof BASEMAP_IDS)[number];
@@ -25,10 +27,108 @@ export const detailSchema = z
   .strictObject({
     columns: z.array(column).min(1).max(12).nullable().default(null),
     lookup: z.strictObject({ query: z.string().min(1).max(128), parameter: z.string().min(1).max(128) }).nullable().default(null),
+    fields: fieldsSchema,
   })
-  .default({ columns: null, lookup: null });
+  .default({ columns: null, lookup: null, fields: [] });
 
 export type MapDetail = z.output<typeof detailSchema>;
+
+/** A column test that makes a unit `inactivo`, such as a lost signal or the engine off. */
+export const flagSchema = z.strictObject({
+  column,
+  values: z.array(z.string().trim().min(1).max(80)).min(1).max(8),
+  label: z.string().trim().min(1).max(40).optional(),
+  fallback: z.array(column).max(2).optional(),
+  newest: column.optional(),
+  since: column.optional(),
+});
+
+/** Columns and values that make a unit `inactivo` before its state or value. */
+export const inactiveSchema = z.array(flagSchema).max(4).default([]);
+
+export const MARKER_STYLES = ["auto", "dot", "arrow", "modulariot"] as const;
+
+/** How a unit is drawn; `modulariot` is the platform's pin, fed by these columns. */
+export const markerSchema = z
+  .strictObject({
+    style: z.enum(MARKER_STYLES).default("auto"),
+    speed: column.nullable().default(null),
+    condition: column.nullable().default(null),
+    lostSignal: flagSchema.nullable().default(null),
+    engineOff: flagSchema.nullable().default(null),
+  })
+  .default({ style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null });
+
+export type MapMarker = z.output<typeof markerSchema>;
+
+/** Conditions a map's legend applies to its own rows or a layer when no filter node feeds them. */
+export const localFilterSchema = z.array(conditionSchema).max(MAX_CONDITIONS).default([]);
+
+export const FACET_GLYPHS = ["dot", "trip"] as const;
+
+/**
+ * A column the map does not draw but its legend offers as a control, such as `in_trip`. Each option lets
+ * through the rows whose cell is one of its `values` ("" for an empty cell); without options, a boolean
+ * column offers Sí and No and another column its values, when it has at most 8.
+ */
+export const facetSchema = z.strictObject({
+  column,
+  label: z.string().trim().min(1).max(40),
+  glyph: z.enum(FACET_GLYPHS).default("dot"),
+  options: z
+    .array(
+      z.strictObject({
+        label: z.string().trim().min(1).max(40),
+        values: z.array(z.string().max(200)).min(1).max(12),
+        color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().default(null),
+      }),
+    )
+    .max(12)
+    .nullable()
+    .default(null),
+});
+
+export type MapFacet = z.output<typeof facetSchema>;
+
+export const LAYER_KINDS = ["auto", "points", "shapes"] as const;
+export const MAX_LAYERS = 12;
+const optionalColumn = column.nullable().default(null);
+
+/** Columns a data layer reads; null ones are inferred from the rows. */
+export const layerColumnsSchema = z
+  .strictObject({
+    geometry: optionalColumn,
+    properties: optionalColumn,
+    lat: optionalColumn,
+    lon: optionalColumn,
+    key: optionalColumn,
+    label: optionalColumn,
+    color: optionalColumn,
+    kind: optionalColumn,
+    parent: optionalColumn,
+  })
+  .default({ geometry: null, properties: null, lat: null, lon: null, key: null, label: null, color: null, kind: null, parent: null });
+
+/** A map input other than the first: its rows drawn as a layer of points or shapes. `source` is the node the edge comes from. */
+export const layerSchema = z.strictObject({
+  source: z.string().min(1).max(128),
+  name: z.string().trim().max(60).default(""),
+  kind: z.enum(LAYER_KINDS).default("auto"),
+  visible: z.boolean().default(true),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().default(null),
+  columns: layerColumnsSchema,
+  minZoom: z.number().min(0).max(22).nullable().default(null),
+  detail: z
+    .strictObject({ columns: z.array(column).min(1).max(12).nullable().default(null), fields: fieldsSchema })
+    .default({ columns: null, fields: [] }),
+  filter: localFilterSchema,
+});
+
+export type LayerSpec = z.output<typeof layerSchema>;
+export type LayerColumns = z.output<typeof layerColumnsSchema>;
+
+/** The config of an input that has none yet. */
+export const defaultLayer = (source: string): LayerSpec => layerSchema.parse({ source });
 
 const spec = z.strictObject({
   key: z.string().min(1),
@@ -44,6 +144,8 @@ const spec = z.strictObject({
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   rules: rulesSchema,
   states: stateMapSchema,
+  inactive: inactiveSchema,
+  marker: markerSchema,
   trail: z.number().int().min(0).max(30).default(10),
   outline: z.enum(["auto", "none"]).default("auto"),
   basemap: z.enum(BASEMAP_IDS).default("esquematico"),
@@ -51,6 +153,13 @@ const spec = z.strictObject({
   formats: formatsSchema,
   actions: actionsSchema,
   detail: detailSchema,
+  facets: z.array(facetSchema).max(6).default([]),
+  filter: localFilterSchema,
+  layers: z
+    .array(layerSchema)
+    .max(MAX_LAYERS)
+    .refine((l) => new Set(l.map((x) => x.source)).size === l.length, "Cada capa tiene su propio nodo de origen")
+    .default([]),
 });
 
 export type MapSpec = z.output<typeof spec>;

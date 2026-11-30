@@ -1,3 +1,5 @@
+import { isFilterNode, type FilterNode } from "./filter";
+import { MAX_LAYERS } from "./kinds/map.info";
 import {
   DEFAULT_REFRESH_S,
   isLive,
@@ -32,51 +34,161 @@ export function valuesOf(q: Pick<BoardQuery, "parameters">): Record<string, Para
 }
 
 /** The query body of dashboard-core's `run_query`: no connection, no values. */
-export function queryBody(q: Pick<BoardQuery, "kind" | "statement" | "path" | "parameters" | "title">) {
+export function queryBody(q: Pick<BoardQuery, "kind" | "statement" | "path" | "rows" | "paging" | "parameters" | "title">) {
   return {
     kind: q.kind,
-    ...(q.kind === "SQL" ? { statement: q.statement ?? "" } : { path: q.path ?? "" }),
+    ...(q.kind === "SQL" ? { statement: q.statement ?? "" } : { path: q.path ?? "", ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) }),
     parameters: q.parameters.map((p) => ({ name: p.name, type: p.type, ...(p.required ? { required: true } : {}) })),
     ...(q.title?.trim() ? { title: q.title.trim() } : {}),
   };
 }
 
-const bindings = new WeakMap<BoardDoc, Map<string, string>>();
+const bindings = new WeakMap<BoardDoc, Map<string, string[]>>();
 
-/** View node id -> id of the query node connected to it by an edge, in either direction. */
-function bindingsOf(doc: BoardDoc): Map<string, string> {
+const isSource = (n: BoardNode | undefined) => isQueryNode(n) || isFilterNode(n);
+const takesInput = (n: BoardNode | undefined) => isLive(n) || isFilterNode(n);
+
+/** A map view: the one kind that takes several inputs, each after the first a layer. */
+export const isMapNode = (n: BoardNode | undefined): n is LiveNode => isLive(n) && n.view.kind === "map";
+
+/**
+ * For an edge between `a` (from) and `b` (to): [upstream, downstream] when it carries rows. A query
+ * node feeds a filter or a view in either direction; a filter feeds a view in either direction and
+ * another filter in the edge's direction.
+ */
+function flowOf(a: BoardNode | undefined, b: BoardNode | undefined): [BoardNode, BoardNode] | null {
+  if (!a || !b) return null;
+  if (isQueryNode(a) && takesInput(b)) return [a, b];
+  if (isQueryNode(b) && takesInput(a)) return [b, a];
+  if (isFilterNode(a) && takesInput(b)) return [a, b];
+  if (isFilterNode(b) && isLive(a)) return [b, a];
+  return null;
+}
+
+/** Node id -> ids of the query or filter nodes with an edge into it, in edge order. */
+function upstreamOf(doc: BoardDoc): Map<string, string[]> {
   let m = bindings.get(doc);
   if (m) return m;
   m = new Map();
   for (const e of Object.values(doc.edges)) {
-    const a = doc.nodes[e.from];
-    const b = doc.nodes[e.to];
-    if (isQueryNode(a) && isLive(b)) m.set(b.id, a.id);
-    else if (isQueryNode(b) && isLive(a)) m.set(a.id, b.id);
+    const f = flowOf(doc.nodes[e.from], doc.nodes[e.to]);
+    if (!f) continue;
+    const list = m.get(f[1].id);
+    if (!list) m.set(f[1].id, [f[0].id]);
+    else if (!list.includes(f[0].id)) list.push(f[0].id);
   }
   bindings.set(doc, m);
   return m;
 }
 
-/** The query node that feeds a view node, if any. */
+/** Source node ids a map's spec keeps a layer config for. */
+export function layerSources(n: BoardNode | undefined): Set<string> {
+  const layers = isMapNode(n) ? (n.view.spec as { layers?: unknown }).layers : undefined;
+  if (!Array.isArray(layers)) return new Set();
+  return new Set(layers.flatMap((l) => (l && typeof l === "object" && typeof (l as { source?: unknown }).source === "string" ? [(l as { source: string }).source] : [])));
+}
+
+/** The input a node shows: for a map, its first input without a layer config; for other nodes, the newest. */
+function primaryOf(doc: BoardDoc, id: string, ups: readonly string[]): string | undefined {
+  const n = doc.nodes[id];
+  if (!isMapNode(n)) return ups.at(-1);
+  const layers = layerSources(n);
+  return ups.find((u) => !layers.has(u));
+}
+
+/** The upstream and downstream ends of an edge that carries rows, or null. */
+export function edgeFlow(doc: BoardDoc, edgeId: string): { from: BoardNode; to: BoardNode } | null {
+  const e = doc.edges[edgeId];
+  const f = e ? flowOf(doc.nodes[e.from], doc.nodes[e.to]) : null;
+  if (!f) return null;
+  const ups = upstreamOf(doc).get(f[1].id) ?? [];
+  const live = isMapNode(f[1]) ? ups.includes(f[0].id) : primaryOf(doc, f[1].id, ups) === f[0].id;
+  return live ? { from: f[0], to: f[1] } : null;
+}
+
+/** The query or filter node that feeds a view or filter node directly; a map's first input. */
+export function inputOf(doc: BoardDoc, id: string): QueryNode | FilterNode | undefined {
+  const ups = upstreamOf(doc).get(id);
+  const up = ups ? primaryOf(doc, id, ups) : undefined;
+  const n = up ? doc.nodes[up] : undefined;
+  return isQueryNode(n) || isFilterNode(n) ? n : undefined;
+}
+
+/** The inputs of map `id` after its first, each a data layer, in edge order. */
+export function layerInputsOf(doc: BoardDoc, id: string): (QueryNode | FilterNode)[] {
+  const n = doc.nodes[id];
+  if (!isMapNode(n)) return [];
+  const ups = upstreamOf(doc).get(id) ?? [];
+  const primary = primaryOf(doc, id, ups);
+  return ups.filter((u) => u !== primary).map((u) => doc.nodes[u]).filter((u): u is QueryNode | FilterNode => isQueryNode(u) || isFilterNode(u));
+}
+
+/** Filter nodes between a node and its query node, nearest the query first; the node itself when it is a filter. */
+export function filtersAbove(doc: BoardDoc, id: string): FilterNode[] {
+  const out: FilterNode[] = [];
+  const seen = new Set<string>();
+  let n: BoardNode | undefined = doc.nodes[id];
+  while (n && !seen.has(n.id)) {
+    seen.add(n.id);
+    if (isFilterNode(n)) out.unshift(n);
+    if (isQueryNode(n)) return out;
+    n = inputOf(doc, n.id);
+  }
+  return out;
+}
+
+/** The query node that feeds a view or filter node, through any filters. */
 export function sourceOf(doc: BoardDoc, viewId: string): QueryNode | undefined {
-  const id = bindingsOf(doc).get(viewId);
-  const n = id ? doc.nodes[id] : undefined;
+  const seen = new Set<string>([viewId]);
+  let n = inputOf(doc, viewId);
+  while (isFilterNode(n) && !seen.has(n.id)) {
+    seen.add(n.id);
+    n = inputOf(doc, n.id);
+  }
   return isQueryNode(n) ? n : undefined;
 }
 
-/** The query a view node shows, through its query node. */
+/** The query a node shows, through its query node and filters. */
 export function queryIdOf(doc: BoardDoc, n: BoardNode): string | undefined {
   if (isQueryNode(n)) return n.queryId;
-  return isLive(n) ? sourceOf(doc, n.id)?.queryId : undefined;
+  return takesInput(n) ? sourceOf(doc, n.id)?.queryId : undefined;
 }
 
-export function viewsOf(doc: BoardDoc, queryNodeId: string): LiveNode[] {
-  const out: LiveNode[] = [];
-  for (const [view, source] of bindingsOf(doc)) {
-    const n = doc.nodes[view];
-    if (source === queryNodeId && isLive(n)) out.push(n);
+/** Every query a node shows: a map's layers' too. */
+export function queryIdsOf(doc: BoardDoc, n: BoardNode): string[] {
+  const first = queryIdOf(doc, n);
+  const out = first ? [first] : [];
+  for (const l of layerInputsOf(doc, n.id)) {
+    const q = queryIdOf(doc, l);
+    if (q && !out.includes(q)) out.push(q);
   }
+  return out;
+}
+
+/** Nodes fed directly by a query or filter node, maps it feeds as a layer included. */
+export function outputsOf(doc: BoardDoc, id: string): BoardNode[] {
+  const out: BoardNode[] = [];
+  for (const [down, ups] of upstreamOf(doc)) {
+    const node = doc.nodes[down];
+    if (!node || !ups.includes(id)) continue;
+    if (isMapNode(node) || primaryOf(doc, down, ups) === id) out.push(node);
+  }
+  return out;
+}
+
+/** Views a query or filter node feeds, directly or through filters. */
+export function viewsOf(doc: BoardDoc, nodeId: string): LiveNode[] {
+  const out: LiveNode[] = [];
+  const seen = new Set<string>([nodeId]);
+  const walk = (id: string) => {
+    for (const n of outputsOf(doc, id)) {
+      if (seen.has(n.id)) continue;
+      seen.add(n.id);
+      if (isLive(n)) out.push(n);
+      else walk(n.id);
+    }
+  };
+  walk(nodeId);
   return out;
 }
 
@@ -85,23 +197,79 @@ export function queryNodeOf(doc: BoardDoc, queryId: string): QueryNode | undefin
 }
 
 /**
- * After an edge between `a` and `b` was added: when it joins a query node and
- * a view node, the view keeps only that query node as its source.
+ * After an edge was added: when it carries rows into a view or a filter, that node keeps it as its
+ * only input. A map keeps its other inputs; the new one becomes a layer when the map has a first input.
  */
 export function keepOneSource(draft: BoardDoc, edgeId: string) {
   const e = draft.edges[edgeId];
-  if (!e) return;
-  const a = draft.nodes[e.from];
-  const b = draft.nodes[e.to];
-  let view: string | undefined;
-  if (isQueryNode(a) && isLive(b)) view = b.id;
-  else if (isQueryNode(b) && isLive(a)) view = a.id;
-  if (!view) return;
+  const f = e ? flowOf(draft.nodes[e.from], draft.nodes[e.to]) : null;
+  if (!f) return;
+  const down = f[1].id;
+  if (isMapNode(f[1])) return;
   for (const [id, other] of Object.entries(draft.edges)) {
-    if (id === edgeId || (other.from !== view && other.to !== view)) continue;
-    const far = draft.nodes[other.from === view ? other.to : other.from];
-    if (isQueryNode(far)) delete draft.edges[id];
+    if (id === edgeId || (other.from !== down && other.to !== down)) continue;
+    const g = flowOf(draft.nodes[other.from], draft.nodes[other.to]);
+    if (g?.[1].id === down && isSource(g[0])) delete draft.edges[id];
   }
+}
+
+/** After an edge into a map was added: a config for its source when the map already had a first input, so it stays a layer. */
+export function adoptLayer(draft: BoardDoc, edgeId: string) {
+  const e = draft.edges[edgeId];
+  const f = e ? flowOf(draft.nodes[e.from], draft.nodes[e.to]) : null;
+  if (!f || !isMapNode(f[1])) return;
+  const map = f[1];
+  const source = f[0].id;
+  const layers = layerSources(map);
+  if (layers.has(source)) return;
+  const others = Object.values(draft.edges).some((o) => {
+    if (o.id === edgeId) return false;
+    const g = flowOf(draft.nodes[o.from], draft.nodes[o.to]);
+    return !!g && g[1].id === map.id && g[0].id !== source && !layers.has(g[0].id);
+  });
+  if (!others) return;
+  const spec = map.view.spec as { layers?: unknown[] };
+  if ((spec.layers?.length ?? 0) >= MAX_LAYERS) return;
+  map.view = { ...map.view, spec: { ...spec, layers: [...(spec.layers ?? []), { source }] } };
+}
+
+/** Drops layer configs of maps whose source no longer feeds them; returns how many maps changed. */
+export function pruneLayers(draft: BoardDoc): number {
+  let maps: LiveNode[] | null = null;
+  for (const n of Object.values(draft.nodes)) {
+    if (!isMapNode(n)) continue;
+    const layers = (n.view.spec as { layers?: unknown }).layers;
+    if (!Array.isArray(layers) || !layers.length) continue;
+    maps ??= [];
+    maps.push(n);
+  }
+  if (!maps) return 0;
+  const ups = new Map<string, Set<string>>();
+  for (const e of Object.values(draft.edges)) {
+    const f = flowOf(draft.nodes[e.from], draft.nodes[e.to]);
+    if (!f || !isMapNode(f[1])) continue;
+    const set = ups.get(f[1].id) ?? new Set();
+    set.add(f[0].id);
+    ups.set(f[1].id, set);
+  }
+  let changed = 0;
+  for (const n of maps) {
+    const layers = (n.view.spec as { layers: { source?: unknown }[] }).layers;
+    const kept = layers.filter((l) => typeof l?.source === "string" && ups.get(n.id)?.has(l.source));
+    if (kept.length === layers.length) continue;
+    n.view = { ...n.view, spec: { ...n.view.spec, layers: kept } };
+    changed++;
+  }
+  return changed;
+}
+
+/** Moves map layer configs keyed by `from` to `to`, when a node takes its place as the input. */
+export function renameLayerSource(draft: BoardDoc, mapId: string, from: string, to: string) {
+  const n = draft.nodes[mapId];
+  if (!isMapNode(n)) return;
+  const layers = (n.view.spec as { layers?: { source?: unknown }[] }).layers;
+  if (!Array.isArray(layers) || !layers.some((l) => l?.source === from)) return;
+  n.view = { ...n.view, spec: { ...n.view.spec, layers: layers.map((l) => (l?.source === from ? { ...l, source: to } : l)) } };
 }
 
 export const isExpanded = (n: BoardNode) => n.kind === "query" && n.spec.expanded === true;

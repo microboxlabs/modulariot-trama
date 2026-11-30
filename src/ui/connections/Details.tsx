@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { localServer, type ActivityEvent, type Connection, type ConnectionTest, type Credential, type Problem, type Subject } from "../../dashboard/server";
 import { kindOf, sendsPlaintext, typeOf } from "../../connections/registry";
-import { ago, eventLine, poolLine, problemLine, problemText, STAGE_LABEL, STATUS_LABEL, testLine } from "../../connections/format";
+import { ago, eventLine, poolLine, problemLine, problemText, SESSION_LABEL, STAGE_LABEL, STATUS_LABEL, testLine } from "../../connections/format";
 import { Operations } from "../Operations";
 import { message } from "./CredentialForm";
 import { CopyIcon, KindMark, OriginBadge, ServiceMark, StatusIcon, type StatusTone } from "./marks";
@@ -103,6 +103,12 @@ export function Activity({ subject, id, version }: { subject: Subject; id: strin
       ))}
     </ol>
   );
+}
+
+function lastUseText(h: Connection["health"]): string {
+  if (!h.lastUsedAt) return "nunca";
+  const board = h.lastUsedBoard ? ` en ${h.lastUsedBoard}` : "";
+  return `${ago(h.lastUsedAt)} · ${h.lastUsedBy}${board}`;
 }
 
 function stateLabel(status: StatusTone) {
@@ -236,7 +242,7 @@ export function ConnectionDetail({
             </div>
             <div className="field-pair">
               <dt>Último uso</dt>
-              <dd>{h.lastUsedAt ? `${ago(h.lastUsedAt)} · ${h.lastUsedBy}${h.lastUsedBoard ? ` en ${h.lastUsedBoard}` : ""}` : "nunca"}</dd>
+              <dd>{lastUseText(h)}</dd>
             </div>
             <div className="field-pair">
               <dt>Consultas</dt>
@@ -263,6 +269,66 @@ export function ConnectionDetail({
         <h4>Actividad</h4>
         <Activity subject="connection" id={c.id} version={version} />
       </section>
+    </div>
+  );
+}
+
+/** The ModularIoT connection: the session and its organisation; nothing to fill in. */
+export function PlatformDetail({ connection: c, onSignIn }: Readonly<{ connection: Connection; onSignIn?: () => void }>) {
+  const session = c.session!;
+  const signedIn = session.state === "signed_in";
+  const status: StatusTone = signedIn ? c.status : "missing_credential";
+  const h = c.health;
+  return (
+    <div className="detail" aria-label={c.name}>
+      <header className="detail-head">
+        <ServiceMark type="MODULARIOT" size={40} />
+        <div className="detail-title">
+          <h3>{c.name}</h3>
+          <div className="app-sub">{signedIn ? `Organización ${session.organizationName ?? session.organization}` : "Datos de tu organización"}</div>
+        </div>
+        <div className="detail-state">
+          <StatusIcon status={status} label={SESSION_LABEL[session.state]} />
+          <span className={`state-label s-${status}`}>{SESSION_LABEL[session.state]}</span>
+        </div>
+      </header>
+      {!signedIn && (
+        <div className="conn-buttons">
+          <button className="primary small" onClick={onSignIn} disabled={!onSignIn}>
+            Iniciar sesión
+          </button>
+        </div>
+      )}
+      <p className="conn-hint">Las consultas leen la organización activa con tu sesión. Al cambiar de organización en tu cuenta, las vistas leen la nueva.</p>
+      <div className="detail-cols">
+        <section aria-label="Datos">
+          <h4>Datos</h4>
+          <dl className="fields">
+            <div className="field-pair">
+              <dt>Organización</dt>
+              <dd>{signedIn ? (session.organizationName ?? session.organization) : "—"}</dd>
+            </div>
+            <div className="field-pair">
+              <dt>Dirección</dt>
+              <dd className="mono">{c.target || "—"}</dd>
+            </div>
+          </dl>
+        </section>
+        <section aria-label="Uso">
+          <h4>Uso</h4>
+          <dl className="fields">
+            <div className="field-pair">
+              <dt>Último uso</dt>
+              <dd>{lastUseText(h)}</dd>
+            </div>
+            <div className="field-pair">
+              <dt>Consultas</dt>
+              <dd>{h.useCount.toLocaleString("es")}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+      {h.lastError && <ErrorBox problem={h.lastError} where={c.name} />}
     </div>
   );
 }

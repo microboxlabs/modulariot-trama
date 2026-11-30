@@ -65,7 +65,7 @@ fn board() -> BoardRef {
 }
 
 fn sql(conn: &str, statement: &str) -> Query {
-    Query { connection_id: conn.into(), kind: "SQL".into(), statement: Some(statement.into()), path: None, parameters: vec![], title: Some("Lecturas".into()) }
+    Query { connection_id: conn.into(), kind: "SQL".into(), statement: Some(statement.into()), path: None, rows: None, paging: None, parameters: vec![], title: Some("Lecturas".into()), scope: None }
 }
 
 fn watch_query(key: &str, query: &Query, visible: bool, paused: bool) -> WatchRequest {
@@ -80,7 +80,7 @@ fn rows(u: &Update) -> usize {
 
 fn store(dir: &Path) -> Arc<Dashboard> {
     std::fs::create_dir_all(dir.join("store")).unwrap();
-    Arc::new(Dashboard { local: Local::for_test(dir.join("store"), "k".repeat(44)) })
+    Arc::new(Dashboard { local: Local::for_test(dir.join("store"), "k".repeat(44)), ..Default::default() })
 }
 
 fn connection(state: &Dashboard, kind: &str, settings: Value, credential: CredentialChange) -> String {
@@ -736,5 +736,61 @@ async fn a_lookup_binds_the_key_once_and_reuses_a_recent_answer() {
     assert_eq!(activity.iter().filter(|e| e.by == "Nodo vivo").count(), 2, "{activity:?}");
     assert!(lookups.0.lock().unwrap().is_empty());
     drop(poller);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[derive(Default)]
+struct OrgSource(Mutex<Option<String>>);
+
+impl Source for OrgSource {
+    fn run(&self, query: &Query, _: &BoardRef, _: dashboard_core::RunLimits) -> RunFuture {
+        let scope = query.scope.clone();
+        Box::pin(async move {
+            Ok(trama_board::live::Reading { columns: vec!["org".into()], rows: vec![json!({ "org": scope }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false })
+        })
+    }
+
+    fn scope(&self, connection_id: &str) -> trama_board::live::Scope {
+        if connection_id == "modulariot" {
+            trama_board::live::Scope::Organization(self.0.lock().unwrap().clone())
+        } else {
+            trama_board::live::Scope::Shared
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn organisation_queries_run_read_and_cache_only_under_the_active_organisation() {
+    let dir = temp("org");
+    let source = Arc::new(OrgSource::default());
+    *source.0.lock().unwrap() = Some("norte".into());
+    let sink = Arc::new(Collect::default());
+    let cache = || Cache::new(dir.join("cache"), 1 << 20, 10);
+    let poller = Poller::new(tokio::runtime::Handle::current(), source.clone(), sink.clone(), cache(), 1);
+    let q = Query { connection_id: "modulariot".into(), kind: "HTTP_GET".into(), statement: None, path: Some("control-tower/map/positions".into()), rows: None, paging: None, parameters: vec![], title: None, scope: Some("forged".into()) };
+    let key = |org: &str| format!(r#"["modulariot","HTTP_GET","control-tower/map/positions",[],{{"org":"{org}"}}]"#);
+
+    poller.watch(many(&[(&key("norte"), &q), (&key("sur"), &q), (r#"["modulariot","HTTP_GET","x",[]]"#, &q)], None)).unwrap();
+    let u = sink.until(0, "the norte rows", |u| u.status == Status::Vivo && rows(u) == 1).await;
+    assert_eq!(u.key, key("norte"));
+    assert_eq!(u.reading.unwrap().rows[0]["org"], json!("norte"), "the runtime's organisation, not the board's");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(sink.0.lock().unwrap().iter().all(|u| u.key == key("norte")), "keys naming another organisation or none are not watched");
+
+    *source.0.lock().unwrap() = Some("sur".into());
+    assert!(poller.read(&key("norte")).is_none(), "norte's rows are not read while sur is active");
+    poller.seed(&key("norte"), trama_board::live::Reading { columns: vec![], rows: vec![], at: trama_board::live::now(), row_count: 0, truncated: false });
+    let other = Poller::new(tokio::runtime::Handle::current(), source.clone(), sink.clone(), cache(), 1);
+    assert!(other.read(&key("norte")).is_none());
+    *source.0.lock().unwrap() = Some("norte".into());
+    let cached = other.read(&key("norte")).expect("the cache keeps norte's rows under norte's key");
+    assert_eq!(cached.reading.unwrap().rows[0]["org"], json!("norte"), "the refused seed did not overwrite the cache");
+
+    *source.0.lock().unwrap() = Some("sur".into());
+    let looked = other.lookup(q.clone(), board(), None).await.unwrap();
+    assert_eq!(looked.rows[0]["org"], json!("sur"));
+    *source.0.lock().unwrap() = None;
+    let signed_out = other.lookup(q.clone(), board(), None).await.unwrap();
+    assert_eq!(signed_out.rows[0]["org"], Value::Null, "the cached lookup of sur is not reused");
     let _ = std::fs::remove_dir_all(&dir);
 }

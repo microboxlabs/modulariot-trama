@@ -16,7 +16,7 @@ const IDLE_TRAVEL_S = 3;
 const IDLE_GAP_S = 0.6;
 const IDLE_SPREAD_S = 1;
 export const IDLE_PASS_S = IDLE_SPREAD_S + IDLE_GAP_S * (IDLE_DOTS - 1) + IDLE_TRAVEL_S;
-/** Idle passes stop this long after the last input, focus or new reading. */
+/** Idle passes stop this long after the last input or focus; a new reading sends a burst and does not extend them. */
 export const AWAKE_S = 60;
 const IDLE_FRAME_MS = 33;
 const HIGHLIGHT_S = 0.9;
@@ -95,6 +95,14 @@ function dot(ctx: CanvasRenderingContext2D, r: Route, t: number, reversed: boole
   ctx.arc(at.x, at.y, DOT_R * px, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = base;
+}
+
+/** Seconds the amber pulse of a legend change takes from the map to the filter it wrote to. */
+export const PULSE_S = 0.45;
+
+/** One amber dot at `k` in [0, 1) along an edge, for a change that just travelled it. */
+export function pulseDot(ctx: CanvasRenderingContext2D, r: Route, k: number, reversed: boolean, px: number, night: boolean) {
+  dot(ctx, r, 1 - (1 - k) * (1 - k), reversed, 1, px * 1.25, night);
 }
 
 /** Stable offset in [0, 1) so idle dots of different edges do not move in step. */

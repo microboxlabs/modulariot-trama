@@ -1,3 +1,4 @@
+import { isFilterNode } from "../board/filter";
 import { isLive, isQueryNode, queryText, timeoutOf, type BoardDoc, type BoardNode, type BoardQuery, type Rect } from "../board/document";
 import { kindOf } from "../board/kinds";
 import { queryTitle } from "../board/query";
@@ -58,6 +59,7 @@ const short = (s: string, max = 28) => (s.length > max ? `${s.slice(0, max - 1).
 /** The name the person reads on a node, for labels like «Serie». */
 export function nodeName(doc: BoardDoc, n: BoardNode): string {
   if (isQueryNode(n)) return short(queryTitle(doc.queries[n.queryId]));
+  if (isFilterNode(n)) return "Filtro";
   if (isLive(n)) {
     const label = typeof n.view.spec.label === "string" ? n.view.spec.label.trim() : "";
     return short(label || kindOf(n.view.kind)?.label || "Vista");
@@ -108,6 +110,7 @@ const draft = (kind: StepKind, label: string, done: string, fields: Partial<Draf
 function created(n: BoardNode, name: string): Draft {
   let what = "una nota";
   if (isQueryNode(n)) what = "una consulta";
+  else if (isFilterNode(n)) what = "un filtro";
   else if (isLive(n)) what = `«${name}»`;
   return draft("create", `añadiendo ${what}`, `añadió ${what}`, { nodeId: n.id, to: rectOf(n) });
 }
@@ -161,6 +164,7 @@ function changed(before: BoardDoc, after: BoardDoc, a: BoardNode, b: BoardNode):
   if (b.kind === "note" && textA !== textB) main = draft("text", `escribiendo en «${name}»`, `escribió en «${name}»`, { text: { from: textA, to: textB } });
   else if (isQueryNode(a) && isQueryNode(b)) main = queryChange(before.queries[a.queryId], after.queries[b.queryId], name);
   main ??= viewChange(a, b, name);
+  if (!main && isFilterNode(b) && !same(a.spec, b.spec)) main = draft("config", "ajustando el filtro", "ajustó el filtro", { pulse: true });
   if (!main) return geo ? { ...geo, nodeId: b.id } : null;
   return { ...main, nodeId: b.id, from: geo?.from ?? null, to: geo?.to ?? null, corner: geo?.corner ?? null };
 }

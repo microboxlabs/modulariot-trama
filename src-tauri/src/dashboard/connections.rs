@@ -2,6 +2,7 @@
 //! credential summary, its status, where it lives and who uses it.
 
 use super::client::{Actor, CredentialSummary, DashboardClient, DataSource, Error, ErrorKind};
+use super::platform::{SessionState, SessionView};
 use super::random_ref;
 use dashboard_core::{ConnectionTest, DataSourceKind, Health, PoolState, State, Subject};
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ pub struct Connection {
     /// Connections of its pool in this app; absent until the connection first runs a query.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool: Option<PoolState>,
+    /// The ModularIoT connection only: the session and its organisation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionView>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -99,7 +103,16 @@ pub fn compose(ds: DataSource, creds: &[CredentialSummary], health: &HashMap<Str
     let health = health.get(&ds.id).cloned().unwrap_or_default();
     let required = ds.kind.spec().credential_required;
     let status = if (ds.credential_ref.is_some() || required) && credential.is_none() { "missing_credential" } else { state_name(health.state) };
-    Connection { datasource: ds, credential, status, health, origin, pool }
+    Connection { datasource: ds, credential, status, health, origin, pool, session: None }
+}
+
+/// The ModularIoT connection, present when the app has a platform.
+fn platform_connection(client: &DashboardClient, health: &HashMap<String, Health>) -> Option<Connection> {
+    let session = client.platform_view()?;
+    let ds = dashboard_core::platform::datasource(&client.platform_target());
+    let health = health.get(&ds.id).cloned().unwrap_or_default();
+    let status = if session.state == SessionState::SignedIn { state_name(health.state) } else { "missing_credential" };
+    Some(Connection { datasource: ds, credential: None, status, health, origin: client.origin, pool: None, session: Some(session) })
 }
 
 pub fn list(client: &DashboardClient) -> Result<Vec<Connection>, Error> {
@@ -112,6 +125,7 @@ pub fn list(client: &DashboardClient) -> Result<Vec<Connection>, Error> {
             compose(ds, &creds, &health, client.origin, pool)
         })
         .collect();
+    out.extend(platform_connection(client, &health));
     out.sort_by_key(|c| c.datasource.name.to_lowercase());
     Ok(out)
 }

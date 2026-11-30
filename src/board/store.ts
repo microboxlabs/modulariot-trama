@@ -1,5 +1,6 @@
 import { applyPatches, enablePatches, produceWithPatches, type Patch } from "immer";
 import type { BoardDoc } from "./document";
+import { pruneLayers } from "./query";
 
 enablePatches();
 
@@ -19,7 +20,7 @@ type Listener = () => void;
 
 /**
  * Every edit to a board goes through `edit`, which records the change as
- * patches. Undo, autosave and (later) the agent and the server all consume
+ * patches and drops map layer configs whose edge is gone. Undo, autosave and (later) the agent and the server all consume
  * those same patches.
  */
 export class BoardStore {
@@ -56,7 +57,10 @@ export class BoardStore {
 
   edit(recipe: (draft: BoardDoc) => void, origin?: Origin): Patch[] {
     if (this.editsPaused) return [];
-    const [next, patches, inverse] = produceWithPatches(this.doc, recipe);
+    const [next, patches, inverse] = produceWithPatches(this.doc, (d) => {
+      recipe(d);
+      pruneLayers(d);
+    });
     if (patches.length === 0) return patches;
     this.doc = next;
     this.undoStack.push({ patches, inverse, origin });

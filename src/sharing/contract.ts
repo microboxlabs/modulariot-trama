@@ -43,6 +43,7 @@ export const ERRORS = {
   invalid_connection: 422,
   invalid_credential: 422,
   sqlite_not_publishable: 422,
+  platform_session_not_publishable: 422,
   connection_type_not_publishable: 422,
   ca_cert_not_publishable: 422,
   private_address: 422,

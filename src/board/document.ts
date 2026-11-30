@@ -17,6 +17,20 @@ export interface QueryParameter {
   value?: ParameterValue;
 }
 
+/**
+ * HTTP_GET on the ModularIoT connection: one run reads pages `first`, `first + 1`, … with `page` and `size`
+ * query parameters until a page has fewer than `pageSize` rows. At most MAX_PAGES pages; the rows and
+ * bytes of all pages count against the run's limits.
+ */
+export interface QueryPaging {
+  page: string;
+  size: string;
+  pageSize: number;
+  first?: number;
+}
+
+export const MAX_PAGES = 10;
+
 /** A query the board keeps with its own text. The connection is only a reference; no URL, credential or secret. */
 export interface BoardQuery {
   connectionId: string;
@@ -25,6 +39,9 @@ export interface BoardQuery {
   statement?: string;
   /** HTTP_GET only, relative to the connection URL. */
   path?: string;
+  /** HTTP_GET only: dot path to the rows in the answer. */
+  rows?: string;
+  paging?: QueryPaging;
   parameters: QueryParameter[];
   /** `timeoutSeconds`: the time limit of one run, DEFAULT_TIMEOUT_S when absent. */
   refresh: { everySeconds: number; timeoutSeconds?: number };
@@ -60,10 +77,20 @@ export const isQueryNode = (n: BoardNode | undefined): n is QueryNode => !!n && 
 /** The statement or path. */
 export const queryText = (q: Pick<BoardQuery, "kind" | "statement" | "path">): string => (q.kind === "SQL" ? q.statement : q.path) ?? "";
 
-/** Same connection, text and parameters (in binding order), same key: one run serves every node and board that has it. */
-export function queryKey(q: Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters"> & Partial<BoardQuery>): string {
+/** The connection whose queries read the active ModularIoT organisation; their keys name it. */
+export const ORGANIZATION_SCOPED = "modulariot";
+
+/**
+ * Same connection, text and parameters (in binding order), same key: one run serves every node and board that has it.
+ * A query on the ModularIoT connection also names `organization`, so two organisations never share rows.
+ */
+export function queryKey(q: Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters"> & Partial<BoardQuery>, organization: string | null = null): string {
   const params = q.parameters.map((p) => [p.name, p.type, !!p.required, p.value ?? null]);
-  return JSON.stringify([q.connectionId, q.kind, queryText(q).trim(), params]);
+  const key: unknown[] = [q.connectionId, q.kind, queryText(q).trim(), params];
+  if (q.rows) key.push({ rows: q.rows });
+  if (q.paging) key.push({ paging: q.paging });
+  if (q.connectionId === ORGANIZATION_SCOPED) key.push({ org: organization });
+  return JSON.stringify(key);
 }
 
 export const MIN_REFRESH_S = 10;

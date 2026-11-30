@@ -1,5 +1,7 @@
+import type { DetailField } from "./fields";
 import type { z } from "zod";
 import type { Reading } from "../../live/data";
+import type { LayerFeed } from "./geo/layer";
 
 export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "end" | "lat" | "lon" | "heading" | "name";
 
@@ -55,8 +57,10 @@ export type NodeAction =
   | { kind: "attach_row"; column: string; key: string }
   | { kind: "open_connections" }
   | { kind: "menu"; items: { label: string; action: NodeAction | null; hint?: string }[] }
-  /** Open the detail card of a mark, or close it with null. */
-  | { kind: "detail"; key: string | null }
+  /** Open the detail card of a mark, or close it with null; `frame` also brings a moved tiled map back to follow the view. */
+  | { kind: "detail"; key: string | null; frame?: boolean }
+  /** The view changed what it frames: a tiled map the person moved follows it again. */
+  | { kind: "reframe" }
   /** A list card of overlapping marks to choose one from. */
   | { kind: "pick"; keys: string[] };
 
@@ -67,6 +71,17 @@ export interface DetailRow {
   /** Full text, such as the absolute time of a relative one. */
   title?: string;
   color?: string;
+}
+
+/** A mark that matches a search, with what its result line shows. */
+export interface SearchHit {
+  key: string;
+  title: string;
+  state: { label: string; color: string } | null;
+  /** The cell that matched when it is not the title, such as "conductor: Ana". */
+  match?: string;
+  /** The data layer the mark is in, when it is not the view's own rows. */
+  layer?: string;
 }
 
 /** What a detail card shows of one mark. */
@@ -80,6 +95,8 @@ export interface DetailCard {
   actions: { label: string; action: NodeAction | null; hint?: string }[];
   /** Another query of the board to run for this mark with its key as the parameter. */
   lookup: { query: string; parameter: string } | null;
+  /** Labels and formats of columns, for the lookup's row too. */
+  fields?: readonly DetailField[];
 }
 
 /**
@@ -116,6 +133,11 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   sample(step?: number): { reading: Reading; spec: S };
   /** Builds the drawing model from the next reading, keeping what it can of `prev` so changes animate. */
   update(prev: M | null, next: Reading, spec: S, t: number): M;
+  /**
+   * The model to keep when the spec changed but the kind did not, so what the person set (camera, selection)
+   * stays; null to start over. Without it every spec change starts over.
+   */
+  carry?(model: M, prev: S, next: S): M | null;
   /** Draws the model; returns true while it is still animating. */
   draw(ctx: CanvasRenderingContext2D, model: M, spec: S, frame: Frame): boolean;
   /** Key of what is under the pointer (a point, a value), or null; the view redraws when it changes. */
@@ -126,12 +148,18 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   scroll?(model: M, spec: S, frame: Frame, dy: number): boolean;
   /** West, south, east and north of what a tiled map under the node should show, or null to leave it. */
   camera?(model: M): [number, number, number, number] | null;
+  /** The selected mark and its longitude and latitude, for a tiled map to keep it in view. */
+  selected?(model: M): { key: string; at: [number, number] } | null;
   /** One line of text describing what the node shows, for the agent and assistive tech. */
   summary(model: M, spec: S): string;
   /** Marks mark `key` as selected, or clears the selection with null. */
   select?(model: M, spec: S, key: string | null): void;
   /** What the detail card of mark `key` shows; null when the model never had it. `now` is epoch ms. */
   detail?(model: M, spec: S, key: string, o: { edit: boolean; now: number }): DetailCard | null;
+  /** Marks whose text contains `q`, ignoring case and accents, best first; at most `max`. */
+  search?(model: M, spec: S, q: string, max?: number): SearchHit[];
   /** Where mark `key` was drawn in the last frame, in frame units; null when it was not drawn. */
   anchor?(model: M, key: string): { x: number; y: number } | null;
+  /** The rows of the node's other inputs, for kinds that draw them as layers (maps). */
+  layers?(model: M, spec: S, feeds: LayerFeed[]): void;
 }

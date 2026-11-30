@@ -4,6 +4,13 @@ import { noteLines, PAD_TOP, PAD_X, LINE_H, FONT_PX } from "../../board/paint";
 import { drawQueryNode, READABLE_K } from "../../board/querynode";
 import { emptyQuery } from "../../board/query";
 import { THEME } from "../../theme";
+import { FILTER_SIZE, type FilterSpec } from "../../board/filter";
+import { drawFilterNode } from "../../board/filternode";
+import { platformConfigured } from "../../platform/config";
+import { geoTemplate, GEO_TEMPLATE_ID } from "../../platform/template";
+import { platformAnswer, shape } from "../../dashboard/simulatedPlatform";
+import type { Reading } from "../../live/data";
+import { isLive } from "../../board/document";
 
 /** One thing the palette can add: a view kind, a note or a query node alone. */
 export interface PaletteEntry {
@@ -26,6 +33,7 @@ export interface PaletteEntry {
 
 export const NOTE_ID = "note";
 export const QUERY_ID = "query";
+export const FILTER_ID = "filter";
 
 const SAMPLE_NOTE = "Revisar la carga de la sala 3 antes del turno de noche";
 
@@ -45,6 +53,30 @@ function drawQuery(ctx: CanvasRenderingContext2D, scale: number) {
   });
 }
 
+const FILTER_SAMPLE: FilterSpec = { conditions: [{ op: "contains", column: "unidad", value: "C-2", label: "Unidad" }, { op: "state", states: ["critico", "aviso"] }], text: "" };
+let filterStep = 0;
+
+/** A filter node over the map's sample rows; its count moves with the sample. */
+function drawFilter(ctx: CanvasRenderingContext2D, area: { w: number; h: number }): boolean {
+  const size = FILTER_SIZE;
+  const scale = Math.min((area.w - 24) / size.w, (area.h - 20) / size.h);
+  ctx.translate((area.w - size.w * scale) / 2, (area.h - size.h * scale) / 2);
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  ctx.roundRect(0, 0, size.w, size.h, 12);
+  ctx.fillStyle = THEME.card;
+  ctx.fill();
+  ctx.lineWidth = 1 / scale;
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.14)`;
+  ctx.stroke();
+  const received = 480 + (filterStep % 5) * 3;
+  const kept = 6 + ((filterStep * 7) % 5);
+  const rows = (n: number) => Array.from({ length: n }, () => ({}));
+  const input = { columns: [], rows: rows(received), at: "", rowCount: received, truncated: false };
+  drawFilterNode(ctx, { ...size, px: 1 / scale, k: 1, spec: FILTER_SAMPLE, input, root: input, output: { ...input, rows: rows(kept), rowCount: kept }, status: "vivo", unbound: false, chips: true });
+  return false;
+}
+
 interface Sample {
   model: unknown;
   spec: Record<string, unknown>;
@@ -53,40 +85,42 @@ interface Sample {
 
 const samples = new Map<string, Sample>();
 
-/** One model per kind, built from its sample on first use. */
-function sampleOf(k: AnyKind): Sample {
-  let m = samples.get(k.id);
+type SampleOf = (step: number) => { reading: Reading; spec: Record<string, unknown> };
+
+/** One model per kind (or template), built from its sample on first use. */
+function sampleOf(k: AnyKind, id = k.id, sample: SampleOf = k.sample): Sample {
+  let m = samples.get(id);
   if (!m) {
-    const { reading, spec } = k.sample(0);
+    const { reading, spec } = sample(0);
     const parsed = parseSpec(k.id, spec);
     const s = "spec" in parsed ? parsed.spec : spec;
     m = { model: k.update(null, reading, s, -Infinity), spec: s, step: 0 };
-    samples.set(k.id, m);
+    samples.set(id, m);
   }
   return m;
 }
 
 /** Feeds the kind's next sample reading at `t` seconds, so the preview moves like a live view. */
-function advanceKind(info: AnyInfo, t: number) {
+function advanceKind(info: AnyInfo, t: number, id = info.id, sample?: SampleOf) {
   const k = implOf(info.id);
   if (!k) return;
-  const m = sampleOf(k);
+  const m = sampleOf(k, id, sample);
   m.step++;
-  m.model = k.update(m.model, k.sample(m.step).reading, m.spec, t);
+  m.model = k.update(m.model, (sample ?? k.sample)(m.step).reading, m.spec, t);
 }
 
 /** Width in world units a view preview is laid out at; the preview scales it to the card. */
 const PREVIEW_WORLD_W = 300;
 
 /** Draws the sample filling a `w` × `h` preview; with `t` it animates and returns true while it moves. */
-function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }): boolean {
+function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }, id = info.id, sample?: SampleOf): boolean {
   const k = implOf(info.id);
   if (!k) {
     ctx.fillStyle = `rgba(${THEME.strokeRgb},0.06)`;
     for (let i = 0; i < 3; i++) ctx.fillRect(14, 16 + i * (area.h - 32) / 3, (area.w - 28) * (0.8 - i * 0.2), (area.h - 32) / 6);
     return false;
   }
-  const { model, spec } = sampleOf(k);
+  const { model, spec } = sampleOf(k, id, sample);
   const scale = area.w / PREVIEW_WORLD_W;
   const w = PREVIEW_WORLD_W;
   const h = area.h / scale;
@@ -95,8 +129,37 @@ function drawKind(info: AnyInfo, ctx: CanvasRenderingContext2D, area: { w: numbe
   return k.draw(ctx, model, spec, frame);
 }
 
+const mapKind = KINDS.find((k) => k.id === "map");
+
+const GEO_START = Date.parse("2026-11-30T12:00:00Z");
+
+/** The template's map over the simulated platform's fleet. */
+const geoSample: SampleOf = (step) => {
+  const rows = shape(platformAnswer(["control-tower", "map", "positions"], GEO_START + step * 10_000));
+  const reading = { columns: [...new Set(rows.flatMap((r) => Object.keys(r)))], rows, at: new Date(GEO_START).toISOString(), rowCount: rows.length, truncated: false } as Reading;
+  const map = geoTemplate(0, 0, 0).nodes.filter(isLive).find((n) => n.view.kind === "map");
+  return { reading, spec: { ...map?.view.spec, label: "", trail: 0 } };
+};
+
+/** Ready-made groups of nodes; only in a build with a ModularIoT platform. */
+const TEMPLATES: PaletteEntry[] = platformConfigured() && mapKind
+  ? [{
+      id: GEO_TEMPLATE_ID,
+      label: "Vista geográfica",
+      description: "La flota de tu organización en un mapa, con la ficha de cada unidad y una tabla",
+      category: "Plantillas",
+      keywords: "flota mapa geográfica posiciones plantilla organización",
+      view: false,
+      size: mapKind.size,
+      fill: (ctx, area, t) => drawKind(mapKind, ctx, area, t, GEO_TEMPLATE_ID, geoSample),
+      advance: (t) => advanceKind(mapKind, t, GEO_TEMPLATE_ID, geoSample),
+    }]
+  : [];
+
 export const PALETTE: PaletteEntry[] = [
+  ...TEMPLATES,
   { id: QUERY_ID, label: "Consulta", description: "Una consulta sola, sin vista", category: "Consulta", keywords: "sql query consulta datos", view: false, size: { w: 280, h: 56 }, draw: drawQuery },
+  { id: FILTER_ID, label: "Filtro", description: "Deja pasar a las vistas solo las filas que cumplen sus condiciones", category: "Consulta", keywords: "filtro filtrar buscar patente condición", view: false, size: FILTER_SIZE, fill: drawFilter, advance: () => filterStep++ },
   ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, fill: (ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }) => drawKind(k, ctx, area, t), advance: (t: number) => advanceKind(k, t) })),
   { id: NOTE_ID, label: "Nota", description: "Texto libre en una tarjeta", category: "Texto", keywords: "nota texto note", view: false, size: { w: 220, h: 140 }, draw: drawNote },
 ];

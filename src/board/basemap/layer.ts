@@ -3,6 +3,7 @@ import type { MapSpec } from "../kinds/map.info";
 import type { Underlay } from "../kinds/types";
 import type { LiveEntry } from "../live";
 import { nextExpiry, plan, type Seen } from "./budget";
+import { revealCenter, sessionCameras, type Cameras } from "./camera";
 import { CONGESTION, styleUrl, TRAFFIC_SOURCE } from "./styles";
 import { scrub } from "./token";
 
@@ -32,6 +33,7 @@ interface Item {
   style: string | null;
   traffic: boolean;
   camera: Camera | null;
+  selected: { key: string; at: [number, number] } | null;
   body: Box;
   wanted: boolean;
   away?: NonNullable<Seen["away"]>;
@@ -41,6 +43,9 @@ interface Live {
   id: string;
   el: HTMLDivElement;
   chip: HTMLDivElement;
+  /** Holds the "Reencuadrar" button, placed over the node by the board's overlay. */
+  controls: HTMLDivElement | null;
+  reframe: HTMLButtonElement | null;
   map: GlMap;
   ready: boolean;
   /** The current style finished loading, so layers can be added. */
@@ -54,8 +59,9 @@ interface Live {
   body: Box;
   /** Camera last fitted, as text; empty to fit again. */
   fitted: string;
-  /** False after the person moved the map, until it is released. */
-  follow: boolean;
+  /** The next fit animates even though `fitted` is empty. */
+  ease: boolean;
+  selKey: string | null;
   shown: boolean;
 }
 
@@ -67,6 +73,10 @@ export interface CommitView {
 }
 
 const night = () => document.documentElement.dataset.theme === "night";
+
+const HINT = "Clic para explorar el mapa";
+/** Someone explored a map in this session, so the hint stays away. */
+let explored = false;
 
 /**
  * Mapbox GL maps under the board canvas, one per map node that asks for tiles,
@@ -95,6 +105,8 @@ export class BasemapLayer {
     private readonly onChange: (now: boolean) => void,
     private readonly onPointer: (client: { x: number; y: number } | null) => void,
     private readonly onClick: (client: { x: number; y: number }) => void = () => {},
+    private readonly controls: HTMLElement | null = null,
+    private readonly cameras: Cameras = sessionCameras,
   ) {}
 
   setToken(token: string | null) {
@@ -113,7 +125,8 @@ export class BasemapLayer {
     if (!style) away = "schematic";
     else if (!shown) away = "far";
     const camera = entry.model ? (entry.kind?.camera?.(entry.model) ?? null) : null;
-    this.frame.set(id, { style, traffic: spec.traffic, camera, body, wanted: !!style && shown && !!this.token, away });
+    const selected = entry.model ? (entry.kind?.selected?.(entry.model) ?? null) : null;
+    this.frame.set(id, { style, traffic: spec.traffic, camera, selected, body, wanted: !!style && shown && !!this.token, away });
     if (!style || !shown) return undefined;
     if (!this.token) return { kind: "no_token" };
     const live = this.alive.get(id);
@@ -122,7 +135,7 @@ export class BasemapLayer {
     return {
       kind: "tiles",
       box: body,
-      follow: live.follow,
+      follow: this.cameras.follows(id),
       project: ([lon, lat]) => {
         const p = live.map.project([lon, lat]);
         return [body.x + (p.x * body.w) / live.cw, body.y + (p.y * body.h) / live.ch];
@@ -175,14 +188,19 @@ export class BasemapLayer {
     this.release();
     this.active = id;
     live.el.classList.add("active");
+    live.controls?.classList.add("active");
     live.chip.textContent = "Explorando el mapa · Esc para soltar";
+    if (!explored) {
+      explored = true;
+      for (const l of this.alive.values()) l.controls?.classList.add("explored");
+    }
     this.canvas.style.pointerEvents = "none";
     this.handlers(live.map, true);
     const ac = new AbortController();
     this.offActive = ac;
     const opts = { capture: true, signal: ac.signal };
     const outside = (e: Event) => {
-      if (!(e.target instanceof Node) || !live.el.contains(e.target)) this.release();
+      if (!(e.target instanceof Node) || !(live.el.contains(e.target) || live.controls?.contains(e.target))) this.release();
     };
     window.addEventListener("pointerdown", outside, opts);
     window.addEventListener("wheel", outside, { ...opts, passive: true });
@@ -206,10 +224,9 @@ export class BasemapLayer {
     const live = this.alive.get(id);
     if (live) {
       live.el.classList.remove("active");
-      live.chip.textContent = "Clic para explorar el mapa";
+      live.controls?.classList.remove("active");
+      live.chip.textContent = HINT;
       this.handlers(live.map, false);
-      live.follow = true;
-      live.fitted = "";
     }
     this.onPointer(null);
     this.onChange(false);
@@ -252,14 +269,18 @@ export class BasemapLayer {
     holder.className = "basemap-map";
     const chip = document.createElement("div");
     chip.className = "basemap-chip";
-    chip.textContent = "Clic para explorar el mapa";
-    el.append(holder, chip);
+    chip.textContent = HINT;
+    el.append(holder);
     const cw = Math.max(1, Math.round(item.body.w * v.k));
     const ch = Math.max(1, Math.round(item.body.h * v.k));
     el.style.width = `${cw}px`;
     el.style.height = `${ch}px`;
     el.style.visibility = "hidden";
     this.host.append(el);
+    const remembered = this.cameras.recall(id, v.k);
+    let start: Partial<ConstructorParameters<Gl["Map"]>[0]> = { center: [0, 0], zoom: 1 };
+    if (remembered) start = { center: remembered.center, zoom: remembered.zoom };
+    else if (item.camera) start = { bounds: bounds(item.camera), fitBoundsOptions: { padding: pad(cw, ch), maxZoom: 16 } };
     const map = new gl.Map({
       container: holder,
       style: item.style!,
@@ -281,10 +302,12 @@ export class BasemapLayer {
       boxZoom: false,
       pitchWithRotate: false,
       maxPitch: 0,
-      ...(item.camera ? { bounds: bounds(item.camera), fitBoundsOptions: { padding: pad(cw, ch), maxZoom: 16 } } : { center: [0, 0] as [number, number], zoom: 1 }),
+      ...start,
     });
     map.addControl(new gl.AttributionControl({ compact: false }), "bottom-right");
-    const live: Live = { id, el, chip, map, ready: false, styled: false, style: item.style!, traffic: item.traffic, cw, ch, k0: v.k, body: item.body, fitted: item.camera ? key(item.camera) : "", follow: true, shown: false };
+    const live: Live = { id, el, chip, controls: null, reframe: null, map, ready: false, styled: false, style: item.style!, traffic: item.traffic, cw, ch, k0: v.k, body: item.body, fitted: item.camera && !remembered ? key(item.camera) : "", ease: false, selKey: null, shown: false };
+    this.addReframe(live);
+    (live.controls ?? el).append(chip);
     map.on("load", () => {
       live.ready = true;
       this.onChange(false);
@@ -297,10 +320,15 @@ export class BasemapLayer {
       if (!this.quiet && live.shown) this.onChange(true);
     });
     const byPerson = (e: MapEventOf<"dragstart"> | MapEventOf<"zoomstart">) => {
-      if (e.originalEvent) live.follow = false;
+      if (!e.originalEvent) return;
+      this.remember(live);
+      this.showReframe(live);
     };
     map.on("dragstart", byPerson);
     map.on("zoomstart", byPerson);
+    map.on("moveend", () => {
+      if (!this.cameras.follows(id)) this.remember(live);
+    });
     map.on("error", (e) => console.warn("Mapbox:", scrub(String((e.error as Error | undefined)?.message ?? "error"))));
     this.alive.set(id, live);
   }
@@ -312,6 +340,49 @@ export class BasemapLayer {
     this.alive.delete(id);
     live.map.remove();
     live.el.remove();
+    live.controls?.remove();
+  }
+
+  private remember(live: Live) {
+    const c = live.map.getCenter();
+    this.cameras.remember(live.id, { center: [c.lng, c.lat], zoom: live.map.getZoom() }, live.k0);
+  }
+
+  private addReframe(live: Live) {
+    if (!this.controls) return;
+    const box = document.createElement("div");
+    box.className = explored ? "map-reframe explored" : "map-reframe";
+    box.dataset.node = live.id;
+    box.dataset.minK = String(REFRAME_MIN_K);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "map-reframe-button";
+    button.title = "Reencuadrar";
+    button.setAttribute("aria-label", "Reencuadrar");
+    button.hidden = true;
+    button.innerHTML = REFRAME_ICON;
+    button.addEventListener("pointerdown", (e) => e.stopPropagation());
+    button.addEventListener("click", () => this.refit(live.id));
+    box.append(button);
+    this.controls.append(box);
+    live.controls = box;
+    live.reframe = button;
+  }
+
+  private showReframe(live: Live) {
+    const on = live.shown && !this.cameras.follows(live.id);
+    if (live.reframe?.hidden === on) live.reframe.hidden = !on;
+  }
+
+  /** Goes back to the fitted view that follows the data. */
+  refit(id: string) {
+    this.cameras.reframe(id);
+    const live = this.alive.get(id);
+    if (!live) return;
+    live.fitted = "";
+    live.ease = true;
+    this.showReframe(live);
+    this.onChange(false);
   }
 
   private applyTraffic(live: Live) {
@@ -360,19 +431,40 @@ export class BasemapLayer {
     const sy = h / live.ch;
     const scale = Math.abs(sx - 1) > 1e-3 || Math.abs(sy - 1) > 1e-3 ? ` scale(${sx}, ${sy})` : "";
     live.el.style.transform = `translate(${x}px, ${y}px)${scale}`;
-    live.el.classList.toggle("hover", v.hovered === live.id && this.active !== live.id);
+    const hover = v.hovered === live.id && this.active !== live.id;
+    live.el.classList.toggle("hover", hover);
+    live.controls?.classList.toggle("hover", hover);
     if (live.ready && !live.shown) {
       live.shown = true;
       live.el.style.visibility = "visible";
       this.onChange(false);
     }
-    if (live.ready && live.follow && item.camera) this.follow(live, item.camera, v.reduced);
+    this.showReframe(live);
+    if (!live.ready) return;
+    if (this.cameras.follows(live.id)) {
+      live.selKey = item.selected?.key ?? null;
+      if (item.camera) this.follow(live, item.camera, v.reduced);
+    } else this.reveal(live, item.selected, v.reduced);
+  }
+
+  /** Pans a moved map to a newly selected unit when it is out of view, keeping the zoom. */
+  private reveal(live: Live, selected: Item["selected"], reduced: boolean) {
+    const k = selected?.key ?? null;
+    if (k === live.selKey) return;
+    live.selKey = k;
+    if (!selected) return;
+    const b = live.map.getBounds();
+    if (!b) return;
+    const center = revealCenter([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], selected.at);
+    if (center) live.map.easeTo({ center, duration: reduced ? 0 : FOLLOW_S * 1000 });
   }
 
   private hide(live: Live) {
+    live.controls?.classList.remove("hover");
     if (!live.shown) return;
     live.shown = false;
     live.el.style.visibility = "hidden";
+    this.showReframe(live);
   }
 
   private syncLayers(live: Live, item: Item) {
@@ -389,7 +481,8 @@ export class BasemapLayer {
 
   private follow(live: Live, camera: Camera, reduced: boolean) {
     if (key(camera) === live.fitted) return;
-    const first = live.fitted === "";
+    const first = live.fitted === "" && !live.ease;
+    live.ease = false;
     live.fitted = key(camera);
     live.map.fitBounds(bounds(camera), { padding: pad(live.cw, live.ch), maxZoom: 16, duration: first || reduced ? 0 : FOLLOW_S * 1000 });
   }
@@ -432,6 +525,9 @@ export class BasemapLayer {
     if (left !== null) this.expiryTimer = window.setTimeout(() => this.onChange(false), left * 1000 + 50);
   }
 }
+
+const REFRAME_MIN_K = 1 / 1.2;
+const REFRAME_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3"/><circle cx="8" cy="8" r="1.6"/></svg>';
 
 const key = (c: Camera) => c.map((x) => x.toFixed(6)).join(",");
 const bounds = (c: Camera): LngLatBoundsLike => [[c[0], c[1]], [c[2], c[3]]];

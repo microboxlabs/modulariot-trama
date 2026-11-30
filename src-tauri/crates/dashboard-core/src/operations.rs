@@ -5,6 +5,7 @@ use crate::parse::{is_parameter_name, text_fits};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 pub const MAX_PARAMETERS: usize = 100;
 pub const MAX_OPERATIONS: usize = 100;
@@ -68,6 +69,19 @@ fn yes() -> bool {
     true
 }
 
+/// Pages of an `HTTP_GET` answer read in one run: `page` and `size` are query
+/// parameters the engine adds; it stops at a page shorter than `page_size`.
+/// See `run::execute_paged` for the caps.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Paging {
+    pub page: String,
+    pub size: String,
+    pub page_size: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<u32>,
+}
+
 /// The body that creates or replaces an operation.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -81,6 +95,12 @@ pub struct OperationInput {
     /// `HTTP_GET` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// `HTTP_GET` only: dot path to the rows in the answer; see `run::shape`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
+    /// `HTTP_GET` only, on the ModularIoT connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paging: Option<Paging>,
     /// `SQL` only: one read-only statement; parameters bind in declaration order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,
@@ -117,11 +137,43 @@ fn type_matches(kind: ParameterType, v: &Value) -> bool {
     }
 }
 
+/// The parameter a `{name}` segment takes its value from.
+pub fn placeholder(segment: &str) -> Option<&str> {
+    segment.strip_prefix('{')?.strip_suffix('}').filter(|n| is_parameter_name(n))
+}
+
+pub const MAX_PATH_VALUE: usize = 256;
+
+/// A parameter value placed in the path: one segment, URL-encoded when the URL is built.
+pub fn path_value(name: &str, v: &Value) -> Result<String> {
+    let text = match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return Err(Error::invalid(format!("\"{name}\" goes in the path and must be text or a number"))),
+    };
+    let ok = !text.trim().is_empty()
+        && text.chars().count() <= MAX_PATH_VALUE
+        && text != "."
+        && text != ".."
+        && !text.chars().any(|c| c == '/' || c == '\\' || c.is_control());
+    if ok {
+        Ok(text)
+    } else {
+        Err(Error::invalid(format!("\"{name}\" goes in the path: one segment of 1 to {MAX_PATH_VALUE} characters, without / or \\, and not . or ..")))
+    }
+}
+
+/// `rows`: 1 to 8 keys of letters, digits, _ or -, joined by dots.
+pub fn is_rows_path(path: &str) -> bool {
+    let keys: Vec<&str> = path.split('.').collect();
+    path.len() <= 128 && keys.len() <= 8 && keys.iter().all(|k| !k.is_empty() && k.len() <= 64 && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+}
+
 fn path_segments(path: &str) -> Result<Vec<&str>> {
     let path = path.strip_prefix('/').unwrap_or(path);
     let bad = || {
         Error::invalid(
-            "\"path\" must be a relative path such as rpc/trips_by_day: segments of letters, digits, _ . ~ -, without .., ? or #",
+            "\"path\" must be a relative path such as rpc/trips_by_day: segments of letters, digits, _ . ~ - or a {parameter}, without .., ? or #",
         )
     };
     if path.is_empty() || path.len() > MAX_PATH {
@@ -129,7 +181,8 @@ fn path_segments(path: &str) -> Result<Vec<&str>> {
     }
     let segments: Vec<&str> = path.split('/').collect();
     let segment_ok = |s: &&str| {
-        !s.is_empty() && *s != "." && *s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '~' | '-'))
+        placeholder(s).is_some()
+            || (!s.is_empty() && *s != "." && *s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '~' | '-')))
     };
     if segments.iter().all(segment_ok) {
         Ok(segments)
@@ -147,6 +200,10 @@ pub struct QueryInput {
     pub title: Option<String>,
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default)]
+    pub rows: Option<String>,
+    #[serde(default)]
+    pub paging: Option<Paging>,
     #[serde(default)]
     pub statement: Option<String>,
     #[serde(default)]
@@ -177,6 +234,8 @@ pub fn parse_query(body: &Value) -> Result<OperationInput> {
         description: None,
         is_active: true,
         path: q.path,
+        rows: q.rows,
+        paging: q.paging,
         statement: q.statement,
         parameters: q.parameters,
         isolation: Isolation::default(),
@@ -189,55 +248,105 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
         return Err(Error::invalid("\"name\" must be a non-empty string of at most 200 characters"));
     }
     match op.kind {
-        OperationKind::HttpGet => {
-            if op.statement.is_some() {
-                return Err(Error::invalid("An HTTP_GET operation takes \"path\", not \"statement\""));
-            }
-            let path = op.path.as_deref().ok_or_else(|| Error::invalid("\"path\" is required for HTTP_GET"))?;
-            path_segments(path)?;
-            op.path = Some(path.trim_start_matches('/').to_string());
-        }
-        OperationKind::Sql => {
-            if op.path.is_some() {
-                return Err(Error::invalid("A SQL operation takes \"statement\", not \"path\""));
-            }
-            let statement = op.statement.as_deref().map(str::trim).unwrap_or_default();
-            if statement.is_empty() || statement.chars().count() > MAX_STATEMENT || statement.contains('\0') {
-                return Err(Error::invalid(format!("\"statement\" must be one SQL statement of at most {MAX_STATEMENT} characters")));
-            }
-            if op.isolation.tenant_parameter.is_some() {
-                return Err(Error::invalid("SQL operations take no tenantParameter; scope the data with the database user's grants"));
-            }
-            op.statement = Some(statement.to_string());
-        }
+        OperationKind::HttpGet => check_http(&mut op)?,
+        OperationKind::Sql => check_sql(&mut op)?,
     }
-    if op.parameters.len() > MAX_PARAMETERS {
+    let seen = check_parameters(&op.parameters)?;
+    if let Some(p) = &op.paging {
+        check_paging(p, &seen)?;
+    }
+    check_path_parameters(&op)?;
+    check_isolation(&op.isolation, &seen)?;
+    Ok(op)
+}
+
+fn check_http(op: &mut OperationInput) -> Result<()> {
+    if op.statement.is_some() {
+        return Err(Error::invalid("An HTTP_GET operation takes \"path\", not \"statement\""));
+    }
+    let path = op.path.as_deref().ok_or_else(|| Error::invalid("\"path\" is required for HTTP_GET"))?;
+    path_segments(path)?;
+    op.path = Some(path.trim_start_matches('/').to_string());
+    if op.rows.as_deref().is_some_and(|r| !is_rows_path(r)) {
+        return Err(Error::invalid("\"rows\" is a dot path such as data or data.items: 1 to 8 keys of letters, digits, _ or -"));
+    }
+    Ok(())
+}
+
+fn check_sql(op: &mut OperationInput) -> Result<()> {
+    if op.rows.is_some() || op.paging.is_some() {
+        return Err(Error::invalid("A SQL operation takes no \"rows\" or \"paging\""));
+    }
+    if op.path.is_some() {
+        return Err(Error::invalid("A SQL operation takes \"statement\", not \"path\""));
+    }
+    let statement = op.statement.as_deref().map(str::trim).unwrap_or_default();
+    if statement.is_empty() || statement.chars().count() > MAX_STATEMENT || statement.contains('\0') {
+        return Err(Error::invalid(format!("\"statement\" must be one SQL statement of at most {MAX_STATEMENT} characters")));
+    }
+    if op.isolation.tenant_parameter.is_some() {
+        return Err(Error::invalid("SQL operations take no tenantParameter; scope the data with the database user's grants"));
+    }
+    op.statement = Some(statement.to_string());
+    Ok(())
+}
+
+/// The declared parameter names, once each checked.
+fn check_parameters(parameters: &[Parameter]) -> Result<HashSet<&str>> {
+    if parameters.len() > MAX_PARAMETERS {
         return Err(Error::invalid(format!("An operation declares at most {MAX_PARAMETERS} parameters")));
     }
-    let mut seen = std::collections::HashSet::new();
-    for p in &op.parameters {
+    let mut seen = HashSet::new();
+    for p in parameters {
         if !is_parameter_name(&p.name) {
             return Err(Error::invalid(format!("Parameter \"{}\" must match [A-Za-z_][A-Za-z0-9_]* (at most 128)", p.name)));
         }
         if !seen.insert(p.name.as_str()) {
             return Err(Error::invalid(format!("Parameter \"{}\" is declared twice", p.name)));
         }
-        if let Some(c) = &p.constant {
-            if !type_matches(p.kind, c) {
-                return Err(Error::invalid(format!("The const of \"{}\" must be a {}", p.name, type_name(p.kind))));
-            }
+        if p.constant.as_ref().is_some_and(|c| !type_matches(p.kind, c)) {
+            return Err(Error::invalid(format!("The const of \"{}\" must be a {}", p.name, type_name(p.kind))));
         }
     }
-    match (&op.isolation.credential_scoped, &op.isolation.tenant_parameter) {
-        (Some(true), None) => {}
-        (None, Some(name)) if is_parameter_name(name) && !seen.contains(name.as_str()) => {}
-        _ => {
-            return Err(Error::invalid(
-                "\"isolation\" is {\"credentialScoped\": true} or {\"tenantParameter\": \"<name>\"} with a name no parameter declares",
-            ))
+    Ok(seen)
+}
+
+fn check_paging(p: &Paging, seen: &HashSet<&str>) -> Result<()> {
+    let ok = is_parameter_name(&p.page)
+        && is_parameter_name(&p.size)
+        && p.page != p.size
+        && !seen.contains(p.page.as_str())
+        && !seen.contains(p.size.as_str())
+        && (1..=crate::run::MAX_ROWS as u32).contains(&p.page_size)
+        && p.first.is_none_or(|f| f <= 1);
+    if !ok {
+        return Err(Error::invalid(
+            "\"paging\" is {\"page\", \"size\", \"pageSize\", \"first\"?}: two query parameter names the operation does not declare, a page size of 1 to 5,000 and a first page of 0 or 1",
+        ));
+    }
+    Ok(())
+}
+
+fn check_path_parameters(op: &OperationInput) -> Result<()> {
+    for name in op.path.as_deref().into_iter().flat_map(|p| p.split('/')).filter_map(placeholder) {
+        let Some(p) = op.parameters.iter().find(|p| p.name == name) else {
+            return Err(Error::invalid(format!("The path uses {{{name}}} but no parameter \"{name}\" is declared")));
+        };
+        if p.kind == ParameterType::Boolean {
+            return Err(Error::invalid(format!("\"{name}\" goes in the path and must be a string or number parameter")));
         }
     }
-    Ok(op)
+    Ok(())
+}
+
+fn check_isolation(isolation: &Isolation, seen: &HashSet<&str>) -> Result<()> {
+    match (&isolation.credential_scoped, &isolation.tenant_parameter) {
+        (Some(true), None) => Ok(()),
+        (None, Some(name)) if is_parameter_name(name) && !seen.contains(name.as_str()) => Ok(()),
+        _ => Err(Error::invalid(
+            "\"isolation\" is {\"credentialScoped\": true} or {\"tenantParameter\": \"<name>\"} with a name no parameter declares",
+        )),
+    }
 }
 
 /// Each declared parameter with its value: the const, the supplied value, or
@@ -273,6 +382,25 @@ pub fn resolve_values<'a>(op: &'a OperationInput, supplied: &Value) -> Result<Ve
     Ok(out)
 }
 
+/// The path's segments with each `{name}` replaced by its value, and the names it used.
+pub fn resolved_path<'a>(op: &'a OperationInput, values: &[(&Parameter, Option<Value>)]) -> Result<(Vec<String>, Vec<&'a str>)> {
+    let path = op.path.as_deref().ok_or_else(|| Error::invalid("The operation has no path"))?;
+    let mut used = Vec::new();
+    let mut out = Vec::new();
+    for segment in path_segments(path)? {
+        match placeholder(segment) {
+            Some(name) => {
+                let value = values.iter().find(|(p, _)| p.name == name).and_then(|(_, v)| v.as_ref());
+                let value = value.ok_or_else(|| Error::invalid(format!("\"{name}\" is required: the path uses it")))?;
+                out.push(path_value(name, value)?);
+                used.push(name);
+            }
+            None => out.push(segment.to_string()),
+        }
+    }
+    Ok((out, used))
+}
+
 /// The URL to call: the datasource target, the operation path as segments,
 /// then the parameters as query pairs. Every value is encoded by `url`.
 pub fn request_url(target: &str, op: &OperationInput, tenant: &str, supplied: &Value) -> Result<Url> {
@@ -281,14 +409,14 @@ pub fn request_url(target: &str, op: &OperationInput, tenant: &str, supplied: &V
         return Err(Error::invalid("The connection URL has a query string; operations need a base URL without one"));
     }
     let values = resolve_values(op, supplied)?;
-    let path = op.path.as_deref().ok_or_else(|| Error::invalid("The operation has no path"))?;
-    url.path_segments_mut()
-        .map_err(|_| Error::invalid("The connection URL cannot take a path"))?
-        .pop_if_empty()
-        .extend(path_segments(path)?);
+    let (segments, in_path) = resolved_path(op, &values)?;
+    url.path_segments_mut().map_err(|_| Error::invalid("The connection URL cannot take a path"))?.pop_if_empty().extend(&segments);
     {
         let mut query = url.query_pairs_mut();
         for (p, value) in &values {
+            if in_path.contains(&p.name.as_str()) {
+                continue;
+            }
             let Some(value) = value else { continue };
             let text = match value {
                 Value::String(s) => s.clone(),
@@ -399,6 +527,34 @@ mod tests {
         ] {
             assert!(parse_query(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn substitutes_path_parameters_as_one_encoded_segment() {
+        let q = |path: &str, params: Value| parse_query(&json!({ "kind": "HTTP_GET", "path": path, "parameters": params }));
+        let o = q("assets/{unidad}/signal", json!([{ "name": "unidad", "type": "string", "required": true }, { "name": "n", "type": "number" }])).unwrap();
+        let url = request_url("https://data.example.com/v1", &o, "local", &json!({ "unidad": "C 20%?#", "n": 2 })).unwrap();
+        assert_eq!(url.as_str(), "https://data.example.com/v1/assets/C%2020%25%3F%23/signal?n=2");
+        for bad in ["a/b", "..", ".", "", " ", "a\\b", "a\u{0}"] {
+            assert!(request_url("https://data.example.com/v1", &o, "local", &json!({ "unidad": bad })).is_err(), "{bad:?}");
+        }
+        assert!(request_url("https://data.example.com/v1", &o, "local", &json!({})).is_err());
+        assert!(request_url("https://data.example.com/v1", &o, "local", &json!({ "unidad": "x".repeat(257) })).is_err());
+        let n = q("assets/{id}", json!([{ "name": "id", "type": "number", "required": true }])).unwrap();
+        assert_eq!(request_url("https://data.example.com/v1", &n, "local", &json!({ "id": 7 })).unwrap().path(), "/v1/assets/7");
+        assert!(q("assets/{otro}", json!([])).is_err(), "undeclared placeholder");
+        assert!(q("assets/{b}", json!([{ "name": "b", "type": "boolean" }])).is_err());
+        assert!(q("assets/x{a}", json!([{ "name": "a", "type": "string" }])).is_err(), "a placeholder is a whole segment");
+    }
+
+    #[test]
+    fn rows_is_a_dot_path_of_http_queries() {
+        let q = |b: Value| parse_query(&b);
+        assert_eq!(q(json!({ "kind": "HTTP_GET", "path": "a", "rows": "data.items" })).unwrap().rows.as_deref(), Some("data.items"));
+        for bad in ["", "a..b", "a b", "a[0]", "$.a", &"a.".repeat(9)] {
+            assert!(q(json!({ "kind": "HTTP_GET", "path": "a", "rows": bad })).is_err(), "{bad}");
+        }
+        assert!(q(json!({ "kind": "SQL", "statement": "select 1", "rows": "data" })).is_err());
     }
 
     #[test]

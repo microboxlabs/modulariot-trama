@@ -18,6 +18,7 @@ pub const MAX_BOARD_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
 pub const MAX_CONNECTIONS: usize = 50;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
+const PLATFORM_SESSION: &str = "Usa datos de tu sesión de ModularIoT; aún no se puede publicar.";
 const PUBLISHABLE: [DataSourceKind; 4] = [DataSourceKind::Postgrest, DataSourceKind::Postgresql, DataSourceKind::Mysql, DataSourceKind::Mariadb];
 
 #[derive(Deserialize, Debug)]
@@ -169,6 +170,9 @@ fn check_lists<'a>(req: &'a PublishRequest, board: &Board) -> ApiResult<Vec<&'a 
     if !same_set(&req.confirm.connection_ids, &ids) || !same_set(&req.confirm.credential_refs, &refs) {
         return Err(rule("upload_list_mismatch", "Las conexiones y credenciales enviadas no son las confirmadas."));
     }
+    if board.connection_ids.iter().any(|c| c == dashboard_core::platform::CONNECTION_ID) {
+        return Err(rule("platform_session_not_publishable", PLATFORM_SESSION).with("connectionId", dashboard_core::platform::CONNECTION_ID));
+    }
     if let Some(missing) = board.connection_ids.iter().find(|c| !ids.contains(c)) {
         return Err(rule("connection_not_listed", "La pizarra usa una conexión que no está en la lista confirmada.").with("connectionId", missing));
     }
@@ -196,6 +200,9 @@ fn connection_input(c: &UploadConnection) -> ApiResult<datasources::DataSourceIn
     let kind = c.connection.get("type").and_then(Value::as_str).and_then(DataSourceKind::parse);
     if kind == Some(DataSourceKind::Sqlite) {
         return Err(deny("sqlite_not_publishable", "Las conexiones SQLite leen un archivo de este computador y no se pueden compartir."));
+    }
+    if kind == Some(DataSourceKind::Modulariot) {
+        return Err(deny("platform_session_not_publishable", PLATFORM_SESSION));
     }
     if kind == Some(DataSourceKind::Mapbox) {
         return Err(deny("connection_type_not_publishable", "Las conexiones de Mapbox no se publican con la pizarra."));

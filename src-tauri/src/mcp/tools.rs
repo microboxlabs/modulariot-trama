@@ -2,6 +2,18 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{json, Value};
 
 pub const REFERENCE: &str = include_str!("reference.md");
+/// Appended only when the app has a ModularIoT platform (`project_info` says `platform: true`).
+pub const PLATFORM_REFERENCE: &str = include_str!("platform.md");
+
+/// The board reference, with the ModularIoT section when `project_info` reports a platform.
+pub fn reference(project_info: &Value) -> String {
+    let mut text = REFERENCE.to_string();
+    if project_info.pointer("/ok/platform") == Some(&Value::Bool(true)) {
+        text.push('\n');
+        text.push_str(PLATFORM_REFERENCE);
+    }
+    text
+}
 pub const REFERENCE_URI: &str = "trama://reference";
 
 pub const INSTRUCTIONS: &str = "Trama is the person's live board app. Everything you do with these tools appears in their Trama window as you do it. Read board_reference (or the trama://reference resource) once before editing. Edit in small board_patch steps so the person can follow and undo each one.";
@@ -31,6 +43,18 @@ fn view_schema() -> Value {
         "properties": {
             "kind": { "enum": ["timeseries", "heatmap", "indicator", "ranking", "beeswarm", "stream", "horizon", "treemap", "sankey", "graph", "table", "matrix", "map", "timeline"] },
             "spec": { "type": "object" }
+        },
+        "additionalProperties": false
+    })
+}
+
+fn filter_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "Filter nodes: `conditions` (up to 12, all must hold; ops contains, equals, in, range, is, state) and `text` (searches the text columns). Each one given replaces the current one. board_reference lists the condition shapes.",
+        "properties": {
+            "conditions": { "type": "array", "maxItems": 12, "items": { "type": "object" } },
+            "text": { "type": "string", "maxLength": 200 }
         },
         "additionalProperties": false
     })
@@ -76,7 +100,9 @@ fn with_style(mut schema: Value) -> Value {
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
     let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters." });
-    let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"." });
+    let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"; a whole segment {name} takes that parameter." });
+    let rows = json!({ "type": ["string", "null"], "description": "HTTP_GET: dot path to the rows in the answer, such as \"data\"; null clears it." });
+    let paging = json!({ "type": ["object", "null"], "description": "HTTP_GET on modulariot: read every page in one run. page and size are two query parameter names the query does not declare; Trama asks pages first, first+1, … until one has fewer than pageSize rows (at most 10 pages and 5,000 rows). null clears it.", "properties": { "page": { "type": "string" }, "size": { "type": "string" }, "pageSize": { "type": "integer", "minimum": 1, "maximum": 5000 }, "first": { "enum": [0, 1], "description": "First page number. Default 0." } }, "required": ["page", "size", "pageSize"], "additionalProperties": false });
     json!({
         "oneOf": [
             with_style(json!({
@@ -128,9 +154,25 @@ fn op_schema() -> Value {
                 "required": ["op", "kind", "x", "y", "view"],
                 "additionalProperties": false
             },
+            {
+                "type": "object",
+                "description": "Add a filter node: it takes the rows of the query or filter node an edge connects to it and passes only the matching ones to the views and filters it feeds. Default 380 x 96. board_reference lists the conditions.",
+                "properties": {
+                    "op": { "const": "add_node" },
+                    "ref": { "type": "string", "description": "Optional name for this new node." },
+                    "kind": { "const": "filter" },
+                    "x": num("Left edge in world units."),
+                    "y": num("Top edge in world units."),
+                    "w": num("Width, 96 to 4000."),
+                    "h": num("Height, 64 to 4000."),
+                    "filter": filter_schema()
+                },
+                "required": ["op", "kind", "x", "y"],
+                "additionalProperties": false
+            },
             with_style(json!({
                 "type": "object",
-                "description": "Change an existing node: position and size; text and style (background, font, size, align) for notes; view for live nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
+                "description": "Change an existing node: position and size; text and style (background, font, size, align) for notes; view for live nodes; filter for filter nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
                 "properties": {
                     "op": { "const": "update_node" },
                     "id": { "type": "string", "description": "Node id or a ref added earlier in this patch." },
@@ -140,6 +182,7 @@ fn op_schema() -> Value {
                     "h": num("New height, 64 to 4000."),
                     "text": { "type": "string", "description": "New Markdown text (notes only)." },
                     "view": view_schema(),
+                    "filter": filter_schema(),
                     "expanded": { "type": "boolean", "description": "Query nodes: open or fold." }
                 },
                 "required": ["op", "id"],
@@ -157,7 +200,7 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Draw a directed arrow from one node to another. An edge between a query node and a live node makes that query node the live node's only source.",
+                "description": "Draw a directed arrow from one node to another. An edge from a query or filter node into a live or filter node makes it that node's only input.",
                 "properties": {
                     "op": { "const": "add_edge" },
                     "ref": { "type": "string", "description": "Optional name for the new edge; its id is returned under this name." },
@@ -187,6 +230,8 @@ fn op_schema() -> Value {
                     "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind; must match it." },
                     "statement": statement,
                     "path": path,
+                    "rows": rows,
+                    "paging": paging,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit of one run. Default 20; raise it for heavy aggregations." },
@@ -205,6 +250,8 @@ fn op_schema() -> Value {
                     "connectionId": { "type": "string" },
                     "statement": statement,
                     "path": path,
+                    "rows": rows,
+                    "paging": paging,
                     "parameters": params_schema(),
                     "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120 },
@@ -316,12 +363,12 @@ pub fn all() -> Vec<Tool> {
         ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
         tool(
             "live_node_read",
-            "Read what a query node or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
+            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
             json!({
                 "type": "object",
                 "properties": {
                     "boardId": { "type": "string", "description": BOARD_ID },
-                    "nodeId": { "type": "string", "description": "Id of a query node or live node from board_get." },
+                    "nodeId": { "type": "string", "description": "Id of a query, filter or live node from board_get." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Rows to return, the latest ones. Default 50." }
                 },
                 "required": ["boardId", "nodeId"],
@@ -530,7 +577,9 @@ pub fn all() -> Vec<Tool> {
                     "connectionId": { "type": "string" },
                     "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind." },
                     "statement": { "type": "string", "description": "SQL: one read-only statement." },
-                    "path": { "type": "string", "description": "HTTP_GET: path relative to the connection URL." },
+                    "path": { "type": "string", "description": "HTTP_GET: path relative to the connection URL; a {name} segment takes that parameter." },
+                    "rows": { "type": "string", "description": "HTTP_GET: dot path to the rows in the answer, such as data. Optional." },
+                    "paging": { "type": "object", "description": "HTTP_GET on modulariot: {page, size, pageSize, first?} to read every page, as in add_query.", "properties": { "page": { "type": "string" }, "size": { "type": "string" }, "pageSize": { "type": "integer", "minimum": 1, "maximum": 5000 }, "first": { "enum": [0, 1] } }, "required": ["page", "size", "pageSize"], "additionalProperties": false },
                     "parameters": params_schema(),
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit. Default 20." },

@@ -24,7 +24,9 @@ import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
 import { BoardCanvas } from "./BoardCanvas";
 import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButton";
-import { useAuth } from "../auth/useAuth";
+import { EXPIRED, useAuth } from "../auth/useAuth";
+import { platformApiBase } from "../platform/config";
+import { geoTemplate, GEO_TEMPLATE_ID } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { Spotlight } from "./Spotlight";
@@ -44,7 +46,8 @@ import { kindOfConnection, operationsOf, rememberConnection, startConnection } f
 import { RemapDialog } from "./live/RemapDialog";
 import { ViewDialog } from "./live/ViewDialog";
 import { ComponentPalette, type PaletteState } from "./live/ComponentPalette";
-import { NOTE_ID, type PaletteEntry } from "./live/palette";
+import { FILTER_ID, NOTE_ID, type PaletteEntry } from "./live/palette";
+import { isFilterNode } from "../board/filter";
 import { isAttachKey, isPaletteKey } from "./live/keys";
 import { newView } from "../board/kinds/fit";
 import type { Point } from "../board/geometry";
@@ -497,6 +500,20 @@ function Workspace({
   const visibleBoard = doc?.id;
   const live = useMemo(() => LiveClient.create(createTransport(desktop), () => localServer().listConnections()), [desktop]);
   useEffect(() => () => live.dispose(), [live]);
+  const platformApi = useMemo(() => platformApiBase(), []);
+  const accessToken = auth.accessToken;
+  useEffect(() => {
+    if (!platformApi || auth.state.status === "loading" || auth.state.status === "pending") return;
+    const active = organizations.active;
+    const session = {
+      apiBase: platformApi,
+      token: auth.state.status === "signedIn" ? accessToken() : null,
+      organization: active,
+      organizationName: sharing.organizations.nameOf(active),
+      expired: auth.state.status === "signedOut" && auth.state.note === EXPIRED,
+    };
+    localServer().setPlatformSession(session).then(() => live.reloadConnections(), (e: unknown) => console.error("platform session", e));
+  }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
   const [remapping, setRemapping] = useState(false);
@@ -534,9 +551,18 @@ function Workspace({
       view.addNoteAt(request.at ?? view.center());
       return;
     }
+    if (entry.id === GEO_TEMPLATE_ID) {
+      view.addTemplate(geoTemplate, request.at);
+      void live.reloadConnections();
+      return;
+    }
     const source = request.queryNodeId ?? (request.at ? null : view.selectedQueryNode());
+    if (entry.id === FILTER_ID) {
+      view.addFilter(request.at ?? view.center(), source);
+      return;
+    }
     const node = source && entry.view ? storeRef.current?.get().nodes[source] : undefined;
-    if (node && isQueryNode(node)) view.addView(node.id, newView(entry.id, live.state(node.queryId)?.reading));
+    if (node && (isQueryNode(node) || isFilterNode(node))) view.addView(node.id, newView(entry.id, view.feedState(node.id)?.reading));
     else newLive(entry.view ? entry.id : null, request.at).catch((e: unknown) => console.error("palette", e));
   }, [live, newLive]);
   useEffect(() => {
@@ -782,6 +808,11 @@ function Workspace({
   useEffect(() => {
     if (sessionState.status !== "off") presence.session(agentForApp(sessionState.app), sessionState);
   }, [presence, sessionState]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { trama?: unknown }).trama = { stats: () => viewRef.current?.stats() };
+  }, []);
 
   useEffect(() => {
     if (!import.meta.env.DEV || desktop) return;

@@ -1,10 +1,11 @@
 import { failureLines, isTimeout, runText, shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
 import { ago, type Reading } from "../live/data";
 import { THEME } from "../theme";
-import type { LiveNode, LiveView } from "./document";
+import { ORGANIZATION_SCOPED, type LiveNode, type LiveView } from "./document";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
 import { farTitleH, fit, font, message } from "./kinds/draw";
 import type { Frame, Lod, Underlay } from "./kinds/types";
+import type { LayerFeed } from "./kinds/geo/layer";
 import { clamp, easeOutCubic } from "./motion";
 
 export const HEADER_H = 32;
@@ -33,24 +34,51 @@ export interface LiveEntry {
   changedAt: number;
   /** Level drawn last, for hysteresis. */
   level?: Level;
+  /** The layer feeds the model last took, and the model they went to. */
+  layers?: { feeds: LayerFeed[]; model: unknown };
 }
 
-export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number): LiveEntry {
+const sameFeeds = (a: LayerFeed[], b: LayerFeed[]) =>
+  a.length === b.length && a.every((f, i) => f.source === b[i].source && f.reading === b[i].reading && f.visible === b[i].visible && f.name === b[i].name);
+
+/** The previous model, when the view kept its kind and the kind can carry it to the new spec. */
+function carried(prev: LiveEntry, kindId: string, spec: Record<string, unknown>): unknown {
+  if (prev.view.kind !== kindId || !prev.kind?.carry || !prev.spec || prev.model === null || prev.model === undefined) return null;
+  return prev.kind.carry(prev.model, prev.spec, spec);
+}
+
+function freshEntry(prev: LiveEntry | undefined, n: LiveNode): LiveEntry {
+  const info = kindOf(n.view.kind);
+  const kind = implOf(n.view.kind);
+  const loading = !!info && !kind && !kindFailed(n.view.kind);
+  const parsed = parseSpec(n.view.kind, n.view.spec);
+  const kept = prev && kind && "spec" in parsed ? carried(prev, n.view.kind, parsed.spec) : null;
+  return { view: n.view, info, kind, loading, model: kept, changedAt: kept ? prev!.changedAt : -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
+}
+
+/** `feeds`: a map's inputs after the first, which it draws as layers. */
+export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number, feeds?: LayerFeed[]): LiveEntry {
   let e = prev;
   if (e?.view !== n.view || (e.loading && implOf(n.view.kind))) {
-    const info = kindOf(n.view.kind);
-    const kind = implOf(n.view.kind);
-    const loading = !!info && !kind && !kindFailed(n.view.kind);
-    const parsed = parseSpec(n.view.kind, n.view.spec);
-    e = { view: n.view, info, kind, loading, model: null, changedAt: -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
+    e = freshEntry(prev, n);
+    if (e.model && prev?.reading && !reading) reading = prev.reading;
   }
   if (reading && e.reading !== reading && e.kind && e.spec) {
     e.model = e.kind.update(e.model, reading, e.spec, t);
     if (e.reading) e.changedAt = t;
     e.reading = reading;
   }
+  if (feeds && e.kind?.layers && e.spec && e.model && (e.layers?.model !== e.model || !sameFeeds(e.layers.feeds, feeds))) {
+    e.kind.layers(e.model, e.spec, feeds);
+    e.layers = { feeds, model: e.model };
+  }
   return e;
 }
+
+const SEVERITY: Record<LiveStatus, number> = { vivo: 0, cargando: 1, sin_definir: 1, sin_conexion: 2, atrasado: 3, falta_conexion: 4, falta_credencial: 4, error: 4 };
+
+/** The worse of two states, for a node whose dot speaks for several inputs. */
+export const worstStatus = (a: LiveStatus, b: LiveStatus): LiveStatus => (SEVERITY[b] > SEVERITY[a] ? b : a);
 
 function stateTail(status: LiveStatus, state: QueryState | undefined): string {
   const run = runText(state);
@@ -84,6 +112,7 @@ function colorOf(s: LiveStatus): string {
 export function waitingLines(status: LiveStatus, state: QueryState | undefined, now = Date.now()): [string, string?] {
   const run = runText(state, now);
   if (status === "cargando") return [run ?? "Cargando…"];
+  if (status === "falta_credencial" && state?.key.startsWith(`["${ORGANIZATION_SCOPED}"`)) return ["Inicia sesión en ModularIoT para ver estos datos", "Cuenta › Iniciar sesión"];
   if (status === "falta_credencial") return ["Falta la credencial de la conexión"];
   if (status === "falta_conexion") return ["Falta la conexión en este equipo"];
   if (status === "sin_definir") return ["La consulta está sin definir"];
@@ -103,6 +132,8 @@ export interface LiveDraw {
   hover: { x: number; y: number } | null;
   /** No query node feeds the view. */
   unbound?: boolean;
+  /** The dot's state when other inputs are worse than the view's own: a map's layers. */
+  dot?: LiveStatus;
   edit?: boolean;
   underlay?: Underlay;
 }
@@ -240,14 +271,14 @@ function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
   ctx.font = font(12, 600);
   ctx.fillStyle = THEME.ink;
   ctx.fillText(fit(ctx, title, right - 14), 14, HEADER_H / 2 + 1);
-  return dot(ctx, status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt);
+  return dot(ctx, o.dot ?? status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt);
 }
 
 /** Draws a live node's content over its card; returns true while it animates. */
 export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: QueryState | undefined, o: LiveDraw): boolean {
   const status = shownStatus(state);
   if (status === "sin_conexion" || o.unbound) dashedBorder(ctx, o);
-  if (o.level === "tile") return drawTiny(ctx, status, o, e.changedAt);
+  if (o.level === "tile") return drawTiny(ctx, o.dot ?? status, o, e.changedAt);
   const g = layoutScale(o.level, o.k);
   if (g === 1) return drawScaled(ctx, e, status, state, o, frameOf(o, g));
   ctx.save();
@@ -269,11 +300,10 @@ function drawScaled(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
   if (f.lod === "near") busy = drawHeader(ctx, e, status, state, o);
   else {
     const r = clamp(5 * o.px, 4, Math.min(o.w, o.h) * 0.08);
-    busy = dot(ctx, status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
+    busy = dot(ctx, o.dot ?? status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
   }
 
-  const running = !!state?.runningSince || !!state?.queued;
-  return drawBody(ctx, e, status, state, o, f) || busy || running;
+  return drawBody(ctx, e, status, state, o, f) || busy;
 }
 
 /** The view itself, or why it cannot show yet; returns true while it animates. */

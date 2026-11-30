@@ -15,7 +15,7 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
   name: null,
-  label: "", unit: "", decimals: null, rules: [], states: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null }, ...over,
+  label: "", unit: "", decimals: null, rules: [], states: [], inactive: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] }, facets: [], filter: [], layers: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {
@@ -168,7 +168,7 @@ describe("map", () => {
     expect(card.rows[1].title).toBeTruthy();
     expect(card.rows[0]).toMatchObject({ value: "42,5 km/h", title: "Crítico" });
     expect(card.rows[0].color).toBeTruthy();
-    const named = map.detail!(m, spec({ ...s, name: "prov", detail: { columns: ["u", "lat"], lookup: null } }), "A", { edit: false, now })!;
+    const named = map.detail!(m, spec({ ...s, name: "prov", detail: { columns: ["u", "lat"], lookup: null, fields: [] } }), "A", { edit: false, now })!;
     expect(named.title).toBe("GPS-1");
     expect(named.rows.map((r) => [r.label, r.value])).toEqual([["u", "A"], ["lat", "−33"]]);
   });
@@ -200,6 +200,16 @@ describe("map", () => {
     expect(m.bubbles.map((b) => b.keys)).toEqual([["C", "B", "A"]]);
     expect(map.detail!(m, s, "A", { edit: false, now: 0 })!.state?.label).toBe("sin señal");
     expect(map.summary(m, s)).toMatch(/1 en crítico, 1 sin señal/);
+  });
+
+  it("makes units inactive by other columns before their value rules", () => {
+    const rules = [{ min: 0, max: 1, state: "ok" as const }, { min: 1, max: 2, state: "aviso" as const }, { min: 2, max: null, state: "critico" as const }];
+    const s = spec({ value: "c", rules, inactive: [{ column: "signal.state", values: ["offline"], label: "Sin señal" }, { column: "sensors.engine_status", values: ["false"], label: "Motor apagado" }] });
+    const rows = [at("A", -33, -70, { c: 3, "signal.state": "Offline" }), at("B", -33, -70, { c: 0, "sensors.engine_status": false }), at("C", -33, -70, { c: 1, "signal.state": "online" }), at("D", -33, -70, { c: 4, "signal.state": "online" })];
+    const m = map.update(null, reading(rows), s, 0);
+    expect([..."ABCD"].map((k) => m.ents.get(k)!.state)).toEqual(["inactivo", "inactivo", "aviso", "critico"]);
+    expect(map.detail!(m, s, "B", { edit: false, now: 0 })!.state?.label).toBe("Motor apagado");
+    expect("problem" in parseSpec("map", { key: "u", lat: "lat", lon: "lon", inactive: [{ column: "x", values: [] }] })).toBe(true);
   });
 
   it("groups marks that overlap on screen, worst first", () => {
@@ -239,5 +249,23 @@ describe("map", () => {
     const m = map.update(null, reading([at("A", -33, -70), at("B", -33, -70)]), s, 0);
     expect(map.draw(fakeCtx(), m, s, frame({ t: 100 }))).toBe(true);
     expect(map.draw(fakeCtx(), m, s, frame({ t: 101 }))).toBe(false);
+  });
+  it("draws ModularIoT pins: hit on the drop, clusters of pins, the platform's card and no redraw at rest", () => {
+    const marker = { style: "modulariot" as const, speed: "sl", condition: "c", lostSignal: { column: "sig", values: ["offline"] }, engineOff: { column: "eng", values: ["off"] } };
+    const s = spec({ marker, heading: "h", value: "c", rules: [{ min: 0, max: 1, state: "ok", label: "Estable" }, { min: 1, max: null, state: "critico", label: "Crítico" }] });
+    const rows = [at("A", -33, -70, { sl: 4, c: 1, h: 90, eng: "on" }), at("B", -33.0002, -70.0002, { sl: 2, c: 3, sig: "offline", eng: "off" }), at("C", -34, -71, { sl: null, c: 0, eng: "Off", h: 0 })];
+    const m = map.update(null, reading(rows), s, 0);
+    expect([...m.ents.values()].map((e) => [e.key, e.state, e.pin?.lost, e.pin?.off])).toEqual([["A", "critico", false, false], ["B", "inactivo", true, false], ["C", "inactivo", false, true]]);
+    map.draw(fakeCtx(), m, s, frame({ t: 1000 }));
+    const f = frame({ t: 1001 });
+    expect(map.draw(fakeCtx(), m, s, f)).toBe(false);
+    expect(m.bubbles.map((b) => b.keys)).toEqual([["A", "B"]]);
+    const c = m.drawn.find((d) => d.key === "C")!;
+    expect(c.h).toBeGreaterThan(20);
+    expect(map.hit(m, s, f, { x: c.x, y: c.y - c.h! * 0.45 })).toBe("C");
+    expect(map.hit(m, s, f, { x: c.x + c.h! * 0.45, y: c.y - c.h! * 0.45 })).toBeNull();
+    expect(map.detail!(m, s, "C", { edit: false, now: 0 })!.state).toEqual({ label: "Motor apagado", color: expect.any(String) });
+    expect(map.detail!(m, s, "C", { edit: false, now: 0 })!.rows.map((r) => r.label)).toContain("eng");
+    expect(map.detail!(m, s, "B", { edit: false, now: 0 })!.rows.map((r) => r.label)).not.toContain("eng");
   });
 });

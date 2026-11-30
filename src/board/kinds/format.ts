@@ -47,6 +47,7 @@ export const hms = TIME.format("%H:%M:%S");
 export const dayMonth = TIME.format("%e %b");
 export const weekday = TIME.format("%a %e");
 export const full = TIME.format("%e %b, %H:%M:%S");
+export const dateTime = TIME.format("%d/%m/%Y %H:%M");
 
 /** Short label of a time bucket of `stepMs`. */
 export function bucketLabel(ms: number, stepMs: number): string {

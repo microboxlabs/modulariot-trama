@@ -19,7 +19,7 @@ export default defineConfig(({ mode }) => {
       __APP_VERSION__: JSON.stringify(""),
       "import.meta.env.VITE_MAPBOX_TOKEN": JSON.stringify(""),
       "import.meta.env.TRAMA_PUBLIC_SHARING_URL": JSON.stringify(""),
-      ...Object.fromEntries(["MIOT_BASE_URL", "MIOT_LOGIN_URL", "MIOT_OAUTH_TOKEN_URL"].map((n) => [`import.meta.env.${n}`, JSON.stringify("")])),
+      ...Object.fromEntries(["MIOT_BASE_URL", "MIOT_LOGIN_URL", "MIOT_OAUTH_TOKEN_URL", "MIOT_API_URL"].map((n) => [`import.meta.env.${n}`, JSON.stringify("")])),
     },
     build: { outDir: fileURLToPath(new URL("./dist-viewer", import.meta.url)), emptyOutDir: true },
     server: {

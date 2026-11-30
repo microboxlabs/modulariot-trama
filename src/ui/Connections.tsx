@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { localServer, type Connection, type Credential, type CredentialKind } from "../dashboard/server";
 import { CREATABLE, kindOf, sendsPlaintext, typeOf, type TypeId } from "../connections/registry";
-import { ago, connectionMatches, credentialMatches, STATUS_LABEL } from "../connections/format";
+import { ago, connectionMatches, credentialMatches, SESSION_LABEL, STATUS_LABEL } from "../connections/format";
 import { motionVars } from "./onboarding/motion";
 import { ConnectionForm } from "./connections/ConnectionForm";
 import { CredentialForm, message } from "./connections/CredentialForm";
-import { ConnectionDetail, CredentialDetail } from "./connections/Details";
+import { ConnectionDetail, CredentialDetail, PlatformDetail } from "./connections/Details";
 import { Gallery, kindItems, shownItems, TYPE_ITEMS, type GalleryItem } from "./connections/Gallery";
 import { KindMark, OriginBadge, PlugIcon, SearchIcon, ServiceMark, StatusIcon } from "./connections/marks";
 import "./connections.css";
@@ -35,7 +35,32 @@ function used(at: string | undefined): string {
   return at ? `Usada ${ago(at)}` : "Sin uso";
 }
 
+function PlatformCard({ c, onOpen, index }: Readonly<{ c: Connection; onOpen: () => void; index: number }>) {
+  const session = c.session!;
+  const signedIn = session.state === "signed_in";
+  return (
+    <button className="conn-card" onClick={onOpen} style={{ ["--i" as string]: Math.min(index, 10) }} aria-label={`${c.name}, ${SESSION_LABEL[session.state]}`}>
+      <div className="card-top">
+        <ServiceMark type={c.type} size={30} />
+        <div className="card-title">
+          <span className="app-name">{c.name}</span>
+          <span className="app-sub">{signedIn ? (session.organizationName ?? session.organization) : "Tu organización"}</span>
+        </div>
+        <StatusIcon status={signedIn ? c.status : "missing_credential"} label={SESSION_LABEL[session.state]} />
+      </div>
+      <div className="card-target">
+        <span className="mono">{c.target}</span>
+      </div>
+      <div className="card-foot">
+        <span className={signedIn ? "cred-mini" : "cred-mini warn"}>{SESSION_LABEL[session.state]}</span>
+        <span className="card-used">{used(c.health.lastUsedAt)}</span>
+      </div>
+    </button>
+  );
+}
+
 function ConnectionCard({ c, onOpen, index }: { c: Connection; onOpen: () => void; index: number }) {
+  if (c.session) return <PlatformCard c={c} onOpen={onOpen} index={index} />;
   const type = typeOf(c.type);
   return (
     <button className="conn-card" onClick={onOpen} style={{ ["--i" as string]: Math.min(index, 10) }} aria-label={`${c.name}, ${type.label}, ${STATUS_LABEL[c.status]}`}>
@@ -94,7 +119,254 @@ function CredentialCard({ c, onOpen, index }: { c: Credential; onOpen: () => voi
   );
 }
 
-export function Connections() {
+const CREDENTIAL_VIEWS = new Set<View["kind"]>(["credential-gallery", "new-credential", "credential", "edit-credential"]);
+
+/** Where Escape goes from a view other than the list; null means back to the list. */
+function parentOf(view: View): View | null {
+  if (view.kind === "edit") return { kind: "connection", id: view.id };
+  if (view.kind === "edit-credential") return { kind: "credential", ref: view.ref };
+  if (view.kind === "new") return { kind: "gallery" };
+  if (view.kind === "new-credential") return { kind: "credential-gallery" };
+  return null;
+}
+
+/** A printable key typed outside a field and outside the gallery grid. */
+function typesText(e: React.KeyboardEvent): boolean {
+  if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const target = e.target as HTMLElement;
+  return !/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && !target.closest(".gallery-grid");
+}
+
+function crumbsOf(view: View, name: string, nav: { go: (v: View) => void; back: () => void; open: (v: View) => void }): Crumb[] {
+  if (view.kind === "list") return [{ label: "Conexiones" }];
+  const credentials = CREDENTIAL_VIEWS.has(view.kind);
+  const root: Crumb = { label: credentials ? "Credenciales" : "Conexiones", go: nav.back };
+  switch (view.kind) {
+    case "gallery":
+    case "credential-gallery":
+      return [root, { label: "Nueva" }];
+    case "new":
+      return [root, { label: "Nueva", go: () => nav.go({ kind: "gallery" }) }, { label: typeOf(view.type).label }];
+    case "new-credential":
+      return [root, { label: "Nueva", go: () => nav.go({ kind: "credential-gallery" }) }, { label: kindOf(view.credential).label }];
+    case "connection":
+    case "credential":
+      return [root, { label: name }];
+    case "edit":
+      return [root, { label: name, go: () => nav.open({ kind: "connection", id: view.id }) }, { label: "Editar" }];
+    case "edit-credential":
+      return [root, { label: name, go: () => nav.open({ kind: "credential", ref: view.ref }) }, { label: "Editar" }];
+  }
+}
+
+function shownTab(view: View, tab: Tab, onCredentials: boolean): Tab {
+  if (onCredentials) return "credentials";
+  return view.kind === "list" ? tab : "connections";
+}
+
+function placeholderOf(view: View, tab: Tab): string {
+  if (view.kind === "gallery") return "Buscar un servicio";
+  if (view.kind === "credential-gallery") return "Buscar un tipo de credencial";
+  return tab === "connections" ? "Buscar por nombre, tipo, servidor o credencial" : "Buscar por nombre, tipo o conexión";
+}
+
+function Crumbs({ crumbs }: Readonly<{ crumbs: Crumb[] }>) {
+  return (
+    <h2 className="conn-crumbs">
+      {crumbs.map((c, i) => {
+        const last = i === crumbs.length - 1;
+        const path = crumbs
+          .slice(0, i + 1)
+          .map((p) => p.label)
+          .join("/");
+        return (
+          <span key={path} className="crumb">
+            {i > 0 && (
+              <span className="crumb-sep" aria-hidden="true">
+                ›
+              </span>
+            )}
+            {c.go && !last ? (
+              <button type="button" className="crumb-link" onClick={c.go}>
+                {c.label}
+              </button>
+            ) : (
+              <span className="crumb-here" aria-current={i > 0 ? "page" : undefined}>
+                {c.label}
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </h2>
+  );
+}
+
+function ConnectionList({ error, reload, connections, tab, query, shownConnections, shownCredentials, go }: Readonly<{
+  error: string | null;
+  reload: () => void;
+  connections: Connection[] | null;
+  tab: Tab;
+  query: string;
+  shownConnections: Connection[];
+  shownCredentials: Credential[];
+  go: (next: View) => void;
+}>) {
+  return (
+    <>
+      {error && (
+        <p className="ai-error" role="alert">
+          {error}{" "}
+          <button className="link" onClick={reload}>
+            Reintentar
+          </button>
+        </p>
+      )}
+      {connections === null && !error && <p className="ai-muted">Abriendo conexiones…</p>}
+      {connections && tab === "connections" && (
+        <div className="conn-grid" key={`c-${query === ""}`}>
+          {shownConnections.map((c, i) => (
+            <ConnectionCard key={c.id} c={c} index={i} onOpen={() => go({ kind: "connection", id: c.id })} />
+          ))}
+          {shownConnections.length === 0 && (
+            <div className="conn-empty">
+              <PlugIcon />
+              <p>{query ? `Nada coincide con «${query}».` : "Sin conexiones todavía. Una conexión dice dónde están tus datos y qué credencial los abre."}</p>
+            </div>
+          )}
+        </div>
+      )}
+      {connections && tab === "credentials" && (
+        <div className="conn-grid" key={`k-${query === ""}`}>
+          {shownCredentials.map((c, i) => (
+            <CredentialCard key={c.ref} c={c} index={i} onOpen={() => go({ kind: "credential", ref: c.ref })} />
+          ))}
+          {shownCredentials.length === 0 && (
+            <div className="conn-empty">
+              <PlugIcon />
+              <p>{query ? `Nada coincide con «${query}».` : "Sin credenciales todavía. Una credencial se guarda cifrada en este equipo y la pueden usar varias conexiones."}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+interface Nav {
+  go: (next: View) => void;
+  back: (reloadToo?: boolean) => void;
+  open: (next: View) => void;
+  reload: () => void;
+  setTab: (tab: Tab) => void;
+}
+
+function ViewBody({ view, connection, credential, credentials, gallery, nav, onSignIn }: Readonly<{
+  view: View;
+  connection: Connection | undefined;
+  credential: Credential | undefined;
+  credentials: Credential[];
+  gallery: { items: GalleryItem[]; query: string; onPick: (id: string) => void; search: React.RefObject<HTMLInputElement | null> };
+  nav: Nav;
+  onSignIn?: () => void;
+}>) {
+  const { go, back, open, reload, setTab } = nav;
+  switch (view.kind) {
+    case "list":
+      return null;
+    case "gallery":
+    case "credential-gallery":
+      return <Gallery items={gallery.items} label={view.kind === "gallery" ? "Tipos de conexión" : "Tipos de credencial"} query={gallery.query} onPick={gallery.onPick} search={gallery.search} />;
+    case "new":
+      return (
+        <ConnectionForm
+          key={view.type}
+          type={typeOf(view.type)}
+          credentials={credentials}
+          onChangeType={() => go({ kind: "gallery" })}
+          onDone={(saved) => {
+            reload();
+            if (saved) open({ kind: "connection", id: saved.id });
+            else back(false);
+          }}
+        />
+      );
+    case "new-credential":
+      return (
+        <CredentialForm
+          key={view.credential}
+          kind={view.credential}
+          onChangeKind={() => go({ kind: "credential-gallery" })}
+          onDone={(saved) => {
+            reload();
+            if (saved) open({ kind: "credential", ref: saved.ref });
+            else back(false);
+          }}
+        />
+      );
+  }
+  if (connection) return <ConnectionBody view={view} connection={connection} credentials={credentials} nav={nav} onSignIn={onSignIn} />;
+  if (credential && view.kind === "edit-credential") {
+    return (
+      <CredentialForm
+        existing={credential}
+        onDone={() => {
+          reload();
+          open({ kind: "credential", ref: credential.ref });
+        }}
+      />
+    );
+  }
+  if (credential && view.kind === "credential") {
+    return (
+      <CredentialDetail
+        key={credential.ref}
+        credential={credential}
+        onEdit={() => open({ kind: "edit-credential", ref: credential.ref })}
+        onDeleted={() => back()}
+        onChanged={reload}
+        onOpenConnection={(id) => {
+          setTab("connections");
+          open({ kind: "connection", id });
+        }}
+      />
+    );
+  }
+  return <p className="ai-muted">Ya no existe.</p>;
+}
+
+function ConnectionBody({ view, connection, credentials, nav, onSignIn }: Readonly<{ view: View; connection: Connection; credentials: Credential[]; nav: Nav; onSignIn?: () => void }>) {
+  const { back, open, reload, setTab } = nav;
+  if (view.kind === "edit") {
+    return (
+      <ConnectionForm
+        type={typeOf(connection.type)}
+        existing={connection}
+        credentials={credentials}
+        onDone={() => {
+          reload();
+          open({ kind: "connection", id: connection.id });
+        }}
+      />
+    );
+  }
+  if (connection.session) return <PlatformDetail key={connection.id} connection={connection} onSignIn={onSignIn} />;
+  return (
+    <ConnectionDetail
+      key={connection.id}
+      connection={connection}
+      onEdit={() => open({ kind: "edit", id: connection.id })}
+      onDeleted={() => back()}
+      onChanged={reload}
+      onOpenCredential={(ref) => {
+        setTab("credentials");
+        open({ kind: "credential", ref });
+      }}
+    />
+  );
+}
+
+export function Connections({ onSignIn }: Readonly<{ onSignIn?: () => void }> = {}) {
   const server = localServer();
   const [tab, setTab] = useState<Tab>("connections");
   const [view, setView] = useState<View>({ kind: "list" });
@@ -136,27 +408,27 @@ export function Connections() {
     else setView({ kind: "new", type: id as TypeId });
   };
   const up = () => {
-    if (view.kind === "edit") setView({ kind: "connection", id: view.id });
-    else if (view.kind === "edit-credential") setView({ kind: "credential", ref: view.ref });
-    else if (view.kind === "new") go({ kind: "gallery" });
-    else if (view.kind === "new-credential") go({ kind: "credential-gallery" });
+    const parent = parentOf(view);
+    if (parent) go(parent);
     else back(false);
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const searching = view.kind === "list" || picking;
+  const onEscape = (e: React.KeyboardEvent) => {
     const value = picking ? typeQuery : query;
-    if (e.key === "Escape" && value && (view.kind === "list" || picking)) {
+    if (value && searching) {
       e.preventDefault();
       e.stopPropagation();
       (picking ? setTypeQuery : setQuery)("");
-    } else if (e.key === "Escape" && view.kind !== "list") {
+    } else if (view.kind !== "list") {
       e.preventDefault();
       e.stopPropagation();
       up();
-    } else if ((view.kind === "list" || picking) && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      const target = e.target as HTMLElement;
-      if (!/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && !target.closest(".gallery-grid")) search.current?.focus();
     }
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") onEscape(e);
+    else if (searching && typesText(e)) search.current?.focus();
   };
 
   const onSearchKey = (e: React.KeyboardEvent) => {
@@ -181,132 +453,27 @@ export function Connections() {
   const shownConnections = (connections ?? []).filter((c) => connectionMatches(c, query));
   const shownCredentials = credentials.filter((c) => credentialMatches(c, query));
 
-  const onCredentials = view.kind === "credential-gallery" || view.kind === "new-credential" || view.kind === "credential" || view.kind === "edit-credential";
-  const root: Crumb = { label: onCredentials || (view.kind === "list" && tab === "credentials") ? "Credenciales" : "Conexiones", go: () => back(false) };
-  const crumbs: Crumb[] = [root];
-  if (view.kind === "list") crumbs[0] = { label: "Conexiones" };
-  else if (picking) crumbs.push({ label: "Nueva" });
-  else if (view.kind === "new") crumbs.push({ label: "Nueva", go: () => go({ kind: "gallery" }) }, { label: typeOf(view.type).label });
-  else if (view.kind === "new-credential") crumbs.push({ label: "Nueva", go: () => go({ kind: "credential-gallery" }) }, { label: kindOf(view.credential).label });
-  else if (view.kind === "connection" || view.kind === "credential") crumbs.push({ label: (connection ?? credential)?.name ?? "—" });
-  else if (view.kind === "edit" || view.kind === "edit-credential") {
-    const id = view.kind === "edit" ? { kind: "connection" as const, id: view.id } : { kind: "credential" as const, ref: view.ref };
-    crumbs.push({ label: (connection ?? credential)?.name ?? "—", go: () => setView(id) }, { label: "Editar" });
-  }
+  const onCredentials = CREDENTIAL_VIEWS.has(view.kind);
+  const crumbs = crumbsOf(view, (connection ?? credential)?.name ?? "—", { go, back: () => back(false), open: setView });
 
-  let body: React.ReactNode;
-  if (picking) {
-    body = <Gallery items={items} label={view.kind === "gallery" ? "Tipos de conexión" : "Tipos de credencial"} query={typeQuery} onPick={pick} search={search} />;
-  } else if (view.kind === "new") {
-    body = (
-      <ConnectionForm
-        key={view.type}
-        type={typeOf(view.type)}
-        credentials={credentials}
-        onChangeType={() => go({ kind: "gallery" })}
-        onDone={(saved) => {
-          reload();
-          if (saved) setView({ kind: "connection", id: saved.id });
-          else back(false);
-        }}
-      />
-    );
-  } else if (view.kind === "edit" && connection) {
-    body = (
-      <ConnectionForm
-        type={typeOf(connection.type)}
-        existing={connection}
-        credentials={credentials}
-        onDone={() => {
-          reload();
-          setView({ kind: "connection", id: connection.id });
-        }}
-      />
-    );
-  } else if (view.kind === "connection" && connection) {
-    body = (
-      <ConnectionDetail
-        key={connection.id}
-        connection={connection}
-        onEdit={() => setView({ kind: "edit", id: connection.id })}
-        onDeleted={() => back()}
-        onChanged={reload}
-        onOpenCredential={(ref) => (setTab("credentials"), setView({ kind: "credential", ref }))}
-      />
-    );
-  } else if (view.kind === "new-credential") {
-    body = (
-      <CredentialForm
-        key={view.credential}
-        kind={view.credential}
-        onChangeKind={() => go({ kind: "credential-gallery" })}
-        onDone={(saved) => {
-          reload();
-          if (saved) setView({ kind: "credential", ref: saved.ref });
-          else back(false);
-        }}
-      />
-    );
-  } else if (view.kind === "edit-credential" && credential) {
-    body = (
-      <CredentialForm
-        existing={credential}
-        onDone={() => {
-          reload();
-          setView({ kind: "credential", ref: credential.ref });
-        }}
-      />
-    );
-  } else if (view.kind === "credential" && credential) {
-    body = (
-      <CredentialDetail
-        key={credential.ref}
-        credential={credential}
-        onEdit={() => setView({ kind: "edit-credential", ref: credential.ref })}
-        onDeleted={() => back()}
-        onChanged={reload}
-        onOpenConnection={(id) => (setTab("connections"), setView({ kind: "connection", id }))}
-      />
-    );
-  } else if (view.kind !== "list") {
-    body = <p className="ai-muted">Ya no existe.</p>;
-  }
+  const body = (
+    <ViewBody
+      view={view}
+      connection={connection}
+      credential={credential}
+      credentials={credentials}
+      gallery={{ items, query: typeQuery, onPick: pick, search }}
+      nav={{ go, back, open: setView, reload, setTab }}
+      onSignIn={onSignIn}
+    />
+  );
 
-  let tabOf: Tab = view.kind === "list" ? tab : "connections";
-  if (onCredentials) tabOf = "credentials";
-  let placeholder = tab === "connections" ? "Buscar por nombre, tipo, servidor o credencial" : "Buscar por nombre, tipo o conexión";
-  if (view.kind === "gallery") placeholder = "Buscar un servicio";
-  else if (view.kind === "credential-gallery") placeholder = "Buscar un tipo de credencial";
+  const tabOf = shownTab(view, tab, onCredentials);
+  const placeholder = placeholderOf(view, tab);
 
   return (
     <div className="conn-panel" style={motionVars()} onKeyDown={onKeyDown}>
-      <h2 className="conn-crumbs">
-        {crumbs.map((c, i) => {
-          const last = i === crumbs.length - 1;
-          const path = crumbs
-            .slice(0, i + 1)
-            .map((p) => p.label)
-            .join("/");
-          return (
-            <span key={path} className="crumb">
-              {i > 0 && (
-                <span className="crumb-sep" aria-hidden="true">
-                  ›
-                </span>
-              )}
-              {c.go && !last ? (
-                <button type="button" className="crumb-link" onClick={c.go}>
-                  {c.label}
-                </button>
-              ) : (
-                <span className="crumb-here" aria-current={i > 0 ? "page" : undefined}>
-                  {c.label}
-                </span>
-              )}
-            </span>
-          );
-        })}
-      </h2>
+      <Crumbs crumbs={crumbs} />
       {(view.kind === "list" || picking) && (
         <div className="conn-toolbar">
           <div className="segmented conn-tabs" role="tablist" aria-label="Conexiones y credenciales">
@@ -340,43 +507,7 @@ export function Connections() {
         </div>
       )}
       {view.kind === "list" ? (
-        <>
-          {error && (
-            <p className="ai-error" role="alert">
-              {error}{" "}
-              <button className="link" onClick={reload}>
-                Reintentar
-              </button>
-            </p>
-          )}
-          {connections === null && !error && <p className="ai-muted">Abriendo conexiones…</p>}
-          {connections && tab === "connections" && (
-            <div className="conn-grid" key={`c-${query === ""}`}>
-              {shownConnections.map((c, i) => (
-                <ConnectionCard key={c.id} c={c} index={i} onOpen={() => go({ kind: "connection", id: c.id })} />
-              ))}
-              {shownConnections.length === 0 && (
-                <div className="conn-empty">
-                  <PlugIcon />
-                  <p>{query ? `Nada coincide con «${query}».` : "Sin conexiones todavía. Una conexión dice dónde están tus datos y qué credencial los abre."}</p>
-                </div>
-              )}
-            </div>
-          )}
-          {connections && tab === "credentials" && (
-            <div className="conn-grid" key={`k-${query === ""}`}>
-              {shownCredentials.map((c, i) => (
-                <CredentialCard key={c.ref} c={c} index={i} onOpen={() => go({ kind: "credential", ref: c.ref })} />
-              ))}
-              {shownCredentials.length === 0 && (
-                <div className="conn-empty">
-                  <PlugIcon />
-                  <p>{query ? `Nada coincide con «${query}».` : "Sin credenciales todavía. Una credencial se guarda cifrada en este equipo y la pueden usar varias conexiones."}</p>
-                </div>
-              )}
-            </div>
-          )}
-        </>
+        <ConnectionList error={error} reload={reload} connections={connections} tab={tab} query={query} shownConnections={shownConnections} shownCredentials={shownCredentials} go={go} />
       ) : (
         <div className={picking ? "conn-view gallery" : "conn-view"} key={view.kind}>
           {body}

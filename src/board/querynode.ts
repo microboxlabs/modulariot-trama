@@ -88,7 +88,7 @@ function lastRun(d: Pick<QueryLook, "state" | "now" | "stale">): string[] {
 }
 
 function dot(ctx: CanvasRenderingContext2D, d: QueryLook, x: number, y: number, r: number): boolean {
-  const loading = !d.reduced && d.status === "cargando";
+  const loading = !d.reduced && d.status === "cargando" && !d.query?.paused;
   ctx.save();
   if (loading) ctx.globalAlpha *= 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(d.t * 5));
   ctx.beginPath();
@@ -166,7 +166,7 @@ export function drawQueryNode(ctx: CanvasRenderingContext2D, d: QueryLook): bool
   ctx.font = font(11, 500);
   ctx.fillStyle = metaColor(d);
   ctx.fillText(fit(ctx, metaLine(d), d.w - 58), 44, 40);
-  const busy = dot(ctx, d, d.w - (d.expanded && near ? 56 : 18), 22, 4) || !!d.state?.runningSince || !!d.state?.queued;
+  const busy = dot(ctx, d, d.w - (d.expanded && near ? 56 : 18), 22, 4);
   if (d.expanded) {
     ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
     ctx.fillRect(0, HEAD_H - 0.5, d.w, Math.max(d.px, 0.5));

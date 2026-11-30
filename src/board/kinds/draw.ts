@@ -96,7 +96,7 @@ export function tooltip(ctx: CanvasRenderingContext2D, tip: Tip, at: { x: number
   ctx.font = font(11.5, 650);
   let tw = ctx.measureText(tip.title).width;
   ctx.font = font(11, 500);
-  for (const l of tip.lines) tw = Math.max(tw, ctx.measureText((l.label ? l.label + "  " : "") + l.value).width + (l.color ? 14 : 0));
+  for (const l of tip.lines) tw = Math.max(tw, Math.ceil(ctx.measureText(l.label ? l.label + "  " : "").width + ctx.measureText(l.value).width) + 1 + (l.color ? 14 : 0));
   if (tip.foot) tw = Math.max(tw, ctx.measureText(tip.foot).width);
   const w = Math.min(bounds.w - 8, tw + 18);
   const h = 10 + TIP_LINE + tip.lines.length * TIP_LINE + (tip.foot ? TIP_LINE : 0);

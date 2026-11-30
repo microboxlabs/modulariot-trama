@@ -29,6 +29,8 @@ export interface ConnectionType {
   label: string;
   /** False for types shown as coming later. */
   available: boolean;
+  /** Part of the app, never created: the ModularIoT session connection. The gallery leaves it out. */
+  builtin?: boolean;
   /** What the gallery says under the name. */
   blurb: string;
   fields: TypeField[];
@@ -169,6 +171,18 @@ export const TYPES: ConnectionType[] = [
     credentialRequired: true,
     keywords: "mapa mapas teselas satelite calles token",
     preset: { API_KEY_QUERY: { param: "access_token" } },
+  },
+  {
+    id: "MODULARIOT",
+    label: "ModularIoT",
+    available: true,
+    builtin: true,
+    blurb: "Datos de tu organización con tu sesión",
+    fields: [],
+    credentials: [],
+    credentialRequired: false,
+    operation: "HTTP_GET",
+    keywords: "plataforma flota mapa sesión organización",
   },
   { id: "SQLSERVER", label: "Microsoft SQL Server", available: false, blurb: "Próximamente", fields: [], credentials: LOGIN, credentialRequired: true, keywords: "mssql sql server azure" },
   { id: "MONGODB", label: "MongoDB", available: false, blurb: "Próximamente", fields: [], credentials: LOGIN, credentialRequired: true, keywords: "mongo nosql" },

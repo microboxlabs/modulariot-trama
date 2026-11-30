@@ -53,7 +53,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
         {section !== "conexiones" && <h2>{title}</h2>}
         {section === "cuenta" && <AccountSection auth={auth} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
-        {section === "conexiones" && <Connections />}
+        {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} />}
         {section === "apariencia" && <AppearancePicker />}
         {section === "acerca" && (
           <div className="about">

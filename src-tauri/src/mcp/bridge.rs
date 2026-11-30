@@ -88,8 +88,8 @@ impl ServerHandler for Bridge {
         let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
         if tools::is_local(&name) {
             let info = Call { tool: "project_info".into(), args: json!({}), client: client_name(&context), cwd: cwd.clone() };
-            let mut text = tools::REFERENCE.to_string();
             let reply = (self.forward)(info).await;
+            let mut text = tools::reference(&reply);
             if let Some(p) = reply.pointer("/ok/project") {
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("");
                 let path = p.get("path").and_then(Value::as_str).unwrap_or("");
@@ -116,13 +116,15 @@ impl ServerHandler for Bridge {
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         if request.uri != tools::REFERENCE_URI {
             return Err(ErrorData::resource_not_found(format!("No resource {}", request.uri), None));
         }
+        let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
+        let reply = (self.forward)(Call { tool: "project_info".into(), args: json!({}), client: client_name(&context), cwd }).await;
         Ok(ReadResourceResult::new(vec![
-            ResourceContents::text(tools::REFERENCE, tools::REFERENCE_URI).with_mime_type("text/markdown")
+            ResourceContents::text(tools::reference(&reply), tools::REFERENCE_URI).with_mime_type("text/markdown")
         ])
         .into())
     }

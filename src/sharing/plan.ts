@@ -72,7 +72,10 @@ function hostOf(c: Connection): string | null {
   return typeof h === "string" ? h : null;
 }
 
+const PLATFORM_FIX = "Quita sus consultas de la pizarra o pásalas a otra conexión.";
+
 function problemOf(c: Connection, allow: readonly string[]): Problem | undefined {
+  if (c.type === "MODULARIOT") return { reason: "Usa datos de tu sesión de ModularIoT; aún no se puede publicar.", fix: PLATFORM_FIX };
   if (c.type === "SQLITE") return { reason: "Es un archivo SQLite de este equipo; el servidor no lo puede abrir.", fix: PICK_ANOTHER };
   if (!SHAREABLE.has(c.type)) return { reason: `Las conexiones ${c.type === "BIGQUERY" ? "BigQuery" : c.type} todavía no se pueden compartir.`, fix: PICK_ANOTHER };
   if (c.settings?.caCert) return { reason: "Usa un certificado guardado en este equipo.", fix: "Quita el certificado en Ajustes › Conexiones, o elige otra conexión." };
@@ -132,6 +135,7 @@ const FIXES: Partial<Record<string, string>> = {
   private_address: "Usa una conexión con una dirección pública, o elige otra conexión.",
   host_unresolvable: "Revisa el nombre del servidor en Ajustes › Conexiones.",
   sqlite_not_publishable: PICK_ANOTHER,
+  platform_session_not_publishable: PLATFORM_FIX,
   connection_type_not_publishable: PICK_ANOTHER,
   ca_cert_not_publishable: "Quita el certificado en Ajustes › Conexiones, o elige otra conexión.",
   invalid_connection: "Revisa la conexión en Ajustes › Conexiones.",

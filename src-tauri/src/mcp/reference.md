@@ -44,6 +44,7 @@ A board is a JSON document:
 | `note` | `spec: { "text": string, "background"?, "font"?, "size"?, "align"? }` | A card with Markdown text and a style. See Notes. |
 | `query` | `queryId`, `spec: { "expanded": boolean }` | Holds one query of the board. Folded 280 × 56, open 480 × 540 by default. See Live nodes. |
 | `live` | `view: { kind, spec }` | Shows the rows of the query node an edge connects it to. See Live nodes. |
+| `filter` | `spec: { "conditions": [...], "text": string }` | Lets through only the rows that pass its conditions, to the views and filters it feeds. Default 380 × 96. See Filter nodes. |
 
 ## Notes
 
@@ -101,7 +102,8 @@ A query (`queries` in the board) keeps its own text on one connection of this co
 | `connectionId` | From `connection_list`. The text does not depend on it; change it with `update_query` to move a board from one database to another. |
 | `kind` | `SQL` or `HTTP_GET`, the connection type's query kind. |
 | `statement` | SQL: one read-only statement. |
-| `path` | HTTP_GET: path relative to the connection URL. |
+| `path` | HTTP_GET: path relative to the connection URL. A whole segment `{name}` takes a declared string or number parameter as one URL-encoded segment (no `/`, not `.` or `..`); that parameter is not sent as a query parameter. |
+| `rows` | HTTP_GET, optional: dot path to the rows in the answer, such as `data` or `data.items`. With it, an object answer is one row and object fields become `column.field` columns. |
 | `parameters` | List of `{name, type, required?, value?}` in binding order: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB, SQLite), query parameters (HTTP_GET). |
 | `refresh.everySeconds` | 10 to 86400, default 30. |
 | `refresh.timeoutSeconds` | Time limit of one run, 5 to 120, default 20. `timeoutSeconds` in `add_query` and `update_query`. |
@@ -128,13 +130,27 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `graph` | entities and their relations (rows are links) | `source`*, `target`*, `value` (link weight), `category` (group of the source node) | `labels` (`auto`, `none`) | 520 × 400 |
 | `table` | the rows themselves, sorted, with changes flagged | `key` (row id), `value` (column the rules colour) | `columns` (list or null for all, at most 12), `sort` (column), `desc` (default true), `rules`, `formats`, `actions` (see below) | 520 × 320 |
 | `matrix` | hundreds to thousands of units at a glance: which are in trouble now; each unit keeps its cell, changed cells pulse | `key`* (one cell per unit), `state` (text such as "crítico", "aviso", "ok"), `value`, `category` (group band), `time` (latest row per key) | `rules` (states from `value`), `states` (see below) | 520 × 340 |
-| `map` | units with a position (vehicles, sensors) that move between readings, on a schematic map or Mapbox tiles | `key`* (unit), `lat`*, `lon`* (decimal degrees), `time` (orders several rows of one unit into its path), `state` (text such as "en ruta", "detenido", "sin señal"), `value`, `heading` (degrees from north), `name` (title of a unit's card; default the key) | `trail` (past positions drawn, 0 to 30, default 10), `outline` (`auto` country outlines when the area spans about 200 km or more, `none`), `rules` (only to give states from `value` when there is no `state` column; omit it otherwise), `basemap` (`esquematico` default, `calles`, `satelite`, `satelite_calles`, `claro`, `oscuro`, `segun_tema` light or dark with the app theme), `traffic` (live traffic over a Mapbox basemap, default false), `states`, `formats`, `actions`, `detail` (see below) | 560 × 380 |
+| `map` | units with a position (vehicles, sensors) that move between readings, on a schematic map or Mapbox tiles | `key`* (unit), `lat`*, `lon`* (decimal degrees), `time` (orders several rows of one unit into its path), `state` (text such as "en ruta", "detenido", "sin señal"), `value`, `heading` (degrees from north), `name` (title of a unit's card; default the key) | `trail` (past positions drawn, 0 to 30, default 10), `facets` and `filter` (see Map legends), `outline` (`auto` country outlines when the area spans about 200 km or more, `none`), `rules` (only to give states from `value` when there is no `state` column; omit it otherwise), `basemap` (`esquematico` default, `calles`, `satelite`, `satelite_calles`, `claro`, `oscuro`, `segun_tema` light or dark with the app theme), `traffic` (live traffic over a Mapbox basemap, default false), `states`, `inactive`, `marker`, `formats`, `actions`, `detail` (see below) | 560 × 380 |
 | `horizon` | many series over time (10 to 60 sensors) in little height; spot which one rose and when | `time`*, `value`*, `series`* (one row each) | `bands` (2 to 4, default 3; each band is one more fold of the shared scale), `sort` (`name`, `value` = latest value first) | 520 × 340 |
 | `timeline` | what happened to each unit over the last hours: state intervals per lane (rows are state changes) | `key`* (one lane per unit), `time`* (start of the state), `end` (end time; without it a state lasts until the unit's next row, the last one until the reading), `state` (text such as "en ruta", "detenido", "crítico"), `value` (with `rules`) | `window` (`auto` all rows, `1h`, `6h`, `24h`), `sort` (`name`, `state` = critical first), `rules` | 560 × 320 |
 
-`rules` is a list of up to 6 value ranges that give a state, first match wins: `[{"min": 8, "max": null, "state": "critico"}, {"min": 6, "max": 8, "state": "aviso"}]` (`min` inclusive, `max` exclusive, `state` one of `ok`, `aviso`, `critico`, `inactivo`). Marks in a state take its colour; the rest stay neutral. `inactivo` ("Sin señal") is grey: on a map those units draw dimmer and under flagged ones.
+`rules` is a list of up to 6 value ranges that give a state, first match wins: `[{"min": 8, "max": null, "state": "critico"}, {"min": 6, "max": 8, "state": "aviso"}]` (`min` inclusive, `max` exclusive, `state` one of `ok`, `aviso`, `critico`, `inactivo`, optional `label` such as "Estable": the text cards, tooltips and filters show for that range instead of the state's name). Marks in a state take its colour; the rest stay neutral. `inactivo` ("Sin señal") is grey: on a map those units draw dimmer and under flagged ones.
 
 `states` (`map`, `matrix`) lists values of the `state` column and the state each gives, up to 16: `[{"value": "sin señal", "state": "inactivo"}, {"value": "detenido", "state": "aviso"}]`. Values match ignoring case and accents and come before the words the view recognises by itself ("crítico", "warning", "en ruta"…; "sin señal" alone reads as `critico`). There are no custom colours.
+
+`inactive` (`map`) lists up to 4 flags `{ "column", "values", "label"?, "fallback"?, "newest"?, "since"? }`: a unit whose `column` equals one of `values` (ignoring case and accents; `true`/`false` for booleans) is `inactivo`, shown with `label` (default "Sin señal"), before `state` and `rules`. `fallback` lists up to 2 columns read in order when `column` is empty. `newest` names a time column: the flag holds only when it is empty or the same instant as the `time` column. `since` names the time the condition started, for "hace 12 min". Use flags when another column says the unit is off, such as a lost signal or the engine off.
+
+`marker` (`map`) sets how units are drawn:
+
+| Field | Value |
+| --- | --- |
+| `style` | `auto` (default: dots, arrows along `heading` when few units), `dot`, `arrow`, or `modulariot`: the ModularIoT platform's pin, a drop with a face turned to `heading`, a symptom badge at its tip, and overlapping units folded into a larger drop with the count. |
+| `speed` | Column of the speed-limit condition: 1 blue, 2 or 3 amber, 4 red, anything else blue. Only for `modulariot`. |
+| `condition` | Column of the symptom condition: 1 to 4 draw the badge (observation, compromised, critical, code black); 0 and 6 (under treatment) none. A folded drop takes the highest `speed` and `condition` of its units and is never grey. |
+| `lostSignal` | A flag (as in `inactive`): the pin turns grey with the disconnected face; the unit is `inactivo` with label "Sin señal". |
+| `engineOff` | A flag: the pin turns grey with its face; the unit is `inactivo` with label "Motor apagado". `lostSignal` wins. |
+
+With `modulariot`, grey pins carry their label ("Sin señal · hace 12 min", "Motor apagado") when 8 or fewer units are shown, or when selected.
 
 `table` also takes:
 
@@ -150,9 +166,49 @@ A click on a `map` unit selects it, centres the map on it and opens its card: th
 | Field | Value |
 | --- | --- |
 | `detail.columns` | Columns the card lists, in order, at most 12; `null` (default) lists every column but `lat`, `lon`, `state` and the title column. |
-| `detail.lookup` | `{"query": "<query id>", "parameter": "<name>"}` or `null`. On click the card runs that board query once with the parameter bound to the unit's key and shows its first row. The query keeps its stored value; give it its own query node. On a shared board the server runs it only for keys the map shows, with a per-viewer limit. |
+| `detail.fields` | Up to 24 `{ "column", "label"?, "unit"?, "format"?, "values"?, "item"?, "with"?, "limit"?, "empty"? }`, one per column of the card or of the lookup's row. `format`: `auto` (default, like the table), `text`, `words` (`_` and `-` as spaces), `datetime` (30/11/2026 14:05), `relative` ("hace 12 min"), `duration` (seconds as "2 h 5 min"), `pill`, `list` (a list or JSON list; `item` names the field of each object, such as `symptom_name`). `values`: up to 32 `{ "value", "text", "state"? }`; a matching cell shows `text`, as a pill in the state's colour when `state` is set; `text: ""` hides the line (for a list, each item is mapped). `with`: another column added after " · " (a time as "hace 12 min"). `limit`: a column whose number this one must not exceed; above it the value shows in red with the excess ("72 km/h · 12 km/h por encima del límite"), within it in green. `empty`: `hide` (default) or `show` "—". Empty cells (null, "", [] and {}) are hidden on every card. |
+| `detail.lookup` | `{"query": "<query id>", "parameter": "<name>"}` or `null`. On click the card runs that board query once with the parameter bound to the unit's key and shows its first row, formatted by `detail.fields`. The query keeps its stored value; give it its own query node. On a shared board the server runs it only for keys the map shows, with a per-viewer limit. |
 
 Example: `"detail": {"columns": ["velocidad", "limite", "proveedor", "registrado"], "lookup": {"query": "q_fichas", "parameter": "unidad"}}, "states": [{"value": "sin señal", "state": "inactivo"}], "actions": [{"label": "Abrir viaje", "kind": "open_url", "url": "https://example.com/viajes/{viaje}"}]`.
+
+### Map layers
+
+A `map` takes several inputs. Its first input without a layer config is the map's own rows (the units, with the roles above); every other input (a query node, or a filter for a narrowed layer) is a data layer, drawn under the units: `positions → filter ─┐` and `places ──┴→ map`. A filter on one branch narrows only that layer. Other views keep one input. Connect the map's own rows first, then add an edge from each layer's node and give the layer a config in `layers`, keyed by that node's id (`source`); an input without a config draws with settings inferred from its columns. Removing the edge removes its config. Each layer has its own state; a layer that fails says why in the map's layers button, and the map's dot shows the worst state.
+
+`layers`: up to 12 `{ "source", "name"?, "kind"?, "visible"?, "color"?, "columns"?, "minZoom"?, "detail"?, "filter"? }`, drawn in that order (`filter`: see Map legends):
+
+| Field | Value |
+| --- | --- |
+| `source` | Id of the node the layer's edge comes from. One config per source. |
+| `name` | Shown in the layers button, the search results and the card. Default: the query's title. |
+| `kind` | `shapes` (polygons and lines from a geometry column), `points` (`lat`/`lon` columns) or `auto` (default: `shapes` when a column holds geometries). |
+| `visible` | Default `true`. Viewers can hide a layer for their session. |
+| `color` | Hex such as `#1C64F2`, for items without their own; default the platform blue for the first layer, then the categorical palette. |
+| `columns` | `{ "geometry", "properties", "lat", "lon", "key", "label", "color", "kind", "parent" }`, each a column or `null` to infer it. `geometry`: GeoJSON Feature or geometry (object or JSON text), or hex WKB/EWKB; Polygon (holes kept), MultiPolygon, LineString, MultiLineString, Point. `properties`: JSON with `shape: "circle"`, `center` and `radius_m` (a circle), or `radius_m` on a Point. `key`: the item's id; `label`: its name; `color`: a hex per row; `kind`: `inner_geofence` marks inner geofences, shown once their `parent` (the parent's `key`) is large on screen. |
+| `minZoom` | Web Mercator zoom from which shapes draw (default 10 for `shapes`, 0 for `points`); below it only the names show. |
+| `detail` | `{ "columns", "fields" }` of the item's card, as the map's `detail`. |
+
+Names show as pills; names that would overlap group into one pill ("12 geocercas · 3 trayectos") whose click zooms in until it splits. A click on a name or a shape selects it, frames it and opens its card; search finds layer items by name.
+
+Example: `"layers": [{"source": "n_places", "name": "Geocercas", "kind": "shapes", "columns": {"geometry": "geojson.geometry", "properties": "geojson.properties", "key": "id", "label": "name", "color": "color", "kind": "kind", "parent": "parentId"}}]`.
+
+### Map legends
+
+A map shows its legend as round buttons at its left edge, one per row; each opens its options. The person picks options to filter the map: options of one row add up, rows narrow each other, a row with nothing picked lets every row through. Units left out are removed and clusters count the rest. You do not configure the rows; they come from the spec and the columns the rows have:
+
+| Row | When | Options |
+| --- | --- | --- |
+| Condiciones | `marker.style` `modulariot` with `marker.condition` | Código negro `4`, Condición crítica `3`, En observación `1`, Condición comprometida `2`, Tratamiento `6`, Estable `0` |
+| Marcadores | `modulariot` with `marker.speed` | Velocidad normal `0`, `1` or empty; Velocidad grave `2`, `3`; Velocidad gravísima `4` |
+| Estado | another `style` with `state`, `rules` or `inactive` | the four states, in the map's words |
+| One per facet | an entry of `facets` | its `options` |
+| The layer's name | a `shapes` layer whose `kind` column has 2 to 8 values | each value, in the words of the layer's `detail.fields` for that column |
+
+`facets` (`map`): up to 6 `{ "column", "label", "glyph"?, "options"? }` for columns the map does not draw but the person filters by, such as `in_trip`. `glyph`: `dot` (default) or `trip`. `options`: up to 12 `{ "label", "values", "color"? }`; an option lets through the rows whose cell is one of `values` (`""` is an empty cell; booleans read `"true"`/`"false"`). Without `options`, a boolean column offers Sí and No, and another column its values when it has at most 8.
+
+A legend writes filter conditions. When a filter node feeds the map's own rows (or the layer), the legend writes an `in` condition (a `state` condition for Estado) into the filter nearest the map, with `label` the row's name, `names` mapping each value to its option's words and `from` the map's node id; its chip shows on the filter, so a table under the same filter is filtered too, and editing the chip changes the legend. Without a filter node, the conditions go in the map's `filter` (its own rows) or the layer's `filter`, as a list of conditions. To set a legend, patch those conditions; there is no other API. In view mode and on a shared board a choice lasts for the session.
+
+Example: `"facets": [{"column": "in_trip", "label": "Estados de viaje", "glyph": "trip", "options": [{"label": "Con viaje", "values": ["true"], "color": "#2563EB"}, {"label": "Sin viaje", "values": ["false"], "color": "#DC2626"}]}]`, and on the filter node `{"op": "in", "column": "speed_limit_condition", "values": ["2", "3"], "label": "Marcadores", "names": {"2": "Velocidad grave", "3": "Velocidad grave"}, "from": "<map node id>"}`.
 
 Large readings are capped and the node says so: `ranking` shows `limit` entities, `beeswarm` 2,000 dots (every flagged one kept), `heatmap` 60 rows × 120 columns, `stream` 5 series plus "Otros" and 240 time points, `treemap` 600 items, `sankey` 150 links, `graph` 400 nodes and 1,500 links, `table` the rows that fit, sorted, `matrix` 4,000 cells in 12 groups (smaller groups fold into "Otros"), `map` 3,000 units (flagged ones kept; rows without a valid position are counted), `horizon` 60 series × 600 points, `timeline` 150 lanes and the latest 5,000 intervals.
 
@@ -166,7 +222,28 @@ Steps:
 
 States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
-`add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value.
+`add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value. `paging` (`modulariot` only) reads every page of a paged answer in one run; see the ModularIoT reference.
+
+## Filter nodes
+
+A filter node sits between a query node and views: query node → filter → views. An edge from a query node or a filter to a filter (in that direction, or either direction from a query node) feeds the filter; a view fed by a filter shows only the rows it lets through. Filters chain. Like a view other than a map, a filter has one input, and a new edge replaces the old one. Views fed by the same filter show the same rows, so a map and a table under one filter are filtered together. The filter works on the rows Trama already read: it never changes the query or what runs on the connection.
+
+`spec.text` searches every text column (contains, ignoring case and accents). `spec.conditions` (up to 12, all must hold; a condition with nothing to compare lets every row through):
+
+| `op` | Fields | Passes when |
+| --- | --- | --- |
+| `contains` | `column`, `value` | the cell contains `value`, ignoring case and accents |
+| `equals` | `column`, `value` | the cell equals `value`, ignoring case and accents |
+| `in` | `column`, `values` (up to 50), `names`?, `from`? | the cell equals one of `values`; `""` matches an empty cell. `names` maps a value to the chip's words; `from` is the map whose legend wrote it (see Map legends) |
+| `range` | `column`, `min`, `max` (numbers or `null`) | the cell is a number from `min` to `max`, both inclusive |
+| `is` | `column`, `value` (`true`, `false` or `null`) | the cell reads as that boolean (`true`, `"false"`, `"sí"`, `1`…) |
+| `state` | `states` (`ok`, `aviso`, `critico`, `inactivo`) | the row's state is one of them, by the `rules`, `state`/`states` and `inactive` of the first view below the filter that has them |
+
+Each condition takes an optional `label` (up to 40 characters) that its chip shows instead of the column name, such as `"Patente"`. Empty cells never match `contains`, `equals` or `range`, nor `in` unless `values` has `""`.
+
+Example: `{"op": "add_node", "ref": "f", "kind": "filter", "x": 360, "y": 0, "filter": {"conditions": [{"op": "contains", "column": "asset_id", "value": "", "label": "Patente"}, {"op": "state", "states": ["critico"]}]}}`, then `add_edge` from the query node to `f` and from `f` to each view. `update_node` with `filter` replaces `conditions` and `text` when given and keeps the other. `live_node_read` on a filter returns the rows it lets through.
+
+People can change a filter's conditions on the board; in view mode and on a shared board the change lasts for their session only and is not saved.
 
 ## Attached nodes
 

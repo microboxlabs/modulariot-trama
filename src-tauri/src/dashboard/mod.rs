@@ -4,6 +4,7 @@
 pub mod client;
 pub mod connections;
 pub mod mcp;
+pub mod platform;
 #[cfg(test)]
 mod tests;
 
@@ -97,20 +98,22 @@ impl Local {
 #[derive(Default)]
 pub struct Dashboard {
     pub local: Local,
+    pub platform: Arc<platform::Platform>,
 }
 
 impl Dashboard {
     pub fn client(&self, server: &str) -> Result<client::DashboardClient, String> {
         match server {
-            LOCAL => self.local.client(),
+            LOCAL => Ok(self.local.client()?.with_platform(self.platform.clone())),
             other => Err(format!("No hay un servidor llamado {other}")),
         }
     }
 }
 
-/// The connection types and credential kinds, for the UI and the AI tools.
-pub fn registry() -> Value {
-    json!({ "types": dashboard_core::registry::TYPES, "credentials": dashboard_core::credentials::KINDS })
+/// The connection types and credential kinds, for the UI and the AI tools. Built-in types only with a platform.
+pub fn registry(platform: bool) -> Value {
+    let types: Vec<_> = dashboard_core::registry::TYPES.iter().filter(|t| platform || !t.builtin).collect();
+    json!({ "types": types, "credentials": dashboard_core::credentials::KINDS })
 }
 
 fn subject(s: &str) -> Result<Subject, String> {
@@ -126,8 +129,18 @@ use trama_board::live::{preview, RunPreview};
 type State<'a> = tauri::State<'a, Dashboard>;
 
 #[tauri::command]
-pub fn dashboard_connection_types() -> Value {
-    registry()
+pub fn dashboard_connection_types(state: State<'_>) -> Value {
+    registry(state.platform.configured())
+}
+
+/// The window's ModularIoT session: platform API base, token and active organisation. Kept in memory only.
+#[tauri::command]
+pub fn platform_session_set(state: State<'_>, webview: tauri::Webview, session: platform::SessionInput) -> Result<(), String> {
+    let page = webview.url().map_err(|e| e.to_string())?;
+    if webview.label() != "main" || !app_page(&page) {
+        return Err("Solo la ventana de Trama puede fijar la sesión".into());
+    }
+    state.platform.set(session)
 }
 
 #[tauri::command]

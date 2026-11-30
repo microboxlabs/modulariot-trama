@@ -3,10 +3,9 @@ import { createPortal } from "react-dom";
 import { allowedEntries, type BoardAction, type BoardMode } from "../../board/access";
 import type { NodeRef } from "../../board/attach";
 import { dropUnusedQueries, isLive, isQueryNode, type BoardDoc, type BoardNode, type LiveNode, type QueryNode } from "../../board/document";
-import { kindOf, KINDS, mapSpec, parseSpec } from "../../board/kinds";
-import { BASEMAPS, TRAFFIC, type MapSpec } from "../../board/kinds/map.info";
+import { kindOf, KINDS, mapSpec } from "../../board/kinds";
 import { describeLive } from "../../board/live";
-import { isExpanded, queryTitle, sourceOf } from "../../board/query";
+import { isExpanded, layerInputsOf, queryTitle, sourceOf } from "../../board/query";
 import { metaLine } from "../../board/querynode";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
@@ -20,6 +19,11 @@ import { MarkCards, useMarkCards, type RunLookup } from "./MarkCard";
 import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
+import { FilterOverlay, filterLine } from "./FilterNode";
+import { MapLegend } from "./MapLegend";
+import { MapSearch } from "./MapSearch";
+import { layersFailed, MapLayersButton, MapLayersMenu, mapSpecOf } from "./MapLayers";
+import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
 import "./live.css";
 
 interface Props {
@@ -78,56 +82,6 @@ function QueryOverlay({ n, doc, store, view, live, mode }: Readonly<{ n: QueryNo
   );
 }
 
-/** Board zoom from which views draw their near detail (kinds/marks.ts `detail`). */
-const NEAR_DETAIL_K = 1 / 1.2;
-
-const LayerIcon = ({ d, size = 16 }: Readonly<{ d: string; size?: number }>) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={d} />
-  </svg>
-);
-
-const LAYERS_ICON = "M8 2.5l5.5 3l-5.5 3l-5.5-3zM2.5 8.2L8 11.2l5.5-3M2.5 10.9L8 13.9l5.5-3";
-
-const mapSpecOf = (n: LiveNode): MapSpec | null => {
-  const r = parseSpec("map", n.view.spec);
-  return "spec" in r ? (r.spec as MapSpec) : null;
-};
-
-function setMapSpec(store: BoardStore, id: string, patch: Partial<MapSpec>) {
-  store.edit((d) => {
-    const node = d.nodes[id];
-    if (!isLive(node) || node.view.kind !== "map") return;
-    const r = parseSpec("map", { ...node.view.spec, ...patch });
-    if ("spec" in r) node.view = { kind: "map", spec: r.spec };
-  });
-}
-
-function MapLayersMenu({ store, at, spec, onClose }: Readonly<{ store: BoardStore; at: { id: string; x: number; y: number }; spec: MapSpec; onClose: () => void }>) {
-  const schematic = spec.basemap === "esquematico";
-  return (
-    <div className="node-menu" style={{ left: Math.max(8, Math.min(at.x, window.innerWidth - 248)), top: Math.min(at.y, window.innerHeight - 340) }}>
-      <Menu
-        label="Capas del mapa"
-        items={[
-          { heading: "Mapa base" },
-          ...BASEMAPS.map((b) => ({ label: b.label, icon: <LayerIcon d={b.icon} />, checked: spec.basemap === b.id, run: () => setMapSpec(store, at.id, { basemap: b.id }) })),
-          "sep",
-          {
-            label: TRAFFIC.label,
-            icon: <LayerIcon d={TRAFFIC.icon} />,
-            checked: spec.traffic,
-            disabled: schematic,
-            hint: schematic ? "Necesita un mapa base de Mapbox" : undefined,
-            run: () => setMapSpec(store, at.id, { traffic: !spec.traffic }),
-          },
-        ]}
-        onClose={onClose}
-      />
-    </div>
-  );
-}
-
 function menuTargets(view: BoardView, id: string): string[] {
   const selected = view.selectedIds();
   return selected.includes(id) ? selected : [id];
@@ -136,14 +90,22 @@ function menuTargets(view: BoardView, id: string): string[] {
 function menuLabel(count: number, node: BoardNode | undefined): string {
   if (count > 1) return "Selección";
   if (isQueryNode(node)) return "Consulta";
+  if (isFilterNode(node)) return "Filtro";
   if (isLive(node)) return "Vista";
   return "Nota";
 }
+
+const filterSpecHas = (view: BoardView, n: FilterNode) => {
+  const s = view.feeds.specOf(n);
+  return s.conditions.length > 0 || s.text !== "";
+};
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
 export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach, onOpenConnections }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
+  useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
+  const [search, setSearch] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [boardMenu, setBoardMenu] = useState<{ at: { x: number; y: number }; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
@@ -173,6 +135,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
     view.onBoardMenu = (at, x, y) => setBoardMenu({ at, x, y });
     view.onNodeOpen = onEdit;
     view.onNodeAction = runAction;
+    view.onMapSearch = setSearch;
     view.connectionOf = (id) => {
       const list = live.connections;
       if (!list) return undefined;
@@ -191,20 +154,24 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
       view.onBoardMenu = null;
       view.onNodeOpen = null;
       view.onNodeAction = null;
+      view.onMapSearch = null;
       view.queryStale = () => false;
     };
   }, [view, live, store, onEdit, runAction]);
   useLayoutEffect(() => view.refreshOverlays());
 
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
+  const filters = Object.values(doc.nodes).filter(isFilterNode);
   const views = Object.values(doc.nodes).filter(isLive);
-  const maps = mode === "edit" ? views.filter((n) => n.view.kind === "map") : [];
+  const allMaps = views.filter((n) => n.view.kind === "map");
+  const maps = mode === "edit" ? allMaps : allMaps.filter((n) => layerInputsOf(doc, n.id).length > 0);
+  const withButton = new Set(maps.map((n) => n.id));
   const layersNode = layersMenu ? doc.nodes[layersMenu.id] : undefined;
-  const layersSpec = isLive(layersNode) ? mapSpecOf(layersNode) : null;
+  const layersSpec = isLive(layersNode) ? mapSpecOf(layersNode.view.spec) : null;
   const menuNode = menu ? doc.nodes[menu.id] : undefined;
 
   const changeKind = (n: LiveNode, kindId: string) => {
-    const state = live.state(sourceOf(doc, n.id)?.queryId);
+    const state = view.feedState(n.id);
     const from = view.liveEntry(n.id)?.spec ?? n.view.spec;
     const r = mapSpec(from, kindId, state?.reading);
     if ("problem" in r) {
@@ -238,6 +205,14 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
     ];
   };
 
+  const filterItems = (n: FilterNode): Entry[] => [
+    { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }), needs: "add" },
+    { label: "Quitar las condiciones", run: () => store.edit((d) => { if (d.nodes[n.id]) d.nodes[n.id].spec = { ...EMPTY_FILTER, conditions: [] }; }), disabled: !filterSpecHas(view, n), needs: "editView" },
+    { label: "Restablecer", hint: "Vuelve a las condiciones de la pizarra", run: () => view.feeds.reset(n.id), disabled: !view.feeds.overridden(n) },
+    "sep",
+    { label: "Eliminar filtro", hint: "Sus vistas quedan sin consulta", run: () => removeNode(store, n.id), needs: "delete" },
+  ];
+
   const menuIds = menu ? menuTargets(view, menu.id) : [];
   const attachItem: Entry = {
     label: menuIds.length > 1 ? `Agregar ${menuIds.length} a la conversación` : "Agregar a la conversación",
@@ -251,6 +226,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   if (menuNode && menuIds.length > 1) items = allowedEntries(mode, [attachItem]);
   else if (isQueryNode(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...queryItems(menuNode)]);
   else if (isLive(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...viewItems(menuNode)]);
+  else if (isFilterNode(menuNode)) items = allowedEntries(mode, filterItems(menuNode));
   else if (menuNode) items = allowedEntries(mode, [attachItem, "sep", ...noteItems(menuNode)]);
   if (items?.length === 0) items = null;
 
@@ -259,27 +235,21 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
       {createPortal(
         <>
           {queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />)}
-          {maps.map((n) => (
-            <div key={n.id} className="map-layers" data-node={n.id} data-min-k={NEAR_DETAIL_K}>
-              <button
-                className="map-layers-button"
-                aria-label="Capas del mapa"
-                title="Capas del mapa"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setLayersMenu({ id: n.id, x: r.right - 220, y: r.bottom + 6 });
-                }}
-              >
-                <LayerIcon d={LAYERS_ICON} />
-              </button>
-            </div>
+          {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={mode === "edit"} />)}
+          {allMaps.map((n) => <MapLegend key={`legend-${n.id}`} view={view} id={n.id} onToast={onToast} />)}
+          {allMaps.map((n) => (
+            <MapSearch key={n.id} view={view} id={n.id} open={search === n.id} besideLayers={withButton.has(n.id)} onOpen={(o) => setSearch(o ? n.id : null)}
+              onPick={(key) => {
+                view.goToMark(n.id, key);
+                cards.open({ id: n.id, key });
+              }} />
           ))}
+          {maps.map((n) => <MapLayersButton key={n.id} id={n.id} failed={layersFailed(view, n.id)} onOpen={setLayersMenu} />)}
           <MarkCards view={view} card={cards.card} opened={cards.opened} onCard={cards.open} onAction={runAction} lookup={lookup} />
         </>,
         overlay,
       )}
-      {layersMenu && layersSpec && <MapLayersMenu store={store} at={layersMenu} spec={layersSpec} onClose={() => setLayersMenu(null)} />}
+      {layersMenu && layersSpec && <MapLayersMenu view={view} store={store} at={layersMenu} spec={layersSpec} editable={mode === "edit"} onClose={() => setLayersMenu(null)} />}
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 320) }}>
           <Menu label={menuLabel(menuIds.length, menuNode)} items={items} onClose={() => setMenu(null)} />
@@ -319,9 +289,10 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
           const meta = metaLine({ connection: connection && { name: connection.name, type: connection.type }, status: shownStatus(state), state, now: Date.now(), query: q });
           return <li key={n.id}>Consulta «{queryTitle(q)}»: {meta}</li>;
         })}
+        {filters.map((n) => <li key={n.id}>{filterLine(view, live, doc, n)}</li>)}
         {views.map((n) => {
           const source = sourceOf(doc, n.id);
-          return <li key={n.id}>{describeLive(n, live.state(source?.queryId), view.liveEntry(n.id), !source)}</li>;
+          return <li key={n.id}>{describeLive(n, view.feedState(n.id), view.liveEntry(n.id), !source)}</li>;
         })}
       </ul>
     </>

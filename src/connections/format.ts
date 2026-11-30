@@ -1,6 +1,13 @@
 import type { ActivityEvent, Connection, ConnectionStatus, ConnectionTest, Credential, Problem, Stage } from "../dashboard/server";
 import { kindOf, typeOf } from "./registry";
 
+/** The ModularIoT connection's session, as its card and detail say it. */
+export const SESSION_LABEL: Record<NonNullable<Connection["session"]>["state"], string> = {
+  signed_in: "Sesión iniciada",
+  expired: "La sesión venció",
+  none: "Sin sesión",
+};
+
 export const STATUS_LABEL: Record<ConnectionStatus, string> = {
   active: "Activa",
   untested: "Sin probar",

@@ -1,17 +1,24 @@
 import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
-import { shownStatus, type LiveClient } from "../live/client";
+import { shownStatus, type LiveClient, type LiveStatus, type QueryState } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
-import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
-import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
+import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, worstStatus, type LiveEntry } from "./live";
+import { missingOf, type DataLayer, type LayerFeed } from "./kinds/geo/layer";
+import { kindOf, loadAllKinds, onKindLoaded, parseSpec } from "./kinds";
+import { defaultLayer, localFilterSchema, type MapSpec } from "./kinds/map.info";
 import { fitView } from "./kinds/fit";
-import type { DetailCard, NodeAction } from "./kinds/types";
-import { isExpanded, keepOneSource, nextViewSpot, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
+import type { DetailCard, NodeAction, SearchHit } from "./kinds/types";
+import { adoptLayer, edgeFlow, isExpanded, isMapNode, keepOneSource, layerInputsOf, nextViewSpot, outputsOf, queryIdsOf, queryNode, queryTitle, renameLayerSource, setExpanded, sourceOf, viewNode } from "./query";
+import { Feeds } from "./feed";
+import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type Condition, type FilterSpec } from "./filter";
+import { drawFilterNode } from "./filternode";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
-import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, type FlowMode, type FlowNeed } from "./flow";
+import { RestGuard } from "./rest";
+import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, PULSE_S, pulseDot, type FlowMode, type FlowNeed } from "./flow";
+import { legendRows, legendTarget, withSelection, writes, type LegendRow, type LegendTarget } from "./legend";
 import {
   CORNERS,
   SIDES,
@@ -54,9 +61,17 @@ import { AgentLayer, strokePartial } from "./agentlayer";
 import { planPlayback, type Playback, type PlayStep } from "../agent/playback";
 import type { PresenceHub } from "../agent/presence";
 import type { BasemapLayer } from "./basemap/layer";
+import type { Template } from "../platform/template";
+
+const NO_CONDITIONS: readonly Condition[] = [];
+const savedLegends = new WeakMap<object, readonly Condition[]>();
 
 export interface PerfStats {
   renders: number;
+  /** Frames drawn since the view started. */
+  frames: number;
+  /** What asked the last frame for another one; empty at rest. */
+  busy: string[];
   p50: number;
   p95: number;
   visible: number;
@@ -238,16 +253,31 @@ export class BoardView {
   private splashes: { x: number; y: number; at: number }[] = [];
   private live: LiveClient | null = null;
   private offLive: () => void = () => {};
+  /** Rows each view and filter gets, and the filter conditions of this session. */
+  readonly feeds = new Feeds();
   private entries = new Map<string, LiveEntry>();
+  private readonly layerSession = new Map<string, boolean>();
   private pointer: Point | null = null;
   private hitKey: string | null = null;
   private liveBusy = false;
+  private frames = 0;
+  private busyWhy: string[] = [];
+  private liveWhy: string[] = [];
+  /** A query is running, so its "Consultando… N s" text needs a frame each second. */
+  private clockWanted = false;
+  private clockTimer = 0;
+  /** The amber dot that runs from a map up to the filter its legend just wrote to. */
+  private legendPulse: { edges: { id: string; up: boolean }[]; at: number } | null = null;
+  /** The edges and filter node a hovered legend option writes to. */
+  private linkHot: { edges: Set<string>; node: string } | null = null;
+  private legendWrite: { filter: string; row: LegendRow; at: number } | null = null;
+  private readonly rest = import.meta.env.DEV ? new RestGuard() : null;
   private frameDt = 0.016;
   private flowNeed: FlowNeed = "none";
   private flowClock = new FlowClock();
   private flowTimer = 0;
   private idleFlow = new IdleFlow();
-  private feeds: { doc: BoardDoc | null; list: BoardEdge[]; byEdge: Map<string, Feed> } = { doc: null, list: [], byEdge: new Map() };
+  private edgeFeeds: { doc: BoardDoc | null; list: BoardEdge[]; byEdge: Map<string, Feed> } = { doc: null, list: [], byEdge: new Map() };
   private flows = { doc: null as BoardDoc | null, version: -1, second: -1, byQuery: new Map<string, FlowMode>() };
   private flowFrame = { t: 0, pass: -1, px: 1, reduced: false, night: false };
   private routes = new Map<string, CachedRoute>();
@@ -273,6 +303,8 @@ export class BoardView {
   connectionOf: (id: string) => { name: string; type: string } | null | undefined = () => undefined;
   /** True while the editor of a query node holds text that has not run. */
   queryStale: (nodeId: string) => boolean = () => false;
+  /** Cmd F (Ctrl F) on a selected map asked for its search box. */
+  onMapSearch: ((id: string) => void) | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -293,6 +325,8 @@ export class BoardView {
     this.abort.signal.addEventListener("abort", offLogo);
     const offKinds = onKindLoaded(() => this.invalidate());
     this.abort.signal.addEventListener("abort", offKinds);
+    const offFeeds = this.feeds.subscribe(() => this.invalidate());
+    this.abort.signal.addEventListener("abort", offFeeds);
     const idle = setTimeout(() => void loadAllKinds(), 2500);
     this.abort.signal.addEventListener("abort", () => clearTimeout(idle));
     this.agents = new AgentLayer(
@@ -342,7 +376,9 @@ export class BoardView {
       this.anim.set(n.id, newAnim(n, t + delay, 0));
     });
     for (const id of Object.keys(doc.edges)) this.edgeBorn.set(id, this.reduced ? -Infinity : t + 0.2);
+    this.feeds.reset();
     this.unsubscribe = store.subscribe(() => {
+      this.feeds.prune(this.store.get());
       this.syncAnim();
       if (this.agents.stale(this.store.get())) this.finishRuns(this.agents.fastForward(now()));
       this.invalidate();
@@ -354,6 +390,7 @@ export class BoardView {
   setMode(mode: BoardMode) {
     if (this.mode === mode) return;
     this.mode = mode;
+    this.feeds.reset();
     if (mode === "view") {
       this.commitEdit();
       if (this.gesture.kind !== "pan") this.gesture = { kind: "none" };
@@ -433,6 +470,7 @@ export class BoardView {
     cancelAnimationFrame(this.raf);
     clearTimeout(this.flowTimer);
     clearTimeout(this.trailTimer);
+    clearTimeout(this.clockTimer);
   }
 
   fit(animate = true) {
@@ -691,10 +729,10 @@ export class BoardView {
     return this.toWorld(this.w / 2, this.h / 2);
   }
 
-  /** The query node when it is the only selected node. */
+  /** The query or filter node when it is the only selected node. */
   selectedQueryNode(): string | null {
     const n = this.single();
-    return n && isQueryNode(n) ? n.id : null;
+    return n && (isQueryNode(n) || isFilterNode(n)) ? n.id : null;
   }
 
   /** Adds an empty note at the centre of the view and starts editing it. */
@@ -748,6 +786,25 @@ export class BoardView {
     return ids;
   }
 
+  /** Adds the nodes `make` builds, centred on a world point where they fit, in one step. */
+  addTemplate(make: (x: number, y: number, z: number) => Template, c = this.center()): string[] {
+    const { size } = make(0, 0, 0);
+    const spot = this.freeSpot({ x: c.x - size.w / 2, y: c.y - size.h / 2, ...size }, this.store.get());
+    const ids: string[] = [];
+    this.store.edit((d) => {
+      const t = make(spot.x, spot.y, topZ(d) + 1);
+      Object.assign(d.queries, t.queries);
+      for (const n of t.nodes) {
+        d.nodes[n.id] = n;
+        ids.push(n.id);
+      }
+      for (const e of t.edges) d.edges[e.id] = e;
+    });
+    this.selectOnly(ids);
+    this.flyToNodes(ids);
+    return ids;
+  }
+
   /** Adds an open query node alone, centred on a world point. */
   addQuery(queryId: string, query: BoardQuery, c = this.center()): string {
     const spot = this.freeSpot({ x: c.x - OPEN.w / 2, y: c.y - OPEN.h / 2, w: OPEN.w, h: OPEN.h }, this.store.get());
@@ -763,11 +820,11 @@ export class BoardView {
     return id;
   }
 
-  /** Adds another view of a query node, below its other views. */
+  /** Adds another view of a query or filter node, below its other views. */
   addView(queryNodeId: string, view: LiveView): string {
     const doc = this.store.get();
     const source = doc.nodes[queryNodeId];
-    if (!isQueryNode(source)) return "";
+    if (!isQueryNode(source) && !isFilterNode(source)) return "";
     const size = kindOf(view.kind)?.size ?? { w: 360, h: 220 };
     const spot = nextViewSpot(doc, source, size);
     let id = "";
@@ -789,7 +846,10 @@ export class BoardView {
     const n = this.store.get().nodes[id];
     if (!isQueryNode(n)) return;
     const next = open ?? !isExpanded(n);
-    this.store.edit((d) => setExpanded(d.nodes[id], next));
+    this.store.edit((d) => {
+      setExpanded(d.nodes[id], next);
+      if (next && d.nodes[id].z < topZ(d)) d.nodes[id].z = topZ(d) + 1;
+    });
     if (next) this.focusNode(id, false);
   }
 
@@ -869,6 +929,8 @@ export class BoardView {
     const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
     return {
       renders: sorted.length,
+      frames: this.frames,
+      busy: [...this.busyWhy],
       p50: q(0.5),
       p95: q(0.95),
       visible: this.visible,
@@ -1428,6 +1490,7 @@ export class BoardView {
             id = newId("e");
             d.edges[id] = { id, from: g.from, to: target };
             keepOneSource(d, id);
+            adoptLayer(d, id);
             this.fitViews(d, [g.from, target]);
           });
           if (id) this.selectOnly([], [id]);
@@ -1458,6 +1521,13 @@ export class BoardView {
     if (key === "backspace" || key === "delete") {
       e.preventDefault();
       this.deleteSelected();
+    } else if (key === "f" && mod && !e.shiftKey) {
+      const one = this.single() ?? undefined;
+      if (isLive(one) && one.view.kind === "map" && this.onMapSearch) {
+        e.preventDefault();
+        if (this.cam.k < READABLE_K) this.focusNode(one.id, true);
+        this.onMapSearch(one.id);
+      }
     } else if (key === "escape") {
       this.selectOnly([]);
       this.invalidate();
@@ -1508,7 +1578,7 @@ export class BoardView {
     for (const id of ids) {
       const n = d.nodes[id];
       if (!isLive(n)) continue;
-      const reading = this.live?.state(sourceOf(d, id)?.queryId)?.reading;
+      const reading = this.feeds.state(d, id, this.live)?.reading;
       const fitted = reading ? fitView(n.view, reading) : null;
       if (fitted) n.view = fitted;
     }
@@ -1639,7 +1709,8 @@ export class BoardView {
     if (!lf) return false;
     const r = lf.e.kind.click?.(lf.e.model, lf.e.spec, lf.frame, lf.p) ?? false;
     this.invalidate();
-    if (r && r !== true) this.onNodeAction?.(id, r, this.downClient.x, this.downClient.y);
+    if (typeof r === "object" && (r.kind === "reframe" || (r.kind === "detail" && r.frame))) this.basemaps?.refit(id);
+    if (r && r !== true && r.kind !== "reframe") this.onNodeAction?.(id, r, this.downClient.x, this.downClient.y);
     return r !== false;
   }
 
@@ -1713,11 +1784,16 @@ export class BoardView {
   private placeOverlays() {
     if (!this.overlay) return;
     const nodes = this.store.get().nodes;
+    const reframing = new Set<string>();
+    for (const b of this.overlay.querySelectorAll<HTMLElement>(":scope > .map-reframe > .map-reframe-button:not([hidden])")) reframing.add(b.parentElement!.dataset.node!);
     for (const el of this.overlay.querySelectorAll<HTMLElement>(":scope > [data-node]")) {
+      el.toggleAttribute("data-reframe", reframing.has(el.dataset.node!));
       const r = this.screenRect(el.dataset.node!);
       const n = nodes[el.dataset.node!];
       const minK = Number(el.dataset.minK ?? READABLE_K);
-      const shown = !!r && !!n && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
+      const near = el.dataset.near === undefined || this.entries.get(el.dataset.node!)?.level === "near";
+      const onScreen = !!r && !!n && near && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
+      const shown = onScreen && !this.coveredBy(n, r, nodes);
       el.style.visibility = shown ? "visible" : "hidden";
       if (!r || !n || !shown) continue;
       el.style.width = `${n.w}px`;
@@ -1725,6 +1801,16 @@ export class BoardView {
       el.style.transform = `translate(${r.x}px, ${r.y}px) scale(${r.w / n.w})`;
       el.style.setProperty("--k", String(r.w / n.w));
     }
+  }
+
+  /** Whether a node drawn above `n` overlaps it: DOM controls cannot go under a card drawn on the canvas. */
+  private coveredBy(n: BoardNode, r: { x: number; y: number; w: number; h: number }, nodes: Record<string, BoardNode>): boolean {
+    for (const m of Object.values(nodes)) {
+      if (m.z <= n.z) continue;
+      const o = this.screenRect(m.id);
+      if (o && o.x < r.x + r.w && o.x + o.w > r.x && o.y < r.y + r.h && o.y + o.h > r.y) return true;
+    }
+    return false;
   }
 
   /** Repositions the overlay elements after React changed them. */
@@ -1756,19 +1842,29 @@ export class BoardView {
     this.lastTick = ts;
     this.frameDt = dt;
     this.liveBusy = false;
+    this.frames++;
+    const why: string[] = [];
+    const note = (on: boolean, name: string) => {
+      if (on) why.push(name);
+      return on;
+    };
     const t = now();
-    let busy = this.stepCamera(dt, t);
-    busy = this.stepNodes(dt, t) || busy;
-    busy = this.agents.step(dt, t) || busy;
+    let busy = note(this.stepCamera(dt, t), "camera");
+    busy = note(this.stepNodes(dt, t), "nodes") || busy;
+    busy = note(this.agents.step(dt, t), "agents") || busy;
     this.followAgent();
-    busy = this.stepDrops(t) || busy;
+    busy = note(this.stepDrops(t), "drops") || busy;
     const t0 = performance.now();
+    this.liveWhy = why;
+    this.clockWanted = false;
     this.draw(t);
     if (this.editingId) this.placeEditor();
     this.placeOverlays();
     for (const fn of this.frameListeners) fn();
     this.basemaps?.commit({ k: this.cam.k, rectOf: (id) => this.screenRect(id), hovered: this.hovered, reduced: this.reduced }, t);
-    busy = this.liveBusy || this.flowNeed === "burst" || busy;
+    busy = this.liveBusy || note(this.flowNeed === "burst", "flow") || busy;
+    this.busyWhy = why;
+    this.rest?.frame(busy, why, t);
     this.renderMs.push(performance.now() - t0);
     if (this.renderMs.length > 300) this.renderMs.shift();
     if (busy) this.invalidate();
@@ -1776,8 +1872,14 @@ export class BoardView {
       this.lastTick = 0;
       if (this.agents.slow && !this.trailTimer) this.trailTimer = window.setTimeout(this.trailFrame, TRAIL_FRAME_MS);
       this.scheduleIdle(t);
+      if (this.clockWanted && !this.clockTimer) this.clockTimer = window.setTimeout(this.clockFrame, 1000 - (Date.now() % 1000) + 20);
     }
   }
+
+  private readonly clockFrame = () => {
+    this.clockTimer = 0;
+    this.invalidate();
+  };
 
   private scheduleIdle(t: number) {
     if (this.flowNeed !== "idle" || this.flowTimer) return;
@@ -1785,11 +1887,11 @@ export class BoardView {
     if (ms !== null) this.flowTimer = window.setTimeout(this.idleFrame, ms);
   }
 
-  /** Idle edge flow runs while the window is shown and someone used it or a reading arrived lately. */
+  /** Idle edge flow runs while the window is shown, has focus and someone used it lately. */
   private watchPresence() {
     const opts = { signal: this.abort.signal };
     const wake = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       const t = now();
       if (this.idleFlow.wake(t)) this.restartIdle();
       else this.scheduleIdle(t);
@@ -1972,8 +2074,7 @@ export class BoardView {
       if (!a) continue;
       if (a.x.p > x1 || a.y.p > y1 || a.x.p + a.w.p < x0 || a.y.p + a.h.p < y0) continue;
       this.visible++;
-      const qid = queryIdOf(this.store.get(), n);
-      if (qid) shown.add(qid);
+      for (const qid of queryIdsOf(this.store.get(), n)) shown.add(qid);
       const enter = clamp((t - a.born) / ENTER_S, 0, 1);
       if (enter <= 0) continue;
       const scale = 0.92 + 0.08 * easeOutBack(enter);
@@ -2104,9 +2205,22 @@ export class BoardView {
     }
   }
 
+  /** The ring of the filter node a hovered legend option writes to. */
+  private drawLinkRing(w: number, h: number, px: number) {
+    const { ctx } = this;
+    const gap = 3 * px;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-gap, -gap, w + gap * 2, h + gap * 2, 12 + gap);
+    ctx.strokeStyle = edgeInkHover();
+    ctx.lineWidth = 2 * px;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
     const { ctx, cam } = this;
-    const note = !isQueryNode(n) && !isLive(n);
+    const note = n.kind === "note";
     this.drawCard(w, h, px, lift, sel, note ? cardFill(noteStyle(n.spec).background, document.documentElement.dataset.theme === "night", THEME.card) : THEME.card);
 
     if (isQueryNode(n)) {
@@ -2117,30 +2231,281 @@ export class BoardView {
         w, h, px, k: cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
         connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(), stale: this.queryStale(n.id),
       };
-      if (drawQueryNode(ctx, look)) this.liveBusy = true;
+      if (drawQueryNode(ctx, look)) this.markBusy(n.id);
+      if (state?.runningSince || state?.queued) this.clockWanted = true;
       return;
     }
     if (isLive(n)) {
       this.drawLiveNode(n, w, h, px);
       return;
     }
+    if (isFilterNode(n)) {
+      this.drawFilter(n, w, h, px);
+      if (this.linkHot?.node === n.id) this.drawLinkRing(w, h, px);
+      return;
+    }
     if (n.id !== this.editingId) this.drawNote(n, w, h);
+  }
+
+  private markBusy(id: string) {
+    this.liveBusy = true;
+    this.liveWhy.push(`node ${id}`);
+  }
+
+  /** Legend conditions map `n` saves for its own rows (`scope` null) or a layer. */
+  private savedLegend(n: BoardNode | undefined, scope: string | null): readonly Condition[] {
+    if (!isMapNode(n)) return NO_CONDITIONS;
+    const spec = n.view.spec as { filter?: unknown; layers?: { source?: unknown; filter?: unknown }[] };
+    const raw = scope === null ? spec.filter : spec.layers?.find((l) => l?.source === scope)?.filter;
+    if (raw === undefined) return NO_CONDITIONS;
+    let parsed = savedLegends.get(raw as object);
+    if (!parsed) {
+      const r = localFilterSchema.safeParse(raw);
+      parsed = r.success ? r.data : NO_CONDITIONS;
+      if (raw && typeof raw === "object") savedLegends.set(raw, parsed);
+    }
+    return parsed;
+  }
+
+  /** Legend conditions a map without a filter above applies now: this session's, else the saved ones. */
+  private localConditions(n: BoardNode, scope: string | null): readonly Condition[] {
+    return this.feeds.localOf(n.id, scope, this.savedLegend(n, scope));
+  }
+
+  /** The map's own legend conditions on its rows or a layer, while no filter node above takes them instead. */
+  private appliedLegend(doc: BoardDoc, n: BoardNode, scope: string | null): readonly Condition[] {
+    const saved = this.localConditions(n, scope);
+    return saved.length && legendTarget(doc, n.id, scope).kind === "local" ? saved : NO_CONDITIONS;
+  }
+
+  /** The legend rows of map `id`: its channels and facets, from the rows before the legend's own conditions. */
+  legendOf(id: string): LegendRow[] {
+    const doc = this.store.get();
+    const e = this.entries.get(id);
+    if (!isMapNode(doc.nodes[id]) || !e?.spec) return [];
+    const own = this.feeds.state(doc, id, this.live)?.reading;
+    const model = e.model as { layers?: DataLayer[] } | null;
+    const layers = (model?.layers ?? []).filter((l) => l.kind === "shapes").map((l) => ({ source: l.source, name: l.name, spec: l.spec, kind: l.cols.kind, reading: this.feeds.state(doc, l.source, this.live)?.reading }));
+    return legendRows(e.spec as MapSpec, own, layers);
+  }
+
+  /** Where a legend row writes and the conditions it reads there. */
+  legendState(id: string, row: LegendRow): { target: LegendTarget; conditions: readonly Condition[] } {
+    const doc = this.store.get();
+    const target = legendTarget(doc, id, row.scope);
+    if (target.kind === "filter") return { target, conditions: this.feeds.specOf(target.node).conditions };
+    return { target, conditions: this.localConditions(doc.nodes[id], row.scope) };
+  }
+
+  /**
+   * Chooses the options of a legend row: into the filter node above the map when there is one, otherwise into the
+   * map. In edit mode the choice is saved; in view mode it lasts for this session. False when the filter is full.
+   */
+  setLegend(id: string, row: LegendRow, selected: string[]): boolean {
+    const { target, conditions } = this.legendState(id, row);
+    const next = withSelection(conditions, row, selected, id);
+    if (!next) return false;
+    const edit = this.mode === "edit";
+    if (target.kind === "filter") {
+      const fid = target.node.id;
+      const spec: FilterSpec = { ...this.feeds.specOf(target.node), conditions: next };
+      if (edit) {
+        this.store.edit((d) => {
+          const f = d.nodes[fid];
+          if (f?.kind === "filter") f.spec = structuredClone(spec) as unknown as Record<string, unknown>;
+        });
+        this.feeds.reset(fid);
+      } else this.feeds.setSession(fid, spec);
+      if (!this.reduced && target.edges.length) this.legendPulse = { edges: target.edges, at: now() };
+      this.legendWrite = { filter: fid, row, at: now() };
+      this.invalidate();
+      return true;
+    }
+    if (!edit) {
+      this.feeds.setLocal(id, row.scope, next);
+      return true;
+    }
+    this.store.edit((d) => {
+      const node = d.nodes[id];
+      if (!isMapNode(node)) return;
+      const raw = node.view.spec as Record<string, unknown> & { layers?: { source?: unknown }[] };
+      let patch: Record<string, unknown>;
+      if (row.scope === null) patch = { filter: next };
+      else {
+        const layers = raw.layers ?? [];
+        const has = layers.some((l) => l?.source === row.scope);
+        patch = { layers: has ? layers.map((l) => (l?.source === row.scope ? { ...l, filter: next } : l)) : [...layers, { ...defaultLayer(row.scope), filter: next }] };
+      }
+      const r = parseSpec("map", { ...raw, ...patch });
+      if ("spec" in r) node.view = { kind: "map", spec: r.spec };
+    });
+    return true;
+  }
+
+  /** Whether condition `c` of filter `id` was just written by a map's legend, so its chip shows it arriving. */
+  legendArrived(id: string, c: Condition): boolean {
+    const w = this.legendWrite;
+    return !!w && w.filter === id && now() - w.at < 1.2 && writes(w.row, c);
+  }
+
+  /** Whether this session changed the legend of map `id`, or the filter it writes to, from the board's. */
+  legendOverridden(id: string): boolean {
+    const doc = this.store.get();
+    const n = doc.nodes[id];
+    if (this.feeds.localOverridden(id, (scope) => this.savedLegend(n, scope))) return true;
+    return this.legendOf(id).some((row) => {
+      const t = legendTarget(doc, id, row.scope);
+      return t.kind === "filter" && this.feeds.overridden(t.node);
+    });
+  }
+
+  /** Back to the board's legend and filter conditions of map `id`. */
+  resetLegend(id: string) {
+    const doc = this.store.get();
+    for (const row of this.legendOf(id)) {
+      const t = legendTarget(doc, id, row.scope);
+      if (t.kind === "filter") this.feeds.reset(t.node.id);
+    }
+    this.feeds.reset(id);
+  }
+
+  /** Highlights the edges and the filter node a legend row writes to while one of its options is hovered; null clears. */
+  hoverLegend(id: string, row: LegendRow | null) {
+    const t = row ? legendTarget(this.store.get(), id, row.scope) : null;
+    const next = t?.kind === "filter" ? { edges: new Set(t.edges.map((e) => e.id)), node: t.node.id } : null;
+    if (next?.node === this.linkHot?.node && next?.edges.size === this.linkHot?.edges.size) return;
+    this.linkHot = next;
+    this.invalidate();
+  }
+
+  /** The session's choice for a map layer, else its saved default. */
+  layerVisible(mapId: string, source: string): boolean {
+    const own = this.layerSession.get(`${mapId}\u0000${source}`);
+    if (own !== undefined) return own;
+    const n = this.store.get().nodes[mapId];
+    const layers = isMapNode(n) ? (n.view.spec as { layers?: { source?: unknown; visible?: unknown }[] }).layers : undefined;
+    return layers?.find((l) => l?.source === source)?.visible !== false;
+  }
+
+  /** Shows or hides a map layer for this session only; null goes back to the saved default. */
+  setLayerVisible(mapId: string, source: string, visible: boolean | null) {
+    const key = `${mapId}\u0000${source}`;
+    if (visible === null) this.layerSession.delete(key);
+    else this.layerSession.set(key, visible);
+    this.invalidate();
+  }
+
+  /** A map's inputs after the first, each with its rows, state, visibility and query. */
+  layerFeeds(id: string): (LayerFeed & { state: QueryState | undefined; query: BoardQuery | undefined })[] {
+    const doc = this.store.get();
+    return layerInputsOf(doc, id).map((src) => {
+      const state = this.feeds.state(doc, src.id, this.live);
+      const qid = queryIdsOf(doc, src)[0];
+      const query = qid ? doc.queries[qid] : undefined;
+      return { source: src.id, reading: state?.reading, visible: this.layerVisible(id, src.id), name: query ? queryTitle(query) : undefined, state, query };
+    });
+  }
+
+  /** What the map model made of each layer: its name, how many items and the column it lacks. */
+  layerModel(id: string): { source: string; name: string; items: number; missing: string | null; kind: "points" | "shapes" }[] {
+    const model = this.entries.get(id)?.model as { layers?: DataLayer[] } | null | undefined;
+    return (model?.layers ?? []).map((l) => ({ source: l.source, name: l.name, items: l.items.length, missing: missingOf(l), kind: l.kind }));
   }
 
   private drawLiveNode(n: LiveNode, w: number, h: number, px: number) {
     const { ctx, cam } = this;
-    const source = sourceOf(this.store.get(), n.id);
-    const state = this.live?.state(source?.queryId);
+    const doc = this.store.get();
+    const source = sourceOf(doc, n.id);
+    const state = this.feeds.state(doc, n.id, this.live);
     const t = now();
-    const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
+    const layers = isMapNode(n) ? this.layerFeeds(n.id) : undefined;
+    const own = state?.reading && isMapNode(n) ? this.feeds.narrowed(n.id, null, state.reading, this.appliedLegend(doc, n, null)) : state?.reading;
+    const fed = layers?.map(({ source: s, reading, visible, name }) => ({ source: s, reading: reading && this.feeds.narrowed(n.id, s, reading, this.appliedLegend(doc, n, s)), visible, name }));
+    const entry = syncEntry(this.entries.get(n.id), n, own, t, fed);
     this.entries.set(n.id, entry);
     const a = this.anim.get(n.id);
     const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
     const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
     if (!this.thumbing) entry.level = level;
     const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
-    const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
-    if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
+    let dot: LiveStatus | undefined;
+    if (layers?.length) dot = layers.reduce((worst, l) => worstStatus(worst, shownStatus(l.state)), shownStatus(state));
+    const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay, dot };
+    if (drawLive(ctx, entry, state, o)) this.markBusy(n.id);
+    if (state?.runningSince || state?.queued) this.clockWanted = true;
+  }
+
+  private drawFilter(n: BoardNode, w: number, h: number, px: number) {
+    const doc = this.store.get();
+    const source = sourceOf(doc, n.id);
+    const root = this.live?.state(source?.queryId);
+    const look = {
+      w, h, px, k: this.cam.k, spec: this.feeds.specOf(n), input: this.feeds.input(doc, n.id, this.live), output: this.feeds.state(doc, n.id, this.live)?.reading,
+      root: root?.reading, status: shownStatus(root), unbound: !source, chips: this.thumbing || !this.overlay,
+    };
+    drawFilterNode(this.ctx, look);
+  }
+
+  /** The state a view or filter node shows: its query's, with the rows its filters let through. */
+  feedState(id: string): QueryState | undefined {
+    return this.feeds.state(this.store.get(), id, this.live);
+  }
+
+  /** Rows coming into a view or filter node, before its own conditions. */
+  feedInput(id: string) {
+    return this.feeds.input(this.store.get(), id, this.live);
+  }
+
+  /**
+   * Adds a filter node. With a query or filter node `after`, the filter takes its rows and the views it
+   * fed directly; otherwise it goes at `c` without an input.
+   */
+  addFilter(c = this.center(), after: string | null = null, spec: FilterSpec = EMPTY_FILTER): string {
+    const doc = this.store.get();
+    const up = after ? doc.nodes[after] : undefined;
+    const source = isQueryNode(up) || isFilterNode(up) ? up : undefined;
+    const size = FILTER_SIZE;
+    const at = source ? { x: source.x + source.w + VIEW_GAP, y: source.y + source.h / 2 - size.h / 2 } : { x: c.x - size.w / 2, y: c.y - size.h / 2 };
+    const outputs = source ? outputsOf(doc, source.id) : [];
+    let id = "";
+    this.store.edit((d) => {
+      const spot = source ? { ...at, ...size } : this.freeSpot({ ...at, ...size }, d);
+      id = newId("n");
+      d.nodes[id] = { id, kind: "filter", x: Math.round(spot.x), y: Math.round(spot.y), w: size.w, h: size.h, z: topZ(d) + 1, spec: structuredClone(spec) };
+      if (!source) return;
+      const shift = size.w + VIEW_GAP;
+      for (const o of outputs) {
+        for (const [eid, e] of Object.entries(d.edges)) if ((e.from === source.id && e.to === o.id) || (e.to === source.id && e.from === o.id)) delete d.edges[eid];
+        const eid = newId("e");
+        d.edges[eid] = { id: eid, from: id, to: o.id };
+        renameLayerSource(d, o.id, source.id, id);
+        const node = d.nodes[o.id];
+        if (node && node.x < source.x + source.w + shift + 40) node.x += shift;
+      }
+      const eid = newId("e");
+      d.edges[eid] = { id: eid, from: source.id, to: id };
+    });
+    this.selectOnly([id]);
+    this.flyToNodes([id, ...outputs.map((o) => o.id)]);
+    return id;
+  }
+
+  /** Units of map node `id` whose key, name or card columns contain `q`. */
+  searchMarks(id: string, q: string): SearchHit[] {
+    const e = this.entries.get(id);
+    if (!e?.kind?.search || !e.spec || !e.model) return [];
+    return e.kind.search(e.model, e.spec, q);
+  }
+
+  /** Brings unit `key` of map node `id` into view: selects it, frames it close and brings the node on screen. */
+  goToMark(id: string, key: string) {
+    const r = this.store.get().nodes[id];
+    if (!r) return;
+    this.basemaps?.refit(id);
+    this.selectMark(id, key);
+    const shown = this.screenRect(id);
+    const off = !shown || shown.x < 0 || shown.y < 0 || shown.x + shown.w > this.w || shown.y + shown.h > this.h;
+    if (off || this.entries.get(id)?.level !== "near") this.focusNode(id, true);
   }
 
   /** A note's text, or grey bars in its place when it is too small to read. */
@@ -2164,17 +2529,16 @@ export class BoardView {
   /** The edges, and the query and direction of each one that feeds a view; rebuilt when the board changes. */
   private syncFeeds(): BoardEdge[] {
     const doc = this.store.get();
-    if (this.feeds.doc === doc) return this.feeds.list;
+    if (this.edgeFeeds.doc === doc) return this.edgeFeeds.list;
     const byEdge = new Map<string, Feed>();
     const list = Object.values(doc.edges);
     for (const e of list) {
-      const a = doc.nodes[e.from];
-      const b = doc.nodes[e.to];
-      const [q, v] = isQueryNode(a) ? [a, b] : [b, a];
-      if (!isQueryNode(q) || !isLive(v) || sourceOf(doc, v.id)?.id !== q.id) continue;
-      byEdge.set(e.id, { queryId: q.queryId, reversed: q !== a, phase: phaseOf(e.id) });
+      const flow = edgeFlow(doc, e.id);
+      const q = flow && (isQueryNode(flow.from) ? flow.from : sourceOf(doc, flow.from.id));
+      if (!flow || !q) continue;
+      byEdge.set(e.id, { queryId: q.queryId, reversed: flow.from.id !== e.from, phase: phaseOf(e.id) });
     }
-    this.feeds = { doc, list, byEdge };
+    this.edgeFeeds = { doc, list, byEdge };
     this.routes.clear();
     return list;
   }
@@ -2193,7 +2557,7 @@ export class BoardView {
     for (const id of Object.keys(doc.queries)) {
       const state = this.live?.state(id);
       f.byQuery.set(id, flowMode(shownStatus(state), !!doc.queries[id].paused));
-      if (this.flowClock.note(id, state?.readingAt ?? state?.reading?.at, t) && document.visibilityState === "visible") this.idleFlow.wake(t);
+      this.flowClock.note(id, state?.readingAt ?? state?.reading?.at, t);
     }
   }
 
@@ -2239,6 +2603,10 @@ export class BoardView {
     ctx.lineCap = "round";
     for (const e of edges) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
     ctx.globalAlpha = 1;
+    if (this.legendPulse) {
+      if (t - this.legendPulse.at < PULSE_S) need = "burst";
+      else this.legendPulse = null;
+    }
     this.flowNeed = need;
   }
 
@@ -2251,7 +2619,7 @@ export class BoardView {
     if (enter <= 0) return "none";
     const r = this.routeOf(e.id, a, b);
     if (!this.onScreen(r)) return "none";
-    const feed = this.feeds.byEdge.get(e.id);
+    const feed = this.edgeFeeds.byEdge.get(e.id);
     const bursts = feed ? this.flowClock.burstsOf(feed.queryId) : undefined;
     const mode = (feed && this.flows.byQuery.get(feed.queryId)) ?? "still";
     const glow = this.reduced ? highlight(bursts, t) : 0;
@@ -2267,20 +2635,31 @@ export class BoardView {
       return "burst";
     }
     this.strokeEdge(e.id, r, mode, glow, px);
+    this.drawPulse(e.id, r, t, px);
     let need: FlowNeed = glow > 0 ? "burst" : "none";
     if (feed && dots && enter >= 1) need = moreUrgent(need, drawDots(this.ctx, r, feed.reversed, mode, bursts, feed.phase, this.flowFrame));
     return need;
   }
 
+  /** The legend pulse on edge `id`: the edges from the map up share PULSE_S, one after another. */
+  private drawPulse(id: string, r: Route, t: number, px: number) {
+    const p = this.legendPulse;
+    const i = p ? p.edges.findIndex((e) => e.id === id) : -1;
+    if (!p || i < 0) return;
+    const k = ((t - p.at) / PULSE_S) * p.edges.length - i;
+    if (k >= 0 && k < 1) pulseDot(this.ctx, r, k, !p.edges[i].up, px, document.documentElement.dataset.theme === "night");
+  }
+
   private strokeEdge(id: string, r: Route, mode: FlowMode, glow: number, px: number) {
     const { ctx } = this;
     const selected = this.selectedEdges.has(id);
+    const linked = !!this.linkHot?.edges.has(id);
     let color = edgeInk();
     if (selected || glow > 0) color = THEME.accent;
-    else if (this.hoveredEdge === id) color = edgeInkHover();
+    else if (this.hoveredEdge === id || linked) color = edgeInkHover();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = (selected ? 2 : 1.5) * px;
+    ctx.lineWidth = (selected || linked ? 2 : 1.5) * px;
     if (mode === "dim") {
       DASH[0] = 4 * px;
       DASH[1] = 4 * px;

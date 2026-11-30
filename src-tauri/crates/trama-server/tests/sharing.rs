@@ -561,6 +561,13 @@ async fn rejects_connections_that_cannot_be_shared() {
     let refused = try_publish(publish(board("select 1 as v", true), vec![pg(), mapbox], vec![cred(), public_map])).await;
     assert_eq!((code(&refused).as_str(), refused["error"]["details"]["connectionId"].as_str()), ("connection_type_not_publishable", Some("c-map")), "Mapbox is never uploaded");
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![], vec![])).await), "connection_not_listed");
+    let mut on_session = board("select 1 as v", false);
+    on_session["queries"]["q_1"] = json!({ "connectionId": "modulariot", "kind": "HTTP_GET", "path": "control-tower/map/positions", "parameters": [], "refresh": { "everySeconds": 30 } });
+    let refused = try_publish(publish(on_session.clone(), vec![], vec![])).await;
+    assert_eq!(code(&refused), "platform_session_not_publishable");
+    assert!(refused["error"]["message"].as_str().unwrap().contains("sesión de ModularIoT"));
+    let uploaded = json!({ "id": "modulariot", "connection": { "name": "ModularIoT", "type": "MODULARIOT", "isActive": true } });
+    assert_eq!(code(&try_publish(publish(on_session, vec![uploaded], vec![])).await), "platform_session_not_publishable");
     let mut mismatch = publish(board("select 1 as v", false), vec![pg()], vec![cred()]);
     mismatch["confirm"]["connectionIds"] = json!([]);
     assert_eq!(code(&try_publish(mismatch).await), "upload_list_mismatch");

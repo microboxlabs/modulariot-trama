@@ -57,7 +57,7 @@ async fn connections_round_trip_without_leaking_the_secret() {
     let dir = std::env::temp_dir().join(format!("trama-dashboard-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let state = Dashboard { local: Local::for_test(dir.clone(), "k".repeat(44)) };
+    let state = Dashboard { local: Local::for_test(dir.clone(), "k".repeat(44)), ..Default::default() };
     let port = fake_postgrest().await;
     let target = format!("http://127.0.0.1:{port}/rest/v1");
     let client = state.client("local").unwrap();
@@ -198,7 +198,7 @@ async fn the_mapbox_token_reaches_the_app_only() {
     let dir = std::env::temp_dir().join(format!("trama-mapbox-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let state = Dashboard { local: Local::for_test(dir.clone(), "k".repeat(44)) };
+    let state = Dashboard { local: Local::for_test(dir.clone(), "k".repeat(44)), ..Default::default() };
     let client = state.client("local").unwrap();
     let guard = state.local.guard();
     let me = Actor::person();
@@ -236,5 +236,55 @@ async fn the_mapbox_token_reaches_the_app_only() {
 
     drop(client);
     drop(state);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_modulariot_connection_follows_the_session_and_never_shows_the_token() {
+    let dir = std::env::temp_dir().join(format!("trama-platform-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = Dashboard { local: Local::for_test(dir.clone(), "k".repeat(44)), ..Default::default() };
+    let types = mcp::call(&state, "connection_types", &json!({}), "Claude Code").await;
+    assert!(!types.to_string().contains("MODULARIOT"), "no platform, no type");
+    let listed = mcp::call(&state, "connection_list", &json!({}), "Claude Code").await;
+    assert!(!listed.to_string().contains("modulariot"));
+
+    let port = fake_postgrest().await;
+    let base = format!("http://127.0.0.1:{port}");
+    let session = |token: Option<&str>, org: &str| super::platform::SessionInput {
+        api_base: Some(base.clone()),
+        token: token.map(Into::into),
+        organization: Some(org.into()),
+        organization_name: Some("Flota Norte".into()),
+        expired: false,
+    };
+    state.platform.set(session(Some(SECRET), "norte")).unwrap();
+    assert!(mcp::call(&state, "connection_types", &json!({}), "Claude Code").await.to_string().contains("MODULARIOT"));
+    let listed = mcp::call(&state, "connection_list", &json!({}), "Claude Code").await;
+    let conn = listed["ok"]["connections"].as_array().unwrap().iter().find(|c| c["id"] == "modulariot").unwrap().clone();
+    assert_eq!((conn["session"].as_str(), conn["organization"]["name"].as_str(), conn["type"].as_str()), (Some("signed_in"), Some("Flota Norte"), Some("MODULARIOT")));
+    assert!(!contains_secret(&listed));
+
+    let run = mcp::call(&state, "query_run", &json!({ "connectionId": "modulariot", "path": "control-tower/map/positions" }), "Claude Code").await;
+    assert_eq!(run["ok"]["rowCount"], 2, "{run}");
+    assert!(!contains_secret(&run));
+    let ops = mcp::call(&state, "operation_save", &json!({ "connectionId": "modulariot", "name": "x", "path": "a" }), "Claude Code").await;
+    assert_eq!(ops["error"]["code"], "not_supported");
+    let escape = mcp::call(&state, "query_run", &json!({ "connectionId": "modulariot", "path": "../../iam/token" }), "Claude Code").await;
+    assert_eq!(escape["error"]["code"], "invalid_arguments");
+
+    let client = state.client("local").unwrap();
+    let body = json!({ "kind": "HTTP_GET", "path": "control-tower/map/positions", "parameters": [] });
+    let me = Actor::person();
+    let moved = client.run_platform_query(&body, &Value::Null, dashboard_core::RunLimits::default(), &me, Some(Some("sur"))).await.unwrap_err();
+    assert_eq!(moved.kind, dashboard_core::ErrorKind::Credential, "a run for another organisation does not start");
+
+    state.platform.set(session(Some("old-token"), "norte")).unwrap();
+    let expired = mcp::call(&state, "query_run", &json!({ "connectionId": "modulariot", "path": "control-tower/map/positions" }), "Claude Code").await;
+    assert_eq!((expired["error"]["code"].as_str(), expired["error"]["status"].as_u64()), (Some("credential_unusable"), Some(401)));
+    let after = connections::list(&client).unwrap().into_iter().find(|c| c.datasource.id == "modulariot").unwrap();
+    assert_eq!((after.status, after.session.unwrap().state), ("missing_credential", super::platform::SessionState::Expired));
+    files_without_secret(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
