@@ -74,6 +74,7 @@ export function FilterOverlay({ n, doc, view, store, overlay, editable }: Readon
   const write = useWriter(view, store, n.id, editable);
   const [pop, setPop] = useState<Pop | null>(null);
   const overridden = !editable && view.feeds.overridden(n);
+  const names = view.feeds.stateNames(doc, n.id) ?? STATE_LABEL;
 
   const openAt = (el: HTMLElement, index: number | null) => {
     const r = el.getBoundingClientRect();
@@ -95,7 +96,7 @@ export function FilterOverlay({ n, doc, view, store, overlay, editable }: Readon
           <input value={spec.text} placeholder="Buscar…" aria-label="Buscar en las filas" spellCheck={false} onChange={(e) => write({ ...spec, text: e.target.value }, true)} onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), write({ ...spec, text: "" }))} />
         </label>
         {spec.conditions.map((c, i) => (
-          <Chip key={i} c={c} onOpen={(el) => openAt(el, i)} onChange={(next) => setCondition(i, next, true)} onRemove={() => remove(i)} />
+          <Chip key={i} c={c} names={names} onOpen={(el) => openAt(el, i)} onChange={(next) => setCondition(i, next, true)} onRemove={() => remove(i)} />
         ))}
         <button type="button" className="fn-add" aria-label="Agregar condición" title="Agregar condición" onClick={(e) => openAt(e.currentTarget, null)}>
           <Plus />
@@ -136,12 +137,12 @@ function cleared(c: Condition): Condition {
   }
 }
 
-function Chip({ c, onOpen, onChange, onRemove }: Readonly<{ c: Condition; onOpen: (el: HTMLElement) => void; onChange: (c: Condition) => void; onRemove: () => void }>) {
+function Chip({ c, names, onOpen, onChange, onRemove }: Readonly<{ c: Condition; names: Record<State, string>; onOpen: (el: HTMLElement) => void; onChange: (c: Condition) => void; onRemove: () => void }>) {
   const text = c.op === "contains" || c.op === "equals";
   return (
     <span className={isActive(c) ? "fn-chip on" : "fn-chip"}>
       <button type="button" className="fn-chip-label" onClick={(e) => onOpen(e.currentTarget)} title="Cambiar la condición">
-        {text ? `${conditionName(c)}${c.op === "equals" ? " =" : ":"}` : conditionText(c)}
+        {text ? `${conditionName(c)}${c.op === "equals" ? " =" : ":"}` : conditionText(c, names)}
       </button>
       {text && (
         <input
@@ -275,6 +276,7 @@ function Values({ c, input, onChange }: Readonly<{ c: Extract<Condition, { op: "
 
 function States({ doc, view, n, c, input, onChange }: Readonly<{ doc: BoardDoc; view: BoardView; n: BoardNode; c: Extract<Condition, { op: "state" }>; input: Reading | undefined; onChange: (c: Condition) => void }>) {
   const stateOf = view.feeds.stateOf(doc, n.id);
+  const names = view.feeds.stateNames(doc, n.id) ?? STATE_LABEL;
   const counts = useMemo(() => {
     const m = new Map<State, number>();
     if (input && stateOf) for (const row of input.rows) {
@@ -288,7 +290,7 @@ function States({ doc, view, n, c, input, onChange }: Readonly<{ doc: BoardDoc; 
     <ul className="fn-values">
       {[...STATES].reverse().map((s) => (
         <li key={s}>
-          <label><input type="checkbox" checked={c.states.includes(s)} onChange={() => toggle(s)} /><span>{STATE_LABEL[s]}</span><span className="fn-n">{(counts.get(s) ?? 0).toLocaleString("es")}</span></label>
+          <label><input type="checkbox" checked={c.states.includes(s)} onChange={() => toggle(s)} /><span>{names[s]}</span><span className="fn-n">{(counts.get(s) ?? 0).toLocaleString("es")}</span></label>
         </li>
       ))}
     </ul>
@@ -298,7 +300,8 @@ function States({ doc, view, n, c, input, onChange }: Readonly<{ doc: BoardDoc; 
 /** A filter node in words, for assistive tech. */
 export function filterLine(view: BoardView, live: StateSource, doc: BoardDoc, n: BoardNode): string {
   const s = view.feeds.specOf(n);
-  const chips = s.conditions.filter(isActive).map(conditionText);
+  const names = view.feeds.stateNames(doc, n.id) ?? undefined;
+  const chips = s.conditions.filter(isActive).map((c) => conditionText(c, names));
   if (s.text.trim()) chips.unshift(`texto «${s.text.trim()}»`);
   const source = sourceOf(doc, n.id);
   const root = live.state(source?.queryId);

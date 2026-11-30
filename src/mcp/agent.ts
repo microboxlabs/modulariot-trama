@@ -298,7 +298,7 @@ export class AgentDispatcher {
     let summary: string;
     if (isLive(node)) summary = describeLive(node, state ?? undefined, undefined, !source);
     else if (isFilterNode(node)) {
-      const conditions = filterSpecOf(node).conditions.filter(isActive).map(conditionText);
+      const conditions = filterSpecOf(node).conditions.filter(isActive).map((c) => conditionText(c));
       const passed = state?.reading ? `, ${state.reading.rows.length} filas pasan` : "";
       summary = `Filtro${conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones"}${source ? "" : ", sin consulta"}${passed}.`;
     } else {

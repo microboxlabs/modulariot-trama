@@ -2,7 +2,8 @@ import type { QueryState } from "../live/client";
 import { toNumber, type Reading } from "../live/data";
 import { isLive, isQueryNode, type BoardDoc, type BoardNode } from "./document";
 import { applyFilter, filterSpecOf, isFilterNode, type FilterSpec, type StateOf } from "./filter";
-import { givesStates, stateOfRow, type StateSpec } from "./kinds/rows";
+import { givesStates, stateNames, stateOfRow, type StateSpec } from "./kinds/rows";
+import type { State } from "./kinds/color";
 import { filtersAbove, sourceOf, viewsOf } from "./query";
 
 /** Reads the latest state of a query by id. */
@@ -80,6 +81,12 @@ export class Feeds {
   stateOf(doc: BoardDoc, id: string): StateOf | null {
     const s = this.stateSpec(doc, id);
     return s && rowStates(s);
+  }
+
+  /** Each state's name in the words of the view below filter `id`, or null without one. */
+  stateNames(doc: BoardDoc, id: string): Record<State, string> | null {
+    const s = this.stateSpec(doc, id);
+    return s && stateNames(s);
   }
 
   private output(doc: BoardDoc, n: BoardNode, input: Reading): Reading {

@@ -177,7 +177,7 @@ function listText(values: string[]): string {
 export const conditionName = (c: Condition) => c.label?.trim() || (c.op === "state" ? "Estado" : c.column);
 
 /** A chip's text, such as "Patente: TTJV44" or "speed: 10–80". */
-export function conditionText(c: Condition): string {
+export function conditionText(c: Condition, names: Record<State, string> = STATE_NAMES): string {
   const name = conditionName(c);
   switch (c.op) {
     case "contains":
@@ -191,7 +191,7 @@ export function conditionText(c: Condition): string {
     case "is":
       return c.value === null ? name : `${name}: ${c.value ? "sí" : "no"}`;
     case "state":
-      return c.states.length ? `${name}: ${listText(c.states.map((s) => STATE_NAMES[s]))}` : name;
+      return c.states.length ? `${name}: ${listText(c.states.map((s) => names[s]))}` : name;
   }
 }
 

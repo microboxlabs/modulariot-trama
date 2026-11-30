@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cellCols, rowLines } from "../../board/kinds/cells";
+import { cellCols } from "../../board/kinds/cells";
+import { fieldRows, type DetailField } from "../../board/kinds/fields";
 import type { DetailCard, DetailRow, NodeAction } from "../../board/kinds/types";
 import type { BoardView } from "../../board/view";
 import { failureMessage, toFailure, type LookupAnswer } from "../../live/client";
@@ -108,6 +109,8 @@ interface DetailProps {
   lookup?: { run: RunLookup; title: (queryId: string) => string };
 }
 
+const NO_FIELDS: readonly DetailField[] = [];
+
 type Looked = { kind: "loading" } | { kind: "rows"; rows: DetailRow[] } | { kind: "empty" } | { kind: "error"; message: string };
 
 function lookupError(e: unknown): string {
@@ -116,8 +119,10 @@ function lookupError(e: unknown): string {
 }
 
 /** Runs the card's lookup when the unit changes and cancels it when the card closes. */
-function useLookup(id: string, mark: string, spec: DetailCard["lookup"], run: RunLookup | undefined): Looked | null {
+function useLookup(id: string, mark: string, spec: DetailCard["lookup"], fields: readonly DetailField[], run: RunLookup | undefined): Looked | null {
   const [state, setState] = useState<Looked | null>(null);
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
   const query = spec?.query;
   const parameter = spec?.parameter;
   useEffect(() => {
@@ -131,7 +136,10 @@ function useLookup(id: string, mark: string, spec: DetailCard["lookup"], run: Ru
       (a) => {
         if (ac.signal.aborted) return;
         if (!a.row) setState({ kind: "empty" });
-        else setState({ kind: "rows", rows: rowLines(a.row, cellCols({ columns: a.columns, rows: [a.row] }), Date.now()) });
+        else {
+          const rows = fieldRows(a.row, cellCols({ columns: a.columns, rows: [a.row] }), fieldsRef.current, Date.now());
+          setState(rows.length ? { kind: "rows", rows } : { kind: "empty" });
+        }
       },
       (e: unknown) => !ac.signal.aborted && setState({ kind: "error", message: lookupError(e) }),
     );
@@ -181,7 +189,7 @@ export function MarkDetail({ view, id, mark, opened, onClose, onAction, lookup }
   }, [view, id, mark]);
   useFollow(view, ref, () => view.anchorOf(id, mark), refresh);
   useDismiss(ref, opened, onClose);
-  const looked = useLookup(id, mark, card?.lookup ?? null, lookup?.run);
+  const looked = useLookup(id, mark, card?.lookup ?? null, card?.fields ?? NO_FIELDS, lookup?.run);
 
   if (!card) return null;
   return (

@@ -52,7 +52,7 @@ function funnel(ctx: CanvasRenderingContext2D, x: number, y: number, size: numbe
 }
 
 function chipRow(ctx: CanvasRenderingContext2D, d: FilterLook) {
-  const texts = d.spec.conditions.filter(isActive).map(conditionText);
+  const texts = d.spec.conditions.filter(isActive).map((c) => conditionText(c));
   if (d.spec.text.trim()) texts.unshift(`«${d.spec.text.trim()}»`);
   ctx.save();
   ctx.beginPath();

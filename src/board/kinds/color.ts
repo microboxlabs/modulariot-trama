@@ -87,6 +87,7 @@ export const rulesSchema = z
       min: z.number().nullable().default(null),
       max: z.number().nullable().default(null),
       state: z.enum(STATES),
+      label: z.string().trim().min(1).max(40).optional(),
     }),
   )
   .max(6)
@@ -94,12 +95,14 @@ export const rulesSchema = z
 
 export type Rule = z.output<typeof rulesSchema>[number];
 
-export function stateOfValue(v: number | null, rules: readonly Rule[]): State | null {
+/** The first rule whose range holds `v`. */
+export function ruleOf(v: number | null, rules: readonly Rule[]): Rule | null {
   if (v === null) return null;
-  for (const r of rules) {
-    if ((r.min === null || v >= r.min) && (r.max === null || v < r.max)) return r.state;
-  }
-  return null;
+  return rules.find((r) => (r.min === null || v >= r.min) && (r.max === null || v < r.max)) ?? null;
+}
+
+export function stateOfValue(v: number | null, rules: readonly Rule[]): State | null {
+  return ruleOf(v, rules)?.state ?? null;
 }
 
 const WORDS: [RegExp, State][] = [

@@ -1,3 +1,4 @@
+import type { DetailField } from "./fields";
 import type { z } from "zod";
 import type { Reading } from "../../live/data";
 
@@ -89,6 +90,8 @@ export interface DetailCard {
   actions: { label: string; action: NodeAction | null; hint?: string }[];
   /** Another query of the board to run for this mark with its key as the parameter. */
   lookup: { query: string; parameter: string } | null;
+  /** Labels and formats of columns, for the lookup's row too. */
+  fields?: readonly DetailField[];
 }
 
 /**
