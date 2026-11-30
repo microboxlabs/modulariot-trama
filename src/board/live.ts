@@ -291,8 +291,7 @@ function drawScaled(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
     busy = dot(ctx, o.dot ?? status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
   }
 
-  const running = !!state?.runningSince || !!state?.queued;
-  return drawBody(ctx, e, status, state, o, f) || busy || running;
+  return drawBody(ctx, e, status, state, o, f) || busy;
 }
 
 /** The view itself, or why it cannot show yet; returns true while it animates. */

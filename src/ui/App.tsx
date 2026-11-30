@@ -810,6 +810,11 @@ function Workspace({
   }, [presence, sessionState]);
 
   useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { trama?: unknown }).trama = { stats: () => viewRef.current?.stats() };
+  }, []);
+
+  useEffect(() => {
     if (!import.meta.env.DEV || desktop) return;
     let stop = () => {};
     import("../agent/simulated").then(

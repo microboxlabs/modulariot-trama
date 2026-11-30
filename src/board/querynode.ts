@@ -166,7 +166,7 @@ export function drawQueryNode(ctx: CanvasRenderingContext2D, d: QueryLook): bool
   ctx.font = font(11, 500);
   ctx.fillStyle = metaColor(d);
   ctx.fillText(fit(ctx, metaLine(d), d.w - 58), 44, 40);
-  const busy = dot(ctx, d, d.w - (d.expanded && near ? 56 : 18), 22, 4) || !!d.state?.runningSince || !!d.state?.queued;
+  const busy = dot(ctx, d, d.w - (d.expanded && near ? 56 : 18), 22, 4);
   if (d.expanded) {
     ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
     ctx.fillRect(0, HEAD_H - 0.5, d.w, Math.max(d.px, 0.5));

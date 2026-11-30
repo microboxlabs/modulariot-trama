@@ -16,7 +16,7 @@ const IDLE_TRAVEL_S = 3;
 const IDLE_GAP_S = 0.6;
 const IDLE_SPREAD_S = 1;
 export const IDLE_PASS_S = IDLE_SPREAD_S + IDLE_GAP_S * (IDLE_DOTS - 1) + IDLE_TRAVEL_S;
-/** Idle passes stop this long after the last input, focus or new reading. */
+/** Idle passes stop this long after the last input or focus; a new reading sends a burst and does not extend them. */
 export const AWAKE_S = 60;
 const IDLE_FRAME_MS = 33;
 const HIGHLIGHT_S = 0.9;

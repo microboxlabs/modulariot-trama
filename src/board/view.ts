@@ -15,6 +15,7 @@ import { drawFilterNode } from "./filternode";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
+import { RestGuard } from "./rest";
 import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, type FlowMode, type FlowNeed } from "./flow";
 import {
   CORNERS,
@@ -62,6 +63,10 @@ import type { Template } from "../platform/template";
 
 export interface PerfStats {
   renders: number;
+  /** Frames drawn since the view started. */
+  frames: number;
+  /** What asked the last frame for another one; empty at rest. */
+  busy: string[];
   p50: number;
   p95: number;
   visible: number;
@@ -250,6 +255,13 @@ export class BoardView {
   private pointer: Point | null = null;
   private hitKey: string | null = null;
   private liveBusy = false;
+  private frames = 0;
+  private busyWhy: string[] = [];
+  private liveWhy: string[] = [];
+  /** A query is running, so its "Consultando… N s" text needs a frame each second. */
+  private clockWanted = false;
+  private clockTimer = 0;
+  private readonly rest = import.meta.env.DEV ? new RestGuard() : null;
   private frameDt = 0.016;
   private flowNeed: FlowNeed = "none";
   private flowClock = new FlowClock();
@@ -448,6 +460,7 @@ export class BoardView {
     cancelAnimationFrame(this.raf);
     clearTimeout(this.flowTimer);
     clearTimeout(this.trailTimer);
+    clearTimeout(this.clockTimer);
   }
 
   fit(animate = true) {
@@ -903,6 +916,8 @@ export class BoardView {
     const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
     return {
       renders: sorted.length,
+      frames: this.frames,
+      busy: [...this.busyWhy],
       p50: q(0.5),
       p95: q(0.95),
       visible: this.visible,
@@ -1799,19 +1814,29 @@ export class BoardView {
     this.lastTick = ts;
     this.frameDt = dt;
     this.liveBusy = false;
+    this.frames++;
+    const why: string[] = [];
+    const note = (on: boolean, name: string) => {
+      if (on) why.push(name);
+      return on;
+    };
     const t = now();
-    let busy = this.stepCamera(dt, t);
-    busy = this.stepNodes(dt, t) || busy;
-    busy = this.agents.step(dt, t) || busy;
+    let busy = note(this.stepCamera(dt, t), "camera");
+    busy = note(this.stepNodes(dt, t), "nodes") || busy;
+    busy = note(this.agents.step(dt, t), "agents") || busy;
     this.followAgent();
-    busy = this.stepDrops(t) || busy;
+    busy = note(this.stepDrops(t), "drops") || busy;
     const t0 = performance.now();
+    this.liveWhy = why;
+    this.clockWanted = false;
     this.draw(t);
     if (this.editingId) this.placeEditor();
     this.placeOverlays();
     for (const fn of this.frameListeners) fn();
     this.basemaps?.commit({ k: this.cam.k, rectOf: (id) => this.screenRect(id), hovered: this.hovered, reduced: this.reduced }, t);
-    busy = this.liveBusy || this.flowNeed === "burst" || busy;
+    busy = this.liveBusy || note(this.flowNeed === "burst", "flow") || busy;
+    this.busyWhy = why;
+    this.rest?.frame(busy, why, t);
     this.renderMs.push(performance.now() - t0);
     if (this.renderMs.length > 300) this.renderMs.shift();
     if (busy) this.invalidate();
@@ -1819,8 +1844,14 @@ export class BoardView {
       this.lastTick = 0;
       if (this.agents.slow && !this.trailTimer) this.trailTimer = window.setTimeout(this.trailFrame, TRAIL_FRAME_MS);
       this.scheduleIdle(t);
+      if (this.clockWanted && !this.clockTimer) this.clockTimer = window.setTimeout(this.clockFrame, 1000 - (Date.now() % 1000) + 20);
     }
   }
+
+  private readonly clockFrame = () => {
+    this.clockTimer = 0;
+    this.invalidate();
+  };
 
   private scheduleIdle(t: number) {
     if (this.flowNeed !== "idle" || this.flowTimer) return;
@@ -1828,11 +1859,11 @@ export class BoardView {
     if (ms !== null) this.flowTimer = window.setTimeout(this.idleFrame, ms);
   }
 
-  /** Idle edge flow runs while the window is shown and someone used it or a reading arrived lately. */
+  /** Idle edge flow runs while the window is shown, has focus and someone used it lately. */
   private watchPresence() {
     const opts = { signal: this.abort.signal };
     const wake = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       const t = now();
       if (this.idleFlow.wake(t)) this.restartIdle();
       else this.scheduleIdle(t);
@@ -2159,7 +2190,8 @@ export class BoardView {
         w, h, px, k: cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
         connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(), stale: this.queryStale(n.id),
       };
-      if (drawQueryNode(ctx, look)) this.liveBusy = true;
+      if (drawQueryNode(ctx, look)) this.markBusy(n.id);
+      if (state?.runningSince || state?.queued) this.clockWanted = true;
       return;
     }
     if (isLive(n)) {
@@ -2171,6 +2203,11 @@ export class BoardView {
       return;
     }
     if (n.id !== this.editingId) this.drawNote(n, w, h);
+  }
+
+  private markBusy(id: string) {
+    this.liveBusy = true;
+    this.liveWhy.push(`node ${id}`);
   }
 
   /** The session's choice for a map layer, else its saved default. */
@@ -2224,7 +2261,8 @@ export class BoardView {
     let dot: LiveStatus | undefined;
     if (layers?.length) dot = layers.reduce((worst, l) => worstStatus(worst, shownStatus(l.state)), shownStatus(state));
     const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay, dot };
-    if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
+    if (drawLive(ctx, entry, state, o)) this.markBusy(n.id);
+    if (state?.runningSince || state?.queued) this.clockWanted = true;
   }
 
   private drawFilter(n: BoardNode, w: number, h: number, px: number) {
@@ -2349,7 +2387,7 @@ export class BoardView {
     for (const id of Object.keys(doc.queries)) {
       const state = this.live?.state(id);
       f.byQuery.set(id, flowMode(shownStatus(state), !!doc.queries[id].paused));
-      if (this.flowClock.note(id, state?.readingAt ?? state?.reading?.at, t) && document.visibilityState === "visible") this.idleFlow.wake(t);
+      this.flowClock.note(id, state?.readingAt ?? state?.reading?.at, t);
     }
   }
 

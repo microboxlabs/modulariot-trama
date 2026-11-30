@@ -27,4 +27,9 @@ describe("query node", () => {
     expect(drawQueryNode(fakeCtx(), look(false))).toBe(true);
     expect(drawQueryNode(fakeCtx(), look(true))).toBe(false);
   });
+
+  it("does not ask for frames while a live query runs; its seconds tick on a slower clock", () => {
+    const running = { ...look(false), status: "vivo" as const, state: { runningSince: new Date().toISOString() } as unknown as QueryLook["state"] };
+    expect(drawQueryNode(fakeCtx(), running)).toBe(false);
+  });
 });
