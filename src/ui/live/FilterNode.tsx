@@ -90,7 +90,7 @@ export function FilterOverlay({ n, doc, view, store, editable }: Readonly<Props>
     setPending(null);
   }, [pending]);
 
-  const toggle = (el: HTMLElement, index: number | null) => setPop((p) => (p && p.anchor === el ? null : { anchor: el, index }));
+  const toggle = (el: HTMLElement, index: number | null) => setPop((p) => (p?.anchor === el ? null : { anchor: el, index }));
   const setCondition = (i: number, c: Condition, typing = false) => write({ ...spec, conditions: spec.conditions.map((x, j) => (j === i ? c : x)) }, typing);
   const remove = (i: number) => {
     write({ ...spec, conditions: spec.conditions.filter((_, j) => j !== i) });
@@ -158,11 +158,12 @@ const MapMark = () => (
 function Chip({ index, c, names, arrive, onOpen, onChange, onRemove }: Readonly<{ index: number; c: Condition; names: Record<State, string>; arrive: boolean; onOpen: (el: HTMLElement) => void; onChange: (c: Condition) => void; onRemove: () => void }>) {
   const text = c.op === "contains" || c.op === "equals";
   const fromMap = c.op === "in" && !!c.from;
+  const sep = c.op === "equals" ? " =" : ":";
   return (
     <span className={`fn-chip${isActive(c) ? " on" : ""}${arrive ? " arrive" : ""}`} data-chip={index}>
       {fromMap && <span className="fn-chip-from" title="Elegido en la leyenda del mapa"><MapMark /></span>}
       <button type="button" className="fn-chip-label" aria-haspopup="dialog" onClick={(e) => onOpen(e.currentTarget.parentElement!)} title={fromMap ? "Elegido en la leyenda del mapa · cambiar la condición" : "Cambiar la condición"}>
-        {text ? `${conditionName(c)}${c.op === "equals" ? " =" : ":"}` : conditionText(c, names)}
+        {text ? `${conditionName(c)}${sep}` : conditionText(c, names)}
       </button>
       {text && (
         <input
@@ -221,7 +222,7 @@ function ConditionPop({ doc, view, n, spec, input, pop, labels, onClose, onAdd, 
         update();
       }, { animationFrame: true }),
   });
-  const box = useRef<HTMLDivElement | null>(null);
+  const box = useRef<HTMLDialogElement | null>(null);
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
@@ -253,12 +254,13 @@ function ConditionPop({ doc, view, n, spec, input, pop, labels, onClose, onAdd, 
   const hidden = !isPositioned || !shown || middlewareData.hide?.referenceHidden;
   return (
     <FloatingPortal>
-      <div
+      <dialog
+        open
         ref={(el) => {
           box.current = el;
           refs.setFloating(el);
         }}
-        className="fn-pop" role="dialog" aria-label={c ? `Condición ${conditionName(c)}` : "Agregar condición"}
+        className="fn-pop" aria-label={c ? `Condición ${conditionName(c)}` : "Agregar condición"}
         style={{ ...floatingStyles, visibility: hidden ? "hidden" : "visible" }}
         onKeyDown={onKey}
       >
@@ -267,7 +269,7 @@ function ConditionPop({ doc, view, n, spec, input, pop, labels, onClose, onAdd, 
         ) : (
           <Columns doc={doc} view={view} n={n} input={input} labels={labels} used={spec.conditions} onPick={onAdd} />
         )}
-      </div>
+      </dialog>
     </FloatingPortal>
   );
 }
@@ -415,5 +417,6 @@ export function filterLine(view: BoardView, live: StateSource, doc: BoardDoc, n:
   const source = sourceOf(doc, n.id);
   const root = live.state(source?.queryId);
   const meta = filterMeta({ input: view.feedInput(n.id), output: view.feedState(n.id)?.reading, root: root?.reading, status: shownStatus(root), unbound: !source });
-  return `Filtro${chips.length ? ` (${chips.join("; ")})` : " sin condiciones"}: ${meta}.`;
+  const list = chips.length ? ` (${chips.join("; ")})` : " sin condiciones";
+  return `Filtro${list}: ${meta}.`;
 }

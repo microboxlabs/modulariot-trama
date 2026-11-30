@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useReducer } from "react";
 import { isLive } from "../../board/document";
 import { parseSpec } from "../../board/kinds";
 import { BASEMAPS, TRAFFIC, defaultLayer, type MapSpec } from "../../board/kinds/map.info";
@@ -63,7 +63,7 @@ export function layersFailed(view: BoardView, id: string): boolean {
  * layer's visibility changes for this session only and the base map is not offered.
  */
 export function MapLayersMenu({ view, store, at, spec, editable, onClose }: Readonly<{ view: BoardView; store: BoardStore; at: { id: string; x: number; y: number }; spec: MapSpec; editable: boolean; onClose: () => void }>) {
-  const [, redraw] = useState(0);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const schematic = spec.basemap === "esquematico";
   const feeds = view.layerFeeds(at.id);
   const models = view.layerModel(at.id);
@@ -75,7 +75,7 @@ export function MapLayersMenu({ view, store, at, spec, editable, onClose }: Read
         return { layers: has ? s.layers.map((l) => (l.source === source ? { ...l, visible } : l)) : [...s.layers, { ...defaultLayer(source), visible }] };
       });
     } else view.setLayerVisible(at.id, source, visible);
-    redraw((n) => n + 1);
+    redraw();
   };
   const layers: MenuEntry[] = feeds.map((f) => {
     const model = models.find((m) => m.source === f.source);

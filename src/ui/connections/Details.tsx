@@ -105,6 +105,12 @@ export function Activity({ subject, id, version }: { subject: Subject; id: strin
   );
 }
 
+function lastUseText(h: Connection["health"]): string {
+  if (!h.lastUsedAt) return "nunca";
+  const board = h.lastUsedBoard ? ` en ${h.lastUsedBoard}` : "";
+  return `${ago(h.lastUsedAt)} · ${h.lastUsedBy}${board}`;
+}
+
 function stateLabel(status: StatusTone) {
   return status === "testing" ? "Probando" : STATUS_LABEL[status];
 }
@@ -236,7 +242,7 @@ export function ConnectionDetail({
             </div>
             <div className="field-pair">
               <dt>Último uso</dt>
-              <dd>{h.lastUsedAt ? `${ago(h.lastUsedAt)} · ${h.lastUsedBy}${h.lastUsedBoard ? ` en ${h.lastUsedBoard}` : ""}` : "nunca"}</dd>
+              <dd>{lastUseText(h)}</dd>
             </div>
             <div className="field-pair">
               <dt>Consultas</dt>
@@ -268,7 +274,7 @@ export function ConnectionDetail({
 }
 
 /** The ModularIoT connection: the session and its organisation; nothing to fill in. */
-export function PlatformDetail({ connection: c, onSignIn }: { connection: Connection; onSignIn?: () => void }) {
+export function PlatformDetail({ connection: c, onSignIn }: Readonly<{ connection: Connection; onSignIn?: () => void }>) {
   const session = c.session!;
   const signedIn = session.state === "signed_in";
   const status: StatusTone = signedIn ? c.status : "missing_credential";
@@ -313,7 +319,7 @@ export function PlatformDetail({ connection: c, onSignIn }: { connection: Connec
           <dl className="fields">
             <div className="field-pair">
               <dt>Último uso</dt>
-              <dd>{h.lastUsedAt ? `${ago(h.lastUsedAt)} · ${h.lastUsedBy}${h.lastUsedBoard ? ` en ${h.lastUsedBoard}` : ""}` : "nunca"}</dd>
+              <dd>{lastUseText(h)}</dd>
             </div>
             <div className="field-pair">
               <dt>Consultas</dt>

@@ -81,33 +81,34 @@ function Row({ view, id, row, selected, onFull }: Readonly<RowProps>) {
     e.stopPropagation();
     setOpen(false);
     hover(false);
-    e.currentTarget.querySelector<HTMLElement>(".ml-main")?.focus();
+    e.currentTarget.closest(".ml-row")?.querySelector<HTMLElement>(".ml-main")?.focus();
   };
   const n = selected.length;
+  const chosen = n === 1 ? "opción elegida" : "opciones elegidas";
   return (
-    <div className={open ? "ml-row open" : "ml-row"} onKeyDown={onKey}>
+    <div className={open ? "ml-row open" : "ml-row"}>
       <button
         type="button" className={n ? "ml-main active" : "ml-main"} data-tip={row.label} aria-expanded={open}
-        aria-label={n ? `${row.label}: ${n} ${n === 1 ? "opción elegida" : "opciones elegidas"}` : row.label}
-        onClick={() => setOpen((o) => !o)}
+        aria-label={n ? `${row.label}: ${n} ${chosen}` : row.label}
+        onClick={() => setOpen((o) => !o)} onKeyDown={onKey}
       >
         <Icon icon={row.icon} />
         {n > 0 && <span className="ml-count" aria-hidden="true">{n}</span>}
       </button>
       {open && (
-        <div className="ml-options" role="group" aria-label={row.label} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
+        <fieldset className="ml-options" aria-label={row.label} onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
           {row.options.map((o) => {
             const on = selected.includes(o.id);
             return (
-              <button key={o.id} type="button" className={on ? "ml-opt on" : "ml-opt"} data-tip={o.label} aria-label={o.label} aria-pressed={on} onClick={() => toggle(o.id)} onFocus={() => hover(true)} onBlur={() => hover(false)}>
+              <button key={o.id} type="button" className={on ? "ml-opt on" : "ml-opt"} data-tip={o.label} aria-label={o.label} aria-pressed={on} onClick={() => toggle(o.id)} onKeyDown={onKey} onFocus={() => hover(true)} onBlur={() => hover(false)}>
                 <Icon icon={o.icon} label={o.label} />
               </button>
             );
           })}
-          <button type="button" className="ml-clear" data-tip="Quitar el filtro" aria-label={`Quitar el filtro de ${row.label}`} disabled={!n} onClick={() => choose([])} onFocus={() => hover(true)} onBlur={() => hover(false)}>
+          <button type="button" className="ml-clear" data-tip="Quitar el filtro" aria-label={`Quitar el filtro de ${row.label}`} disabled={!n} onClick={() => choose([])} onKeyDown={onKey} onFocus={() => hover(true)} onBlur={() => hover(false)}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={TRASH} /></svg>
           </button>
-        </div>
+        </fieldset>
       )}
     </div>
   );
