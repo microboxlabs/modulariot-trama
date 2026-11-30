@@ -684,6 +684,75 @@ async fn cors_and_security_headers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_viewer_shell_answers_only_its_own_paths() {
+    let dir = temp("viewer-paths");
+    let viewer_dir = dir.join("viewer");
+    std::fs::create_dir_all(viewer_dir.join("assets")).unwrap();
+    for (name, body) in [("index.html", "<!doctype html><title>Visor</title>"), ("assets/app-1.js", "console.log(1)"), ("assets/app-1.css", "body{}"), ("favicon.svg", "<svg/>"), (".env", "SECRETO=1")] {
+        std::fs::write(viewer_dir.join(name), body).unwrap();
+    }
+    let running = server_with(&dir, true, |c| {
+        c.static_dir = Some(viewer_dir);
+        c.rate_per_ip = 2;
+    })
+    .await;
+    let c = Client::new(&running);
+    let get = |path: &str| c.http.get(format!("{}{path}", c.base)).send();
+
+    let shell = ["/", "/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out"];
+    for path in shell {
+        let res = get(path).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        let h = res.headers();
+        assert_eq!(h["content-type"], "text/html; charset=utf-8", "{path}");
+        assert!(h["content-security-policy"].to_str().unwrap().contains("script-src 'self'"), "{path}");
+        assert_eq!((h["x-frame-options"].to_str().unwrap(), h["x-content-type-options"].to_str().unwrap()), ("DENY", "nosniff"));
+        assert!(res.text().await.unwrap().contains("Visor"), "{path}");
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for (path, kind) in [("/assets/app-1.js", "text/javascript"), ("/assets/app-1.css", "text/css"), ("/favicon.svg", "image/svg+xml")] {
+        let res = get(path).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        assert!(res.headers()["content-type"].to_str().unwrap().starts_with(kind), "{path}: {:?}", res.headers()["content-type"]);
+        assert!(res.headers()["content-security-policy"].to_str().unwrap().contains("script-src 'self'"), "{path}");
+        assert!(!res.text().await.unwrap().contains("Visor"), "{path}");
+    }
+
+    let unknown = ["/.env", "/wp-login.php", "/admin", "/.git/config", "/abc", "/0123456789abcdefABCDEF/x", "/0123456789abcdefABCDE", "/assets/missing.js", "/assets/", "/assets/..%2f.env", "/%2e%2e/%2e%2e/etc/passwd", "/auth/other", "/auth/callback/x", "/dev/token"];
+    for chunk in unknown.chunks(3) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        for path in chunk {
+            let res = get(path).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
+            let h = res.headers();
+            assert_eq!((h["cache-control"].to_str().unwrap(), h["content-type"].to_str().unwrap()), ("no-store", "text/plain; charset=utf-8"), "{path}");
+            assert_eq!(h["x-content-type-options"], "nosniff");
+            let body = res.text().await.unwrap();
+            assert!(!body.contains("Visor") && !body.contains("SECRETO"), "{path}: {body}");
+        }
+    }
+    let api = get("/api/nothing").await.unwrap();
+    assert_eq!((api.status(), api.headers()["cache-control"].to_str().unwrap()), (StatusCode::NOT_FOUND, "no-store"));
+    assert_eq!(api.json::<Value>().await.unwrap()["error"]["code"], "not_found");
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let mut statuses = Vec::new();
+    for _ in 0..8 {
+        statuses.push(get("/wp-admin/setup-config.php").await.unwrap().status());
+    }
+    assert!(statuses.contains(&StatusCode::TOO_MANY_REQUESTS), "unknown paths are rate limited: {statuses:?}");
+    running.stop().await;
+
+    let text = String::from_utf8_lossy(&logs().0.lock().unwrap()).to_string();
+    let lines = |path: &str| text.lines().filter(|l| l.contains("finished processing request") && l.contains(&format!("path={path}}}"))).map(String::from).collect::<Vec<_>>();
+    let probe = lines("/wp-login.php");
+    assert!(!probe.is_empty() && probe.iter().all(|l| l.contains("DEBUG")), "{probe:?}");
+    let page = lines("/auth/signed-out");
+    assert!(!page.is_empty() && page.iter().all(|l| l.contains("INFO")), "{page:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn viewers_get_the_board_without_statements_or_connections() {
     let dir = temp("stripped");
     std::fs::create_dir_all(dir.join("viewer")).unwrap();

@@ -819,29 +819,9 @@ pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> 
     })))
 }
 
-/// `/<shareId>` of the web viewer: its `index.html` with Mapbox in the policy only when the board shows Mapbox tiles.
-/// Other single-segment paths are files of the bundle.
-pub async fn viewer_page(State(app): S, Path(id): Path<String>, req: axum::extract::Request) -> Response {
-    use tower::ServiceExt;
-    let Some(dir) = app.config.static_dir.clone() else { return ApiError::not_found().into_response() };
-    if !is_share_id(&id) {
-        let spa = tower_http::services::ServeDir::new(&dir).fallback(tower_http::services::ServeFile::new(dir.join("index.html")));
-        let mut res = spa.oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
-        if let Ok(v) = HeaderValue::from_str(&app.config.viewer_policy(false)) {
-            res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
-        }
-        return res;
-    }
-    let mapbox = app.config.mapbox_token().ok().flatten().is_some() && share_or_404(&app, &id).ok().and_then(|s| current(&app, &s).ok()).is_some_and(|(_, board, _)| board.has_map);
-    let Ok(html) = tokio::fs::read(dir.join("index.html")).await else { return ApiError::not_found().into_response() };
-    let mut res = html.into_response();
-    let h = res.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    if let Ok(v) = HeaderValue::from_str(&app.config.viewer_policy(mapbox)) {
-        h.insert(header::CONTENT_SECURITY_POLICY, v);
-    }
-    res
+/// Whether the share's current board shows Mapbox tiles, so its viewer page allows Mapbox.
+pub fn page_shows_mapbox(app: &App, id: &str) -> bool {
+    app.config.mapbox_token().ok().flatten().is_some() && share_or_404(app, id).ok().and_then(|s| current(app, &s).ok()).is_some_and(|(_, board, _)| board.has_map)
 }
 
 fn image(bytes: Vec<u8>, ext: &str, cache: &'static str) -> Response {

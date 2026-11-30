@@ -129,7 +129,8 @@ async fn disabled_by_default_and_never_the_viewer() {
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
         assert!(!res.text().await.unwrap().contains("viewer"), "{path} is not the viewer page");
     }
-    assert!(ci.get("/some/page").await.text().await.unwrap().contains("viewer"), "other paths still reach the viewer");
+    assert!(ci.get("/").await.text().await.unwrap().contains("viewer"), "the viewer still answers its own paths");
+    assert_eq!(ci.get("/some/page").await.status(), StatusCode::NOT_FOUND);
     assert_eq!(ci.put("0.1.0", "latest.json", b"{}".to_vec(), Some(TOKEN)).await, StatusCode::NOT_FOUND);
     assert!(!trama_server::ids::is_share_id("downloads"), "a share id can never be `downloads`");
     running.stop().await;
