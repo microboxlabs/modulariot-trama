@@ -107,6 +107,23 @@ fn home() -> Option<PathBuf> {
 /// locations are searched too, including nvm's per-version npm prefixes.
 fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = dirs::data_dir() {
+            dirs.push(appdata.join("npm"));
+        }
+        if let Some(h) = home() {
+            dirs.push(h.join(".local").join("bin"));
+            dirs.push(h.join(".bun").join("bin"));
+        }
+    }
+    #[cfg(not(windows))]
+    unix_search_dirs(&mut dirs);
+    dirs
+}
+
+#[cfg(not(windows))]
+fn unix_search_dirs(dirs: &mut Vec<PathBuf>) {
     if let Some(h) = home() {
         dirs.push(h.join(".local/bin"));
         dirs.push(h.join(".claude/local"));
@@ -121,12 +138,12 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs.push(PathBuf::from("/opt/homebrew/bin"));
     dirs.push(PathBuf::from("/usr/local/bin"));
     dirs.push(PathBuf::from("/usr/bin"));
-    dirs
 }
 
+/// On Windows npm installs a `.cmd` shim, native installers an `.exe`.
 pub fn find_bin(name: &str) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
-    search_dirs().into_iter().map(|d| d.join(&exe)).find(|p| p.is_file())
+    let names: Vec<String> = if cfg!(windows) { vec![format!("{name}.exe"), format!("{name}.cmd")] } else { vec![name.to_string()] };
+    search_dirs().into_iter().find_map(|d| names.iter().map(|n| d.join(n)).find(|p| p.is_file()))
 }
 
 pub fn child_path_for(bin: &Path) -> std::ffi::OsString {
@@ -198,7 +215,24 @@ pub fn config_path(app: AppId) -> Option<PathBuf> {
     }
 }
 
-fn app_bundle(app: AppId) -> Option<PathBuf> {
+#[cfg(windows)]
+pub fn app_bundle(app: AppId) -> Option<PathBuf> {
+    let local = dirs::data_local_dir()?;
+    let exe = match app {
+        AppId::ClaudeDesktop => local.join("AnthropicClaude").join("claude.exe"),
+        AppId::Cursor => local.join("Programs").join("cursor").join("Cursor.exe"),
+        _ => return None,
+    };
+    exe.is_file().then_some(exe)
+}
+
+#[cfg(windows)]
+fn bundle_version(_exe: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn app_bundle(app: AppId) -> Option<PathBuf> {
     let name = match app {
         AppId::ClaudeDesktop => "Claude.app",
         AppId::Cursor => "Cursor.app",
@@ -211,6 +245,7 @@ fn app_bundle(app: AppId) -> Option<PathBuf> {
     places.into_iter().find(|p| p.is_dir())
 }
 
+#[cfg(not(windows))]
 fn bundle_version(bundle: &Path) -> Option<String> {
     let plutil = Path::new("/usr/bin/plutil");
     let plist = bundle.join("Contents/Info.plist");
@@ -473,20 +508,39 @@ pub fn disconnect(app: AppId) -> Result<Option<PathBuf>, String> {
     }
 }
 
+#[cfg(not(windows))]
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+#[cfg(windows)]
+fn ps_quote(s: &str) -> String {
+    let mut out = String::from("'");
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
+}
+
+fn script_name(dir: &Path, ext: &str) -> PathBuf {
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    dir.join(format!("trama-{ms}.{ext}"))
+}
+
 /// Opens the person's terminal running `program args…` in `cwd`, through a
 /// `.command` file so no Automation permission is needed.
+#[cfg(not(windows))]
 pub fn open_terminal(dir: &Path, cwd: &Path, program: &Path, args: &[String]) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
-        return Err("Abrir la terminal solo está disponible en macOS por ahora.".into());
+        return Err("Abrir la terminal solo está disponible en macOS y Windows por ahora.".into());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(cwd).map_err(|e| e.to_string())?;
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let script = dir.join(format!("trama-{secs}.command"));
+    let script = script_name(dir, "command");
     let line: Vec<String> = std::iter::once(program.to_string_lossy().into_owned()).chain(args.iter().cloned()).map(|a| shell_quote(&a)).collect();
     let body = format!(
         "#!/bin/zsh -l\nrm -f {}\nexport PATH={}\ncd {} || exit 1\n{}\n",
@@ -496,13 +550,44 @@ pub fn open_terminal(dir: &Path, cwd: &Path, program: &Path, args: &[String]) ->
         line.join(" ")
     );
     std::fs::write(&script, body).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     }
     Command::new("/usr/bin/open").arg(&script).status().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Opens a new PowerShell console running `program args…` in `cwd`, through a `.ps1` file.
+#[cfg(windows)]
+pub fn open_terminal(dir: &Path, cwd: &Path, program: &Path, args: &[String]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(cwd).map_err(|e| e.to_string())?;
+    let script = script_name(dir, "ps1");
+    std::fs::write(&script, powershell_script(&script, cwd, program, args)).map_err(|e| e.to_string())?;
+    Command::new("powershell.exe")
+        .args(["-NoLogo", "-NoExit", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .current_dir(cwd)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Windows PowerShell 5.1 reads a script without a BOM in the ANSI code page.
+#[cfg(windows)]
+fn powershell_script(script: &Path, cwd: &Path, program: &Path, args: &[String]) -> String {
+    let line: Vec<String> = std::iter::once(program.to_string_lossy().into_owned()).chain(args.iter().cloned()).map(|a| ps_quote(&a)).collect();
+    format!(
+        "\u{feff}Remove-Item -LiteralPath {}\r\n$env:PATH = {}\r\nSet-Location -LiteralPath {}\r\n& {}\r\n",
+        ps_quote(&script.to_string_lossy()),
+        ps_quote(&child_path(program).to_string_lossy()),
+        ps_quote(&cwd.to_string_lossy()),
+        line.join(" ")
+    )
 }
 
 
@@ -583,9 +668,22 @@ mod tests {
         assert_eq!(remove_args(AppId::Antigravity).join(" "), "mcp remove trama");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn powershell_script_quotes_every_part() {
+        let s = powershell_script(Path::new(r"C:\t\trama-1.ps1"), Path::new(r"C:\Proyectos\Señal"), Path::new(r"C:\npm\claude.cmd"), &["a'b".into()]);
+        assert!(s.starts_with('\u{feff}'));
+        assert!(s.contains(r"Remove-Item -LiteralPath 'C:\t\trama-1.ps1'"));
+        assert!(s.contains(r"Set-Location -LiteralPath 'C:\Proyectos\Señal'"));
+        assert!(s.contains(r"& 'C:\npm\claude.cmd' 'a''b'"));
+    }
+
     #[test]
     fn quotes_shell_arguments() {
+        #[cfg(not(windows))]
         assert_eq!(shell_quote("it's \"$HOME\""), r#"'it'\''s "$HOME"'"#);
+        #[cfg(windows)]
+        assert_eq!(ps_quote("it's $env:HOME ‘x’"), "'it''s $env:HOME ‘‘x’’'");
         assert_eq!(first_version("2.1.332 (Claude Code)").as_deref(), Some("2.1.332"));
         assert_eq!(first_version("codex-cli 0.98.0").as_deref(), Some("0.98.0"));
     }
