@@ -37,7 +37,7 @@ export function BoardCanvas({ store, live, assets, presence, mode, following, on
 
   useEffect(() => {
     const v = new BoardView(canvasRef.current!, store, onZoom);
-    const layer = new BasemapLayer(basemapRef.current!, canvasRef.current!, (now) => (now ? v.drawNow() : v.redraw()), (client) => v.hoverAt(client), (client) => v.clickAt(client));
+    const layer = new BasemapLayer(basemapRef.current!, canvasRef.current!, (now) => (now ? v.drawNow() : v.redraw()), (client) => v.hoverAt(client), (client) => v.clickAt(client), overlayRef.current);
     v.setBasemaps(layer);
     v.setOverlay(overlayRef.current);
     v.setLive(live);

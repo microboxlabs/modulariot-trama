@@ -1099,6 +1099,10 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     if (m.missing || !m.ents.size) return null;
     return [m.lon.tlo, m.lat.tlo, m.lon.thi, m.lat.thi];
   },
+  selected(m) {
+    const e = m.sel ? m.ents.get(m.sel) : undefined;
+    return e && e.goneAt === null ? { key: e.key, at: e.pos } : null;
+  },
   select: (m, _s, key) => select(m, key),
   detail: detailOf,
   anchor(m, key) {

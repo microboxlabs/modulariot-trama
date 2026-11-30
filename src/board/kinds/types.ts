@@ -126,6 +126,8 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   scroll?(model: M, spec: S, frame: Frame, dy: number): boolean;
   /** West, south, east and north of what a tiled map under the node should show, or null to leave it. */
   camera?(model: M): [number, number, number, number] | null;
+  /** The selected mark and its longitude and latitude, for a tiled map to keep it in view. */
+  selected?(model: M): { key: string; at: [number, number] } | null;
   /** One line of text describing what the node shows, for the agent and assistive tech. */
   summary(model: M, spec: S): string;
   /** Marks mark `key` as selected, or clears the selection with null. */
