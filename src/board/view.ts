@@ -1781,7 +1781,10 @@ export class BoardView {
   private placeOverlays() {
     if (!this.overlay) return;
     const nodes = this.store.get().nodes;
+    const reframing = new Set<string>();
+    for (const b of this.overlay.querySelectorAll<HTMLElement>(":scope > .map-reframe > .map-reframe-button:not([hidden])")) reframing.add(b.parentElement!.dataset.node!);
     for (const el of this.overlay.querySelectorAll<HTMLElement>(":scope > [data-node]")) {
+      el.toggleAttribute("data-reframe", reframing.has(el.dataset.node!));
       const r = this.screenRect(el.dataset.node!);
       const n = nodes[el.dataset.node!];
       const minK = Number(el.dataset.minK ?? READABLE_K);

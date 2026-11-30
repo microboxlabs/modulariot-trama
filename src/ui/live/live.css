@@ -268,7 +268,7 @@
 
 .map-search { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 .map-search-box { position: absolute; top: 40px; right: 8px; transform: scale(calc(1 / var(--k, 1))); transform-origin: 100% 0; pointer-events: auto; }
-.map-search-box.beside { right: 40px; }
+.map-search-box.beside { right: calc(8px + 32px / var(--k, 1)); }
 .map-search-button {
   width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px;
   background: var(--card); color: var(--muted); box-shadow: 0 1px 4px var(--shadow), inset 0 0 0 1px var(--line);
@@ -294,6 +294,7 @@
   position: absolute; top: 40px; left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
   transform: scale(calc(1 / var(--k, 1))); transform-origin: 0 0;
 }
+.map-legend[data-reframe] .ml-col { top: calc(40px + 34px / var(--k, 1)); }
 .ml-row { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
 .ml-main, .ml-opt, .ml-clear {
   position: relative; display: grid; place-items: center; flex: none; padding: 0; border-radius: 50%; background: var(--card); color: var(--muted);
