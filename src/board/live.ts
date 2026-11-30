@@ -41,6 +41,12 @@ export interface LiveEntry {
 const sameFeeds = (a: LayerFeed[], b: LayerFeed[]) =>
   a.length === b.length && a.every((f, i) => f.source === b[i].source && f.reading === b[i].reading && f.visible === b[i].visible && f.name === b[i].name);
 
+/** The previous model, when the view kept its kind and the kind can carry it to the new spec. */
+function carried(prev: LiveEntry, kindId: string, spec: Record<string, unknown>): unknown {
+  if (prev.view.kind !== kindId || !prev.kind?.carry || !prev.spec || prev.model === null || prev.model === undefined) return null;
+  return prev.kind.carry(prev.model, prev.spec, spec);
+}
+
 /** `feeds`: a map's inputs after the first, which it draws as layers. */
 export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number, feeds?: LayerFeed[]): LiveEntry {
   let e = prev;
@@ -49,7 +55,9 @@ export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Rea
     const kind = implOf(n.view.kind);
     const loading = !!info && !kind && !kindFailed(n.view.kind);
     const parsed = parseSpec(n.view.kind, n.view.spec);
-    e = { view: n.view, info, kind, loading, model: null, changedAt: -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
+    const kept = prev && kind && "spec" in parsed ? carried(prev, n.view.kind, parsed.spec) : null;
+    e = { view: n.view, info, kind, loading, model: kept, changedAt: kept ? prev!.changedAt : -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
+    if (kept && prev?.reading && !reading) reading = prev.reading;
   }
   if (reading && e.reading !== reading && e.kind && e.spec) {
     e.model = e.kind.update(e.model, reading, e.spec, t);

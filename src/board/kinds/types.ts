@@ -133,6 +133,11 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   sample(step?: number): { reading: Reading; spec: S };
   /** Builds the drawing model from the next reading, keeping what it can of `prev` so changes animate. */
   update(prev: M | null, next: Reading, spec: S, t: number): M;
+  /**
+   * The model to keep when the spec changed but the kind did not, so what the person set (camera, selection)
+   * stays; null to start over. Without it every spec change starts over.
+   */
+  carry?(model: M, prev: S, next: S): M | null;
   /** Draws the model; returns true while it is still animating. */
   draw(ctx: CanvasRenderingContext2D, model: M, spec: S, frame: Frame): boolean;
   /** Key of what is under the pointer (a point, a value), or null; the view redraws when it changes. */

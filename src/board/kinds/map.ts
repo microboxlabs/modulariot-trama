@@ -1378,9 +1378,19 @@ function sampleRowsAt(step: number) {
   });
 }
 
+/** Columns that decide which units exist and where: a change to one of them frames the map again. */
+const FRAMING = ["key", "lat", "lon", "time"] as const;
+
+/** Keeps the camera, focus and selection across a spec change that does not move or replace units. */
+function carry(m: MapModel, prev: MapSpec, next: MapSpec): MapModel | null {
+  if (m.missing || FRAMING.some((c) => prev[c] !== next[c])) return null;
+  return m;
+}
+
 export const kind: LiveKind<MapSpec, MapModel> = {
   ...info,
   update,
+  carry,
   draw,
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),

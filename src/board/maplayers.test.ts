@@ -170,6 +170,25 @@ describe("map layers in the view", () => {
     });
   });
 
+  it("keeps the camera and the selection when a spec change does not move units, and frames again when it does", () => {
+    const s = parsed({ ...mapSpec, layers: [{ source: "n_geo" }] });
+    const node = (spec: MapSpec) => ({ id: "n_map", kind: "live" as const, x: 0, y: 0, w: 600, h: 400, z: 1, spec: {}, view: { kind: "map", spec } });
+    const feeds = (visible: boolean) => [{ source: "n_geo", reading: places, visible, name: "Geocercas" }];
+    return loadKind("map").then(() => {
+      let e = syncEntry(undefined, node(s), units, 0, feeds(true));
+      const fitted = map.camera!(e.model as never);
+      map.select!(e.model as never, s, "A1");
+      const chosen = map.camera!(e.model as never);
+      expect(chosen).not.toEqual(fitted);
+      const hidden = parsed({ ...s, layers: [{ source: "n_geo", visible: false }], marker: { style: "dot" }, trail: 3 });
+      e = syncEntry(e, node(hidden), undefined, 1, feeds(false));
+      expect(map.camera!(e.model as never)).toEqual(chosen);
+      expect((e.model as { sel: string | null }).sel).toBe("A1");
+      e = syncEntry(e, node(parsed({ ...hidden, key: "lat" })), units, 2, feeds(false));
+      expect((e.model as { sel: string | null }).sel).toBeNull();
+    });
+  });
+
   it("shows a map of layers alone when its own rows are empty", () => {
     const s = parsed({ ...mapSpec, layers: [] });
     const m = map.update(null, { ...reading([]), columns: ["u", "lat", "lon"] }, s, 0);
