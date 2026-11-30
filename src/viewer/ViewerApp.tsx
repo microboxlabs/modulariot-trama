@@ -107,7 +107,7 @@ export function ViewerApp() {
   }, [info, path, fail]);
 
   const signIn = (gate: Extract<Gate, { kind: "signIn" }>) => {
-    if (signInStep(gate, silentAllowed())) return <SilentSignIn run={silent} />;
+    if (signInStep(gate, silentAllowed()) === "silent") return <SilentSignIn run={silent} />;
     const lead = gate.expired ? "Tu sesión venció." : "Esta pizarra necesita una sesión.";
     if (gate.method === "dev" && info) return (
       <>

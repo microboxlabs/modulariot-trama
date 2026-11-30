@@ -17,6 +17,7 @@ pub mod ids;
 pub mod platform;
 pub mod publish;
 pub mod tenancy;
+pub mod viewer;
 
 use crate::auth::{DevIssuer, Tickets, Verifier};
 use crate::blobs::{Blobs, DiskBlobs};
@@ -42,9 +43,8 @@ use tokio::sync::watch;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_governor::{GovernorError, GovernorLayer};
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
-use tower_http::trace::{DefaultOnResponse, TraceLayer};
+use tower_http::trace::TraceLayer;
 
 pub struct App {
     pub config: Config,
@@ -243,12 +243,11 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox")))
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
     let api = match &config.static_dir {
-        Some(dir) => {
-            let spa = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
-            let csp = HeaderValue::from_str(&config.viewer_policy(false)).unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
-            api.route("/{id}", get(api::viewer_page))
-                .fallback_service(tower::ServiceBuilder::new().layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, csp)).service(spa))
-        }
+        Some(_) => viewer::ROUTES
+            .iter()
+            .fold(api.route("/", get(viewer::app_page)), |r, path| r.route(path, get(viewer::app_page)))
+            .route("/{id}", get(viewer::share_page))
+            .fallback(viewer::file),
         None => api.fallback(|| async { error::ApiError::not_found() }),
     };
 
@@ -280,7 +279,14 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|req: &Request<_>| tracing::info_span!("request", method = %req.method(), path = %req.uri().path()))
-                .on_response(DefaultOnResponse::new().level(tracing::Level::INFO)),
+                .on_response(|res: &axum::response::Response, latency: Duration, _: &tracing::Span| {
+                    let (status, latency_ms) = (res.status().as_u16(), latency.as_millis());
+                    if res.extensions().get::<viewer::UnknownPath>().is_some() {
+                        tracing::debug!(status, latency_ms, "finished processing request");
+                    } else {
+                        tracing::info!(status, latency_ms, "finished processing request");
+                    }
+                }),
         )
         .with_state(app)
 }
