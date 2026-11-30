@@ -60,6 +60,45 @@ export const markerSchema = z
 
 export type MapMarker = z.output<typeof markerSchema>;
 
+export const LAYER_KINDS = ["auto", "points", "shapes"] as const;
+export const MAX_LAYERS = 12;
+const optionalColumn = column.nullable().default(null);
+
+/** Columns a data layer reads; null ones are inferred from the rows. */
+export const layerColumnsSchema = z
+  .strictObject({
+    geometry: optionalColumn,
+    properties: optionalColumn,
+    lat: optionalColumn,
+    lon: optionalColumn,
+    key: optionalColumn,
+    label: optionalColumn,
+    color: optionalColumn,
+    kind: optionalColumn,
+    parent: optionalColumn,
+  })
+  .default({ geometry: null, properties: null, lat: null, lon: null, key: null, label: null, color: null, kind: null, parent: null });
+
+/** A map input other than the first: its rows drawn as a layer of points or shapes. `source` is the node the edge comes from. */
+export const layerSchema = z.strictObject({
+  source: z.string().min(1).max(128),
+  name: z.string().trim().max(60).default(""),
+  kind: z.enum(LAYER_KINDS).default("auto"),
+  visible: z.boolean().default(true),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().default(null),
+  columns: layerColumnsSchema,
+  minZoom: z.number().min(0).max(22).nullable().default(null),
+  detail: z
+    .strictObject({ columns: z.array(column).min(1).max(12).nullable().default(null), fields: fieldsSchema })
+    .default({ columns: null, fields: [] }),
+});
+
+export type LayerSpec = z.output<typeof layerSchema>;
+export type LayerColumns = z.output<typeof layerColumnsSchema>;
+
+/** The config of an input that has none yet. */
+export const defaultLayer = (source: string): LayerSpec => layerSchema.parse({ source });
+
 const spec = z.strictObject({
   key: z.string().min(1),
   lat: z.string().min(1),
@@ -83,6 +122,11 @@ const spec = z.strictObject({
   formats: formatsSchema,
   actions: actionsSchema,
   detail: detailSchema,
+  layers: z
+    .array(layerSchema)
+    .max(MAX_LAYERS)
+    .refine((l) => new Set(l.map((x) => x.source)).size === l.length, "Cada capa tiene su propio nodo de origen")
+    .default([]),
 });
 
 export type MapSpec = z.output<typeof spec>;

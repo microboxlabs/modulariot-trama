@@ -1,6 +1,7 @@
 import type { DetailField } from "./fields";
 import type { z } from "zod";
 import type { Reading } from "../../live/data";
+import type { LayerFeed } from "./geo/layer";
 
 export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "end" | "lat" | "lon" | "heading" | "name";
 
@@ -56,8 +57,10 @@ export type NodeAction =
   | { kind: "attach_row"; column: string; key: string }
   | { kind: "open_connections" }
   | { kind: "menu"; items: { label: string; action: NodeAction | null; hint?: string }[] }
-  /** Open the detail card of a mark, or close it with null. */
-  | { kind: "detail"; key: string | null }
+  /** Open the detail card of a mark, or close it with null; `frame` also brings a moved tiled map back to follow the view. */
+  | { kind: "detail"; key: string | null; frame?: boolean }
+  /** The view changed what it frames: a tiled map the person moved follows it again. */
+  | { kind: "reframe" }
   /** A list card of overlapping marks to choose one from. */
   | { kind: "pick"; keys: string[] };
 
@@ -77,6 +80,8 @@ export interface SearchHit {
   state: { label: string; color: string } | null;
   /** The cell that matched when it is not the title, such as "conductor: Ana". */
   match?: string;
+  /** The data layer the mark is in, when it is not the view's own rows. */
+  layer?: string;
 }
 
 /** What a detail card shows of one mark. */
@@ -150,4 +155,6 @@ export interface LiveKind<S extends Record<string, unknown> = Record<string, unk
   search?(model: M, spec: S, q: string, max?: number): SearchHit[];
   /** Where mark `key` was drawn in the last frame, in frame units; null when it was not drawn. */
   anchor?(model: M, key: string): { x: number; y: number } | null;
+  /** The rows of the node's other inputs, for kinds that draw them as layers (maps). */
+  layers?(model: M, spec: S, feeds: LayerFeed[]): void;
 }

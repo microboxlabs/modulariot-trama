@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { isLive, isQueryNode, type QueryNode } from "../../board/document";
 import type { NodeAction } from "../../board/kinds/types";
 import { describeLive } from "../../board/live";
-import { isExpanded, queryTitle, sourceOf } from "../../board/query";
+import { isExpanded, layerInputsOf, queryTitle, sourceOf } from "../../board/query";
+import { layersFailed, MapLayersButton, MapLayersMenu, mapSpecOf } from "../live/MapLayers";
 import { metaLine } from "../../board/querynode";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
@@ -58,6 +59,7 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
   const [search, setSearch] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [layersMenu, setLayersMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [actionMenu, setActionMenu] = useState<{ id: string; x: number; y: number; items: Extract<NodeAction, { kind: "menu" }>["items"] } | null>(null);
 
   const cards = useMarkCards(view);
@@ -92,6 +94,9 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
   const views = Object.values(doc.nodes).filter(isLive);
   const filters = Object.values(doc.nodes).filter(isFilterNode);
+  const layered = views.filter((n) => n.view.kind === "map" && layerInputsOf(doc, n.id).length > 0);
+  const layersNode = layersMenu ? doc.nodes[layersMenu.id] : undefined;
+  const layersSpec = isLive(layersNode) ? mapSpecOf(layersNode.view.spec) : null;
   const menuNode = menu ? doc.nodes[menu.id] : undefined;
   let items: MenuEntry[] | null = null;
   if (isQueryNode(menuNode)) items = [{ label: isExpanded(menuNode) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(menuNode.id) }];
@@ -103,8 +108,9 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
         <>
           {queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />)}
           {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={false} />)}
+          {layered.map((n) => <MapLayersButton key={n.id} id={n.id} failed={layersFailed(view, n.id)} onOpen={setLayersMenu} />)}
           {views.filter((n) => n.view.kind === "map").map((n) => (
-            <MapSearch key={n.id} view={view} id={n.id} open={search === n.id} besideLayers={false} onOpen={(o) => setSearch(o ? n.id : null)}
+            <MapSearch key={n.id} view={view} id={n.id} open={search === n.id} besideLayers={layered.includes(n)} onOpen={(o) => setSearch(o ? n.id : null)}
               onPick={(key) => {
                 view.goToMark(n.id, key);
                 cards.open({ id: n.id, key });
@@ -114,6 +120,7 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
         </>,
         overlay,
       )}
+      {layersMenu && layersSpec && <MapLayersMenu view={view} store={store} at={layersMenu} spec={layersSpec} editable={false} onClose={() => setLayersMenu(null)} />}
       {menu && items && (
         <div className="node-menu" style={{ left: Math.min(menu.x, window.innerWidth - 248), top: Math.min(menu.y, window.innerHeight - 120) }}>
           <Menu label={isFilterNode(menuNode) ? "Filtro" : "Consulta"} items={items} onClose={() => setMenu(null)} />

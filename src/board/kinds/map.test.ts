@@ -15,7 +15,7 @@ const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] 
 const spec = (over: Partial<MapSpec> = {}): MapSpec => ({
   key: "u", lat: "lat", lon: "lon", time: null, state: null, value: null, heading: null,
   name: null,
-  label: "", unit: "", decimals: null, rules: [], states: [], inactive: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] }, marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, ...over,
+  label: "", unit: "", decimals: null, rules: [], states: [], inactive: [], trail: 4, outline: "none", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] }, layers: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, ...over,
 });
 
 function fakeCtx(): CanvasRenderingContext2D {

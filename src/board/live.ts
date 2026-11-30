@@ -5,6 +5,7 @@ import { ORGANIZATION_SCOPED, type LiveNode, type LiveView } from "./document";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
 import { farTitleH, fit, font, message } from "./kinds/draw";
 import type { Frame, Lod, Underlay } from "./kinds/types";
+import type { LayerFeed } from "./kinds/geo/layer";
 import { clamp, easeOutCubic } from "./motion";
 
 export const HEADER_H = 32;
@@ -33,9 +34,15 @@ export interface LiveEntry {
   changedAt: number;
   /** Level drawn last, for hysteresis. */
   level?: Level;
+  /** The layer feeds the model last took, and the model they went to. */
+  layers?: { feeds: LayerFeed[]; model: unknown };
 }
 
-export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number): LiveEntry {
+const sameFeeds = (a: LayerFeed[], b: LayerFeed[]) =>
+  a.length === b.length && a.every((f, i) => f.source === b[i].source && f.reading === b[i].reading && f.visible === b[i].visible && f.name === b[i].name);
+
+/** `feeds`: a map's inputs after the first, which it draws as layers. */
+export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number, feeds?: LayerFeed[]): LiveEntry {
   let e = prev;
   if (e?.view !== n.view || (e.loading && implOf(n.view.kind))) {
     const info = kindOf(n.view.kind);
@@ -49,8 +56,17 @@ export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Rea
     if (e.reading) e.changedAt = t;
     e.reading = reading;
   }
+  if (feeds && e.kind?.layers && e.spec && e.model && (e.layers?.model !== e.model || !sameFeeds(e.layers.feeds, feeds))) {
+    e.kind.layers(e.model, e.spec, feeds);
+    e.layers = { feeds, model: e.model };
+  }
   return e;
 }
+
+const SEVERITY: Record<LiveStatus, number> = { vivo: 0, cargando: 1, sin_definir: 1, sin_conexion: 2, atrasado: 3, falta_conexion: 4, falta_credencial: 4, error: 4 };
+
+/** The worse of two states, for a node whose dot speaks for several inputs. */
+export const worstStatus = (a: LiveStatus, b: LiveStatus): LiveStatus => (SEVERITY[b] > SEVERITY[a] ? b : a);
 
 function stateTail(status: LiveStatus, state: QueryState | undefined): string {
   const run = runText(state);
@@ -104,6 +120,8 @@ export interface LiveDraw {
   hover: { x: number; y: number } | null;
   /** No query node feeds the view. */
   unbound?: boolean;
+  /** The dot's state when other inputs are worse than the view's own: a map's layers. */
+  dot?: LiveStatus;
   edit?: boolean;
   underlay?: Underlay;
 }
@@ -241,14 +259,14 @@ function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
   ctx.font = font(12, 600);
   ctx.fillStyle = THEME.ink;
   ctx.fillText(fit(ctx, title, right - 14), 14, HEADER_H / 2 + 1);
-  return dot(ctx, status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt);
+  return dot(ctx, o.dot ?? status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt);
 }
 
 /** Draws a live node's content over its card; returns true while it animates. */
 export function drawLive(ctx: CanvasRenderingContext2D, e: LiveEntry, state: QueryState | undefined, o: LiveDraw): boolean {
   const status = shownStatus(state);
   if (status === "sin_conexion" || o.unbound) dashedBorder(ctx, o);
-  if (o.level === "tile") return drawTiny(ctx, status, o, e.changedAt);
+  if (o.level === "tile") return drawTiny(ctx, o.dot ?? status, o, e.changedAt);
   const g = layoutScale(o.level, o.k);
   if (g === 1) return drawScaled(ctx, e, status, state, o, frameOf(o, g));
   ctx.save();
@@ -270,7 +288,7 @@ function drawScaled(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
   if (f.lod === "near") busy = drawHeader(ctx, e, status, state, o);
   else {
     const r = clamp(5 * o.px, 4, Math.min(o.w, o.h) * 0.08);
-    busy = dot(ctx, status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
+    busy = dot(ctx, o.dot ?? status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
   }
 
   const running = !!state?.runningSince || !!state?.queued;

@@ -78,12 +78,29 @@ fn input_through<'a>(nodes: &'a Map<String, Value>, edge: &'a Value, id: &str) -
     }
 }
 
-/// The query id node `id` shows, through any filter nodes; the last matching edge wins, as on the desktop.
+/// Source node ids a map's spec keeps a layer config for.
+fn layer_sources(node: &Value) -> BTreeSet<&str> {
+    node.pointer("/view/spec/layers").and_then(Value::as_array).into_iter().flatten().filter_map(|l| str_at(l, &["source"])).collect()
+}
+
+/// The input node `id` shows: for a map, its first input without a layer config (the others are layers); for
+/// other nodes the last matching edge wins. Both as `src/board/query.ts` reads them.
+fn input_of<'a>(nodes: &'a Map<String, Value>, edges: &'a Map<String, Value>, id: &str) -> Option<&'a str> {
+    let mut ups = edges.values().filter_map(|e| input_through(nodes, e, id));
+    let node = nodes.get(id)?;
+    if str_at(node, &["kind"]) == Some("live") && str_at(node, &["view", "kind"]) == Some("map") {
+        let layers = layer_sources(node);
+        return ups.find(|u| !layers.contains(u));
+    }
+    ups.next_back()
+}
+
+/// The query id node `id` shows, through any filter nodes.
 fn source_query<'a>(nodes: &'a Map<String, Value>, edges: &'a Map<String, Value>, id: &str) -> Option<&'a str> {
     let mut seen = BTreeSet::new();
     let mut at = id.to_string();
     while seen.insert(at.clone()) {
-        let up = edges.values().filter_map(|e| input_through(nodes, e, &at)).last()?;
+        let up = input_of(nodes, edges, &at)?;
         let n = nodes.get(up)?;
         if str_at(n, &["kind"]) == Some("query") {
             return str_at(n, &["queryId"]);
@@ -131,6 +148,8 @@ struct RawQuery {
     path: Option<String>,
     #[serde(default)]
     rows: Option<String>,
+    #[serde(default)]
+    paging: Option<dashboard_core::operations::Paging>,
     parameters: Vec<Parameter>,
     refresh: RawRefresh,
     #[serde(default)]
@@ -201,7 +220,7 @@ fn query(key: &str, raw: &Value) -> Result<BoardQuery, Invalid> {
             return Err(invalid(format!("{field}.parameters.{}", p.name), "El valor no es del tipo declarado"));
         }
     }
-    let query = Query { connection_id: q.connection_id, kind: q.kind, statement: q.statement, path: q.path, rows: q.rows, parameters: q.parameters, title: q.title, scope: None };
+    let query = Query { connection_id: q.connection_id, kind: q.kind, statement: q.statement, path: q.path, rows: q.rows, paging: q.paging, parameters: q.parameters, title: q.title, scope: None };
     let (body, values) = query.body();
     let op = dashboard_core::operations::parse_query(&body).map_err(|e| invalid(&field, e.message))?;
     dashboard_core::operations::resolve_values(&op, &values).map_err(|e| invalid(&field, e.message))?;
@@ -221,6 +240,25 @@ fn filter(spec: &Map<String, Value>, field: &str) -> Result<(), Invalid> {
     }
     if spec.get("text").is_some_and(|t| !t.is_string()) {
         return Err(invalid(format!("{field}.spec.text"), "Debe ser texto"));
+    }
+    Ok(())
+}
+
+/// Upper bound of a map's data layers (`src/board/kinds/map.info.ts`).
+pub const MAX_LAYERS: usize = 12;
+
+/// A map's `layers`: at most MAX_LAYERS objects, each naming its own source node. The rest of a layer is
+/// drawing settings the viewer reads.
+fn map_layers(spec: &Value, field: &str) -> Result<(), Invalid> {
+    let Some(raw) = spec.get("layers") else { return Ok(()) };
+    let bad = || invalid(format!("{field}.view.spec.layers"), format!("Debe ser una lista de hasta {MAX_LAYERS} capas, cada una con su propio nodo de origen"));
+    let list = raw.as_array().filter(|l| l.len() <= MAX_LAYERS).ok_or_else(bad)?;
+    let mut seen = BTreeSet::new();
+    for l in list {
+        let source = str_at(l, &["source"]).filter(|s| is_id(s)).ok_or_else(bad)?;
+        if !l.is_object() || !seen.insert(source) {
+            return Err(bad());
+        }
     }
     Ok(())
 }
@@ -298,6 +336,9 @@ pub fn check(doc: &Value) -> Result<Board, Invalid> {
                     return Err(invalid(format!("{field}.view.spec"), "Debe ser un objeto"));
                 }
                 has_map |= vk == "map";
+                if vk == "map" {
+                    map_layers(&view["spec"], &field)?;
+                }
             }
             "filter" => filter(spec, &field)?,
             "note" => {
@@ -394,6 +435,43 @@ mod tests {
         assert_eq!(b.lookups["n_v"].source, "q_1");
         doc["edges"]["e_2"] = json!({ "id": "e_2", "from": "n_g", "to": "n_f" });
         assert!(check(&doc).unwrap().lookups.is_empty(), "a filter does not feed the filter it points from");
+    }
+
+    #[test]
+    fn looks_up_through_a_map_s_first_input_and_not_its_layers() {
+        let mut doc = board();
+        doc["queries"]["q_1"]["parameters"] = json!([{ "name": "p", "type": "number", "value": 2 }, { "name": "unidad", "type": "string" }]);
+        doc["queries"]["q_g"] = json!({ "connectionId": "c", "kind": "SQL", "statement": "select 2", "parameters": [], "refresh": { "everySeconds": 600 } });
+        doc["nodes"]["n_g"] = json!({ "id": "n_g", "kind": "query", "x": 0, "y": 300, "w": 280, "h": 56, "z": 1, "spec": {}, "queryId": "q_g" });
+        doc["nodes"]["n_v"]["view"]["spec"] = json!({ "key": "unidad", "detail": { "lookup": { "query": "q_1", "parameter": "unidad" } }, "layers": [{ "source": "n_g", "name": "Geocercas" }] });
+        let geo = json!({ "id": "e_0", "from": "n_g", "to": "n_v" });
+        let q = doc["edges"]["e_1"].clone();
+        doc["edges"] = json!({ "e_0": geo, "e_1": q });
+        assert_eq!(check(&doc).unwrap().lookups["n_v"].source, "q_1", "the layer's edge comes first and is skipped");
+        doc["nodes"]["n_v"]["view"]["spec"]["layers"] = json!([]);
+        assert_eq!(check(&doc).unwrap().lookups["n_v"].source, "q_g", "without configs the first edge is the map's own input");
+        doc["edges"] = json!({ "e_1": doc["edges"]["e_1"].clone(), "e_0": doc["edges"]["e_0"].clone() });
+        assert_eq!(check(&doc).unwrap().lookups["n_v"].source, "q_1");
+        let refused = |layers: Value| {
+            let mut d = doc.clone();
+            d["nodes"]["n_v"]["view"]["spec"]["layers"] = layers;
+            check(&d).err().map(|e| e.field)
+        };
+        assert_eq!(refused(json!([{ "source": "n_g" }, { "source": "n_g" }])).as_deref(), Some("nodes.n_v.view.spec.layers"));
+        assert_eq!(refused(json!({ "source": "n_g" })).as_deref(), Some("nodes.n_v.view.spec.layers"));
+        assert_eq!(refused(json!([{ "name": "x" }])).as_deref(), Some("nodes.n_v.view.spec.layers"));
+        assert!(refused(json!((0..13).map(|i| json!({ "source": format!("n_{i}") })).collect::<Vec<_>>())).is_some());
+    }
+
+    #[test]
+    fn keeps_query_paging() {
+        let mut doc = board();
+        doc["queries"]["q_1"] = json!({ "connectionId": "modulariot", "kind": "HTTP_GET", "path": "places/items", "paging": { "page": "page", "size": "size", "pageSize": 500 }, "parameters": [], "refresh": { "everySeconds": 600 } });
+        let b = check(&doc).unwrap();
+        assert_eq!(b.queries["q_1"].query.paging.as_ref().map(|p| p.page_size), Some(500));
+        assert_eq!(b.queries["q_1"].query.body().0["paging"]["pageSize"], json!(500));
+        doc["queries"]["q_1"]["paging"]["pageSize"] = json!(0);
+        assert_eq!(check(&doc).err().map(|e| e.field).as_deref(), Some("queries.q_1"));
     }
 
     #[test]

@@ -153,7 +153,7 @@ Body `PublishRequest`:
 
 | Field | Rule |
 | --- | --- |
-| `board` | A `miot-board` v5 document, at most 4 MiB. Checked again on the server (structure, ids, node and edge references, query fields, refresh 10 to 86 400 s, timeout 5 to 120 s, parameter values match their type, the statement or path passes the dashboard query rules). A query with `legacy` is refused. Every query must be held by a query node. A filter node's `spec` holds only `conditions` (a list of at most 12 objects) and `text`. |
+| `board` | A `miot-board` v5 document, at most 4 MiB. Checked again on the server (structure, ids, node and edge references, query fields, refresh 10 to 86 400 s, timeout 5 to 120 s, parameter values match their type, the statement or path passes the dashboard query rules). A query with `legacy` is refused. Every query must be held by a query node. A filter node's `spec` holds only `conditions` (a list of at most 12 objects) and `text`. A map's `layers` is a list of at most 12 objects, each with its own `source` node id. |
 | `connections` | `[{ "id", "connection": <Datasource body, CONTRACT.md> }]`. `id` is the desktop connection id. At most 50. |
 | `credentials` | `[{ "ref", "credential": <Credential body with every secret field> }]`. |
 | `confirm` | `{ "connectionIds": [...], "credentialRefs": [...] }`: the ids the person confirmed. Each list must equal the ids sent. |
@@ -253,7 +253,7 @@ Body `{"node", "key"}`. Runs the lookup of map node `node` (`detail.lookup` in i
 | Check | Error |
 | --- | --- |
 | At most `TRAMA_LOOKUPS_PER_MINUTE` lookups per viewer of the share; anonymous viewers of a link share share one budget | `429 rate_limited` |
-| `node` is a map of the current version whose lookup query exists and declares the parameter; the map's rows come from a query node directly or through filter nodes | `404 not_found` |
+| `node` is a map of the current version whose lookup query exists and declares the parameter; the map's own rows (its first input without a layer config) come from a query node directly or through filter nodes | `404 not_found` |
 | A viewer holds the event stream, so the map's query has a reading | `409 not_live` |
 | `key` is in the map's `key` column of that latest reading, and fits the parameter's type | `422 key_not_shown` |
 

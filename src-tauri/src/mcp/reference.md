@@ -171,6 +171,27 @@ A click on a `map` unit selects it, centres the map on it and opens its card: th
 
 Example: `"detail": {"columns": ["velocidad", "limite", "proveedor", "registrado"], "lookup": {"query": "q_fichas", "parameter": "unidad"}}, "states": [{"value": "sin señal", "state": "inactivo"}], "actions": [{"label": "Abrir viaje", "kind": "open_url", "url": "https://example.com/viajes/{viaje}"}]`.
 
+### Map layers
+
+A `map` takes several inputs. Its first input without a layer config is the map's own rows (the units, with the roles above); every other input (a query node, or a filter for a narrowed layer) is a data layer, drawn under the units: `positions → filter ─┐` and `places ──┴→ map`. A filter on one branch narrows only that layer. Other views keep one input. Connect the map's own rows first, then add an edge from each layer's node and give the layer a config in `layers`, keyed by that node's id (`source`); an input without a config draws with settings inferred from its columns. Removing the edge removes its config. Each layer has its own state; a layer that fails says why in the map's layers button, and the map's dot shows the worst state.
+
+`layers`: up to 12 `{ "source", "name"?, "kind"?, "visible"?, "color"?, "columns"?, "minZoom"?, "detail"? }`, drawn in that order:
+
+| Field | Value |
+| --- | --- |
+| `source` | Id of the node the layer's edge comes from. One config per source. |
+| `name` | Shown in the layers button, the search results and the card. Default: the query's title. |
+| `kind` | `shapes` (polygons and lines from a geometry column), `points` (`lat`/`lon` columns) or `auto` (default: `shapes` when a column holds geometries). |
+| `visible` | Default `true`. Viewers can hide a layer for their session. |
+| `color` | Hex such as `#1C64F2`, for items without their own; default the platform blue for the first layer, then the categorical palette. |
+| `columns` | `{ "geometry", "properties", "lat", "lon", "key", "label", "color", "kind", "parent" }`, each a column or `null` to infer it. `geometry`: GeoJSON Feature or geometry (object or JSON text), or hex WKB/EWKB; Polygon (holes kept), MultiPolygon, LineString, MultiLineString, Point. `properties`: JSON with `shape: "circle"`, `center` and `radius_m` (a circle), or `radius_m` on a Point. `key`: the item's id; `label`: its name; `color`: a hex per row; `kind`: `inner_geofence` marks inner geofences, shown once their `parent` (the parent's `key`) is large on screen. |
+| `minZoom` | Web Mercator zoom from which shapes draw (default 10 for `shapes`, 0 for `points`); below it only the names show. |
+| `detail` | `{ "columns", "fields" }` of the item's card, as the map's `detail`. |
+
+Names show as pills; names that would overlap group into one pill ("12 geocercas · 3 trayectos") whose click zooms in until it splits. A click on a name or a shape selects it, frames it and opens its card; search finds layer items by name.
+
+Example: `"layers": [{"source": "n_places", "name": "Geocercas", "kind": "shapes", "columns": {"geometry": "geojson.geometry", "properties": "geojson.properties", "key": "id", "label": "name", "color": "color", "kind": "kind", "parent": "parentId"}}]`.
+
 Large readings are capped and the node says so: `ranking` shows `limit` entities, `beeswarm` 2,000 dots (every flagged one kept), `heatmap` 60 rows × 120 columns, `stream` 5 series plus "Otros" and 240 time points, `treemap` 600 items, `sankey` 150 links, `graph` 400 nodes and 1,500 links, `table` the rows that fit, sorted, `matrix` 4,000 cells in 12 groups (smaller groups fold into "Otros"), `map` 3,000 units (flagged ones kept; rows without a valid position are counted), `horizon` 60 series × 600 points, `timeline` 150 lanes and the latest 5,000 intervals.
 
 Column roles name columns of the query's rows; numbers that arrive as text ("12.50") and ISO dates are read as such. Unknown spec fields are refused. `update_node` with a `view` merges its `spec` into the current one: fields you leave out keep their value, so send `"rules": []` or `null` to clear one. Changing `view.kind` with `update_node` keeps the fields both kinds have.
@@ -183,11 +204,11 @@ Steps:
 
 States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
-`add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value.
+`add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value. `paging` (`modulariot` only) reads every page of a paged answer in one run; see the ModularIoT reference.
 
 ## Filter nodes
 
-A filter node sits between a query node and views: query node → filter → views. An edge from a query node or a filter to a filter (in that direction, or either direction from a query node) feeds the filter; a view fed by a filter shows only the rows it lets through. Filters chain. Like a view, a filter has one input, and a new edge replaces the old one. Views fed by the same filter show the same rows, so a map and a table under one filter are filtered together. The filter works on the rows Trama already read: it never changes the query or what runs on the connection.
+A filter node sits between a query node and views: query node → filter → views. An edge from a query node or a filter to a filter (in that direction, or either direction from a query node) feeds the filter; a view fed by a filter shows only the rows it lets through. Filters chain. Like a view other than a map, a filter has one input, and a new edge replaces the old one. Views fed by the same filter show the same rows, so a map and a table under one filter are filtered together. The filter works on the rows Trama already read: it never changes the query or what runs on the connection.
 
 `spec.text` searches every text column (contains, ignoring case and accents). `spec.conditions` (up to 12, all must hold; a condition with nothing to compare lets every row through):
 

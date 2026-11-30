@@ -10,13 +10,34 @@ import { cellCols, cellRow, type CellCol } from "./cells";
 import { KeyColors, SEVERITY, STATE_LABEL, sequential, stateColor, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { full, num, withUnit } from "./format";
-import { info, type MapSpec } from "./map.info";
+import { defaultLayer, info, type MapSpec } from "./map.info";
+import {
+  affineOf,
+  apply,
+  boundsOfItems,
+  boxAtZoom,
+  drawLabels as drawLayerLabels,
+  drawShapes,
+  kindLabel,
+  pillAt,
+  shapeAt,
+  splitKey,
+  syncLayer,
+  viewOf,
+  zoomToSplit,
+  type DataLayer,
+  type Item,
+  type LayerFeed,
+  type MapView,
+  type Pill,
+} from "./geo/layer";
+import { mercX, mercY } from "./geo/shape";
 import { detail, Glide, progress, type Detail } from "./marks";
 import { decimalsIn, flagHolds, keyText, missingColumn, stateOfRow, ENGINE_OFF, LOST_SIGNAL } from "./rows";
 import { fieldRow, isEmpty, sinceText } from "./fields";
 import { badgeOf, clusterLook, drawBadge, drawCount, drawDrop, drawPinLabel, onDrop, pinAngle, pinLook } from "./pin/pin";
 import { CLUSTER_BADGE, clusterHeight, separate } from "./pin/cluster";
-import type { DetailCard, DetailRow, Frame, LiveKind, SearchHit, Underlay } from "./types";
+import type { DetailCard, DetailRow, Frame, LiveKind, NodeAction, SearchHit, Underlay } from "./types";
 
 type LonLat = [number, number];
 type Project = (ll: LonLat) => [number, number] | null;
@@ -104,6 +125,14 @@ export interface MapModel {
   cols: CellCol[];
   /** Colour per distinct value of each toned column, kept across readings. */
   tones: Map<string, KeyColors>;
+  /** Inputs after the first, in the spec's order. */
+  layers: DataLayer[];
+  /** Name pills drawn in the last frame. */
+  pills: Pill[];
+  /** The projection of the last frame, for layer hit tests. */
+  geo: MapView | null;
+  /** Layer item or pill under the pointer. */
+  hot: string | null;
 }
 
 export const MAX_UNITS = 3000;
@@ -131,8 +160,19 @@ function loadAtlas() {
   );
 }
 
-function empty(missing: string | null): MapModel {
-  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], bubbles: [], missing, hint: null, sel: null, focus: null, span: 1, cols: [], tones: new Map() };
+function empty(missing: string | null, layers: DataLayer[] = []): MapModel {
+  return { ents: new Map(), lon: new Glide(-1, 1), lat: new Glide(-1, 1), total: 0, skipped: 0, decimals: 0, range: null, drawn: [], bubbles: [], missing, hint: null, sel: null, focus: null, span: 1, cols: [], tones: new Map(), layers, pills: [], geo: null, hot: null };
+}
+
+const liveUnits = (m: MapModel) => [...m.ents.values()].some((e) => e.goneAt === null);
+const layerItems = (m: MapModel) => m.layers.some((l) => l.visible && l.items.length > 0);
+
+/** Item `key` of a data layer, with its layer. */
+function layerItem(m: MapModel, key: string): { l: DataLayer; it: Item } | null {
+  const k = splitKey(key);
+  const l = k ? m.layers.find((x) => x.source === k.source) : undefined;
+  const it = l?.byId.get(k!.id);
+  return l && it ? { l, it } : null;
 }
 
 interface Fix {
@@ -284,7 +324,7 @@ function focusBox(m: MapModel): Camera | null {
     return f.box;
   }
   const e = m.ents.get(f.key);
-  if (e?.goneAt !== null) return null;
+  if (!e || e.goneAt !== null) return null;
   const [lon, lat] = e.pos;
   const half = Math.min(FOCUS_SPAN, m.span) / 2;
   const cos = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
@@ -301,6 +341,10 @@ function refit(m: MapModel, snap: boolean) {
     e = Math.max(e, u.pos[0]);
     so = Math.min(so, u.pos[1]);
     n = Math.max(n, u.pos[1]);
+  }
+  if (!Number.isFinite(w)) {
+    const b = boundsOfItems(m.layers.filter((l) => l.visible).flatMap((l) => l.items));
+    if (b) [w, so, e, n] = b;
   }
   if (!Number.isFinite(w)) return;
   const midLat = (so + n) / 2;
@@ -335,9 +379,9 @@ function valueRange(m: MapModel): [number, number] | null {
 
 function update(prev: MapModel | null, r: Reading, s: MapSpec, t: number): MapModel {
   const missing = missingColumn(r, [s.key, s.lat, s.lon, s.time, s.state, s.value, s.heading]);
-  if (missing) return empty(missing);
+  if (missing) return empty(missing, prev?.layers);
   const fresh = !prev || !!prev.missing;
-  const m = fresh ? empty(null) : prev;
+  const m = fresh ? empty(null, prev?.layers) : prev;
   const animate = Number.isFinite(t) && !fresh;
   const { byKey, skipped } = fixesByKey(r.rows, s);
   const kept = capped(byKey, s);
@@ -1053,9 +1097,47 @@ function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: 
 
 type FootAt = { level: Detail; box: Box; geo: GeoProjection | null };
 
-function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project }): boolean {
+const DARK_BASEMAPS = new Set<MapSpec["basemap"]>(["oscuro", "satelite", "satelite_calles"]);
+const nightTheme = () => typeof document !== "undefined" && document.documentElement.dataset.theme === "night";
+
+/** Whether name pills go dark: on dark, satellite and hybrid tiles, or on the schematic map in the night theme. */
+function darkPills(s: MapSpec, tiles: boolean): boolean {
+  if (!tiles || s.basemap === "segun_tema") return nightTheme();
+  return DARK_BASEMAPS.has(s.basemap);
+}
+
+/** The keys drawn highlighted: the hovered item or pill and the selected item. */
+function hotKeys(m: MapModel): Set<string> {
+  const out = new Set<string>();
+  if (m.hot) out.add(m.hot);
+  if (m.sel && splitKey(m.sel)) out.add(m.sel);
+  return out;
+}
+
+/** Shapes, then names, of the map's data layers; units draw over them. The hovered item comes from the last frame's pills. */
+function drawDataLayers(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: { level: Detail; box: Box; p: Project; tiles: boolean }) {
+  const last = m.pills;
+  m.pills = [];
+  m.geo = null;
+  m.hot = null;
+  if (!m.layers.length) return;
+  const affine = affineOf(at.p, mercX((m.lon.lo + m.lon.hi) / 2), mercY((m.lat.lo + m.lat.hi) / 2));
+  if (!affine) return;
+  const v = viewOf(affine, at.box, f.px, darkPills(s, at.tiles));
+  m.geo = v;
+  if (f.hover && at.level !== "far" && !hoverKey(m, f.hover, f) && !bubbleAt(m, f.hover)) {
+    m.hot = pillAt(last, f.hover.x, f.hover.y)?.members[0].key ?? shapeAt(m.layers, v, f.hover.x, f.hover.y)?.key ?? null;
+  }
+  const hot = hotKeys(m);
+  for (const l of m.layers) drawShapes(ctx, l, v, hot);
+  if (at.level === "far") return;
+  for (const l of m.layers) m.pills.push(...drawLayerLabels(ctx, l, v, hot));
+}
+
+function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project; tiles: boolean }): boolean {
   const { level, box, geo, p } = at;
   let busy = geo ? drawOutlines(ctx, m, s, geo, f) : false;
+  drawDataLayers(ctx, m, s, f, at);
   const marks = marksOf(m, s, p, f);
   m.bubbles = [];
   if (level === "far") {
@@ -1089,7 +1171,7 @@ function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame, at: Foot
 /** Draws the message shown instead of the map; false when there is a map to draw. */
 function drawEmpty(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame): boolean {
   if (m.missing) missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
-  else if (!m.ents.size) message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
+  else if (!m.ents.size && !layerItems(m)) message(ctx, m.skipped ? "Sin posiciones válidas" : "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
   else return false;
   return true;
 }
@@ -1114,7 +1196,7 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
-  const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p });
+  const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p, tiles: !!tiles });
   ctx.restore();
   ctx.globalAlpha = 1;
   drawFoot(ctx, m, f, { level, box, geo, tiles });
@@ -1153,7 +1235,28 @@ function pillOf(m: MapModel, s: MapSpec, e: Ent): { label: string; color: string
   return { label, color: e.state ? stateColor(e.state) : colorOf(m, s, e) };
 }
 
+/** The card of a data layer's item: its name, its kind as the pill and its row. */
+function layerDetail(m: MapModel, key: string, now: number): DetailCard | null {
+  const found = layerItem(m, key);
+  if (!found) return null;
+  const { l, it } = found;
+  const skip = new Set([l.cols.geometry, l.cols.properties, l.cols.label, l.cols.lat, l.cols.lon, l.cols.color].filter((c): c is string => !!c));
+  const cols = cellCols(l.reading ?? { columns: [], rows: [] });
+  const names = l.spec.detail.columns ?? cols.map((c) => c.name).filter((c) => !skip.has(c) && !/(^|\.)(geojson|geometry)(\.|$)/i.test(c)).slice(0, 12);
+  const rows = names
+    .map((name) => {
+      const field = l.spec.detail.fields.find((x) => x.column === name);
+      const col = cols.find((c) => c.name === name);
+      if (field) return fieldRow(field, it.row, col, now);
+      const v = it.row[name];
+      return isEmpty(v) ? null : cellRow(name, v, col, { now });
+    })
+    .filter((r): r is DetailRow => !!r);
+  return { key, title: it.name, state: { label: `${kindLabel(it)} · ${l.name}`, color: it.color }, rows, gone: false, actions: [], lookup: null, fields: l.spec.detail.fields };
+}
+
 export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolean; now: number }): DetailCard | null {
+  if (splitKey(key)) return layerDetail(m, key, o.now);
   const e = m.ents.get(key);
   if (!e) return null;
   const off = s.marker.engineOff;
@@ -1192,15 +1295,57 @@ export function searchOf(m: MapModel, s: MapSpec, q: string, max = 8): SearchHit
     }
     ranked.push({ rank, hit: { key: e.key, title, state: pillOf(m, s, e), ...(match ? { match } : {}) } });
   }
+  for (const l of m.layers) {
+    if (!l.visible) continue;
+    for (const it of l.items) {
+      const t = fold(it.name);
+      const rank = t.startsWith(f) ? 3 : t.includes(f) ? 4 : -1;
+      if (rank >= 0) ranked.push({ rank, hit: { key: it.key, title: it.name, state: null, layer: l.name } });
+    }
+  }
   ranked.sort((a, b) => a.rank - b.rank || a.hit.title.localeCompare(b.hit.title, "es", { numeric: true }));
   return ranked.slice(0, max).map((r) => r.hit);
 }
 
 function select(m: MapModel, key: string | null) {
   m.sel = key;
-  if (key) m.focus = { kind: "unit", key };
-  else if (m.focus?.kind === "unit") m.focus = null;
+  const item = key ? layerItem(m, key) : null;
+  const box = item ? boundsOfItems([item.it]) : null;
+  if (box) m.focus = { kind: "box", box, keys: [] };
+  else if (key && !item) m.focus = { kind: "unit", key };
+  else if (m.focus?.kind === "unit" || (m.focus?.kind === "box" && !m.focus.keys.length)) m.focus = null;
   refit(m, false);
+}
+
+/** Feeds the inputs after the first into their layers, in the order the spec lists them. */
+function setLayers(m: MapModel, feeds: LayerFeed[], s: MapSpec) {
+  const prev = new Map(m.layers.map((l) => [l.source, l]));
+  const order = (f: LayerFeed) => {
+    const i = s.layers.findIndex((c) => c.source === f.source);
+    return i < 0 ? s.layers.length : i;
+  };
+  const sorted = feeds.toSorted((a, b) => order(a) - order(b));
+  const before = layerItems(m);
+  m.layers = sorted.map((f, i) => syncLayer(prev.get(f.source), s.layers.find((c) => c.source === f.source) ?? defaultLayer(f.source), f, i));
+  if (m.sel && splitKey(m.sel) && !layerItem(m, m.sel)) m.sel = null;
+  if (!liveUnits(m) && !before && layerItems(m)) refit(m, true);
+}
+
+/** Click on a name pill: one name frames its shape and opens its card; a group zooms in until it splits. */
+function clickPill(m: MapModel, pill: Pill, f: Frame): NodeAction | boolean {
+  const lead = pill.members[0];
+  if (pill.members.length === 1) {
+    select(m, lead.key);
+    return { kind: "detail", key: lead.key, frame: true };
+  }
+  const v = m.geo;
+  if (!v) return false;
+  const size = (it: Item) => it.label ?? { w: 120, h: 24 };
+  const z = zoomToSplit(pill.members, v.zoom, size) + 0.4;
+  const box = boxAtZoom(pill.members, z, (f.body.w / f.px) * 0.85, (f.body.h / f.px) * 0.85);
+  m.focus = { kind: "box", box, keys: [] };
+  refit(m, false);
+  return { kind: "reframe" };
 }
 
 const ROUTES: LonLat[][] = [
@@ -1240,14 +1385,18 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "velocidad", heading: null, name: null, label: "Camiones en ruta", unit: "km/h", decimals: null, rules: [],
-      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] } },
+      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] }, layers: [] },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
     if (inside(m.hint, p)) return "\u0000hint";
     const b = bubbleAt(m, p);
     if (b) return `\u0000bubble:${b.keys[0]}`;
-    return hoverKey(m, p, f)?.key ?? null;
+    const unit = hoverKey(m, p, f)?.key;
+    if (unit) return unit;
+    const pill = pillAt(m.pills, p.x, p.y);
+    if (pill) return `\u0000pill:${pill.members[0].key}:${pill.members.length}`;
+    return m.geo ? (shapeAt(m.layers, m.geo, p.x, p.y)?.key ?? null) : null;
   },
   click(m, _s, f, p) {
     if (f.lod === "near" && inside(m.hint, p)) return { kind: "open_connections" };
@@ -1259,6 +1408,13 @@ export const kind: LiveKind<MapSpec, MapModel> = {
       select(m, hit.key);
       return { kind: "detail", key: hit.key };
     }
+    const pill = pillAt(m.pills, p.x, p.y);
+    if (pill) return clickPill(m, pill, f);
+    const shape = m.geo ? shapeAt(m.layers, m.geo, p.x, p.y) : null;
+    if (shape) {
+      select(m, shape.key);
+      return { kind: "detail", key: shape.key };
+    }
     if (m.focus?.kind === "box") {
       m.focus = null;
       refit(m, false);
@@ -1266,17 +1422,27 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     return false;
   },
   camera(m) {
-    if (m.missing || !m.ents.size) return null;
+    if (m.missing || (!m.ents.size && !layerItems(m))) return null;
     return [m.lon.tlo, m.lat.tlo, m.lon.thi, m.lat.thi];
   },
   selected(m) {
+    const item = m.sel ? layerItem(m, m.sel) : null;
+    if (item) return { key: item.it.key, at: item.it.geo.anchor };
     const e = m.sel ? m.ents.get(m.sel) : undefined;
     return e && e.goneAt === null ? { key: e.key, at: e.pos } : null;
   },
+  layers: (m, s, feeds) => setLayers(m, feeds, s),
   select: (m, _s, key) => select(m, key),
   detail: detailOf,
   search: (m, s, q, max) => searchOf(m, s, q, max),
   anchor(m, key) {
+    const pill = m.pills.find((x) => x.members.some((it) => it.key === key));
+    if (pill) return { x: pill.x + pill.w / 2, y: pill.y + pill.h };
+    const item = layerItem(m, key);
+    if (item && m.geo) {
+      const [x, y] = apply(m.geo.m, mercX(item.it.geo.anchor[0]), mercY(item.it.geo.anchor[1]));
+      return { x, y };
+    }
     const d = m.drawn.find((x) => x.key === key) ?? m.bubbles.find((b) => b.keys.includes(key));
     return d ? { x: d.x, y: d.y } : null;
   },
@@ -1284,7 +1450,9 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     const name = `Mapa «${info.title(s)}»`;
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     const live = [...m.ents.values()].filter((e) => e.goneAt === null);
-    if (!live.length) return `${name}: sin posiciones.`;
+    const layers = m.layers.filter((l) => l.items.length).map((l) => `capa «${l.name}» con ${num(l.items.length)} ${l.kind === "shapes" ? "formas" : "puntos"}${l.visible ? "" : " (oculta)"}`);
+    const layerText = layers.length ? `; ${layers.join(", ")}` : "";
+    if (!live.length) return `${name}: sin posiciones${layerText}.`;
     const counts = stateCounts(m);
     const states = (["critico", "aviso", "inactivo"] as const).filter((st) => counts.get(st)).map((st) => (st === "inactivo" ? `${counts.get(st)} sin señal` : `${counts.get(st)} en ${STATE_LABEL[st].toLowerCase()}`));
     const lat = (m.lat.tlo + m.lat.thi) / 2;
@@ -1294,7 +1462,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
     const tail = worst.length ? `; en crítico: ${worst.join(", ")}` : "";
     const cap = m.total > MAX_UNITS ? ` (de ${num(m.total)})` : "";
     const stateText = states.length ? `, ${states.join(", ")}` : "";
-    return `${name}: ${num(live.length)} unidades${cap}${stateText}; zona centrada en ${num(lat, 3)}, ${num(lon, 3)}, unos ${num(Math.max(1, km))} km de ancho${tail}.`;
+    return `${name}: ${num(live.length)} unidades${cap}${stateText}; zona centrada en ${num(lat, 3)}, ${num(lon, 3)}, unos ${num(Math.max(1, km))} km de ancho${tail}${layerText}.`;
   },
 };
 

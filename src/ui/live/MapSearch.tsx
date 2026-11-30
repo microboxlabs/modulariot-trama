@@ -96,7 +96,7 @@ export function MapSearch({ view, id, open, besideLayers, onOpen, onPick }: Read
                     <button type="button" className={i === active ? "on" : ""} onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => go(h)}>
                       <span className="map-search-dot" style={{ "--pill": h.state?.color ?? "var(--faint)" } as React.CSSProperties} aria-hidden="true" />
                       <span className="map-search-title">{h.title}</span>
-                      {h.match && <span className="map-search-match">{h.match}</span>}
+                      {(h.match ?? h.layer) && <span className="map-search-match">{h.match ?? h.layer}</span>}
                       {h.state && <span className="map-search-state">{h.state.label}</span>}
                     </button>
                   </li>

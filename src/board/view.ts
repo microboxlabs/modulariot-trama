@@ -1,13 +1,14 @@
 import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
-import { shownStatus, type LiveClient, type QueryState } from "../live/client";
+import { shownStatus, type LiveClient, type LiveStatus, type QueryState } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
-import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
+import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, worstStatus, type LiveEntry } from "./live";
+import { missingOf, type DataLayer, type LayerFeed } from "./kinds/geo/layer";
 import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
 import { fitView } from "./kinds/fit";
 import type { DetailCard, NodeAction, SearchHit } from "./kinds/types";
-import { edgeFlow, isExpanded, keepOneSource, nextViewSpot, outputsOf, queryIdOf, queryNode, setExpanded, sourceOf, viewNode } from "./query";
+import { adoptLayer, edgeFlow, isExpanded, isMapNode, keepOneSource, layerInputsOf, nextViewSpot, outputsOf, queryIdsOf, queryNode, queryTitle, renameLayerSource, setExpanded, sourceOf, viewNode } from "./query";
 import { Feeds } from "./feed";
 import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type FilterSpec } from "./filter";
 import { drawFilterNode } from "./filternode";
@@ -245,6 +246,7 @@ export class BoardView {
   /** Rows each view and filter gets, and the filter conditions of this session. */
   readonly feeds = new Feeds();
   private entries = new Map<string, LiveEntry>();
+  private readonly layerSession = new Map<string, boolean>();
   private pointer: Point | null = null;
   private hitKey: string | null = null;
   private liveBusy = false;
@@ -1460,6 +1462,7 @@ export class BoardView {
             id = newId("e");
             d.edges[id] = { id, from: g.from, to: target };
             keepOneSource(d, id);
+            adoptLayer(d, id);
             this.fitViews(d, [g.from, target]);
           });
           if (id) this.selectOnly([], [id]);
@@ -1678,7 +1681,8 @@ export class BoardView {
     if (!lf) return false;
     const r = lf.e.kind.click?.(lf.e.model, lf.e.spec, lf.frame, lf.p) ?? false;
     this.invalidate();
-    if (r && r !== true) this.onNodeAction?.(id, r, this.downClient.x, this.downClient.y);
+    if (typeof r === "object" && (r.kind === "reframe" || (r.kind === "detail" && r.frame))) this.basemaps?.refit(id);
+    if (r && r !== true && r.kind !== "reframe") this.onNodeAction?.(id, r, this.downClient.x, this.downClient.y);
     return r !== false;
   }
 
@@ -2011,8 +2015,7 @@ export class BoardView {
       if (!a) continue;
       if (a.x.p > x1 || a.y.p > y1 || a.x.p + a.w.p < x0 || a.y.p + a.h.p < y0) continue;
       this.visible++;
-      const qid = queryIdOf(this.store.get(), n);
-      if (qid) shown.add(qid);
+      for (const qid of queryIdsOf(this.store.get(), n)) shown.add(qid);
       const enter = clamp((t - a.born) / ENTER_S, 0, 1);
       if (enter <= 0) continue;
       const scale = 0.92 + 0.08 * easeOutBack(enter);
@@ -2170,20 +2173,57 @@ export class BoardView {
     if (n.id !== this.editingId) this.drawNote(n, w, h);
   }
 
+  /** The session's choice for a map layer, else its saved default. */
+  layerVisible(mapId: string, source: string): boolean {
+    const own = this.layerSession.get(`${mapId}\u0000${source}`);
+    if (own !== undefined) return own;
+    const n = this.store.get().nodes[mapId];
+    const layers = isMapNode(n) ? (n.view.spec as { layers?: { source?: unknown; visible?: unknown }[] }).layers : undefined;
+    return layers?.find((l) => l?.source === source)?.visible !== false;
+  }
+
+  /** Shows or hides a map layer for this session only; null goes back to the saved default. */
+  setLayerVisible(mapId: string, source: string, visible: boolean | null) {
+    const key = `${mapId}\u0000${source}`;
+    if (visible === null) this.layerSession.delete(key);
+    else this.layerSession.set(key, visible);
+    this.invalidate();
+  }
+
+  /** A map's inputs after the first, each with its rows, state, visibility and query. */
+  layerFeeds(id: string): (LayerFeed & { state: QueryState | undefined; query: BoardQuery | undefined })[] {
+    const doc = this.store.get();
+    return layerInputsOf(doc, id).map((src) => {
+      const state = this.feeds.state(doc, src.id, this.live);
+      const qid = queryIdsOf(doc, src)[0];
+      const query = qid ? doc.queries[qid] : undefined;
+      return { source: src.id, reading: state?.reading, visible: this.layerVisible(id, src.id), name: query ? queryTitle(query) : undefined, state, query };
+    });
+  }
+
+  /** What the map model made of each layer: its name, how many items and the column it lacks. */
+  layerModel(id: string): { source: string; name: string; items: number; missing: string | null; kind: "points" | "shapes" }[] {
+    const model = this.entries.get(id)?.model as { layers?: DataLayer[] } | null | undefined;
+    return (model?.layers ?? []).map((l) => ({ source: l.source, name: l.name, items: l.items.length, missing: missingOf(l), kind: l.kind }));
+  }
+
   private drawLiveNode(n: LiveNode, w: number, h: number, px: number) {
     const { ctx, cam } = this;
     const doc = this.store.get();
     const source = sourceOf(doc, n.id);
     const state = this.feeds.state(doc, n.id, this.live);
     const t = now();
-    const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t);
+    const layers = isMapNode(n) ? this.layerFeeds(n.id) : undefined;
+    const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t, layers?.map(({ source: s, reading, visible, name }) => ({ source: s, reading, visible, name })));
     this.entries.set(n.id, entry);
     const a = this.anim.get(n.id);
     const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
     const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
     if (!this.thumbing) entry.level = level;
     const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
-    const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay };
+    let dot: LiveStatus | undefined;
+    if (layers?.length) dot = layers.reduce((worst, l) => worstStatus(worst, shownStatus(l.state)), shownStatus(state));
+    const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay, dot };
     if (drawLive(ctx, entry, state, o)) this.liveBusy = true;
   }
 
@@ -2230,6 +2270,7 @@ export class BoardView {
         for (const [eid, e] of Object.entries(d.edges)) if ((e.from === source.id && e.to === o.id) || (e.to === source.id && e.from === o.id)) delete d.edges[eid];
         const eid = newId("e");
         d.edges[eid] = { id: eid, from: id, to: o.id };
+        renameLayerSource(d, o.id, source.id, id);
         const node = d.nodes[o.id];
         if (node && node.x < source.x + source.w + shift + 40) node.x += shift;
       }
