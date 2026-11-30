@@ -28,6 +28,7 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `MARIADB` | `host`, `port` (3306), `database`, `tls`, `caCert`, pool fields | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
 | `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
 | `BIGQUERY` | `target` | `SERVICE_ACCOUNT`, `BEARER` (required) | none | none |
+| `MODULARIOT` | none | none | none | `HTTP_GET`. `builtin`: part of the app, never created or stored. See ModularIoT. |
 | `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
 
 `registry::TYPES` holds this table; `src/connections/registry.snapshot.json` is its JSON and a test keeps both equal.
@@ -167,7 +168,8 @@ The body that creates or replaces an operation. Unknown fields are refused.
 | `kind` | `"HTTP_GET"` or `"SQL"` | Required. Must be the datasource type's operation kind. |
 | `description` | string | Optional. |
 | `isActive` | boolean | Default `true`. An inactive operation does not run. |
-| `path` | string | `HTTP_GET` only, required. Relative to the datasource `target`. Segments of `A-Z a-z 0-9 _ . ~ -`, no `..`, `?` or `#`. One leading `/` is dropped. At most 1,024 characters. |
+| `path` | string | `HTTP_GET` only, required. Relative to the datasource `target`. Segments of `A-Z a-z 0-9 _ . ~ -`, or a whole segment `{name}` naming a declared string or number parameter; no `..`, `?` or `#`. One leading `/` is dropped. At most 1,024 characters. |
+| `rows` | string | `HTTP_GET` only, optional. Dot path to the rows in the answer, 1 to 8 keys of `A-Z a-z 0-9 _ -`. With it the answer is shaped (Shaping). |
 | `statement` | string | `SQL` only, required. One statement, at most 20,000 characters, trimmed. |
 | `parameters` | array of parameter | Default `[]`. At most 100. Names are unique. |
 | `isolation` | object | Default `{"credentialScoped": true}`. Or `{"tenantParameter": "<name>"}`, `HTTP_GET` only. |
@@ -206,7 +208,8 @@ Removing a datasource removes its operations.
 | Part | Value |
 | --- | --- |
 | Method | `GET` |
-| URL | `target` + `path` segments + one query pair per sent parameter, in declaration order, then the tenant parameter. Values are URL-encoded. `target` must have no query string. |
+| URL | `target` + `path` segments + one query pair per sent parameter not used in the path, in declaration order, then the tenant parameter. Values are URL-encoded. `target` must have no query string. |
+| Path parameters | A `{name}` segment takes the parameter's value as one URL-encoded segment: 1 to 256 characters, not `.` or `..`, without `/`, `\` or control characters, else `invalid`. The value is required. |
 | Headers | `accept: application/json`, `cache-control: no-store`, `prefer: count=exact`, plus the credential's header. |
 | Credential headers | `API_KEY_HEADER`: only `authorization`, `x-api-key` and `apikey`; any other name fails the run. `CUSTOM_HEADER`: any name the credential rules allow. |
 | Credential query parameter | `API_KEY_QUERY` adds its parameter. A clash with an operation parameter fails the run. |
@@ -263,7 +266,20 @@ A query is active and has the default isolation. Its run takes the same run inpu
 
 ## Result
 
-`{"rows": [ {column: value, …}, … ]}`. The target must answer 2xx (not 206) with a JSON array of objects.
+`{"rows": [ {column: value, …}, … ]}`. The target must answer 2xx (not 206) with a JSON array of objects, or, shaped, as below.
+
+## Shaping
+
+Applies to queries with `rows` and to every `MODULARIOT` query. PostgREST queries without `rows` are not shaped.
+
+| Step | Rule |
+| --- | --- |
+| Rows | The value at the `rows` path, or the whole answer. An object is one row; `null` is no rows; a missing key or any other value is `upstream`. |
+| Objects | A column holding an object becomes one column per field, `column.field`. |
+| Deeper values | An object below that, or a list holding objects or lists or over 100 items, becomes its JSON text; `null` when the text is over 2,048 characters. |
+| Points | A text column that is a hex WKB or EWKB 2D point also gives `column.lon` and `column.lat`. |
+
+Limits apply to the shaped rows.
 
 | Limit | Value |
 | --- | --- |
@@ -274,6 +290,22 @@ A query is active and has the default isolation. Its run takes the same run inpu
 | Values | text, number, boolean, null, or a list of up to 100 of those |
 | Running at once | 8 per store |
 | `content-range` | When present, must be `0-(n-1)/n` or `*/0` |
+
+## ModularIoT
+
+`Store::run_platform_query` runs a query body with a `platform::Session`: the API base URL, the person's token and the active organisation slug, given for that run and never stored.
+
+| Part | Value |
+| --- | --- |
+| URL | `<api base>/api/v1/orgs/<organisation>/<path>`, then the query pairs. The organisation comes from the session only. |
+| API base | https, or http on loopback; no userinfo, query or fragment. |
+| Header | `Authorization: Bearer <token>`. |
+| No session | `credential`, stage `credential`. |
+| 401 | `credential`, stage `auth`, status 401. |
+| 403 | `upstream`, stage `auth`, status 403: no permission in the organisation. |
+| 404 | `upstream`, stage `http`, status 404. |
+| Records | Under connection id `modulariot`, as other runs. |
+| Restricted store | Refused with `unsupported`. |
 
 ## Restricted store
 

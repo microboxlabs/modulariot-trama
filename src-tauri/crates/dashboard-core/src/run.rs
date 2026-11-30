@@ -104,7 +104,8 @@ pub enum Answer<'a> {
 /// The value at the dot path `rows` (the whole answer without one); an object
 /// there is one row. Each row's object values become `column.field` columns;
 /// a value below that, or a list holding objects or lists, becomes its JSON
-/// text, or null when the text is over 2,048 characters.
+/// text, or null when the text is over 2,048 characters. A text that is a
+/// hex WKB or EWKB 2D point also gives `column.lon` and `column.lat`.
 pub fn shape(body: Value, rows: Option<&str>) -> Result<Value> {
     let mut v = body;
     if let Some(path) = rows {
@@ -129,19 +130,49 @@ pub fn shape(body: Value, rows: Option<&str>) -> Result<Value> {
 
 fn flatten(row: Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
+    let mut put = |key: String, v: Value| {
+        if let Some((lon, lat)) = v.as_str().and_then(wkb_point) {
+            out.insert(format!("{key}.lon"), lon.into());
+            out.insert(format!("{key}.lat"), lat.into());
+        }
+        out.insert(key, leaf(v));
+    };
     for (key, value) in row {
         match value {
             Value::Object(inner) => {
                 for (field, v) in inner {
-                    out.insert(format!("{key}.{field}"), leaf(v));
+                    put(format!("{key}.{field}"), v);
                 }
             }
-            other => {
-                out.insert(key, leaf(other));
-            }
+            other => put(key, other),
         }
     }
     out
+}
+
+/// Longitude and latitude of a hex WKB point, with or without an SRID (EWKB).
+pub fn wkb_point(hex: &str) -> Option<(f64, f64)> {
+    if !(hex.len() == 42 || hex.len() == 50) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes: Vec<u8> = (0..hex.len()).step_by(2).filter_map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect();
+    let le = match bytes[0] {
+        1 => true,
+        0 => false,
+        _ => return None,
+    };
+    let word = |i: usize| -> [u8; 4] { bytes[i..i + 4].try_into().unwrap_or_default() };
+    let kind = if le { u32::from_le_bytes(word(1)) } else { u32::from_be_bytes(word(1)) };
+    let start = if kind & 0x2000_0000 != 0 { 9 } else { 5 };
+    if kind & !0x2000_0000 != 1 || bytes.len() != start + 16 {
+        return None;
+    }
+    let num = |i: usize| -> f64 {
+        let b: [u8; 8] = bytes[i..i + 8].try_into().unwrap_or_default();
+        if le { f64::from_le_bytes(b) } else { f64::from_be_bytes(b) }
+    };
+    let (lon, lat) = (num(start), num(start + 8));
+    (lon.is_finite() && lat.is_finite() && lon.abs() <= 180.0 && lat.abs() <= 90.0).then_some((lon, lat))
 }
 
 fn leaf(v: Value) -> Value {
@@ -303,6 +334,13 @@ mod tests {
         let body = json!([{ "id": "A", "signal": { "state": "offline", "silence_s": 90 }, "sensors": { "acceleration": { "x": 1 } }, "symptoms": [{ "n": 1 }], "tags": ["a"] }]);
         let rows = validate_rows(shape(body, None).unwrap(), &l).unwrap().rows;
         assert_eq!(serde_json::Value::Object(rows[0].clone()), json!({ "id": "A", "signal.state": "offline", "signal.silence_s": 90, "sensors.acceleration": "{\"x\":1}", "symptoms": "[{\"n\":1}]", "tags": ["a"] }));
+        let point = shape(json!([{ "location": "0101000020E610000000000000008051C000000000008040C0" }]), None).unwrap();
+        assert_eq!(point, json!([{ "location.lon": -70.0, "location.lat": -33.0, "location": "0101000020E610000000000000008051C000000000008040C0" }]));
+        assert_eq!(wkb_point("010100000000000000008051C000000000008040C0"), Some((-70.0, -33.0)));
+        let hex = |f: f64| f.to_le_bytes().iter().map(|b| format!("{b:02X}")).collect::<String>();
+        assert_eq!(wkb_point(&format!("0101000000{}{}", hex(10.0), hex(-100.0))), None, "latitude out of range");
+        assert_eq!(wkb_point("0102000020E610000000000000008051C000000000008040C0"), None, "not a point");
+        assert_eq!(wkb_point("not hex"), None);
         let one = shape(json!({ "state": "online" }), None).unwrap();
         assert_eq!(one, json!([{ "state": "online" }]));
         assert_eq!(shape(json!({ "data": { "items": [{ "a": 1 }] } }), Some("data.items")).unwrap(), json!([{ "a": 1 }]));
