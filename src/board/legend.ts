@@ -95,9 +95,7 @@ export interface LayerInput {
   reading: Rows | undefined;
 }
 
-/** The legend rows of a map: its channels and facets from its own rows, then each shapes layer's kind. */
-export function legendRows(s: MapSpec, own: Rows | undefined, layers: readonly LayerInput[] = []): LegendRow[] {
-  const out: LegendRow[] = [];
+function markerRows(s: MapSpec, own: Rows | undefined, out: LegendRow[]) {
   if (s.marker.style === "modulariot") {
     if (has(own, s.marker.condition)) {
       out.push({ id: "condition", label: "Condiciones", op: "in", column: s.marker.condition, scope: null, icon: image("conditions"), options: CONDITIONS.map(([v, label, img]) => ({ id: v, label, values: [v], icon: image(img) })) });
@@ -110,6 +108,12 @@ export function legendRows(s: MapSpec, own: Rows | undefined, layers: readonly L
     const order: State[] = [...STATES].reverse();
     out.push({ id: "state", label: "Estado", op: "state", column: null, scope: null, icon: { kind: "glyph", glyph: "state", color: null }, options: order.map((st) => ({ id: st, label: names[st], values: [], state: st, icon: { kind: "glyph", glyph: "dot", color: stateColor(st) } })) });
   }
+}
+
+/** The legend rows of a map: its channels and facets from its own rows, then each shapes layer's kind. */
+export function legendRows(s: MapSpec, own: Rows | undefined, layers: readonly LayerInput[] = []): LegendRow[] {
+  const out: LegendRow[] = [];
+  markerRows(s, own, out);
   for (const f of s.facets) {
     if (!has(own, f.column)) continue;
     const options = facetOptions(f, own!);

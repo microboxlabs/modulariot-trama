@@ -15,7 +15,10 @@ const GEOMETRY_TYPES = new Set(["Point", "MultiPoint", "LineString", "MultiLineS
 const isGeometry = (v: Json): v is { [k: string]: Json } =>
   !!v && typeof v === "object" && !Array.isArray(v) && typeof v.type === "string" && GEOMETRY_TYPES.has(v.type) && Array.isArray(v.coordinates);
 
-const round6 = (v: Json): Json => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : Array.isArray(v) ? v.map(round6) : v);
+const round6 = (v: Json): Json => {
+  if (typeof v === "number") return Math.round(v * 1e6) / 1e6;
+  return Array.isArray(v) ? v.map(round6) : v;
+};
 
 /** Longitude and latitude of a hex WKB or EWKB 2D point. */
 export function wkbPoint(hex: string): [number, number] | null {
@@ -25,8 +28,8 @@ export function wkbPoint(hex: string): [number, number] | null {
   const le = bytes[0] === 1;
   const view = new DataView(bytes.buffer);
   const kind = view.getUint32(1, le);
-  const start = kind & 0x2000_0000 ? 9 : 5;
-  if ((kind & ~0x2000_0000) !== 1 || bytes.length !== start + 16) return null;
+  const start = kind & 0x20_00_00_00 ? 9 : 5;
+  if ((kind & ~0x20_00_00_00) !== 1 || bytes.length !== start + 16) return null;
   const lon = view.getFloat64(start, le);
   const lat = view.getFloat64(start + 8, le);
   return Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [lon, lat] : null;
@@ -36,7 +39,7 @@ export function wkbPoint(hex: string): [number, number] | null {
 export function ewkb(lon: number, lat: number): string {
   const view = new DataView(new ArrayBuffer(25));
   view.setUint8(0, 1);
-  view.setUint32(1, 0x2000_0001, true);
+  view.setUint32(1, 0x20_00_00_01, true);
   view.setUint32(5, 4326, true);
   view.setFloat64(9, lon, true);
   view.setFloat64(17, lat, true);
@@ -73,6 +76,12 @@ function flatten(row: Row): Row {
 
 const upstream = (message: string, status?: number, stage = "http") => Object.assign(new Error(message), { kind: "upstream", stage, ...(status ? { status } : {}) });
 
+function listOf(v: Json): Json[] | null {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === "object") return [v];
+  return v === null ? [] : null;
+}
+
 /** dashboard-core's `run::shape`: the value at `rows`, an object as one row, objects other than geometries flattened one level. */
 export function shape(body: Json, rows?: string): Row[] {
   let v = body;
@@ -82,13 +91,13 @@ export function shape(body: Json, rows?: string): Row[] {
       v = v[key];
     }
   }
-  const items = Array.isArray(v) ? v : v && typeof v === "object" ? [v] : v === null ? [] : null;
+  const items = listOf(v);
   if (!items) throw upstream("The answer is not a list of rows or one object");
   return items.map((item) => (item && typeof item === "object" && !Array.isArray(item) ? flatten(item) : (item as unknown as Row)));
 }
 
 const SEGMENT = /^[A-Za-z0-9_.~-]+$/;
-const PLACEHOLDER = /^\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
+const PLACEHOLDER = /^\{([A-Za-z_]\w{0,127})\}$/;
 
 /** The path's segments with `{name}` filled, as dashboard-core checks them; the names used. */
 export function resolvePath(path: string, values: Record<string, ParameterValue | undefined>): { segments: string[]; used: string[] } {
@@ -104,7 +113,7 @@ export function resolvePath(path: string, values: Record<string, ParameterValue 
       if (value === undefined || value === null) throw Object.assign(new Error(`"${name}" is required: the path uses it`), { kind: "invalid" });
       const text = String(value);
       if (!text.trim() || [...text].length > 256 || text === "." || text === ".." || /[/\\\p{Cc}]/u.test(text)) {
-        throw Object.assign(new Error(`"${name}" goes in the path: one segment of 1 to 256 characters, without / or \\, and not . or ..`), { kind: "invalid" });
+        throw Object.assign(new Error(String.raw`"${name}" goes in the path: one segment of 1 to 256 characters, without / or \, and not . or ..`), { kind: "invalid" });
       }
       segments.push(text);
       used.push(name);
@@ -181,6 +190,8 @@ interface Unit {
   at: string;
 }
 
+const spread = (u: number) => (u % 3 === 0 ? 1.2 : 0.15);
+
 function unitAt(u: number, now: number): Unit {
   const step = Math.floor(now / STEP_MS);
   const [, lon0, lat0] = u < UNITS ? PLACES[u % PLACES.length] : COAST[u % COAST.length];
@@ -191,7 +202,7 @@ function unitAt(u: number, now: number): Unit {
   const parked = engine !== true;
   const t = offline ? step - 400 : step;
   const angle = parked ? u * 0.7 : (u * 0.7 + t * 0.012) % (Math.PI * 2);
-  const radius = u < UNITS ? 0.01 + (u % 5) * 0.004 : 0.02 + noise(u) * (u % 3 === 0 ? 1.2 : 0.15);
+  const radius = u < UNITS ? 0.01 + (u % 5) * 0.004 : 0.02 + noise(u) * spread(u);
   const speed = parked ? 0 : Math.round(30 + 60 * noise(u * 31 + t));
   const condition = [0, 0, 0, 1, 0, 2, 0, 3, 6, 0, 1, 4][u % 12];
   const speedLevel = [null, null, 1, null, 3, null, 0, null, 4, null, 2, null][(u + Math.floor(u / 12)) % 12];
@@ -300,6 +311,11 @@ function spot(i: number): { lon: number; lat: number; metres: number } {
   return { lon: home[1] + (noise(i * 3 + 1) - 0.5) * spread * 2, lat: home[2] + (noise(i * 7 + 2) - 0.5) * spread * 2, metres: 120 + noise(i * 11) * 900 };
 }
 
+function placeName(kind: string, i: number, name: string): string {
+  if (kind === "inner_geofence") return `Andén ${(i % 6) + 1}`;
+  return kind === "route" ? `Ruta ${i + 1}` : name;
+}
+
 /** One place, with the fields `PlaceView` has; `i` picks its kind: polygons, some with holes, circles, inner geofences and routes. */
 function place(i: number, total: number): Row {
   const { lon, lat, metres } = spot(i);
@@ -338,7 +354,7 @@ function place(i: number, total: number): Row {
     kind,
     parentId,
     externalCode: `G-${String(i + 1).padStart(4, "0")}`,
-    name: kind === "inner_geofence" ? `Andén ${(i % 6) + 1}` : kind === "route" ? `Ruta ${i + 1}` : name,
+    name: placeName(kind, i, name),
     icon: null,
     color: PLACE_COLORS[i % PLACE_COLORS.length],
     address: null,

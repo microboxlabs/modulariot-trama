@@ -190,7 +190,7 @@ describe("a filtered map", () => {
     const narrowed = applyFilter(r, { conditions: [black], text: "" });
     map.update(m, narrowed, spec, 1);
     const live = [...m.ents.values()].filter((e) => e.goneAt === null);
-    expect(live.length).toBe(narrowed.rows.length);
+    expect(live).toHaveLength(narrowed.rows.length);
     expect(live.length).toBeLessThan(before);
     expect(live.every((e) => e.pin?.condition === 4)).toBe(true);
     const points = live.map((e) => ({ key: e.key, x: 0, y: 0, rank: 0 }));

@@ -114,13 +114,22 @@ function validPath(path: string): boolean {
   return p.length > 0 && p.length <= MAX_PATH && p.split("/").every((s) => PATH_PARAMETER.test(s) || (PATH_SEGMENT.test(s) && s !== "." && s !== ".."));
 }
 
-const PATH_PARAMETER = /^\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
+const PATH_PARAMETER = /^\{([A-Za-z_]\w{0,127})\}$/;
 const ROWS_PATH = /^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64}){0,7}$/;
 
 /** Names the path's `{name}` segments use. */
 const pathParameters = (path: string | undefined) => (path ?? "").split("/").flatMap((s) => PATH_PARAMETER.exec(s)?.[1] ?? []);
 
 /** Checks the operations of one patch against the board as it would be after the earlier ones. */
+function dropUnset(next: BoardQuery, q: BoardQuery, noRows: boolean, noPaging: boolean, parameters: QueryParameter[] | undefined) {
+  const paging = q.paging;
+  const shadowed = !!paging && !!parameters?.some((p) => p.name === paging.page || p.name === paging.size);
+  if (noRows || q.kind !== "HTTP_GET") delete next.rows;
+  if (noPaging || next.connectionId !== ORGANIZATION_SCOPED || shadowed) delete next.paging;
+  if (!next.paused) delete next.paused;
+  if (next.title === "") delete next.title;
+}
+
 class Planner {
   readonly problems: Problem[] = [];
   readonly steps: Resolved[] = [];
@@ -482,7 +491,8 @@ class Planner {
     }
     const r = filterSpecSchema.safeParse({ ...base, ...f });
     if (!r.success) {
-      this.fail("invalid_filter", `filter: ${r.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+      const issues = r.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ");
+      this.fail("invalid_filter", `filter: ${issues}`);
       return undefined;
     }
     return r.data;
@@ -588,7 +598,7 @@ class Planner {
     if (this.problems.length > before || !kind || !text) return;
     const id = this.newId("q");
     const refresh = { everySeconds: seconds, ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) };
-    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, ...(rows ?? {}), ...(paging ?? {}), parameters, refresh, ...extras };
+    const query: BoardQuery = { connectionId: this.raw.connectionId as string, kind, ...text, ...rows, ...paging, parameters, refresh, ...extras };
     if (!query.paused) delete query.paused;
     this.queries.set(id, query);
     this.added.set(id, this.index);
@@ -627,13 +637,10 @@ class Planner {
       ...(parameters ? { parameters } : {}),
       refresh: { ...q.refresh, ...(seconds === undefined ? {} : { everySeconds: seconds }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) },
       ...extras,
-      ...(rows ?? {}),
-      ...(paging ?? {}),
+      ...rows,
+      ...paging,
     };
-    if (rows === null || q.kind !== "HTTP_GET") delete next.rows;
-    if (paging === null || next.connectionId !== ORGANIZATION_SCOPED || (q.paging && parameters?.some((p) => p.name === q.paging!.page || p.name === q.paging!.size))) delete next.paging;
-    if (!next.paused) delete next.paused;
-    if (next.title === "") delete next.title;
+    dropUnset(next, q, rows === null, paging === null, parameters);
     this.queries.set(id!, next);
     this.steps.push({ op: "update_query", id: id!, query: next });
   }
@@ -676,7 +683,7 @@ class Planner {
   private dropOtherSources(edge: BoardEdge) {
     const board = { nodes: Object.fromEntries(this.nodes), edges: Object.fromEntries(this.edges) } as BoardDoc;
     keepOneSource(board, edge.id);
-    for (const id of [...this.edges.keys()]) if (!board.edges[id]) this.edges.delete(id);
+    for (const id of this.edges.keys()) if (!board.edges[id]) this.edges.delete(id);
   }
 
   private removeEdge() {

@@ -60,9 +60,14 @@ export const fold = (v: string) => v.trim().toLocaleLowerCase("es").normalize("N
 const TRUE = new Set(["true", "t", "1", "si", "sí", "yes", "on"]);
 const FALSE = new Set(["false", "f", "0", "no", "off"]);
 
+function numberBool(v: number): boolean | null {
+  if (v === 1) return true;
+  return v === 0 ? false : null;
+}
+
 export function boolOf(v: unknown): boolean | null {
   if (typeof v === "boolean") return v;
-  if (typeof v === "number") return v === 1 ? true : v === 0 ? false : null;
+  if (typeof v === "number") return numberBool(v);
   if (typeof v !== "string") return null;
   const s = fold(v);
   if (TRUE.has(s)) return true;
@@ -199,6 +204,8 @@ function listText(values: string[]): string {
 
 export const conditionName = (c: Condition) => c.label?.trim() || (c.op === "state" ? "Estado" : c.column);
 
+const yesNo = (v: boolean) => (v ? "sí" : "no");
+
 /** A chip's text, such as "Patente: TTJV44" or "speed: 10–80". */
 export function conditionText(c: Condition, names: Record<State, string> = STATE_NAMES): string {
   const name = conditionName(c);
@@ -212,7 +219,7 @@ export function conditionText(c: Condition, names: Record<State, string> = STATE
     case "range":
       return isActive(c) ? `${name}: ${rangeText(c.min, c.max)}` : name;
     case "is":
-      return c.value === null ? name : `${name}: ${c.value ? "sí" : "no"}`;
+      return c.value === null ? name : `${name}: ${yesNo(c.value)}`;
     case "state":
       return c.states.length ? `${name}: ${listText(c.states.map((s) => names[s]))}` : name;
   }

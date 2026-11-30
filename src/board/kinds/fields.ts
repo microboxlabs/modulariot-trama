@@ -132,7 +132,7 @@ export function fieldRow(f: DetailField, r: Row, col: CellCol | undefined, now: 
   const label = f.label ?? f.column;
   if (isEmpty(v)) return f.empty === "show" ? { label, value: "—" } : null;
   const hit = f.format === "list" ? undefined : valueOf(f, v);
-  if (hit && hit.text === "") return null;
+  if (hit?.text === "") return null;
   let row: DetailRow | null;
   if (hit) row = { label, value: hit.text, ...(hit.state ? { color: stateColor(hit.state) } : {}) };
   else row = plain(f, v, col, now);

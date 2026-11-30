@@ -167,6 +167,13 @@ export function boardStatus(queries: readonly { status: LiveStatus; paused: bool
 const SYNC_MS = 150;
 
 /** Keeps the runtime watching the open board's queries and holds their latest state. */
+const textOf = (q: BoardQuery) =>
+  q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) };
+
+function lookupQuery(q: BoardQuery): NonNullable<LookupRequest["query"]> {
+  return { connectionId: q.connectionId, kind: q.kind, ...textOf(q), parameters: q.parameters, ...(q.title ? { title: q.title } : {}), timeoutSeconds: timeoutOf(q) };
+}
+
 export class LiveClient {
   private readonly states = new Map<string, QueryState>();
   private readonly listeners = new Set<() => void>();
@@ -301,7 +308,7 @@ export class LiveClient {
     if (!this.remote && !q.parameters.some((p) => p.name === parameter)) return Promise.reject(new Error(`La consulta de detalle no tiene el parámetro «${parameter}».`));
     const id = this.remote ? `${nodeId}\u0000${key}` : `${this.keyOf(q)}\u0000${parameter}\u0000${key}`;
     const now = Date.now();
-    for (const [k, v] of this.lookups) if (now - v.at > LOOKUP_TTL_MS) this.lookups.delete(k);
+    this.dropOldLookups(now);
     const hit = this.lookups.get(id);
     if (hit) return hit.answer;
     const request: LookupRequest = {
@@ -309,21 +316,16 @@ export class LiveClient {
       nodeId,
       key,
       parameter,
-      ...(this.remote ? {} : {
-        query: {
-          connectionId: q.connectionId,
-          kind: q.kind,
-          ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) }),
-          parameters: q.parameters,
-          ...(q.title ? { title: q.title } : {}),
-          timeoutSeconds: timeoutOf(q),
-        },
-      }),
+      ...(this.remote ? {} : { query: lookupQuery(q) }),
     };
     const answer = this.transport.lookup(request, signal);
     this.lookups.set(id, { at: now, answer });
     answer.catch(() => this.lookups.delete(id));
     return answer;
+  }
+
+  private dropOldLookups(now: number) {
+    for (const [k, v] of this.lookups) if (now - v.at > LOOKUP_TTL_MS) this.lookups.delete(k);
   }
 
   private changed() {
@@ -378,7 +380,7 @@ export class LiveClient {
         key,
         connectionId: q.connectionId,
         kind: q.kind,
-        ...(q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) }),
+        ...textOf(q),
         parameters: q.parameters,
         ...(q.title ? { title: q.title } : {}),
         everySeconds: Math.min(old?.everySeconds ?? Infinity, q.refresh.everySeconds),

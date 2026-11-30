@@ -300,7 +300,8 @@ export class AgentDispatcher {
     else if (isFilterNode(node)) {
       const conditions = filterSpecOf(node).conditions.filter(isActive).map((c) => conditionText(c));
       const passed = state?.reading ? `, ${state.reading.rows.length} filas pasan` : "";
-      summary = `Filtro${conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones"}${source ? "" : ", sin consulta"}${passed}.`;
+      const list = conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones";
+      summary = `Filtro${list}${source ? "" : ", sin consulta"}${passed}.`;
     } else {
       const n = state?.reading?.rowCount;
       const rows = n === undefined ? "" : `, ${n} filas`;

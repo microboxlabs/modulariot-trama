@@ -47,17 +47,21 @@ function carried(prev: LiveEntry, kindId: string, spec: Record<string, unknown>)
   return prev.kind.carry(prev.model, prev.spec, spec);
 }
 
+function freshEntry(prev: LiveEntry | undefined, n: LiveNode): LiveEntry {
+  const info = kindOf(n.view.kind);
+  const kind = implOf(n.view.kind);
+  const loading = !!info && !kind && !kindFailed(n.view.kind);
+  const parsed = parseSpec(n.view.kind, n.view.spec);
+  const kept = prev && kind && "spec" in parsed ? carried(prev, n.view.kind, parsed.spec) : null;
+  return { view: n.view, info, kind, loading, model: kept, changedAt: kept ? prev!.changedAt : -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
+}
+
 /** `feeds`: a map's inputs after the first, which it draws as layers. */
 export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number, feeds?: LayerFeed[]): LiveEntry {
   let e = prev;
   if (e?.view !== n.view || (e.loading && implOf(n.view.kind))) {
-    const info = kindOf(n.view.kind);
-    const kind = implOf(n.view.kind);
-    const loading = !!info && !kind && !kindFailed(n.view.kind);
-    const parsed = parseSpec(n.view.kind, n.view.spec);
-    const kept = prev && kind && "spec" in parsed ? carried(prev, n.view.kind, parsed.spec) : null;
-    e = { view: n.view, info, kind, loading, model: kept, changedAt: kept ? prev!.changedAt : -Infinity, ...("spec" in parsed ? { spec: parsed.spec } : { problem: parsed.problem }) };
-    if (kept && prev?.reading && !reading) reading = prev.reading;
+    e = freshEntry(prev, n);
+    if (e.model && prev?.reading && !reading) reading = prev.reading;
   }
   if (reading && e.reading !== reading && e.kind && e.spec) {
     e.model = e.kind.update(e.model, reading, e.spec, t);

@@ -102,7 +102,7 @@ export class Feeds {
     if (!conditions.length) return input;
     const key = `${mapId}\u0000${scope ?? ""}`;
     const m = this.localMemo.get(key);
-    if (m && m.input === input && (m.conditions === conditions || JSON.stringify(m.conditions) === JSON.stringify(conditions))) return m.out;
+    if (m?.input === input && (m.conditions === conditions || JSON.stringify(m.conditions) === JSON.stringify(conditions))) return m.out;
     const out = applyFilter(input, { conditions: [...conditions], text: "" });
     this.localMemo.set(key, { input, conditions, out });
     return out;
@@ -147,7 +147,7 @@ export class Feeds {
     const spec = this.specOf(n);
     const states = this.stateSpec(doc, n.id);
     const m = this.memo.get(n.id);
-    if (m && m.input === input && m.spec === spec && m.states === states) return m.out;
+    if (m?.input === input && m.spec === spec && m.states === states) return m.out;
     const out = applyFilter(input, spec, states && rowStates(states));
     this.memo.set(n.id, { input, spec, states, out });
     return out;
@@ -176,7 +176,7 @@ export class Feeds {
     for (const f of chain) r = this.output(doc, f, r);
     if (r === root) return state;
     const prev = this.states.get(id);
-    if (prev && prev.state === state && prev.reading === r) return prev.out;
+    if (prev?.state === state && prev.reading === r) return prev.out;
     const out = { ...state, reading: r };
     this.states.set(id, { state, reading: r, out });
     return out;

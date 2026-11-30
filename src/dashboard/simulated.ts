@@ -148,7 +148,7 @@ function executableSql(sql: string): string {
 /** The browser build's stand-in; `exportCredential` exists for the dev-only publish path. */
 export type SimulatedServer = DashboardServer & { exportCredential(ref: string): Record<string, string> | null };
 
-const PAGE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const PAGE_NAME = /^[A-Za-z_]\w{0,127}$/;
 const limitError = (message: string) => Object.assign(new Error(message), { kind: "limit", stage: "limit" });
 
 /** dashboard-core's paged run: pages until one is short, at most MAX_PAGES, the rows of all pages within 5,000. */

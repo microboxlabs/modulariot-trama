@@ -209,7 +209,7 @@ export function keepOneSource(draft: BoardDoc, edgeId: string) {
   for (const [id, other] of Object.entries(draft.edges)) {
     if (id === edgeId || (other.from !== down && other.to !== down)) continue;
     const g = flowOf(draft.nodes[other.from], draft.nodes[other.to]);
-    if (g && g[1].id === down && isSource(g[0])) delete draft.edges[id];
+    if (g?.[1].id === down && isSource(g[0])) delete draft.edges[id];
   }
 }
 
@@ -239,7 +239,9 @@ export function pruneLayers(draft: BoardDoc): number {
   for (const n of Object.values(draft.nodes)) {
     if (!isMapNode(n)) continue;
     const layers = (n.view.spec as { layers?: unknown }).layers;
-    if (Array.isArray(layers) && layers.length) (maps ??= []).push(n);
+    if (!Array.isArray(layers) || !layers.length) continue;
+    maps ??= [];
+    maps.push(n);
   }
   if (!maps) return 0;
   const ups = new Map<string, Set<string>>();
