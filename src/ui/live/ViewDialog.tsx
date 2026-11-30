@@ -368,7 +368,7 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
         {keys.has("rules") && <RulesField rules={(current.rules as Rule[] | undefined) ?? []} onChange={(r) => set("rules", r)} />}
         {keys.has("formats") && <FormatsField formats={(current.formats as ColumnFormat[] | undefined) ?? []} columns={columns} onChange={(f) => set("formats", f)} />}
         {keys.has("states") && <StatesField states={(current.states as StateMap | undefined) ?? []} values={distinctOf(reading, current.state)} onChange={(v) => set("states", v)} />}
-        {keys.has("detail") && <DetailField detail={(current.detail as MapDetail | undefined) ?? { columns: null, lookup: null }} columns={columns} doc={doc} onChange={(d) => set("detail", d)} />}
+        {keys.has("detail") && <DetailField detail={(current.detail as MapDetail | undefined) ?? { columns: null, lookup: null, fields: [] }} columns={columns} doc={doc} onChange={(d) => set("detail", d)} />}
         {keys.has("actions") && <ActionsField legend={kindId === "map" ? "Acciones de la ficha" : "Acciones por fila"} actions={(current.actions as RowAction[] | undefined) ?? []} onChange={(a) => set("actions", a)} />}
         <div className="row">
           <label>

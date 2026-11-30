@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { actionsSchema, formatsSchema } from "./actions";
 import { rulesSchema, stateMapSchema } from "./color";
+import { fieldsSchema } from "./fields";
 import type { KindInfo } from "./types";
 
 export const BASEMAP_IDS = ["esquematico", "calles", "satelite", "satelite_calles", "claro", "oscuro", "segun_tema"] as const;
@@ -25,16 +26,39 @@ export const detailSchema = z
   .strictObject({
     columns: z.array(column).min(1).max(12).nullable().default(null),
     lookup: z.strictObject({ query: z.string().min(1).max(128), parameter: z.string().min(1).max(128) }).nullable().default(null),
+    fields: fieldsSchema,
   })
-  .default({ columns: null, lookup: null });
+  .default({ columns: null, lookup: null, fields: [] });
 
 export type MapDetail = z.output<typeof detailSchema>;
 
-/** Columns and values that make a unit `inactivo` before its state or value, such as a lost signal or the engine off. */
-export const inactiveSchema = z
-  .array(z.strictObject({ column: column, values: z.array(z.string().trim().min(1).max(80)).min(1).max(8), label: z.string().trim().min(1).max(40).optional() }))
-  .max(4)
-  .default([]);
+/** A column test that makes a unit `inactivo`, such as a lost signal or the engine off. */
+export const flagSchema = z.strictObject({
+  column,
+  values: z.array(z.string().trim().min(1).max(80)).min(1).max(8),
+  label: z.string().trim().min(1).max(40).optional(),
+  fallback: z.array(column).max(2).optional(),
+  newest: column.optional(),
+  since: column.optional(),
+});
+
+/** Columns and values that make a unit `inactivo` before its state or value. */
+export const inactiveSchema = z.array(flagSchema).max(4).default([]);
+
+export const MARKER_STYLES = ["auto", "dot", "arrow", "modulariot"] as const;
+
+/** How a unit is drawn; `modulariot` is the platform's pin, fed by these columns. */
+export const markerSchema = z
+  .strictObject({
+    style: z.enum(MARKER_STYLES).default("auto"),
+    speed: column.nullable().default(null),
+    condition: column.nullable().default(null),
+    lostSignal: flagSchema.nullable().default(null),
+    engineOff: flagSchema.nullable().default(null),
+  })
+  .default({ style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null });
+
+export type MapMarker = z.output<typeof markerSchema>;
 
 const spec = z.strictObject({
   key: z.string().min(1),
@@ -51,6 +75,7 @@ const spec = z.strictObject({
   rules: rulesSchema,
   states: stateMapSchema,
   inactive: inactiveSchema,
+  marker: markerSchema,
   trail: z.number().int().min(0).max(30).default(10),
   outline: z.enum(["auto", "none"]).default("auto"),
   basemap: z.enum(BASEMAP_IDS).default("esquematico"),

@@ -12,7 +12,9 @@ import { cornerNote, farTitle, font, haloText, message, noise, sampleReading, to
 import { full, num, withUnit } from "./format";
 import { info, type MapSpec } from "./map.info";
 import { detail, Glide, progress, type Detail } from "./marks";
-import { decimalsIn, keyText, missingColumn, stateOfRow } from "./rows";
+import { decimalsIn, flagHolds, keyText, missingColumn, stateOfRow, ENGINE_OFF, LOST_SIGNAL } from "./rows";
+import { fieldRow, isEmpty, sinceText } from "./fields";
+import { badgeOf, clusterHeight, clusterLook, drawBadge, drawCount, drawDrop, drawPinLabel, onDrop, pinAngle, pinLook } from "./pin/pin";
 import type { DetailCard, DetailRow, Frame, LiveKind, SearchHit, Underlay } from "./types";
 
 type LonLat = [number, number];
@@ -40,6 +42,19 @@ interface Ent {
   /** Drawn inside a cluster bubble at near zoom, and since when. */
   clustered: boolean;
   clusteredAt: number;
+  /** What the ModularIoT pin shows; null with other markers. */
+  pin: Pin | null;
+}
+
+interface Pin {
+  speed: number | null;
+  condition: number | null;
+  lost: boolean;
+  off: boolean;
+  /** Text beside the pin while it is grey. */
+  label: string | null;
+  /** When the lost signal started. */
+  since: number | null;
 }
 
 type Camera = [number, number, number, number];
@@ -51,6 +66,9 @@ interface Drawn {
   key: string;
   x: number;
   y: number;
+  /** A pin's screen angle and height, for hit testing on its drop. */
+  a?: number;
+  h?: number;
 }
 
 interface Bubble {
@@ -205,6 +223,7 @@ function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, an
     row: last.row,
     clustered: false,
     clusteredAt: -Infinity,
+    pin: null,
   };
   if (old) {
     moveEnt(e, fixes, s.trail, t, animate);
@@ -219,7 +238,29 @@ function updateEnt(old: Ent | undefined, fixes: Fix[], s: MapSpec, t: number, an
   e.heading = headingOf(e, last.row, s);
   e.t = last.t;
   e.row = last.row;
+  e.pin = pinOf(last.row, s);
   return e;
+}
+
+const isPinStyle = (s: MapSpec) => s.marker.style === "modulariot";
+
+function pinOf(row: Row, s: MapSpec): Pin | null {
+  if (!isPinStyle(s)) return null;
+  const mk = s.marker;
+  const lost = !!mk.lostSignal && flagHolds(row, mk.lostSignal, s.time);
+  const off = !lost && !!mk.engineOff && flagHolds(row, mk.engineOff, s.time);
+  let label: string | null = null;
+  if (lost) label = mk.lostSignal!.label ?? LOST_SIGNAL;
+  else if (off) label = mk.engineOff!.label ?? ENGINE_OFF;
+  const since = lost && mk.lostSignal!.since ? toTime(row[mk.lostSignal!.since]) : null;
+  return {
+    speed: mk.speed ? toNumber(row[mk.speed]) : null,
+    condition: mk.condition ? toNumber(row[mk.condition]) : null,
+    lost,
+    off,
+    label,
+    since,
+  };
 }
 
 /** Units in order of what to keep under the cap: worst state first, then by key. */
@@ -333,6 +374,7 @@ function toneColumns(m: MapModel, r: Reading, s: MapSpec) {
 }
 
 function colorOf(m: MapModel, s: MapSpec, e: Ent): string {
+  if (e.pin) return pinLook(e.pin.speed, e.pin.lost, e.pin.off).color;
   if (e.state) return stateColor(e.state);
   if (s.state || s.rules.length) return THEME.faint;
   if (e.value !== null && m.range && m.range[1] > m.range[0]) return sequential(0.45 + 0.55 * ((e.value - m.range[0]) / (m.range[1] - m.range[0])));
@@ -343,7 +385,7 @@ function colorOf(m: MapModel, s: MapSpec, e: Ent): string {
 const DIM = 0.5;
 
 function alphaOf(e: Ent, f: Frame): number {
-  const born = progress(f, e.bornAt, ENTER_S) * (e.state === "inactivo" ? DIM : 1);
+  const born = progress(f, e.bornAt, ENTER_S) * (e.state === "inactivo" && !e.pin ? DIM : 1);
   if (e.goneAt === null) return born;
   return born * (1 - progress(f, e.goneAt, EXIT_S));
 }
@@ -414,6 +456,7 @@ function drawGraticule(ctx: CanvasRenderingContext2D, m: MapModel, p: GeoProject
 
 interface Mark {
   e: Ent;
+  ll: LonLat;
   x: number;
   y: number;
   a: number;
@@ -428,8 +471,9 @@ function marksOf(m: MapModel, s: MapSpec, p: Project, f: Frame): Mark[] {
       m.ents.delete(e.key);
       continue;
     }
-    const xy = p(posAt(e, f.t, f.reduced));
-    if (xy) out.push({ e, x: xy[0], y: xy[1], a, color: colorOf(m, s, e) });
+    const ll = posAt(e, f.t, f.reduced);
+    const xy = p(ll);
+    if (xy) out.push({ e, ll, x: xy[0], y: xy[1], a, color: colorOf(m, s, e) });
   }
   const sev = (k: Mark) => {
     if (k.e.key === m.sel) return 9;
@@ -657,21 +701,36 @@ function bubbleAt(m: MapModel, p: { x: number; y: number } | null): Bubble | nul
   return m.bubbles.find((b) => (b.x - p.x) ** 2 + (b.y - p.y) ** 2 <= (b.r + 2) ** 2) ?? null;
 }
 
-function bubbleTip(m: MapModel, b: Bubble): Tip {
-  const counts = new Map<State | "", number>();
-  for (const k of b.keys) {
-    const st = m.ents.get(k)?.state ?? "";
-    counts.set(st, (counts.get(st) ?? 0) + 1);
+/** Units per state text, worst state first: "Estable 2", "Motor apagado 1". */
+function textCounts(m: MapModel, keys: Iterable<string>): { label: string; n: number; state: State | null }[] {
+  const out = new Map<string, { label: string; n: number; state: State | null }>();
+  for (const k of keys) {
+    const e = m.ents.get(k);
+    if (!e) continue;
+    const label = e.stateText || (e.state ? STATE_LABEL[e.state] : "Sin estado");
+    const c = out.get(label) ?? { label, n: 0, state: e.state };
+    c.n++;
+    out.set(label, c);
   }
-  const lines = RING_ORDER.filter((st) => counts.get(st)).map((st) => ({ label: st ? STATE_LABEL[st] : "Sin estado", value: num(counts.get(st)!), color: st ? stateColor(st) : undefined }));
+  const rank = (st: State | null) => RING_ORDER.indexOf(st ?? "");
+  return [...out.values()].sort((a, b) => rank(a.state) - rank(b.state) || b.n - a.n);
+}
+
+function bubbleTip(m: MapModel, b: Bubble): Tip {
+  const lines = textCounts(m, b.keys).map((c) => ({ label: c.label, value: num(c.n), color: c.state ? stateColor(c.state) : undefined }));
   return { title: `${num(b.keys.length)} unidades`, lines, foot: "Clic para acercar o elegir una" };
 }
 
 function hoverKey(m: MapModel, p: { x: number; y: number } | null, f: Frame): Drawn | null {
   if (!p) return null;
+  for (let i = m.drawn.length - 1; i >= 0; i--) {
+    const d = m.drawn[i];
+    if (d.h !== undefined && onDrop(p, d.x, d.y, d.a ?? 0, d.h)) return d;
+  }
   let best: Drawn | null = null;
   let bd = (10 * f.px) ** 2;
   for (const d of m.drawn) {
+    if (d.h !== undefined) continue;
     const dd = (d.x - p.x) ** 2 + (d.y - p.y) ** 2;
     if (dd < bd) {
       bd = dd;
@@ -705,10 +764,12 @@ function farCounts(ctx: CanvasRenderingContext2D, m: MapModel, box: Box, f: Fram
   const live = [...m.ents.values()].filter((e) => e.goneAt === null).length;
   const parts: [string, string][] = [[num(live), THEME.ink]];
   const counts = stateCounts(m);
-  for (const st of ["critico", "aviso", "inactivo"] as const) {
+  for (const st of ["critico", "aviso"] as const) {
     const n = counts.get(st);
     if (n) parts.push([`${num(n)} ${STATE_LABEL[st].toLowerCase()}`, stateColor(st)]);
   }
+  const grey = [...m.ents.values()].filter((e) => e.goneAt === null && e.state === "inactivo").map((e) => e.key);
+  for (const c of textCounts(m, grey)) parts.push([`${num(c.n)} ${c.label.toLowerCase()}`, stateColor("inactivo")]);
   ctx.globalAlpha = 1;
   for (const [text, color] of parts) {
     ctx.fillStyle = color;
@@ -759,9 +820,9 @@ const inside = (b: Box | null, p: { x: number; y: number }) => !!b && p.x >= b.x
 
 const markRadius = (level: Detail, f: Frame) => (level === "near" ? 4 : 3.2) * Math.max(1, f.px * 0.9);
 
-function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame, sel: string | null): { busy: boolean; r: number } {
+function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], level: Detail, f: Frame, sel: string | null, style: MapSpec["marker"]["style"]): { busy: boolean; r: number } {
   const r = markRadius(level, f);
-  const arrows = marks.length <= (level === "near" ? 150 : 60);
+  const arrows = style === "arrow" || (style === "auto" && marks.length <= (level === "near" ? 150 : 60));
   let busy = false;
   for (const k of marks) {
     if (drawPulse(ctx, k, r, f)) busy = true;
@@ -908,6 +969,80 @@ function moving(m: MapModel, f: Frame): boolean {
   return false;
 }
 
+/** Height of a ModularIoT pin, in world units; it keeps its screen size when the board zooms out. */
+const pinHeight = (f: Frame) => 28 * Math.max(1, f.px * 0.9);
+/** Units at most this many on their own get the grey pins' labels. */
+const FEW_LABELS = 8;
+
+function pinTurn(k: Mark, p: Project): number {
+  return pinAngle(p, k.ll, k.e.heading ?? 0);
+}
+
+function drawPinRing(ctx: CanvasRenderingContext2D, x: number, y: number, h: number, f: Frame) {
+  const r = h * 0.3 + 5 * f.px;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.strokeStyle = THEME.card;
+  ctx.lineWidth = 4 * f.px;
+  ctx.stroke();
+  ctx.strokeStyle = THEME.accent;
+  ctx.lineWidth = 2 * f.px;
+  ctx.stroke();
+}
+
+function pinLabelText(e: Ent): string | null {
+  if (!e.pin?.label) return null;
+  return e.pin.since === null ? e.pin.label : `${e.pin.label} · ${sinceText(e.pin.since, Date.now())}`;
+}
+
+/** The platform's pins: drops turned to their heading with the symptom badge, clusters as larger drops with the count. */
+function drawPins(ctx: CanvasRenderingContext2D, m: MapModel, marks: Mark[], f: Frame, at: { level: Detail; box: Box; p: Project }): boolean {
+  const h = pinHeight(f);
+  const fold = foldOverlaps(m, marks, h * 0.45, f);
+  const alone = fold.dots.filter((k) => !k.e.clustered);
+  const turns = new Map(fold.dots.map((k) => [k.e.key, pinTurn(k, at.p)]));
+  m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y, a: turns.get(k.e.key), h }));
+  m.bubbles = fold.bubbles.map((b) => ({ ...b, r: clusterHeight(h, b.keys.length) * 0.3 }));
+  const hover = at.level === "far" || bubbleAt(m, f.hover) ? null : hoverKey(m, f.hover, f)?.key;
+  let busy = fold.busy;
+  for (const k of fold.dots) {
+    const pin = k.e.pin;
+    if (!pin) continue;
+    const a = turns.get(k.e.key) ?? 0;
+    const size = k.e.key === hover ? h * 1.12 : h;
+    ctx.globalAlpha = k.a;
+    if (drawPulse(ctx, k, h * 0.25, f)) busy = true;
+    ctx.globalAlpha = k.a;
+    if (k.e.key === m.sel) drawPinRing(ctx, k.x, k.y, size, f);
+    drawDrop(ctx, pinLook(pin.speed, pin.lost, pin.off), k.x, k.y, a, size);
+    const badge = badgeOf(pin.condition);
+    if (badge) drawBadge(ctx, badge, k.x, k.y, a, size);
+  }
+  for (const b of fold.bubbles) {
+    const units = b.keys.map((key) => m.ents.get(key)?.pin).filter((u): u is Pin => !!u);
+    const c = clusterLook(units);
+    const ch = clusterHeight(h, b.keys.length);
+    ctx.globalAlpha = b.a;
+    drawDrop(ctx, c.look, b.x, b.y, 0, ch);
+    if (c.badge) drawBadge(ctx, c.badge, b.x, b.y, 0, ch, 0.7);
+    drawCount(ctx, b.keys.length, b.x, b.y, h);
+  }
+  ctx.globalAlpha = 1;
+  if (at.level !== "near") return busy;
+  const labelled = new Set<string>();
+  const shown = alone.filter((k) => inside(at.box, k));
+  for (const k of shown) {
+    const text = shown.length <= FEW_LABELS || k.e.key === m.sel ? pinLabelText(k.e) : null;
+    if (!text || k.a < 0.6) continue;
+    labelled.add(k.e.key);
+    ctx.globalAlpha = k.a;
+    drawPinLabel(ctx, text, k.x + h * 0.4, k.y, f.px);
+  }
+  ctx.globalAlpha = 1;
+  drawLabels(ctx, alone.filter((k) => !labelled.has(k.e.key)), h * 0.25, at.box);
+  return busy;
+}
+
 type FootAt = { level: Detail; box: Box; geo: GeoProjection | null };
 
 function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { p: Project }): boolean {
@@ -921,11 +1056,12 @@ function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, 
     return busy;
   }
   drawTrails(ctx, marks, s, p, f);
+  if (isPinStyle(s)) return drawPins(ctx, m, marks, f, { level, box, p }) || busy;
   const fold = foldOverlaps(m, marks, markRadius(level, f), f);
   const alone = fold.dots.filter((k) => !k.e.clustered);
   m.drawn = alone.map((k) => ({ key: k.e.key, x: k.x, y: k.y }));
   m.bubbles = fold.bubbles;
-  const out = drawMarks(ctx, fold.dots, level, f, m.sel);
+  const out = drawMarks(ctx, fold.dots, level, f, m.sel, s.marker.style);
   drawBubbles(ctx, fold.bubbles, f);
   busy ||= out.busy || fold.busy;
   if (level === "near") drawLabels(ctx, alone, out.r, box);
@@ -985,9 +1121,12 @@ function detailColumns(m: MapModel, s: MapSpec): string[] {
   return m.cols.map((c) => c.name).filter((c) => !skip.has(c)).slice(0, 12);
 }
 
-function detailRow(m: MapModel, s: MapSpec, e: Ent, name: string, now: number): DetailRow {
+function detailRow(m: MapModel, s: MapSpec, e: Ent, name: string, now: number): DetailRow | null {
   const col = m.cols.find((c) => c.name === name);
+  const field = s.detail.fields.find((x) => x.column === name);
+  if (field) return fieldRow(field, e.row, col, now);
   const v = e.row[name];
+  if (isEmpty(v)) return null;
   const value = name === s.value;
   const row = cellRow(name, v, col, { unit: value ? s.unit : "", decimals: value ? s.decimals : null, relative: name === s.time, now });
   const fmt = s.formats.find((x) => x.column === name);
@@ -998,18 +1137,25 @@ function detailRow(m: MapModel, s: MapSpec, e: Ent, name: string, now: number): 
   return row;
 }
 
+/** The state pill of a unit: its state's colour, or its mark's when it has no state. */
+function pillOf(m: MapModel, s: MapSpec, e: Ent): { label: string; color: string } | null {
+  const label = e.stateText || (e.state ? STATE_LABEL[e.state] : "");
+  if (!label) return null;
+  return { label, color: e.state ? stateColor(e.state) : colorOf(m, s, e) };
+}
+
 export function detailOf(m: MapModel, s: MapSpec, key: string, o: { edit: boolean; now: number }): DetailCard | null {
   const e = m.ents.get(key);
   if (!e) return null;
-  const stateLabel = e.stateText || (e.state ? STATE_LABEL[e.state] : "");
   return {
     key,
     title: s.name ? keyText(e.row[s.name]) : e.key,
-    state: stateLabel ? { label: stateLabel, color: colorOf(m, s, e) } : null,
-    rows: detailColumns(m, s).map((c) => detailRow(m, s, e, c, o.now)),
+    state: pillOf(m, s, e),
+    rows: detailColumns(m, s).map((c) => detailRow(m, s, e, c, o.now)).filter((r): r is DetailRow => !!r),
     gone: e.goneAt !== null,
     actions: actionItems(s.actions, e.row, s.key, o.edit, "Agregar a la conversación"),
     lookup: s.detail.lookup,
+    fields: s.detail.fields,
   };
 }
 
@@ -1033,8 +1179,7 @@ export function searchOf(m: MapModel, s: MapSpec, q: string, max = 8): SearchHit
       rank = 2;
       match = `${col}: ${cellText(e.row[col])}`;
     }
-    const label = e.stateText || (e.state ? STATE_LABEL[e.state] : "");
-    ranked.push({ rank, hit: { key: e.key, title, state: label ? { label, color: colorOf(m, s, e) } : null, ...(match ? { match } : {}) } });
+    ranked.push({ rank, hit: { key: e.key, title, state: pillOf(m, s, e), ...(match ? { match } : {}) } });
   }
   ranked.sort((a, b) => a.rank - b.rank || a.hit.title.localeCompare(b.hit.title, "es", { numeric: true }));
   return ranked.slice(0, max).map((r) => r.hit);
@@ -1084,7 +1229,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "velocidad", heading: null, name: null, label: "Camiones en ruta", unit: "km/h", decimals: null, rules: [],
-      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null } },
+      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] } },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;
