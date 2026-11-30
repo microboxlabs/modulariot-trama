@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Assets } from "../../board/assets";
 import { BasemapLayer } from "../../board/basemap/layer";
+import { fetchMapboxToken } from "../../board/basemap/token";
 import { BoardStore } from "../../board/store";
 import { BoardView } from "../../board/view";
 import { LiveClient } from "../../live/client";
 import type { SharingApi } from "../../sharing/api";
 import type { View } from "../../sharing/contract";
 import { ShareFeed, type FeedStatus } from "../../sharing/feed";
+import { isDesktop } from "../../storage/storage";
 import { SharedLayer } from "./SharedLayer";
 
 interface Props {
@@ -94,7 +96,20 @@ export function SharedBoard({ api, view, onView, onFeed, onZoom, onToast, boardR
   }, [store, client, assets]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    board?.basemapLayer()?.setToken(view.mapboxToken);
+    const layer = board?.basemapLayer();
+    if (!layer) return;
+    if (!isDesktop()) {
+      layer.setToken(view.mapboxToken);
+      return;
+    }
+    // The server's token is restricted to the viewer's web origin, which the desktop webview is not.
+    let stale = false;
+    void fetchMapboxToken().then((token) => {
+      if (!stale) layer.setToken(token);
+    });
+    return () => {
+      stale = true;
+    };
   }, [board, view.mapboxToken]);
 
   return (
