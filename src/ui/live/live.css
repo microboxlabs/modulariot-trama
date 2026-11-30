@@ -1,4 +1,4 @@
-.live-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.live-overlay { position: absolute; inset: 0; pointer-events: none; overflow: clip; }
 .qnode { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; color: var(--ink); font-size: 12px; }
 .qn-fold {
   position: absolute; top: 12px; right: 10px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px;
@@ -198,12 +198,15 @@
 }
 .fn-row::-webkit-scrollbar { display: none; }
 .fn-row > * { pointer-events: auto; flex: none; }
+.fn-row > .fn-quick { flex: 1 0 150px; max-width: 260px; }
 .fn-quick {
-  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 13px; color: var(--muted);
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; color: var(--muted);
   background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line);
 }
 .fn-quick:focus-within { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
-.fn-quick input { width: 72px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 12px var(--font); }
+.fn-quick svg { flex: none; }
+.fn-quick input { flex: 1; min-width: 0; width: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 12px var(--font); text-overflow: ellipsis; }
+.fn-quick input::placeholder { color: var(--faint); }
 .fn-chip {
   display: inline-flex; align-items: center; height: 26px; padding: 0 2px 0 10px; border-radius: 13px; max-width: 220px;
   background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--muted);
@@ -223,26 +226,35 @@
 .fn-link:hover { color: var(--ink); background: var(--hover); }
 .fn-reset { position: absolute; top: 12px; right: 30px; pointer-events: auto; }
 .fn-pop {
-  position: absolute; z-index: 6; width: 240px; max-height: 320px; overflow: auto; padding: 10px; border-radius: 12px; background: var(--card); color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow), 0 2px 6px var(--shadow); pointer-events: auto; font-size: 12px;
-  display: flex; flex-direction: column; gap: 8px; animation: pop-in var(--mid) var(--ease-out); transform-origin: top left;
+  z-index: 45; box-sizing: border-box; width: 280px; max-width: calc(100vw - 16px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  padding: 12px; border-radius: 12px; background: var(--card); color: var(--ink); font: 12px var(--font); text-align: left;
+  box-shadow: 0 0 0 1px var(--line), 0 10px 30px var(--shadow), 0 2px 6px var(--shadow);
+  display: flex; flex-direction: column; gap: 10px;
 }
-.fn-pop-title { margin: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
-.fn-empty { margin: 0; color: var(--muted); }
-.fn-cols, .fn-values { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.fn-cols button { width: 100%; padding: 5px 8px; border-radius: 7px; text-align: left; font: 12px var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fn-cols button:hover { background: var(--hover); }
-.fn-values label { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 7px; cursor: pointer; }
+.fn-pop > * { flex: none; min-width: 0; }
+.fn-pop-title { margin: 0; font-size: 12px; font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fn-empty { margin: 0; color: var(--muted); line-height: 1.4; }
+.fn-cols, .fn-values { list-style: none; margin: 0 -6px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.fn-values { max-height: 232px; overflow-y: auto; }
+.fn-cols button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 7px; text-align: left; font: 12px var(--font); }
+.fn-cols button > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fn-cols button:hover, .fn-cols button:focus-visible { background: var(--hover); outline: 0; }
+.fn-col-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.fn-values label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; cursor: pointer; }
 .fn-values label:hover { background: var(--hover); }
+.fn-values input { flex: none; margin: 0; }
 .fn-values label span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fn-n { color: var(--faint); font-variant-numeric: tabular-nums; }
-.fn-text, .fn-range { display: flex; gap: 6px; }
-.fn-range label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+.fn-n { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.fn-text { display: flex; gap: 6px; }
+.fn-range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fn-range label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
 .fn-pop :is(input:not([type="checkbox"]), select) {
-  min-width: 0; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px; outline: 0; background: var(--canvas); color: var(--ink);
+  box-sizing: border-box; height: 28px; min-width: 0; margin: 0; padding: 0 8px; border: 0; border-radius: 7px; outline: 0; background: var(--canvas); color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--lineStrong); font: 12px var(--font); user-select: text; -webkit-user-select: text;
 }
-.fn-text select { width: auto; flex: none; }
+.fn-pop .fn-text select { flex: none; width: auto; padding-right: 4px; }
+.fn-pop .fn-text input { flex: 1 1 auto; width: 0; }
+.fn-pop .fn-range input { width: 100%; }
 .fn-pop :is(input, select):focus { box-shadow: inset 0 0 0 1px var(--lineStrong), 0 0 0 3px var(--accentRing); }
 .fn-seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line); }
 .fn-seg button { flex: 1; height: 24px; border-radius: 6px; font-size: 12px; color: var(--muted); }

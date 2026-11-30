@@ -106,6 +106,20 @@ export function textColumns(r: Pick<Reading, "columns" | "rows">): string[] {
   return profile(r).filter((c) => c.type === "text").map((c) => c.name);
 }
 
+/** Column labels from the views below a filter, the views' key columns first. */
+export interface ColumnLabels {
+  labels: ReadonlyMap<string, string>;
+  keys: readonly string[];
+}
+
+/** "Filtrar por patente, viaje…" from the labelled text columns the quick box searches; "Filtrar…" without labels. */
+export function quickHint(textCols: readonly string[], names: ColumnLabels): string {
+  const rank = (c: string) => (names.keys.includes(c) ? 0 : 1);
+  const words = [...new Set(textCols.filter((c) => names.labels.has(c)).toSorted((a, b) => rank(a) - rank(b)).map((c) => names.labels.get(c)!.toLocaleLowerCase("es")))];
+  if (!words.length) return "Filtrar…";
+  return `Filtrar por ${words.slice(0, 2).join(", ")}${words.length > 2 ? "…" : ""}`;
+}
+
 /** True when the spec narrows anything. */
 export const narrows = (s: FilterSpec) => s.text.trim() !== "" || s.conditions.some(isActive);
 

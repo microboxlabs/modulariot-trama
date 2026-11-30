@@ -1,7 +1,7 @@
 import type { QueryState } from "../live/client";
 import { toNumber, type Reading } from "../live/data";
 import { isLive, isQueryNode, type BoardDoc, type BoardNode } from "./document";
-import { applyFilter, filterSpecOf, isFilterNode, type FilterSpec, type StateOf } from "./filter";
+import { applyFilter, filterSpecOf, isFilterNode, type ColumnLabels, type FilterSpec, type StateOf } from "./filter";
 import { givesStates, stateNames, stateOfRow, type StateSpec } from "./kinds/rows";
 import type { State } from "./kinds/color";
 import { filtersAbove, sourceOf, viewsOf } from "./query";
@@ -87,6 +87,20 @@ export class Feeds {
   stateNames(doc: BoardDoc, id: string): Record<State, string> | null {
     const s = this.stateSpec(doc, id);
     return s && stateNames(s);
+  }
+
+  /** Labels the card fields of the views below filter `id` give its columns, and those views' key columns. */
+  columnLabels(doc: BoardDoc, id: string): ColumnLabels {
+    const labels = new Map<string, string>();
+    const keys: string[] = [];
+    for (const v of viewsOf(doc, id)) {
+      const s = v.view.spec as { key?: unknown; detail?: { fields?: { column?: unknown; label?: unknown }[] } };
+      if (typeof s.key === "string") keys.push(s.key);
+      for (const f of s.detail?.fields ?? []) {
+        if (typeof f.column === "string" && typeof f.label === "string" && f.label.trim() && !labels.has(f.column)) labels.set(f.column, f.label.trim());
+      }
+    }
+    return { labels, keys };
   }
 
   private output(doc: BoardDoc, n: BoardNode, input: Reading): Reading {

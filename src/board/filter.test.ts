@@ -3,7 +3,7 @@ import type { QueryState } from "../live/client";
 import type { Reading } from "../live/data";
 import { emptyBoard, parseBoard, type BoardDoc, type BoardNode } from "./document";
 import { boardFeed, Feeds } from "./feed";
-import { applyFilter, choiceOf, conditionText, countText, filterSpecOf, newCondition, valueCounts, type FilterSpec } from "./filter";
+import { applyFilter, choiceOf, conditionText, countText, filterSpecOf, newCondition, quickHint, valueCounts, type FilterSpec } from "./filter";
 import { filtersAbove, keepOneSource, sourceOf, viewsOf } from "./query";
 
 const reading = (rows: Record<string, unknown>[], truncated = false, rowCount = rows.length): Reading => ({ columns: Object.keys(rows[0] ?? {}), rows, at: "2026-11-29T10:00:00Z", rowCount, truncated });
@@ -69,6 +69,14 @@ describe("condition choices", () => {
     expect(choiceOf(fleet, "unidad")).toBe("text");
     expect(newCondition(fleet, "unidad")).toEqual({ op: "contains", column: "unidad", value: "" });
     expect(valueCounts(fleet, "estado")).toEqual([{ value: "en ruta", n: 2 }, { value: "detenido", n: 1 }, { value: "sin señal", n: 1 }]);
+  });
+
+  it("names the quick box after the labelled text columns it searches, the view's key first", () => {
+    const labels = new Map([["conductor", "Conductor"], ["unidad", "Patente"], ["estado", "Estado"]]);
+    expect(quickHint(["conductor", "unidad"], { labels, keys: ["unidad"] })).toBe("Filtrar por patente, conductor");
+    expect(quickHint(["conductor", "unidad", "estado"], { labels, keys: ["unidad"] })).toBe("Filtrar por patente, conductor…");
+    expect(quickHint(["conductor"], { labels: new Map(), keys: [] })).toBe("Filtrar…");
+    expect(quickHint([], { labels, keys: [] })).toBe("Filtrar…");
   });
 
   it("writes chips with the label when there is one", () => {
