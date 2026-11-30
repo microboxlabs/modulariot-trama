@@ -1160,7 +1160,7 @@ mod tests {
         s.put_datasource("a", &ds.id, &pg(Value::Null), &me()).unwrap();
         assert_eq!(s.concurrency("a", &ds.id), DEFAULT_CONCURRENCY);
         assert!(s.put_datasource("a", &ds.id, &pg(json!(40)), &me()).is_err());
-        let lite = s.create_datasource("a", &json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": "/tmp/x.db" } }), &me()).unwrap();
+        let lite = s.create_datasource("a", &json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": std::env::temp_dir().join("x.db") } }), &me()).unwrap();
         assert_eq!((s.concurrency("a", &lite.id), s.concurrency("a", "missing")), (DEFAULT_CONCURRENCY, DEFAULT_CONCURRENCY));
     }
 
@@ -1206,7 +1206,7 @@ mod tests {
         rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (a)").unwrap();
         let body = |p: &str| json!({ "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": p } });
         assert!(s.test_draft("a", &body(file.to_str().unwrap()), &Value::Null).await.unwrap().success);
-        let missing = s.test_draft("a", &body("/nonexistent/d.db"), &Value::Null).await.unwrap();
+        let missing = s.test_draft("a", &body(if cfg!(windows) { r"C:\nonexistent\d.db" } else { "/nonexistent/d.db" }), &Value::Null).await.unwrap();
         assert_eq!((missing.success, missing.stage), (false, Some(Stage::Config)));
         let pg = json!({ "name": "x", "type": "POSTGRESQL", "isActive": true, "settings": { "host": "localhost", "database": "d" } });
         assert_eq!(s.test_draft("a", &pg, &Value::Null).await.unwrap().stage, Some(Stage::Credential));

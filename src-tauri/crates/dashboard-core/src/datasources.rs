@@ -444,10 +444,11 @@ mod tests {
         }
         assert!(db("MYSQL", json!({ "host": "h", "port": 70000 })).is_err());
         assert!(db("MYSQL", json!({ "host": "h", "password": "x" })).unwrap_err().message.contains("Unknown setting"));
-        assert_eq!(db("SQLITE", json!({ "path": "/tmp/a.db" })).unwrap().target, "/tmp/a.db");
+        let (file, ca_file) = if cfg!(windows) { (r"C:\tmp\a.db", r"C:\ssl\ca.pem") } else { ("/tmp/a.db", "/etc/ssl/ca.pem") };
+        assert_eq!(db("SQLITE", json!({ "path": file })).unwrap().target, file);
         assert!(db("SQLITE", json!({ "path": "a.db" })).is_err());
-        let ca = db("POSTGRESQL", json!({ "host": "h", "database": "v", "tls": "verify-ca", "caCert": "/etc/ssl/ca.pem" })).unwrap();
-        assert_eq!(ca.settings.unwrap()["caCert"], "/etc/ssl/ca.pem");
+        let ca = db("POSTGRESQL", json!({ "host": "h", "database": "v", "tls": "verify-ca", "caCert": ca_file })).unwrap();
+        assert_eq!(ca.settings.unwrap()["caCert"], ca_file);
         assert!(db("POSTGRESQL", json!({ "host": "h", "database": "v", "caCert": "ca.pem" })).is_err());
         let mut b = json!({ "name": "x", "type": "SQLITE", "isActive": true, "settings": { "path": "/tmp/a.db" }, "credentialRef": "r" });
         assert!(parse_input(&b).is_err());

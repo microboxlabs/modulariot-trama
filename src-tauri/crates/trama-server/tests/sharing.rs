@@ -552,7 +552,7 @@ async fn rejects_connections_that_cannot_be_shared() {
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg_connection("169.254.169.254", 5432)], vec![cred()])).await), "private_address");
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg_connection("nothing.invalid", 5432)], vec![cred()])).await), "host_unresolvable");
     let mut ca = pg();
-    ca["connection"]["settings"]["caCert"] = "/etc/ssl/ca.pem".into();
+    ca["connection"]["settings"]["caCert"] = if cfg!(windows) { r"C:\ssl\ca.pem" } else { "/etc/ssl/ca.pem" }.into();
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![ca], vec![cred()])).await), "ca_cert_not_publishable");
     let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "p.d", "credentialRef": "cred-pg" } });
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![bq], vec![json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } })])).await), "connection_type_not_publishable");

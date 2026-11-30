@@ -137,6 +137,7 @@ fn now() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
+#[cfg_attr(not(unix), allow(unused_variables))]
 fn sync_dir(dir: &FsPath) -> io::Result<()> {
     #[cfg(unix)]
     std::fs::File::open(dir)?.sync_all()?;

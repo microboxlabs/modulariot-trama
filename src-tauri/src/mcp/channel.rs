@@ -213,7 +213,7 @@ mod tests {
             assert_eq!(request.token, "active");
             stream.write_all(b"{\"ok\":true}\n").await.unwrap();
         });
-        fs::File::open(endpoint_path(dir.path(), active.pid)).unwrap()
+        fs::OpenOptions::new().write(true).open(endpoint_path(dir.path(), active.pid)).unwrap()
             .set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
         let endpoints = read_endpoints(dir.path(), None);
         assert_eq!(endpoints[0].pid, closed.pid);
