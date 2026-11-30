@@ -97,6 +97,14 @@ function dot(ctx: CanvasRenderingContext2D, r: Route, t: number, reversed: boole
   ctx.globalAlpha = base;
 }
 
+/** Seconds the amber pulse of a legend change takes from the map to the filter it wrote to. */
+export const PULSE_S = 0.45;
+
+/** One amber dot at `k` in [0, 1) along an edge, for a change that just travelled it. */
+export function pulseDot(ctx: CanvasRenderingContext2D, r: Route, k: number, reversed: boolean, px: number, night: boolean) {
+  dot(ctx, r, 1 - (1 - k) * (1 - k), reversed, 1, px * 1.25, night);
+}
+
 /** Stable offset in [0, 1) so idle dots of different edges do not move in step. */
 export function phaseOf(id: string): number {
   let h = 0;

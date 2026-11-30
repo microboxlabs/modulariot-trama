@@ -20,6 +20,7 @@ import { draftOf, drafts, sameDraft } from "./draft";
 import { QueryEditor, QueryReader, togglePause } from "./QueryEditor";
 import { ATTACH_KEYS, PALETTE_KEYS } from "./keys";
 import { FilterOverlay, filterLine } from "./FilterNode";
+import { MapLegend } from "./MapLegend";
 import { MapSearch } from "./MapSearch";
 import { layersFailed, MapLayersButton, MapLayersMenu, mapSpecOf } from "./MapLayers";
 import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
@@ -235,6 +236,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
         <>
           {queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />)}
           {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={mode === "edit"} />)}
+          {allMaps.map((n) => <MapLegend key={`legend-${n.id}`} view={view} id={n.id} onToast={onToast} />)}
           {allMaps.map((n) => (
             <MapSearch key={n.id} view={view} id={n.id} open={search === n.id} besideLayers={withButton.has(n.id)} onOpen={(o) => setSearch(o ? n.id : null)}
               onPick={(key) => {

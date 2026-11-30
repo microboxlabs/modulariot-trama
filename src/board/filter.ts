@@ -10,7 +10,16 @@ const text = z.string().max(200).default("");
 export const conditionSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("contains"), column, value: text, label }),
   z.strictObject({ op: z.literal("equals"), column, value: text, label }),
-  z.strictObject({ op: z.literal("in"), column, values: z.array(z.string().max(200)).max(50).default([]), label }),
+  z.strictObject({
+    op: z.literal("in"),
+    column,
+    values: z.array(z.string().max(200)).max(50).default([]),
+    label,
+    /** The chip's word for a value, such as "Velocidad grave" for "2"; values sharing a word show it once. */
+    names: z.record(z.string().max(200), z.string().trim().min(1).max(40)).optional(),
+    /** The map node whose legend wrote the condition. */
+    from: z.string().min(1).max(128).optional(),
+  }),
   z.strictObject({ op: z.literal("range"), column, min: z.number().nullable().default(null), max: z.number().nullable().default(null), label }),
   z.strictObject({ op: z.literal("is"), column, value: z.boolean().nullable().default(null), label }),
   z.strictObject({ op: z.literal("state"), states: z.array(z.enum(STATES)).max(4).default([]), label }),
@@ -199,7 +208,7 @@ export function conditionText(c: Condition, names: Record<State, string> = STATE
     case "equals":
       return c.value.trim() ? `${name} = ${c.value.trim()}` : name;
     case "in":
-      return c.values.length ? `${name}: ${listText(c.values)}` : name;
+      return c.values.length ? `${name}: ${listText(valueWords(c))}` : name;
     case "range":
       return isActive(c) ? `${name}: ${rangeText(c.min, c.max)}` : name;
     case "is":
@@ -207,6 +216,11 @@ export function conditionText(c: Condition, names: Record<State, string> = STATE
     case "state":
       return c.states.length ? `${name}: ${listText(c.states.map((s) => names[s]))}` : name;
   }
+}
+
+/** The values of an `in` condition in the words of its `names`, each word once; an empty value reads "vacío". */
+export function valueWords(c: Extract<Condition, { op: "in" }>): string[] {
+  return [...new Set(c.values.map((v) => c.names?.[v] ?? (v === "" ? "vacío" : v)))];
 }
 
 /** A new condition on `name` of the kind its values suggest. */

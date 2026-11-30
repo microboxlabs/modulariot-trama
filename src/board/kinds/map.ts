@@ -33,7 +33,7 @@ import {
 } from "./geo/layer";
 import { mercX, mercY } from "./geo/shape";
 import { detail, Glide, progress, type Detail } from "./marks";
-import { decimalsIn, flagHolds, keyText, missingColumn, stateOfRow, ENGINE_OFF, LOST_SIGNAL } from "./rows";
+import { decimalsIn, flagHolds, givesStates, keyText, missingColumn, stateOfRow, ENGINE_OFF, LOST_SIGNAL } from "./rows";
 import { fieldRow, isEmpty, sinceText } from "./fields";
 import { badgeOf, clusterLook, drawBadge, drawCount, drawDrop, drawPinLabel, onDrop, pinAngle, pinLook } from "./pin/pin";
 import { CLUSTER_BADGE, clusterHeight, separate } from "./pin/cluster";
@@ -832,11 +832,17 @@ function footNote(m: MapModel, tiles: boolean): string {
 
 const HINT = "Falta el token de Mapbox · Abrir Conexiones";
 
+/** Left inset of notes at the top left of the body: clear of the legend's buttons when the map has any. */
+function noteLeft(s: MapSpec): number {
+  const legend = (isPinStyle(s) && (!!s.marker.condition || !!s.marker.speed)) || s.facets.length > 0 || (!isPinStyle(s) && givesStates(s));
+  return legend ? 50 : 10;
+}
+
 /** A pill at the top left of the body that opens Conexiones. */
-function drawHint(ctx: CanvasRenderingContext2D, f: Frame): Box {
+function drawHint(ctx: CanvasRenderingContext2D, f: Frame, left: number): Box {
   ctx.font = font(10.5, 600);
   const w = ctx.measureText(HINT).width + 16;
-  const b = { x: f.body.x + 10, y: f.body.y + 8, w, h: 20 };
+  const b = { x: f.body.x + left, y: f.body.y + 8, w, h: 20 };
   ctx.globalAlpha = 1;
   ctx.fillStyle = THEME.card;
   ctx.strokeStyle = THEME.accent;
@@ -852,13 +858,13 @@ function drawHint(ctx: CanvasRenderingContext2D, f: Frame): Box {
 }
 
 /** Notes that the schematic map keeps in the corner, top left on tiles, which keep the corners for the attribution. */
-function tileNote(ctx: CanvasRenderingContext2D, text: string, box: Box) {
+function tileNote(ctx: CanvasRenderingContext2D, text: string, box: Box, left: number) {
   if (!text) return;
   ctx.globalAlpha = 1;
   ctx.font = font(10, 600);
   ctx.fillStyle = THEME.ink;
   ctx.textBaseline = "top";
-  haloText(ctx, text, box.x + 10, box.y + 8);
+  haloText(ctx, text, box.x + left, box.y + 8);
 }
 
 const inside = (b: Box | null, p: { x: number; y: number }) => !!b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
@@ -1159,13 +1165,13 @@ function drawMarksLayer(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, 
   return busy;
 }
 
-function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, f: Frame, at: FootAt & { tiles: Tiles | null }) {
+function drawFoot(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame, at: FootAt & { tiles: Tiles | null }) {
   const { level, box, geo, tiles } = at;
   if (level === "far") farCounts(ctx, m, tiles ? countsBox(box, f) : box, f);
   else if (geo) {
     scaleBar(ctx, geo, box, f);
     cornerNote(ctx, footNote(m, false), f);
-  } else tileNote(ctx, footNote(m, true), box);
+  } else tileNote(ctx, footNote(m, true), box, noteLeft(s));
 }
 
 /** Draws the message shown instead of the map; false when there is a map to draw. */
@@ -1199,8 +1205,8 @@ function draw(ctx: CanvasRenderingContext2D, m: MapModel, s: MapSpec, f: Frame):
   const busy = drawMarksLayer(ctx, m, s, f, { level, box, geo, p, tiles: !!tiles });
   ctx.restore();
   ctx.globalAlpha = 1;
-  drawFoot(ctx, m, f, { level, box, geo, tiles });
-  m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f) : null;
+  drawFoot(ctx, m, s, f, { level, box, geo, tiles });
+  m.hint = f.underlay?.kind === "no_token" && level !== "far" ? drawHint(ctx, f, noteLeft(s)) : null;
   drawTips(ctx, m, s, f, level);
   return busy || glide || moving(m, f);
 }
@@ -1395,7 +1401,7 @@ export const kind: LiveKind<MapSpec, MapModel> = {
   sample: (step = 0) => ({
     reading: sampleReading(sampleRowsAt(step)),
     spec: { key: "unidad", lat: "lat", lon: "lon", time: null, state: "estado", value: "velocidad", heading: null, name: null, label: "Camiones en ruta", unit: "km/h", decimals: null, rules: [],
-      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] }, layers: [] },
+      states: [{ value: "sin señal", state: "inactivo" }, { value: "exceso", state: "critico" }, { value: "detenido", state: "aviso" }], inactive: [], marker: { style: "auto", speed: null, condition: null, lostSignal: null, engineOff: null }, trail: 10, outline: "auto", basemap: "esquematico", traffic: false, formats: [], actions: [], detail: { columns: null, lookup: null, fields: [] }, facets: [], filter: [], layers: [] },
   }),
   hit(m, _s, f, p) {
     if (m.missing || detail(f) === "far") return null;

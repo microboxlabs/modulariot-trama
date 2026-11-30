@@ -106,7 +106,7 @@ export function FilterOverlay({ n, doc, view, store, editable }: Readonly<Props>
           <input value={spec.text} placeholder={hint} aria-label="Filtrar las filas por texto" spellCheck={false} onChange={(e) => write({ ...spec, text: e.target.value }, true)} onKeyDown={(e) => e.key === "Escape" && (e.currentTarget.blur(), write({ ...spec, text: "" }))} />
         </label>
         {spec.conditions.map((c, i) => (
-          <Chip key={i} index={i} c={c} names={names} onOpen={(el) => toggle(el, i)} onChange={(next) => setCondition(i, next, true)} onRemove={() => remove(i)} />
+          <Chip key={`${i}:${conditionText(c, names)}`} index={i} c={c} names={names} arrive={view.legendArrived(n.id, c)} onOpen={(el) => toggle(el, i)} onChange={(next) => setCondition(i, next, true)} onRemove={() => remove(i)} />
         ))}
         <button type="button" className="fn-add" aria-label="Agregar condición" title="Agregar condición" aria-haspopup="dialog" onClick={(e) => toggle(e.currentTarget, null)}>
           <Plus />
@@ -148,11 +148,20 @@ function cleared(c: Condition): Condition {
   }
 }
 
-function Chip({ index, c, names, onOpen, onChange, onRemove }: Readonly<{ index: number; c: Condition; names: Record<State, string>; onOpen: (el: HTMLElement) => void; onChange: (c: Condition) => void; onRemove: () => void }>) {
+const MapMark = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.5 9.8 8 14 8 14z" />
+    <circle cx="8" cy="6.5" r="1.4" />
+  </svg>
+);
+
+function Chip({ index, c, names, arrive, onOpen, onChange, onRemove }: Readonly<{ index: number; c: Condition; names: Record<State, string>; arrive: boolean; onOpen: (el: HTMLElement) => void; onChange: (c: Condition) => void; onRemove: () => void }>) {
   const text = c.op === "contains" || c.op === "equals";
+  const fromMap = c.op === "in" && !!c.from;
   return (
-    <span className={isActive(c) ? "fn-chip on" : "fn-chip"} data-chip={index}>
-      <button type="button" className="fn-chip-label" aria-haspopup="dialog" onClick={(e) => onOpen(e.currentTarget.parentElement!)} title="Cambiar la condición">
+    <span className={`fn-chip${isActive(c) ? " on" : ""}${arrive ? " arrive" : ""}`} data-chip={index}>
+      {fromMap && <span className="fn-chip-from" title="Elegido en la leyenda del mapa"><MapMark /></span>}
+      <button type="button" className="fn-chip-label" aria-haspopup="dialog" onClick={(e) => onOpen(e.currentTarget.parentElement!)} title={fromMap ? "Elegido en la leyenda del mapa · cambiar la condición" : "Cambiar la condición"}>
         {text ? `${conditionName(c)}${c.op === "equals" ? " =" : ":"}` : conditionText(c, names)}
       </button>
       {text && (
@@ -367,7 +376,7 @@ function Values({ c, input, onChange }: Readonly<{ c: Extract<Condition, { op: "
     <ul className="fn-values">
       {[...counts, ...extra].map(({ value, n }) => (
         <li key={value}>
-          <label><input type="checkbox" checked={c.values.includes(value)} onChange={() => toggle(value)} /><span>{value}</span><span className="fn-n">{n.toLocaleString("es")}</span></label>
+          <label><input type="checkbox" checked={c.values.includes(value)} onChange={() => toggle(value)} /><span>{c.names?.[value] ?? (value === "" ? "vacío" : value)}</span><span className="fn-n">{n.toLocaleString("es")}</span></label>
         </li>
       ))}
     </ul>

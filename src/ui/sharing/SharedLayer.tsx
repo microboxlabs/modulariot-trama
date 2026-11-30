@@ -13,6 +13,7 @@ import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
 import { MarkCards, useMarkCards, type RunLookup } from "../live/MarkCard";
 import { FilterOverlay, filterLine } from "../live/FilterNode";
+import { MapLegend } from "../live/MapLegend";
 import { MapSearch } from "../live/MapSearch";
 import { isFilterNode } from "../../board/filter";
 import "../live/live.css";
@@ -109,6 +110,7 @@ export function SharedLayer({ view, store, live, overlay, onToast }: Readonly<Pr
           {queryNodes.map((n) => <SharedQuery key={n.id} n={n} store={store} view={view} live={live} />)}
           {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={false} />)}
           {layered.map((n) => <MapLayersButton key={n.id} id={n.id} failed={layersFailed(view, n.id)} onOpen={setLayersMenu} />)}
+          {views.filter((n) => n.view.kind === "map").map((n) => <MapLegend key={`legend-${n.id}`} view={view} id={n.id} onToast={onToast} />)}
           {views.filter((n) => n.view.kind === "map").map((n) => (
             <MapSearch key={n.id} view={view} id={n.id} open={search === n.id} besideLayers={layered.includes(n)} onOpen={(o) => setSearch(o ? n.id : null)}
               onPick={(key) => {

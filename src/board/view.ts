@@ -5,18 +5,20 @@ import { shownStatus, type LiveClient, type LiveStatus, type QueryState } from "
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, worstStatus, type LiveEntry } from "./live";
 import { missingOf, type DataLayer, type LayerFeed } from "./kinds/geo/layer";
-import { kindOf, loadAllKinds, onKindLoaded } from "./kinds";
+import { kindOf, loadAllKinds, onKindLoaded, parseSpec } from "./kinds";
+import { defaultLayer, localFilterSchema, type MapSpec } from "./kinds/map.info";
 import { fitView } from "./kinds/fit";
 import type { DetailCard, NodeAction, SearchHit } from "./kinds/types";
 import { adoptLayer, edgeFlow, isExpanded, isMapNode, keepOneSource, layerInputsOf, nextViewSpot, outputsOf, queryIdsOf, queryNode, queryTitle, renameLayerSource, setExpanded, sourceOf, viewNode } from "./query";
 import { Feeds } from "./feed";
-import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type FilterSpec } from "./filter";
+import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type Condition, type FilterSpec } from "./filter";
 import { drawFilterNode } from "./filternode";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
 import { RestGuard } from "./rest";
-import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, type FlowMode, type FlowNeed } from "./flow";
+import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, PULSE_S, pulseDot, type FlowMode, type FlowNeed } from "./flow";
+import { legendRows, legendTarget, withSelection, writes, type LegendRow, type LegendTarget } from "./legend";
 import {
   CORNERS,
   SIDES,
@@ -60,6 +62,9 @@ import { planPlayback, type Playback, type PlayStep } from "../agent/playback";
 import type { PresenceHub } from "../agent/presence";
 import type { BasemapLayer } from "./basemap/layer";
 import type { Template } from "../platform/template";
+
+const NO_CONDITIONS: readonly Condition[] = [];
+const savedLegends = new WeakMap<object, readonly Condition[]>();
 
 export interface PerfStats {
   renders: number;
@@ -261,6 +266,11 @@ export class BoardView {
   /** A query is running, so its "Consultando… N s" text needs a frame each second. */
   private clockWanted = false;
   private clockTimer = 0;
+  /** The amber dot that runs from a map up to the filter its legend just wrote to. */
+  private legendPulse: { edges: { id: string; up: boolean }[]; at: number } | null = null;
+  /** The edges and filter node a hovered legend option writes to. */
+  private linkHot: { edges: Set<string>; node: string } | null = null;
+  private legendWrite: { filter: string; row: LegendRow; at: number } | null = null;
   private readonly rest = import.meta.env.DEV ? new RestGuard() : null;
   private frameDt = 0.016;
   private flowNeed: FlowNeed = "none";
@@ -1775,7 +1785,8 @@ export class BoardView {
       const r = this.screenRect(el.dataset.node!);
       const n = nodes[el.dataset.node!];
       const minK = Number(el.dataset.minK ?? READABLE_K);
-      const shown = !!r && !!n && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
+      const near = el.dataset.near === undefined || this.entries.get(el.dataset.node!)?.level === "near";
+      const shown = !!r && !!n && near && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
       el.style.visibility = shown ? "visible" : "hidden";
       if (!r || !n || !shown) continue;
       el.style.width = `${n.w}px`;
@@ -2177,6 +2188,19 @@ export class BoardView {
     }
   }
 
+  /** The ring of the filter node a hovered legend option writes to. */
+  private drawLinkRing(w: number, h: number, px: number) {
+    const { ctx } = this;
+    const gap = 3 * px;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-gap, -gap, w + gap * 2, h + gap * 2, 12 + gap);
+    ctx.strokeStyle = edgeInkHover();
+    ctx.lineWidth = 2 * px;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
     const { ctx, cam } = this;
     const note = n.kind === "note";
@@ -2200,6 +2224,7 @@ export class BoardView {
     }
     if (isFilterNode(n)) {
       this.drawFilter(n, w, h, px);
+      if (this.linkHot?.node === n.id) this.drawLinkRing(w, h, px);
       return;
     }
     if (n.id !== this.editingId) this.drawNote(n, w, h);
@@ -2208,6 +2233,132 @@ export class BoardView {
   private markBusy(id: string) {
     this.liveBusy = true;
     this.liveWhy.push(`node ${id}`);
+  }
+
+  /** Legend conditions map `n` saves for its own rows (`scope` null) or a layer. */
+  private savedLegend(n: BoardNode | undefined, scope: string | null): readonly Condition[] {
+    if (!isMapNode(n)) return NO_CONDITIONS;
+    const spec = n.view.spec as { filter?: unknown; layers?: { source?: unknown; filter?: unknown }[] };
+    const raw = scope === null ? spec.filter : spec.layers?.find((l) => l?.source === scope)?.filter;
+    if (raw === undefined) return NO_CONDITIONS;
+    let parsed = savedLegends.get(raw as object);
+    if (!parsed) {
+      const r = localFilterSchema.safeParse(raw);
+      parsed = r.success ? r.data : NO_CONDITIONS;
+      if (raw && typeof raw === "object") savedLegends.set(raw, parsed);
+    }
+    return parsed;
+  }
+
+  /** Legend conditions a map without a filter above applies now: this session's, else the saved ones. */
+  private localConditions(n: BoardNode, scope: string | null): readonly Condition[] {
+    return this.feeds.localOf(n.id, scope, this.savedLegend(n, scope));
+  }
+
+  /** The map's own legend conditions on its rows or a layer, while no filter node above takes them instead. */
+  private appliedLegend(doc: BoardDoc, n: BoardNode, scope: string | null): readonly Condition[] {
+    const saved = this.localConditions(n, scope);
+    return saved.length && legendTarget(doc, n.id, scope).kind === "local" ? saved : NO_CONDITIONS;
+  }
+
+  /** The legend rows of map `id`: its channels and facets, from the rows before the legend's own conditions. */
+  legendOf(id: string): LegendRow[] {
+    const doc = this.store.get();
+    const e = this.entries.get(id);
+    if (!isMapNode(doc.nodes[id]) || !e?.spec) return [];
+    const own = this.feeds.state(doc, id, this.live)?.reading;
+    const model = e.model as { layers?: DataLayer[] } | null;
+    const layers = (model?.layers ?? []).filter((l) => l.kind === "shapes").map((l) => ({ source: l.source, name: l.name, spec: l.spec, kind: l.cols.kind, reading: this.feeds.state(doc, l.source, this.live)?.reading }));
+    return legendRows(e.spec as MapSpec, own, layers);
+  }
+
+  /** Where a legend row writes and the conditions it reads there. */
+  legendState(id: string, row: LegendRow): { target: LegendTarget; conditions: readonly Condition[] } {
+    const doc = this.store.get();
+    const target = legendTarget(doc, id, row.scope);
+    if (target.kind === "filter") return { target, conditions: this.feeds.specOf(target.node).conditions };
+    return { target, conditions: this.localConditions(doc.nodes[id], row.scope) };
+  }
+
+  /**
+   * Chooses the options of a legend row: into the filter node above the map when there is one, otherwise into the
+   * map. In edit mode the choice is saved; in view mode it lasts for this session. False when the filter is full.
+   */
+  setLegend(id: string, row: LegendRow, selected: string[]): boolean {
+    const { target, conditions } = this.legendState(id, row);
+    const next = withSelection(conditions, row, selected, id);
+    if (!next) return false;
+    const edit = this.mode === "edit";
+    if (target.kind === "filter") {
+      const fid = target.node.id;
+      const spec: FilterSpec = { ...this.feeds.specOf(target.node), conditions: next };
+      if (edit) {
+        this.store.edit((d) => {
+          const f = d.nodes[fid];
+          if (f?.kind === "filter") f.spec = structuredClone(spec) as unknown as Record<string, unknown>;
+        });
+        this.feeds.reset(fid);
+      } else this.feeds.setSession(fid, spec);
+      if (!this.reduced && target.edges.length) this.legendPulse = { edges: target.edges, at: now() };
+      this.legendWrite = { filter: fid, row, at: now() };
+      this.invalidate();
+      return true;
+    }
+    if (!edit) {
+      this.feeds.setLocal(id, row.scope, next);
+      return true;
+    }
+    this.store.edit((d) => {
+      const node = d.nodes[id];
+      if (!isMapNode(node)) return;
+      const raw = node.view.spec as Record<string, unknown> & { layers?: { source?: unknown }[] };
+      let patch: Record<string, unknown>;
+      if (row.scope === null) patch = { filter: next };
+      else {
+        const layers = raw.layers ?? [];
+        const has = layers.some((l) => l?.source === row.scope);
+        patch = { layers: has ? layers.map((l) => (l?.source === row.scope ? { ...l, filter: next } : l)) : [...layers, { ...defaultLayer(row.scope), filter: next }] };
+      }
+      const r = parseSpec("map", { ...raw, ...patch });
+      if ("spec" in r) node.view = { kind: "map", spec: r.spec };
+    });
+    return true;
+  }
+
+  /** Whether condition `c` of filter `id` was just written by a map's legend, so its chip shows it arriving. */
+  legendArrived(id: string, c: Condition): boolean {
+    const w = this.legendWrite;
+    return !!w && w.filter === id && now() - w.at < 1.2 && writes(w.row, c);
+  }
+
+  /** Whether this session changed the legend of map `id`, or the filter it writes to, from the board's. */
+  legendOverridden(id: string): boolean {
+    const doc = this.store.get();
+    const n = doc.nodes[id];
+    if (this.feeds.localOverridden(id, (scope) => this.savedLegend(n, scope))) return true;
+    return this.legendOf(id).some((row) => {
+      const t = legendTarget(doc, id, row.scope);
+      return t.kind === "filter" && this.feeds.overridden(t.node);
+    });
+  }
+
+  /** Back to the board's legend and filter conditions of map `id`. */
+  resetLegend(id: string) {
+    const doc = this.store.get();
+    for (const row of this.legendOf(id)) {
+      const t = legendTarget(doc, id, row.scope);
+      if (t.kind === "filter") this.feeds.reset(t.node.id);
+    }
+    this.feeds.reset(id);
+  }
+
+  /** Highlights the edges and the filter node a legend row writes to while one of its options is hovered; null clears. */
+  hoverLegend(id: string, row: LegendRow | null) {
+    const t = row ? legendTarget(this.store.get(), id, row.scope) : null;
+    const next = t?.kind === "filter" ? { edges: new Set(t.edges.map((e) => e.id)), node: t.node.id } : null;
+    if (next?.node === this.linkHot?.node && next?.edges.size === this.linkHot?.edges.size) return;
+    this.linkHot = next;
+    this.invalidate();
   }
 
   /** The session's choice for a map layer, else its saved default. */
@@ -2251,7 +2402,9 @@ export class BoardView {
     const state = this.feeds.state(doc, n.id, this.live);
     const t = now();
     const layers = isMapNode(n) ? this.layerFeeds(n.id) : undefined;
-    const entry = syncEntry(this.entries.get(n.id), n, state?.reading, t, layers?.map(({ source: s, reading, visible, name }) => ({ source: s, reading, visible, name })));
+    const own = state?.reading && isMapNode(n) ? this.feeds.narrowed(n.id, null, state.reading, this.appliedLegend(doc, n, null)) : state?.reading;
+    const fed = layers?.map(({ source: s, reading, visible, name }) => ({ source: s, reading: reading && this.feeds.narrowed(n.id, s, reading, this.appliedLegend(doc, n, s)), visible, name }));
+    const entry = syncEntry(this.entries.get(n.id), n, own, t, fed);
     this.entries.set(n.id, entry);
     const a = this.anim.get(n.id);
     const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;
@@ -2433,6 +2586,10 @@ export class BoardView {
     ctx.lineCap = "round";
     for (const e of edges) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
     ctx.globalAlpha = 1;
+    if (this.legendPulse) {
+      if (t - this.legendPulse.at < PULSE_S) need = "burst";
+      else this.legendPulse = null;
+    }
     this.flowNeed = need;
   }
 
@@ -2461,20 +2618,31 @@ export class BoardView {
       return "burst";
     }
     this.strokeEdge(e.id, r, mode, glow, px);
+    this.drawPulse(e.id, r, t, px);
     let need: FlowNeed = glow > 0 ? "burst" : "none";
     if (feed && dots && enter >= 1) need = moreUrgent(need, drawDots(this.ctx, r, feed.reversed, mode, bursts, feed.phase, this.flowFrame));
     return need;
   }
 
+  /** The legend pulse on edge `id`: the edges from the map up share PULSE_S, one after another. */
+  private drawPulse(id: string, r: Route, t: number, px: number) {
+    const p = this.legendPulse;
+    const i = p ? p.edges.findIndex((e) => e.id === id) : -1;
+    if (!p || i < 0) return;
+    const k = ((t - p.at) / PULSE_S) * p.edges.length - i;
+    if (k >= 0 && k < 1) pulseDot(this.ctx, r, k, !p.edges[i].up, px, document.documentElement.dataset.theme === "night");
+  }
+
   private strokeEdge(id: string, r: Route, mode: FlowMode, glow: number, px: number) {
     const { ctx } = this;
     const selected = this.selectedEdges.has(id);
+    const linked = !!this.linkHot?.edges.has(id);
     let color = edgeInk();
     if (selected || glow > 0) color = THEME.accent;
-    else if (this.hoveredEdge === id) color = edgeInkHover();
+    else if (this.hoveredEdge === id || linked) color = edgeInkHover();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = (selected ? 2 : 1.5) * px;
+    ctx.lineWidth = (selected || linked ? 2 : 1.5) * px;
     if (mode === "dim") {
       DASH[0] = 4 * px;
       DASH[1] = 4 * px;

@@ -3,6 +3,7 @@ import { actionsSchema, formatsSchema } from "./actions";
 import { rulesSchema, stateMapSchema } from "./color";
 import { fieldsSchema } from "./fields";
 import type { KindInfo } from "./types";
+import { conditionSchema, MAX_CONDITIONS } from "../filter";
 
 export const BASEMAP_IDS = ["esquematico", "calles", "satelite", "satelite_calles", "claro", "oscuro", "segun_tema"] as const;
 export type BasemapId = (typeof BASEMAP_IDS)[number];
@@ -60,6 +61,35 @@ export const markerSchema = z
 
 export type MapMarker = z.output<typeof markerSchema>;
 
+/** Conditions a map's legend applies to its own rows or a layer when no filter node feeds them. */
+export const localFilterSchema = z.array(conditionSchema).max(MAX_CONDITIONS).default([]);
+
+export const FACET_GLYPHS = ["dot", "trip"] as const;
+
+/**
+ * A column the map does not draw but its legend offers as a control, such as `in_trip`. Each option lets
+ * through the rows whose cell is one of its `values` ("" for an empty cell); without options, a boolean
+ * column offers Sí and No and another column its values, when it has at most 8.
+ */
+export const facetSchema = z.strictObject({
+  column,
+  label: z.string().trim().min(1).max(40),
+  glyph: z.enum(FACET_GLYPHS).default("dot"),
+  options: z
+    .array(
+      z.strictObject({
+        label: z.string().trim().min(1).max(40),
+        values: z.array(z.string().max(200)).min(1).max(12),
+        color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().default(null),
+      }),
+    )
+    .max(12)
+    .nullable()
+    .default(null),
+});
+
+export type MapFacet = z.output<typeof facetSchema>;
+
 export const LAYER_KINDS = ["auto", "points", "shapes"] as const;
 export const MAX_LAYERS = 12;
 const optionalColumn = column.nullable().default(null);
@@ -91,6 +121,7 @@ export const layerSchema = z.strictObject({
   detail: z
     .strictObject({ columns: z.array(column).min(1).max(12).nullable().default(null), fields: fieldsSchema })
     .default({ columns: null, fields: [] }),
+  filter: localFilterSchema,
 });
 
 export type LayerSpec = z.output<typeof layerSchema>;
@@ -122,6 +153,8 @@ const spec = z.strictObject({
   formats: formatsSchema,
   actions: actionsSchema,
   detail: detailSchema,
+  facets: z.array(facetSchema).max(6).default([]),
+  filter: localFilterSchema,
   layers: z
     .array(layerSchema)
     .max(MAX_LAYERS)

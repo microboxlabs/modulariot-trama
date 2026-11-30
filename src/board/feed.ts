@@ -1,7 +1,7 @@
 import type { QueryState } from "../live/client";
 import { toNumber, type Reading } from "../live/data";
 import { isLive, isQueryNode, type BoardDoc, type BoardNode } from "./document";
-import { applyFilter, filterSpecOf, isFilterNode, type ColumnLabels, type FilterSpec, type StateOf } from "./filter";
+import { applyFilter, filterSpecOf, isFilterNode, type ColumnLabels, type Condition, type FilterSpec, type StateOf } from "./filter";
 import { givesStates, stateNames, stateOfRow, type StateSpec } from "./kinds/rows";
 import type { State } from "./kinds/color";
 import { filtersAbove, sourceOf, viewsOf } from "./query";
@@ -30,6 +30,9 @@ export class Feeds {
   private readonly memo = new Map<string, Memo>();
   private readonly states = new Map<string, { state: QueryState; reading: Reading; out: QueryState }>();
   private readonly listeners = new Set<() => void>();
+  /** Legend conditions of a map without a filter node above, for this session, by map id and layer source. */
+  private readonly local = new Map<string, Condition[]>();
+  private readonly localMemo = new Map<string, { input: Reading; conditions: readonly Condition[]; out: Reading }>();
   version = 0;
 
   subscribe = (fn: () => void) => {
@@ -62,10 +65,47 @@ export class Feeds {
   /** Back to the board's conditions for one node, or for all. */
   reset(id?: string) {
     if (id === undefined) {
-      if (!this.session.size) return;
+      if (!this.session.size && !this.local.size) return;
       this.session.clear();
-    } else if (!this.session.delete(id)) return;
+      this.local.clear();
+    } else {
+      const local = [...this.local.keys()].filter((k) => k.startsWith(`${id}\u0000`));
+      for (const k of local) this.local.delete(k);
+      if (!this.session.delete(id) && !local.length) return;
+    }
     this.changed();
+  }
+
+  /** The legend conditions map `mapId` applies to its own rows (`scope` null) or a layer: this session's, else `saved`. */
+  localOf(mapId: string, scope: string | null, saved: readonly Condition[]): readonly Condition[] {
+    return this.local.get(`${mapId}\u0000${scope ?? ""}`) ?? saved;
+  }
+
+  /** Applies legend conditions of a map for this session only. */
+  setLocal(mapId: string, scope: string | null, conditions: Condition[]) {
+    this.local.set(`${mapId}\u0000${scope ?? ""}`, conditions);
+    this.changed();
+  }
+
+  /** True while this session's legend conditions of map `mapId` differ from the saved ones. */
+  localOverridden(mapId: string, saved: (scope: string | null) => readonly Condition[]): boolean {
+    for (const [k, v] of this.local) {
+      if (!k.startsWith(`${mapId}\u0000`)) continue;
+      const scope = k.slice(mapId.length + 1) || null;
+      if (JSON.stringify(v) !== JSON.stringify(saved(scope))) return true;
+    }
+    return false;
+  }
+
+  /** `input` narrowed by a map's own legend conditions, the same object while neither changes. */
+  narrowed(mapId: string, scope: string | null, input: Reading, conditions: readonly Condition[]): Reading {
+    if (!conditions.length) return input;
+    const key = `${mapId}\u0000${scope ?? ""}`;
+    const m = this.localMemo.get(key);
+    if (m && m.input === input && (m.conditions === conditions || JSON.stringify(m.conditions) === JSON.stringify(conditions))) return m.out;
+    const out = applyFilter(input, { conditions: [...conditions], text: "" });
+    this.localMemo.set(key, { input, conditions, out });
+    return out;
   }
 
   /** The row states of the first view below a filter that maps rows to states. */
@@ -147,6 +187,11 @@ export class Feeds {
     for (const id of this.memo.keys()) if (!isFilterNode(doc.nodes[id])) this.memo.delete(id);
     for (const id of this.states.keys()) if (!doc.nodes[id]) this.states.delete(id);
     for (const id of this.session.keys()) if (!doc.nodes[id]) this.session.delete(id);
+    for (const k of [...this.local.keys(), ...this.localMemo.keys()]) {
+      if (doc.nodes[k.slice(0, k.indexOf("\u0000"))]) continue;
+      this.local.delete(k);
+      this.localMemo.delete(k);
+    }
   }
 }
 
