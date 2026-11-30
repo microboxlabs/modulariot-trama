@@ -88,7 +88,7 @@ function lastRun(d: Pick<QueryLook, "state" | "now" | "stale">): string[] {
 }
 
 function dot(ctx: CanvasRenderingContext2D, d: QueryLook, x: number, y: number, r: number): boolean {
-  const loading = !d.reduced && d.status === "cargando";
+  const loading = !d.reduced && d.status === "cargando" && !d.query?.paused;
   ctx.save();
   if (loading) ctx.globalAlpha *= 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(d.t * 5));
   ctx.beginPath();
