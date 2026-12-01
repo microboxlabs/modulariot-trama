@@ -22,6 +22,7 @@ import { AgentElsewhere, AgentStatus } from "./AgentStatus";
 import { PresenceHub, listenForPresence } from "../agent/presence";
 import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
+import { WINDOWS_CHROME, WindowControls } from "./WindowControls";
 import { BoardCanvas } from "./BoardCanvas";
 import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButton";
 import { EXPIRED, useAuth } from "../auth/useAuth";
@@ -62,6 +63,7 @@ const noSubscribe = () => () => {};
 const updater = new Updater(desktopBackend());
 let checkedAtStart = false;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const appClass = (desktop: boolean) => ["app", desktop && "desktop", WINDOWS_CHROME && "windows"].filter(Boolean).join(" ");
 const SHORTCUT_MODE = MAC ? "⇧⌘E" : "Ctrl+Mayús+E";
 const SHORTCUT_FULLSCREEN = MAC ? "⇧⌘F" : "Ctrl+Mayús+F";
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
@@ -193,8 +195,8 @@ function EmptyWorkspace({
     return () => { void subscription.then((unlisten) => unlisten?.()); };
   }, [desktop, onImportProject, fail]);
   return (
-    <div className={desktop ? "app desktop" : "app"}>
-      <header className="window-bar" data-tauri-drag-region />
+    <div className={appClass(desktop)}>
+      <header className="window-bar" data-tauri-drag-region>{WINDOWS_CHROME && <WindowControls />}</header>
       <aside className="side">
         <nav className="list">
           <div className="boards-heading">
@@ -1066,7 +1068,7 @@ function Workspace({
   };
 
   return (
-    <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
+    <div className={appClass(desktop)} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
       <header className="window-bar" data-tauri-drag-region>
         <button
           className="icon sidebar-toggle"
@@ -1081,6 +1083,7 @@ function Workspace({
             <path d="M7 3v12" />
           </svg>
         </button>
+        {WINDOWS_CHROME && <WindowControls />}
       </header>
       <aside
         ref={sidebar} id="sidebar" className="side" aria-label="Pizarras y cuenta"

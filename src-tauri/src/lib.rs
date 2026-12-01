@@ -6,6 +6,7 @@ mod board_assets;
 mod dashboard;
 pub mod dictation;
 mod live;
+#[cfg(not(windows))]
 mod menu;
 pub mod mcp;
 mod prefs;
@@ -16,15 +17,17 @@ mod secrets;
 mod sharing;
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_oauth::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
-        .menu(|app| menu::build(app))
-        .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
+        .plugin(tauri_plugin_process::init());
+    // Windows keeps its shortcuts in the webview; a native menu bar would sit above the app's own bar.
+    #[cfg(not(windows))]
+    let builder = builder.menu(|app| menu::build(app)).on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()));
+    let app = builder
         .manage(projects::OpenedProjectFiles::default())
         .setup(|app| {
             let data = projects::app_data()?;
