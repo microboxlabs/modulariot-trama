@@ -7,6 +7,7 @@ mod dashboard;
 pub mod dictation;
 mod live;
 mod menu;
+mod platform_http;
 pub mod mcp;
 mod prefs;
 mod project_bundle;
@@ -44,6 +45,9 @@ pub fn run() {
                 }
             }
             app.manage(reg);
+            if let Err(e) = platform_http::allow(app.handle()) {
+                eprintln!("Trama platform HTTP scope: {e}");
+            }
             app.manage(sessions::Sessions::default());
             app.manage(attachments::Attachments::default());
             app.manage(dashboard::Dashboard::default());
@@ -63,6 +67,9 @@ pub fn run() {
             secrets::session_read,
             secrets::session_write,
             secrets::session_delete,
+            secrets::refresh_token_read,
+            secrets::refresh_token_write,
+            secrets::refresh_token_delete,
             secrets::secret_store_kind,
             ai::ai_apps_detect,
             ai::ai_app_connect,
