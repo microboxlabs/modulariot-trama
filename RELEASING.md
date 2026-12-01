@@ -59,6 +59,22 @@ Without the Apple and updater secrets the workflow still builds. The artifact na
 | `TRAMA_UPDATE_ENDPOINT` | `https://trama.modulariot.com/downloads/latest.json` (in `tauri.conf.json`) | Where the app looks for `latest.json` |
 | `TRAMA_UPDATES_TARGET` | empty | Where the publish workflow copies the files: `server:https://trama.modulariot.com` or `github:<owner>/<repo>`. Empty means nothing is published |
 
+**Build settings**
+
+The job `macos` in `release-desktop.yml` sets these values in its `env`. They are public. Vite puts them in the bundle, and the Rust build reads `MIOT_OIDC_ISSUER`, `MIOT_OIDC_CLIENT_ID` and `MIOT_API_URL` to allow those hosts. The workflow fails when `MIOT_OIDC_ISSUER` or `MIOT_OIDC_CLIENT_ID` is empty.
+
+| Variable | Value |
+|---|---|
+| `MIOT_OIDC_ISSUER` | `https://auth0.microboxlabs.com/` |
+| `MIOT_OIDC_CLIENT_ID` | `XtCojMH2hxqLzI7hyNXsRfYueDXJJqCn` |
+| `MIOT_OIDC_CONNECTIONS` | `Google:google-oauth2,Microsoft:ModularIoT-Entra-ID,GitHub:github` |
+| `MIOT_OIDC_PASSWORDLESS` | `true` |
+| `MIOT_API_URL` | `https://api.modulariot.com` |
+| `MIOT_BASE_URL` | `https://modulariot.com` |
+| `TRAMA_PUBLIC_SHARING_URL` | `https://trama.modulariot.com` |
+
+To change one, edit the workflow and this table in the same PR. The variables are described in the README, section "Desktop sign-in".
+
 ## Milestones and issues
 
 Release notes come from the **issues** of a milestone, not from PRs. The owner's issue bot creates them: for each merged PR in a repository it observes, it opens an issue, puts it in the next patch milestone, links it to the PR (`## Reference` / `PR: <url>`) so the PR closes it, and adds the project. On the platform the milestones are `MIOT-X.Y.Z`.
