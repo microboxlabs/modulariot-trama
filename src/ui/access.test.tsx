@@ -29,7 +29,7 @@ describe("gate", () => {
 describe("access screen", () => {
   it("is one screen with providers, e-mail and password and a single Continuar", () => {
     const html = renderToStaticMarkup(<SignInScreen auth={auth(full)} />);
-    expect(html).toContain("Entra a Trama");
+    expect(html).toContain("Accede a Trama");
     expect(html).toContain("Continuar con Google");
     expect(html.match(/type="submit"[^>]*>Continuar</g)).toHaveLength(1);
     expect(html).toContain("Olvidé mi contraseña");

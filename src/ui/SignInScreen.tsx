@@ -9,7 +9,7 @@ import { ProviderLogo } from "./ProviderLogo";
 type View = "enter" | "reset" | "code";
 
 const TITLES: Record<View, string> = {
-  enter: "Entra a Trama",
+  enter: "Accede a Trama",
   reset: "Recupera tu contraseña",
   code: "Entra con un código",
 };
