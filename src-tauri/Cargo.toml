@@ -37,6 +37,8 @@ walkdir = "2"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tauri-plugin-updater = "=2.14.1"
 tauri-plugin-process = "=2.4.0"
+tauri-plugin-deep-link = "=2.6.3"
+tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
 
 [dev-dependencies]
 trama-server = { path = "crates/trama-server" }

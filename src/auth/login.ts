@@ -11,6 +11,7 @@ import {
   type Session,
 } from "./handoff";
 import type { AuthorizationServer } from "oauth4webapi";
+import { callbackChannel, type OnUrl } from "./appLink";
 import { authorizationUrl, discover, newPending, openLoopback, redeemCallback, refreshTokens, type Fetcher, type OidcConfig, type Tokens } from "./oidc";
 
 const TIMEOUT_MS = 180_000;
@@ -60,10 +61,8 @@ h1{font-size:18px;margin:0 0 6px}p{margin:0;color:#6b6b70}
 @media (prefers-color-scheme:dark){body{background:#111827;color:#f3f4f6}main{background:#1f2937;box-shadow:0 0 0 1px rgba(243,244,246,.08)}p{color:#9ca3af}}</style></head>
 <body><main><h1>Vuelve a ${BRAND.full}</h1><p>Ya puedes cerrar esta pestaña.</p></main></body></html>`;
 
-type OnUrl = (handler: (url: string) => void) => Promise<() => void>;
-
 /** Waits for the browser to reach the loopback server after `open` sends it to the login page. */
-async function awaitCallback(onUrl: OnUrl, open: () => Promise<void>, signal: AbortSignal): Promise<string> {
+export async function awaitCallback(onUrl: OnUrl, open: () => Promise<void>, signal: AbortSignal): Promise<string> {
   let unlisten = () => {};
   let timer = 0;
   try {
@@ -110,19 +109,24 @@ export const httpFetch = async (): Promise<Fetcher> => (await import("@tauri-app
 
 /** Desktop OIDC: discovery, the provider's login page in the system browser, the code redeemed natively. */
 export async function desktopOidcLogin(config: OidcConfig, signal: AbortSignal, connection?: string): Promise<Tokens> {
-  const [{ start, cancel, onUrl }, { openUrl }, fetcher] = await Promise.all([
-    import("@fabianlars/tauri-plugin-oauth"),
-    import("@tauri-apps/plugin-opener"),
-    httpFetch(),
-  ]);
+  const [{ invoke }, { openUrl }, fetcher] = await Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/plugin-opener"), httpFetch()]);
   const as = await discover(config, fetcher);
-  const { port, redirectUri } = await openLoopback(start, CALLBACK_PAGE);
+  const channel = await callbackChannel(
+    await invoke<string | null>("oidc_app_link"),
+    async () => {
+      const { start, cancel, onUrl } = await import("@fabianlars/tauri-plugin-oauth");
+      return { open: () => openLoopback(start, CALLBACK_PAGE), onUrl, cancel };
+    },
+    async () => (await import("@tauri-apps/plugin-deep-link")).onOpenUrl,
+  );
   try {
-    const pending = await newPending(redirectUri);
-    const callbackUrl = await awaitCallback(onUrl, () => openUrl(authorizationUrl(as, config, { ...pending, ...(connection && { connection }) }).toString()), signal);
-    return await redeemCallback(as, config, callbackUrl, pending, fetcher);
+    const pending = await newPending(channel.redirectUri);
+    const callbackUrl = await awaitCallback(channel.onUrl(pending.state), () => openUrl(authorizationUrl(as, config, { ...pending, ...(connection && { connection }) }).toString()), signal);
+    const tokens = await redeemCallback(as, config, callbackUrl, pending, fetcher);
+    import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().setFocus()).catch(() => {});
+    return tokens;
   } finally {
-    cancel(port).catch(() => {});
+    channel.close();
   }
 }
 
