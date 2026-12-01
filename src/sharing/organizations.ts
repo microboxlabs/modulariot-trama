@@ -35,6 +35,8 @@ export class Organizations {
   private account: string | null = null;
   private hint: string | null = null;
   private fetchedAt: number | null = null;
+  /** Created here and not yet in the server's list, which may be cached for a few minutes. */
+  private created: Organization[] = [];
   private state: OrganizationsState = { list: [], active: null };
   private readonly listeners = new Set<() => void>();
 
@@ -70,6 +72,7 @@ export class Organizations {
     this.account = account;
     this.hint = hint;
     this.fetchedAt = null;
+    this.created = [];
     if (!account) {
       this.set({ list: [], active: null });
       return;
@@ -82,16 +85,31 @@ export class Organizations {
     return !!this.account && (this.fetchedAt === null || this.now() - this.fetchedAt >= maxAgeMs);
   }
 
+  /** Whether a list from the server has arrived for this account. */
+  fetched = () => this.fetchedAt !== null;
+
   /** A fresh list from the server. Returns true when the active organisation changed. */
-  accept(list: readonly Organization[]): boolean {
+  accept(fresh: readonly Organization[]): boolean {
     if (!this.account) return false;
     this.fetchedAt = this.now();
+    this.created = this.created.filter((c) => !fresh.some((o) => o.slug === c.slug));
+    const list = [...fresh, ...this.created];
     const has = (slug: string | null) => !!slug && list.some((o) => o.slug === slug);
     let active = this.state.active;
     if (!has(active)) active = has(this.hint) ? this.hint : (list[0]?.slug ?? null);
     const changed = active !== this.state.active;
     this.set({ list: [...list], active });
     return changed;
+  }
+
+  /** An organisation the person just created: listed and active. */
+  include(org: Organization): boolean {
+    if (!this.account) return false;
+    this.fetchedAt = this.now();
+    this.created = [...this.created.filter((c) => c.slug !== org.slug), org];
+    this.storage.set(KEY + this.account, org.slug);
+    this.set({ list: [...this.state.list.filter((o) => o.slug !== org.slug), org], active: org.slug });
+    return true;
   }
 
   /** Makes `slug` the active organisation and remembers it for this account. */

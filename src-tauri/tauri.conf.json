@@ -43,6 +43,11 @@
     "createUpdaterArtifacts": false
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["com.microboxlabs.trama"]
+      }
+    },
     "updater": {
       "pubkey": "TRAMA_UPDATER_PUBLIC_KEY_PLACEHOLDER",
       "endpoints": [
