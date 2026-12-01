@@ -1,6 +1,5 @@
 export const BRAND = {
   product: "Trama",
-  full: "ModularIoT Trama",
   site: "https://modulariot.com",
 };
 
