@@ -90,9 +90,16 @@ function AccountSection({ auth }: { auth: Auth }) {
           <dd className="mono">{server}</dd>
         </dl>
         {state.status !== "pending" && (
-          <button className="signin inline" disabled={!configured} onClick={auth.signIn}>
-            Iniciar sesión
-          </button>
+          <div className="account-actions">
+            <button className="signin inline" disabled={!configured} onClick={auth.signIn}>
+              Iniciar sesión
+            </button>
+            {auth.canSignUp && (
+              <button className="secondary" onClick={auth.signUp}>
+                Crear cuenta
+              </button>
+            )}
+          </div>
         )}
       </>
     );

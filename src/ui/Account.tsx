@@ -40,7 +40,7 @@ interface Props {
 }
 
 export function Account({ auth, organizations, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
-  const { state, configured, signIn, cancel } = auth;
+  const { state, configured, canSignUp, signIn, signUp, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useCallback((refocus: boolean) => {
@@ -63,6 +63,7 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
           onSwitchOrganization={onSwitchOrganization}
           compact={compact}
           onSignIn={configured && state.status !== "loading" ? signIn : undefined}
+          onSignUp={canSignUp && state.status !== "loading" ? signUp : undefined}
           note={note}
           aiLabel={aiLabel}
           aiApp={aiApp}
@@ -103,6 +104,11 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
           onClick={signIn}
         >
           Iniciar sesión
+        </button>
+      )}
+      {!signedIn && !compact && canSignUp && (
+        <button className="link foot-signup" disabled={state.status === "loading"} onClick={signUp}>
+          Crear cuenta
         </button>
       )}
     </div>
@@ -147,6 +153,7 @@ interface MenuProps {
   onSwitchOrganization: (slug: string) => void;
   compact: boolean;
   onSignIn?: () => void;
+  onSignUp?: () => void;
   note?: string;
   aiLabel: string | null;
   aiApp: AppId | null;
@@ -184,7 +191,7 @@ function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: O
   );
 }
 
-function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
+function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, onSignUp, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"], .menu-search-input') ?? [])];
 
@@ -246,6 +253,7 @@ function UserMenu({ identity, organizations, onSwitchOrganization, compact, note
         <>
           {note && <div className="foot-note" role="status">{note}</div>}
           <button role="menuitem" className="menu-row" disabled={!onSignIn} onClick={onSignIn && run(onSignIn)}>Iniciar sesión</button>
+          {onSignUp && <button role="menuitem" className="menu-row" onClick={run(onSignUp)}>Crear cuenta</button>}
         </>
       )}
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("ia"))}>

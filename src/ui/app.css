@@ -244,6 +244,9 @@ button:focus-visible, input:focus-visible { outline: 0; box-shadow: 0 0 0 3px va
 .foot-trigger:not(.open) > svg:last-child { transform: rotate(180deg); }
 .side-foot.pending { flex-direction: row; align-items: center; padding: 12px 16px; }
 .side-foot .signin { margin: 0 0 2px; }
+.side-foot .foot-signup { align-self: center; margin: 0 0 2px; }
+.account-actions { display: flex; align-items: center; gap: 8px; }
+.account-actions .secondary { margin-top: 22px; }
 .side-foot .foot-note { margin: 0 0 2px; }
 
 .menu {

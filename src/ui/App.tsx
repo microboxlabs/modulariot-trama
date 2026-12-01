@@ -1374,7 +1374,7 @@ function Workspace({
 
         {sharedPane?.kind === "list" && (
           <SharedExplorer sharing={sharing} initial={sharedPane.scope} onOpen={(item, scope) => void openShared(item, scope)}
-            onSignIn={() => void auth.signIn()} onClose={() => setSharedPane(null)} />
+            onSignIn={() => void auth.signIn()} onSignUp={auth.canSignUp ? () => void auth.signUp() : undefined} onClose={() => setSharedPane(null)} />
         )}
         {sharedPane?.kind === "board" && sharing.api && (
           <div className="shared-pane">

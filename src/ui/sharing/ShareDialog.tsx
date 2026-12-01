@@ -469,6 +469,9 @@ function SignedOutMessage({ screen, auth, busy, dev, onDevSignIn }: Readonly<{
           {pending ? "Continúa en el navegador…" : "Iniciar sesión"}
         </button>
       )}
+      {auth.canSignUp && !pending && (
+        <button type="button" className="link" onClick={() => void auth.signUp()}>Crear cuenta</button>
+      )}
       {screen.dev && (
         <form className="share-dev" onSubmit={(e) => {
           e.preventDefault();
