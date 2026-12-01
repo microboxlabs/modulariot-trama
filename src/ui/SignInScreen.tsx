@@ -1,25 +1,17 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { OTPInput, REGEXP_ONLY_DIGITS } from "input-otp";
-import { looksLikeEmail, RESET_SENT } from "../auth/auth0";
+import { looksLikeEmail } from "../auth/auth0";
 import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
 import { openExternal } from "./external";
 import { TramaMark } from "./Logo";
 import { ProviderLogo } from "./ProviderLogo";
 
-type View = "enter" | "reset" | "code";
+export type AccessAuth = Pick<Auth, "state" | "form" | "federated" | "sendCode" | "withCode" | "signIn" | "cancel" | "confirmEmail" | "signOut">;
 
-const TITLES: Record<View, string> = {
-  enter: "Accede a Trama",
-  reset: "Recupera tu contraseña",
-  code: "Entra con un código",
-};
-
-export type AccessAuth = Pick<Auth, "state" | "form" | "federated" | "withPassword" | "resetPassword" | "sendCode" | "withCode" | "signIn" | "cancel" | "confirmEmail" | "signOut">;
-
-/** A full window with no close button: without a session there is no app behind it. */
 /** Digits in the code the provider e-mails. */
 export const CODE_LENGTH = 6;
+const SLOT_KEYS = Array.from({ length: CODE_LENGTH }, (_, i) => `digit-${i + 1}`);
 
 /** Module-level so the ref is stable and focuses only on mount. */
 export const focusOnMount = (el: HTMLElement | null) => el?.focus();
@@ -46,13 +38,12 @@ function Legal() {
   return <p className="access-legal">Al continuar aceptas los {link("terms", "Términos")} y la {link("privacy", "Política de privacidad")}.</p>;
 }
 
+/** A full window with no close button: without a session there is no app behind it. */
 export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
   const form = auth.form;
-  const [view, setView] = useState<View>("enter");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState("");
-  const [codeSent, setCodeSent] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -61,38 +52,52 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
   const note = !tried && auth.state.status === "signedOut" ? auth.state.note : undefined;
   const locked = busy || pending;
 
-  const go = (next: View) => {
-    setView(next);
-    setError("");
-    setNotice("");
-    setPassword("");
-  };
-
-  const run = (action: () => Promise<void>) => async (e?: FormEvent) => {
-    e?.preventDefault();
+  const run = async (action: () => Promise<void>) => {
     if (locked) return;
     setTried(true);
-    if (!looksLikeEmail(email)) {
-      setError("Escribe un correo válido.");
-      return;
-    }
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await action();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setPassword("");
       setBusy(false);
     }
   };
 
-  const emailField = (
-    <input className="dialog-input" type="email" name="email" autoComplete="email" aria-label="Correo" placeholder="Correo" ref={focusOnMount}
-      value={email} onChange={(e) => setEmail(e.target.value)} disabled={locked || (view === "code" && codeSent)} />
-  );
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    const to = email.trim();
+    if (!looksLikeEmail(to)) {
+      setTried(true);
+      setError("Escribe un correo válido.");
+      return;
+    }
+    void run(async () => {
+      await auth.sendCode(to);
+      setCode("");
+      setSentTo(to);
+    });
+  };
 
+  const enter = (to: string, value: string) => void run(() => auth.withCode(to, value));
+
+  const resend = (to: string) => void run(async () => {
+    await auth.sendCode(to);
+    setCode("");
+    setNotice("Te enviamos un código nuevo.");
+  });
+
+  const otherEmail = () => {
+    setSentTo(null);
+    setCode("");
+    setError("");
+    setNotice("");
+  };
+
+  let title = "Accede a Trama";
   let body: ReactNode;
   if (!form) {
     body = (
@@ -101,7 +106,24 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
         void auth.signIn();
       }}>Continuar</button>
     );
-  } else if (view === "enter") {
+  } else if (sentTo) {
+    title = "Revisa tu correo";
+    body = (
+      <form className="signin-form" onSubmit={(e) => {
+        e.preventDefault();
+        enter(sentTo, code);
+      }}>
+        <OTPInput name="code" maxLength={CODE_LENGTH} pattern={REGEXP_ONLY_DIGITS} inputMode="numeric" autoComplete="one-time-code" aria-label="Código"
+          value={code} onChange={setCode} disabled={locked} ref={focusOnMount} containerClassName="code-slots"
+          onComplete={(value: string) => enter(sentTo, value)}
+          render={({ slots }) => SLOT_KEYS.map((key, i) => (
+            <div key={key} className={slots[i].isActive ? "code-slot active" : "code-slot"}>{slots[i].char}{slots[i].hasFakeCaret && <span className="code-caret" />}</div>
+          ))} />
+        <p className="dialog-description signin-sent">Te enviamos un código a <strong>{sentTo}</strong>.</p>
+        <button type="submit" className="signin" disabled={locked || code.length !== CODE_LENGTH}>Entrar</button>
+      </form>
+    );
+  } else {
     const providers = form.connections.length > 0 && (
       <div className="signin-providers">
         {form.connections.map((c) => (
@@ -118,55 +140,22 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
     body = (
       <>
         {providers}
-        {providers && form.realm && <div className="signin-or"><span>o</span></div>}
-        {form.realm && (
-          <form className="signin-form" onSubmit={run(() => auth.withPassword(email, password))}>
-            {emailField}
-            <input className="dialog-input" type="password" name="password" autoComplete="current-password" aria-label="Contraseña" placeholder="Contraseña"
-              value={password} onChange={(e) => setPassword(e.target.value)} disabled={locked} />
-            <button type="submit" className="signin" disabled={locked || !email || !password}>Continuar</button>
+        {providers && form.code && <div className="signin-or"><span>o</span></div>}
+        {form.code && (
+          <form className="signin-form" noValidate onSubmit={send}>
+            <input className="dialog-input" type="email" name="email" autoComplete="email" aria-label="Correo" placeholder="Correo" ref={focusOnMount}
+              value={email} onChange={(e) => setEmail(e.target.value)} disabled={locked} />
+            <button type="submit" className="signin" disabled={locked || !email.trim()}>Continuar</button>
           </form>
         )}
       </>
-    );
-  } else if (view === "reset") {
-    body = (
-      <form className="signin-form" onSubmit={run(async () => {
-        await auth.resetPassword(email);
-        setNotice(RESET_SENT);
-      })}>
-        {emailField}
-        <button type="submit" className="signin" disabled={locked || !email}>Enviar enlace</button>
-      </form>
-    );
-  } else {
-    body = (
-      <form className="signin-form" onSubmit={run(async () => {
-        if (!codeSent) {
-          await auth.sendCode(email);
-          setCodeSent(true);
-          setNotice("Te enviamos un código. Escríbelo aquí.");
-        } else await auth.withCode(email, code);
-      })}>
-        {emailField}
-        {codeSent && (
-          <OTPInput name="code" maxLength={CODE_LENGTH} pattern={REGEXP_ONLY_DIGITS} inputMode="numeric" autoComplete="one-time-code" aria-label="Código"
-            value={code} onChange={setCode} disabled={locked} ref={focusOnMount} containerClassName="code-slots"
-            onComplete={(value: string) => void run(() => auth.withCode(email, value))()}
-            render={({ slots }) => slots.map((slot, i) => (
-              <div key={i} className={slot.isActive ? "code-slot active" : "code-slot"}>{slot.char}{slot.hasFakeCaret && <span className="code-caret" />}</div>
-            ))} />
-        )}
-        <button type="submit" className="signin" disabled={locked || !email || (codeSent && code.length !== CODE_LENGTH)}>{codeSent ? "Entrar" : "Enviar código"}</button>
-        {codeSent && <button type="button" className="link" disabled={locked} onClick={() => { setCodeSent(false); setCode(""); setNotice(""); }}>Enviar otro código</button>}
-      </form>
     );
   }
 
   const message = error || note;
   return (
-    <AccessFrame label={TITLES[view]}>
-      <h1>{TITLES[view]}</h1>
+    <AccessFrame label={title}>
+      <h1>{title}</h1>
       {body}
       {pending && (
         <output className="access-pending">
@@ -177,11 +166,10 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
       )}
       {notice && <output className="dialog-description signin-notice">{notice}</output>}
       {message && <p className="dialog-error signin-error" role="alert">{message}</p>}
-      {form && !pending && (
+      {form && sentTo && (
         <div className="signin-links">
-          {view === "enter" && form.realm && <button type="button" className="link" onClick={() => go("reset")}>Olvidé mi contraseña</button>}
-          {view === "enter" && form.code && <button type="button" className="link" onClick={() => go("code")}>Entrar con un código por correo</button>}
-          {view !== "enter" && <button type="button" className="link" onClick={() => go("enter")}>Volver</button>}
+          <button type="button" className="link" disabled={locked} onClick={() => resend(sentTo)}>Enviar otro código</button>
+          <button type="button" className="link" disabled={busy} onClick={otherEmail}>Usar otro correo</button>
         </div>
       )}
       <Legal />

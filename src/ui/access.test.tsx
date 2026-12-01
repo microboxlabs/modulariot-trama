@@ -9,8 +9,8 @@ import { SignInScreen, type AccessAuth } from "./SignInScreen";
 
 const noop = async () => {};
 const auth = (form: FormConfig | null, state: AuthState = { status: "signedOut" }) =>
-  ({ state, form, federated: noop, withPassword: noop, resetPassword: noop, sendCode: noop, withCode: noop, signIn: noop, cancel: () => {}, confirmEmail: noop, signOut: noop }) as AccessAuth;
-const full: FormConfig = { connections: [{ label: "Google", connection: "google-oauth2" }], realm: "Username-Password", code: false };
+  ({ state, form, federated: noop, sendCode: noop, withCode: noop, signIn: noop, cancel: () => {}, confirmEmail: noop, signOut: noop }) as AccessAuth;
+const full: FormConfig = { connections: [{ label: "Google", connection: "google-oauth2" }], code: true };
 
 describe("gate", () => {
   it("shows the splash only to a device that never had a session", () => {
@@ -48,15 +48,22 @@ describe("account foot", () => {
 });
 
 describe("access screen", () => {
-  it("is one screen with providers, e-mail and password and a single Continuar", () => {
+  it("is one screen with providers, the e-mail field and a single Continuar", () => {
     const html = renderToStaticMarkup(<SignInScreen auth={auth(full)} />);
     expect(html).toContain("Accede a Trama");
     expect(html).toContain("Continuar con Google");
+    expect(html).toContain('type="email"');
+    expect(html).toContain("signin-or");
     expect(html.match(/type="submit"[^>]*>Continuar</g)).toHaveLength(1);
-    expect(html).toContain("Olvidé mi contraseña");
-    expect(html).not.toMatch(/Crear cuenta|Iniciar sesión|Ya tengo cuenta/);
-    expect(html).not.toContain("código por correo");
-    expect(renderToStaticMarkup(<SignInScreen auth={auth({ ...full, code: true })} />)).toContain("Entrar con un código por correo");
+    expect(html).not.toMatch(/contraseña|código por correo/i);
+  });
+
+  it("shows only the providers without the e-mail code", () => {
+    const html = renderToStaticMarkup(<SignInScreen auth={auth({ ...full, code: false })} />);
+    expect(html).toContain("Continuar con Google");
+    expect(html).not.toContain('type="email"');
+    expect(html).not.toContain("signin-or");
+    expect(html).not.toContain('type="submit"');
   });
 
   it("links the terms and the privacy policy", () => {

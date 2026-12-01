@@ -13,7 +13,7 @@ import {
   httpFetch,
   providerOf,
 } from "./login";
-import { AuthFailure, codeSignIn, formConfig, needsVerification, passwordSignIn, requestPasswordReset, signInOrSignUp, signUp, startEmailCode, UNREACHABLE } from "./auth0";
+import { AuthFailure, codeSignIn, formConfig, needsVerification, startEmailCode, UNREACHABLE } from "./auth0";
 import { oidcConfig, renewAt, type OidcConfig, type Tokens } from "./oidc";
 import { afterRefusal, forgetIdentity, lastIdentity, NOT_ACCEPTED, rememberIdentity, renewWith, retryWhileOffline } from "./renewal";
 
@@ -215,26 +215,6 @@ export function useAuth() {
     return mode.config;
   }, [mode]);
 
-  const realmOrThrow = useCallback(() => {
-    if (!form?.realm) throw new AuthFailure("Esta compilación no permite entrar con correo y contraseña.");
-    return form.realm;
-  }, [form]);
-
-  /** E-mail and password: signs in, or creates the account first. Errors are AuthFailure with the message to show. */
-  const withPassword = useCallback(async (email: string, password: string) => {
-    const config = oidcConfigOrThrow();
-    const realm = realmOrThrow();
-    const signIn = async () => {
-      const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure(UNREACHABLE); });
-      await settle(await passwordSignIn(as, config, realm, email, password, fetcher));
-    };
-    await signInOrSignUp(signIn, async () => signUp(config, realm, email, password, await httpFetch()));
-  }, [oidcConfigOrThrow, realmOrThrow, settle]);
-
-  const resetPassword = useCallback(async (email: string) => {
-    await requestPasswordReset(oidcConfigOrThrow(), realmOrThrow(), email, await httpFetch());
-  }, [oidcConfigOrThrow, realmOrThrow]);
-
   const sendCode = useCallback(async (email: string) => {
     await startEmailCode(oidcConfigOrThrow(), email, await httpFetch());
   }, [oidcConfigOrThrow]);
@@ -276,8 +256,6 @@ export function useAuth() {
     configured: !!mode,
     form,
     federated,
-    withPassword,
-    resetPassword,
     sendCode,
     withCode,
     confirmEmail,
