@@ -32,6 +32,7 @@ export const ERRORS = {
   ticket_invalid: 401,
   forbidden: 403,
   not_member: 403,
+  email_unverified: 403,
   not_found: 404,
   already_shared: 409,
   not_live: 409,

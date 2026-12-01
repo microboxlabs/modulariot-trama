@@ -1,4 +1,5 @@
 // The person's first organisation (`POST /api/v1/me/organizations`) and the direct list of their organisations (`GET /api/v1/me/scopes`).
+import { NOT_ACCEPTED } from "../auth/renewal";
 import type { Organization } from "../sharing/contract";
 import type { PlatformClient } from "./client";
 
@@ -57,7 +58,7 @@ export function slugProblem(slug: string): string | null {
 
 const BY_STATUS: Record<number, string> = {
   400: "Revisa el nombre y el identificador.",
-  401: "Tu sesión venció. Inicia sesión de nuevo.",
+  401: NOT_ACCEPTED,
   403: "Confirma tu correo desde el mensaje que te enviamos y vuelve a intentarlo.",
   409: "Ese identificador ya está en uso, o ya tienes una organización.",
   429: "Hiciste muchos intentos seguidos. Espera un momento y vuelve a intentarlo.",

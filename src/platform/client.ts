@@ -6,7 +6,7 @@ export type Fetcher = typeof fetch;
 
 export interface PlatformAuth {
   token(): string | null;
-  /** New tokens after a 401; false when the session could not be renewed. */
+  /** Called on a 401: true when new tokens were obtained and a retry may succeed. */
   refresh(): Promise<boolean>;
   /** The platform refused the session because its e-mail is not confirmed. */
   unverified?(): void;
@@ -20,7 +20,7 @@ async function refusedUnverified(res: Response): Promise<boolean> {
 
 export interface PlatformClient {
   readonly base: string;
-  /** The answer as is, after one renewal and retry on 401. Throws when there is no session or no network. */
+  /** The answer as is, after one renewal and retry on 401; a second 401 is reported to `auth.refresh` without another retry. Throws when there is no session or no network. */
   send(method: "GET" | "POST", path: string, body?: unknown): Promise<Response>;
 }
 
@@ -45,7 +45,10 @@ export function platformClient(base: string, auth: PlatformAuth, fetcher: () => 
     base,
     async send(method, path, body) {
       let res = await once(method, path, body);
-      if (res.status === 401 && (await auth.refresh())) res = await once(method, path, body);
+      if (res.status === 401 && (await auth.refresh())) {
+        res = await once(method, path, body);
+        if (res.status === 401) await auth.refresh();
+      }
       if (auth.unverified && (await refusedUnverified(res))) auth.unverified();
       return res;
     },

@@ -154,10 +154,30 @@ pub struct Organization {
 enum Reply<T> {
     Ok(T),
     Forbidden,
+    /// `403` with a code that says the caller's e-mail is not confirmed.
+    Unverified,
 }
+
+/// Codes the platform answers when the signed-in e-mail is not confirmed.
+const UNVERIFIED_CODES: [&str; 2] = ["email_unverified", "email_not_verified"];
 
 pub fn unavailable() -> ApiError {
     ApiError::new("directory_unavailable", "No se pudo consultar la organización en ModularIoT. Intenta de nuevo en un momento.")
+}
+
+/// The body, or `None` when it is over `MAX_BODY` or the connection drops.
+async fn read_body(res: &mut reqwest::Response) -> Option<Vec<u8>> {
+    if res.content_length().is_some_and(|n| n > MAX_BODY as u64) {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.ok()? {
+        if body.len() + chunk.len() > MAX_BODY {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
 }
 
 fn key(who: &Identity, org: &str) -> Key {
@@ -234,25 +254,24 @@ impl Platform {
         })?;
         let status = res.status().as_u16();
         match status {
-            200 => {}
+            200 | 403 => {}
             401 => return Err(ApiError::unauthenticated()),
-            403 | 404 => return Ok(Reply::Forbidden),
+            404 => return Ok(Reply::Forbidden),
             _ => {
                 tracing::warn!(path, status, "platform answered an error");
                 return Err(unavailable());
             }
         }
-        if res.content_length().is_some_and(|n| n > MAX_BODY as u64) {
-            tracing::warn!(path, "platform answer too large");
-            return Err(unavailable());
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = res.chunk().await.map_err(|_| unavailable())? {
-            if body.len() + chunk.len() > MAX_BODY {
-                tracing::warn!(path, "platform answer too large");
-                return Err(unavailable());
+        let Some(body) = read_body(&mut res).await else {
+            if status == 403 {
+                return Ok(Reply::Forbidden);
             }
-            body.extend_from_slice(&chunk);
+            tracing::warn!(path, "platform answer too large or cut");
+            return Err(unavailable());
+        };
+        if status == 403 {
+            let unverified = serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| v["code"].as_str().is_some_and(|c| UNVERIFIED_CODES.contains(&c)));
+            return Ok(if unverified { Reply::Unverified } else { Reply::Forbidden });
         }
         serde_json::from_slice(&body).map(Reply::Ok).map_err(|e| {
             tracing::warn!(path, error = %e, "platform answer not understood");
@@ -271,7 +290,7 @@ impl Platform {
                 let teams = teams.into_iter().filter(|t| crate::auth::team_id(&t.id).as_deref() == Some(t.id.as_str())).take(crate::auth::MAX_TEAMS).collect();
                 Some(Membership { base_role, teams })
             }
-            Reply::Ok(_) | Reply::Forbidden => None,
+            Reply::Ok(_) | Reply::Forbidden | Reply::Unverified => None,
         };
         self.access.put(k, found.clone());
         Ok(found)
@@ -284,7 +303,7 @@ impl Platform {
         }
         let list = match self.get::<MembersDto>(who, &format!("/api/v1/orgs/{org}/team/members")).await? {
             Reply::Ok(m) => Arc::new(m.members),
-            Reply::Forbidden => return Err(unavailable()),
+            Reply::Forbidden | Reply::Unverified => return Err(unavailable()),
         };
         self.members.put(k, list.clone());
         Ok(list)
@@ -297,7 +316,7 @@ impl Platform {
         }
         let list = match self.get::<Vec<Team>>(who, &format!("/api/v1/orgs/{org}/team/teams")).await? {
             Reply::Ok(t) => Arc::new(t),
-            Reply::Forbidden => return Err(unavailable()),
+            Reply::Forbidden | Reply::Unverified => return Err(unavailable()),
         };
         self.teams.put(k, list.clone());
         Ok(list)
@@ -318,6 +337,7 @@ impl Platform {
                 })
                 .collect(),
             Reply::Forbidden => Vec::new(),
+            Reply::Unverified => return Err(ApiError::email_unverified()),
         };
         list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.slug.cmp(&b.slug)));
         let list = Arc::new(list);

@@ -976,6 +976,8 @@ struct FakeOrg {
 struct Fake {
     orgs: std::collections::BTreeMap<String, FakeOrg>,
     down: bool,
+    /// When set, `/me/scopes` answers `403` with this body.
+    scopes_refused: Option<Value>,
     calls: Vec<(String, String)>,
 }
 
@@ -1042,6 +1044,9 @@ async fn fake_platform() -> (String, FakeState) {
     };
     let scopes = |St(s): St<FakeState>, h: axum::http::HeaderMap| async move {
         fake_reply(&s, &h, "/me/scopes", |f, email| {
+            if let Some(body) = &f.scopes_refused {
+                return (403, body.clone());
+            }
             let list: Vec<Value> = f.orgs.iter().enumerate().filter(|(_, (_, o))| o.members.iter().any(|(e, _)| e == email)).map(|(i, (slug, o))| json!({
                 "organizationId": i + 1, "slug": slug, "displayName": o.name, "taxId": null, "role": "MEMBER", "isParent": true, "effectiveTaxIds": [], "modules": ["DASHBOARDS"] })).collect();
             (200, json!(list))
@@ -1275,6 +1280,16 @@ async fn organizations_and_boards_published_in_another_organisation() {
     assert_eq!(status, StatusCode::OK, "{orgs}");
     assert_eq!(orgs["items"], json!([{ "slug": "bodega-central", "name": "Bodega Central" }, { "slug": "planta-oeste", "name": "Planta Oeste" }]));
     assert_eq!(c.get("/api/organizations", None).await.0, StatusCode::UNAUTHORIZED);
+
+    let unconfirmed = iss.token("unconfirmed-o", Some("nueva4@example.com"), None);
+    fake.lock().unwrap().scopes_refused = Some(json!({ "error": "Email address is not verified", "code": "email_unverified" }));
+    let (status, refused) = c.get("/api/organizations", Some(&unconfirmed)).await;
+    assert_eq!((status, refused["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("email_unverified")), "{refused}");
+    let other = iss.token("other-o", Some("otra4@example.com"), None);
+    fake.lock().unwrap().scopes_refused = Some(json!({ "error": "Access denied", "code": "forbidden" }));
+    let (status, empty) = c.get("/api/organizations", Some(&other)).await;
+    assert_eq!((status, &empty["items"]), (StatusCode::OK, &json!([])), "other refusals still read as no organisations: {empty}");
+    fake.lock().unwrap().scopes_refused = None;
 
     let req = || publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()]);
     let (status, share) = c.org_post("/api/shares", &owner, "planta-oeste", req()).await;

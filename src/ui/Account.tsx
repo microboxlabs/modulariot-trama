@@ -55,8 +55,9 @@ export function Account({ auth, organizations, tier = null, onRefreshOrganizatio
   if (state.status === "pending") return <PendingFoot compact={compact} onCancel={cancel} />;
 
   const signedIn = state.status === "signedIn";
-  const note = state.status === "signedOut" ? state.note : undefined;
+  const note = state.status === "signedOut" || state.status === "signedIn" ? state.note : undefined;
   const orgName = signedIn ? withTier(organizationName(organizations, state.identity.organization), tier) : "";
+  const status = signedIn && state.offline ? `${orgName} · Sin conexión` : orgName;
 
   return (
     <div className={signedIn ? "side-foot account" : "side-foot signed-out"}>
@@ -97,7 +98,7 @@ export function Account({ auth, organizations, tier = null, onRefreshOrganizatio
           setOpen((v) => !v);
         }}
       >
-        <TriggerContent identity={signedIn ? state.identity : null} organization={orgName} compact={compact} />
+        <TriggerContent identity={signedIn ? state.identity : null} organization={status} compact={compact} />
         <ChevronIcon />
       </button>
       {!signedIn && !compact && (

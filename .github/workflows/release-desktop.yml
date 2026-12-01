@@ -25,6 +25,15 @@ jobs:
     name: Build macOS universal
     runs-on: macos-15
     timeout-minutes: 90
+    # Public sign-in and platform settings, read by Vite and by the Rust build (option_env!).
+    env:
+      MIOT_OIDC_ISSUER: https://auth0.microboxlabs.com/
+      MIOT_OIDC_CLIENT_ID: XtCojMH2hxqLzI7hyNXsRfYueDXJJqCn
+      MIOT_OIDC_CONNECTIONS: Google:google-oauth2,Microsoft:ModularIoT-Entra-ID,GitHub:github
+      MIOT_OIDC_PASSWORDLESS: "true"
+      MIOT_API_URL: https://api.modulariot.com
+      MIOT_BASE_URL: https://modulariot.com
+      TRAMA_PUBLIC_SHARING_URL: https://trama.modulariot.com
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +56,15 @@ jobs:
           workspaces: src-tauri
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Check the sign-in configuration
+        run: |
+          for name in MIOT_OIDC_ISSUER MIOT_OIDC_CLIENT_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error file=.github/workflows/release-desktop.yml::$name is empty. The app would have no sign-in (see RELEASING.md)."
+              exit 1
+            fi
+          done
 
       - name: Resolve version and notes
         id: meta

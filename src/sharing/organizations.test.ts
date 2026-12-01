@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BoardDoc } from "../board/document";
 import { elsewhereOf, screenOf } from "./dialog";
 import { Organizations, type KeyValue } from "./organizations";
@@ -70,6 +70,40 @@ function server(shares: Record<string, { id: string; organization: string }[]>) 
   }) as unknown as typeof fetch;
   return { calls, fetcher };
 }
+
+describe("organisations through the sharing server", () => {
+  const refusing = (status: number, body: unknown) =>
+    (async (url: string) => {
+      const path = url.replace("https://trama.example.com", "");
+      if (path === "/api/info") return new Response(JSON.stringify({ identity: "platform", devAuth: false, allowNetworks: [] }), { status: 200 });
+      if (path === "/api/organizations" || path === "/api/me") return new Response(JSON.stringify(body), { status });
+      return new Response("{}", { status: 404 });
+    }) as unknown as typeof fetch;
+
+  it("reports an unconfirmed e-mail instead of an empty list", async () => {
+    const unverified = vi.fn();
+    const s = new Sharing("https://trama.example.com", () => "t", false, refusing(403, { error: { code: "email_unverified", message: "Confirma tu correo" } }), new Organizations(memory()), { unverified });
+    s.organizations.setAccount("a", null);
+    await s.load();
+    expect(unverified).toHaveBeenCalledOnce();
+  });
+
+  it("does not read other refusals as an unconfirmed e-mail", async () => {
+    const unverified = vi.fn();
+    const s = new Sharing("https://trama.example.com", () => "t", false, refusing(403, { error: { code: "forbidden", message: "No" } }), new Organizations(memory()), { unverified });
+    s.organizations.setAccount("a", null);
+    await s.load();
+    expect(unverified).not.toHaveBeenCalled();
+  });
+
+  it("a 401 on a renewed session says the account could not be connected, without asking to sign in", async () => {
+    const renew = vi.fn(async () => true);
+    const s = new Sharing("https://trama.example.com", () => "t", false, refusing(401, { error: { code: "unauthenticated", message: "x" } }), new Organizations(memory()), { renew });
+    s.organizations.setAccount("a", null);
+    await s.load();
+    expect(s.get()).toMatchObject({ status: "signedOut", note: "No pudimos conectar tu cuenta con ModularIoT. Intenta de nuevo en unos minutos." });
+  });
+});
 
 describe("switching organisation", () => {
   it("reloads who the person is and bumps the lists, with the new organisation on every request", async () => {

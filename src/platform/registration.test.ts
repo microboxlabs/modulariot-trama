@@ -46,6 +46,13 @@ describe("platform client", () => {
     expect(other.auth.unverified).not.toHaveBeenCalled();
   });
 
+  it("reports a 401 on the renewed token without retrying again", async () => {
+    const { client, calls, auth } = fakeApi(() => json({}, 401), ["T-1", "T-2"]);
+    expect((await client.send("GET", "/x")).status).toBe(401);
+    expect(calls).toHaveLength(2);
+    expect(auth.refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("returns the 401 when the session cannot be renewed", async () => {
     const { client, calls } = fakeApi(() => json({}, 401), ["T-1"]);
     expect((await client.send("GET", "/x")).status).toBe(401);
@@ -84,6 +91,7 @@ describe("organisation form", () => {
     expect(createErrorMessage(400, "name_invalid")).toMatch(/hasta 255/);
     expect(createErrorMessage(409, "slug_taken")).toMatch(/ya está en uso\. Prueba/);
     expect(createErrorMessage(409, "self_service_organization_exists")).toMatch(/Ya creaste una organización/);
+    expect(createErrorMessage(401, null)).toBe("No pudimos conectar tu cuenta con ModularIoT. Intenta de nuevo en unos minutos.");
     expect(createErrorMessage(403, "email_unverified")).toMatch(/Confirma tu correo desde el mensaje que te enviamos/);
     expect(createErrorMessage(403, "user_token_required")).toMatch(/Inicia sesión con tu cuenta/);
     expect(createErrorMessage(403, "user_disabled")).toMatch(/desactivado/);
