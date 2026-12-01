@@ -2,7 +2,7 @@
   "app": {
     "windows": [
       {
-        "title": "ModularIoT Trama",
+        "title": "Trama",
         "width": 1320,
         "height": 840,
         "minWidth": 900,

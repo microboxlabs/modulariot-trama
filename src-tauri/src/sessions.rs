@@ -692,11 +692,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_hooks_run_without_a_shell_and_the_status_line_needs_no_quoting() {
-        let exe = Path::new(r"C:\Program Files\ModularIoT Trama\trama.exe");
+        let exe = Path::new(r"C:\Program Files\Trama\trama.exe");
         let s = claude_settings(exe, Path::new(r"C:\Users\a b\events.jsonl"));
         for e in HOOK_EVENTS {
             let hook = &s["hooks"][e][0]["hooks"][0];
-            assert_eq!(hook["command"], r"C:\Program Files\ModularIoT Trama\trama.exe");
+            assert_eq!(hook["command"], r"C:\Program Files\Trama\trama.exe");
             assert_eq!(hook["args"], json!(["hook", e, r"C:\Users\a b\events.jsonl"]));
         }
         assert_eq!(s["statusLine"]["command"], "trama statusline");
