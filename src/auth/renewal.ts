@@ -1,6 +1,7 @@
 // Renewing the OIDC session, and what a refused or failed renewal means for the person.
 import { decodeJwt } from "jose";
 import * as oauth from "oauth4webapi";
+import { browserStorage, type KeyValue } from "../sharing/organizations";
 import type { Identity } from "./handoff";
 import type { RefreshStore } from "./login";
 import type { Tokens } from "./oidc";
@@ -52,37 +53,40 @@ export async function renewWith(refreshStore: RefreshStore, refresh: (refreshTok
 }
 
 const LAST_IDENTITY = "trama:last-identity";
+const FIELD_MAX = 320;
 
-/** Name, e-mail, subject and organisation of the last session, for working offline. No token. */
-export function rememberIdentity(identity: Identity): void {
-  const { subject, name, email, organization } = identity;
-  try {
-    localStorage.setItem(LAST_IDENTITY, JSON.stringify({ subject, name, email, organization }));
-  } catch {
-    // offline work then needs a sign-in first
-  }
+/** A printable string of at most `FIELD_MAX` characters, or undefined. */
+function field(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const clean = v.replace(/\p{Cc}/gu, "").trim().slice(0, FIELD_MAX);
+  return clean || undefined;
 }
 
-export function lastIdentity(): Identity | null {
+function identityFields(v: Partial<Record<keyof Identity, unknown>>): Identity | null {
+  const name = field(v.name);
+  if (!name) return null;
+  const subject = field(v.subject);
+  const email = field(v.email);
+  const organization = field(v.organization);
+  return { name, ...(subject && { subject }), ...(email && { email }), ...(organization && { organization }) };
+}
+
+/** Name, e-mail, subject and organisation of the last session, for working offline. No token. */
+export function rememberIdentity(identity: Identity, storage: KeyValue = browserStorage): void {
+  const kept = identityFields(identity);
+  storage.set(LAST_IDENTITY, kept ? JSON.stringify(kept) : "");
+}
+
+export function lastIdentity(storage: KeyValue = browserStorage): Identity | null {
   try {
-    const v = JSON.parse(localStorage.getItem(LAST_IDENTITY) ?? "null") as Partial<Identity> | null;
-    if (!v || typeof v.name !== "string") return null;
-    const str = (x: unknown) => (typeof x === "string" ? x : undefined);
-    const subject = str(v.subject);
-    const email = str(v.email);
-    const organization = str(v.organization);
-    return { name: v.name, ...(subject && { subject }), ...(email && { email }), ...(organization && { organization }) };
+    return identityFields(JSON.parse(storage.get(LAST_IDENTITY) || "null") ?? {});
   } catch {
     return null;
   }
 }
 
-export function forgetIdentity(): void {
-  try {
-    localStorage.removeItem(LAST_IDENTITY);
-  } catch {
-    // nothing kept
-  }
+export function forgetIdentity(storage: KeyValue = browserStorage): void {
+  storage.set(LAST_IDENTITY, "");
 }
 
 /** Calls `retry` when the network comes back and every `every` ms; returns the cleanup. */

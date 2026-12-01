@@ -96,6 +96,13 @@ describe("offline", () => {
     expect(lastIdentity()).toBeNull();
   });
 
+  it("keeps only short printable text", () => {
+    rememberIdentity({ name: "Ana\u0000\n", email: "x".repeat(400) });
+    expect(lastIdentity()).toEqual({ name: "Ana", email: "x".repeat(320) });
+    rememberIdentity({ name: " " });
+    expect(lastIdentity()).toBeNull();
+  });
+
   it("tries again when the network comes back and every interval, until cleaned up", () => {
     vi.useFakeTimers();
     const target = new EventTarget();
