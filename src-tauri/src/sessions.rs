@@ -728,8 +728,8 @@ mod tests {
         assert!(cwd.to_string_lossy().starts_with(r"\\?\"), "{}", cwd.display());
         let out = root.path().join("out.json");
         let shim = bin.join("tool.cmd");
-        let script = "require('fs').writeFileSync(process.env.TRAMA_TEST_OUT, JSON.stringify({cwd: process.cwd(), args: process.argv.slice(1)}))";
-        std::fs::write(&shim, format!("@\"{}\" -e \"{script}\" %*\r\n", node.display())).unwrap();
+        let script = "const a = process.argv.slice(1); if (a[0] === '--') a.shift(); require('fs').writeFileSync(process.env.TRAMA_TEST_OUT, JSON.stringify({cwd: process.cwd(), args: a}))";
+        std::fs::write(&shim, format!("@\"{}\" -e \"{script}\" -- %*\r\n", node.display())).unwrap();
         let args: Vec<String> = vec!["--settings".into(), r"C:\Users\a b\claude-settings.json".into(), r#"say "hi" & <ok> | ^x"#.into(), "Trama · 50% %PATH%".into(), r"C:\trailing\".into()];
         let mut cmd = pty_command(&Launch { program: shim, args: args.clone() }, &cwd).unwrap();
         cmd.env("TRAMA_TEST_OUT", &out);
