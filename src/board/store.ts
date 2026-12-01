@@ -29,9 +29,15 @@ export class BoardStore {
   private redoStack: Change[] = [];
   private listeners = new Set<Listener>();
   private editsPaused = false;
+  private guard: ((before: BoardDoc, after: BoardDoc) => boolean) | null = null;
 
   constructor(doc: BoardDoc) {
     this.doc = doc;
+  }
+
+  /** `allow` false drops the edit; undo and redo are not checked. */
+  setGuard(allow: ((before: BoardDoc, after: BoardDoc) => boolean) | null) {
+    this.guard = allow;
   }
 
   get = (): BoardDoc => this.doc;
@@ -62,6 +68,7 @@ export class BoardStore {
       pruneLayers(d);
     });
     if (patches.length === 0) return patches;
+    if (this.guard && !this.guard(this.doc, next)) return [];
     this.doc = next;
     this.undoStack.push({ patches, inverse, origin });
     this.redoStack = [];

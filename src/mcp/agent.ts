@@ -1,6 +1,8 @@
 import { produce } from "immer";
 import { platformConfigured } from "../platform/config";
-import { emptyBoard, isLive, isQueryNode, summarize, type BoardDoc, type BoardNode, type BoardQuery, type BoardSummary, type QueryKind } from "../board/document";
+import { boardsRefusal, editRefusal, refreshFloor, type Refusal } from "../platform/limits";
+import { TIER_LABEL, type Plan as OrgPlan } from "../platform/plan";
+import { emptyBoard, isLive, isQueryNode, MIN_REFRESH_S, summarize, type BoardDoc, type BoardNode, type BoardQuery, type BoardSummary, type QueryKind } from "../board/document";
 import { queryTitle, sourceOf, viewsOf } from "../board/query";
 import { boardFeed } from "../board/feed";
 import { conditionText, filterSpecOf, isActive, isFilterNode } from "../board/filter";
@@ -9,7 +11,7 @@ import { shownStatus, type QueryState } from "../live/client";
 import { snapshot } from "../board/paint";
 import type { BoardStore } from "../board/store";
 import { agentName } from "./activity";
-import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan } from "./patch";
+import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan, type RefreshFloor } from "./patch";
 
 export interface Call {
   tool: string;
@@ -60,6 +62,10 @@ export interface AgentHost {
   liveRead(query: BoardQuery): Promise<QueryState | null>;
   /** The board's share on the sharing server, null when not shared or when sharing is unavailable. Read-only. */
   shareStatus?(boardId: string): Promise<ShareStatus | null>;
+  /** The active organisation's plan in force; null when unknown, which limits nothing. */
+  plan?(): OrgPlan | null;
+  /** Boards on this computer that are not archived, in every project. */
+  boardCount?(): Promise<number>;
 }
 
 export interface ShareStatus {
@@ -129,6 +135,25 @@ function title(args: Record<string, unknown>): string {
   if (!t || t.length > MAX_TITLE) throw new ToolError(fail("invalid_arguments", `title must be 1 to ${MAX_TITLE} characters.`));
   return t;
 }
+
+const LIMIT_TEXT: Record<string, (n: number) => string> = {
+  boards: (n) => `${n} boards on this computer`,
+  nodesPerBoard: (n) => `${n} data (query) nodes per board`,
+};
+
+/** Names the limit and the plan of the active organization only. */
+const limitError = (r: Refusal) => {
+  const plan = TIER_LABEL[r.tier];
+  const what = LIMIT_TEXT[r.limit]?.(r.allowed) ?? `${r.allowed} ${r.limit}`;
+  return new ToolError(
+    fail("plan_limit", `The ${plan} plan of the active organization allows ${what}. Nothing was changed and existing content stays as it is. Ask the person to open Tu plan in Trama to upgrade.`, { limit: r.limit, allowed: r.allowed, plan }),
+  );
+};
+
+const floorOf = (plan: OrgPlan | null): RefreshFloor | null => {
+  const seconds = refreshFloor(plan);
+  return plan && seconds > MIN_REFRESH_S ? { seconds, plan: TIER_LABEL[plan.tier] } : null;
+};
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -232,7 +257,10 @@ export class AgentDispatcher {
         return { revision: revision(doc), open: this.host.current()?.get().id === id, board: { id, title, nodes, edges, frames, queries, updatedAt } };
       }
       case "board_create": {
-        const store = await this.host.show(emptyBoard(title(args)));
+        const name = title(args);
+        const refused = boardsRefusal(this.host.plan?.() ?? null, (await this.host.boardCount?.()) ?? 0);
+        if (refused) throw limitError(refused);
+        const store = await this.host.show(emptyBoard(name));
         const doc = store.get();
         this.host.onEdit({ agent, boardId: doc.id, summary: `Creó «${doc.title}»`, touched: [] });
         return { boardId: doc.id, title: doc.title, revision: revision(doc), open: true };
@@ -370,7 +398,8 @@ export class AgentDispatcher {
     const expected = expectedRevision(args);
     const doc = await this.read(id);
     checkRevision(doc, expected);
-    const planned = planPatch(doc, args.ops, undefined, await this.catalog());
+    const orgPlan = this.host.plan?.() ?? null;
+    const planned = planPatch(doc, args.ops, undefined, await this.catalog(), floorOf(orgPlan));
     if ("problems" in planned) {
       throw new ToolError(
         fail("invalid_patch", `${planned.problems.length} invalid operation(s); nothing was applied.`, { problems: planned.problems }),
@@ -379,14 +408,15 @@ export class AgentDispatcher {
     const { plan } = planned;
     const given = typeof args.summary === "string" ? args.summary.trim().slice(0, 140) : "";
     const summary = given || describe(plan);
+    let after = produce(doc, (d) => applyPlan(d, plan));
+    const refused = editRefusal(orgPlan, doc, after);
+    if (refused) throw limitError(refused);
     const live = this.host.current();
-    let after: BoardDoc;
     const shown = live?.get().id === id;
     if (shown) {
       live!.edit((d) => applyPlan(d, plan), { agent, summary });
       after = live!.get();
     } else {
-      after = produce(doc, (d) => applyPlan(d, plan));
       await this.host.save({ ...after, updatedAt: new Date().toISOString() });
     }
     const playback = shown ? { before: doc, order: planOrder(plan, after) } : undefined;

@@ -1,4 +1,4 @@
-// The Trama plan of the active organisation (`GET /api/v1/orgs/{slug}/products/trama/plan`). Nothing enforces it yet.
+// The Trama plan of the active organisation (`GET /api/v1/orgs/{slug}/products/trama/plan`). `limits.ts` applies it.
 import { orgPath, type PlatformClient } from "./client";
 
 export const TIERS = ["FREE", "STANDARD", "MAX", "ENTERPRISE"] as const;

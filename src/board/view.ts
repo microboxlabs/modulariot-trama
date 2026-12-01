@@ -1586,12 +1586,13 @@ export class BoardView {
 
   private insertClip(clip: Clip, offset: number) {
     let added: Clip = { nodes: [], edges: [], queries: {} };
-    this.store.edit((d) => {
+    const done = this.store.edit((d) => {
       added = instantiate(clip, offset, offset, topZ(d), d);
       Object.assign(d.queries, added.queries);
       for (const n of added.nodes) d.nodes[n.id] = n;
       for (const e of added.edges) d.edges[e.id] = e;
     });
+    if (!done.length) return;
     this.selectOnly(added.nodes.map((n) => n.id));
     this.invalidate();
   }

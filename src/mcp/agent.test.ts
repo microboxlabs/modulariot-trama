@@ -3,6 +3,7 @@ import { emptyBoard, summarize, type BoardDoc } from "../board/document";
 import { BoardStore } from "../board/store";
 import { AgentDispatcher, describe as describeStep, type AgentEdit, type AgentHost, type Reply } from "./agent";
 import { planPatch, revision } from "./patch";
+import { parsePlan } from "../platform/plan";
 
 function fakeHost() {
   const disk = new Map<string, BoardDoc>();
@@ -258,5 +259,52 @@ describe("queries and live nodes through the dispatcher", () => {
     expect(code(await call("live_node_read", { boardId, nodeId: "n_nope" }))).toBe("node_not_found");
     const got = ok(await call("board_get", { boardId }));
     expect(Object.keys((got.board as { queries: object }).queries)).toHaveLength(1);
+  });
+});
+
+describe("plan limits through MCP", () => {
+  const FREE = parsePlan({ tier: "FREE", limits: { boards: 2, nodesPerBoard: 2, minRefreshSeconds: 60 } });
+  const dataNode = (ref: string) => [
+    { op: "add_query", ref: `q${ref}`, connectionId: "c1", statement: "select 1" },
+    { op: "add_node", ref: `n${ref}`, kind: "query", x: 0, y: 0, queryId: `q${ref}` },
+  ];
+
+  function limited(boards: number) {
+    const fake = fakeHost();
+    const d = new AgentDispatcher({ ...fake.host, plan: () => FREE, boardCount: async () => boards });
+    const call = (tool: string, args: Record<string, unknown>) => d.handle({ tool, args, client: "claude-code" });
+    return { ...fake, call };
+  }
+
+  it("refuses board_create at the board limit with the limit and the plan, and creates nothing", async () => {
+    const { call, disk } = limited(2);
+    const r = await call("board_create", { title: "Otra" });
+    expect(r).toEqual({ error: expect.objectContaining({ code: "plan_limit", limit: "boards", allowed: 2, plan: "Free" }) });
+    expect("error" in r && r.error.message).toMatch(/Free plan of the active organization allows 2 boards/);
+    expect(JSON.stringify(r)).not.toMatch(/norte|sur|org:/);
+    expect(disk.size).toBe(0);
+    expect(code(await limited(1).call("board_create", { title: "Una" }))).toBe("ok");
+  });
+
+  it("refuses a patch that adds data nodes over the limit and leaves the board as it was", async () => {
+    const { call, shown } = limited(0);
+    const created = ok(await call("board_create", { title: "Flota" }));
+    const boardId = created.boardId as string;
+    const two = ok(await call("board_patch", { boardId, ifMatch: created.revision, ops: [...dataNode("a"), ...dataNode("b")] }));
+    const before = shown()!.get();
+    const r = await call("board_patch", { boardId, ifMatch: two.revision, ops: [...dataNode("c"), { op: "add_node", ref: "t", x: 0, y: 0, text: "nota" }] });
+    expect(r).toEqual({ error: expect.objectContaining({ code: "plan_limit", limit: "nodesPerBoard", allowed: 2, plan: "Free" }) });
+    expect(shown()!.get()).toBe(before);
+    expect(code(await call("board_patch", { boardId, ifMatch: two.revision, ops: [{ op: "add_node", ref: "t", x: 0, y: 0, text: "nota" }] }))).toBe("ok");
+  });
+
+  it("holds new queries to the plan's refresh floor", async () => {
+    const { call, shown } = limited(0);
+    const created = ok(await call("board_create", { title: "Flota" }));
+    const boardId = created.boardId as string;
+    const fast = await call("board_patch", { boardId, ifMatch: created.revision, ops: [{ ...dataNode("a")[0], everySeconds: 10 }, dataNode("a")[1]] });
+    expect(fast).toEqual({ error: expect.objectContaining({ code: "invalid_patch", problems: expect.arrayContaining([expect.objectContaining({ code: "plan_limit", index: 0 })]) }) });
+    ok(await call("board_patch", { boardId, ifMatch: created.revision, ops: dataNode("a") }));
+    expect(Object.values(shown()!.get().queries)[0].refresh.everySeconds).toBe(60);
   });
 });
