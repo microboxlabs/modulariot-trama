@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { OTPInput, REGEXP_ONLY_DIGITS } from "input-otp";
 import { looksLikeEmail, RESET_SENT } from "../auth/auth0";
 import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
@@ -17,6 +18,9 @@ const TITLES: Record<View, string> = {
 export type AccessAuth = Pick<Auth, "state" | "form" | "federated" | "withPassword" | "resetPassword" | "sendCode" | "withCode" | "signIn" | "cancel" | "confirmEmail" | "signOut">;
 
 /** A full window with no close button: without a session there is no app behind it. */
+/** Digits in the code the provider e-mails. */
+export const CODE_LENGTH = 6;
+
 /** Module-level so the ref is stable and focuses only on mount. */
 export const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
@@ -64,8 +68,8 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
     setPassword("");
   };
 
-  const run = (action: () => Promise<void>) => async (e: FormEvent) => {
-    e.preventDefault();
+  const run = (action: () => Promise<void>) => async (e?: FormEvent) => {
+    e?.preventDefault();
     if (locked) return;
     setTried(true);
     if (!looksLikeEmail(email)) {
@@ -146,10 +150,14 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
       })}>
         {emailField}
         {codeSent && (
-          <input className="dialog-input" name="code" inputMode="numeric" autoComplete="one-time-code" aria-label="Código" placeholder="Código"
-            value={code} onChange={(e) => setCode(e.target.value)} disabled={locked} />
+          <OTPInput name="code" maxLength={CODE_LENGTH} pattern={REGEXP_ONLY_DIGITS} inputMode="numeric" autoComplete="one-time-code" aria-label="Código"
+            value={code} onChange={setCode} disabled={locked} ref={focusOnMount} containerClassName="code-slots"
+            onComplete={(value: string) => void run(() => auth.withCode(email, value))()}
+            render={({ slots }) => slots.map((slot, i) => (
+              <div key={i} className={slot.isActive ? "code-slot active" : "code-slot"}>{slot.char}{slot.hasFakeCaret && <span className="code-caret" />}</div>
+            ))} />
         )}
-        <button type="submit" className="signin" disabled={locked || !email || (codeSent && !code.trim())}>{codeSent ? "Entrar" : "Enviar código"}</button>
+        <button type="submit" className="signin" disabled={locked || !email || (codeSent && code.length !== CODE_LENGTH)}>{codeSent ? "Entrar" : "Enviar código"}</button>
         {codeSent && <button type="button" className="link" disabled={locked} onClick={() => { setCodeSent(false); setCode(""); setNotice(""); }}>Enviar otro código</button>}
       </form>
     );
