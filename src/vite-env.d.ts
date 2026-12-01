@@ -7,6 +7,7 @@ interface ImportMetaEnv {
   readonly MIOT_OIDC_CLIENT_ID?: string;
   readonly MIOT_OIDC_CONNECTIONS?: string;
   readonly MIOT_OIDC_PASSWORDLESS?: string;
+  readonly MIOT_PLAN_URL?: string;
   readonly VITE_MAPBOX_TOKEN?: string;
   readonly TRAMA_PUBLIC_SHARING_URL?: string;
 }

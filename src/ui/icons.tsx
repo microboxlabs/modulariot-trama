@@ -69,6 +69,13 @@ export const UserIcon = () => (
   </svg>
 );
 
+export const GaugeIcon = () => (
+  <svg {...line}>
+    <path d="M2.6 11.5a5.6 5.6 0 1 1 10.8 0" />
+    <path d="m8 9.6 2.6-3" />
+  </svg>
+);
+
 export const InfoIcon = () => (
   <svg {...line}>
     <circle cx="8" cy="8" r="6" />

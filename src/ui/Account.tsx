@@ -5,7 +5,7 @@ import type { Organization } from "../sharing/contract";
 import type { OrganizationsState } from "../sharing/organizations";
 import { AppMark } from "./AppMark";
 import { PlugIcon } from "./Connections";
-import { ChevronIcon, DownloadIcon, GearIcon, KeyboardIcon, NewsIcon, SearchIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
+import { ChevronIcon, DownloadIcon, GaugeIcon, GearIcon, KeyboardIcon, NewsIcon, SearchIcon, SignOutIcon, SparkIcon, UserIcon } from "./icons";
 import type { SettingsSection } from "./Settings";
 
 function initials(name: string) {
@@ -32,6 +32,8 @@ interface Props {
   organizations: OrganizationsState;
   /** The active organisation's plan; null when unknown. */
   tier?: string | null;
+  /** Offers "Tu plan" in the menu. */
+  showPlan?: boolean;
   onRefreshOrganizations: () => void;
   onSwitchOrganization: (slug: string) => void;
   compact: boolean;
@@ -43,7 +45,7 @@ interface Props {
   onCheckUpdates?: () => void;
 }
 
-export function Account({ auth, organizations, tier = null, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
+export function Account({ auth, organizations, tier = null, showPlan = false, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
   const { state, configured, signIn, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -66,6 +68,7 @@ export function Account({ auth, organizations, tier = null, onRefreshOrganizatio
           identity={signedIn ? { name: state.identity.name, organization: orgName } : undefined}
           organizations={signedIn ? organizations : null}
           tier={tier}
+          showPlan={signedIn && showPlan}
           onSwitchOrganization={onSwitchOrganization}
           compact={compact}
           onSignIn={configured && state.status !== "loading" ? signIn : undefined}
@@ -151,6 +154,7 @@ interface MenuProps {
   identity?: { name: string; organization?: string | null };
   organizations: OrganizationsState | null;
   tier: string | null;
+  showPlan: boolean;
   onSwitchOrganization: (slug: string) => void;
   compact: boolean;
   onSignIn?: () => void;
@@ -192,7 +196,7 @@ function OrganizationRows({ organizations, tier, onPick }: Readonly<{ organizati
   );
 }
 
-function UserMenu({ identity, organizations, tier, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
+function UserMenu({ identity, organizations, tier, showPlan, onSwitchOrganization, compact, note, onSignIn, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"], .menu-search-input') ?? [])];
 
@@ -266,6 +270,13 @@ function UserMenu({ identity, organizations, tier, onSwitchOrganization, compact
         <span className="menu-label">Conexiones</span>
       </button>
       <hr className="menu-sep" />
+      {showPlan && (
+        <button role="menuitem" className="menu-row" onClick={run(() => onSettings("plan"))}>
+          <GaugeIcon />
+          <span className="menu-label">Tu plan</span>
+          {tier && <span className="menu-aside">{tier}</span>}
+        </button>
+      )}
       <button role="menuitem" className="menu-row" onClick={run(() => onSettings("cuenta"))}>
         <GearIcon />
         <span className="menu-label">Configuración</span>

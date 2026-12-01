@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_TIMEOUT_S, MAX_REFRESH_S, MAX_TIMEOUT_S, MIN_REFRESH_S, MIN_TIMEOUT_S, timeoutOf, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
 import { fitView } from "../../board/kinds/fit";
 import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
@@ -10,6 +10,7 @@ import { ago, cellText, profile, type Reading } from "../../live/data";
 import { ServiceMark, StatusIcon } from "../connections/marks";
 import { compatible, operationsOf } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
+import { RefreshFloor } from "../planContext";
 import { SqlField } from "./SqlField";
 import { draftOf, drafts, partsOf, rowKey, sameDraft, type Draft, type ParamRow } from "./draft";
 
@@ -194,6 +195,7 @@ function shownReading(probe: Probe, state: QueryState | undefined): { reading: R
 /** The open query node: connection, text, parameters, interval, actions, a few rows and the error. Editing does not run; Ejecutar does. */
 export function QueryEditor({ store, view, live, nodeId, queryId, query, state }: Readonly<Props>) {
   const now = useNow();
+  const floor = useContext(RefreshFloor);
   const [draft, setDraft] = useState<Draft>(() => drafts.get(nodeId) ?? draftOf(query));
   const [probe, setProbe] = useState<Probe>({ busy: false });
   const [picking, setPicking] = useState(false);
@@ -261,8 +263,8 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
 
   const commitEvery = () => {
     const n = Math.round(Number(every));
-    if (!Number.isFinite(n)) return setEvery(String(query.refresh.everySeconds));
-    const v = Math.min(MAX_REFRESH_S, Math.max(MIN_REFRESH_S, n));
+    if (!Number.isFinite(n) || n === query.refresh.everySeconds) return setEvery(String(query.refresh.everySeconds));
+    const v = Math.min(MAX_REFRESH_S, Math.max(floor.seconds, n));
     setEvery(String(v));
     if (v !== query.refresh.everySeconds) edit((q) => (q.refresh.everySeconds = v));
   };
@@ -310,7 +312,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
       <div className="qn-row qn-every">
         <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
         <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-        <span>s (mínimo {MIN_REFRESH_S})</span>
+        <span>{floor.plan && floor.seconds > MIN_REFRESH_S ? `s (mínimo ${floor.seconds} en tu plan ${floor.plan})` : `s (mínimo ${floor.seconds})`}</span>
       </div>
       <div className="qn-row qn-every">
         <label htmlFor={`qt-${nodeId}`}>Límite de tiempo</label>

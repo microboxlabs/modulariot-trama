@@ -5,7 +5,8 @@ import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
 import { AiSettings } from "./AiSettings";
 import { Connections, PlugIcon } from "./Connections";
-import { ContrastIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
+import { ContrastIcon, GaugeIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
+import { PlanScreen, type PlanScreenProps } from "./PlanScreen";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
 import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
@@ -13,10 +14,11 @@ import { platformConfigured } from "../platform/config";
 import { setUsageEnabled, usageEnabled } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
 
-export type SettingsSection = "cuenta" | "ia" | "conexiones" | "apariencia" | "acerca";
+export type SettingsSection = "cuenta" | "plan" | "ia" | "conexiones" | "apariencia" | "acerca";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Element }[] = [
   { id: "cuenta", label: "Cuenta", icon: UserIcon },
+  { id: "plan", label: "Tu plan", icon: GaugeIcon },
   { id: "ia", label: "IA", icon: SparkIcon },
   { id: "conexiones", label: "Conexiones", icon: PlugIcon },
   { id: "apariencia", label: "Apariencia", icon: ContrastIcon },
@@ -29,17 +31,20 @@ interface Props {
   onAiReset: () => void;
   initial: SettingsSection;
   onClose: () => void;
+  /** Present when the build has a platform and someone is signed in. */
+  plan?: PlanScreenProps;
 }
 
-export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
-  const [section, setSection] = useState(initial);
-  const title = SECTIONS.find((s) => s.id === section)!.label;
+export function Settings({ auth, apps, onAiReset, initial, onClose, plan }: Props) {
+  const sections = plan ? SECTIONS : SECTIONS.filter((s) => s.id !== "plan");
+  const [section, setSection] = useState(sections.some((s) => s.id === initial) ? initial : "cuenta");
+  const title = sections.find((s) => s.id === section)?.label ?? "";
 
   return (
     <Modal label="Configuración" className="settings" onClose={onClose}>
       <nav className="settings-nav" aria-label="Secciones">
         <div className="settings-heading">Configuración</div>
-        {SECTIONS.map((s) => (
+        {sections.map((s) => (
           <button
             key={s.id}
             className={s.id === section ? "settings-tab on" : "settings-tab"}
@@ -56,6 +61,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
         {section !== "conexiones" && <h2>{title}</h2>}
         {section === "cuenta" && <AccountSection auth={auth} />}
         {section === "cuenta" && platformConfigured() && <UsageSwitch />}
+        {section === "plan" && plan && <PlanScreen {...plan} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
         {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} />}
         {section === "apariencia" && <AppearancePicker />}

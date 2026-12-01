@@ -27,18 +27,21 @@ import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButto
 import { EXPIRED, useAuth, type Auth } from "../auth/useAuth";
 import { platformApiBase } from "../platform/config";
 import { platformClient } from "../platform/client";
-import { collectUsage } from "../platform/collect";
+import { activeBoardCount, collectUsage } from "../platform/collect";
+import { boardsRefusal, dataNodesRefusal, editRefusal, lastPlan, planInForce, refreshFloor } from "../platform/limits";
 import { createOrganization, listOrganizations } from "../platform/organization";
 import { readPlan, tierLabel, type Plan } from "../platform/plan";
-import { platformOf, reportUsage } from "../platform/usage";
+import { platformOf, reportUsage, usageCounters } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
 import { NameOrganization } from "./NameOrganization";
 import { SignInScreen, VerifyEmail } from "./SignInScreen";
 import { Splash } from "./Splash";
 import { gateOf, HAD_SESSION } from "./access";
-import { geoTemplate, GEO_TEMPLATE_ID } from "../platform/template";
+import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
+import { planUrl } from "./PlanScreen";
+import { RefreshFloor } from "./planContext";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
 import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
@@ -432,16 +435,23 @@ function Workspace({
   }, [sharing]);
   const organizations = useSyncExternalStore(sharing.organizations.subscribe, sharing.organizations.get);
   const activeOrganization = signedIn ? organizations.active : null;
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const [planState, setPlanState] = useState<{ plan: Plan | null; stale: boolean }>({ plan: null, stale: false });
+  const plan = planState.plan;
+  const planRef = useRef(plan);
+  planRef.current = plan;
   useEffect(() => {
-    setPlan(null);
-    if (!platform || !account || !activeOrganization) return;
+    if (!platform || !account || !activeOrganization) {
+      setPlanState({ plan: null, stale: false });
+      return;
+    }
+    setPlanState({ plan: lastPlan(browserStorage, activeOrganization), stale: false });
     let current = true;
-    void readPlan(platform, activeOrganization).then((p) => current && setPlan(p));
+    void readPlan(platform, activeOrganization).then((p) => current && setPlanState(planInForce(browserStorage, activeOrganization, p)));
     return () => {
       current = false;
     };
   }, [platform, account, activeOrganization]);
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
   const [organizationLater, setOrganizationLater] = useState(false);
   const needsOrganization = !!platform && !!account && !organizationLater && sharing.organizations.fetched() && organizations.list.length === 0;
   const projectsRef = useRef(projects);
@@ -577,6 +587,24 @@ function Workspace({
     localServer().setPlatformSession(session).then(() => live.reloadConnections(), (e: unknown) => console.error("platform session", e));
   }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
+  useEffect(() => {
+    if (!store) return;
+    store.setGuard((before, after) => {
+      const refused = editRefusal(plan, before, after);
+      if (refused) setLimitNotice(refused.message);
+      return !refused;
+    });
+    return () => store.setGuard(null);
+  }, [store, plan]);
+  const planUsage = useCallback(async () => {
+    const { boards, extras, viewKinds } = await collectUsage(projectsRef.current, sharing, null);
+    return usageCounters(boards, extras, viewKinds);
+  }, [sharing]);
+  const planScreen = useMemo(
+    () => ({ plan, stale: planState.stale, organization: activeOrganization, usage: planUsage, upgradeUrl: planUrl() }),
+    [plan, planState.stale, activeOrganization, planUsage],
+  );
+  const floor = useMemo(() => ({ seconds: refreshFloor(plan), plan: tierLabel(plan) }), [plan]);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
   const [remapping, setRemapping] = useState(false);
   const migrate = useCallback(
@@ -588,10 +616,17 @@ function Workspace({
     [],
   );
   const [palette, setPalette] = useState<PaletteState | null>(null);
+  const refuseDataNodes = useCallback((adding: number) => {
+    const board = storeRef.current?.get();
+    const refused = board ? dataNodesRefusal(planRef.current, board, adding) : null;
+    if (refused) setLimitNotice(refused.message);
+    return !!refused;
+  }, []);
   /** A query node on the first usable connection, alone or with a view of `kind`, at `at` or the centre. */
   const newLive = useCallback(async (kind: string | null, at?: Point) => {
     const view = viewRef.current;
     if (!view) return;
+    if (refuseDataNodes(1)) return;
     await live.reloadConnections();
     const start = startConnection(live.connections);
     if (!start) {
@@ -601,10 +636,11 @@ function Workspace({
     }
     rememberConnection(start.id, live.connections);
     const query = emptyQuery(start.id, kindOfConnection(start)!);
+    query.refresh.everySeconds = Math.max(query.refresh.everySeconds, refreshFloor(planRef.current));
     if (kind) view.addQueryWithView(newId("q"), query, { kind, spec: {} }, at);
     else view.addQuery(newId("q"), query, at);
     requestAnimationFrame(() => document.querySelector<HTMLElement>(".qnode.open [data-query-text]")?.focus());
-  }, [live]);
+  }, [live, refuseDataNodes]);
   const placeComponent = useCallback((request: PaletteState, entry: PaletteEntry) => {
     const view = viewRef.current;
     setPalette(null);
@@ -614,7 +650,9 @@ function Workspace({
       return;
     }
     if (entry.id === GEO_TEMPLATE_ID) {
-      view.addTemplate(geoTemplate, request.at);
+      const template = (x: number, y: number, z: number) => withRefreshFloor(geoTemplate(x, y, z), refreshFloor(planRef.current));
+      if (refuseDataNodes(template(0, 0, 0).nodes.filter(isQueryNode).length)) return;
+      view.addTemplate(template, request.at);
       void live.reloadConnections();
       return;
     }
@@ -626,7 +664,7 @@ function Workspace({
     const node = source && entry.view ? storeRef.current?.get().nodes[source] : undefined;
     if (node && (isQueryNode(node) || isFilterNode(node))) view.addView(node.id, newView(entry.id, view.feedState(node.id)?.reading));
     else newLive(entry.view ? entry.id : null, request.at).catch((e: unknown) => console.error("palette", e));
-  }, [live, newLive]);
+  }, [live, newLive, refuseDataNodes]);
   useEffect(() => {
     if (!boards.length) return;
     setHistory((previous) => {
@@ -731,6 +769,14 @@ function Workspace({
 
   const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
   const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
+  const refuseBoard = useCallback(async () => {
+    const refused = boardsRefusal(planRef.current, await activeBoardCount(projectsRef.current));
+    if (refused) setLimitNotice(refused.message);
+    return !!refused;
+  }, []);
+  const newBoard = useCallback(async () => {
+    if (!await refuseBoard()) await create();
+  }, [refuseBoard, create]);
 
   const refreshAfterDeletion = useCallback(async (wasOpen: boolean) => {
     const list = await refresh();
@@ -775,6 +821,7 @@ function Workspace({
   }, [storage, refreshAfterDeletion, fail, assets]);
 
   const createInFolder = async (folder: Project) => {
+    if (await refuseBoard()) return;
     if (folder.id === project.id) {
       setFolderExpanded(folder.id, true);
       return create();
@@ -808,6 +855,8 @@ function Workspace({
         onCall: (agent, tool) => activity.call(agent, tool),
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         liveRead: (query) => live.read(query),
+        plan: () => planRef.current,
+        boardCount: () => activeBoardCount(projectsRef.current),
         shareStatus: async (boardId) => {
           if (sharing.get().status !== "ready" || !sharing.api) return null;
           const s = await sharing.api.shareOf(boardId);
@@ -1128,6 +1177,7 @@ function Workspace({
   };
 
   return (
+    <RefreshFloor.Provider value={floor}>
     <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
       <header className="window-bar" data-tauri-drag-region>
         <button
@@ -1232,7 +1282,7 @@ function Workspace({
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
-        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={tierLabel(plan)}
+        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={tierLabel(plan)} showPlan={!!platform}
           onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
@@ -1375,7 +1425,7 @@ function Workspace({
             onNewNote={() => viewRef.current?.addNoteAtCenter()}
             onAddComponent={() => setPalette({})}
             onRemap={doc && Object.keys(doc.queries).length ? () => setRemapping(true) : undefined}
-            onNewBoard={create}
+            onNewBoard={() => void newBoard()}
             onConnect={(prompt) => {
               if (anyConnected && !prompt) {
                 setSettings("ia");
@@ -1464,6 +1514,17 @@ function Workspace({
             <button onClick={() => setError(null)}>Cerrar</button>
           </div>
         )}
+
+        {limitNotice && !error && (
+          <div className="error" role="alert">
+            {limitNotice}
+            {platform && account && <button onClick={() => {
+              setLimitNotice(null);
+              setSettings("plan");
+            }}>Ver tu plan</button>}
+            <button onClick={() => setLimitNotice(null)}>Cerrar</button>
+          </div>
+        )}
       </main>
       {searching && <Spotlight projects={projects} currentProject={project.id} currentBoard={doc}
         onClose={() => setSearching(false)}
@@ -1497,6 +1558,7 @@ function Workspace({
             setPending("");
             setOnboarding("open");
           }}
+          plan={platform && account ? planScreen : undefined}
           initial={settings} onClose={() => {
             setSettings(null);
             void live.reloadConnections();
@@ -1526,5 +1588,6 @@ function Workspace({
       {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
     </div>
+    </RefreshFloor.Provider>
   );
 }
