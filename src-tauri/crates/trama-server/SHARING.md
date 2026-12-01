@@ -117,6 +117,7 @@ People outside the organisation are invited to it in the platform. Without that,
 | Method and path | Auth | Success |
 | --- | --- | --- |
 | `GET /healthz` | none | `200 {"status":"ok"}` |
+| `GET /desktop/callback` | none | `200` HTML page. See Desktop sign-in return. |
 | `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`. `login` is `{issuer, clientId, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. See Web viewer sign-in. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
 | `GET /api/me` | session | `200 Identity`. With `platform`, `tenantName` is the platform's display name of the organisation. |
 | `GET /api/organizations` | session | `200 {"items": [{"slug", "name"}]}`, by name. `platform`: the caller's organisations from the platform, cached like memberships; `X-Trama-Organization` is not needed. `claims`: the token's tenant, or none. |
@@ -326,6 +327,16 @@ Register at the identity provider (this server creates nothing there). `<base>` 
 
 `TRAMA_OIDC_ISSUER` is the issuer exactly as discovery prints it (with Auth0, `https://<tenant domain>/` with the slash). The viewer page's `connect-src` adds the issuer origin; its discovery, token and logout endpoints must be on that origin.
 
+## Desktop sign-in return
+
+Release builds of the desktop app with `TRAMA_PUBLIC_SHARING_URL` send the identity provider back to `<base>/desktop/callback`. The page opens `com.microboxlabs.trama://callback` (the app's identifier) with `code`, `state`, `error` and `error_description` from its query, each at most 2048 characters. Other parameters are dropped. Without `state` and a `code` or an `error` it opens nothing. The app checks `state` and redeems the code with the same `redirect_uri`.
+
+| Setting at the identity provider | Value |
+| --- | --- |
+| Allowed callback URL of the desktop client (`MIOT_OIDC_CLIENT_ID`) | `<base>/desktop/callback` |
+
+The page reads and writes no state. Logs carry its path, never its query.
+
 ## Running connections
 
 The server's dashboard store is restricted (CONTRACT.md, Restricted store): every run resolves the host again and refuses addresses outside the public ranges and `TRAMA_ALLOW_NETWORKS`. HTTP requests connect only to checked addresses. SQL drivers resolve the name again when they connect, so a name that changes between the check and the connection is not caught.
@@ -334,7 +345,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 
 | Header | Value |
 | --- | --- |
-| `Content-Security-Policy` | API: `default-src 'none'; frame-ancestors 'none'; sandbox`. Images: `default-src 'none'; style-src 'unsafe-inline'; sandbox`. Viewer pages: `TRAMA_VIEWER_CSP` when set; otherwise `'self'` for scripts, styles (plus inline), fonts and requests, `blob:` and `data:` images, no workers; the issuer origin in `connect-src` when the viewer signs in; Mapbox hosts and `blob:` workers only on `/<shareId>` pages whose board has a map view, when `TRAMA_MAPBOX_PUBLIC_TOKEN` is set. |
+| `Content-Security-Policy` | API: `default-src 'none'; frame-ancestors 'none'; sandbox`. Images: `default-src 'none'; style-src 'unsafe-inline'; sandbox`. `/desktop/callback`: `default-src 'none'`, its own script and style by hash. Viewer pages: `TRAMA_VIEWER_CSP` when set; otherwise `'self'` for scripts, styles (plus inline), fonts and requests, `blob:` and `data:` images, no workers; the issuer origin in `connect-src` when the viewer signs in; Mapbox hosts and `blob:` workers only on `/<shareId>` pages whose board has a map view, when `TRAMA_MAPBOX_PUBLIC_TOKEN` is set. |
 | `Cache-Control` | API `no-store`; event stream `no-cache, no-transform`; images `private, max-age=3600`; thumbnails `private, no-cache`. |
 | CORS | Only origins in `TRAMA_CORS_ORIGINS`; methods GET, POST, PUT, PATCH, DELETE; headers `authorization`, `content-type`, `x-trama-organization`; no cookies. |
 | Others | Event stream `X-Accel-Buffering: no`. `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, HSTS when the public URL is https. |

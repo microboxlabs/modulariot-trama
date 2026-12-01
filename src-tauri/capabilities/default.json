@@ -8,6 +8,7 @@
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-set-fullscreen",
+    "core:window:allow-set-focus",
     "dialog:allow-open",
     "dialog:allow-save",
     "oauth:allow-start",

@@ -8,7 +8,7 @@ import { MOTION, motionVars } from "./onboarding/motion";
 import { InstallHint } from "./AiSettings";
 import { promptFor } from "./Composer";
 
-function useReducedMotion() {
+export function useReducedMotion() {
   const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
     const m = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -38,7 +38,7 @@ interface Props {
 type Choice = "chat" | "cli" | null;
 
 /** Typewriter line under the cluster: Trama says what it is doing. */
-function Say({ text }: { text: string }) {
+export function Say({ text }: { text: string }) {
   const [shown, setShown] = useState(text);
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {

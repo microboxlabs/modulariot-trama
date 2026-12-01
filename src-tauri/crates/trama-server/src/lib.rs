@@ -9,6 +9,7 @@ pub mod client_ip;
 pub mod config;
 pub mod contract;
 pub mod db;
+pub mod desktop;
 pub mod directory;
 pub mod downloads;
 pub mod error;
@@ -215,6 +216,7 @@ pub fn router(app: Arc<App>) -> Router {
     let mut api = Router::new()
         .route("/healthz", get(api::health))
         .route("/api/info", get(api::info))
+        .route(desktop::PATH, get(desktop::callback))
         .route("/api/me", get(api::me))
         .route("/api/organizations", get(api::organizations))
         .route("/api/assets/{name}", put(api::put_asset).layer(asset_limit))

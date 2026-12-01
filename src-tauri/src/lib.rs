@@ -1,5 +1,6 @@
 use tauri::Manager;
 mod ai;
+mod app_link;
 pub mod apps;
 mod attachments;
 mod board_assets;
@@ -7,6 +8,7 @@ mod dashboard;
 pub mod dictation;
 mod live;
 mod menu;
+mod platform_http;
 pub mod mcp;
 mod prefs;
 mod project_bundle;
@@ -16,7 +18,7 @@ mod secrets;
 mod sharing;
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let app = app_link::plugins(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
@@ -27,6 +29,7 @@ pub fn run() {
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .manage(projects::OpenedProjectFiles::default())
         .setup(|app| {
+            app_link::register(app);
             let data = projects::app_data()?;
             let reg = projects::Projects::load(data.join("projects.json"));
             let old = data.join("boards");
@@ -44,6 +47,9 @@ pub fn run() {
                 }
             }
             app.manage(reg);
+            if let Err(e) = platform_http::allow(app.handle()) {
+                eprintln!("Trama platform HTTP scope: {e}");
+            }
             app.manage(sessions::Sessions::default());
             app.manage(attachments::Attachments::default());
             app.manage(dashboard::Dashboard::default());
@@ -60,9 +66,13 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            app_link::oidc_app_link,
             secrets::session_read,
             secrets::session_write,
             secrets::session_delete,
+            secrets::refresh_token_read,
+            secrets::refresh_token_write,
+            secrets::refresh_token_delete,
             secrets::secret_store_kind,
             ai::ai_apps_detect,
             ai::ai_app_connect,

@@ -1,6 +1,6 @@
 // The desktop's connection to the sharing server: its info, who is signed in, and the token for requests.
 import { configuredServer, ShareError, sharingApi, UNREACHABLE, type SharingApi } from "./api";
-import type { Identity, Info } from "./contract";
+import type { Identity, Info, Organization } from "./contract";
 import { Organizations } from "./organizations";
 
 export type SharingState =
@@ -36,13 +36,15 @@ export class Sharing {
   private loading = 0;
   readonly organizations: Organizations;
 
-  /** `devTokens`: a development build may sign in with the server's `/dev/token` when the server runs with `--dev-auth`. */
+  /** `devTokens`: a development build may sign in with the server's `/dev/token` when the server runs with `--dev-auth`.
+   * `platform`: without a sharing server, the organisations come from the platform; `renew` gets new tokens after a 401. */
   constructor(
     base: string | null,
     private readonly sessionToken: () => string | null,
     private readonly devTokens = import.meta.env.DEV,
     fetcher?: typeof fetch,
     organizations?: Organizations,
+    private readonly platform: { organizations?: () => Promise<Organization[]>; renew?: () => Promise<boolean> } = {},
   ) {
     this.organizations = organizations ?? new Organizations();
     this.api = base ? sharingApi(base, () => this.token(), fetcher, () => this.organization()) : null;
@@ -50,8 +52,8 @@ export class Sharing {
     if (this.devTokens) this.dev = readDev();
   }
 
-  static fromEnv(sessionToken: () => string | null) {
-    return new Sharing(configuredServer(), sessionToken, import.meta.env.DEV);
+  static fromEnv(sessionToken: () => string | null, platform?: Sharing["platform"]) {
+    return new Sharing(configuredServer(), sessionToken, import.meta.env.DEV, undefined, undefined, platform);
   }
 
   subscribe = (fn: () => void) => {
@@ -83,9 +85,11 @@ export class Sharing {
 
   /** Reads the person's organisations again when the last list is older than `maxAgeMs`. True when the active one changed. */
   async refreshOrganizations(maxAgeMs?: number): Promise<boolean> {
-    if (!this.api || !this.token() || this.dev || !this.organizations.stale(maxAgeMs)) return false;
+    const api = this.api;
+    const list = api ? () => api.organizations() : this.platform.organizations;
+    if (!list || !this.token() || this.dev || !this.organizations.stale(maxAgeMs)) return false;
     try {
-      return this.organizations.accept(await this.api.organizations());
+      return this.organizations.accept(await list());
     } catch {
       return false;
     }
@@ -112,7 +116,10 @@ export class Sharing {
 
   /** Reads the server's info and, with a token, who it is for. Call again after signing in or out. */
   async load(): Promise<void> {
-    if (!this.api) return;
+    if (!this.api) {
+      if (await this.refreshOrganizations(0)) this.touch();
+      return;
+    }
     const mine = ++this.loading;
     const current = () => mine === this.loading;
     if (this.state.status === "unconfigured" || this.state.status === "unreachable") this.set({ status: "loading" });
@@ -133,11 +140,12 @@ export class Sharing {
     if (current()) this.set(next);
   }
 
-  private async identify(api: SharingApi, info: Info): Promise<SharingState> {
+  private async identify(api: SharingApi, info: Info, retry = true): Promise<SharingState> {
     try {
       const me = await api.me();
       return { status: "ready", info, me, dev: !!this.dev };
     } catch (e) {
+      if (retry && !this.dev && e instanceof ShareError && e.status === 401 && (await this.platform.renew?.())) return this.identify(api, info, false);
       if (e instanceof ShareError && e.status === 401) return { status: "signedOut", info, note: "El servidor de compartir no aceptó tu sesión. Inicia sesión de nuevo." };
       return unreachable(e);
     }

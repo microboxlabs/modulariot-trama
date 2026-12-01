@@ -95,32 +95,65 @@ mod store {
     }
 }
 
-/// The session as last read or written in this process; the store is read at most once.
-static SESSION_CACHE: Mutex<Option<Option<String>>> = Mutex::new(None);
+const REFRESH: &str = "modulariot-refresh";
 
-#[tauri::command]
-pub fn session_read() -> Result<Option<String>, String> {
-    let mut cache = SESSION_CACHE.lock().unwrap();
+type Cache = Mutex<Option<Option<String>>>;
+
+/// Values as last read or written in this process; each store entry is read at most once.
+static SESSION_CACHE: Cache = Mutex::new(None);
+static REFRESH_CACHE: Cache = Mutex::new(None);
+
+fn cached_read(cache: &Cache, account: &str) -> Result<Option<String>, String> {
+    let mut cache = cache.lock().unwrap();
     if let Some(v) = cache.as_ref() {
         return Ok(v.clone());
     }
-    let v = store::read(SESSION)?;
+    let v = store::read(account)?;
     *cache = Some(v.clone());
     Ok(v)
 }
 
-#[tauri::command]
-pub fn session_write(value: String) -> Result<(), String> {
-    store::write(SESSION, &value)?;
-    *SESSION_CACHE.lock().unwrap() = Some(Some(value));
+fn cached_write(cache: &Cache, account: &str, value: String) -> Result<(), String> {
+    store::write(account, &value)?;
+    *cache.lock().unwrap() = Some(Some(value));
+    Ok(())
+}
+
+fn cached_delete(cache: &Cache, account: &str) -> Result<(), String> {
+    store::delete(account)?;
+    *cache.lock().unwrap() = Some(None);
     Ok(())
 }
 
 #[tauri::command]
+pub fn session_read() -> Result<Option<String>, String> {
+    cached_read(&SESSION_CACHE, SESSION)
+}
+
+#[tauri::command]
+pub fn session_write(value: String) -> Result<(), String> {
+    cached_write(&SESSION_CACHE, SESSION, value)
+}
+
+#[tauri::command]
 pub fn session_delete() -> Result<(), String> {
-    store::delete(SESSION)?;
-    *SESSION_CACHE.lock().unwrap() = Some(None);
-    Ok(())
+    cached_delete(&SESSION_CACHE, SESSION)
+}
+
+/// The identity provider's refresh token of the session.
+#[tauri::command]
+pub fn refresh_token_read() -> Result<Option<String>, String> {
+    cached_read(&REFRESH_CACHE, REFRESH)
+}
+
+#[tauri::command]
+pub fn refresh_token_write(value: String) -> Result<(), String> {
+    cached_write(&REFRESH_CACHE, REFRESH, value)
+}
+
+#[tauri::command]
+pub fn refresh_token_delete() -> Result<(), String> {
+    cached_delete(&REFRESH_CACHE, REFRESH)
 }
 
 /// The stored value, or a new one from `make` saved for next time.
