@@ -163,8 +163,21 @@ pub struct Output {
     pub stderr: String,
 }
 
+/// A command that never opens a console window on Windows (npm `.cmd` shims run through cmd.exe).
+pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 pub fn run(bin: &Path, args: &[&str], timeout: Duration) -> Option<Output> {
-    let mut child = Command::new(bin)
+    let mut child = quiet_command(bin)
         .args(args)
         .env("PATH", child_path(bin))
         .env("NO_COLOR", "1")
@@ -676,6 +689,17 @@ mod tests {
         assert!(s.contains(r"Remove-Item -LiteralPath 'C:\t\trama-1.ps1'"));
         assert!(s.contains(r"Set-Location -LiteralPath 'C:\Proyectos\Señal'"));
         assert!(s.contains(r"& 'C:\npm\claude.cmd' 'a''b'"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runs_a_cmd_shim_and_reads_its_output() {
+        let dir = temp("cmd").parent().unwrap().to_path_buf();
+        let shim = dir.join("tool.cmd");
+        std::fs::write(&shim, "@echo off\r\necho tool 1.2.3 %1\r\n").unwrap();
+        let out = run(&shim, &["--version"], QUICK).unwrap();
+        assert!(out.ok);
+        assert_eq!(first_version(&out.stdout).as_deref(), Some("1.2.3"));
     }
 
     #[test]
