@@ -125,7 +125,7 @@ export function prsWithoutIssue(prs, issues) {
 export function render({ version, date, milestone, issues }) {
   const { sections } = plan(issues);
   const lines = [
-    `# Release Notes v${version} — ModularIoT Trama`,
+    `# Release Notes v${version} — Trama`,
     "",
     `### Fecha: ${date}`,
     "",

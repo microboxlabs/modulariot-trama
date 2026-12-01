@@ -9,10 +9,10 @@ function bundle(signed: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "trama-bundle-"));
   mkdirSync(join(dir, "dmg"));
   mkdirSync(join(dir, "macos"));
-  writeFileSync(join(dir, "dmg/ModularIoT Trama_0.2.0_universal.dmg"), "dmg");
+  writeFileSync(join(dir, "dmg/Trama_0.2.0_universal.dmg"), "dmg");
   if (signed) {
-    writeFileSync(join(dir, "macos/ModularIoT Trama.app.tar.gz"), "archive");
-    writeFileSync(join(dir, "macos/ModularIoT Trama.app.tar.gz.sig"), "c2lnbmF0dXJl\n");
+    writeFileSync(join(dir, "macos/Trama.app.tar.gz"), "archive");
+    writeFileSync(join(dir, "macos/Trama.app.tar.gz.sig"), "c2lnbmF0dXJl\n");
   }
   return dir;
 }

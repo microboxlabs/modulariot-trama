@@ -8,7 +8,7 @@ describe("bundled release notes", () => {
   });
 
   it("drops the title and reads the date", () => {
-    const note = parseNote("0.2.0", "# Release Notes v0.2.0 — ModularIoT Trama\n\n### Fecha: 01/12/2026\n\n## Novedades\n\n- Algo");
+    const note = parseNote("0.2.0", "# Release Notes v0.2.0 — Trama\n\n### Fecha: 01/12/2026\n\n## Novedades\n\n- Algo");
     expect(note).toEqual({ version: "0.2.0", date: "01/12/2026", body: "## Novedades\n\n- Algo" });
   });
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ModularIoT Trama",
+  "productName": "Trama",
   "version": "../package.json",
   "identifier": "com.microboxlabs.trama",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "ModularIoT Trama",
+        "title": "Trama",
         "width": 1320,
         "height": 840,
         "minWidth": 900,

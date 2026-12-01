@@ -52,7 +52,7 @@ describe("release notes from a milestone", () => {
 
   it("renders the sections in order with links only in the footer", () => {
     const text = render({ version: "0.2.0", date: "01/12/2026", milestone: "Trama-0.2.0", issues: fixture.issues });
-    expect(text.startsWith("# Release Notes v0.2.0 — ModularIoT Trama\n\n### Fecha: 01/12/2026\n")).toBe(true);
+    expect(text.startsWith("# Release Notes v0.2.0 — Trama\n\n### Fecha: 01/12/2026\n")).toBe(true);
     const headings = text.split("\n").filter((l: string) => l.startsWith("## "));
     expect(headings).toEqual(["## Novedades", "## Mejoras", "## Correcciones", "## Otros cambios", "## Referencias"]);
     const [content, footer] = text.split("## Referencias");

@@ -150,7 +150,7 @@ The server keeps the last 5 published versions (`TRAMA_DOWNLOADS_KEEP_VERSIONS`)
 
 The app checks for updates 5 seconds after start and from **Buscar actualizaciones…** (app menu and account menu). It shows the version and its notes, saves the boards, and waits while an AI session is running or an AI is working on the board. It downloads the archive, verifies its signature with the public key, replaces the app in place and relaunches.
 
-The updater replaces `/Applications/ModularIoT Trama.app` at the same path, so the MCP command that AI apps run (`…/ModularIoT Trama.app/Contents/MacOS/trama mcp`) keeps working after an update. If a user runs Trama from the DMG or from Downloads, macOS runs it from a random path; AI apps then show Trama as connected to another copy. Tell users to move Trama to Applications before connecting AI apps.
+The updater replaces `/Applications/Trama.app` at the same path, so the MCP command that AI apps run (`…/Trama.app/Contents/MacOS/trama mcp`) keeps working after an update. Installs from before the rename keep the path `/Applications/ModularIoT Trama.app` after an update. If such a user installs the DMG again, they get a second copy at `/Applications/Trama.app`; tell them to delete the old one and reconnect AI apps. If a user runs Trama from the DMG or from Downloads, macOS runs it from a random path; AI apps then show Trama as connected to another copy. Tell users to move Trama to Applications before connecting AI apps.
 
 ## Test an update locally
 

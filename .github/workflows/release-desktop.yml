@@ -186,7 +186,7 @@ jobs:
         env:
           NOTARIZED: ${{ steps.creds.outputs.notarized }}
         run: |
-          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/ModularIoT Trama.app"
+          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/Trama.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -d --entitlements - "$app"
           lipo -archs "$app"/Contents/MacOS/*
