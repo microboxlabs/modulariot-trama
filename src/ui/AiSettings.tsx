@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { APPS, appInfo, byProvider, connected, type AiApps, type AppInfo, type AppStatus, type Removed } from "../ai/apps";
+import { APPS, appInfo, byProvider, connected, installCommand, onWindows, type AiApps, type AppInfo, type AppStatus, type Removed } from "../ai/apps";
 import { AppMark } from "./AppMark";
 
 export function AiSettings({ apps, onReset }: { apps: AiApps; onReset: () => void }) {
@@ -108,19 +108,20 @@ function AppRow({ info, apps, s, active }: { info: AppInfo; apps: AiApps; s?: Ap
 
 export function InstallHint({ info, apps }: { info: AppInfo; apps: AiApps }) {
   const [copied, setCopied] = useState(false);
+  const command = installCommand(info);
   const copy = async () => {
-    if (!info.install) return;
-    await navigator.clipboard.writeText(info.install).catch(() => {});
+    if (!command) return;
+    await navigator.clipboard.writeText(command).catch(() => {});
     setCopied(true);
     apps.watch((s) => !!s.status?.find((x) => x.id === info.id)?.installed);
   };
   return (
     <div className="install">
-      {info.install ? (
+      {command ? (
         <>
-          <code className="install-cmd">{info.install}</code>
+          <code className="install-cmd">{command}</code>
           <button className="link" onClick={copy}>
-            {copied ? "Copiado · pégalo en la terminal" : "Copiar"}
+            {copied ? `Copiado · pégalo en ${onWindows() ? "PowerShell" : "la terminal"}` : "Copiar"}
           </button>
         </>
       ) : null}

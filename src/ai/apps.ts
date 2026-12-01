@@ -33,6 +33,8 @@ export interface AppInfo {
   pitch: string;
   page: string;
   install?: string;
+  /** The vendor's Windows command, when it differs from `install`. */
+  installWindows?: string;
   /** Has a documented sign-in command Trama can launch. */
   login: boolean;
 }
@@ -46,6 +48,7 @@ export const APPS: AppInfo[] = [
     pitch: "Agente en la terminal, con tu plan de Claude.",
     page: "https://code.claude.com/docs/en/setup",
     install: "curl -fsSL https://claude.ai/install.sh | bash",
+    installWindows: "irm https://claude.ai/install.ps1 | iex",
     login: true,
   },
   {
@@ -94,6 +97,7 @@ export const APPS: AppInfo[] = [
     pitch: "Agente de xAI en la terminal, con tu cuenta de Grok.",
     page: "https://docs.x.ai/build/overview",
     install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+    installWindows: "irm https://x.ai/cli/install.ps1 | iex",
     login: true,
   },
   {
@@ -118,6 +122,14 @@ export const APPS: AppInfo[] = [
 ];
 
 export const appInfo = (id: AppId) => APPS.find((a) => a.id === id)!;
+
+export const onWindows = () => typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
+
+/** The install command for this system; none when the vendor has no command for it. npm commands work everywhere. */
+export function installCommand(info: AppInfo, windows = onWindows()): string | undefined {
+  if (!windows) return info.install;
+  return info.installWindows ?? (info.install?.startsWith("npm ") ? info.install : undefined);
+}
 
 export interface Changed {
   status: AppStatus;

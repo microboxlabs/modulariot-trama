@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPS, AiApps, type AppId, type AppStatus, type AppsBackend, type Prefs, type Registration } from "./apps";
+import { APPS, AiApps, appInfo, installCommand, type AppId, type AppStatus, type AppsBackend, type Prefs, type Registration } from "./apps";
 
 function backend(registered: Partial<Record<AppId, Registration>>) {
   let reg = { ...registered };
@@ -103,5 +103,17 @@ describe("AiApps active app", () => {
     expect(apps.activeApp()).toBe(null);
     expect(apps.get().withoutAi).toBe(false);
     expect(apps.connectedApps()).toEqual([]);
+  });
+});
+
+describe("install commands", () => {
+  it("offers each system its own vendor command and no command that would fail", () => {
+    expect(installCommand(appInfo("claude-code"), false)).toBe("curl -fsSL https://claude.ai/install.sh | bash");
+    expect(installCommand(appInfo("claude-code"), true)).toBe("irm https://claude.ai/install.ps1 | iex");
+    expect(installCommand(appInfo("grok"), true)).toBe("irm https://x.ai/cli/install.ps1 | iex");
+    expect(installCommand(appInfo("codex"), true)).toBe("npm install -g @openai/codex");
+    expect(installCommand({ ...appInfo("grok"), installWindows: undefined }, true)).toBeUndefined();
+    expect(installCommand(appInfo("cursor"), true)).toBeUndefined();
+    for (const app of APPS) expect(installCommand(app, true) ?? "").not.toMatch(/curl|bash|brew/);
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { APPS, appInfo, byProvider, connected, type AiApps, type AppId, type AppInfo, type AppStatus, type ProviderId } from "../ai/apps";
+import { APPS, appInfo, byProvider, connected, onWindows, type AiApps, type AppId, type AppInfo, type AppStatus, type ProviderId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
 import { AppMark } from "./AppMark";
 import { InkBurst } from "./onboarding/InkBurst";
@@ -578,7 +578,7 @@ function Choices({
           {choice === "cli" && (
             <>
               <InstallHint info={cli} apps={apps} />
-              <p className="ob-wait">Pégalo en la terminal; sigo aquí en cuanto aparezca.</p>
+              <p className="ob-wait">Pégalo en {onWindows() ? "PowerShell" : "la terminal"}; sigo aquí en cuanto aparezca.</p>
             </>
           )}
         </div>
