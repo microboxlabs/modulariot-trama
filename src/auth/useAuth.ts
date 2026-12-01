@@ -1,4 +1,3 @@
-import * as oauth from "oauth4webapi";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isDesktop } from "../storage/storage";
 import { authConfig, identityOf, isExpired, type AuthConfig, type Identity, type Session } from "./handoff";
@@ -16,6 +15,7 @@ import {
 } from "./login";
 import { AuthFailure, codeSignIn, formConfig, needsVerification, passwordSignIn, requestPasswordReset, signInOrSignUp, signUp, startEmailCode, UNREACHABLE } from "./auth0";
 import { oidcConfig, renewAt, type OidcConfig, type Tokens } from "./oidc";
+import { afterRefusal, forgetIdentity, lastIdentity, NOT_ACCEPTED, rememberIdentity, renewWith, retryWhileOffline } from "./renewal";
 
 export type AuthMode = { kind: "handoff"; config: AuthConfig } | { kind: "oidc"; config: OidcConfig };
 
@@ -29,14 +29,12 @@ export function authMode(env: Env, desktop: boolean): AuthMode | null {
   return handoff ? { kind: "handoff", config: handoff } : null;
 }
 
-/** The provider refused the refresh token, as opposed to a network failure. */
-const rejected = (e: unknown) => e instanceof oauth.ResponseBodyError || e instanceof oauth.OperationProcessingError;
-
 export type AuthState =
   | { status: "loading" }
   | { status: "signedOut"; note?: string }
   | { status: "pending" }
-  | { status: "signedIn"; identity: Identity }
+  /** `offline`: the token expired without network to renew it; the last identity, no token. `note`: a service refused a fresh token. */
+  | { status: "signedIn"; identity: Identity; offline?: boolean; note?: string }
   /** Signed in with an e-mail account whose address is not confirmed yet; nothing is sent with this session. */
   | { status: "verifyEmail"; email?: string; note?: string };
 
@@ -61,6 +59,7 @@ export function useAuth() {
       token.current = null;
       await store.clear();
       if (!keepRefresh) await refreshStore.clear();
+      forgetIdentity();
       setState({ status: "signedOut", ...(note && { note }) });
     },
     [store, refreshStore],
@@ -75,27 +74,32 @@ export function useAuth() {
       return;
     }
     token.current = session.accessToken;
+    rememberIdentity(identity);
     setState({ status: "signedIn", identity });
   }, [mode]);
 
-  /** OIDC only: new tokens from the refresh token. On failure the app is signed out; local boards stay. */
+  /** OIDC only: new tokens from the refresh token. Without network the last identity stays, offline; when the provider refuses, the app is signed out. Local boards stay. */
   const renew = useCallback((): Promise<boolean> => {
     if (mode?.kind !== "oidc") return Promise.resolve(false);
     renewing.current ??= (async () => {
-      const refreshToken = await refreshStore.read().catch(() => null);
-      if (!refreshToken) {
-        await forget(EXPIRED);
-        return false;
-      }
       try {
-        const tokens = await desktopRefresh(mode.config, refreshToken);
-        if (tokens.refreshToken && tokens.refreshToken !== refreshToken) await refreshStore.write(tokens.refreshToken);
-        const session: Session = { baseUrl: mode.config.issuer, accessToken: tokens.idToken };
+        const outcome = await renewWith(refreshStore, (refreshToken) => desktopRefresh(mode.config, refreshToken));
+        const offline = outcome.kind === "offline" ? lastIdentity() : null;
+        if (offline) {
+          token.current = null;
+          setState({ status: "signedIn", identity: offline, offline: true });
+          return false;
+        }
+        if (outcome.kind !== "renewed") {
+          await forget(EXPIRED, outcome.kind === "offline");
+          return false;
+        }
+        const session: Session = { baseUrl: mode.config.issuer, accessToken: outcome.tokens.idToken };
         await store.write(session);
         activate(session);
         return true;
-      } catch (e) {
-        await forget(EXPIRED, !rejected(e)).catch(() => {});
+      } catch {
+        await forget(EXPIRED, true).catch(() => {});
         return false;
       }
     })().finally(() => {
@@ -103,6 +107,15 @@ export function useAuth() {
     });
     return renewing.current;
   }, [mode, store, refreshStore, forget, activate]);
+
+  /** A service answered 401. A token issued moments ago is not renewed again: the note says the account could not be connected. */
+  const refused = useCallback(
+    () => afterRefusal(token.current, renew, () => setState((s) => (s.status === "signedIn" ? { ...s, note: NOT_ACCEPTED } : s))),
+    [renew],
+  );
+
+  const offline = state.status === "signedIn" && !!state.offline;
+  useEffect(() => (offline ? retryWhileOffline(() => void renew()) : undefined), [offline, renew]);
 
   const accept = useCallback(
     async (session: Session, persist: boolean) => {
@@ -275,5 +288,6 @@ export function useAuth() {
     signOut,
     accessToken,
     refresh: renew,
+    refused,
   };
 }

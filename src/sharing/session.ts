@@ -1,4 +1,5 @@
 // The desktop's connection to the sharing server: its info, who is signed in, and the token for requests.
+import { NOT_ACCEPTED } from "../auth/renewal";
 import { configuredServer, ShareError, sharingApi, UNREACHABLE, type SharingApi } from "./api";
 import type { Identity, Info, Organization } from "./contract";
 import { Organizations } from "./organizations";
@@ -37,14 +38,15 @@ export class Sharing {
   readonly organizations: Organizations;
 
   /** `devTokens`: a development build may sign in with the server's `/dev/token` when the server runs with `--dev-auth`.
-   * `platform`: without a sharing server, the organisations come from the platform; `renew` gets new tokens after a 401. */
+   * `platform`: without a sharing server, the organisations come from the platform; `renew` gets new tokens after a 401;
+   * `unverified` reports that the platform refused the session because its e-mail is not confirmed. */
   constructor(
     base: string | null,
     private readonly sessionToken: () => string | null,
     private readonly devTokens = import.meta.env.DEV,
     fetcher?: typeof fetch,
     organizations?: Organizations,
-    private readonly platform: { organizations?: () => Promise<Organization[]>; renew?: () => Promise<boolean> } = {},
+    private readonly platform: { organizations?: () => Promise<Organization[]>; renew?: () => Promise<boolean>; unverified?: () => void } = {},
   ) {
     this.organizations = organizations ?? new Organizations();
     this.api = base ? sharingApi(base, () => this.token(), fetcher, () => this.organization()) : null;
@@ -90,7 +92,8 @@ export class Sharing {
     if (!list || !this.token() || this.dev || !this.organizations.stale(maxAgeMs)) return false;
     try {
       return this.organizations.accept(await list());
-    } catch {
+    } catch (e) {
+      if (e instanceof ShareError && e.code === "email_unverified") this.platform.unverified?.();
       return false;
     }
   }
@@ -145,8 +148,8 @@ export class Sharing {
       const me = await api.me();
       return { status: "ready", info, me, dev: !!this.dev };
     } catch (e) {
-      if (retry && !this.dev && e instanceof ShareError && e.status === 401 && (await this.platform.renew?.())) return this.identify(api, info, false);
-      if (e instanceof ShareError && e.status === 401) return { status: "signedOut", info, note: "El servidor de compartir no aceptó tu sesión. Inicia sesión de nuevo." };
+      if (!this.dev && e instanceof ShareError && e.status === 401 && (await this.platform.renew?.()) && retry) return this.identify(api, info, false);
+      if (e instanceof ShareError && e.status === 401) return { status: "signedOut", info, note: this.token() ? NOT_ACCEPTED : "El servidor de compartir no aceptó tu sesión. Inicia sesión de nuevo." };
       return unreachable(e);
     }
   }

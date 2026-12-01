@@ -2,7 +2,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { FormConfig } from "../auth/auth0";
 import type { AuthState } from "../auth/useAuth";
+import type { Auth } from "../auth/useAuth";
 import { gateOf } from "./access";
+import { Account } from "./Account";
 import { SignInScreen, type AccessAuth } from "./SignInScreen";
 
 const noop = async () => {};
@@ -23,6 +25,25 @@ describe("gate", () => {
     expect(gateOf("loading", true, true, false)).toBe("loading");
     expect(gateOf("verifyEmail", true, true, false)).toBe("verifyEmail");
     expect(gateOf("signedOut", false, false, false)).toBe("app");
+  });
+});
+
+describe("account foot", () => {
+  const foot = (state: AuthState) =>
+    renderToStaticMarkup(<Account auth={{ state, configured: true, signIn: noop, cancel: () => {}, signOut: noop } as unknown as Auth} organizations={{ list: [], active: "norte" }}
+      onRefreshOrganizations={() => {}} onSwitchOrganization={() => {}} compact={false} aiLabel={null} aiApp={null} onSettings={() => {}} onShortcuts={() => {}} onReleaseNotes={() => {}} />);
+
+  it("opens the app offline with the last identity and says Sin conexión next to the organisation", () => {
+    expect(gateOf("signedIn", true, true, false)).toBe("app");
+    const html = foot({ status: "signedIn", identity: { name: "Ana" }, offline: true });
+    expect(html).toContain("Ana");
+    expect(html).toContain("norte · Sin conexión");
+    expect(foot({ status: "signedIn", identity: { name: "Ana" } })).not.toContain("Sin conexión");
+  });
+
+  it("shows the not-accepted note while signed in", () => {
+    const note = "No pudimos conectar tu cuenta con ModularIoT. Intenta de nuevo en unos minutos.";
+    expect(foot({ status: "signedIn", identity: { name: "Ana" }, note })).toContain(note);
   });
 });
 
