@@ -133,6 +133,7 @@ pub fn session_dir(project_id: &str) -> Result<PathBuf, String> {
 
 /// Claude Code settings for a Trama session: allow Trama's MCP tools and report events
 /// through hooks. Lives in Trama's app data, never in the project.
+#[cfg(not(windows))]
 pub fn claude_settings(exe: &Path, log: &Path) -> Value {
     let cmd = |event: &str| {
         format!(
@@ -157,10 +158,33 @@ pub fn claude_settings(exe: &Path, log: &Path) -> Value {
     })
 }
 
+/// On Windows Claude Code runs shell-form commands through Git Bash or, without it, PowerShell.
+/// Hooks use the exec form (no shell); the status line names Trama through PATH, which
+/// `pty_command` puts first, so the command needs no quoting in either shell.
+#[cfg(windows)]
+pub fn claude_settings(exe: &Path, log: &Path) -> Value {
+    let mut hooks = serde_json::Map::new();
+    for event in HOOK_EVENTS {
+        let hook = json!({ "type": "command", "command": exe.to_string_lossy(), "args": ["hook", event, log.to_string_lossy()], "timeout": 5 });
+        let mut entry = json!({ "hooks": [hook] });
+        if event == "PreToolUse" || event == "PostToolUse" {
+            entry["matcher"] = json!("*");
+        }
+        hooks.insert(event.into(), json!([entry]));
+    }
+    let name = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "trama".into());
+    json!({
+        "permissions": { "allow": ["mcp__trama"], "ask": ["mcp__trama__board_delete"] },
+        "hooks": hooks,
+        "statusLine": { "type": "command", "command": format!("{name} statusline") },
+    })
+}
+
 pub fn mcp_config(exe: &Path) -> Value {
     json!({ "mcpServers": { "trama": { "type": "stdio", "command": exe.to_string_lossy(), "args": ["mcp"] } } })
 }
 
+#[cfg(not(windows))]
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
@@ -330,6 +354,83 @@ pub fn utf8_split(buf: &[u8]) -> (String, Vec<u8>) {
     }
 }
 
+#[cfg(not(windows))]
+pub fn pty_command(launch: &Launch, cwd: &Path) -> Result<CommandBuilder, String> {
+    let mut cmd = CommandBuilder::new(&launch.program);
+    cmd.args(&launch.args);
+    cmd.cwd(cwd);
+    cmd.env("PATH", apps::child_path_for(&launch.program));
+    Ok(cmd)
+}
+
+/// npm installs CLIs as `.cmd` shims, which only cmd.exe runs. CreateProcess hands a `.cmd`
+/// to `cmd /c` with portable-pty's argument quoting, which cmd.exe misreads as soon as the
+/// path or an argument has a space, so the line goes through cmd's own quoting instead.
+#[cfg(windows)]
+pub fn pty_command(launch: &Launch, cwd: &Path) -> Result<CommandBuilder, String> {
+    let program = dunce::simplified(&launch.program);
+    let batch = program.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let mut cmd = if batch {
+        let comspec = std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into());
+        let mut cmd = CommandBuilder::new(comspec);
+        cmd.args(["/d", "/e:ON", "/v:OFF", "/c", "%TRAMA_COMMAND_LINE%"]);
+        cmd.env("TRAMA_COMMAND_LINE", batch_line(program, &launch.args)?);
+        cmd
+    } else {
+        let mut cmd = CommandBuilder::new(program);
+        cmd.args(&launch.args);
+        cmd
+    };
+    cmd.cwd(dunce::simplified(cwd));
+    let mut path = vec![];
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        path.push(dir);
+    }
+    path.extend(std::env::split_paths(&apps::child_path_for(program)));
+    cmd.env("PATH", std::env::join_paths(path).map_err(|e| e.to_string())?);
+    Ok(cmd)
+}
+
+/// The command line cmd.exe reads from `%TRAMA_COMMAND_LINE%`. Expanded text is not expanded
+/// again, so `%` is safe. Every argument is quoted and an inner `"` is written `""`, which keeps
+/// cmd.exe inside quotes (so `& | < > ^` stay literal) and which the C runtime reads as one `"`.
+#[cfg(windows)]
+pub fn batch_line(program: &Path, args: &[String]) -> Result<String, String> {
+    let mut line = batch_quote(&program.to_string_lossy())?;
+    for arg in args {
+        line.push(' ');
+        line.push_str(&batch_quote(arg)?);
+    }
+    Ok(line)
+}
+
+#[cfg(windows)]
+fn batch_quote(arg: &str) -> Result<String, String> {
+    if arg.contains(['\r', '\n', '\0']) {
+        return Err("Esta app se inicia con un archivo .cmd, que no admite saltos de línea en sus argumentos.".into());
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2));
+                out.push_str("\"\"");
+                backslashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    Ok(out)
+}
+
 impl Sessions {
     #[allow(clippy::too_many_arguments)]
     pub fn start<R: Runtime>(
@@ -346,12 +447,9 @@ impl Sessions {
         let pty = native_pty_system()
             .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
             .map_err(|e| e.to_string())?;
-        let mut cmd = CommandBuilder::new(&launch.program);
-        cmd.args(&launch.args);
-        cmd.cwd(root);
+        let mut cmd = pty_command(&launch, root)?;
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        cmd.env("PATH", apps::child_path_for(&launch.program));
         cmd.env("TRAMA_PROJECT", project_id);
         cmd.env(HOST_PID_ENV, std::process::id().to_string());
         let mut child = pty.slave.spawn_command(cmd).map_err(|e| format!("No se pudo iniciar: {e}"))?;
@@ -526,12 +624,12 @@ pub fn run_status_line() -> i32 {
 }
 
 /// `trama hook <event>`: never fails and never prints, so it cannot disturb the agent.
-pub fn run_hook(event: &str) -> i32 {
+pub fn run_hook(event: &str, log: Option<&str>) -> i32 {
     let mut raw = String::new();
     let _ = std::io::stdin().read_to_string(&mut raw);
     let input: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
     let summary = summarise_hook(event, &input, if event == "Stop" { final_text(&input) } else { None });
-    if let Some(log) = std::env::var_os("TRAMA_SESSION_LOG") {
+    if let Some(log) = log.map(std::ffi::OsString::from).or_else(|| std::env::var_os("TRAMA_SESSION_LOG")) {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
             let _ = writeln!(f, "{summary}");
         }
@@ -577,6 +675,7 @@ mod tests {
         assert_eq!(final_text(&json!({ "transcript_path": "/nonexistent" })), None);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn builds_claude_settings_with_trama_permissions_and_all_hooks() {
         let s = claude_settings(Path::new("/Apps/Trama/trama"), Path::new("/data/events.jsonl"));
@@ -588,6 +687,87 @@ mod tests {
         }
         assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "*");
         assert_eq!(s["statusLine"]["command"], "'/Apps/Trama/trama' statusline");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_hooks_run_without_a_shell_and_the_status_line_needs_no_quoting() {
+        let exe = Path::new(r"C:\Program Files\ModularIoT Trama\trama.exe");
+        let s = claude_settings(exe, Path::new(r"C:\Users\a b\events.jsonl"));
+        for e in HOOK_EVENTS {
+            let hook = &s["hooks"][e][0]["hooks"][0];
+            assert_eq!(hook["command"], r"C:\Program Files\ModularIoT Trama\trama.exe");
+            assert_eq!(hook["args"], json!(["hook", e, r"C:\Users\a b\events.jsonl"]));
+        }
+        assert_eq!(s["statusLine"]["command"], "trama statusline");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quotes_batch_lines_for_cmd() {
+        let line = batch_line(Path::new(r"C:\Program Files\nodejs\claude.cmd"), &[r#"a "b" c"#.into(), r"C:\dir\".into(), "50% & más".into()]).unwrap();
+        assert_eq!(line, r#""C:\Program Files\nodejs\claude.cmd" "a ""b"" c" "C:\dir\\" "50% & más""#);
+        assert!(batch_line(Path::new("x.cmd"), &["a\nb".into()]).is_err());
+    }
+
+    /// The in-app terminal path: ConPTY, a `.cmd` shim in a folder with a space, a verbatim
+    /// cwd with a space, and arguments with spaces, quotes and cmd.exe metacharacters.
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_shim_gets_its_cwd_and_arguments_intact_through_conpty() {
+        let Some(node) = apps::find_bin("node").filter(|p| p.extension().is_some_and(|e| e == "exe")) else {
+            eprintln!("node.exe not found; skipped");
+            return;
+        };
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin dir");
+        let board = root.path().join("Mis pizarras");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&board).unwrap();
+        let cwd = std::fs::canonicalize(&board).unwrap();
+        assert!(cwd.to_string_lossy().starts_with(r"\\?\"), "{}", cwd.display());
+        let out = root.path().join("out.json");
+        let shim = bin.join("tool.cmd");
+        let script = "require('fs').writeFileSync(process.env.TRAMA_TEST_OUT, JSON.stringify({cwd: process.cwd(), args: process.argv.slice(1)}))";
+        std::fs::write(&shim, format!("@\"{}\" -e \"{script}\" %*\r\n", node.display())).unwrap();
+        let args: Vec<String> = vec!["--settings".into(), r"C:\Users\a b\claude-settings.json".into(), r#"say "hi" & <ok> | ^x"#.into(), "Trama · 50% %PATH%".into(), r"C:\trailing\".into()];
+        let mut cmd = pty_command(&Launch { program: shim, args: args.clone() }, &cwd).unwrap();
+        cmd.env("TRAMA_TEST_OUT", &out);
+        let pty = native_pty_system().openpty(PtySize { rows: 24, cols: 120, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut child = pty.slave.spawn_command(cmd).unwrap();
+        drop(pty.slave);
+        // ConPTY asks for the cursor position (ESC[6n) and waits for the answer that xterm.js
+        // gives in the app; its output ends only when the pseudoconsole closes.
+        let mut reader = pty.master.try_clone_reader().unwrap();
+        let mut writer = pty.master.take_writer().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if buf[..n].windows(4).any(|w| w == b"\x1b[6n") {
+                    let _ = writer.write_all(b"\x1b[1;1R");
+                }
+            }
+        });
+        let mut killer = child.clone_killer();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait());
+        });
+        let status = match rx.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(status) => status.unwrap(),
+            Err(_) => {
+                let _ = killer.kill();
+                std::mem::forget(pty.master);
+                panic!("the shim did not finish in 60 s; output written: {}", out.exists());
+            }
+        };
+        assert!(status.success(), "exit {status:?}");
+        let got: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        assert_eq!(got["cwd"], dunce::simplified(&cwd).to_string_lossy().as_ref());
+        assert_eq!(got["args"], json!(args));
     }
 
     #[test]
