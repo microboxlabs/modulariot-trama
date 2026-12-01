@@ -20,6 +20,8 @@ export function organizationName(orgs: OrganizationsState, fallback?: string): s
   return orgs.list.find((o) => o.slug === orgs.active)?.name ?? orgs.active ?? fallback ?? "ModularIoT";
 }
 
+export const withTier = (name: string, tier: string | null) => (tier ? `${name} · ${tier}` : name);
+
 export function filterOrganizations(list: readonly Organization[], query: string): Organization[] {
   const q = query.trim().toLowerCase();
   return q ? list.filter((o) => o.name.toLowerCase().includes(q) || o.slug.includes(q)) : [...list];
@@ -28,6 +30,8 @@ export function filterOrganizations(list: readonly Organization[], query: string
 interface Props {
   auth: Auth;
   organizations: OrganizationsState;
+  /** The active organisation's plan; null when unknown. */
+  tier?: string | null;
   onRefreshOrganizations: () => void;
   onSwitchOrganization: (slug: string) => void;
   compact: boolean;
@@ -39,7 +43,7 @@ interface Props {
   onCheckUpdates?: () => void;
 }
 
-export function Account({ auth, organizations, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
+export function Account({ auth, organizations, tier = null, onRefreshOrganizations, onSwitchOrganization, compact, aiLabel, aiApp, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates }: Readonly<Props>) {
   const { state, configured, canSignUp, signIn, signUp, cancel } = auth;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -52,7 +56,7 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
 
   const signedIn = state.status === "signedIn";
   const note = state.status === "signedOut" ? state.note : undefined;
-  const orgName = signedIn ? organizationName(organizations, state.identity.organization) : "";
+  const orgName = signedIn ? withTier(organizationName(organizations, state.identity.organization), tier) : "";
 
   return (
     <div className={signedIn ? "side-foot account" : "side-foot signed-out"}>
@@ -60,6 +64,7 @@ export function Account({ auth, organizations, onRefreshOrganizations, onSwitchO
         <UserMenu
           identity={signedIn ? { name: state.identity.name, organization: orgName } : undefined}
           organizations={signedIn ? organizations : null}
+          tier={tier}
           onSwitchOrganization={onSwitchOrganization}
           compact={compact}
           onSignIn={configured && state.status !== "loading" ? signIn : undefined}
@@ -150,6 +155,7 @@ function TriggerContent({ identity, organization, compact }: Readonly<{ identity
 interface MenuProps {
   identity?: { name: string; organization?: string | null };
   organizations: OrganizationsState | null;
+  tier: string | null;
   onSwitchOrganization: (slug: string) => void;
   compact: boolean;
   onSignIn?: () => void;
@@ -166,7 +172,7 @@ interface MenuProps {
   onSignOut: () => void;
 }
 
-function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: OrganizationsState; onPick: (slug: string) => void }>) {
+function OrganizationRows({ organizations, tier, onPick }: Readonly<{ organizations: OrganizationsState; tier: string | null; onPick: (slug: string) => void }>) {
   const [query, setQuery] = useState("");
   const shown = filterOrganizations(organizations.list, query);
   return (
@@ -183,6 +189,7 @@ function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: O
           <button key={o.slug} role="menuitemradio" aria-checked={o.slug === organizations.active} className="menu-row" title={o.name} onClick={() => onPick(o.slug)}>
             <span className="menu-check" aria-hidden="true">{o.slug === organizations.active ? "✓" : ""}</span>
             <span className="menu-label">{o.name}</span>
+            {tier && o.slug === organizations.active && <span className="menu-aside">{tier}</span>}
           </button>
         ))}
         {!shown.length && <div className="menu-heading">Ninguna coincide.</div>}
@@ -191,7 +198,7 @@ function OrganizationRows({ organizations, onPick }: Readonly<{ organizations: O
   );
 }
 
-function UserMenu({ identity, organizations, onSwitchOrganization, compact, note, onSignIn, onSignUp, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
+function UserMenu({ identity, organizations, tier, onSwitchOrganization, compact, note, onSignIn, onSignUp, aiLabel, aiApp, trigger, onClose, onSettings, onShortcuts, onReleaseNotes, onCheckUpdates, onSignOut }: Readonly<MenuProps>) {
   const ref = useRef<HTMLDivElement>(null);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"], .menu-search-input') ?? [])];
 
@@ -242,7 +249,7 @@ function UserMenu({ identity, organizations, onSwitchOrganization, compact, note
       )}
       {organizations && organizations.list.length > 1 && (
         <>
-          <OrganizationRows organizations={organizations} onPick={(slug) => {
+          <OrganizationRows organizations={organizations} tier={tier} onPick={(slug) => {
             onClose(true);
             if (slug !== organizations.active) onSwitchOrganization(slug);
           }} />

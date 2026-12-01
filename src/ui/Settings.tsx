@@ -9,6 +9,9 @@ import { ContrastIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
 import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
+import { platformConfigured } from "../platform/config";
+import { setUsageEnabled, usageEnabled } from "../platform/usage";
+import { browserStorage } from "../sharing/organizations";
 
 export type SettingsSection = "cuenta" | "ia" | "conexiones" | "apariencia" | "acerca";
 
@@ -52,6 +55,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose }: Props) {
       <section className="settings-body" aria-label={title}>
         {section !== "conexiones" && <h2>{title}</h2>}
         {section === "cuenta" && <AccountSection auth={auth} />}
+        {section === "cuenta" && platformConfigured() && <UsageSwitch />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
         {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} />}
         {section === "apariencia" && <AppearancePicker />}
@@ -121,6 +125,22 @@ function AccountSection({ auth }: { auth: Auth }) {
         Cerrar sesión
       </button>
     </>
+  );
+}
+
+function UsageSwitch() {
+  const [on, setOn] = useState(() => usageEnabled(browserStorage));
+  return (
+    <label className="usage-switch">
+      <input type="checkbox" role="switch" checked={on} onChange={(e) => {
+        setUsageEnabled(browserStorage, e.target.checked);
+        setOn(e.target.checked);
+      }} />
+      <span>
+        Compartir estadísticas de uso
+        <span className="usage-switch-hint">Envía solo cantidades, como el número de pizarras y de nodos; nunca su contenido.</span>
+      </span>
+    </label>
   );
 }
 

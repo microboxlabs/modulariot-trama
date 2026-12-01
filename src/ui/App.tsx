@@ -26,6 +26,13 @@ import { BoardCanvas } from "./BoardCanvas";
 import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButton";
 import { EXPIRED, useAuth } from "../auth/useAuth";
 import { platformApiBase } from "../platform/config";
+import { platformClient } from "../platform/client";
+import { collectUsage } from "../platform/collect";
+import { createOrganization, listOrganizations } from "../platform/organization";
+import { readPlan, tierLabel, type Plan } from "../platform/plan";
+import { platformOf, reportUsage } from "../platform/usage";
+import { browserStorage } from "../sharing/organizations";
+import { NameOrganization } from "./NameOrganization";
 import { geoTemplate, GEO_TEMPLATE_ID } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
@@ -383,7 +390,15 @@ function Workspace({
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
   const auth = useAuth();
-  const sharing = useMemo(() => Sharing.fromEnv(auth.accessToken), [auth.accessToken]);
+  const platformApi = useMemo(() => platformApiBase(), []);
+  const platform = useMemo(
+    () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refresh }) : null),
+    [platformApi, auth.accessToken, auth.refresh],
+  );
+  const sharing = useMemo(
+    () => Sharing.fromEnv(auth.accessToken, { organizations: platform ? () => listOrganizations(platform) : undefined, renew: auth.refresh }),
+    [auth.accessToken, auth.refresh, platform],
+  );
   const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
   const account = signedIn ? `${auth.baseUrl ?? ""}|${signedIn.subject ?? signedIn.email ?? signedIn.name}` : null;
   const organizationHint = signedIn?.organization ?? null;
@@ -398,6 +413,36 @@ function Workspace({
     return () => window.removeEventListener("focus", onFocus);
   }, [sharing]);
   const organizations = useSyncExternalStore(sharing.organizations.subscribe, sharing.organizations.get);
+  const activeOrganization = signedIn ? organizations.active : null;
+  const [plan, setPlan] = useState<Plan | null>(null);
+  useEffect(() => {
+    setPlan(null);
+    if (!platform || !account || !activeOrganization) return;
+    let current = true;
+    void readPlan(platform, activeOrganization).then((p) => current && setPlan(p));
+    return () => {
+      current = false;
+    };
+  }, [platform, account, activeOrganization]);
+  const [organizationLater, setOrganizationLater] = useState(false);
+  const needsOrganization = !!platform && !!account && !organizationLater && sharing.organizations.fetched() && organizations.list.length === 0;
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  useEffect(() => {
+    if (!platform || !account || !activeOrganization) return;
+    const id = window.setTimeout(() => {
+      void reportUsage({
+        store: browserStorage,
+        client: platform,
+        organization: activeOrganization,
+        user: account,
+        appVersion: __APP_VERSION__,
+        platform: platformOf(navigator.userAgent),
+        collect: (since) => collectUsage(projectsRef.current, sharing, since),
+      });
+    }, 15_000);
+    return () => clearTimeout(id);
+  }, [platform, account, activeOrganization, sharing]);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [sharingOpen, setSharingOpen] = useState(false);
   const sharingState = useSyncExternalStore(sharing.subscribe, sharing.get);
@@ -500,7 +545,6 @@ function Workspace({
   const visibleBoard = doc?.id;
   const live = useMemo(() => LiveClient.create(createTransport(desktop), () => localServer().listConnections()), [desktop]);
   useEffect(() => () => live.dispose(), [live]);
-  const platformApi = useMemo(() => platformApiBase(), []);
   const accessToken = auth.accessToken;
   useEffect(() => {
     if (!platformApi || auth.state.status === "loading" || auth.state.status === "pending") return;
@@ -1170,7 +1214,7 @@ function Workspace({
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
-        <Account compact={!showLabels} auth={auth} organizations={organizations}
+        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={tierLabel(plan)}
           onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
@@ -1440,6 +1484,13 @@ function Workspace({
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
+      {needsOrganization && platform && (
+        <NameOrganization onClose={() => setOrganizationLater(true)} onCreate={async (input) => {
+          sharing.organizations.include(await createOrganization(platform, input));
+          sharing.touch();
+          void sharing.load();
+        }} />
+      )}
       {sharingOpen && doc && shareButton.current && (
         <ShareDialog key={organizations.active ?? ""} anchor={shareButton.current} sharing={sharing} auth={auth} doc={doc} assets={assets} live={live} view={viewRef.current}
           onClose={() => setSharingOpen(false)} onToast={setToast} onRename={(name) => {
