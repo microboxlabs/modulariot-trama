@@ -37,7 +37,7 @@ interface Props {
 
 export function Settings({ auth, apps, onAiReset, initial, onClose, plan }: Readonly<Props>) {
   const sections = plan ? SECTIONS : SECTIONS.filter((s) => s.id !== "plan");
-  const [chosen, setSection] = useState(initial);
+  const [chosen, setChosen] = useState(initial);
   const section = sections.some((s) => s.id === chosen) ? chosen : "cuenta";
   const title = sections.find((s) => s.id === section)?.label ?? "";
 
@@ -51,7 +51,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose, plan }: Read
             className={s.id === section ? "settings-tab on" : "settings-tab"}
             aria-current={s.id === section ? "page" : undefined}
             data-autofocus={s.id === section ? "" : undefined}
-            onClick={() => setSection(s.id)}
+            onClick={() => setChosen(s.id)}
           >
             <s.icon />
             {s.label}
