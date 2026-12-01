@@ -13,8 +13,27 @@ jobs:
     name: Rust tests (Windows)
     runs-on: windows-latest
     timeout-minutes: 60
+    # Public sign-in and platform settings, read by the Rust build (option_env!). Same values as release-desktop.yml.
+    env:
+      MIOT_OIDC_ISSUER: https://auth0.microboxlabs.com/
+      MIOT_OIDC_CLIENT_ID: XtCojMH2hxqLzI7hyNXsRfYueDXJJqCn
+      MIOT_OIDC_CONNECTIONS: Google:google-oauth2,Microsoft:ModularIoT-Entra-ID,GitHub:github
+      MIOT_OIDC_PASSWORDLESS: "true"
+      MIOT_API_URL: https://api.modulariot.com
+      MIOT_BASE_URL: https://modulariot.com
+      TRAMA_PUBLIC_SHARING_URL: https://trama.modulariot.com
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check the sign-in configuration
+        shell: bash
+        run: |
+          for name in MIOT_OIDC_ISSUER MIOT_OIDC_CLIENT_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error file=.github/workflows/windows.yml::$name is empty. The app would have no sign-in (see RELEASING.md)."
+              exit 1
+            fi
+          done
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
