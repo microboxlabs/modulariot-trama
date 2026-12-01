@@ -106,7 +106,7 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
             void auth.federated(c.connection);
           }}>
             <ProviderLogo label={c.label} connection={c.connection} />
-            Continuar con {c.label}
+            <span>Continuar con {c.label}</span>
           </button>
         ))}
       </div>
