@@ -760,6 +760,41 @@ async fn the_viewer_shell_answers_only_its_own_paths() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_desktop_sign_in_page_keeps_its_query_out_of_the_logs() {
+    let dir = temp("desktop-callback");
+    let viewer_dir = dir.join("viewer");
+    std::fs::create_dir_all(&viewer_dir).unwrap();
+    std::fs::write(viewer_dir.join("index.html"), "<!doctype html><title>Visor</title>").unwrap();
+    let running = server_with(&dir, true, |c| c.static_dir = Some(viewer_dir)).await;
+    let c = Client::new(&running);
+    let (code, state) = ("Cod3-desktop-9f2e71", "St4te-desktop-0b8c35");
+
+    let res = c.http.get(format!("{}/desktop/callback?code={code}&state={state}", c.base)).send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let h = res.headers();
+    assert_eq!(h["content-type"], "text/html; charset=utf-8");
+    assert_eq!((h["cache-control"].to_str().unwrap(), h["referrer-policy"].to_str().unwrap(), h["x-content-type-options"].to_str().unwrap()), ("no-store", "no-referrer", "nosniff"));
+    assert_eq!(h["content-security-policy"].to_str().unwrap(), trama_server::desktop::POLICY.as_str());
+    let page = res.text().await.unwrap();
+    assert!(page.contains("Volviendo a Trama") && page.contains("Abrir Trama") && page.contains("com.microboxlabs.trama://callback"));
+    assert!(!page.contains(code) && !page.contains(state) && !page.contains("Visor"));
+
+    let share = c.http.get(format!("{}/0123456789abcdefABCDEF", c.base)).send().await.unwrap();
+    assert_eq!(share.status(), StatusCode::OK);
+    assert!(share.text().await.unwrap().contains("Visor"));
+    for path in ["/desktop", "/desktop/callback/x"] {
+        assert_eq!(c.http.get(format!("{}{path}", c.base)).send().await.unwrap().status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    running.stop().await;
+
+    let text = String::from_utf8_lossy(&logs().0.lock().unwrap()).to_string();
+    assert!(text.lines().any(|l| l.contains("finished processing request") && l.contains("path=/desktop/callback}")), "the request is logged by path");
+    let leaks: Vec<&str> = text.lines().filter(|l| l.contains(code) || l.contains(state)).collect();
+    assert!(leaks.is_empty(), "{leaks:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn viewers_get_the_board_without_statements_or_connections() {
     let dir = temp("stripped");
     std::fs::create_dir_all(dir.join("viewer")).unwrap();

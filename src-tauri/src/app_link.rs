@@ -32,7 +32,7 @@ fn redirect_uri(debug: bool, identifier: &str) -> Option<String> {
     (!debug).then(|| format!("{identifier}://callback"))
 }
 
-/// The sign-in `redirect_uri` on the app's scheme, or None to use the loopback server.
+/// The link the sign-in returns on, on the app's scheme, or None to use the loopback server.
 #[tauri::command]
 pub fn oidc_app_link<R: Runtime>(app: tauri::AppHandle<R>) -> Option<String> {
     redirect_uri(cfg!(debug_assertions), &app.config().identifier)

@@ -11,6 +11,7 @@ import {
   type Session,
 } from "./handoff";
 import type { AuthorizationServer } from "oauth4webapi";
+import { configuredServer } from "../sharing/api";
 import { callbackChannel, type OnUrl } from "./appLink";
 import { authorizationUrl, discover, newPending, openLoopback, redeemCallback, refreshTokens, type Fetcher, type OidcConfig, type Tokens } from "./oidc";
 
@@ -113,6 +114,7 @@ export async function desktopOidcLogin(config: OidcConfig, signal: AbortSignal, 
   const as = await discover(config, fetcher);
   const channel = await callbackChannel(
     await invoke<string | null>("oidc_app_link"),
+    configuredServer(),
     async () => {
       const { start, cancel, onUrl } = await import("@fabianlars/tauri-plugin-oauth");
       return { open: () => openLoopback(start, CALLBACK_PAGE), onUrl, cancel };

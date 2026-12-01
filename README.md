@@ -24,7 +24,7 @@ Set these variables in the environment of `pnpm tauri dev` or `pnpm tauri build`
 | `MIOT_BASE_URL` | Platform web app. Sign-in through its CLI handoff page when the two OIDC variables are unset. |
 | `MIOT_API_URL` | Platform API: organisations, plan and usage counts. |
 | `MIOT_OIDC_ISSUER` | Identity provider issuer, exactly as its discovery document states it (Auth0: with the trailing slash). |
-| `MIOT_OIDC_CLIENT_ID` | Native public client. Callbacks `http://127.0.0.1:{47631,47632,47633}/callback`. |
+| `MIOT_OIDC_CLIENT_ID` | Native public client. Callbacks `http://127.0.0.1:{47631,47632,47633}/callback` (`pnpm tauri dev`), `<TRAMA_PUBLIC_SHARING_URL>/desktop/callback` (release), `com.microboxlabs.trama://callback` (release without `TRAMA_PUBLIC_SHARING_URL`). |
 | `MIOT_OIDC_CONNECTIONS` | Federated buttons, `Label:connection` pairs separated by commas, for example `Google:google-oauth2`. |
 | `MIOT_OIDC_DB_CONNECTION` | Database connection for e-mail and password: sign-in, sign-up and password reset. |
 | `MIOT_OIDC_PASSWORDLESS` | `true` shows sign-in with a code by e-mail (connection `email`). Off by default. |
