@@ -6676,6 +6676,7 @@ dependencies = [
  "chrono",
  "dashboard-core",
  "dirs",
+ "dunce",
  "getrandom 0.3.4",
  "keyring",
  "objc2",

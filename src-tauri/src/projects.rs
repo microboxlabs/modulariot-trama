@@ -162,10 +162,14 @@ pub struct Projects {
 
 impl Projects {
     pub fn load(file: PathBuf) -> Self {
-        let state = std::fs::read_to_string(&file)
+        let mut state = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| serde_json::from_str::<Registry>(&t).ok())
             .unwrap_or_default();
+        // Builds before dunce stored Windows verbatim paths (\\?\C:\…), which cmd.exe and AI apps reject.
+        for project in state.projects.iter_mut().chain(state.removed_projects.iter_mut()) {
+            project.path = dunce::simplified(&project.path).to_path_buf();
+        }
         Self { file, state: Mutex::new(state), board_writes: Mutex::new(()) }
     }
 
@@ -211,7 +215,7 @@ impl Projects {
 
     /// Registers an existing folder (or returns it if already registered) and makes it current.
     pub fn add(&self, path: &Path, name: Option<&str>) -> Result<Project, String> {
-        let path = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let path = dunce::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if !path.is_dir() {
             return Err("No es una carpeta.".into());
         }

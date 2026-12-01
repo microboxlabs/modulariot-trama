@@ -59,13 +59,13 @@ pub fn export(root: &Path, name: &str, destination: &Path) -> Result<()> {
     };
     let parent = destination
         .parent()
-        .ok_or("Elige dónde guardar el proyecto.")?
-        .canonicalize()?;
+        .ok_or("Elige dónde guardar el proyecto.")?;
+    let parent = dunce::canonicalize(parent)?;
     let file_name = destination
         .file_name()
         .ok_or("El archivo necesita un nombre.")?;
     let destination = parent.join(file_name);
-    let root = root.canonicalize()?;
+    let root = dunce::canonicalize(root)?;
     if parent
         .strip_prefix(&root)
         .ok()
