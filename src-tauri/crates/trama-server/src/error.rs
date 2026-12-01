@@ -15,6 +15,7 @@ pub const CODES: &[(&str, u16)] = &[
     ("ticket_invalid", 401),
     ("forbidden", 403),
     ("not_member", 403),
+    ("email_unverified", 403),
     ("not_found", 404),
     ("already_shared", 409),
     ("not_live", 409),
@@ -76,6 +77,10 @@ impl ApiError {
 
     pub fn forbidden() -> Self {
         Self::new("forbidden", "No tienes acceso a esta pizarra.")
+    }
+
+    pub fn email_unverified() -> Self {
+        Self::new("email_unverified", "Confirma tu correo desde el mensaje que te enviamos y vuelve a intentarlo.")
     }
 
     pub fn not_found() -> Self {
