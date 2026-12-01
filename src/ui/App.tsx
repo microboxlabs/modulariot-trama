@@ -393,8 +393,8 @@ function Workspace({
   const auth = useAuth();
   const platformApi = useMemo(() => platformApiBase(), []);
   const platform = useMemo(
-    () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refresh }) : null),
-    [platformApi, auth.accessToken, auth.refresh],
+    () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refresh, unverified: auth.markUnverified }) : null),
+    [platformApi, auth.accessToken, auth.refresh, auth.markUnverified],
   );
   const sharing = useMemo(
     () => Sharing.fromEnv(auth.accessToken, { organizations: platform ? () => listOrganizations(platform) : undefined, renew: auth.refresh }),

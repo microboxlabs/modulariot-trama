@@ -243,11 +243,21 @@ export function useAuth() {
     await settle(await codeSignIn(as, config, email, code, fetcher));
   }, [oidcConfigOrThrow, settle]);
 
+  /** The platform answered that the e-mail is not confirmed: same screen as an unconfirmed ID token. */
+  const markUnverified = useCallback(() => {
+    token.current = null;
+    setState((s) => (s.status === "signedIn" ? { status: "verifyEmail", ...(s.identity.email && { email: s.identity.email }) } : s));
+  }, []);
+
   /** "Ya lo confirmé": new tokens, which carry the confirmed address once the person opened the link. */
   const confirmEmail = useCallback(async () => {
+    if (mode?.kind !== "oidc") {
+      await forget("Inicia sesión de nuevo para usar tu correo confirmado.");
+      return;
+    }
     await renew();
     setState((s) => (s.status === "verifyEmail" ? { ...s, note: STILL_UNVERIFIED } : s));
-  }, [renew]);
+  }, [mode, renew, forget]);
 
   const cancel = useCallback(() => pending.current?.abort(), []);
 
@@ -273,6 +283,7 @@ export function useAuth() {
     sendCode,
     withCode,
     confirmEmail,
+    markUnverified,
     baseUrl: sessionKey,
     signIn,
     signUp,

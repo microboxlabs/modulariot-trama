@@ -6,7 +6,7 @@ export type Tier = (typeof TIERS)[number];
 
 export const TIER_LABEL: Record<Tier, string> = { FREE: "Free", STANDARD: "Standard", MAX: "Max", ENTERPRISE: "Enterprise" };
 
-const LIMITS = ["members", "boards", "connectionNodesPerBoard", "minRefreshSeconds", "sharedBoards", "invitedReaders"] as const;
+const LIMITS = ["members", "boards", "nodesPerBoard", "minRefreshSeconds", "sharedBoards", "invitedReaders"] as const;
 const FEATURES = ["platformConnection", "teams", "earlyAccess", "saml"] as const;
 
 export type Limit = (typeof LIMITS)[number];
@@ -15,6 +15,7 @@ export type Feature = (typeof FEATURES)[number];
 export interface Plan {
   product: string;
   tier: Tier;
+  /** `DEFAULT`, `PROMO`, `MANUAL` or `PAYMENT`. */
   source: string | null;
   validUntil: string | null;
   /** null: unlimited. */

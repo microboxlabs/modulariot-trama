@@ -3,7 +3,11 @@ import type { Organization } from "../sharing/contract";
 import type { PlatformClient } from "./client";
 
 export const SLUG = /^[a-z0-9][a-z0-9-]{1,98}[a-z0-9]$/;
-export const NAME_MAX = 200;
+export const NAME_MAX = 255;
+/** `OrganizationSlugs.RESERVED` on the platform; the server answers `slug_reserved` for any other it adds. */
+export const RESERVED_SLUGS = new Set(["admin", "api", "app", "auth", "me", "platform", "public", "www", "support", "help", "status", "trama", "modulariot", "microboxlabs", "login", "signup", "settings", "billing", "docs", "static", "assets"]);
+/** Codes the platform answers when the signed-in e-mail is not confirmed. */
+export const UNVERIFIED_CODES = new Set(["email_unverified", "email_not_verified"]);
 
 /** An item of `GET /api/v1/me/scopes`; `POST /api/v1/me/organizations` answers one. */
 export interface ScopeOrganization {
@@ -41,24 +45,30 @@ export function slugProblem(slug: string): string | null {
   if (slug.length > 100) return "El identificador puede tener hasta 100 caracteres.";
   if (/[^a-z0-9-]/.test(slug)) return "Usa solo minúsculas sin tilde, números y guiones.";
   if (!SLUG.test(slug)) return "El identificador no puede empezar ni terminar con un guion.";
+  if (RESERVED_SLUGS.has(slug)) return "Ese identificador está reservado. Prueba con otro.";
   return null;
 }
 
 const BY_STATUS: Record<number, string> = {
-  400: "Ese identificador no se puede usar. Prueba con otro.",
+  400: "Revisa el nombre y el identificador.",
   401: "Tu sesión venció. Inicia sesión de nuevo.",
   403: "Confirma tu correo desde el mensaje que te enviamos y vuelve a intentarlo.",
   409: "Ese identificador ya está en uso, o ya tienes una organización.",
   429: "Hiciste muchos intentos seguidos. Espera un momento y vuelve a intentarlo.",
 };
 
-/** Codes the platform may send; any other code falls back to the message of its status. */
+/** The platform's codes (`MyOrganizationsResource`); any other code falls back to the message of its status. */
 const BY_CODE: Record<string, string> = {
-  slug_taken: "Ese identificador ya está en uso. Prueba con otro.",
+  slug_invalid: "Ese identificador no se puede usar. Usa minúsculas, números y guiones.",
   slug_reserved: "Ese identificador está reservado. Prueba con otro.",
-  invalid_slug: "Ese identificador no se puede usar. Prueba con otro.",
-  already_has_organization: "Ya tienes una organización. Vuelve a abrir Trama para verla.",
+  slug_taken: "Ese identificador ya está en uso. Prueba con otro.",
+  name_invalid: `Escribe un nombre de hasta ${NAME_MAX} caracteres.`,
+  self_service_organization_exists: "Ya creaste una organización. Vuelve a abrir Trama para verla.",
+  email_unverified: BY_STATUS[403],
   email_not_verified: BY_STATUS[403],
+  user_token_required: "Inicia sesión con tu cuenta para crear una organización.",
+  user_disabled: "Tu usuario está desactivado. Pide ayuda a quien administra la plataforma.",
+  rate_limited: BY_STATUS[429],
 };
 
 export const CREATE_FAILED = "No se pudo crear la organización. Revisa tu conexión e intenta de nuevo.";
@@ -70,9 +80,9 @@ export function createErrorMessage(status: number, code: string | null): string 
   return (code && BY_CODE[code]) || byStatus;
 }
 
-const codeOf = (body: unknown): string | null => {
-  const b = body as { code?: unknown; error?: { code?: unknown } } | null;
-  const code = b?.code ?? b?.error?.code;
+/** The platform's error body is `{"error": "<message>", "code": "<code>"}`. */
+export const codeOf = (body: unknown): string | null => {
+  const code = (body as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : null;
 };
 

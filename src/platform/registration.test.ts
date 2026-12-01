@@ -3,6 +3,7 @@ import { emptyBoard, type BoardDoc } from "../board/document";
 import { Organizations, type KeyValue } from "../sharing/organizations";
 import { platformClient, type Fetcher } from "./client";
 import { createErrorMessage, createOrganization, listOrganizations, nameProblem, slugFromName, slugProblem, SLUG } from "./organization";
+import { appVersionOf, MAX_BODY_BYTES } from "./usage";
 import { hasFeature, limitOf, parsePlan, readPlan, tierLabel } from "./plan";
 import { DAY_MS, installationId, platformOf, reportUsage, resetStart, setUsageEnabled, usageCounters, usageEnabled, type UsagePayload } from "./usage";
 
@@ -17,7 +18,7 @@ function memory(): KeyValue & { map: Map<string, string> } {
 function fakeApi(reply: (url: string, init: RequestInit) => Response | Promise<Response>, tokens = ["T-1"]) {
   const calls: { url: string; init: RequestInit }[] = [];
   let i = 0;
-  const auth = { token: () => tokens[i] ?? null, refresh: vi.fn(async () => ++i < tokens.length) };
+  const auth = { token: () => tokens[i] ?? null, refresh: vi.fn(async () => ++i < tokens.length), unverified: vi.fn() };
   const fetcher = (async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     return reply(url, init);
@@ -32,6 +33,17 @@ describe("platform client", () => {
     expect((await client.send("GET", "/api/v1/me/scopes")).status).toBe(200);
     expect(calls.map((c) => (c.init.headers as Record<string, string>).authorization)).toEqual(["Bearer T-1", "Bearer T-2"]);
     expect(auth.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("reports the platform's unconfirmed e-mail answers and nothing else", async () => {
+    for (const code of ["email_not_verified", "email_unverified"]) {
+      const { client, auth } = fakeApi(() => json({ error: "Email not verified", code }, 403));
+      expect((await client.send("GET", "/api/v1/me/scopes")).status).toBe(403);
+      expect(auth.unverified).toHaveBeenCalledOnce();
+    }
+    const other = fakeApi(() => json({ error: "Forbidden", code: "user_token_required" }, 403));
+    await other.client.send("GET", "/x");
+    expect(other.auth.unverified).not.toHaveBeenCalled();
   });
 
   it("returns the 401 when the session cannot be renewed", async () => {
@@ -57,26 +69,32 @@ describe("organisation form", () => {
     expect(slugProblem("norte_sur")).toMatch(/minúsculas/);
     expect(slugProblem("-norte")).toMatch(/guion/);
     expect(slugProblem("norte-")).toMatch(/guion/);
+    expect(slugProblem("admin")).toMatch(/reservado/);
+    expect(slugProblem("trama")).toMatch(/reservado/);
     for (const s of ["abc", "a-b", "9z9", "a".repeat(100)]) expect(SLUG.test(s) && slugProblem(s) === null).toBe(true);
     expect(nameProblem("  ")).toMatch(/Escribe/);
     expect(nameProblem("Norte")).toBeNull();
-    expect(nameProblem("x".repeat(201))).toMatch(/200/);
+    expect(nameProblem("x".repeat(255))).toBeNull();
+    expect(nameProblem("x".repeat(256))).toMatch(/255/);
   });
 
-  it("maps each failure to one Spanish message, refined by the code", () => {
-    expect(createErrorMessage(409, null)).toMatch(/en uso, o ya tienes/);
-    expect(createErrorMessage(409, "slug_taken")).toMatch(/ya está en uso\. Prueba/);
-    expect(createErrorMessage(409, "already_has_organization")).toMatch(/Ya tienes una organización/);
-    expect(createErrorMessage(409, "something_new")).toMatch(/en uso, o ya tienes/);
+  it("maps each of the platform's codes to one Spanish message, and unknown codes by status", () => {
+    expect(createErrorMessage(400, "slug_invalid")).toMatch(/no se puede usar/);
     expect(createErrorMessage(400, "slug_reserved")).toMatch(/reservado/);
-    expect(createErrorMessage(400, null)).toMatch(/no se puede usar/);
-    expect(createErrorMessage(403, null)).toMatch(/Confirma tu correo desde el mensaje que te enviamos/);
-    expect(createErrorMessage(429, null)).toMatch(/Espera un momento/);
+    expect(createErrorMessage(400, "name_invalid")).toMatch(/hasta 255/);
+    expect(createErrorMessage(409, "slug_taken")).toMatch(/ya está en uso\. Prueba/);
+    expect(createErrorMessage(409, "self_service_organization_exists")).toMatch(/Ya creaste una organización/);
+    expect(createErrorMessage(403, "email_unverified")).toMatch(/Confirma tu correo desde el mensaje que te enviamos/);
+    expect(createErrorMessage(403, "user_token_required")).toMatch(/Inicia sesión con tu cuenta/);
+    expect(createErrorMessage(403, "user_disabled")).toMatch(/desactivado/);
+    expect(createErrorMessage(429, "rate_limited")).toMatch(/Espera un momento/);
+    expect(createErrorMessage(409, "something_new")).toMatch(/en uso, o ya tienes/);
+    expect(createErrorMessage(400, null)).toMatch(/Revisa el nombre/);
     expect(createErrorMessage(500, "slug_taken")).toMatch(/No se pudo crear/);
   });
 
   it("posts slug and name and returns the new organisation", async () => {
-    const { client, calls } = fakeApi(() => json({ organizationId: "o-1", slug: "norte", displayName: "Norte", taxId: null, role: "OWNER", isParent: false, effectiveTaxIds: [], modules: [] }, 201));
+    const { client, calls } = fakeApi(() => json({ organizationId: "o-1", slug: "norte", displayName: "Norte", taxId: null, role: "OWNER", isParent: true, effectiveTaxIds: [], modules: [] }, 201));
     expect(await createOrganization(client, { slug: "norte", name: " Norte " })).toEqual({ slug: "norte", name: "Norte" });
     expect(calls[0].url).toBe(`${API}/api/v1/me/organizations`);
     expect(calls[0].init.method).toBe("POST");
@@ -84,10 +102,11 @@ describe("organisation form", () => {
   });
 
   it("throws the mapped message, reading the code from the body", async () => {
-    const taken = fakeApi(() => json({ code: "slug_taken" }, 409));
+    const taken = fakeApi(() => json({ error: "Slug already in use: norte", code: "slug_taken" }, 409));
     await expect(createOrganization(taken.client, { slug: "norte", name: "Norte" })).rejects.toThrow(/ya está en uso\. Prueba/);
-    const unverified = fakeApi(() => json({ error: { code: "x" } }, 403));
+    const unverified = fakeApi(() => json({ error: "The email is not verified", code: "email_unverified" }, 403));
     await expect(createOrganization(unverified.client, { slug: "norte", name: "Norte" })).rejects.toThrow(/Confirma tu correo/);
+    expect(unverified.auth.unverified).toHaveBeenCalledOnce();
     const offline = fakeApi(() => Promise.reject(new TypeError("network")));
     await expect(createOrganization(offline.client, { slug: "norte", name: "Norte" })).rejects.toThrow(/No se pudo crear/);
   });
@@ -114,23 +133,28 @@ describe("organisation form", () => {
 });
 
 describe("plan", () => {
-  const answer = {
-    product: "trama",
-    tier: "STANDARD",
-    source: "subscription",
-    validUntil: "2027-01-01T00:00:00Z",
-    limits: { members: 10, boards: null, connectionNodesPerBoard: 5, minRefreshSeconds: 30, sharedBoards: 20, invitedReaders: null },
-    features: { platformConnection: true, teams: false, earlyAccess: true, saml: false },
-  };
+  const answer = JSON.parse(`{"product":"trama","tier":"FREE","source":"DEFAULT","validUntil":null,"limits":{"members":1,"boards":3,"nodesPerBoard":5,"minRefreshSeconds":60,"sharedBoards":1,"invitedReaders":3},"features":{"platformConnection":false,"teams":false,"earlyAccess":false,"saml":false}}`) as Record<string, unknown>;
+  const enterprise = { product: "trama", tier: "ENTERPRISE", source: "MANUAL", validUntil: "2027-01-31T00:00:00Z", limits: { members: null, boards: null, nodesPerBoard: null, minRefreshSeconds: null, sharedBoards: null, invitedReaders: null }, features: { platformConnection: true, teams: true, earlyAccess: true, saml: true } };
 
-  it("reads tier, limits (null is unlimited) and features", () => {
-    const plan = parsePlan(answer)!;
-    expect(plan.tier).toBe("STANDARD");
-    expect(tierLabel(plan)).toBe("Standard");
-    expect(limitOf(plan, "members")).toBe(10);
-    expect(limitOf(plan, "boards")).toBeNull();
-    expect(hasFeature(plan, "earlyAccess")).toBe(true);
-    expect(hasFeature(plan, "saml")).toBe(false);
+  it("reads the platform's FREE answer", () => {
+    expect(parsePlan(answer)).toEqual({
+      product: "trama",
+      tier: "FREE",
+      source: "DEFAULT",
+      validUntil: null,
+      limits: { members: 1, boards: 3, nodesPerBoard: 5, minRefreshSeconds: 60, sharedBoards: 1, invitedReaders: 3 },
+      features: { platformConnection: false, teams: false, earlyAccess: false, saml: false },
+    });
+    expect(tierLabel(parsePlan(answer))).toBe("Free");
+  });
+
+  it("reads null limits as unlimited", () => {
+    const plan = parsePlan(enterprise)!;
+    expect(tierLabel(plan)).toBe("Enterprise");
+    expect(limitOf(plan, "minRefreshSeconds")).toBeNull();
+    expect(limitOf(plan, "nodesPerBoard")).toBeNull();
+    expect(hasFeature(plan, "saml")).toBe(true);
+    expect(limitOf(parsePlan(answer), "nodesPerBoard")).toBe(5);
   });
 
   it("refuses an unknown tier and tolerates missing or malformed fields", () => {
@@ -146,7 +170,7 @@ describe("plan", () => {
 
   it("reads the active organisation's plan; 404 and network failures are an unknown plan", async () => {
     const ok = fakeApi(() => json(answer));
-    expect((await readPlan(ok.client, "norte"))?.tier).toBe("STANDARD");
+    expect((await readPlan(ok.client, "norte"))?.tier).toBe("FREE");
     expect(ok.calls[0].url).toBe(`${API}/api/v1/orgs/norte/products/trama/plan`);
     expect(await readPlan(fakeApi(() => json({}, 404)).client, "norte")).toBeNull();
     expect(await readPlan(fakeApi(() => Promise.reject(new TypeError("offline"))).client, "norte")).toBeNull();
@@ -236,12 +260,59 @@ describe("usage", () => {
     await expect(reportUsage({ store, client: failing.client, organization: "norte", user: "u", appVersion: "1", platform: "linux", collect })).resolves.toBe(false);
   });
 
-  it("keeps one installation id and names the platform", () => {
+  it("keeps one installation id in the platform's format and names the platform", () => {
     const store = memory();
-    expect(installationId(store, () => "i-1")).toBe("i-1");
-    expect(installationId(store, () => "i-2")).toBe("i-1");
+    expect(installationId(store)).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(installationId(store, () => "otro-id-1")).toBe(installationId(store));
+    const old = memory();
+    old.set("trama:installation", "no válido");
+    expect(installationId(old, () => "nuevo-id-1")).toBe("nuevo-id-1");
     expect(platformOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("macos");
     expect(platformOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("windows");
     expect(platformOf("Mozilla/5.0 (X11; Linux x86_64)")).toBe("linux");
+  });
+
+  it("keeps every field inside the platform's formats and limits", async () => {
+    resetStart();
+    const store = memory();
+    const { client, calls } = fakeApi(() => new Response(null, { status: 204 }));
+    const many = Array.from({ length: 40 }, (_, i) => `kind${i}`);
+    const kinds = ["table", "9bad", "con espacio", "x".repeat(33), ...many];
+    const huge = { sharedBoards: 5e12, sessionsWithAgent: -3 };
+    expect(await reportUsage({ store, client, organization: "norte", user: "u", appVersion: "0.2.0-beta.1+build.7 (dev)", platform: "windows", collect: async () => ({ boards: [board()], extras: huge, viewKinds: kinds }) })).toBe(true);
+    const sent = String(calls[0].init.body);
+    expect(new TextEncoder().encode(sent).length).toBeLessThanOrEqual(MAX_BODY_BYTES);
+    const p = JSON.parse(sent) as UsagePayload;
+    expect(p.installation).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(p.appVersion).toMatch(/^[A-Za-z0-9.+-]{1,32}$/);
+    expect(p.platform).toMatch(/^[A-Za-z0-9._-]{1,32}$/);
+    expect(p.at).toMatch(/^[0-9T:.+Z-]{10,40}$/);
+    expect(Number.isNaN(Date.parse(p.at))).toBe(false);
+    const views = Object.keys(p.counters).filter((k) => k.startsWith("views."));
+    expect(views.length).toBe(32);
+    for (const k of views) expect(k.slice(6)).toMatch(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/);
+    for (const n of Object.values(p.counters)) expect(Number.isInteger(n) && n >= 0 && n <= 1_000_000_000).toBe(true);
+    expect(p.counters.sharedBoards).toBe(1_000_000_000);
+    expect(p.counters.sessionsWithAgent).toBe(0);
+  });
+
+  it("sends the app version with build metadata", () => {
+    expect(appVersionOf("1.4.0+20261201.abc")).toBe("1.4.0+20261201.abc");
+    expect(appVersionOf("1.4.0 dev")).toBe("1.4.0-dev");
+    expect(appVersionOf("")).toBe("0");
+    expect(appVersionOf("9".repeat(40))).toHaveLength(32);
+  });
+
+  it("drops a refusal silently and tries again on a later start", async () => {
+    resetStart();
+    const store = memory();
+    for (const status of [400, 403, 429]) {
+      resetStart();
+      const { client } = fakeApi(() => json({ error: "x", code: "field_invalid" }, status));
+      await expect(reportUsage({ store, client, organization: "norte", user: "u", appVersion: "1", platform: "linux", collect: async () => ({ boards: [], extras, viewKinds: kinds }) })).resolves.toBe(false);
+    }
+    resetStart();
+    const ok = fakeApi(() => new Response(null, { status: 204 }));
+    expect(await reportUsage({ store, client: ok.client, organization: "norte", user: "u", appVersion: "1", platform: "linux", collect: async () => ({ boards: [], extras, viewKinds: kinds }) })).toBe(true);
   });
 });

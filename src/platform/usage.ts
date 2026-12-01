@@ -24,14 +24,28 @@ const INSTALLATION = "trama:installation";
 const LAST = "trama:usage-sent:";
 export const DAY_MS = 24 * 60 * 60_000;
 
+/** The platform's rules for a report (`ProductUsage`): field formats, counter range, view kinds, body size. */
+export const INSTALLATION_FORMAT = /^[A-Za-z0-9-]{8,64}$/;
+const APP_VERSION_FORMAT = /^[A-Za-z0-9.+-]{1,32}$/;
+const VIEW_KIND_FORMAT = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
+export const MAX_VIEW_KINDS = 32;
+export const MAX_COUNTER = 1_000_000_000;
+export const MAX_BODY_BYTES = 8192;
+
+/** The app version as the platform accepts it: other characters become `-`, at most 32. */
+export function appVersionOf(raw: string): string {
+  const v = raw.replace(/[^A-Za-z0-9.+-]/g, "-").slice(0, 32);
+  return APP_VERSION_FORMAT.test(v) ? v : "0";
+}
+
 export const usageEnabled = (store: KeyValue) => store.get(ENABLED) !== "off";
 
 export const setUsageEnabled = (store: KeyValue, on: boolean) => store.set(ENABLED, on ? "on" : "off");
 
-/** A random id made once per installation. */
+/** A random id made once per installation; one in another format is replaced. */
 export function installationId(store: KeyValue, make: () => string = () => crypto.randomUUID()): string {
   const kept = store.get(INSTALLATION);
-  if (kept) return kept;
+  if (kept && INSTALLATION_FORMAT.test(kept)) return kept;
   const id = make();
   store.set(INSTALLATION, id);
   return id;
@@ -43,11 +57,11 @@ export function platformOf(userAgent: string): Platform {
   return "linux";
 }
 
-const count = (n: number) => (Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+const count = (n: number) => (Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), MAX_COUNTER) : 0);
 
 /** The counters of the non-archived boards. `viewKinds` are the kinds the app knows; other kinds are not counted by name. */
 export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, viewKinds: readonly string[]): Record<string, number> {
-  const views = new Map(viewKinds.map((k) => [k, 0]));
+  const views = new Map(viewKinds.filter((k) => VIEW_KIND_FORMAT.test(k)).slice(0, MAX_VIEW_KINDS).map((k) => [k, 0]));
   let active = 0;
   let withQueries = 0;
   let maxQueryNodes = 0;
@@ -75,16 +89,16 @@ export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, 
     if (onBoard > 0) withQueries++;
   }
   return {
-    boards: active,
-    boardsWithQueries: withQueries,
-    maxConnectionNodesPerBoard: maxQueryNodes,
-    connectionNodes: queryNodes,
-    viewNodes,
-    noteNodes,
+    boards: count(active),
+    boardsWithQueries: count(withQueries),
+    maxConnectionNodesPerBoard: count(maxQueryNodes),
+    connectionNodes: count(queryNodes),
+    viewNodes: count(viewNodes),
+    noteNodes: count(noteNodes),
     sharedBoards: count(extras.sharedBoards),
     minRefreshSeconds: Number.isFinite(minRefresh) ? count(minRefresh) : 0,
     sessionsWithAgent: count(extras.sessionsWithAgent),
-    ...Object.fromEntries([...views].map(([k, n]) => [`views.${k}`, n])),
+    ...Object.fromEntries([...views].map(([k, n]) => [`views.${k}`, count(n)])),
   };
 }
 
@@ -110,7 +124,8 @@ export const resetStart = () => {
 
 const lastKey = (installation: string, user: string) => `${LAST}${installation}:${user}`;
 
-/** Sends the counters at most once per app start and once a day per installation and person. Never throws. */
+/** Sends the counters at most once per app start and once a day per installation and person. Never throws;
+ * a refusal (4xx, including 429 after 30 reports an hour) is dropped silently. */
 export async function reportUsage(input: ReportInput): Promise<boolean> {
   const now = input.now ?? Date.now();
   if (sentThisStart || !usageEnabled(input.store)) return false;
@@ -124,11 +139,12 @@ export async function reportUsage(input: ReportInput): Promise<boolean> {
     const { boards, extras, viewKinds } = await input.collect(since);
     const payload: UsagePayload = {
       installation,
-      appVersion: input.appVersion,
+      appVersion: appVersionOf(input.appVersion),
       platform: input.platform,
       at: new Date(now).toISOString(),
       counters: usageCounters(boards, extras, viewKinds),
     };
+    if (new TextEncoder().encode(JSON.stringify(payload)).length > MAX_BODY_BYTES) return false;
     const res = await input.client.send("POST", orgPath(input.organization, "/products/trama/usage"), payload);
     if (!res.ok) return false;
     input.store.set(key, String(now));
