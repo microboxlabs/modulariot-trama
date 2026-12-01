@@ -70,8 +70,7 @@ describe("Tu plan", () => {
     expect(planUrl({ MIOT_PLAN_URL: " " })).toBeNull();
     expect(planUrl({ MIOT_PLAN_URL: "javascript:alert(1)" })).toBeNull();
     expect(planUrl({ MIOT_PLAN_URL: "https://modulariot.com/trama/planes" })).toBe("https://modulariot.com/trama/planes");
-    expect(planUrl()).toBeNull();
-    await mount({ upgradeUrl: planUrl() });
+    await mount({ upgradeUrl: planUrl({}) });
     expect(buttons()).not.toContain("Mejorar plan");
     await mount({ upgradeUrl: "https://modulariot.com/trama/planes" });
     expect(buttons()).toContain("Mejorar plan");

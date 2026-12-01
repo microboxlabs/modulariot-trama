@@ -43,6 +43,7 @@ describe("plan limits", () => {
     const thin = parsePlan({ tier: "FREE", limits: {} })!;
     expect(boardsRefusal(thin, 99)).toBeNull();
     expect(refreshFloor(ENTERPRISE)).toBe(10);
+    expect(refreshFloor(parsePlan({ tier: "FREE", limits: { minRefreshSeconds: 999_999 } }))).toBe(86_400);
     expect(refreshFloor(null)).toBe(10);
   });
 

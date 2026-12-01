@@ -298,6 +298,21 @@ describe("plan limits through MCP", () => {
     expect(code(await call("board_patch", { boardId, ifMatch: two.revision, ops: [{ op: "add_node", ref: "t", x: 0, y: 0, text: "nota" }] }))).toBe("ok");
   });
 
+  it("reports a plan_limit when the window's board refuses the edit", async () => {
+    const fake = fakeHost();
+    let plan: ReturnType<typeof parsePlan> = null;
+    const d = new AgentDispatcher({ ...fake.host, plan: () => plan });
+    const call = (tool: string, args: Record<string, unknown>) => d.handle({ tool, args, client: "claude-code" });
+    const created = ok(await call("board_create", { title: "Flota" }));
+    fake.shown()!.setGuard(() => {
+      plan = FREE;
+      return false;
+    });
+    const r = await call("board_patch", { boardId: created.boardId, ifMatch: created.revision, ops: [...dataNode("a"), ...dataNode("b"), ...dataNode("c")] });
+    expect(code(r)).toBe("plan_limit");
+    expect(fake.edits.filter((e) => e.summary !== "Creó «Flota»")).toEqual([]);
+  });
+
   it("holds new queries to the plan's refresh floor", async () => {
     const { call, shown } = limited(0);
     const created = ok(await call("board_create", { title: "Flota" }));

@@ -29,7 +29,7 @@ Set these variables in the environment of `pnpm tauri dev` or `pnpm tauri build`
 | `MIOT_OIDC_PASSWORDLESS` | `true` shows the e-mail field: "Continuar" e-mails a six-digit code (connection `email`). Off by default. |
 | `MIOT_PLAN_URL` | Optional. Page that "Mejorar plan" opens in the browser, from Ajustes › Tu plan. Without it the button is hidden. |
 
-Without the last two, "Continuar" opens the provider's hosted page. Signing out is local: the provider's session stays, and the next browser sign-in asks for the account (`prompt=login`).
+Without `MIOT_OIDC_CONNECTIONS` and `MIOT_OIDC_PASSWORDLESS`, "Continuar" opens the provider's hosted page. Signing out is local: the provider's session stays, and the next browser sign-in asks for the account (`prompt=login`).
 
 ## Sharing server
 

@@ -35,9 +35,10 @@ interface Props {
   plan?: PlanScreenProps;
 }
 
-export function Settings({ auth, apps, onAiReset, initial, onClose, plan }: Props) {
+export function Settings({ auth, apps, onAiReset, initial, onClose, plan }: Readonly<Props>) {
   const sections = plan ? SECTIONS : SECTIONS.filter((s) => s.id !== "plan");
-  const [section, setSection] = useState(sections.some((s) => s.id === initial) ? initial : "cuenta");
+  const [chosen, setSection] = useState(initial);
+  const section = sections.some((s) => s.id === chosen) ? chosen : "cuenta";
   const title = sections.find((s) => s.id === section)?.label ?? "";
 
   return (

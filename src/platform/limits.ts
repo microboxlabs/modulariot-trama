@@ -1,5 +1,5 @@
 // What the plan lets this computer create: boards, data nodes per board and the refresh floor. Existing content is never touched.
-import { isQueryNode, MIN_REFRESH_S, type BoardDoc } from "../board/document";
+import { isQueryNode, MAX_REFRESH_S, MIN_REFRESH_S, type BoardDoc } from "../board/document";
 import type { KeyValue } from "../sharing/organizations";
 import { parsePlan, TIER_LABEL, type Limit, type Plan } from "./plan";
 
@@ -42,7 +42,7 @@ export function editRefusal(plan: Plan | null, before: BoardDoc, after: BoardDoc
 }
 
 /** The shortest refresh interval new queries may use. */
-export const refreshFloor = (plan: Plan | null) => Math.max(MIN_REFRESH_S, plan?.limits.minRefreshSeconds ?? 0);
+export const refreshFloor = (plan: Plan | null) => Math.min(MAX_REFRESH_S, Math.max(MIN_REFRESH_S, plan?.limits.minRefreshSeconds ?? 0));
 
 const KEY = "trama:plan:";
 

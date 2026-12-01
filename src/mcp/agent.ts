@@ -398,8 +398,9 @@ export class AgentDispatcher {
     const expected = expectedRevision(args);
     const doc = await this.read(id);
     checkRevision(doc, expected);
+    const catalog = await this.catalog();
     const orgPlan = this.host.plan?.() ?? null;
-    const planned = planPatch(doc, args.ops, undefined, await this.catalog(), floorOf(orgPlan));
+    const planned = planPatch(doc, args.ops, undefined, catalog, floorOf(orgPlan));
     if ("problems" in planned) {
       throw new ToolError(
         fail("invalid_patch", `${planned.problems.length} invalid operation(s); nothing was applied.`, { problems: planned.problems }),
@@ -414,7 +415,9 @@ export class AgentDispatcher {
     const live = this.host.current();
     const shown = live?.get().id === id;
     if (shown) {
-      live!.edit((d) => applyPlan(d, plan), { agent, summary });
+      const done = live!.edit((d) => applyPlan(d, plan), { agent, summary });
+      const late = done.length ? null : editRefusal(this.host.plan?.() ?? null, doc, after);
+      if (late) throw limitError(late);
       after = live!.get();
     } else {
       await this.host.save({ ...after, updatedAt: new Date().toISOString() });
