@@ -33,6 +33,7 @@ import { readPlan, tierLabel, type Plan } from "../platform/plan";
 import { platformOf, reportUsage } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
 import { NameOrganization } from "./NameOrganization";
+import { SignInScreen, VerifyEmail } from "./SignInScreen";
 import { geoTemplate, GEO_TEMPLATE_ID } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
@@ -1484,6 +1485,8 @@ function Workspace({
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
+      {auth.screen && <SignInScreen key={auth.screen} auth={auth} />}
+      <VerifyEmail auth={auth} />
       {needsOrganization && platform && (
         <NameOrganization onClose={() => setOrganizationLater(true)} onCreate={async (input) => {
           sharing.organizations.include(await createOrganization(platform, input));

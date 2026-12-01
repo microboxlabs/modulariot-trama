@@ -15,6 +15,22 @@ pnpm tauri dev
 
 Run `pnpm test` for TypeScript tests and `cargo test --manifest-path src-tauri/Cargo.toml --lib` for Rust tests.
 
+## Desktop sign-in
+
+Set these variables in the environment of `pnpm tauri dev` or `pnpm tauri build`. The Rust side reads `MIOT_OIDC_ISSUER`, `MIOT_OIDC_CLIENT_ID` and `MIOT_API_URL` at compile time to allow those hosts, so a value only in a `.env` file is not enough.
+
+| Variable | Purpose |
+| --- | --- |
+| `MIOT_BASE_URL` | Platform web app. Sign-in through its CLI handoff page when the two OIDC variables are unset. |
+| `MIOT_API_URL` | Platform API: organisations, plan and usage counts. |
+| `MIOT_OIDC_ISSUER` | Identity provider issuer, exactly as its discovery document states it (Auth0: with the trailing slash). |
+| `MIOT_OIDC_CLIENT_ID` | Native public client. Callbacks `http://127.0.0.1:{47631,47632,47633}/callback`. |
+| `MIOT_OIDC_CONNECTIONS` | Federated buttons, `Label:connection` pairs separated by commas, for example `Google:google-oauth2`. |
+| `MIOT_OIDC_DB_CONNECTION` | Database connection for e-mail and password: sign-in, sign-up and password reset. |
+| `MIOT_OIDC_PASSWORDLESS` | `true` shows sign-in with a code by e-mail (connection `email`). Off by default. |
+
+Without the last three, "Iniciar sesión" and "Crear cuenta" open the provider's hosted page. Signing out is local: the provider's session stays, and the next browser sign-in asks for the account (`prompt=login`).
+
 ## Sharing server
 
 `trama-server` serves shared boards to viewers. The API is in [SHARING.md](src-tauri/crates/trama-server/SHARING.md).

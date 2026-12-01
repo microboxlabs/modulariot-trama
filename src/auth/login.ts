@@ -10,6 +10,7 @@ import {
   type AuthConfig,
   type Session,
 } from "./handoff";
+import type { AuthorizationServer } from "oauth4webapi";
 import { authorizationUrl, discover, newPending, openLoopback, redeemCallback, refreshTokens, type Fetcher, type OidcConfig, type Tokens } from "./oidc";
 
 const TIMEOUT_MS = 180_000;
@@ -108,7 +109,7 @@ export async function desktopLogin(config: AuthConfig, signal: AbortSignal): Pro
 export const httpFetch = async (): Promise<Fetcher> => (await import("@tauri-apps/plugin-http")).fetch;
 
 /** Desktop OIDC: discovery, the provider's login (or sign-up) page in the system browser, the code redeemed natively. */
-export async function desktopOidcLogin(config: OidcConfig, signup: boolean, signal: AbortSignal): Promise<Tokens> {
+export async function desktopOidcLogin(config: OidcConfig, signup: boolean, signal: AbortSignal, connection?: string): Promise<Tokens> {
   const [{ start, cancel, onUrl }, { openUrl }, fetcher] = await Promise.all([
     import("@fabianlars/tauri-plugin-oauth"),
     import("@tauri-apps/plugin-opener"),
@@ -118,16 +119,31 @@ export async function desktopOidcLogin(config: OidcConfig, signup: boolean, sign
   const { port, redirectUri } = await openLoopback(start, CALLBACK_PAGE);
   try {
     const pending = await newPending(redirectUri);
-    const callbackUrl = await awaitCallback(onUrl, () => openUrl(authorizationUrl(as, config, { ...pending, signup }).toString()), signal);
+    const callbackUrl = await awaitCallback(onUrl, () => openUrl(authorizationUrl(as, config, { ...pending, signup, ...(connection && { connection }) }).toString()), signal);
     return await redeemCallback(as, config, callbackUrl, pending, fetcher);
   } finally {
     cancel(port).catch(() => {});
   }
 }
 
-export async function desktopRefresh(config: OidcConfig, refreshToken: string): Promise<Tokens> {
+let discovered: { issuer: string; server: Promise<AuthorizationServer> } | null = null;
+
+/** The provider's metadata, read once per run. */
+export async function providerOf(config: OidcConfig): Promise<{ as: AuthorizationServer; fetcher: Fetcher }> {
   const fetcher = await httpFetch();
-  return refreshTokens(await discover(config, fetcher), config, refreshToken, fetcher);
+  if (discovered?.issuer !== config.issuer) {
+    const server = discover(config, fetcher);
+    discovered = { issuer: config.issuer, server };
+    server.catch(() => {
+      discovered = null;
+    });
+  }
+  return { as: await discovered.server, fetcher };
+}
+
+export async function desktopRefresh(config: OidcConfig, refreshToken: string): Promise<Tokens> {
+  const { as, fetcher } = await providerOf(config);
+  return refreshTokens(as, config, refreshToken, fetcher);
 }
 
 export interface RefreshStore {

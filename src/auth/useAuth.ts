@@ -11,8 +11,11 @@ import {
   desktopLogin,
   desktopOidcLogin,
   desktopRefresh,
+  httpFetch,
+  providerOf,
 } from "./login";
-import { oidcConfig, renewAt, type OidcConfig } from "./oidc";
+import { AuthFailure, codeSignIn, formConfig, needsVerification, passwordSignIn, requestPasswordReset, signUp as registerAccount, startEmailCode } from "./auth0";
+import { oidcConfig, renewAt, type OidcConfig, type Tokens } from "./oidc";
 
 export type AuthMode = { kind: "handoff"; config: AuthConfig } | { kind: "oidc"; config: OidcConfig };
 
@@ -33,15 +36,22 @@ export type AuthState =
   | { status: "loading" }
   | { status: "signedOut"; note?: string }
   | { status: "pending" }
-  | { status: "signedIn"; identity: Identity };
+  | { status: "signedIn"; identity: Identity }
+  /** Signed in with an e-mail account whose address is not confirmed yet; nothing is sent with this session. */
+  | { status: "verifyEmail"; email?: string; note?: string };
 
 export const EXPIRED = "Tu sesión venció. Inicia sesión de nuevo.";
+export const STILL_UNVERIFIED = "Todavía no vemos tu correo confirmado. Abre el enlace del mensaje y vuelve a intentarlo.";
+
+export type SignInScreen = "signin" | "signup";
 
 export type Auth = ReturnType<typeof useAuth>;
 
 export function useAuth() {
   const mode = useMemo(() => authMode(import.meta.env, isDesktop()), []);
   const sessionKey = mode?.kind === "oidc" ? mode.config.issuer : (mode?.config.baseUrl ?? null);
+  const form = useMemo(() => (mode?.kind === "oidc" ? formConfig(import.meta.env) : null), [mode]);
+  const [screen, setScreen] = useState<SignInScreen | null>(null);
   const store = useMemo(createSessionStore, []);
   const refreshStore = useMemo(createRefreshStore, []);
   const [state, setState] = useState<AuthState>({ status: "loading" });
@@ -59,6 +69,18 @@ export function useAuth() {
     [store, refreshStore],
   );
 
+  /** Makes the session current, unless its e-mail account still has to confirm the address. */
+  const activate = useCallback((session: Session) => {
+    const identity = identityOf(session);
+    if (mode?.kind === "oidc" && needsVerification(session.accessToken)) {
+      token.current = null;
+      setState({ status: "verifyEmail", ...(identity.email && { email: identity.email }) });
+      return;
+    }
+    token.current = session.accessToken;
+    setState({ status: "signedIn", identity });
+  }, [mode]);
+
   /** OIDC only: new tokens from the refresh token. On failure the app is signed out; local boards stay. */
   const renew = useCallback((): Promise<boolean> => {
     if (mode?.kind !== "oidc") return Promise.resolve(false);
@@ -73,8 +95,7 @@ export function useAuth() {
         if (tokens.refreshToken && tokens.refreshToken !== refreshToken) await refreshStore.write(tokens.refreshToken);
         const session: Session = { baseUrl: mode.config.issuer, accessToken: tokens.idToken };
         await store.write(session);
-        token.current = tokens.idToken;
-        setState({ status: "signedIn", identity: identityOf(session) });
+        activate(session);
         return true;
       } catch (e) {
         await forget(EXPIRED, !rejected(e)).catch(() => {});
@@ -84,7 +105,7 @@ export function useAuth() {
       renewing.current = null;
     });
     return renewing.current;
-  }, [mode, store, refreshStore, forget]);
+  }, [mode, store, refreshStore, forget, activate]);
 
   const accept = useCallback(
     async (session: Session, persist: boolean) => {
@@ -99,10 +120,9 @@ export function useAuth() {
         return;
       }
       if (persist) await store.write(session);
-      token.current = session.accessToken;
-      setState({ status: "signedIn", identity });
+      activate(session);
     },
-    [sessionKey, mode, store, renew, forget],
+    [sessionKey, mode, store, renew, forget, activate],
   );
 
   const fail = (e: unknown) => {
@@ -140,7 +160,7 @@ export function useAuth() {
   }, [expiresAt, mode, renew, forget]);
 
   const begin = useCallback(
-    async (signup: boolean) => {
+    async (signup: boolean, connection?: string) => {
       if (!mode) return;
       if (mode.kind === "handoff" && !isDesktop()) {
         browserBeginLogin(mode.config);
@@ -154,7 +174,7 @@ export function useAuth() {
           await accept(await desktopLogin(mode.config, ctl.signal), true);
           return;
         }
-        const tokens = await desktopOidcLogin(mode.config, signup, ctl.signal);
+        const tokens = await desktopOidcLogin(mode.config, signup, ctl.signal, connection);
         if (tokens.refreshToken) await refreshStore.write(tokens.refreshToken);
         else await refreshStore.clear();
         await accept({ baseUrl: mode.config.issuer, accessToken: tokens.idToken }, true);
@@ -167,9 +187,67 @@ export function useAuth() {
     [accept, mode, refreshStore],
   );
 
-  const signIn = useCallback(() => begin(false), [begin]);
-  /** OIDC only: the provider's sign-up screen. */
-  const signUp = useCallback(() => begin(true), [begin]);
+  /** Opens Trama's sign-in screen when the build configures it; otherwise the provider's or the platform's page. */
+  const signIn = useCallback(() => (form ? setScreen("signin") : begin(false)), [begin, form]);
+  const signUp = useCallback(() => (form ? setScreen("signup") : begin(true)), [begin, form]);
+  const closeScreen = useCallback(() => setScreen(null), []);
+
+  /** A federated provider, in the system browser, without the provider's own form. */
+  const federated = useCallback((connection: string) => {
+    setScreen(null);
+    return begin(false, connection);
+  }, [begin]);
+
+  const settle = useCallback(async (tokens: Tokens) => {
+    if (mode?.kind !== "oidc") return;
+    if (tokens.refreshToken) await refreshStore.write(tokens.refreshToken);
+    else await refreshStore.clear();
+    await accept({ baseUrl: mode.config.issuer, accessToken: tokens.idToken }, true);
+    setScreen(null);
+  }, [mode, refreshStore, accept]);
+
+  const oidcConfigOrThrow = useCallback(() => {
+    if (mode?.kind !== "oidc") throw new AuthFailure("Esta compilación no tiene inicio de sesión configurado.");
+    return mode.config;
+  }, [mode]);
+
+  const realmOrThrow = useCallback(() => {
+    if (!form?.realm) throw new AuthFailure("Esta compilación no permite entrar con correo y contraseña.");
+    return form.realm;
+  }, [form]);
+
+  /** E-mail and password. Errors are AuthFailure with the message to show. */
+  const withPassword = useCallback(async (email: string, password: string) => {
+    const config = oidcConfigOrThrow();
+    const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure("No se pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e intenta de nuevo."); });
+    await settle(await passwordSignIn(as, config, realmOrThrow(), email, password, fetcher));
+  }, [oidcConfigOrThrow, realmOrThrow, settle]);
+
+  const register = useCallback(async (email: string, password: string) => {
+    const config = oidcConfigOrThrow();
+    await registerAccount(config, realmOrThrow(), email, password, await httpFetch());
+    await withPassword(email, password);
+  }, [oidcConfigOrThrow, realmOrThrow, withPassword]);
+
+  const resetPassword = useCallback(async (email: string) => {
+    await requestPasswordReset(oidcConfigOrThrow(), realmOrThrow(), email, await httpFetch());
+  }, [oidcConfigOrThrow, realmOrThrow]);
+
+  const sendCode = useCallback(async (email: string) => {
+    await startEmailCode(oidcConfigOrThrow(), email, await httpFetch());
+  }, [oidcConfigOrThrow]);
+
+  const withCode = useCallback(async (email: string, code: string) => {
+    const config = oidcConfigOrThrow();
+    const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure("No se pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e intenta de nuevo."); });
+    await settle(await codeSignIn(as, config, email, code, fetcher));
+  }, [oidcConfigOrThrow, settle]);
+
+  /** "Ya lo confirmé": new tokens, which carry the confirmed address once the person opened the link. */
+  const confirmEmail = useCallback(async () => {
+    await renew();
+    setState((s) => (s.status === "verifyEmail" ? { ...s, note: STILL_UNVERIFIED } : s));
+  }, [renew]);
 
   const cancel = useCallback(() => pending.current?.abort(), []);
 
@@ -185,6 +263,16 @@ export function useAuth() {
     state,
     configured: !!mode,
     canSignUp: mode?.kind === "oidc",
+    form,
+    screen,
+    closeScreen,
+    federated,
+    withPassword,
+    register,
+    resetPassword,
+    sendCode,
+    withCode,
+    confirmEmail,
     baseUrl: sessionKey,
     signIn,
     signUp,
