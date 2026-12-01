@@ -45,38 +45,71 @@ export const OTP_GRANT = "http://auth0.com/oauth/grant-type/passwordless/otp";
 export const UNREACHABLE = "No se pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e intenta de nuevo.";
 export const RESET_SENT = "Si hay una cuenta con ese correo, te enviamos un enlace para crear una contraseña nueva.";
 
-/** The provider's error: `error`/`error_description` on the token endpoint, `code`/`description`/`policy` on the others. */
+/** The provider's error: `error`/`error_description` on the token endpoint, `code`/`name`/`description`/`policy` on the others. */
 export interface ProviderError {
   status: number;
   code: string;
+  name?: string;
   description?: string;
   policy?: string;
 }
 
-export class AuthFailure extends Error {}
-
-const POLICY = "La contraseña no cumple los requisitos.";
+export class AuthFailure extends Error {
+  constructor(message: string, readonly reason?: ProviderError) {
+    super(message);
+  }
+}
 
 /** Every Spanish message of the forms, by step and provider code. */
 export function failureMessage(step: Step, e: ProviderError): string {
   const { code, status } = e;
   if (code === "too_many_attempts") return "Hubo demasiados intentos fallidos y la cuenta quedó bloqueada por un tiempo. Revisa tu correo para desbloquearla o intenta más tarde.";
-  if (code === "unauthorized" && step !== "signup") return "Esta cuenta está bloqueada. Pide ayuda a quien administra tu organización.";
-  if (code === "unauthorized") return "No puedes crear una cuenta en esta aplicación.";
+  if (code === "unauthorized") return "Esta cuenta está bloqueada. Pide ayuda a quien administra tu organización.";
   if (code === "password_leaked") return "Esa contraseña apareció en una filtración de datos. Revisa tu correo para crear una nueva.";
   if (code === "mfa_required" || code === "mfa_registration_required") return "Tu cuenta pide verificación en dos pasos, que Trama aún no admite.";
-  if (code === "user_exists" || code === "username_exists") return "Ya hay una cuenta con ese correo. Inicia sesión o recupera tu contraseña.";
-  if (code === "password_dictionary_error") return "Esa contraseña es muy común. Elige otra.";
-  if (code === "password_no_user_info_error") return "La contraseña no puede contener tu nombre ni tu correo.";
-  if (code === "invalid_password" || code === "password_strength_error" || code === "PasswordStrengthError")
-    return e.policy ? `${POLICY}\n${e.policy}` : POLICY;
-  if (code === "invalid_signup") return "No se pudo crear la cuenta con esos datos.";
   if (code === "unauthorized_client" || code === "unsupported_grant_type") return "Esta forma de entrar no está habilitada todavía.";
   if (code === "invalid_grant" || code === "invalid_user_password" || code === "access_denied")
     return step === "code" ? "El código no es válido o ya venció. Pide uno nuevo." : "El correo o la contraseña no coinciden.";
   if (status === 429) return "Hiciste muchos intentos seguidos. Espera un momento y vuelve a intentarlo.";
   if (status === 0) return UNREACHABLE;
-  return step === "signup" ? "No se pudo crear la cuenta. Intenta de nuevo." : "No se pudo completar el inicio de sesión. Intenta de nuevo.";
+  return "No se pudo completar el inicio de sesión. Intenta de nuevo.";
+}
+
+export const WRONG_PASSWORD = "Contraseña incorrecta.";
+const WRONG_CREDENTIALS = new Set(["invalid_grant", "invalid_user_password"]);
+const ACCOUNT_EXISTS = new Set(["user_exists", "username_exists", "invalid_signup"]);
+
+/** Sign-up refused the password: it is either the wrong password of an existing account or a new one below the policy. */
+function policyMessage(e: ProviderError): string | null {
+  const is = (...names: string[]) => names.includes(e.code) || (!!e.name && names.includes(e.name));
+  let rule: string;
+  if (is("PasswordDictionaryError", "password_dictionary_error")) rule = "elige una contraseña menos común.";
+  else if (is("PasswordNoUserInfoError", "password_no_user_info_error")) rule = "elige una contraseña que no contenga tu nombre ni tu correo.";
+  else if (is("invalid_password", "PasswordStrengthError", "password_strength_error"))
+    rule = e.policy ? `la contraseña debe cumplir estos requisitos:\n${e.policy}` : "elige una contraseña más segura.";
+  else return null;
+  return `La contraseña no coincide. Si es la primera vez que entras, ${rule}`;
+}
+
+/** "Continuar" with e-mail and password: signs in, and creates the account when the provider does not accept those credentials. */
+export async function signInOrSignUp(signIn: () => Promise<void>, signUp: () => Promise<void>): Promise<void> {
+  try {
+    await signIn();
+    return;
+  } catch (e) {
+    if (!(e instanceof AuthFailure) || !WRONG_CREDENTIALS.has(e.reason?.code ?? "")) throw e;
+    try {
+      await signUp();
+    } catch (refused) {
+      const reason = refused instanceof AuthFailure ? refused.reason : undefined;
+      if (!reason) throw refused;
+      if (ACCOUNT_EXISTS.has(reason.code)) throw new AuthFailure(WRONG_PASSWORD, reason);
+      const policy = policyMessage(reason);
+      if (policy) throw new AuthFailure(policy, reason);
+      throw reason.status === 0 || reason.status === 429 ? refused : e;
+    }
+  }
+  await signIn();
 }
 
 function providerError(e: unknown): ProviderError {
@@ -90,7 +123,8 @@ async function readError(res: Response): Promise<ProviderError> {
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   const description = str(body.description) ?? str(body.error_description) ?? str(body.message);
   const policy = str(body.policy);
-  return { status: res.status, code: str(body.code) ?? str(body.error) ?? "http", ...(description && { description }), ...(policy && { policy }) };
+  const name = str(body.name);
+  return { status: res.status, code: str(body.code) ?? str(body.error) ?? "http", ...(name && { name }), ...(description && { description }), ...(policy && { policy }) };
 }
 
 const origin = (config: OidcConfig) => new URL(config.issuer).origin;
@@ -100,9 +134,12 @@ async function post(config: OidcConfig, path: string, body: Record<string, unkno
   try {
     res = await fetcher(origin(config) + path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
   } catch {
-    throw new AuthFailure(UNREACHABLE);
+    throw new AuthFailure(UNREACHABLE, { status: 0, code: "unreachable" });
   }
-  if (!res.ok) throw new AuthFailure(failureMessage(step, await readError(res)));
+  if (!res.ok) {
+    const reason = await readError(res);
+    throw new AuthFailure(failureMessage(step, reason), reason);
+  }
 }
 
 async function grant(as: oauth.AuthorizationServer, config: OidcConfig, grantType: string, params: Record<string, string>, fetcher: Fetcher, step: Step): Promise<Tokens> {
@@ -115,7 +152,8 @@ async function grant(as: oauth.AuthorizationServer, config: OidcConfig, grantTyp
     return { idToken: result.id_token, expiresAt: claims.exp * 1000, ...(result.refresh_token && { refreshToken: result.refresh_token }) };
   } catch (e) {
     if (e instanceof AuthFailure) throw e;
-    throw new AuthFailure(failureMessage(step, providerError(e)));
+    const reason = providerError(e);
+    throw new AuthFailure(failureMessage(step, reason), reason);
   }
 }
 

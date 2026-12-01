@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AuthFailure, codeSignIn, failureMessage, formConfig, needsVerification, OTP_GRANT, PASSWORD_GRANT, parseConnections, passwordSignIn, requestPasswordReset, signUp, startEmailCode, UNREACHABLE } from "./auth0";
+import { AuthFailure, codeSignIn, failureMessage, formConfig, needsVerification, OTP_GRANT, PASSWORD_GRANT, parseConnections, passwordSignIn, requestPasswordReset, signInOrSignUp, signUp, startEmailCode, UNREACHABLE, WRONG_PASSWORD } from "./auth0";
 import { authorizationUrl, newPending, type Fetcher } from "./oidc";
 
 const config = { issuer: "https://id.example.com/", clientId: "trama-desktop" };
@@ -38,9 +38,9 @@ describe("configuration", () => {
 
   it("sends a federated button straight to its provider", async () => {
     const p = await newPending("http://127.0.0.1:47631/callback");
-    const url = authorizationUrl(as, config, { ...p, signup: false, connection: "google-oauth2" });
+    const url = authorizationUrl(as, config, { ...p, connection: "google-oauth2" });
     expect(url.searchParams.get("connection")).toBe("google-oauth2");
-    expect(authorizationUrl(as, config, { ...p, signup: false }).searchParams.has("connection")).toBe(false);
+    expect(authorizationUrl(as, config, p).searchParams.has("connection")).toBe(false);
   });
 });
 
@@ -78,22 +78,85 @@ describe("e-mail and password", () => {
     expect(r.body()).toEqual({ client_id: "trama-desktop", email: "ana@example.com", password: PASSWORD, connection: "db" });
   });
 
-  it("maps an existing user and a weak password with its policy text", async () => {
-    const exists = recorder(() => json({ name: "BadRequestError", code: "user_exists", description: "The user already exists.", statusCode: 400 }, 400));
-    await expect(signUp(config, "db", "ana@example.com", PASSWORD, exists.fetcher)).rejects.toThrow(/Ya hay una cuenta/);
-    const policy = "* Al menos 8 caracteres\n* Letras y números";
-    const weak = recorder(() => json({ name: "PasswordStrengthError", code: "invalid_password", description: { rules: [] }, policy, statusCode: 400 }, 400));
-    const err = (await signUp(config, "db", "ana@example.com", "1", weak.fetcher).catch((e: unknown) => e)) as Error;
-    expect(err.message).toBe(`La contraseña no cumple los requisitos.\n${policy}`);
-    const common = recorder(() => json({ code: "password_dictionary_error" }, 400));
-    await expect(signUp(config, "db", "a@example.com", "password", common.fetcher)).rejects.toThrow(/muy común/);
-  });
-
   it("asks the provider to e-mail a password reset link", async () => {
     const r = recorder(() => new Response("We've just sent you an email to reset your password.", { status: 200 }));
     await requestPasswordReset(config, "db", "ana@example.com", r.fetcher);
     expect(r.calls[0].url).toBe("https://id.example.com/dbconnections/change_password");
     expect(r.body()).toEqual({ client_id: "trama-desktop", email: "ana@example.com", connection: "db" });
+  });
+});
+
+describe("Continuar with e-mail and password", () => {
+  const WRONG = () => json({ error: "invalid_grant", error_description: "Wrong email or password." }, 403);
+  const policy = "* Al menos 8 caracteres\n* Letras y números";
+
+  /** The token endpoint and the sign-up endpoint answer from their own queues; every call is recorded in order. */
+  function provider(token: (() => Response | Promise<Response>)[], signup: (() => Response | Promise<Response>)[] = []) {
+    const calls: string[] = [];
+    const fetcher = vi.fn(async (url: string | URL | Request) => {
+      const isSignup = String(url).endsWith("/dbconnections/signup");
+      calls.push(isSignup ? "signup" : "token");
+      const next = (isSignup ? signup : token).shift();
+      if (!next) throw new Error(`unexpected call to ${String(url)}`);
+      return next();
+    }) as unknown as Fetcher;
+    const run = () => signInOrSignUp(
+      async () => void (await passwordSignIn(as, config, "db", "ana@example.com", PASSWORD, fetcher)),
+      () => signUp(config, "db", "ana@example.com", PASSWORD, fetcher),
+    );
+    return { calls, run };
+  }
+
+  it("signs in a known account without trying to create it", async () => {
+    const p = provider([tokens]);
+    await p.run();
+    expect(p.calls).toEqual(["token"]);
+  });
+
+  it("creates the account when the credentials are not accepted, then signs in", async () => {
+    const p = provider([WRONG, tokens], [() => json({ _id: "u-1", email: "ana@example.com", email_verified: false })]);
+    await p.run();
+    expect(p.calls).toEqual(["token", "signup", "token"]);
+  });
+
+  it("says the password is wrong when the account already exists", async () => {
+    for (const exists of [
+      { name: "BadRequestError", code: "user_exists", description: "The user already exists.", statusCode: 400 },
+      { name: "BadRequestError", code: "invalid_signup", description: "Invalid sign up", statusCode: 400 },
+    ]) {
+      const p = provider([WRONG], [() => json(exists, 400)]);
+      await expect(p.run()).rejects.toThrow(WRONG_PASSWORD);
+      expect(p.calls).toEqual(["token", "signup"]);
+    }
+  });
+
+  it("covers both cases when sign-up refuses the password, with the provider's policy text", async () => {
+    const weak = provider([WRONG], [() => json({ name: "PasswordStrengthError", code: "invalid_password", description: { rules: [] }, policy, statusCode: 400 }, 400)]);
+    const err = (await weak.run().catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(AuthFailure);
+    expect(err.message).toBe(`La contraseña no coincide. Si es la primera vez que entras, la contraseña debe cumplir estos requisitos:\n${policy}`);
+    expect(err.message).not.toContain(PASSWORD);
+    for (const [body, text] of [
+      [{ name: "PasswordDictionaryError", code: "invalid_password", statusCode: 400 }, /no coincide.*menos común/],
+      [{ name: "PasswordNoUserInfoError", code: "invalid_password", statusCode: 400 }, /no coincide.*tu nombre ni tu correo/],
+      [{ name: "PasswordStrengthError", code: "invalid_password", statusCode: 400 }, /no coincide.*más segura/],
+    ] as const) {
+      await expect(provider([WRONG], [() => json(body, 400)]).run()).rejects.toThrow(text);
+    }
+  });
+
+  it("keeps the sign-in message for blocked accounts and network failures, without creating anything", async () => {
+    const blocked = provider([() => json({ error: "too_many_attempts", error_description: "blocked" }, 429)]);
+    await expect(blocked.run()).rejects.toThrow(/demasiados intentos/);
+    expect(blocked.calls).toEqual(["token"]);
+    const offline = provider([() => Promise.reject(new TypeError("offline"))]);
+    await expect(offline.run()).rejects.toThrow(UNREACHABLE);
+    expect(offline.calls).toEqual(["token"]);
+  });
+
+  it("reports a sign-up network failure as such and any other sign-up failure as the sign-in one", async () => {
+    await expect(provider([WRONG], [() => Promise.reject(new TypeError("offline"))]).run()).rejects.toThrow(UNREACHABLE);
+    await expect(provider([WRONG], [() => json({ code: "unauthorized", description: "Public signup is disabled" }, 403)]).run()).rejects.toThrow(/no coinciden/);
   });
 });
 
@@ -118,10 +181,8 @@ describe("code by e-mail", () => {
 
 describe("messages and verification", () => {
   it("keeps one message per case and step", () => {
-    expect(failureMessage("signup", { status: 403, code: "unauthorized" })).toMatch(/No puedes crear/);
     expect(failureMessage("password", { status: 403, code: "mfa_required" })).toMatch(/dos pasos/);
     expect(failureMessage("password", { status: 400, code: "password_leaked" })).toMatch(/filtración/);
-    expect(failureMessage("signup", { status: 500, code: "x" })).toMatch(/No se pudo crear la cuenta/);
     expect(failureMessage("password", { status: 0, code: "unreachable" })).toBe(UNREACHABLE);
   });
 

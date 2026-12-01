@@ -82,12 +82,11 @@ interface Props {
   initial: ListScope;
   onOpen: (item: ShareListItem, scope: ListScope) => void;
   onSignIn: () => void;
-  onSignUp?: () => void;
   onClose: () => void;
 }
 
 /** All boards shared by or with this person, in the main area. */
-export function SharedExplorer({ sharing, initial, onOpen, onSignIn, onSignUp, onClose }: Readonly<Props>) {
+export function SharedExplorer({ sharing, initial, onOpen, onSignIn, onClose }: Readonly<Props>) {
   const [scope, setScope] = useState<ListScope>(initial);
   const [query, setQuery] = useState("");
   const { state, items, next, error, more } = useSharePage(sharing, scope);
@@ -100,7 +99,6 @@ export function SharedExplorer({ sharing, initial, onOpen, onSignIn, onSignUp, o
     <div className="shared-empty">
       <p className="shared-muted">Inicia sesión para ver las pizarras compartidas.</p>
       <button type="button" className="signin" onClick={onSignIn}>Iniciar sesión</button>
-      {onSignUp && <button type="button" className="link" onClick={onSignUp}>Crear cuenta</button>}
     </div>
   );
   else if (error) body = <p className="shared-muted" role="alert">{error}</p>;

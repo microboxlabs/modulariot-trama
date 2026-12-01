@@ -108,8 +108,8 @@ export async function desktopLogin(config: AuthConfig, signal: AbortSignal): Pro
 
 export const httpFetch = async (): Promise<Fetcher> => (await import("@tauri-apps/plugin-http")).fetch;
 
-/** Desktop OIDC: discovery, the provider's login (or sign-up) page in the system browser, the code redeemed natively. */
-export async function desktopOidcLogin(config: OidcConfig, signup: boolean, signal: AbortSignal, connection?: string): Promise<Tokens> {
+/** Desktop OIDC: discovery, the provider's login page in the system browser, the code redeemed natively. */
+export async function desktopOidcLogin(config: OidcConfig, signal: AbortSignal, connection?: string): Promise<Tokens> {
   const [{ start, cancel, onUrl }, { openUrl }, fetcher] = await Promise.all([
     import("@fabianlars/tauri-plugin-oauth"),
     import("@tauri-apps/plugin-opener"),
@@ -119,7 +119,7 @@ export async function desktopOidcLogin(config: OidcConfig, signup: boolean, sign
   const { port, redirectUri } = await openLoopback(start, CALLBACK_PAGE);
   try {
     const pending = await newPending(redirectUri);
-    const callbackUrl = await awaitCallback(onUrl, () => openUrl(authorizationUrl(as, config, { ...pending, signup, ...(connection && { connection }) }).toString()), signal);
+    const callbackUrl = await awaitCallback(onUrl, () => openUrl(authorizationUrl(as, config, { ...pending, ...(connection && { connection }) }).toString()), signal);
     return await redeemCallback(as, config, callbackUrl, pending, fetcher);
   } finally {
     cancel(port).catch(() => {});

@@ -64,9 +64,9 @@ export async function newPending(redirectUri: string): Promise<Pending & { chall
   };
 }
 
-/** `signup` opens the provider on its sign-up screen; `connection` goes straight to that federated provider. `prompt=login` lets the person choose the account
+/** `connection` goes straight to that federated provider. `prompt=login` lets the person choose the account
  * even when the browser still has a provider session, since signing out here is local. */
-export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorization_endpoint">, config: OidcConfig, p: { redirectUri: string; challenge: string; state: string; nonce: string; signup: boolean; connection?: string }): URL {
+export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorization_endpoint">, config: OidcConfig, p: { redirectUri: string; challenge: string; state: string; nonce: string; connection?: string }): URL {
   if (!as.authorization_endpoint) throw new Error("El proveedor de identidad no publica su dirección de inicio de sesión.");
   const url = new URL(as.authorization_endpoint);
   url.searchParams.set("client_id", config.clientId);
@@ -78,7 +78,6 @@ export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorizat
   url.searchParams.set("state", p.state);
   url.searchParams.set("nonce", p.nonce);
   url.searchParams.set("prompt", "login");
-  if (p.signup) url.searchParams.set("screen_hint", "signup");
   if (p.connection) url.searchParams.set("connection", p.connection);
   return url;
 }

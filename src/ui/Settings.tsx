@@ -98,11 +98,6 @@ function AccountSection({ auth }: { auth: Auth }) {
             <button className="signin inline" disabled={!configured} onClick={auth.signIn}>
               Iniciar sesión
             </button>
-            {auth.canSignUp && (
-              <button className="secondary" onClick={auth.signUp}>
-                Crear cuenta
-              </button>
-            )}
           </div>
         )}
       </>

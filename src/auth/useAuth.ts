@@ -14,7 +14,7 @@ import {
   httpFetch,
   providerOf,
 } from "./login";
-import { AuthFailure, codeSignIn, formConfig, needsVerification, passwordSignIn, requestPasswordReset, signUp as registerAccount, startEmailCode } from "./auth0";
+import { AuthFailure, codeSignIn, formConfig, needsVerification, passwordSignIn, requestPasswordReset, signInOrSignUp, signUp, startEmailCode, UNREACHABLE } from "./auth0";
 import { oidcConfig, renewAt, type OidcConfig, type Tokens } from "./oidc";
 
 export type AuthMode = { kind: "handoff"; config: AuthConfig } | { kind: "oidc"; config: OidcConfig };
@@ -43,15 +43,12 @@ export type AuthState =
 export const EXPIRED = "Tu sesión venció. Inicia sesión de nuevo.";
 export const STILL_UNVERIFIED = "Todavía no vemos tu correo confirmado. Abre el enlace del mensaje y vuelve a intentarlo.";
 
-export type SignInScreen = "signin" | "signup";
-
 export type Auth = ReturnType<typeof useAuth>;
 
 export function useAuth() {
   const mode = useMemo(() => authMode(import.meta.env, isDesktop()), []);
   const sessionKey = mode?.kind === "oidc" ? mode.config.issuer : (mode?.config.baseUrl ?? null);
   const form = useMemo(() => (mode?.kind === "oidc" ? formConfig(import.meta.env) : null), [mode]);
-  const [screen, setScreen] = useState<SignInScreen | null>(null);
   const store = useMemo(createSessionStore, []);
   const refreshStore = useMemo(createRefreshStore, []);
   const [state, setState] = useState<AuthState>({ status: "loading" });
@@ -160,7 +157,7 @@ export function useAuth() {
   }, [expiresAt, mode, renew, forget]);
 
   const begin = useCallback(
-    async (signup: boolean, connection?: string) => {
+    async (connection?: string) => {
       if (!mode) return;
       if (mode.kind === "handoff" && !isDesktop()) {
         browserBeginLogin(mode.config);
@@ -174,7 +171,7 @@ export function useAuth() {
           await accept(await desktopLogin(mode.config, ctl.signal), true);
           return;
         }
-        const tokens = await desktopOidcLogin(mode.config, signup, ctl.signal, connection);
+        const tokens = await desktopOidcLogin(mode.config, ctl.signal, connection);
         if (tokens.refreshToken) await refreshStore.write(tokens.refreshToken);
         else await refreshStore.clear();
         await accept({ baseUrl: mode.config.issuer, accessToken: tokens.idToken }, true);
@@ -187,23 +184,17 @@ export function useAuth() {
     [accept, mode, refreshStore],
   );
 
-  /** Opens Trama's sign-in screen when the build configures it; otherwise the provider's or the platform's page. */
-  const signIn = useCallback(() => (form ? setScreen("signin") : begin(false)), [begin, form]);
-  const signUp = useCallback(() => (form ? setScreen("signup") : begin(true)), [begin, form]);
-  const closeScreen = useCallback(() => setScreen(null), []);
+  /** The provider's or the platform's own page, for builds without Trama's form. */
+  const signIn = useCallback(() => begin(), [begin]);
 
   /** A federated provider, in the system browser, without the provider's own form. */
-  const federated = useCallback((connection: string) => {
-    setScreen(null);
-    return begin(false, connection);
-  }, [begin]);
+  const federated = useCallback((connection: string) => begin(connection), [begin]);
 
   const settle = useCallback(async (tokens: Tokens) => {
     if (mode?.kind !== "oidc") return;
     if (tokens.refreshToken) await refreshStore.write(tokens.refreshToken);
     else await refreshStore.clear();
     await accept({ baseUrl: mode.config.issuer, accessToken: tokens.idToken }, true);
-    setScreen(null);
   }, [mode, refreshStore, accept]);
 
   const oidcConfigOrThrow = useCallback(() => {
@@ -216,18 +207,16 @@ export function useAuth() {
     return form.realm;
   }, [form]);
 
-  /** E-mail and password. Errors are AuthFailure with the message to show. */
+  /** E-mail and password: signs in, or creates the account first. Errors are AuthFailure with the message to show. */
   const withPassword = useCallback(async (email: string, password: string) => {
     const config = oidcConfigOrThrow();
-    const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure("No se pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e intenta de nuevo."); });
-    await settle(await passwordSignIn(as, config, realmOrThrow(), email, password, fetcher));
+    const realm = realmOrThrow();
+    const signIn = async () => {
+      const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure(UNREACHABLE); });
+      await settle(await passwordSignIn(as, config, realm, email, password, fetcher));
+    };
+    await signInOrSignUp(signIn, async () => signUp(config, realm, email, password, await httpFetch()));
   }, [oidcConfigOrThrow, realmOrThrow, settle]);
-
-  const register = useCallback(async (email: string, password: string) => {
-    const config = oidcConfigOrThrow();
-    await registerAccount(config, realmOrThrow(), email, password, await httpFetch());
-    await withPassword(email, password);
-  }, [oidcConfigOrThrow, realmOrThrow, withPassword]);
 
   const resetPassword = useCallback(async (email: string) => {
     await requestPasswordReset(oidcConfigOrThrow(), realmOrThrow(), email, await httpFetch());
@@ -239,7 +228,7 @@ export function useAuth() {
 
   const withCode = useCallback(async (email: string, code: string) => {
     const config = oidcConfigOrThrow();
-    const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure("No se pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e intenta de nuevo."); });
+    const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure(UNREACHABLE); });
     await settle(await codeSignIn(as, config, email, code, fetcher));
   }, [oidcConfigOrThrow, settle]);
 
@@ -272,13 +261,9 @@ export function useAuth() {
   return {
     state,
     configured: !!mode,
-    canSignUp: mode?.kind === "oidc",
     form,
-    screen,
-    closeScreen,
     federated,
     withPassword,
-    register,
     resetPassword,
     sendCode,
     withCode,
@@ -286,7 +271,6 @@ export function useAuth() {
     markUnverified,
     baseUrl: sessionKey,
     signIn,
-    signUp,
     cancel,
     signOut,
     accessToken,

@@ -52,7 +52,7 @@ describe("loopback port", () => {
 describe("authorization request", () => {
   it("carries PKCE S256, state, nonce, the scopes and the loopback redirect", async () => {
     const p = await newPending("http://127.0.0.1:47631/callback");
-    const url = authorizationUrl(as, config, { ...p, signup: false });
+    const url = authorizationUrl(as, config, p);
     const q = url.searchParams;
     expect(url.origin + url.pathname).toBe("https://id.example.com/authorize");
     expect(q.get("client_id")).toBe("trama-desktop");
@@ -64,15 +64,9 @@ describe("authorization request", () => {
     expect(p.challenge).not.toBe(p.verifier);
     expect(q.get("state")).toBe(p.state);
     expect(q.get("nonce")).toBe(p.nonce);
-    expect(q.has("screen_hint")).toBe(false);
     const other = await newPending("x");
     expect(other.state).not.toBe(p.state);
     expect(other.nonce).not.toBe(p.nonce);
-  });
-
-  it("opens the sign-up screen for Crear cuenta", async () => {
-    const p = await newPending("http://127.0.0.1:47631/callback");
-    expect(authorizationUrl(as, config, { ...p, signup: true }).searchParams.get("screen_hint")).toBe("signup");
   });
 
   it("reads the endpoints by discovery through the given fetch", async () => {

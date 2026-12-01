@@ -24,7 +24,7 @@ import { Composer } from "./Composer";
 import { Onboarding } from "./Onboarding";
 import { BoardCanvas } from "./BoardCanvas";
 import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButton";
-import { EXPIRED, useAuth } from "../auth/useAuth";
+import { EXPIRED, useAuth, type Auth } from "../auth/useAuth";
 import { platformApiBase } from "../platform/config";
 import { platformClient } from "../platform/client";
 import { collectUsage } from "../platform/collect";
@@ -34,6 +34,8 @@ import { platformOf, reportUsage } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
 import { NameOrganization } from "./NameOrganization";
 import { SignInScreen, VerifyEmail } from "./SignInScreen";
+import { Splash } from "./Splash";
+import { gateOf, HAD_SESSION } from "./access";
 import { geoTemplate, GEO_TEMPLATE_ID } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
@@ -103,6 +105,15 @@ function boardShortcut(e: KeyboardEvent, key: string, mod: boolean, t: ShortcutT
 const sessionExpired = () => <p className="shared-muted">Tu sesión venció. Inicia sesión de nuevo desde la barra lateral.</p>;
 
 export function App() {
+  const auth = useAuth();
+  const [hadSession, setHadSession] = useState(() => readLocal(HAD_SESSION) === "1");
+  const [started, setStarted] = useState(false);
+  const signedIn = auth.state.status === "signedIn";
+  useEffect(() => {
+    if (!signedIn || hadSession) return;
+    writeLocal(HAD_SESSION, "1");
+    setHadSession(true);
+  }, [signedIn, hadSession]);
   const api = useMemo(createProjects, []);
   const [collapsedFolders, setCollapsedFolders] = useState(() => new Set<string>());
   const setFolderExpanded = (id: string, expanded: boolean) => {
@@ -136,6 +147,11 @@ export function App() {
       setState(next);
     }
   }, [api]);
+  const gate = gateOf(auth.state.status, auth.configured, hadSession, started);
+  if (gate === "loading") return <div className="app-loading" />;
+  if (gate === "splash") return <Splash onStart={() => setStarted(true)} />;
+  if (gate === "signIn") return <SignInScreen auth={auth} />;
+  if (gate === "verifyEmail") return <VerifyEmail auth={auth} />;
   if (!state) {
     return <div className="app-loading">{error ?? ""}</div>;
   }
@@ -151,6 +167,7 @@ export function App() {
   return (
     <Workspace
       key={state.current.id}
+      auth={auth}
       project={state.current}
       projects={state.projects}
       collapsedFolders={collapsedFolders}
@@ -170,6 +187,7 @@ export function App() {
 }
 
 interface WorkspaceProps {
+  auth: Auth;
   project: Project;
   projects: Project[];
   collapsedFolders: ReadonlySet<string>;
@@ -189,7 +207,7 @@ interface WorkspaceProps {
 function EmptyWorkspace({
   projects, desktop, collapsedFolders, setFolderExpanded, onCreateProject, onAddFolder, onImportProject,
   onRevealProject, onExportProject, onRemoveProject, error, onError,
-}: Readonly<Omit<WorkspaceProps, "project" | "initialBoard" | "initialNote" | "onOpenProject"> & {
+}: Readonly<Omit<WorkspaceProps, "auth" | "project" | "initialBoard" | "initialNote" | "onOpenProject"> & {
   error: string | null;
   onError: (message: string) => void;
 }>) {
@@ -259,7 +277,7 @@ function knownApp(value: string | null): AppId | null {
 }
 
 function Workspace({
-  project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
+  auth, project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
   desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject,
 }: Readonly<WorkspaceProps>) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
@@ -390,7 +408,6 @@ function Workspace({
   const flushRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
   const discardRef = useRef<() => void>(() => {});
   const deletingBoards = useRef(new Set<string>());
-  const auth = useAuth();
   const platformApi = useMemo(() => platformApiBase(), []);
   const platform = useMemo(
     () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refresh, unverified: auth.markUnverified }) : null),
@@ -1419,7 +1436,7 @@ function Workspace({
 
         {sharedPane?.kind === "list" && (
           <SharedExplorer sharing={sharing} initial={sharedPane.scope} onOpen={(item, scope) => void openShared(item, scope)}
-            onSignIn={() => void auth.signIn()} onSignUp={auth.canSignUp ? () => void auth.signUp() : undefined} onClose={() => setSharedPane(null)} />
+            onSignIn={() => void auth.signIn()} onClose={() => setSharedPane(null)} />
         )}
         {sharedPane?.kind === "board" && sharing.api && (
           <div className="shared-pane">
@@ -1485,8 +1502,6 @@ function Workspace({
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
-      {auth.screen && <SignInScreen key={auth.screen} auth={auth} />}
-      <VerifyEmail auth={auth} />
       {needsOrganization && platform && (
         <NameOrganization onClose={() => setOrganizationLater(true)} onCreate={async (input) => {
           sharing.organizations.include(await createOrganization(platform, input));
