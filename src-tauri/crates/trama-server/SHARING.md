@@ -94,6 +94,8 @@ Platform calls:
 | Platform status | Server answer |
 | --- | --- |
 | `401` | `401 unauthenticated` |
+| `403` with `code` `email_unverified` or `email_not_verified` on `me/scopes` | `403 email_unverified` |
+| `403`, `404` on `me/scopes` | No organisations |
 | `403`, `404` on `me/access` | Not a member, kept in the cache like a membership |
 | `403`, `404` on members or teams, `5xx`, timeout, a body over 4 MiB, invalid JSON | `503 directory_unavailable` |
 
@@ -120,7 +122,7 @@ People outside the organisation are invited to it in the platform. Without that,
 | `GET /desktop/callback` | none | `200` HTML page. See Desktop sign-in return. |
 | `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`. `login` is `{issuer, clientId, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. See Web viewer sign-in. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
 | `GET /api/me` | session | `200 Identity`. With `platform`, `tenantName` is the platform's display name of the organisation. |
-| `GET /api/organizations` | session | `200 {"items": [{"slug", "name"}]}`, by name. `platform`: the caller's organisations from the platform, cached like memberships; `X-Trama-Organization` is not needed. `claims`: the token's tenant, or none. |
+| `GET /api/organizations` | session | `200 {"items": [{"slug", "name"}]}`, by name. `platform`: the caller's organisations from the platform, cached like memberships; `X-Trama-Organization` is not needed; `403 email_unverified` when the platform says the caller's e-mail is not confirmed. `claims`: the token's tenant, or none. |
 | `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |
 | `POST /api/shares` | session | `201 ShareDetail` |
 | `GET /api/shares?scope=mine\|withMe&cursor=&limit=` | session | `200 SharePage` |
@@ -270,7 +272,7 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | --- | --- |
 | `invalid_request` (`details.email`, `details.team`), `invalid_board` (`details.field`), `invalid_asset`, `invalid_thumbnail`, `organization_required` | 400 |
 | `unauthenticated`, `ticket_invalid` | 401 |
-| `forbidden`, `not_member` | 403 |
+| `forbidden`, `not_member`, `email_unverified` | 403 |
 | `not_found` | 404 |
 | `already_shared`, `not_live` | 409 |
 | `body_too_large` | 413 |

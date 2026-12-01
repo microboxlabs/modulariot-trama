@@ -410,12 +410,12 @@ function Workspace({
   const deletingBoards = useRef(new Set<string>());
   const platformApi = useMemo(() => platformApiBase(), []);
   const platform = useMemo(
-    () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refresh, unverified: auth.markUnverified }) : null),
-    [platformApi, auth.accessToken, auth.refresh, auth.markUnverified],
+    () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refused, unverified: auth.markUnverified }) : null),
+    [platformApi, auth.accessToken, auth.refused, auth.markUnverified],
   );
   const sharing = useMemo(
-    () => Sharing.fromEnv(auth.accessToken, { organizations: platform ? () => listOrganizations(platform) : undefined, renew: auth.refresh }),
-    [auth.accessToken, auth.refresh, platform],
+    () => Sharing.fromEnv(auth.accessToken, { organizations: platform ? () => listOrganizations(platform) : undefined, renew: auth.refused, unverified: auth.markUnverified }),
+    [auth.accessToken, auth.refused, auth.markUnverified, platform],
   );
   const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
   const account = signedIn ? `${auth.baseUrl ?? ""}|${signedIn.subject ?? signedIn.email ?? signedIn.name}` : null;
