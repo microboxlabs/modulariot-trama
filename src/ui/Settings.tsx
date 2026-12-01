@@ -132,7 +132,7 @@ function UsageSwitch() {
         setOn(e.target.checked);
       }} />
       <span>
-        Compartir estadísticas de uso
+        {"Compartir estadísticas de uso"}
         <span className="usage-switch-hint">Envía solo cantidades, como el número de pizarras y de nodos; nunca su contenido.</span>
       </span>
     </label>

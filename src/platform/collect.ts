@@ -26,14 +26,15 @@ async function sharedCount(sharing: Sharing, boardIds: Set<string>): Promise<num
 
 /** `sessionsWithAgent`: conversations started since the last report, or in the last day. */
 export async function collectUsage(projects: readonly Project[], sharing: Sharing, since: number | null, now = Date.now()) {
-  const boards: BoardDoc[] = [];
-  let sessions = 0;
   const from = since ?? now - DAY_MS;
-  for (const p of projects) {
-    boards.push(...(await createStorage(p.id).documents().catch(() => [])));
-    const index = parseIndex(await desktopSessions.readIndex(p.id).catch(() => "[]"));
-    sessions += index.filter((r) => r.startedAt > from).length;
-  }
+  const perProject = await Promise.all(
+    projects.map(async (p) => {
+      const [docs, index] = await Promise.all([createStorage(p.id).documents().catch((): BoardDoc[] => []), desktopSessions.readIndex(p.id).catch(() => "[]")]);
+      return { docs, sessions: parseIndex(index).filter((r) => r.startedAt > from).length };
+    }),
+  );
+  const boards = perProject.flatMap((r) => r.docs);
+  const sessions = perProject.reduce((n, r) => n + r.sessions, 0);
   const ids = new Set(boards.filter((b) => !b.archivedAt).map((b) => b.id));
   const extras: UsageExtras = { sharedBoards: await sharedCount(sharing, ids).catch(() => 0), sessionsWithAgent: sessions };
   return { boards, extras, viewKinds: KINDS.map((k) => k.id) };

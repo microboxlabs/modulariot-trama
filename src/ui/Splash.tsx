@@ -3,6 +3,7 @@ import { BRAND } from "../brand";
 import { Say, useReducedMotion } from "./Onboarding";
 import { LiveMark, type LiveMarkHandle } from "./onboarding/LiveMark";
 import { motionVars } from "./onboarding/motion";
+import { focusOnMount } from "./SignInScreen";
 
 export function Splash({ onStart }: Readonly<{ onStart: () => void }>) {
   const mark = useRef<LiveMarkHandle>(null);
@@ -25,7 +26,7 @@ export function Splash({ onStart }: Readonly<{ onStart: () => void }>) {
         <LiveMark ref={mark} size={112} reduced={reduced} />
         <h1 className="splash-title">{BRAND.product}</h1>
         <Say text="Pídele algo a tu IA y Trama lo dibuja." />
-        <button type="button" className="primary splash-start" autoFocus onClick={onStart}>Comenzar</button>
+        <button type="button" className="primary splash-start" ref={focusOnMount} onClick={onStart}>Comenzar</button>
       </main>
     </div>
   );

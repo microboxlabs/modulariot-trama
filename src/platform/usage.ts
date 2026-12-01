@@ -59,6 +59,30 @@ export function platformOf(userAgent: string): Platform {
 
 const count = (n: number) => (Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), MAX_COUNTER) : 0);
 
+interface NodeTally {
+  views: Map<string, number>;
+  viewNodes: number;
+  noteNodes: number;
+  minRefresh: number;
+}
+
+/** Adds the board's view and note nodes to `tally` and returns its query node count. */
+function tallyBoard(board: BoardDoc, tally: NodeTally): number {
+  let queries = 0;
+  for (const node of Object.values(board.nodes ?? {})) {
+    if (isQueryNode(node)) {
+      queries++;
+      const every = board.queries?.[node.queryId]?.refresh?.everySeconds;
+      if (typeof every === "number" && every > 0) tally.minRefresh = Math.min(tally.minRefresh, every);
+    } else if (isLive(node)) {
+      tally.viewNodes++;
+      const kind = node.view.kind;
+      if (tally.views.has(kind)) tally.views.set(kind, tally.views.get(kind)! + 1);
+    } else if (node.kind === "note") tally.noteNodes++;
+  }
+  return queries;
+}
+
 /** The counters of the non-archived boards. `viewKinds` are the kinds the app knows; other kinds are not counted by name. */
 export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, viewKinds: readonly string[]): Record<string, number> {
   const views = new Map(viewKinds.filter((k) => VIEW_KIND_FORMAT.test(k)).slice(0, MAX_VIEW_KINDS).map((k) => [k, 0]));
@@ -66,28 +90,16 @@ export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, 
   let withQueries = 0;
   let maxQueryNodes = 0;
   let queryNodes = 0;
-  let viewNodes = 0;
-  let noteNodes = 0;
-  let minRefresh = Infinity;
+  const nodes: NodeTally = { views, viewNodes: 0, noteNodes: 0, minRefresh: Infinity };
   for (const board of boards) {
     if (board.archivedAt) continue;
     active++;
-    let onBoard = 0;
-    for (const node of Object.values(board.nodes ?? {})) {
-      if (isQueryNode(node)) {
-        onBoard++;
-        const every = board.queries?.[node.queryId]?.refresh?.everySeconds;
-        if (typeof every === "number" && every > 0) minRefresh = Math.min(minRefresh, every);
-      } else if (isLive(node)) {
-        viewNodes++;
-        const kind = node.view.kind;
-        if (views.has(kind)) views.set(kind, views.get(kind)! + 1);
-      } else if (node.kind === "note") noteNodes++;
-    }
+    const onBoard = tallyBoard(board, nodes);
     queryNodes += onBoard;
     maxQueryNodes = Math.max(maxQueryNodes, onBoard);
     if (onBoard > 0) withQueries++;
   }
+  const { viewNodes, noteNodes, minRefresh } = nodes;
   return {
     boards: count(active),
     boardsWithQueries: count(withQueries),

@@ -21,16 +21,22 @@ export interface ScopeOrganization {
   modules?: unknown;
 }
 
+function withoutTrailingHyphens(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "-") end--;
+  return s.slice(0, end);
+}
+
 /** The slug a name suggests: lowercase ASCII letters, digits and single hyphens, at most 100 characters. */
 export function slugFromName(name: string): string {
-  return name
+  const slug = name
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/, "")
-    .slice(0, 100)
-    .replace(/-+$/, "");
+    .slice(0, 100);
+  return withoutTrailingHyphens(slug);
 }
 
 export function nameProblem(name: string): string | null {

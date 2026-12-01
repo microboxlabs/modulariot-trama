@@ -17,6 +17,9 @@ const TITLES: Record<View, string> = {
 export type AccessAuth = Pick<Auth, "state" | "form" | "federated" | "withPassword" | "resetPassword" | "sendCode" | "withCode" | "signIn" | "cancel" | "confirmEmail" | "signOut">;
 
 /** A full window with no close button: without a session there is no app behind it. */
+/** Module-level so the ref is stable and focuses only on mount. */
+export const focusOnMount = (el: HTMLElement | null) => el?.focus();
+
 export function AccessFrame({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
   return (
     <div className="access">
@@ -82,14 +85,14 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
   };
 
   const emailField = (
-    <input className="dialog-input" type="email" name="email" autoComplete="email" aria-label="Correo" placeholder="Correo" autoFocus
+    <input className="dialog-input" type="email" name="email" autoComplete="email" aria-label="Correo" placeholder="Correo" ref={focusOnMount}
       value={email} onChange={(e) => setEmail(e.target.value)} disabled={locked || (view === "code" && codeSent)} />
   );
 
   let body: ReactNode;
   if (!form) {
     body = (
-      <button type="button" className="signin access-wide" autoFocus disabled={locked} onClick={() => {
+      <button type="button" className="signin access-wide" ref={focusOnMount} disabled={locked} onClick={() => {
         setTried(true);
         void auth.signIn();
       }}>Continuar</button>
@@ -158,13 +161,13 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
       <h1>{TITLES[view]}</h1>
       {body}
       {pending && (
-        <p className="access-pending" role="status">
+        <output className="access-pending">
           <span className="dot busy" />
-          Continúa en el navegador
+          {"Continúa en el navegador"}
           <button type="button" className="link" onClick={auth.cancel}>Cancelar</button>
-        </p>
+        </output>
       )}
-      {notice && <p className="dialog-description signin-notice" role="status">{notice}</p>}
+      {notice && <output className="dialog-description signin-notice">{notice}</output>}
       {message && <p className="dialog-error signin-error" role="alert">{message}</p>}
       {form && !pending && (
         <div className="signin-links">
@@ -188,10 +191,10 @@ export function VerifyEmail({ auth }: Readonly<{ auth: AccessAuth }>) {
       <p className="dialog-description">
         Te enviamos un mensaje{email ? ` a ${email}` : ""}. Abre el enlace que trae para confirmar tu dirección y luego vuelve aquí.
       </p>
-      {note && <p className="dialog-error" role="status">{note}</p>}
+      {note && <output className="dialog-error">{note}</output>}
       <div className="dialog-actions">
         <button type="button" className="secondary" disabled={busy} onClick={() => void auth.signOut()}>Cerrar sesión</button>
-        <button type="button" className="signin" autoFocus disabled={busy} onClick={() => {
+        <button type="button" className="signin" ref={focusOnMount} disabled={busy} onClick={() => {
           setBusy(true);
           void auth.confirmEmail().finally(() => setBusy(false));
         }}>Ya lo confirmé</button>

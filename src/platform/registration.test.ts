@@ -289,7 +289,7 @@ describe("usage", () => {
     expect(p.at).toMatch(/^[0-9T:.+Z-]{10,40}$/);
     expect(Number.isNaN(Date.parse(p.at))).toBe(false);
     const views = Object.keys(p.counters).filter((k) => k.startsWith("views."));
-    expect(views.length).toBe(32);
+    expect(views).toHaveLength(32);
     for (const k of views) expect(k.slice(6)).toMatch(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/);
     for (const n of Object.values(p.counters)) expect(Number.isInteger(n) && n >= 0 && n <= 1_000_000_000).toBe(true);
     expect(p.counters.sharedBoards).toBe(1_000_000_000);

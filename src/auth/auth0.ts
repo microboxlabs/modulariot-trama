@@ -91,6 +91,16 @@ function policyMessage(e: ProviderError): string | null {
   return `La contraseña no coincide. Si es la primera vez que entras, ${rule}`;
 }
 
+/** The error to show when sign-up after a refused sign-in fails too. */
+function signUpFailure(refused: unknown, signInError: AuthFailure): unknown {
+  const reason = refused instanceof AuthFailure ? refused.reason : undefined;
+  if (!reason) return refused;
+  if (ACCOUNT_EXISTS.has(reason.code)) return new AuthFailure(WRONG_PASSWORD, reason);
+  const policy = policyMessage(reason);
+  if (policy) return new AuthFailure(policy, reason);
+  return reason.status === 0 || reason.status === 429 ? refused : signInError;
+}
+
 /** "Continuar" with e-mail and password: signs in, and creates the account when the provider does not accept those credentials. */
 export async function signInOrSignUp(signIn: () => Promise<void>, signUp: () => Promise<void>): Promise<void> {
   try {
@@ -100,13 +110,8 @@ export async function signInOrSignUp(signIn: () => Promise<void>, signUp: () => 
     if (!(e instanceof AuthFailure) || !WRONG_CREDENTIALS.has(e.reason?.code ?? "")) throw e;
     try {
       await signUp();
-    } catch (refused) {
-      const reason = refused instanceof AuthFailure ? refused.reason : undefined;
-      if (!reason) throw refused;
-      if (ACCOUNT_EXISTS.has(reason.code)) throw new AuthFailure(WRONG_PASSWORD, reason);
-      const policy = policyMessage(reason);
-      if (policy) throw new AuthFailure(policy, reason);
-      throw reason.status === 0 || reason.status === 429 ? refused : e;
+    } catch (error_) {
+      throw signUpFailure(error_, e);
     }
   }
   await signIn();
@@ -183,4 +188,10 @@ export function needsVerification(idToken: string): boolean {
   }
 }
 
-export const looksLikeEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
+/** One `@` with text before it, and a domain with a dot that is neither its first nor its last character. No whitespace. */
+export function looksLikeEmail(v: string): boolean {
+  const s = v.trim();
+  if (/\s/.test(s)) return false;
+  const parts = s.split("@");
+  return parts.length === 2 && parts[0].length > 0 && parts[1].slice(1, -1).includes(".");
+}

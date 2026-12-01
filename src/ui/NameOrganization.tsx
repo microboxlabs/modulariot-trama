@@ -16,7 +16,7 @@ export function NameOrganization({ onCreate, onClose }: Readonly<{
     <Modal label="Nombra tu organización" description="Tus pizarras y las de tu equipo quedarán en esta organización."
       onClose={onClose} action={{ label: "Crear organización", disabled: !!nameError || !!slugError, run: () => onCreate({ slug, name: name.trim() }) }}>
       <label className="org-field">
-        Nombre
+        {"Nombre"}
         <input className="dialog-input" name="name" data-autofocus="" value={name} placeholder="Transportes Norte"
           aria-invalid={touched.name && !!nameError}
           onBlur={() => setTouched((t) => ({ ...t, name: true }))}
@@ -27,7 +27,7 @@ export function NameOrganization({ onCreate, onClose }: Readonly<{
       </label>
       {touched.name && nameError && <p className="org-error">{nameError}</p>}
       <label className="org-field">
-        Identificador
+        {"Identificador"}
         <input className="dialog-input mono" name="slug" value={slug} placeholder="transportes-norte" spellCheck={false} autoCapitalize="off"
           aria-invalid={(touched.slug || slugEdited || !!name) && !!slugError}
           onBlur={() => setTouched((t) => ({ ...t, slug: true }))}
