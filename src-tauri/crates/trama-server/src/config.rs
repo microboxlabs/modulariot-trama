@@ -131,6 +131,10 @@ pub struct Config {
     #[arg(long, env = "TRAMA_STATIC_DIR")]
     pub static_dir: Option<PathBuf>,
 
+    /// Folder of the public site: its `index.html` answers `/` in place of the viewer's page. Needs `static_dir`.
+    #[arg(long, env = "TRAMA_SITE_DIR")]
+    pub site_dir: Option<PathBuf>,
+
     /// Content-Security-Policy of every web viewer page instead of the computed one.
     #[arg(long, env = "TRAMA_VIEWER_CSP")]
     pub viewer_csp: Option<String>,

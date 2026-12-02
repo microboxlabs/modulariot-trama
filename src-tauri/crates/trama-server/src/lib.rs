@@ -247,7 +247,7 @@ pub fn router(app: Arc<App>) -> Router {
     let api = match &config.static_dir {
         Some(_) => viewer::ROUTES
             .iter()
-            .fold(api.route("/", get(viewer::app_page)), |r, path| r.route(path, get(viewer::app_page)))
+            .fold(api.route("/", get(viewer::home)), |r, path| r.route(path, get(viewer::app_page)))
             .route("/{id}", get(viewer::share_page))
             .fallback(viewer::file),
         None => api.fallback(|| async { error::ApiError::not_found() }),

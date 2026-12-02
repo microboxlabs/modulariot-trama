@@ -72,6 +72,7 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_CORS_ORIGINS` | none | Allowed browser origins, comma separated. |
 | `TRAMA_ALLOW_NETWORKS` | none | CIDR ranges uploaded connections may reach although private. |
 | `TRAMA_STATIC_DIR` | none | Web viewer bundle; `/<shareId>` serves its `index.html`. |
+| `TRAMA_SITE_DIR` | none | Public site (`dist-site`, `/app/site` in the image). Its `index.html` answers `/` in place of the viewer's page; its other files answer by path after the viewer bundle's. Needs `TRAMA_STATIC_DIR`. |
 | `TRAMA_OIDC_VIEWER_CLIENT_ID`, `TRAMA_OIDC_VIEWER_SCOPE` | none, `openid profile email` | Public client the web viewer signs in with (Authorization Code with PKCE; sends its ID token). See SHARING.md, Web viewer sign-in. |
 | `TRAMA_VIEWER_CSP` | computed per page | Replaces the viewer pages' Content-Security-Policy. |
 | `TRAMA_KEEP_VERSIONS` | `5` | Versions kept per share. |
@@ -126,6 +127,24 @@ Not ready for production:
 **Downloads trust.** Installed apps check the updater signature with the public key built into the app, so a leaked release token cannot install code on them. First-time DMG downloads rely on Apple notarization. See SHARING.md, Downloads.
 
 See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
+
+## Public site
+
+`site/` is Trama's public page: a static build, apart from the app and the viewer.
+
+| Command | Result |
+| --- | --- |
+| `pnpm dev:site` | The page on port 1440. |
+| `pnpm build:site` | `dist-site/`: `index.html`, `robots.txt`, and every other file under `site/`. |
+
+| File | Content |
+| --- | --- |
+| `site/index.html` | The page and its text. |
+| `site/offers.json` | The plans shown: the response of the platform's `GET /api/v1/products/trama/offers`. Save it again when the catalog changes. |
+| `site/figures/` | Drawings written into the page at build time. |
+| `site/public/site/media/` | Recordings of the app. |
+
+`trama-server` serves the build with `TRAMA_SITE_DIR`. The page offers the installer once the server has a published version (`/downloads/latest.json`); until then it links to the contact form.
 
 ## License
 
