@@ -465,3 +465,40 @@ async fn runs_as_four_at_once_and_refreshes_at_most_every_five_minutes() {
     let lite = s.create_datasource(T, &json!({ "name": "L", "type": "SQLITE", "isActive": true, "settings": { "path": "/tmp/x.db" } }), &me()).unwrap();
     assert_eq!(s.min_refresh_seconds(T, &lite.id), 0);
 }
+
+/// Against the real API. Runs only with `TRAMA_TEST_LIVE_BQ_KEY_FILE` (a service-account JSON key) and `TRAMA_TEST_LIVE_BQ_TARGET` (`project.dataset`).
+#[tokio::test(flavor = "multi_thread")]
+async fn live_bigquery_answers_what_the_fake_answers() {
+    let (Ok(path), Ok(target)) = (std::env::var("TRAMA_TEST_LIVE_BQ_KEY_FILE"), std::env::var("TRAMA_TEST_LIVE_BQ_TARGET")) else { return };
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("the key file")).expect("a JSON key");
+    let credential = json!({ "kind": "SERVICE_ACCOUNT", "projectId": file["project_id"], "clientEmail": file["client_email"], "privateKey": file["private_key"] });
+    let s = Store::open_in_memory(&"k".repeat(44)).unwrap();
+    let id = connection(&s, credential, &target);
+
+    let test = s.test_datasource(T, &id, &me()).await.unwrap();
+    assert!(test.success, "{:?} {:?} {:?}", test.stage, test.code, test.detail);
+
+    let schema = s.connection_schema(T, &id, false, &me()).await.unwrap();
+    assert!(schema.schemas.first().is_some_and(|n| !n.tables.is_empty()), "the connection's dataset lists tables");
+    eprintln!("datasets: {:?}, truncated: {}", schema.schemas.iter().map(|n| format!("{} ({})", n.name, n.tables.len())).collect::<Vec<_>>(), schema.truncated);
+
+    let declared = json!([{ "name": "n", "type": "number" }, { "name": "s", "type": "string" }, { "name": "b", "type": "boolean" }, { "name": "falta", "type": "string" }]);
+    let statement = "SELECT @n AS n, @s AS s, @b AS b, @falta AS falta, 9223372036854775807 AS big, 1.5 AS f, NUMERIC '2.50' AS num, DATE '2026-01-02' AS day, TIMESTAMP '2026-01-02 03:04:05.123456+00' AS moment, [1, 2] AS tags, STRUCT(1 AS id, 'x' AS name) AS unit";
+    let rows = run(&s, &id, statement, declared, json!({ "n": 7, "s": "hola", "b": true })).await.unwrap().rows;
+    eprintln!("row: {}", Value::Object(rows[0].clone()));
+    assert_eq!(
+        Value::Object(rows[0].clone()),
+        json!({ "n": 7, "s": "hola", "b": true, "falta": null, "big": "9223372036854775807", "f": 1.5, "num": "2.5", "day": "2026-01-02", "moment": "2026-01-02T03:04:05.123456Z", "tags": [1, 2], "unit.id": 1, "unit.name": "x" })
+    );
+
+    let table = schema.schemas[0].tables.iter().find(|t| t.kind == "table").map(|t| t.name.clone()).expect("a table to name");
+    for statement in [format!("DELETE FROM `{table}` WHERE FALSE"), "CREATE TEMP TABLE t AS SELECT 1 AS x".to_string(), "SELECT 1; SELECT 2".to_string()] {
+        let e = run(&s, &id, &statement, json!([]), json!({})).await.unwrap_err();
+        eprintln!("refused {:?}: {:?} {:?} {:?}", statement.split(' ').next(), e.stage, e.code, e.detail);
+        assert!(matches!(e.stage, Some(Stage::Query | Stage::Auth)), "{e:?}");
+    }
+
+    let e = run(&s, &id, "SELECT *\n  FROM no_such_table_here", json!([]), json!({})).await.unwrap_err();
+    eprintln!("unknown table: {:?} {:?} {:?} at {:?}", e.stage, e.code, e.detail, e.position);
+    assert_eq!(e.stage, Some(Stage::Query));
+}
