@@ -1021,7 +1021,6 @@ kbd {
 .picker-promo-on, .picker-member { margin: 0; text-align: center; }
 .picker-member { margin-top: 18px; }
 .picker-enterprise, .picker-waiting { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.plan-confirm { display: flex; flex-direction: column; gap: 8px; }
+.plan-confirm { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .plan-confirm .dialog-actions { justify-content: flex-start; }
 .access-panel.wide > .dialog-error, .access-panel.wide > output { text-align: center; }
-.plan-confirm { margin: 0; padding: 0; border: 0; min-width: 0; }
