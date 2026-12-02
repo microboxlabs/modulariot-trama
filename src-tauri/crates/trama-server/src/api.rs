@@ -363,8 +363,10 @@ pub async fn put_asset(State(app): S, Path(name): Path<String>, headers: HeaderM
 // ---- publish
 
 fn apply(app: &App, scope: &str, title: &str, plan: &Plan) -> ApiResult<()> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let actor = Actor::agent(ACTOR, Some(title.to_string()));
-    // Shared boards already polling a connection keep the interval of its type.
+    // Shared boards already polling a connection keep the interval of its type. The lock keeps another publish from storing between the check and the writes.
+    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for (id, body) in &plan.connections {
         let stored = app.store.get_datasource(scope, id).map_err(ApiError::internal)?;
         let kind = body.get("type").and_then(Value::as_str);
