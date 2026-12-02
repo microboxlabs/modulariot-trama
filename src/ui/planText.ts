@@ -78,5 +78,6 @@ export function statusText(plan: Plan, now = new Date()): string | null {
 export function introText(plan: Plan, now = new Date()): string | null {
   if (plan.introPrice === null) return null;
   const until = day(plan.introUntil, now);
-  return `Precio de lanzamiento ${clp(plan.introPrice)} /mes${until ? ` hasta el ${until}` : ""}`;
+  const text = `Precio de lanzamiento ${clp(plan.introPrice)} /mes`;
+  return until ? `${text} hasta el ${until}` : text;
 }

@@ -22,11 +22,17 @@ export interface PlanPickerProps {
   onSignOut?: () => void;
   /** Change of plan from Tu plan. */
   onClose?: () => void;
+  /** The plan in force when the screen opened; a checkout is done when the plan read differs from it. */
+  current?: Plan | null;
   open?: (url: string) => void;
   wait?: (ms: number) => Promise<void>;
 }
 
-const paid = (plan: Plan | null, offer: string): plan is Plan => plan?.status === "ACTIVE" && plan.offer?.code === offer;
+const same = (a: Plan, b: Plan) => a.status === b.status && a.offer?.code === b.offer?.code && a.source === b.source && a.validUntil === b.validUntil;
+
+/** The plan read shows the offer just paid for, and is not the plan from before the checkout. */
+export const paid = (plan: Plan | null, offer: string, before: Plan | null = null): plan is Plan =>
+  plan?.status === "ACTIVE" && plan.offer?.code === offer && !(before && same(before, plan));
 
 function OfferCard({ offer, period, promo, action }: Readonly<{ offer: Offer; period: Period; promo: Promo | null; action: ReactNode }>) {
   const price = priceOf(offer, period);
@@ -67,8 +73,91 @@ function OfferCard({ offer, period, promo, action }: Readonly<{ offer: Offer; pe
   );
 }
 
+function Waiting({ busy, onBack, onCheck }: Readonly<{ busy: boolean; onBack: () => void; onCheck: () => void }>) {
+  return (
+    <div className="picker-waiting">
+      <p className="dialog-description">Completa el pago en el navegador. Cuando termines, vuelve aquí.</p>
+      <output className="access-pending"><span className="dot busy" />Esperando el pago</output>
+      <div className="dialog-actions">
+        <button type="button" className="secondary" disabled={busy} onClick={onBack}>Elegir otro plan</button>
+        <button type="button" className="signin" disabled={busy} onClick={onCheck}>Ya pagué</button>
+      </div>
+    </div>
+  );
+}
+
+interface ExtrasProps {
+  promo: Promo | null;
+  period: Period;
+  code: string;
+  onCode: (code: string) => void;
+  onCheck: (e: FormEvent) => void;
+  onDrop: () => void;
+  promoError: string | null;
+  busy: string | null;
+  /** Null once the platform says the trial is not available. */
+  trial: (() => void) | null;
+}
+
+function Extras({ promo, period, code, onCode, onCheck, onDrop, promoError, busy, trial }: Readonly<ExtrasProps>) {
+  return (
+    <div className="picker-extras">
+      {promo ? (
+        <p className="dialog-description picker-promo-on">
+          Código {promo.code} aplicado{period === "ANNUAL" ? ". Vale solo para el pago mensual." : "."}{" "}
+          <button type="button" className="link" onClick={onDrop}>Quitar</button>
+        </p>
+      ) : (
+        <form className="picker-promo" onSubmit={onCheck}>
+          <input className="dialog-input" aria-label="¿Tienes un código?" placeholder="¿Tienes un código?" value={code} onChange={(e) => onCode(e.target.value)} disabled={busy === "promo"} />
+          <button type="submit" className="secondary" disabled={!code.trim() || !!busy}>Aplicar</button>
+        </form>
+      )}
+      {promoError && <p className="dialog-error" role="alert">{promoError}</p>}
+      {trial && <button type="button" className="link picker-trial" disabled={!!busy} onClick={trial}>Probar 14 días</button>}
+    </div>
+  );
+}
+
+interface OfferListProps {
+  offers: Offer[];
+  period: Period;
+  onPeriod: (p: Period) => void;
+  promo: Promo | null;
+  canBuy: boolean;
+  busy: string | null;
+  onContract: (o: Offer) => void;
+  children: ReactNode;
+}
+
+function OfferList({ offers, period, onPeriod, promo, canBuy, busy, onContract, children }: Readonly<OfferListProps>) {
+  const onSale = offers.filter((o) => o.purchasable && priceOf(o, "MONTHLY") !== null);
+  return (
+    <>
+      <div className="picker-period segmented" role="radiogroup" aria-label="Forma de pago">
+        {(["MONTHLY", "ANNUAL"] as const).map((p) => (
+          <button key={p} type="button" role="radio" aria-checked={period === p} className={period === p ? "on" : ""} onClick={() => onPeriod(p)}>
+            {p === "MONTHLY" ? "Mensual" : "Anual"}
+          </button>
+        ))}
+      </div>
+      <ul className="offers">
+        {onSale.map((o) => (
+          <OfferCard key={o.code} offer={o} period={period} promo={promo}
+            action={canBuy && priceOf(o, period) !== null && (
+              <button type="button" className={o.code === RECOMMENDED ? "signin" : "secondary"} disabled={!!busy} onClick={() => onContract(o)}>
+                {busy === o.code ? "Abriendo…" : `Contratar ${o.name}`}
+              </button>
+            )} />
+        ))}
+      </ul>
+      {children}
+    </>
+  );
+}
+
 /** Offers on sale, monthly or annual, a promo code, the trial and Enterprise. Only an owner contracts. */
-export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, open = openExternal, wait = sleep }: Readonly<PlanPickerProps>) {
+export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, current: before = null, open = openExternal, wait = sleep }: Readonly<PlanPickerProps>) {
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [owner, setOwner] = useState<boolean | null>(null);
@@ -104,13 +193,13 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, open
         await wait(waitBefore(attempt));
         if (!current) return;
         const plan = await api.plan();
-        if (current && paid(plan, waiting)) return onPlan(plan);
+        if (current && paid(plan, waiting, before)) return onPlan(plan);
       }
     })();
     return () => {
       current = false;
     };
-  }, [waiting, api, onPlan, wait]);
+  }, [waiting, api, onPlan, wait, before]);
 
   const fail = (e: unknown) => {
     if (e instanceof BillingError && e.status === 403 && !e.code) setOwner(false);
@@ -170,25 +259,15 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, open
   const checkNow = (offer: string) =>
     run("check", async () => {
       const plan = await api.plan();
-      if (paid(plan, offer)) onPlan(plan);
+      if (paid(plan, offer, before)) onPlan(plan);
       else setNotice(STILL_WAITING);
     });
 
   const canBuy = owner !== false;
-  const onSale = (offers ?? []).filter((o) => o.purchasable && priceOf(o, "MONTHLY") !== null);
 
   let body: ReactNode;
   if (waiting) {
-    body = (
-      <div className="picker-waiting">
-        <p className="dialog-description">Completa el pago en el navegador. Cuando termines, vuelve aquí.</p>
-        <output className="access-pending"><span className="dot busy" />Esperando el pago</output>
-        <div className="dialog-actions">
-          <button type="button" className="secondary" disabled={!!busy} onClick={() => setWaiting(null)}>Elegir otro plan</button>
-          <button type="button" className="signin" disabled={!!busy} onClick={() => void checkNow(waiting)}>Ya pagué</button>
-        </div>
-      </div>
-    );
+    body = <Waiting busy={!!busy} onBack={() => setWaiting(null)} onCheck={() => void checkNow(waiting)} />;
   } else if (tab === "enterprise") {
     body = (
       <div className="picker-enterprise">
@@ -211,46 +290,14 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, open
     body = <output className="access-pending"><span className="dot busy" />Cargando planes</output>;
   } else {
     body = (
-      <>
-        <div className="picker-period segmented" role="radiogroup" aria-label="Forma de pago">
-          {(["MONTHLY", "ANNUAL"] as const).map((p) => (
-            <button key={p} type="button" role="radio" aria-checked={period === p} className={period === p ? "on" : ""} onClick={() => setPeriod(p)}>
-              {p === "MONTHLY" ? "Mensual" : "Anual"}
-            </button>
-          ))}
-        </div>
-        <ul className="offers">
-          {onSale.map((o) => (
-            <OfferCard key={o.code} offer={o} period={period} promo={promo}
-              action={canBuy && priceOf(o, period) !== null && (
-                <button type="button" className={o.code === RECOMMENDED ? "signin" : "secondary"} disabled={!!busy} onClick={() => void contract(o)}>
-                  {busy === o.code ? "Abriendo…" : `Contratar ${o.name}`}
-                </button>
-              )} />
-          ))}
-        </ul>
+      <OfferList offers={offers} period={period} onPeriod={setPeriod} promo={promo} canBuy={canBuy} busy={busy} onContract={(o) => void contract(o)}>
         {canBuy ? (
-          <div className="picker-extras">
-            {promo ? (
-              <p className="dialog-description picker-promo-on">
-                Código {promo.code} aplicado{period === "ANNUAL" ? ". Vale solo para el pago mensual." : "."}{" "}
-                <button type="button" className="link" onClick={() => setPromo(null)}>Quitar</button>
-              </p>
-            ) : (
-              <form className="picker-promo" onSubmit={checkPromo}>
-                <input className="dialog-input" aria-label="¿Tienes un código?" placeholder="¿Tienes un código?" value={code} onChange={(e) => setCode(e.target.value)} disabled={busy === "promo"} />
-                <button type="submit" className="secondary" disabled={!code.trim() || !!busy}>Aplicar</button>
-              </form>
-            )}
-            {promoError && <p className="dialog-error" role="alert">{promoError}</p>}
-            {!trialGone && (
-              <button type="button" className="link picker-trial" disabled={!!busy} onClick={() => void trial()}>Probar 14 días</button>
-            )}
-          </div>
+          <Extras promo={promo} period={period} code={code} onCode={setCode} onCheck={checkPromo} onDrop={() => setPromo(null)} promoError={promoError}
+            busy={busy} trial={trialGone ? null : () => void trial()} />
         ) : (
           <p className="dialog-description picker-member">{OWNER_ONLY}</p>
         )}
-      </>
+      </OfferList>
     );
   }
 

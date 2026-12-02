@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BillingError, parseOffers, parsePlan, type Plan, type PlanApi, type Subscription } from "../platform/plan";
-import { MAX_CHECKS, PlanPicker, waitBefore, type PlanPickerProps } from "./PlanPicker";
+import { MAX_CHECKS, paid, PlanPicker, waitBefore, type PlanPickerProps } from "./PlanPicker";
 import { nextCharge, PlanScreen, type PlanScreenProps } from "./PlanScreen";
 import { statusText } from "./planText";
 
@@ -40,6 +40,8 @@ let host: HTMLElement;
 let root: Root;
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement("div");
   document.body.append(host);
@@ -49,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 
 const flush = () => act(async () => {
@@ -241,6 +244,15 @@ describe("Elige tu plan", () => {
     await click("Enterprise");
     await click("Hablemos");
     expect(open).toHaveBeenCalledWith("https://modulariot.com/contacto?intent=cotizar");
+  });
+
+  it("finishes a checkout only on a plan that differs from the one before it", () => {
+    const starter = plan();
+    expect(paid(starter, "STARTER")).toBe(true);
+    expect(paid(starter, "STARTER", starter), "the same plan, read again").toBe(false);
+    expect(paid(plan({ validUntil: "2027-12-01T12:00:00Z" }), "STARTER", starter)).toBe(true);
+    expect(paid(plan({ offer: { code: "PRO", name: "Pro" } }), "PRO", starter)).toBe(true);
+    expect(paid(NONE, "STARTER")).toBe(false);
   });
 
   it("offers Volver and no trial when changing an existing plan", async () => {

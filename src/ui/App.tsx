@@ -439,6 +439,7 @@ function Workspace({
   const plan = planState.plan;
   const planRef = useRef(plan);
   planRef.current = plan;
+  const planChosen = useRef(0);
   useEffect(() => {
     if (!platform || !account || !activeOrganization) {
       setPlanState({ plan: null, stale: false });
@@ -446,7 +447,8 @@ function Workspace({
     }
     setPlanState({ plan: lastPlan(browserStorage, activeOrganization), stale: true });
     let current = true;
-    void readPlan(platform, activeOrganization).then((p) => current && setPlanState(planInForce(browserStorage, activeOrganization, p)));
+    const chosen = planChosen.current;
+    void readPlan(platform, activeOrganization).then((p) => current && chosen === planChosen.current && setPlanState(planInForce(browserStorage, activeOrganization, p)));
     return () => {
       current = false;
     };
@@ -454,6 +456,7 @@ function Workspace({
   const plans = useMemo(() => (platform && activeOrganization ? planApi(platform, activeOrganization) : null), [platform, activeOrganization]);
   const [changingPlan, setChangingPlan] = useState(false);
   const choosePlanNow = useCallback((next: Plan) => {
+    planChosen.current++;
     if (activeOrganization) setPlanState(planInForce(browserStorage, activeOrganization, next));
     setChangingPlan(false);
   }, [activeOrganization]);
@@ -1560,7 +1563,7 @@ function Workspace({
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
       {plans && (choosingPlan || changingPlan) && (
         <div className="plan-gate">
-          <PlanPicker api={plans} organization={organizations.list.find((o) => o.slug === activeOrganization)?.name ?? activeOrganization ?? ""} onPlan={choosePlanNow}
+          <PlanPicker api={plans} organization={organizations.list.find((o) => o.slug === activeOrganization)?.name ?? activeOrganization ?? ""} onPlan={choosePlanNow} current={choosingPlan ? null : plan}
             onSignOut={choosingPlan ? () => void auth.signOut() : undefined} onClose={choosingPlan ? undefined : () => setChangingPlan(false)} />
         </div>
       )}

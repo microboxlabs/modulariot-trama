@@ -261,15 +261,23 @@ impl Db {
         Ok(())
     }
 
-    pub fn create(&self, s: &Share, v: &Version) -> rusqlite::Result<()> {
+    /// Inserts the share; false, inserting nothing, when its tenant already has `max_tenant_shares`.
+    pub fn create(&self, s: &Share, v: &Version, max_tenant_shares: Option<u64>) -> rusqlite::Result<bool> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        if let (Some(max), Some(tenant)) = (max_tenant_shares, &s.owner_tenant) {
+            let n: i64 = tx.query_row("SELECT COUNT(*) FROM shares WHERE owner_tenant = ?1", [tenant], |r| r.get(0))?;
+            if u64::try_from(n).unwrap_or_default() >= max {
+                return Ok(false);
+            }
+        }
         tx.execute(
             &format!("INSERT INTO shares ({SHARE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"),
             params![s.id, s.owner_scope, s.owner_sub, s.owner_tenant, s.owner_name, s.owner_email, s.board_id, s.title, s.access.as_str(), s.version, s.created_at, s.updated_at],
         )?;
         Self::insert_version(&tx, &s.id, v)?;
-        tx.commit()
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Adds `v` as the current version and keeps the newest `keep`.
@@ -539,5 +547,40 @@ impl Db {
         let mut stmt = db.prepare("SELECT action FROM share_audit WHERE share_id = ?1 ORDER BY id")?;
         let rows = stmt.query_map([share_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn share(id: &str, tenant: &str) -> Share {
+        Share {
+            id: id.into(),
+            owner_scope: format!("t:{tenant}:u:{id}"),
+            owner_sub: id.into(),
+            owner_tenant: Some(tenant.into()),
+            owner_name: "Ana".into(),
+            owner_email: None,
+            board_id: format!("b_{id}"),
+            title: "Planta".into(),
+            access: Access::SoloYo,
+            version: 1,
+            created_at: "2026-12-01T00:00:00Z".into(),
+            updated_at: "2026-12-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn create_keeps_the_tenant_share_limit() {
+        let db = Db::open_in_memory().unwrap();
+        let v = Version { version: 1, document: "{}".into(), thumbnail_key: None, created_at: "2026-12-01T00:00:00Z".into(), connections: vec![], assets: vec![] };
+        assert!(db.create(&share("a", "norte"), &v, Some(2)).unwrap());
+        assert!(db.create(&share("b", "norte"), &v, Some(2)).unwrap());
+        assert!(!db.create(&share("c", "norte"), &v, Some(2)).unwrap());
+        assert!(db.share("c").unwrap().is_none());
+        assert!(db.create(&share("d", "sur"), &v, Some(2)).unwrap(), "another tenant");
+        assert!(db.create(&share("e", "norte"), &v, None).unwrap(), "no limit");
+        assert_eq!(db.tenant_share_count("norte").unwrap(), 3);
     }
 }

@@ -455,15 +455,19 @@ async fn limiting_plan(app: &App, who: &Identity) -> ApiResult<Option<(OrgPlan, 
     }
 }
 
-async fn room_to_share(app: &App, who: &Identity) -> ApiResult<()> {
-    let Some((plan, tenant)) = limiting_plan(app, who).await? else { return Ok(()) };
-    match plan.shared_boards {
-        Some(allowed) if app.db.tenant_share_count(&tenant)? >= allowed => {
-            let what = if allowed == 1 { "pizarra compartida" } else { "pizarras compartidas" };
-            Err(plan_limit(&plan, "sharedBoards", allowed, what, "Deja de compartir otra o cambia de plan en Tu plan."))
-        }
-        _ => Ok(()),
+fn shared_boards_limit(plan: &OrgPlan, allowed: u64) -> ApiError {
+    let what = if allowed == 1 { "pizarra compartida" } else { "pizarras compartidas" };
+    plan_limit(plan, "sharedBoards", allowed, what, "Deja de compartir otra o cambia de plan en Tu plan.")
+}
+
+/// The organisation's share limit, refused early when it is already reached; the insert checks it again.
+async fn room_to_share(app: &App, who: &Identity) -> ApiResult<Option<(OrgPlan, u64)>> {
+    let Some((plan, tenant)) = limiting_plan(app, who).await? else { return Ok(None) };
+    let Some(allowed) = plan.shared_boards else { return Ok(None) };
+    if app.db.tenant_share_count(&tenant)? >= allowed {
+        return Err(shared_boards_limit(&plan, allowed));
     }
+    Ok(Some((plan, allowed)))
 }
 
 async fn room_to_invite(app: &App, who: &Identity, p: &Principals) -> ApiResult<()> {
@@ -497,7 +501,7 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
             return Err(ApiError::new("already_shared", "Esta pizarra ya está publicada en otra organización.").with("shareId", other.id).with("organization", other.owner_tenant));
         }
     }
-    room_to_share(&app, &who).await?;
+    let share_limit = room_to_share(&app, &who).await?;
     let invited = match &plan.invites {
         Some(i) => principals(&app, &who, "", &i.emails, &i.teams).await?,
         None => Principals::default(),
@@ -522,7 +526,14 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         updated_at: at,
     };
     let version = version_of(&app, &id, 1, &plan)?;
-    app.db.create(&share, &version)?;
+    if !app.db.create(&share, &version, share_limit.as_ref().map(|(_, n)| *n))? {
+        if let Some(key) = &version.thumbnail_key {
+            app.blobs.delete(key)?;
+        }
+        collect_garbage(&app, &share.owner_scope)?;
+        let (plan, allowed) = share_limit.expect("only a limit refuses the insert");
+        return Err(shared_boards_limit(&plan, allowed));
+    }
     audit(&app, &id, Some(&who), "publish", Some(json!({ "version": 1, "connections": version.connections, "access": share.access })));
     if !invited.is_empty() {
         store_invites(&app, &id, &invited)?;

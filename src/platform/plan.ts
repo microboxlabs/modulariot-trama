@@ -96,15 +96,13 @@ export function parseOffers(raw: unknown): Offer[] {
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
-const past = (iso: string | null, now: Date) => {
-  const t = iso ? Date.parse(iso) : Number.NaN;
-  return !Number.isNaN(t) && t <= now.getTime();
-};
+/** A valid date after `now`. */
+const ahead = (iso: string | null, now: Date) => (iso ? Date.parse(iso) > now.getTime() : false);
 
 /** Whether the plan lets the organisation use Trama now. PAST_DUE and CANCELED keep access until `validUntil`. */
 export function hasAccess(plan: Plan, now = new Date()): boolean {
   if (plan.status === "NONE") return false;
-  if (plan.status === "PAST_DUE" || plan.status === "CANCELED") return !!plan.validUntil && !past(plan.validUntil, now);
+  if (plan.status === "PAST_DUE" || plan.status === "CANCELED") return ahead(plan.validUntil, now);
   return true;
 }
 

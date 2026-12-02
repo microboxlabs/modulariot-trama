@@ -61,6 +61,7 @@ describe("plan model", () => {
     expect(at("CANCELED", "2026-12-20T00:00:00Z")).toBe(true);
     expect(at("CANCELED", "2026-12-01T00:00:00Z")).toBe(false);
     expect(at("PAST_DUE", null)).toBe(false);
+    expect(at("CANCELED", "2026-13-15T00:00:00Z")).toBe(false);
   });
 
   it("orders the offers for display", () => {

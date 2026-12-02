@@ -1024,3 +1024,4 @@ kbd {
 .plan-confirm { display: flex; flex-direction: column; gap: 8px; }
 .plan-confirm .dialog-actions { justify-content: flex-start; }
 .access-panel.wide > .dialog-error, .access-panel.wide > output { text-align: center; }
+.plan-confirm { margin: 0; padding: 0; border: 0; min-width: 0; }

@@ -23,8 +23,10 @@ function UsageRow({ row, allowed, used }: Readonly<{ row: Row; allowed: number |
 export function nextCharge(s: Subscription, now = new Date()): string | null {
   if (s.status !== "ACTIVE" || s.amount === null) return null;
   const when = day(s.validUntil, now);
-  const later = s.introPrice !== null && s.listAmount !== null && s.listAmount !== s.amount ? ` · luego ${clp(s.listAmount)} ${PER[s.period]}` : "";
-  return `Próximo cobro: ${clp(s.amount)}${when ? ` el ${when}` : ""}${later}`;
+  const parts = [`Próximo cobro: ${clp(s.amount)}`];
+  if (when) parts.push(`el ${when}`);
+  if (s.introPrice !== null && s.listAmount !== null && s.listAmount !== s.amount) parts.push(`· luego ${clp(s.listAmount)} ${PER[s.period]}`);
+  return parts.join(" ");
 }
 
 export interface PlanScreenProps {
@@ -57,6 +59,9 @@ export function PlanScreen({ plan, stale, organization, usage, api, onChangePlan
   }, [usage]);
 
   useEffect(() => {
+    setOwner(false);
+    setSubscription(null);
+    setConfirming(false);
     if (!api) return;
     let current = true;
     api.offers().then((o) => current && setOffers(o), () => {});
@@ -123,7 +128,7 @@ export function PlanScreen({ plan, stale, organization, usage, api, onChangePlan
         </div>
       )}
       {confirming && (
-        <div className="plan-confirm" role="group" aria-label="Cancelar suscripción">
+        <fieldset className="plan-confirm" aria-label="Cancelar suscripción">
           <p className="plan-note">
             {subscription?.validUntil ? `Mantienes el acceso hasta el ${day(subscription.validUntil)}. Después tendrás que elegir un plan.` : "Después tendrás que elegir un plan."}
           </p>
@@ -131,7 +136,7 @@ export function PlanScreen({ plan, stale, organization, usage, api, onChangePlan
             <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(false)}>No, mantener</button>
             <button type="button" className="danger" disabled={busy} onClick={() => void cancel()}>Cancelar suscripción</button>
           </div>
-        </div>
+        </fieldset>
       )}
       {error && <p className="dialog-error" role="alert">{error}</p>}
       <OfferTable offers={offers} current={plan.offer?.code ?? null} />
