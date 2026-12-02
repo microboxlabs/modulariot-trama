@@ -409,7 +409,7 @@ figcaption b {
 .say {
   display: flex;
   align-items: center;
-  min-height: 78vh;
+  min-height: 52vh;
   font: 500 clamp(2.6rem, 7.2vw, 6.8rem) / 1 var(--serif);
   letter-spacing: -0.02em;
 }
@@ -471,37 +471,6 @@ figcaption b {
 }
 
 /* Three moments of one board */
-
-.pillars {
-  display: grid;
-  gap: clamp(72px, 9vw, 136px);
-  margin: clamp(60px, 8vw, 112px) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pillar {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  align-items: center;
-  gap: clamp(28px, 5vw, 84px);
-}
-
-.pillar-text {
-  display: grid;
-  gap: 16px;
-}
-
-.pillar-text h3 {
-  font-size: clamp(1.9rem, 3vw, 2.5rem);
-  font-weight: 500;
-}
-
-.num {
-  margin-right: 0.2em;
-  color: var(--fg-3);
-  font-weight: 400;
-}
 
 .diagram svg,
 .fit-figure svg {
@@ -589,15 +558,6 @@ figcaption b {
   fill: var(--on-accent);
 }
 
-.also {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: clamp(28px, 4vw, 56px);
-  margin-top: clamp(72px, 9vw, 136px);
-  padding-top: clamp(36px, 4vw, 56px);
-  border-top: 1px solid var(--line);
-}
-
 /* Where it fits */
 
 .fit {
@@ -658,24 +618,6 @@ figcaption b {
 
 .replay:hover {
   text-decoration-thickness: 2px;
-}
-
-.fit-lists {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 28px clamp(28px, 4vw, 56px);
-  margin-top: clamp(56px, 7vw, 96px);
-  padding-top: 30px;
-  border-top: 1px solid var(--line);
-}
-
-.fit-lists dt {
-  font-weight: 700;
-}
-
-.fit-lists dd {
-  margin-top: 6px;
-  color: var(--fg-2);
 }
 
 /* The mesh of the icon. At rest it shows the finished board; .play runs it once from the question. */
@@ -1190,21 +1132,6 @@ html:not(.js) .enterprise {
   line-height: 1;
 }
 
-.get[data-download="none"] .get-ready,
-.get[data-download="ready"] .get-none {
-  display: none;
-}
-
-.get-version {
-  color: var(--fg-3);
-  font-size: 1.05rem;
-}
-
-.beta {
-  margin-top: 30px;
-  color: var(--fg-2);
-}
-
 .foot {
   display: flex;
   flex-wrap: wrap;
@@ -1240,7 +1167,6 @@ html:not(.js) .enterprise {
     display: none;
   }
 
-  .pillar,
   .fit,
   .enterprise {
     grid-template-columns: minmax(0, 1fr);
@@ -1251,9 +1177,7 @@ html:not(.js) .enterprise {
   }
 
   .own,
-  .fit-lists,
-  .plans,
-  .also {
+  .plans {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1298,4 +1222,422 @@ html:not(.js) .enterprise {
   .hero h1 span {
     display: block;
   }
+}
+
+/* GitHub star and icon links */
+
+.star,
+.icon-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.star svg {
+  fill: var(--accent);
+}
+
+.icon-link svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nav-links .star {
+  padding: 7px 14px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+}
+
+/* What it is for */
+
+.uses {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(40px, 5vw, 72px) clamp(28px, 4vw, 56px);
+  margin-top: clamp(48px, 6vw, 88px);
+}
+
+.use {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.use h3 {
+  margin-top: 14px;
+  font-size: 1.9rem;
+  font-weight: 500;
+}
+
+.use p {
+  max-width: 34em;
+  color: var(--fg-2);
+}
+
+.use .diagram {
+  display: grid;
+  align-items: center;
+  aspect-ratio: 1024 / 570;
+  padding: 0 4%;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+/* The example */
+
+.example {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(28px, 5vw, 72px);
+  margin-top: clamp(40px, 5vw, 64px);
+}
+
+.prompt {
+  margin: 0;
+  padding: 26px 30px 28px;
+  border: 1px solid var(--line-2);
+  border-radius: 20px;
+  background: var(--surface);
+  font: 400 1.34rem/1.42 var(--serif);
+}
+
+.result {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  color: var(--fg-2);
+}
+
+.result-count {
+  font: 400 1.6rem/1.25 var(--serif);
+  color: var(--fg);
+}
+
+.result-count b {
+  font-weight: 700;
+  font-variant-numeric: lining-nums;
+}
+
+.decisions,
+.files {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font-size: 1.08rem;
+}
+
+.decisions caption {
+  padding-bottom: 12px;
+  text-align: left;
+  font-weight: 700;
+}
+
+.decisions th,
+.decisions td,
+.files th,
+.files td {
+  padding: 14px 20px 14px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.decisions th,
+.files th {
+  color: var(--fg-3);
+  font-weight: 500;
+}
+
+.decisions + .fine,
+.compare-scroll + .fine {
+  margin-top: 18px;
+}
+
+/* Logos of what Trama connects to */
+
+.fit-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px clamp(28px, 4vw, 56px);
+  margin-top: clamp(56px, 7vw, 96px);
+  padding-top: 30px;
+  border-top: 1px solid var(--line);
+}
+
+.fit-lists h3 {
+  font: 700 1.1rem var(--sans);
+}
+
+.logos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logos li {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 1.02rem;
+}
+
+.logos img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+/* Closing with the beta form */
+
+.closing-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(36px, 6vw, 96px);
+  align-items: start;
+}
+
+.closing h3 {
+  font-size: 2rem;
+  font-weight: 500;
+}
+
+.beta-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+html:not(.js) .beta-form,
+.js .beta-nojs {
+  display: none;
+}
+
+.beta-form label,
+.linker label {
+  display: block;
+  width: 100%;
+  font-weight: 500;
+}
+
+.beta-form label span {
+  font-weight: 400;
+  color: var(--fg-3);
+}
+
+.beta-form input,
+.beta-form textarea,
+.linker select {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  display: block;
+  margin-top: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font: 400 1.08rem/1.3 var(--sans);
+}
+
+.beta-form .hp {
+  position: absolute;
+  left: -200vw;
+}
+
+.beta-form .btn {
+  justify-self: start;
+  border: 0;
+  cursor: pointer;
+}
+
+.beta-form .btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.beta-form[data-sent] label,
+.beta-form[data-sent] .btn {
+  display: none;
+}
+
+.beta-status {
+  min-height: 1.5em;
+  color: var(--fg-2);
+}
+
+.beta-form[data-sent] .beta-status {
+  font: 400 1.4rem/1.4 var(--serif);
+  color: var(--fg);
+}
+
+/* Downloads page */
+
+.dl-head {
+  padding-bottom: clamp(56px, 7vw, 104px);
+}
+
+.dl-title {
+  margin-top: clamp(40px, 6vw, 88px);
+  font-size: clamp(2.6rem, 6.4vw, 5.6rem);
+}
+
+.dl-now[data-dl="none"] .dl-ready,
+.dl-now[data-dl="ready"] .dl-none {
+  display: none;
+}
+
+.dl-meta,
+.dl-detected {
+  color: var(--fg-3);
+}
+
+.dl-detected {
+  margin-top: 18px;
+}
+
+.dl-section {
+  padding-block: clamp(64px, 8vw, 112px);
+}
+
+.platforms {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin: clamp(32px, 4vw, 48px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.platforms li {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 26px;
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--fg-2);
+}
+
+.platforms li[data-current] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.platforms svg {
+  width: 40px;
+  height: 40px;
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.platforms h3 {
+  color: var(--fg);
+}
+
+.platform-state {
+  margin-top: 6px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.files code,
+.code {
+  font: 0.92rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+}
+
+.files code {
+  display: inline-block;
+  max-width: 26ch;
+}
+
+.copy {
+  margin-left: 10px;
+  padding: 3px 10px 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: none;
+  color: var(--fg);
+  font: 500 0.9rem var(--sans);
+  cursor: pointer;
+}
+
+.dl-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(32px, 5vw, 80px);
+  margin-top: clamp(40px, 5vw, 64px);
+}
+
+.dl-two h3 {
+  margin-bottom: 10px;
+}
+
+.code {
+  display: block;
+  margin: 12px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow-x: auto;
+}
+
+.linker {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin-top: 12px;
+}
+
+.linker .code {
+  width: 100%;
+  margin: 0;
+}
+
+.btn-quiet {
+  border: 1px solid var(--line-2);
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.notes {
+  margin-top: 16px;
+  white-space: pre-wrap;
+  color: var(--fg-2);
+}
+
+@media (max-width: 900px) {
+  .uses,
+  .example,
+  .closing-grid,
+  .platforms,
+  .dl-two,
+  .fit-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.hero .ask,
+.hero .edge {
+  margin-inline: auto;
+}
+
+.dl-two .steps {
+  margin-top: 24px;
 }

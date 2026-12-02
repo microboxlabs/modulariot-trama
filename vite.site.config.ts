@@ -5,7 +5,7 @@ import { enterprisePanel, planCards, type Offer } from "./site/offers.ts";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
-/** Fills `<!-- figure:name -->` with `site/figures/name.svg` and the two offers markers with the plans of `site/offers.json`. */
+/** Fills `<!-- figure:name -->` and `<!-- part:name -->` with files of `site/figures` and `site/parts`, and the two offers markers with the plans of `site/offers.json`. */
 function fill(): Plugin {
   return {
     name: "trama-site-fill",
@@ -14,6 +14,7 @@ function fill(): Plugin {
       handler(html) {
         const offers = JSON.parse(readFileSync(at("./site/offers.json"), "utf8")) as Offer[];
         return html
+          .replaceAll(/<!-- part:([a-z-]+) -->/g, (_, name: string) => readFileSync(at(`./site/parts/${name}.html`), "utf8"))
           .replaceAll(/<!-- figure:([a-z-]+) -->/g, (_, name: string) => readFileSync(at(`./site/figures/${name}.svg`), "utf8"))
           .replace("<!-- offers:cards -->", planCards(offers))
           .replace("<!-- offers:enterprise -->", enterprisePanel(offers));
@@ -29,6 +30,6 @@ export default defineConfig({
   appType: "mpa",
   plugins: [fill()],
   clearScreen: false,
-  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets" },
+  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/descargar.html")] } },
   server: { port: 1440, strictPort: true },
 });

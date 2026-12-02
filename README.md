@@ -89,6 +89,10 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_DOWNLOADS_MAX_FILE_MB`, `TRAMA_DOWNLOADS_MAX_VERSION_MB` | `100`, `300` | Upload size caps. |
 | `TRAMA_DOWNLOADS_KEEP_VERSIONS` | `5` | Published versions kept. Size the volume for this many versions. |
 | `TRAMA_DOWNLOADS_PER_MINUTE`, `TRAMA_RELEASE_REQUESTS_PER_MINUTE` | `60`, `20` | Rate limits per client address for downloads and for the release API. |
+| `TRAMA_RESEND_API_KEY` | none | Resend API key for beta request mail. Mail is off unless this and `TRAMA_MAIL_FROM` are set; requests are stored either way. See SHARING.md, Beta requests. |
+| `TRAMA_MAIL_FROM` | none | Sender of beta request mail, such as `Trama <no-reply@example.com>`. |
+| `TRAMA_BETA_NOTIFY_TO` | none | Team addresses, comma separated, that receive each new beta request. |
+| `TRAMA_RESEND_URL` | `https://api.resend.com` | Base URL of the Resend API. |
 | `TRAMA_LOG_FORMAT` | `text` | `json` for structured logs. `RUST_LOG` sets the level. |
 
 Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `TRAMA_TEST_LIVE_PG=1` with `initdb`, `pg_ctl` and `psql` on `PATH` to run the tests that read rows from a temporary PostgreSQL.

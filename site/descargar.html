@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Descargar Trama</title>
+    <meta name="description" content="Instaladores de Trama, sus sumas SHA-256 y los pasos para instalarla." />
+    <meta name="theme-color" content="#0f1d30" />
+    <link rel="canonical" href="https://trama.modulariot.com/descargar.html" />
+    <link rel="icon" href="/site/icon.svg" type="image/svg+xml" />
+    <meta property="og:title" content="Descargar Trama" />
+    <meta property="og:image" content="https://trama.modulariot.com/site/og.jpg" />
+    <link rel="stylesheet" href="./site.css" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body class="day">
+    <a class="skip" href="#contenido">Ir al contenido</a>
+
+    <header class="night canvas dl-head">
+      <!-- part:nav -->
+      <div class="wrap">
+        <h1 class="dl-title">Descarga Trama</h1>
+        <div class="dl-now" data-dl="none">
+          <div class="dl-ready">
+            <p class="lead">Versión <span data-dl-version></span>, publicada el <span data-dl-date></span>.</p>
+            <p class="actions">
+              <a class="btn" data-dl-primary href="/downloads/Trama-latest.dmg">Descargar para macOS</a>
+              <span class="dl-meta" data-dl-size></span>
+            </p>
+            <p class="dl-detected" data-dl-detected></p>
+          </div>
+          <div class="dl-none">
+            <p class="lead">Todavía no hay una versión pública. Pide acceso a la beta y te escribimos cuando puedas instalarla.</p>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="contenido">
+      <section class="section day canvas dl-section">
+        <div class="wrap">
+          <h2>Plataformas</h2>
+          <ul class="platforms">
+            <li data-platform="macos">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="6" width="22" height="15" rx="2" /><path d="M2.500 25.500h27M13 25.500l.800-4.500M19 25.500l-.800-4.500" /></svg>
+              <h3>macOS</h3>
+              <p>macOS 14 o posterior. Instalador universal, para Apple Silicon e Intel.</p>
+              <p class="platform-state" data-state-macos>Sin versión publicada</p>
+            </li>
+            <li data-platform="windows">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="5" width="24" height="18" rx="2" /><path d="M4 10h24M11 27h10M16 23v4" /></svg>
+              <h3>Windows</h3>
+              <p>Para Windows 10 y 11 de 64 bits.</p>
+              <p class="platform-state">En preparación</p>
+            </li>
+            <li data-platform="linux">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="20" rx="2" /><path d="M9 13l4 3-4 3M15 20h7" /></svg>
+              <h3>Linux</h3>
+              <p>Puedes compilarla desde el código.</p>
+              <p class="platform-state"><a class="link" href="https://github.com/microboxlabs/modulariot-trama">Código en GitHub</a></p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section day panel dl-section" data-dl-files hidden>
+        <div class="wrap">
+          <h2>Archivos y sumas</h2>
+          <p class="lead">Cada archivo de la versión con su suma SHA-256.</p>
+          <div class="compare-scroll">
+            <table class="files">
+              <thead>
+                <tr><th scope="col">Archivo</th><th scope="col">Para qué</th><th scope="col">Tamaño</th><th scope="col">SHA-256</th></tr>
+              </thead>
+              <tbody data-dl-rows></tbody>
+            </table>
+          </div>
+
+          <div class="dl-two">
+            <div>
+              <h3>Comprueba la descarga</h3>
+              <p>En Terminal, compara el resultado con la suma de la tabla:</p>
+              <pre class="code"><code data-dl-check>shasum -a 256 ~/Downloads/Trama.dmg</code></pre>
+            </div>
+            <div>
+              <h3>Enlace directo</h3>
+              <p>Para compartir o para instalar en varios equipos.</p>
+              <div class="linker" data-linker>
+                <label>Versión
+                  <select data-linker-version>
+                    <option value="latest">Siempre la última</option>
+                  </select>
+                </label>
+                <output class="code" data-linker-url></output>
+                <button class="btn btn-small btn-quiet" type="button" data-copy-link>Copiar enlace</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section day canvas dl-section">
+        <div class="wrap dl-two">
+          <div>
+            <h2>Instalación en macOS</h2>
+            <ol class="steps">
+              <li><span class="k">1</span><p>Abre el archivo <b>.dmg</b> que descargaste.</p></li>
+              <li><span class="k">2</span><p>Arrastra <b>Trama</b> a la carpeta Aplicaciones. Hazlo antes de conectar tu agente de IA: el agente guarda la ubicación de la app.</p></li>
+              <li><span class="k">3</span><p>Abre Trama e inicia sesión con Google, Microsoft, GitHub o un código por correo.</p></li>
+              <li><span class="k">4</span><p>Conecta tu agente de IA desde Trama y pídele tu primera pizarra.</p></li>
+            </ol>
+          </div>
+          <div data-dl-notes-box hidden>
+            <h2>Qué trae esta versión</h2>
+            <div class="notes" data-dl-notes></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="closing night canvas">
+        <div class="wrap closing-grid">
+          <div>
+            <h2>Pide acceso a la beta</h2>
+            <p class="lead">Te escribimos cuando haya un cupo para ti, con un código de lanzamiento. El código se ingresa en la app, al elegir tu plan.</p>
+          </div>
+          <div>
+            <!-- part:beta-form -->
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- part:footer -->
+  </body>
+</html>

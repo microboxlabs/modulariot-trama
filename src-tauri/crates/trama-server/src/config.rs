@@ -212,6 +212,43 @@ pub struct Config {
     /// Release API requests per minute per client address, and the burst.
     #[arg(long, env = "TRAMA_RELEASE_REQUESTS_PER_MINUTE", default_value_t = 20)]
     pub release_requests_per_minute: u32,
+
+    /// Resend API key for beta request mail. Mail is off unless this and `TRAMA_MAIL_FROM` are set.
+    #[arg(long, env = "TRAMA_RESEND_API_KEY", hide_env_values = true)]
+    pub resend_api_key: Option<Secret>,
+
+    /// Sender of beta request mail, such as `Trama <no-reply@example.com>`.
+    #[arg(long, env = "TRAMA_MAIL_FROM")]
+    pub mail_from: Option<String>,
+
+    /// Team addresses told about each beta request, comma separated.
+    #[arg(long, env = "TRAMA_BETA_NOTIFY_TO", value_delimiter = ',')]
+    pub beta_notify_to: Vec<String>,
+
+    #[arg(long, env = "TRAMA_RESEND_URL", default_value = "https://api.resend.com")]
+    pub resend_url: String,
+}
+
+/// A value kept out of `Debug` output.
+#[derive(Clone)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for Secret {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
 }
 
 const MAPBOX_CONNECT: [&str; 3] = ["https://api.mapbox.com", "https://*.tiles.mapbox.com", "https://events.mapbox.com"];
@@ -299,6 +336,10 @@ impl Config {
             Some(t) if t.starts_with("sk.") => Err("TRAMA_MAPBOX_PUBLIC_TOKEN must be a public token (pk.); secret tokens (sk.) are refused".into()),
             other => Ok(other),
         }
+    }
+
+    pub fn beta_notify_to(&self) -> Vec<String> {
+        listed(&self.beta_notify_to)
     }
 
     pub fn share_url(&self, id: &str) -> String {

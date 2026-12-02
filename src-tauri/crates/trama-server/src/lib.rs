@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod beta;
 pub mod blobs;
 pub mod client_ip;
 pub mod config;
@@ -15,6 +16,7 @@ pub mod downloads;
 pub mod error;
 pub mod hub;
 pub mod ids;
+pub mod mail;
 pub mod platform;
 pub mod publish;
 pub mod tenancy;
@@ -27,6 +29,7 @@ use crate::db::Db;
 use crate::directory::{Directory, LocalDirectory, PlatformDirectory};
 use crate::downloads::Downloads;
 use crate::hub::Hub;
+use crate::mail::Mailer;
 use crate::platform::Platform;
 use crate::tenancy::{ClaimsTenancy, PlatformTenancy, Tenancy};
 use axum::extract::DefaultBodyLimit;
@@ -63,6 +66,8 @@ pub struct App {
     pub writes: DefaultKeyedRateLimiter<String>,
     pub downloads: Option<Arc<Downloads>>,
     pub lookups: DefaultKeyedRateLimiter<String>,
+    pub beta: DefaultKeyedRateLimiter<String>,
+    pub mailer: Option<Mailer>,
     pub shutdown: watch::Receiver<bool>,
 }
 
@@ -139,7 +144,10 @@ impl App {
         let per_minute = NonZeroU32::new(config.writes_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
         let hub = Hub::new(store.clone(), config.grace(), tokio::runtime::Handle::current());
         let lookups = NonZeroU32::new(config.lookups_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
+        let mailer = Mailer::from_config(&config)?;
         Ok(Arc::new(Self {
+            beta: RateLimiter::keyed(Quota::per_hour(NonZeroU32::new(beta::PER_HOUR).unwrap_or(NonZeroU32::MIN))),
+            mailer,
             writes: RateLimiter::keyed(Quota::per_minute(per_minute)),
             lookups: RateLimiter::keyed(Quota::per_minute(lookups)),
             hub,
@@ -239,6 +247,9 @@ pub fn router(app: Arc<App>) -> Router {
     if app.dev.is_some() {
         api = api.route("/dev/token", post(api::dev_token));
     }
+    if config.site_dir.is_some() {
+        api = api.route("/api/beta-requests", post(beta::request));
+    }
     let api = api
         .route("/api/{*rest}", any(|| async { error::ApiError::not_found() }))
         .layer(DefaultBodyLimit::max(contract::MAX_REQUEST_BYTES))
@@ -322,6 +333,9 @@ pub async fn start(config: Config, verifier: Option<Verifier>) -> Result<Running
     let app = App::open(config, verifier, shutdown.clone())?;
     if app.dev.is_some() {
         tracing::warn!("--dev-auth: tokens come from POST /dev/token on this server; never use this mode outside one computer");
+    }
+    if app.config.site_dir.is_some() {
+        mail::spawn_retries(app.clone(), shutdown.clone());
     }
     let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let (hub, store, mut quit) = (app.hub.clone(), app.store.clone(), shutdown.clone());

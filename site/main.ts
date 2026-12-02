@@ -145,22 +145,131 @@ function pricing() {
   if (tabs[0]) select(tabs[0]);
 }
 
-/** Offers the installer once the server has published one; until then the page asks for beta access. */
-async function download() {
-  const box = document.querySelector<HTMLElement>("[data-download]");
-  const label = box?.querySelector<HTMLElement>("[data-version]");
-  if (!box || !label) return;
+const sizeText = (bytes: number) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+const PURPOSE: [RegExp, string][] = [
+  [/\.dmg$/, "Instalador"],
+  [/\.tar\.gz$/, "Actualización automática"],
+  [/\.sig$/, "Firma de la actualización"],
+  [/^latest\.json$/, "Índice de la versión"],
+];
+
+function platformOf(): "macos" | "windows" | "linux" | "other" {
+  const agent = navigator.userAgent;
+  if (/Android|iPhone|iPad/.test(agent)) return "other";
+  if (/Mac/.test(agent)) return "macos";
+  if (/Win/.test(agent)) return "windows";
+  return /Linux|X11/.test(agent) ? "linux" : "other";
+}
+
+const DETECTED: Record<ReturnType<typeof platformOf>, string> = {
+  macos: "Detectamos macOS: este es tu instalador.",
+  windows: "Detectamos Windows. La versión para Windows está en preparación; por ahora Trama se instala en macOS.",
+  linux: "Detectamos Linux. No hay instalador para Linux; puedes compilar Trama desde el código.",
+  other: "Trama se instala en un computador con macOS.",
+};
+
+async function copy(button: HTMLButtonElement, text: string) {
+  const label = button.textContent;
+  await navigator.clipboard.writeText(text).catch(() => {});
+  button.textContent = "Copiado";
+  setTimeout(() => (button.textContent = label), 1600);
+}
+
+/** The downloads page: the published version, its files with their SHA-256 and a link to share. */
+async function downloads() {
+  const box = document.querySelector<HTMLElement>("[data-dl]");
+  if (!box) return;
+  const set = (selector: string, text: string) => {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (el) el.textContent = text;
+  };
+  const platform = platformOf();
+  set("[data-dl-detected]", DETECTED[platform]);
+  document.querySelector(`[data-platform="${platform}"]`)?.setAttribute("data-current", "");
+
   const res = await fetch("/downloads/latest.json", { cache: "no-cache" }).catch(() => null);
   if (!res?.ok) return;
-  const latest: unknown = await res.json().catch(() => null);
-  const version = typeof latest === "object" && latest !== null && "version" in latest ? latest.version : null;
-  if (typeof version !== "string" || !/^\d+\.\d+\.\d+/.test(version)) return;
-  label.textContent = version;
-  box.dataset.download = "ready";
+  const latest = (await res.json().catch(() => null)) as { version?: unknown; pub_date?: unknown; notes?: unknown } | null;
+  const version = typeof latest?.version === "string" && /^\d+\.\d+\.\d+/.test(latest.version) ? latest.version : null;
+  if (!version) return;
+  const base = `/downloads/${version}`;
+  const date = typeof latest?.pub_date === "string" ? new Date(latest.pub_date) : null;
+  set("[data-dl-version]", version);
+  set("[data-dl-date]", date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" }) : "");
+  set("[data-state-macos]", `Versión ${version}`);
+  box.dataset.dl = "ready";
+  if (typeof latest?.notes === "string" && latest.notes.trim()) {
+    set("[data-dl-notes]", latest.notes.trim());
+    document.querySelector<HTMLElement>("[data-dl-notes-box]")?.removeAttribute("hidden");
+  }
+
+  const sums = await fetch(`${base}/SHA256SUMS.txt`).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+  const files = sums.split("\n").map((line) => /^([0-9a-f]{64})\s+\*?(\S+)$/.exec(line.trim())).filter((m) => m !== null).map((m) => ({ sha: m[1], name: m[2] }));
+  const rows = document.querySelector<HTMLElement>("[data-dl-rows]");
+  if (!rows || files.length === 0) return;
+  const dmg = files.find((f) => f.name.endsWith(".dmg"));
+  for (const file of files) {
+    const head = await fetch(`${base}/${file.name}`, { method: "HEAD" }).catch(() => null);
+    const bytes = Number(head?.headers.get("content-length") ?? 0);
+    const row = rows.appendChild(document.createElement("tr"));
+    const link = Object.assign(document.createElement("a"), { className: "link", href: `${base}/${file.name}`, textContent: file.name });
+    const sha = Object.assign(document.createElement("code"), { textContent: file.sha });
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "copy", textContent: "Copiar" });
+    button.addEventListener("click", () => void copy(button, file.sha));
+    const cells = [[link], [PURPOSE.find(([test]) => test.test(file.name))?.[1] ?? ""], [bytes ? sizeText(bytes) : ""], [sha, button]];
+    for (const content of cells) row.appendChild(document.createElement("td")).append(...content);
+    if (file === dmg && bytes) set("[data-dl-size]", sizeText(bytes));
+  }
+  document.querySelector<HTMLElement>("[data-dl-files]")?.removeAttribute("hidden");
+  if (!dmg) return;
+  document.querySelector<HTMLAnchorElement>("[data-dl-primary]")?.setAttribute("href", `${base}/${dmg.name}`);
+  set("[data-dl-check]", `shasum -a 256 ~/Downloads/${dmg.name}`);
+
+  const select = document.querySelector<HTMLSelectElement>("[data-linker-version]");
+  const out = document.querySelector<HTMLElement>("[data-linker-url]");
+  const copyLink = document.querySelector<HTMLButtonElement>("[data-copy-link]");
+  if (!select || !out || !copyLink) return;
+  select.append(new Option(`Solo la ${version}`, version));
+  const url = () => new URL(select.value === "latest" ? "/downloads/Trama-latest.dmg" : `${base}/${dmg.name}`, location.origin).href;
+  const show = () => (out.textContent = url());
+  select.addEventListener("change", show);
+  copyLink.addEventListener("click", () => void copy(copyLink, url()));
+  show();
+}
+
+const BETA_ERRORS: Record<number, string> = {
+  400: "Revisa el nombre y el correo.",
+  429: "Demasiados intentos desde tu conexión. Prueba en una hora.",
+};
+
+/** Sends a beta request to the server, which stores it and answers by e-mail. */
+function beta() {
+  for (const form of all<HTMLFormElement>("[data-beta]")) {
+    const status = form.querySelector<HTMLElement>(".beta-status");
+    const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
+    if (!status || !button) continue;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!form.reportValidity()) return;
+      const fields = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, typeof value === "string" ? value.trim() : ""]));
+      button.disabled = true;
+      status.textContent = "Enviando…";
+      const res = await fetch("/api/beta-requests", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) }).catch(() => null);
+      if (res?.status === 202) {
+        form.dataset.sent = "";
+        status.textContent = `Recibimos tu solicitud. Te escribimos a ${fields.email}.`;
+        return;
+      }
+      button.disabled = false;
+      status.textContent = BETA_ERRORS[res?.status ?? 0] ?? "No pudimos enviar la solicitud. Escríbenos a contacto@microboxlabs.com.";
+    });
+  }
 }
 
 clips(typeQuestion());
 manifesto();
 mesh();
 pricing();
-void download();
+beta();
+void downloads();
