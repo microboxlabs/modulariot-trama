@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trama: una pizarra infinita con datos en vivo, armada por tu app de IA</title>
+    <meta name="description" content="Trama es una pizarra infinita para tu escritorio. Le preguntas a tu app de IA, la app arma los nodos y los datos siguen entrando cuando la conversación termina." />
+    <meta name="theme-color" content="#0f1d30" />
+    <link rel="canonical" href="https://trama.modulariot.com/" />
+    <link rel="icon" href="/site/icon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Trama" />
+    <meta property="og:title" content="Descubre lo que no sabías preguntar. Míralo mientras pasa." />
+    <meta property="og:description" content="Una pizarra infinita para tu escritorio. Tu app de IA arma los nodos y los datos siguen entrando." />
+    <meta property="og:url" content="https://trama.modulariot.com/" />
+    <meta property="og:image" content="https://trama.modulariot.com/site/og.jpg" />
+    <meta property="og:locale" content="es_CL" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="./site.css" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body class="day">
+    <a class="skip" href="#contenido">Ir al contenido</a>
+
+    <header class="hero night canvas">
+      <nav class="nav wrap" aria-label="Principal">
+        <a class="brand" href="/" aria-label="Trama, inicio">
+          <img src="/site/icon.svg" alt="" width="38" height="38" />
+          Trama
+        </a>
+        <div class="nav-links">
+          <a href="#como-funciona">Cómo funciona</a>
+          <a href="#donde-encaja">Dónde encaja</a>
+          <a href="#precios">Precios</a>
+          <a href="https://github.com/microboxlabs/modulariot-trama">Código</a>
+          <a class="btn btn-small" href="#descargar">Descargar</a>
+        </div>
+      </nav>
+
+      <div class="wrap">
+        <h1>
+          <span>Descubre lo que no sabías preguntar.</span>
+          <span>Míralo mientras pasa.</span>
+        </h1>
+        <p class="dek">Trama es una pizarra infinita para tu escritorio. Le preguntas a tu app de IA, la app arma los nodos y los datos siguen entrando cuando la conversación termina.</p>
+        <p class="actions">
+          <a class="btn" href="#descargar">Descargar Trama</a>
+          <a class="link" href="#precios">Ver precios</a>
+        </p>
+      </div>
+
+      <div class="stage wrap">
+        <div class="ask">
+          <span class="ask-who">En tu app de IA</span>
+          <p class="ask-text" data-ask>¿Cómo van los pedidos y la flota hoy?</p>
+        </div>
+        <svg class="edge" viewBox="0 0 24 46" aria-hidden="true">
+          <path d="M12 0V38" />
+          <path class="edge-head" d="M6.5 34.5L12 45L17.5 34.5z" />
+        </svg>
+        <figure class="clip" data-clip data-after-ask>
+          <div class="clip-frame">
+            <video muted loop playsinline controls preload="metadata" poster="/site/media/agente-poster.webp" width="1280" height="714" aria-label="La app de IA arma la pizarra «Pedidos y flota» en Trama, nodo por nodo.">
+              <source src="/site/media/agente.webm" type="video/webm" />
+              <source src="/site/media/agente.mp4" type="video/mp4" />
+            </video>
+            <button class="clip-toggle" type="button" hidden>Pausar</button>
+          </div>
+          <figcaption>La app arma la pizarra «Pedidos y flota»: una consulta, una serie, un indicador, un mapa y una matriz. Grabado en Trama, con datos de demostración.</figcaption>
+        </figure>
+      </div>
+    </header>
+
+    <main id="contenido">
+      <section class="manifesto day canvas" aria-label="Manifiesto">
+        <p class="say say-night"><span class="wrap">La respuesta de tu IA se queda en el chat.</span></p>
+        <p class="say say-night"><span class="wrap">Mañana está vieja.</span></p>
+        <p class="say say-day" data-turn>
+          <span class="wrap">En la pizarra sigue viva<span class="live-dot" aria-hidden="true"></span><span class="sr-only">.</span></span>
+        </p>
+      </section>
+
+      <section id="como-funciona" class="section day canvas">
+        <div class="wrap">
+          <h2>De la pregunta al enlace, con un solo caso</h2>
+          <p class="lead">Alguien a cargo de una operación quiere saber cómo van los pedidos y la flota. Esta es esa pizarra en tres momentos.</p>
+
+          <ol class="pillars">
+            <li class="pillar">
+              <div class="pillar-text">
+                <h3><span class="num">01</span> Preguntas</h3>
+                <p>En tu app de IA, con tus palabras. La app crea los nodos en la pizarra: la consulta a tu fuente de datos y la vista que la muestra.</p>
+                <p class="fine">Hay catorce vistas: serie de tiempo, indicador, ranking vivo, enjambre, corriente, mapa de calor, jerarquía, flujo, red, tabla viva, mapa de posiciones, matriz de estado, horizonte y línea de tiempo.</p>
+              </div>
+              <figure class="clip" data-clip>
+                <div class="clip-frame">
+                  <video muted loop playsinline controls preload="none" poster="/site/media/mapa-poster.webp" width="1024" height="570" aria-label="La app de IA añade un mapa con las posiciones de la flota.">
+                    <source src="/site/media/mapa.webm" type="video/webm" />
+                    <source src="/site/media/mapa.mp4" type="video/mp4" />
+                  </video>
+                  <button class="clip-toggle" type="button" hidden>Pausar</button>
+                </div>
+                <figcaption>La app añade el mapa de la flota y lo conecta a su consulta.</figcaption>
+              </figure>
+            </li>
+
+            <li class="pillar">
+              <div class="pillar-text">
+                <h3><span class="num">02</span> Sigue viva</h3>
+                <p>Cada consulta vuelve a leer su fuente con el intervalo que elijas, y las vistas cambian solas. El ranking se reordena, la serie avanza y el indicador se compara con la lectura anterior.</p>
+                <p class="fine">Cada consulta muestra hace cuánto leyó y cuántas filas trajo.</p>
+              </div>
+              <figure class="clip" data-clip>
+                <div class="clip-frame">
+                  <video muted loop playsinline controls preload="none" poster="/site/media/vistas-en-vivo-poster.webp" width="1024" height="570" aria-label="Ocho vistas de la pizarra se actualizan a medida que llegan lecturas.">
+                    <source src="/site/media/vistas-en-vivo.webm" type="video/webm" />
+                    <source src="/site/media/vistas-en-vivo.mp4" type="video/mp4" />
+                  </video>
+                  <button class="clip-toggle" type="button" hidden>Pausar</button>
+                </div>
+                <figcaption>Ocho vistas sobre seis consultas, actualizándose.</figcaption>
+              </figure>
+            </li>
+
+            <li class="pillar">
+              <div class="pillar-text">
+                <h3><span class="num">03</span> La compartes</h3>
+                <p>Publicas la pizarra y envías el enlace. Tú decides quién la ve: solo tú y tus invitados, tu organización o cualquiera que tenga el enlace.</p>
+                <p class="fine">Los lectores la abren en el navegador, sin instalar nada. La ven actualizarse y no pueden cambiarla.</p>
+              </div>
+              <figure class="diagram">
+                <!-- figure:compartir -->
+              </figure>
+            </li>
+          </ol>
+
+          <div class="also">
+            <figure class="clip" data-clip>
+              <div class="clip-frame">
+                <video muted loop playsinline controls preload="none" poster="/site/media/notas-poster.webp" width="1024" height="570" aria-label="La app de IA añade notas, una lista de pendientes y una tabla a la pizarra.">
+                  <source src="/site/media/notas.webm" type="video/webm" />
+                  <source src="/site/media/notas.mp4" type="video/mp4" />
+                </video>
+                <button class="clip-toggle" type="button" hidden>Pausar</button>
+              </div>
+              <figcaption><b>Notas junto a los datos.</b> Texto, listas y tablas. Lo que concluyes queda al lado de lo que miraste.</figcaption>
+            </figure>
+            <figure class="clip" data-clip>
+              <div class="clip-frame">
+                <video muted loop playsinline controls preload="none" poster="/site/media/dia-noche-poster.webp" width="1024" height="570" aria-label="La pizarra cambia de modo día a modo noche.">
+                  <source src="/site/media/dia-noche.webm" type="video/webm" />
+                  <source src="/site/media/dia-noche.mp4" type="video/mp4" />
+                </video>
+                <button class="clip-toggle" type="button" hidden>Pausar</button>
+              </div>
+              <figcaption><b>Día y noche.</b> La misma pizarra en los dos modos.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="donde-encaja" class="section day canvas">
+        <div class="wrap">
+          <h2>Dónde encaja</h2>
+          <p class="lead">Trama se instala en tu computador y queda entre tu app de IA y tus datos.</p>
+
+          <div class="fit" data-fit>
+            <figure class="fit-figure">
+              <!-- figure:malla -->
+            </figure>
+            <div>
+              <ol class="steps">
+                <li><span class="k">1</span><p><b>Preguntas.</b> En tu app de IA, con tus palabras.</p></li>
+                <li><span class="k">2</span><p><b>Se arma.</b> La app crea los nodos por MCP, el protocolo abierto con que las apps de IA usan otras herramientas. Trama no llama a ningún modelo.</p></li>
+                <li><span class="k">3</span><p><b>Siguen entrando datos.</b> Cada nodo vuelve a consultar su fuente.</p></li>
+                <li><span class="k">4</span><p><b>Descubres.</b> Con los datos conectados y al día aparece lo que no sabías preguntar.</p></li>
+              </ol>
+              <button class="replay" type="button" data-replay hidden>Ver cómo se arma</button>
+            </div>
+          </div>
+
+          <dl class="fit-lists">
+            <div>
+              <dt>Apps de IA</dt>
+              <dd>Claude Code, Claude Desktop, Codex CLI, Gemini CLI, Antigravity CLI, Grok Build, GitHub Copilot CLI y Cursor.</dd>
+            </div>
+            <div>
+              <dt>Fuentes de datos</dt>
+              <dd>PostgreSQL, MySQL, MariaDB, SQLite, BigQuery, PostgREST y ModularIoT.</dd>
+            </div>
+            <div>
+              <dt>Lectores</dt>
+              <dd>Cualquier navegador, con el enlace de la pizarra.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="section day panel">
+        <div class="wrap">
+          <h2>Lo que es tuyo</h2>
+          <div class="own">
+            <div>
+              <h3>Tu IA</h3>
+              <p>Trama no incluye ni cobra un modelo. Usas la app y el plan de IA que ya tienes, y los cambias cuando quieras.</p>
+              <p class="fine">Cuando tu app lee un nodo recibe una muestra de sus filas, 50 por defecto, no la tabla completa.</p>
+            </div>
+            <div>
+              <h3>Tus archivos</h3>
+              <p>Las pizarras son archivos en carpetas de tu computador. Las abres, las copias y las respaldas como cualquier otro archivo.</p>
+            </div>
+            <div>
+              <h3>El código</h3>
+              <p>Trama es de código abierto, con licencia Apache 2.0. Puedes leer cómo funciona en <a class="link" href="https://github.com/microboxlabs/modulariot-trama">GitHub</a>.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section day panel compare-section">
+        <div class="wrap">
+          <h2>Frente a lo que ya usas</h2>
+          <p class="lead">Una comparación por tipo de herramienta, no por marca.</p>
+          <div class="compare-scroll">
+            <table class="compare">
+              <caption class="sr-only">Trama frente a un chat de IA, un dashboard y una pizarra en línea</caption>
+              <thead>
+                <tr>
+                  <td></td>
+                  <th scope="col">Chat de IA</th>
+                  <th scope="col">Dashboard</th>
+                  <th scope="col">Pizarra en línea</th>
+                  <th scope="col" class="us">Trama</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Empiezas con</th>
+                  <td>Una pregunta</td>
+                  <td>El diseño de un panel</td>
+                  <td>Un lienzo en blanco</td>
+                  <td class="us">Una pregunta</td>
+                </tr>
+                <tr>
+                  <th scope="row">Los datos</th>
+                  <td>Quedan como estaban al responder</td>
+                  <td>Se actualizan</td>
+                  <td>Los copias a mano</td>
+                  <td class="us">Se actualizan</td>
+                </tr>
+                <tr>
+                  <th scope="row">La forma</th>
+                  <td>Una conversación</td>
+                  <td>Una grilla fija</td>
+                  <td>Libre</td>
+                  <td class="us">Libre</td>
+                </tr>
+                <tr>
+                  <th scope="row">La IA</th>
+                  <td>La del chat</td>
+                  <td>La que traiga la herramienta</td>
+                  <td>La que traiga la herramienta</td>
+                  <td class="us">La que tú elijas</td>
+                </tr>
+                <tr>
+                  <th scope="row">Dónde queda</th>
+                  <td>En el historial del chat</td>
+                  <td>En el servicio del proveedor</td>
+                  <td>En el servicio del proveedor</td>
+                  <td class="us">En carpetas de tu computador</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="precios" class="section day panel">
+        <div class="wrap">
+          <h2>Precios</h2>
+          <p class="lead">Tres planes, en pesos chilenos. Todos incluyen pizarras y nodos sin límite, las catorce vistas y la conexión con tus apps de IA.</p>
+
+          <div class="pricing" data-period="monthly" data-pricing>
+            <div class="pricing-bar">
+              <div class="tabs" role="tablist" aria-label="Tipo de plan">
+                <button type="button" role="tab" id="tab-planes" aria-controls="panel-planes" aria-selected="true">Planes</button>
+                <button type="button" role="tab" id="tab-enterprise" aria-controls="panel-enterprise" aria-selected="false" tabindex="-1">Enterprise</button>
+              </div>
+              <div class="period" role="group" aria-label="Periodo de pago">
+                <button type="button" data-period="monthly" aria-pressed="true">Mensual</button>
+                <button type="button" data-period="annual" aria-pressed="false">Anual</button>
+              </div>
+            </div>
+            <div class="plans" id="panel-planes" role="tabpanel" aria-labelledby="tab-planes">
+              <!-- offers:cards -->
+            </div>
+            <div id="panel-enterprise" role="tabpanel" aria-labelledby="tab-enterprise">
+              <!-- offers:enterprise -->
+            </div>
+          </div>
+          <p class="fine pricing-note">El plan se elige y se paga dentro de la app, con Mercado Pago. Se cancela ahí mismo.</p>
+        </div>
+      </section>
+      <section id="descargar" class="closing night canvas">
+        <div class="wrap">
+        <h2>Descarga Trama</h2>
+        <div class="get" data-download="none">
+          <div class="get-none">
+            <p class="lead">La versión pública para macOS aún no está disponible. Mientras tanto puedes pedir acceso a la beta.</p>
+            <p class="actions"><a class="btn" href="https://modulariot.com/contacto?intent=general">Pedir acceso a la beta</a></p>
+          </div>
+          <div class="get-ready">
+            <p class="lead">Para macOS. La versión para Windows está en preparación.</p>
+            <p class="actions">
+              <a class="btn" href="/downloads/Trama-latest.dmg">Descargar para macOS</a>
+              <span class="get-version">Versión <span data-version></span></span>
+            </p>
+          </div>
+        </div>
+        <p class="beta">¿Tienes un código de beta? Lo ingresas en la app, al elegir tu plan.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="night canvas">
+      <div class="foot wrap">
+        <a class="brand" href="/" aria-label="Trama, inicio">
+          <img src="/site/icon.svg" alt="" width="30" height="30" />
+          Trama
+        </a>
+        <p>Trama es un producto de <a href="https://modulariot.com">ModularIoT</a>. Los nombres de otros productos pertenecen a sus dueños.</p>
+        <p class="foot-links">
+          <a href="https://github.com/microboxlabs/modulariot-trama">Código en GitHub</a>
+          <a href="https://modulariot.com/contacto?intent=general">Contacto</a>
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>
