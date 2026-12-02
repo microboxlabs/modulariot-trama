@@ -21,7 +21,10 @@ function typeQuestion(): Promise<void> {
     const step = () => {
       shown += 1;
       typed.textContent = text.slice(0, shown);
-      if (shown < text.length) return void setTimeout(step, text[shown - 1] === " " ? 70 : 34);
+      if (shown < text.length) {
+        setTimeout(step, text[shown - 1] === " " ? 70 : 34);
+        return;
+      }
       setTimeout(() => {
         typed.classList.remove("typing");
         done();
@@ -68,7 +71,7 @@ function clips(asked: Promise<void>) {
       button.textContent = pause ? "Reproducir" : "Pausar";
       sync(video);
     });
-    if (clip.hasAttribute("data-after-ask")) void asked.then(() => watch.observe(video));
+    if ("afterAsk" in clip.dataset) void asked.then(() => watch.observe(video));
     else watch.observe(video);
   }
 }
@@ -92,9 +95,8 @@ function mesh() {
   const play = () => {
     clearTimeout(timer);
     fit.classList.remove("play");
-    // Reading the width restarts the animations when the class comes back.
-    void fit.offsetWidth;
-    fit.classList.add("play");
+    // The animations restart only if a frame is drawn without the class.
+    requestAnimationFrame(() => requestAnimationFrame(() => fit.classList.add("play")));
     timer = setTimeout(() => fit.classList.remove("play"), 18_000);
   };
   replay.hidden = false;
@@ -145,8 +147,6 @@ function pricing() {
   if (tabs[0]) select(tabs[0]);
 }
 
-const sizeText = (bytes: number) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
-
 const PURPOSE: [RegExp, string][] = [
   [/\.dmg$/, "Instalador"],
   [/\.tar\.gz$/, "Actualización automática"],
@@ -154,19 +154,40 @@ const PURPOSE: [RegExp, string][] = [
   [/^latest\.json$/, "Índice de la versión"],
 ];
 
-function platformOf(): "macos" | "windows" | "linux" | "other" {
+type Platform = "macos" | "windows" | "linux" | "other";
+
+function platformOf(): Platform {
   const agent = navigator.userAgent;
   if (/Android|iPhone|iPad/.test(agent)) return "other";
-  if (/Mac/.test(agent)) return "macos";
-  if (/Win/.test(agent)) return "windows";
+  if (agent.includes("Mac")) return "macos";
+  if (agent.includes("Win")) return "windows";
   return /Linux|X11/.test(agent) ? "linux" : "other";
 }
 
-const DETECTED: Record<ReturnType<typeof platformOf>, string> = {
+const DETECTED: Record<Platform, string> = {
   macos: "Detectamos macOS: este es tu instalador.",
   windows: "Detectamos Windows. La versión para Windows está en preparación; por ahora Trama se instala en macOS.",
   linux: "Detectamos Linux. No hay instalador para Linux; puedes compilar Trama desde el código.",
   other: "Trama se instala en un computador con macOS.",
+};
+
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.]{1,32})?$/;
+const SUM_LINE = /^([0-9a-f]{64})\s+\*?([0-9A-Za-z][0-9A-Za-z._+-]{0,127})$/;
+
+interface Release {
+  version: string;
+  date: Date | null;
+  notes: string;
+}
+
+interface ReleaseFile {
+  name: string;
+  sha: string;
+}
+
+const setText = (selector: string, text: string) => {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (el) el.textContent = text;
 };
 
 async function copy(button: HTMLButtonElement, text: string) {
@@ -176,66 +197,79 @@ async function copy(button: HTMLButtonElement, text: string) {
   setTimeout(() => (button.textContent = label), 1600);
 }
 
+/** The published version, or null when the server has none. */
+async function release(): Promise<Release | null> {
+  const res = await fetch("/downloads/latest.json", { cache: "no-cache" }).catch(() => null);
+  if (!res?.ok) return null;
+  const latest = (await res.json().catch(() => null)) as { version?: unknown; pub_date?: unknown; notes?: unknown } | null;
+  if (typeof latest?.version !== "string" || !VERSION.test(latest.version)) return null;
+  const date = typeof latest.pub_date === "string" ? new Date(latest.pub_date) : null;
+  return { version: latest.version, date: date && !Number.isNaN(date.getTime()) ? date : null, notes: typeof latest.notes === "string" ? latest.notes.trim() : "" };
+}
+
+/** The files of a version from its SHA256SUMS.txt; names outside the server's file-name rule are left out. */
+async function filesOf(version: string): Promise<ReleaseFile[]> {
+  const sums = await fetch(`/downloads/${encodeURIComponent(version)}/SHA256SUMS.txt`).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+  return sums.split("\n").map((line) => SUM_LINE.exec(line.trim())).filter((m) => m !== null).map((m) => ({ sha: m[1], name: m[2] }));
+}
+
+const fileUrl = (version: string, name: string) => `/downloads/${encodeURIComponent(version)}/${encodeURIComponent(name)}`;
+
+function fileRow(version: string, file: ReleaseFile): HTMLTableRowElement {
+  const row = document.createElement("tr");
+  const link = Object.assign(document.createElement("a"), { className: "link", textContent: file.name });
+  link.setAttribute("href", fileUrl(version, file.name));
+  const sha = Object.assign(document.createElement("code"), { textContent: file.sha });
+  const button = Object.assign(document.createElement("button"), { type: "button", className: "copy", textContent: "Copiar" });
+  button.addEventListener("click", () => void copy(button, file.sha));
+  const purpose = PURPOSE.find(([test]) => test.test(file.name))?.[1] ?? "";
+  for (const content of [[link], [purpose], [sha, button]]) row.appendChild(document.createElement("td")).append(...content);
+  return row;
+}
+
+function linker(version: string, dmg: string) {
+  const select = document.querySelector<HTMLSelectElement>("[data-linker-version]");
+  const out = document.querySelector<HTMLElement>("[data-linker-url]");
+  const button = document.querySelector<HTMLButtonElement>("[data-copy-link]");
+  if (!select || !out || !button) return;
+  select.append(new Option(`Solo la ${version}`, version));
+  const url = () => new URL(select.value === "latest" ? "/downloads/Trama-latest.dmg" : fileUrl(version, dmg), location.origin).href;
+  const show = () => (out.textContent = url());
+  select.addEventListener("change", show);
+  button.addEventListener("click", () => void copy(button, url()));
+  show();
+}
+
 /** The downloads page: the published version, its files with their SHA-256 and a link to share. */
 async function downloads() {
   const box = document.querySelector<HTMLElement>("[data-dl]");
   if (!box) return;
-  const set = (selector: string, text: string) => {
-    const el = document.querySelector<HTMLElement>(selector);
-    if (el) el.textContent = text;
-  };
   const platform = platformOf();
-  set("[data-dl-detected]", DETECTED[platform]);
+  setText("[data-dl-detected]", DETECTED[platform]);
   document.querySelector(`[data-platform="${platform}"]`)?.setAttribute("data-current", "");
 
-  const res = await fetch("/downloads/latest.json", { cache: "no-cache" }).catch(() => null);
-  if (!res?.ok) return;
-  const latest = (await res.json().catch(() => null)) as { version?: unknown; pub_date?: unknown; notes?: unknown } | null;
-  const version = typeof latest?.version === "string" && /^\d+\.\d+\.\d+/.test(latest.version) ? latest.version : null;
-  if (!version) return;
-  const base = `/downloads/${version}`;
-  const date = typeof latest?.pub_date === "string" ? new Date(latest.pub_date) : null;
-  set("[data-dl-version]", version);
-  set("[data-dl-date]", date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" }) : "");
-  set("[data-state-macos]", `Versión ${version}`);
+  const found = await release();
+  if (!found) return;
+  const { version, date, notes } = found;
+  setText("[data-dl-version]", version);
+  setText("[data-dl-date]", date?.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" }) ?? "");
+  setText("[data-state-macos]", `Versión ${version}`);
   box.dataset.dl = "ready";
-  if (typeof latest?.notes === "string" && latest.notes.trim()) {
-    set("[data-dl-notes]", latest.notes.trim());
+  if (notes) {
+    setText("[data-dl-notes]", notes);
     document.querySelector<HTMLElement>("[data-dl-notes-box]")?.removeAttribute("hidden");
   }
 
-  const sums = await fetch(`${base}/SHA256SUMS.txt`).then((r) => (r.ok ? r.text() : "")).catch(() => "");
-  const files = sums.split("\n").map((line) => /^([0-9a-f]{64})\s+\*?(\S+)$/.exec(line.trim())).filter((m) => m !== null).map((m) => ({ sha: m[1], name: m[2] }));
+  const files = await filesOf(version);
   const rows = document.querySelector<HTMLElement>("[data-dl-rows]");
   if (!rows || files.length === 0) return;
-  const dmg = files.find((f) => f.name.endsWith(".dmg"));
-  for (const file of files) {
-    const head = await fetch(`${base}/${file.name}`, { method: "HEAD" }).catch(() => null);
-    const bytes = Number(head?.headers.get("content-length") ?? 0);
-    const row = rows.appendChild(document.createElement("tr"));
-    const link = Object.assign(document.createElement("a"), { className: "link", href: `${base}/${file.name}`, textContent: file.name });
-    const sha = Object.assign(document.createElement("code"), { textContent: file.sha });
-    const button = Object.assign(document.createElement("button"), { type: "button", className: "copy", textContent: "Copiar" });
-    button.addEventListener("click", () => void copy(button, file.sha));
-    const cells = [[link], [PURPOSE.find(([test]) => test.test(file.name))?.[1] ?? ""], [bytes ? sizeText(bytes) : ""], [sha, button]];
-    for (const content of cells) row.appendChild(document.createElement("td")).append(...content);
-    if (file === dmg && bytes) set("[data-dl-size]", sizeText(bytes));
-  }
+  rows.append(...files.map((file) => fileRow(version, file)));
   document.querySelector<HTMLElement>("[data-dl-files]")?.removeAttribute("hidden");
+  const dmg = files.find((f) => f.name.endsWith(".dmg"));
   if (!dmg) return;
-  document.querySelector<HTMLAnchorElement>("[data-dl-primary]")?.setAttribute("href", `${base}/${dmg.name}`);
-  set("[data-dl-check]", `shasum -a 256 ~/Downloads/${dmg.name}`);
-
-  const select = document.querySelector<HTMLSelectElement>("[data-linker-version]");
-  const out = document.querySelector<HTMLElement>("[data-linker-url]");
-  const copyLink = document.querySelector<HTMLButtonElement>("[data-copy-link]");
-  if (!select || !out || !copyLink) return;
-  select.append(new Option(`Solo la ${version}`, version));
-  const url = () => new URL(select.value === "latest" ? "/downloads/Trama-latest.dmg" : `${base}/${dmg.name}`, location.origin).href;
-  const show = () => (out.textContent = url());
-  select.addEventListener("change", show);
-  copyLink.addEventListener("click", () => void copy(copyLink, url()));
-  show();
+  document.querySelector<HTMLAnchorElement>("[data-dl-primary]")?.setAttribute("href", fileUrl(version, dmg.name));
+  setText("[data-dl-check]", `shasum -a 256 ~/Downloads/${dmg.name}`);
+  linker(version, dmg.name);
 }
 
 const BETA_ERRORS: Record<number, string> = {
@@ -272,4 +306,6 @@ manifesto();
 mesh();
 pricing();
 beta();
-void downloads();
+await downloads();
+
+export {};

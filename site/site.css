@@ -925,6 +925,9 @@ html:not(.js) .pricing-bar {
 
 .period {
   display: inline-flex;
+  min-width: 0;
+  margin: 0;
+  border: 0;
   padding: 4px;
   border-radius: 999px;
   background: rgba(19, 39, 61, 0.08);
@@ -1471,6 +1474,7 @@ html:not(.js) .beta-form,
 }
 
 .beta-status {
+  display: block;
   min-height: 1.5em;
   color: var(--fg-2);
 }

@@ -266,10 +266,11 @@
                 <button type="button" role="tab" id="tab-planes" aria-controls="panel-planes" aria-selected="true">Planes</button>
                 <button type="button" role="tab" id="tab-enterprise" aria-controls="panel-enterprise" aria-selected="false" tabindex="-1">Enterprise</button>
               </div>
-              <div class="period" role="group" aria-label="Periodo de pago">
+              <fieldset class="period">
+                <legend class="sr-only">Periodo de pago</legend>
                 <button type="button" data-period="monthly" aria-pressed="true">Mensual</button>
                 <button type="button" data-period="annual" aria-pressed="false">Anual</button>
-              </div>
+              </fieldset>
             </div>
             <div class="plans" id="panel-planes" role="tabpanel" aria-labelledby="tab-planes">
               <!-- offers:cards -->
