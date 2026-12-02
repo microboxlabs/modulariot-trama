@@ -171,7 +171,7 @@ const DETECTED: Record<Platform, string> = {
   other: "Trama se instala en un computador con macOS.",
 };
 
-const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.]{1,32})?$/;
+const VERSION = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
 const SUM_LINE = /^([0-9a-f]{64})\s+\*?([0-9A-Za-z][0-9A-Za-z._+-]{0,127})$/;
 
 interface Release {
@@ -205,9 +205,12 @@ async function release(): Promise<Release | null> {
   const res = await fetch("/downloads/latest.json", { cache: "no-cache" }).catch(() => null);
   if (!res?.ok) return null;
   const latest = (await res.json().catch(() => null)) as { version?: unknown; pub_date?: unknown; notes?: unknown } | null;
-  if (typeof latest?.version !== "string" || !VERSION.test(latest.version)) return null;
-  const date = typeof latest.pub_date === "string" ? new Date(latest.pub_date) : null;
-  return { version: latest.version, date: date && !Number.isNaN(date.getTime()) ? date : null, notes: typeof latest.notes === "string" ? latest.notes.trim() : "" };
+  const parts = typeof latest?.version === "string" ? VERSION.exec(latest.version) : null;
+  if (!parts) return null;
+  // Rebuilt from its three numbers: the version goes into the paths this page requests.
+  const version = parts.slice(1).map(Number).join(".");
+  const date = typeof latest?.pub_date === "string" ? new Date(latest.pub_date) : null;
+  return { version, date: date && !Number.isNaN(date.getTime()) ? date : null, notes: typeof latest?.notes === "string" ? latest.notes.trim() : "" };
 }
 
 /** The files of a version from its SHA256SUMS.txt; names outside the server's file-name rule are left out. */
