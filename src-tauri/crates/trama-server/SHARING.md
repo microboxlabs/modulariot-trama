@@ -176,6 +176,7 @@ Rules, checked before anything is stored:
 | `SQLITE` | `sqlite_not_publishable` |
 | `MAPBOX` or any type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB`, `BIGQUERY` | `connection_type_not_publishable` |
 | `settings.caCert` set | `ca_cert_not_publishable` |
+| A connection id this owner already published with another type | `invalid_connection` |
 | The host (database `host`, PostgREST `target`, OAuth2 `tokenUrl`) resolves to a loopback, private, link-local, CGNAT, multicast or documentation address outside `TRAMA_ALLOW_NETWORKS` | `private_address` |
 | The host does not resolve within 5 s | `host_unresolvable` |
 | Body fails the dashboard rules | `invalid_connection`, `invalid_credential` |

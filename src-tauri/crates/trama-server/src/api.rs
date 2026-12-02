@@ -364,6 +364,14 @@ pub async fn put_asset(State(app): S, Path(name): Path<String>, headers: HeaderM
 
 fn apply(app: &App, scope: &str, title: &str, plan: &Plan) -> ApiResult<()> {
     let actor = Actor::agent(ACTOR, Some(title.to_string()));
+    // Shared boards already polling a connection keep the interval of its type.
+    for (id, body) in &plan.connections {
+        let stored = app.store.get_datasource(scope, id).map_err(ApiError::internal)?;
+        let kind = body.get("type").and_then(Value::as_str);
+        if stored.is_some_and(|d| Some(d.kind.as_str()) != kind) {
+            return Err(ApiError::new("invalid_connection", "La conexión ya está publicada con otro tipo. Crea una conexión nueva para este tipo.").with("connectionId", id));
+        }
+    }
     for (reference, body) in &plan.credentials {
         app.store.put_credential(scope, reference, body, &actor).map_err(|e| ApiError::new("invalid_credential", e.message).with("credentialRef", reference))?;
     }

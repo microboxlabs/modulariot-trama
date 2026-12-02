@@ -1639,4 +1639,9 @@ async fn publishes_a_board_on_a_bigquery_connection() {
     let bearer = json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } });
     let (status, body) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![bq], vec![bearer])).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let mut other = board("select 1 as v", false);
+    other["id"] = "b_otra".into();
+    let (status, body) = c.post("/api/shares", Some(&owner), publish(other, vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_connection")), "a published connection keeps its type: {body}");
 }
