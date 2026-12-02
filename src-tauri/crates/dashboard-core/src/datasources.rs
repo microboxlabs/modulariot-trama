@@ -181,6 +181,13 @@ impl DataSource {
         matches!(self.kind, DataSourceKind::Postgresql | DataSourceKind::Mysql | DataSourceKind::Mariadb)
     }
 
+    /// BigQuery's `maximumBytesBilled`: the connection's GB setting, 1 GB for connections saved before it existed.
+    pub fn bytes_billed_cap(&self) -> u64 {
+        let (key, default, min, max) = registry::BIGQUERY_BILLED_GB;
+        let gb = self.settings.as_ref().and_then(|s| s.get(key)).and_then(Value::as_u64).map_or(u64::from(default), |n| n.clamp(u64::from(min), u64::from(max)));
+        gb * 1_000_000_000
+    }
+
     pub fn sqlite_path(&self) -> Option<&str> {
         self.settings.as_ref()?.get("path")?.as_str()
     }
@@ -232,8 +239,8 @@ fn display_host(host: &str) -> String {
     }
 }
 
-/// Checks the type's fields, applies defaults and derives `target`.
-fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, Map<String, Value>)> {
+/// Checks the type's fields other than `target` and applies defaults.
+fn parse_fields(kind: DataSourceKind, raw: Option<&Value>) -> Result<Map<String, Value>> {
     let spec = kind.spec();
     let mut given = match raw {
         Some(Value::Object(m)) => m.clone(),
@@ -241,12 +248,13 @@ fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, 
         Some(_) => return Err(Error::invalid("\"settings\" must be an object")),
     };
     normalize_settings(kind, &mut given);
-    let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
+    let fields = spec.fields.iter().filter(|f| f.key != "target");
+    let keys: Vec<&str> = fields.clone().map(|f| f.key).collect();
     if let Some(k) = given.keys().find(|k| !keys.contains(&k.as_str())) {
         return Err(Error::invalid(format!("Unknown setting \"{k}\" for {}", spec.label)));
     }
     let mut out = Map::new();
-    for field in spec.fields {
+    for field in fields {
         let value = match (given.get(field.key), field.default) {
             (None | Some(Value::Null), Some(FieldDefault::Port(p))) => Value::from(p),
             (None | Some(Value::Null), Some(FieldDefault::Text(t))) => Value::from(t),
@@ -276,6 +284,12 @@ fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, 
         }
         out.insert(field.key.into(), value);
     }
+    Ok(out)
+}
+
+/// Checks the type's fields, applies defaults and derives `target`.
+fn parse_settings(kind: DataSourceKind, raw: Option<&Value>) -> Result<(String, Map<String, Value>)> {
+    let out = parse_fields(kind, raw)?;
     let target = match kind {
         DataSourceKind::Sqlite => out["path"].as_str().unwrap_or_default().to_string(),
         _ => {
@@ -305,21 +319,24 @@ pub fn parse_input(body: &Value) -> Result<DataSourceInput> {
     }
     let is_active = raw.get("isActive").and_then(Value::as_bool).ok_or_else(|| Error::invalid("\"isActive\" must be a boolean"))?;
     let (target, settings) = match kind {
-        DataSourceKind::Postgrest | DataSourceKind::Bigquery => {
+        DataSourceKind::Postgrest => {
             if raw.get("settings").is_some_and(|s| !s.is_null()) {
-                return Err(Error::invalid(format!("{} takes \"target\", not \"settings\"", kind.spec().label)));
+                return Err(Error::invalid("PostgREST takes \"target\", not \"settings\""));
             }
             let target = require_string(raw, "target")?;
-            if kind == DataSourceKind::Postgrest {
-                if let Some(problem) = secure_url_problem(&target, "A PostgREST datasource target") {
-                    return Err(Error::invalid(problem));
-                }
-            } else if parse_bigquery_target(&target).is_none() {
+            if let Some(problem) = secure_url_problem(&target, "A PostgREST datasource target") {
+                return Err(Error::invalid(problem));
+            }
+            (target, None)
+        }
+        DataSourceKind::Bigquery => {
+            let target = require_string(raw, "target")?;
+            if parse_bigquery_target(&target).is_none() {
                 return Err(Error::invalid(
                     "A BigQuery datasource target is a dataset: project.dataset, or dataset alone when the credential names the project",
                 ));
             }
-            (target, None)
+            (target, Some(parse_fields(kind, raw.get("settings"))?))
         }
         DataSourceKind::Mapbox => {
             if raw.get("settings").is_some_and(|s| !s.is_null()) || raw.get("target").is_some_and(|t| !t.is_null()) {
@@ -362,6 +379,13 @@ mod tests {
         assert!(parse_input(&body("my-project.sales", "BIGQUERY")).is_ok());
         assert!(parse_input(&body("sales", "BIGQUERY")).is_ok());
         assert!(parse_input(&body("https://x", "BIGQUERY")).is_err());
+        let bq = |settings: Value| parse_input(&json!({ "name": "Ventas", "type": "BIGQUERY", "isActive": true, "target": "acme-project.sales", "settings": settings }));
+        assert_eq!(parse_input(&body("acme-project.sales", "BIGQUERY")).unwrap().settings.unwrap()["maxBytesBilledGb"], 1);
+        assert_eq!(bq(json!({ "maxBytesBilledGb": 25 })).unwrap().settings.unwrap()["maxBytesBilledGb"], 25);
+        for bad in [json!(0), json!(101), json!(1.5), json!("2")] {
+            assert!(bq(json!({ "maxBytesBilledGb": bad })).unwrap_err().message.contains("whole number from 1 to 100"), "{bad}");
+        }
+        assert!(bq(json!({ "host": "h" })).unwrap_err().message.contains("Unknown setting"));
         let mapbox = parse_input(&json!({ "name": "Mapas", "type": "MAPBOX", "isActive": true })).unwrap();
         assert_eq!(mapbox.target, crate::mapbox::TEST_URL);
         assert!(parse_input(&body("https://api.mapbox.com", "MAPBOX")).is_err());

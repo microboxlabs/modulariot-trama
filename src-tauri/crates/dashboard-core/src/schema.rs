@@ -72,8 +72,8 @@ fn same_table(a: &CatalogRow, b: &CatalogRow) -> bool {
 /// Groups catalog rows (ordered by schema, table, column position) within `caps`.
 /// A table cut by the row limit is left out whole.
 pub(crate) fn build(catalog: Catalog, caps: Caps) -> Schema {
-    let Catalog { default_schema, mut rows } = catalog;
-    let mut truncated = false;
+    let Catalog { default_schema, mut rows, truncated } = catalog;
+    let mut truncated = truncated;
     if rows.len() >= rows_wanted(caps) {
         truncated = true;
         let last = rows.pop();

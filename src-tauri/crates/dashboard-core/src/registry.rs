@@ -51,6 +51,7 @@ pub enum TestKind {
     HttpGet,
     SqlConnect,
     SqliteOpen,
+    Bigquery,
     None,
 }
 
@@ -71,6 +72,9 @@ pub struct TypeSpec {
     pub test: TestKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation: Option<&'static str>,
+    /// Shortest refresh interval of a board query on this type, above the board-wide minimum.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_refresh_seconds: Option<u32>,
 }
 
 const PG_TLS: &[&str] = &["disable", "allow", "prefer", "require", "verify-ca", "verify-full"];
@@ -86,9 +90,18 @@ pub const POOL_ACQUIRE: (&str, u32, u32, u32) = ("poolAcquireSeconds", 10, 1, 12
 pub const POOL_IDLE: (&str, u32, u32, u32) = ("poolIdleSeconds", 60, 10, 3600);
 pub const POOL_LIFETIME: (&str, u32, u32, u32) = ("poolLifetimeSeconds", 1800, 60, 86_400);
 
-const fn pool(field: (&'static str, u32, u32, u32)) -> Field {
+/// The BigQuery bytes-billed cap in GB: (key, default, min, max).
+pub const BIGQUERY_BILLED_GB: (&str, u32, u32, u32) = ("maxBytesBilledGb", 1, 1, 100);
+/// Board queries on BigQuery run at most this often.
+pub const BIGQUERY_MIN_REFRESH_S: u32 = 300;
+
+const fn integer(field: (&'static str, u32, u32, u32), section: &'static str) -> Field {
     let (key, default, min, max) = field;
-    Field { key, kind: FieldType::Integer, required: false, default: Some(FieldDefault::Integer(default)), choices: &[], min: Some(min), max: Some(max), section: Some("pool") }
+    Field { key, kind: FieldType::Integer, required: false, default: Some(FieldDefault::Integer(default)), choices: &[], min: Some(min), max: Some(max), section: Some(section) }
+}
+
+const fn pool(field: (&'static str, u32, u32, u32)) -> Field {
+    integer(field, "pool")
 }
 
 const fn sql_fields(port: u16, database_required: bool, tls: &'static [&'static str]) -> [Field; 9] {
@@ -129,6 +142,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: false,
         test: TestKind::HttpGet,
         operation: Some("HTTP_GET"),
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "POSTGRESQL",
@@ -140,6 +154,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: true,
         test: TestKind::SqlConnect,
         operation: Some("SQL"),
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "MYSQL",
@@ -151,6 +166,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: true,
         test: TestKind::SqlConnect,
         operation: Some("SQL"),
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "MARIADB",
@@ -162,6 +178,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: true,
         test: TestKind::SqlConnect,
         operation: Some("SQL"),
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "SQLITE",
@@ -173,17 +190,19 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: false,
         test: TestKind::SqliteOpen,
         operation: Some("SQL"),
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "BIGQUERY",
         label: "BigQuery",
         available: true,
         builtin: false,
-        fields: &[f("target", FieldType::Dataset, true)],
+        fields: &[f("target", FieldType::Dataset, true), integer(BIGQUERY_BILLED_GB, "cost")],
         credentials: &[CredentialKind::ServiceAccount, CredentialKind::Bearer],
         credential_required: true,
-        test: TestKind::None,
-        operation: None,
+        test: TestKind::Bigquery,
+        operation: Some("SQL"),
+        min_refresh_seconds: Some(BIGQUERY_MIN_REFRESH_S),
     },
     TypeSpec {
         id: "MAPBOX",
@@ -195,6 +214,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: true,
         test: TestKind::HttpGet,
         operation: None,
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "MODULARIOT",
@@ -206,6 +226,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: false,
         test: TestKind::None,
         operation: Some("HTTP_GET"),
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "SQLSERVER",
@@ -217,6 +238,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: true,
         test: TestKind::None,
         operation: None,
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "MONGODB",
@@ -228,6 +250,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: true,
         test: TestKind::None,
         operation: None,
+        min_refresh_seconds: None,
     },
     TypeSpec {
         id: "REDIS",
@@ -239,6 +262,7 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: true,
         test: TestKind::None,
         operation: None,
+        min_refresh_seconds: None,
     },
 ];
 
