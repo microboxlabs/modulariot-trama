@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# trama-server with the web viewer bundle. The desktop app is not built.
+# trama-server with the web viewer bundle and the public site. The desktop app is not built.
 
 FROM node:24.22.1-trixie-slim AS viewer
 WORKDIR /src
@@ -7,10 +7,12 @@ RUN npm install --global --ignore-scripts pnpm@12.23.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --ignore-scripts
-COPY tsconfig.json vite.viewer.config.ts ./
+COPY tsconfig.json vite.viewer.config.ts vite.site.config.ts ./
 COPY viewer ./viewer
+COPY site ./site
 COPY src ./src
-RUN pnpm exec vite build --config vite.viewer.config.ts
+RUN pnpm exec vite build --config vite.viewer.config.ts \
+    && pnpm exec vite build --config vite.site.config.ts
 
 FROM rust:1.100.0-slim-trixie AS server
 WORKDIR /src
@@ -25,6 +27,8 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=server /out/trama-server /usr/local/bin/trama-server
 COPY --from=viewer /src/dist-viewer /app/viewer
+# Served only when TRAMA_SITE_DIR=/app/site is set.
+COPY --from=viewer /src/dist-site /app/site
 COPY --from=server --chown=65532:65532 /out/data /data
 ENV TRAMA_BIND=0.0.0.0:8787 \
     TRAMA_DATA_DIR=/data \

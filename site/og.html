@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <title>Trama: imagen para enlaces</title>
+    <link rel="stylesheet" href="./site.css" />
+    <style>
+      body {
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: 590px 1fr;
+        align-items: center;
+        gap: 40px;
+        padding-left: 72px;
+      }
+      .og-title {
+        margin-top: 44px;
+        font: 500 84px/1 var(--serif);
+        letter-spacing: -0.02em;
+      }
+      .og-title span {
+        display: block;
+      }
+      .og-shot {
+        width: 760px;
+        border-radius: 16px 0 0 16px;
+        border: 1px solid var(--line-2);
+        border-right: 0;
+        box-shadow: 0 30px 70px -30px #000;
+      }
+    </style>
+  </head>
+  <body class="night canvas">
+    <div>
+      <span class="brand"><img src="/site/icon.svg" alt="" width="52" height="52" />Trama</span>
+      <p class="og-title"><span>Pregunta.</span><span>Explora.</span><span>Trama.</span></p>
+    </div>
+    <img class="og-shot" src="/site/media/vistas-en-vivo-poster.webp" alt="" />
+  </body>
+</html>

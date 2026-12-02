@@ -91,7 +91,44 @@ CREATE TABLE IF NOT EXISTS share_audit (
   detail       TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_by_share ON share_audit (share_id, id);
+CREATE TABLE IF NOT EXISTS beta_requests (
+  email        TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  company      TEXT,
+  use          TEXT,
+  created_at   TEXT NOT NULL,
+  notified_at  TEXT,
+  confirmed_at TEXT,
+  attempts     INTEGER NOT NULL DEFAULT 0
+);
 ";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BetaRequest {
+    pub email: String,
+    pub name: String,
+    pub company: Option<String>,
+    pub use_case: Option<String>,
+    pub created_at: String,
+    pub notified_at: Option<String>,
+    pub confirmed_at: Option<String>,
+    pub attempts: i64,
+}
+
+const BETA_COLUMNS: &str = "email, name, company, use, created_at, notified_at, confirmed_at, attempts";
+
+fn beta_request(row: &Row) -> rusqlite::Result<BetaRequest> {
+    Ok(BetaRequest {
+        email: row.get(0)?,
+        name: row.get(1)?,
+        company: row.get(2)?,
+        use_case: row.get(3)?,
+        created_at: row.get(4)?,
+        notified_at: row.get(5)?,
+        confirmed_at: row.get(6)?,
+        attempts: row.get(7)?,
+    })
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -521,5 +558,41 @@ impl Db {
         let mut stmt = db.prepare("SELECT action FROM share_audit WHERE share_id = ?1 ORDER BY id")?;
         let rows = stmt.query_map([share_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Stores `r` unless its email already asked; true when stored.
+    pub fn add_beta_request(&self, r: &BetaRequest) -> rusqlite::Result<bool> {
+        let n = self.db().execute(
+            "INSERT INTO beta_requests (email, name, company, use, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (email) DO NOTHING",
+            params![r.email, r.name, r.company, r.use_case, r.created_at],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn beta_request(&self, email: &str) -> rusqlite::Result<Option<BetaRequest>> {
+        self.db().query_row(&format!("SELECT {BETA_COLUMNS} FROM beta_requests WHERE email = ?1"), [email], beta_request).optional()
+    }
+
+    pub fn beta_request_count(&self) -> rusqlite::Result<i64> {
+        self.db().query_row("SELECT COUNT(*) FROM beta_requests", [], |r| r.get(0))
+    }
+
+    /// Requests with a mail still to send and fewer than `max_attempts` failures: failed ones, and
+    /// untried ones created before `before` (newer ones are still being sent by their request).
+    pub fn beta_requests_to_mail(&self, max_attempts: i64, before: &str, with_notice: bool) -> rusqlite::Result<Vec<BetaRequest>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!(
+            "SELECT {BETA_COLUMNS} FROM beta_requests WHERE (confirmed_at IS NULL OR (?3 AND notified_at IS NULL)) AND attempts < ?1 AND (attempts > 0 OR created_at < ?2) ORDER BY created_at"
+        ))?;
+        let rows = stmt.query_map(params![max_attempts, before, with_notice], beta_request)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn beta_mailed(&self, email: &str, notified: bool, confirmed: bool, failed: bool, at: &str) -> rusqlite::Result<()> {
+        self.db().execute(
+            "UPDATE beta_requests SET notified_at = CASE WHEN ?2 THEN ?5 ELSE notified_at END, confirmed_at = CASE WHEN ?3 THEN ?5 ELSE confirmed_at END, attempts = attempts + CASE WHEN ?4 THEN 1 ELSE 0 END WHERE email = ?1",
+            params![email, notified, confirmed, failed, at],
+        )?;
+        Ok(())
     }
 }
