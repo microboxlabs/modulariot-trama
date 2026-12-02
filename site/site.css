@@ -1274,3 +1274,28 @@ html:not(.js) .enterprise {
     transition: none !important;
   }
 }
+
+/* Centred opening */
+.hero h1,
+.hero .dek {
+  text-align: center;
+  margin-inline: auto;
+}
+
+.hero h1 span {
+  display: inline;
+}
+
+.hero .actions {
+  justify-content: center;
+}
+
+.hero figcaption {
+  max-width: none;
+}
+
+@media (max-width: 700px) {
+  .hero h1 span {
+    display: block;
+  }
+}
