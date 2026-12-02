@@ -6,6 +6,7 @@ use crate::db::{Access, Cursor, Share, Version};
 use crate::error::{ApiError, ApiResult};
 use crate::hub::{Event, LivePlan, ACTOR};
 use crate::ids::{is_share_id, random_id};
+use crate::platform::Plan as OrgPlan;
 use crate::publish::{self, Plan, PublishRequest};
 use crate::App;
 use axum::body::Bytes;
@@ -432,6 +433,56 @@ fn collect_garbage(app: &App, scope: &str) -> ApiResult<()> {
     Ok(())
 }
 
+fn plan_required() -> ApiError {
+    ApiError::new("plan_required", "Tu organización no tiene un plan. Elige uno en Trama para compartir.")
+}
+
+fn plan_limit(plan: &OrgPlan, limit: &str, allowed: u64, what: &str, fix: &str) -> ApiError {
+    let name = plan.name.as_deref().unwrap_or("actual");
+    ApiError::new("plan_limit", format!("Tu plan {name} permite {allowed} {what} en la organización. {fix}"))
+        .with("limit", limit)
+        .with("allowed", allowed)
+        .with("plan", name)
+}
+
+/// The organisation's plan, when it limits `who`; `plan_required` when it has none.
+async fn limiting_plan(app: &App, who: &Identity) -> ApiResult<Option<(OrgPlan, String)>> {
+    let Some(tenant) = who.tenant.clone() else { return Ok(None) };
+    match app.tenancy.plan(who).await? {
+        Some(plan) if !plan.active => Err(plan_required()),
+        Some(plan) => Ok(Some((plan, tenant))),
+        None => Ok(None),
+    }
+}
+
+async fn room_to_share(app: &App, who: &Identity) -> ApiResult<()> {
+    let Some((plan, tenant)) = limiting_plan(app, who).await? else { return Ok(()) };
+    match plan.shared_boards {
+        Some(allowed) if app.db.tenant_share_count(&tenant)? >= allowed => {
+            let what = if allowed == 1 { "pizarra compartida" } else { "pizarras compartidas" };
+            Err(plan_limit(&plan, "sharedBoards", allowed, what, "Deja de compartir otra o cambia de plan en Tu plan."))
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn room_to_invite(app: &App, who: &Identity, p: &Principals) -> ApiResult<()> {
+    if p.is_empty() {
+        return Ok(());
+    }
+    let Some((plan, tenant)) = limiting_plan(app, who).await? else { return Ok(()) };
+    let Some(allowed) = plan.invited_readers else { return Ok(()) };
+    let mut all = app.db.tenant_invitees(&tenant)?;
+    let before = all.len();
+    all.extend(p.emails.iter().map(|e| format!("e:{e}")));
+    all.extend(p.teams.iter().map(|(t, _)| format!("t:{t}")));
+    if all.len() > before && all.len() as u64 > allowed {
+        let what = if allowed == 1 { "lector invitado" } else { "lectores invitados" };
+        return Err(plan_limit(&plan, "invitedReaders", allowed, what, "Quita una invitación o cambia de plan en Tu plan."));
+    }
+    Ok(())
+}
+
 pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Response> {
     let who = signed_in(&app, &headers).await?;
     writes(&app, &who)?;
@@ -446,6 +497,12 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
             return Err(ApiError::new("already_shared", "Esta pizarra ya está publicada en otra organización.").with("shareId", other.id).with("organization", other.owner_tenant));
         }
     }
+    room_to_share(&app, &who).await?;
+    let invited = match &plan.invites {
+        Some(i) => principals(&app, &who, "", &i.emails, &i.teams).await?,
+        None => Principals::default(),
+    };
+    room_to_invite(&app, &who, &invited).await?;
     missing_assets(&app, &scope, &plan)?;
     apply(&app, &scope, &plan.board.title, &plan)?;
     let id = random_id();
@@ -463,10 +520,6 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         version: 1,
         created_at: at.clone(),
         updated_at: at,
-    };
-    let invited = match &plan.invites {
-        Some(i) => principals(&app, &who, &id, &i.emails, &i.teams).await?,
-        None => Principals::default(),
     };
     let version = version_of(&app, &id, 1, &plan)?;
     app.db.create(&share, &version)?;
@@ -642,6 +695,7 @@ pub async fn add_invites(State(app): S, Path(id): Path<String>, headers: HeaderM
         return Err(ApiError::invalid("El único rol es «lector»."));
     }
     let p = principals(&app, &who, &id, &req.emails, &req.teams).await?;
+    room_to_invite(&app, &who, &p).await?;
     store_invites(&app, &id, &p)?;
     audit(&app, &id, Some(&who), "invite", Some(p.audit()));
     Ok(Json(detail(&app, &share_or_404(&app, &id)?)?))

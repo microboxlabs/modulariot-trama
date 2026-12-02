@@ -33,6 +33,8 @@ export const ERRORS = {
   forbidden: 403,
   not_member: 403,
   email_unverified: 403,
+  plan_required: 403,
+  plan_limit: 403,
   not_found: 404,
   already_shared: 409,
   not_live: 409,

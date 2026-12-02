@@ -4,6 +4,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -462,6 +463,23 @@ impl Db {
             "owner_scope <> ?1 AND ((?2 IS NOT NULL AND id IN (SELECT share_id FROM share_invites WHERE email = ?2) AND (?4 = 0 OR owner_tenant IS ?3)) OR (?3 IS NOT NULL AND owner_tenant = ?3 AND general_access IN ('organizacion', 'enlace')){team_clause})"
         );
         self.page(&clause, args, cursor, limit)
+    }
+
+    /// Shares of the organisation, of every member.
+    pub fn tenant_share_count(&self, tenant: &str) -> rusqlite::Result<u64> {
+        let n: i64 = self.db().query_row("SELECT COUNT(*) FROM shares WHERE owner_tenant = ?1", [tenant], |r| r.get(0))?;
+        Ok(u64::try_from(n).unwrap_or_default())
+    }
+
+    /// Distinct people (`e:<email>`) and teams (`t:<id>`) invited to any share of the organisation.
+    pub fn tenant_invitees(&self, tenant: &str) -> rusqlite::Result<BTreeSet<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT 'e:' || i.email FROM share_invites i JOIN shares s ON s.id = i.share_id WHERE s.owner_tenant = ?1
+             UNION SELECT 't:' || t.team FROM share_team_invites t JOIN shares s ON s.id = t.share_id WHERE s.owner_tenant = ?1",
+        )?;
+        let rows = stmt.query_map([tenant], |r| r.get(0))?.collect::<rusqlite::Result<BTreeSet<String>>>()?;
+        Ok(rows)
     }
 
     /// Invited people and teams.

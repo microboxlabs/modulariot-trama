@@ -978,6 +978,8 @@ struct Fake {
     down: bool,
     /// When set, `/me/scopes` answers `403` with this body.
     scopes_refused: Option<Value>,
+    /// `products/trama/plan` answers by organisation; an organisation without one answers `404`.
+    plans: std::collections::BTreeMap<String, Value>,
     calls: Vec<(String, String)>,
 }
 
@@ -1052,7 +1054,14 @@ async fn fake_platform() -> (String, FakeState) {
             (200, json!(list))
         })
     };
+    let plan = |St(s): St<FakeState>, P(slug): P<String>, h: axum::http::HeaderMap| async move {
+        fake_reply(&s, &h, &format!("/orgs/{slug}/products/trama/plan"), |f, email| match member_of(f, &slug, email) {
+            Ok(_) => f.plans.get(&slug).map_or((404, json!({ "error": "x", "code": "product_not_found" })), |p| (200, p.clone())),
+            Err(e) => e,
+        })
+    };
     let app = axum::Router::new()
+        .route("/api/v1/orgs/{slug}/products/trama/plan", get(plan))
         .route("/api/v1/me/scopes", get(scopes))
         .route("/api/v1/orgs/{slug}/me/access", get(access))
         .route("/api/v1/orgs/{slug}/team/members", get(members))
@@ -1575,5 +1584,62 @@ async fn map_lookups_run_only_for_keys_of_the_latest_reading() {
     drop(events);
     running.stop().await;
     drop(pg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_plan_limits_shared_boards_and_invited_readers() {
+    let dir = temp("platform-plan");
+    let iss = issuer().await;
+    let (url, fake) = fake_platform().await;
+    let slug = "planta-plan";
+    let pro = |shared: Value, readers: Value| json!({ "product": "trama", "status": "ACTIVE", "offer": { "code": "PRO", "name": "Pro" },
+        "limits": { "members": 1, "sharedBoards": shared, "invitedReaders": readers, "minRefreshSeconds": 10 }, "features": {}, "source": "SUBSCRIPTION" });
+    {
+        let mut f = fake.lock().unwrap();
+        f.orgs.insert(slug.into(), org("Planta Plan", &["duena5@example.com", "socia5@example.com", "a5@example.com", "b5@example.com", "c5@example.com"], &[]));
+        f.plans.insert(slug.into(), pro(json!(1), json!(2)));
+    }
+    let running = platform_server(&dir, &url, 1).await;
+    let c = Client::new(&running);
+    let owner = iss.token("owner-plan", Some("duena5@example.com"), None);
+    let partner = iss.token("partner-plan", Some("socia5@example.com"), None);
+    let req = |id: &str| {
+        let mut b = board("select 1 as v", false);
+        b["id"] = json!(id);
+        publish(b, vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])
+    };
+
+    let (status, share) = c.org_post("/api/shares", &owner, slug, req("b_uno")).await;
+    assert_eq!(status, StatusCode::CREATED, "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+    let (status, body) = c.org_post("/api/shares", &partner, slug, req("b_dos")).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("plan_limit")), "the limit counts every member's shares");
+    assert_eq!(body["error"]["message"], "Tu plan Pro permite 1 pizarra compartida en la organización. Deja de compartir otra o cambia de plan en Tu plan.");
+    assert_eq!((body["error"]["details"]["limit"].as_str(), body["error"]["details"]["allowed"].as_u64(), body["error"]["details"]["plan"].as_str()), (Some("sharedBoards"), Some(1), Some("Pro")));
+
+    let invites = format!("/api/shares/{id}/invites");
+    let invite = |emails: &[&str]| json!({ "emails": emails, "role": "lector" });
+    assert_eq!(c.post(&invites, Some(&owner), invite(&["a5@example.com", "b5@example.com"])).await.0, StatusCode::OK);
+    let (status, body) = c.post(&invites, Some(&owner), invite(&["c5@example.com"])).await;
+    assert_eq!((status, body["error"]["code"].as_str(), body["error"]["details"]["limit"].as_str()), (StatusCode::FORBIDDEN, Some("plan_limit"), Some("invitedReaders")));
+    assert_eq!(body["error"]["message"], "Tu plan Pro permite 2 lectores invitados en la organización. Quita una invitación o cambia de plan en Tu plan.");
+    assert_eq!(c.post(&invites, Some(&owner), invite(&["a5@example.com"])).await.0, StatusCode::OK, "inviting someone already invited adds nobody");
+    assert_eq!(c.call(reqwest::Method::DELETE, &format!("{invites}/b5@example.com"), Some(&owner), None).await.0, StatusCode::OK);
+    assert_eq!(c.post(&invites, Some(&owner), invite(&["c5@example.com"])).await.0, StatusCode::OK, "a removed invitation makes room");
+
+    fake.lock().unwrap().plans.insert(slug.into(), pro(Value::Null, Value::Null));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, body) = c.org_post("/api/shares", &partner, slug, req("b_dos")).await;
+    assert_eq!(status, StatusCode::CREATED, "a null limit is unlimited, read again after the cache: {body}");
+
+    fake.lock().unwrap().plans.insert(slug.into(), json!({ "product": "trama", "status": "NONE", "offer": null, "limits": null, "features": null }));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, body) = c.org_post("/api/shares", &owner, slug, req("b_tres")).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("plan_required")));
+    assert_eq!(c.post(&invites, Some(&owner), invite(&["b5@example.com"])).await.1["error"]["code"], "plan_required");
+    let plan_calls = fake.lock().unwrap().calls.iter().filter(|(p, _)| p.ends_with("/products/trama/plan")).count();
+    assert!(plan_calls >= 3, "{plan_calls}");
+    running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
