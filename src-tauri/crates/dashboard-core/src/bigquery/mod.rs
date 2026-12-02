@@ -7,7 +7,7 @@ mod values;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use auth::{grant, ServiceAccount};
+pub(crate) use auth::{grant, key_version, ServiceAccount};
 
 use crate::audit::redact;
 use crate::error::{Error, ErrorKind, Result, Stage};
@@ -353,12 +353,13 @@ impl BigQuery {
         self.admit(&cx, t, &probe).await
     }
 
-    /// The connection's dataset first, then the project's other datasets the credential can list.
-    async fn datasets(&self, cx: &Ctx<'_>, t: &Target) -> Vec<String> {
+    /// The connection's dataset first, then the project's other datasets the credential can list; true when the list is not whole.
+    async fn datasets(&self, cx: &Ctx<'_>, t: &Target) -> (Vec<String>, bool) {
         let mut out = vec![t.dataset.clone()];
-        let Ok(mut url) = self.url(&[&t.project, "datasets"]) else { return out };
+        let Ok(mut url) = self.url(&[&t.project, "datasets"]) else { return (out, true) };
         url.query_pairs_mut().append_pair("maxResults", "1000");
-        let Ok(answer) = call(cx, Method::GET, url, None).await else { return out };
+        let Ok(answer) = call(cx, Method::GET, url, None).await else { return (out, true) };
+        let more = answer.get("nextPageToken").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
         let mut others: Vec<String> = answer
             .get("datasets")
             .and_then(Value::as_array)
@@ -370,7 +371,7 @@ impl BigQuery {
             .collect();
         others.sort();
         out.extend(others);
-        out
+        (out, more)
     }
 
     async fn dataset_catalog(&self, cx: &Ctx<'_>, t: &Target, dataset: &str, rows: usize) -> Result<Vec<CatalogRow>> {
@@ -390,8 +391,8 @@ impl BigQuery {
     /// Tables, views and columns of the connection's dataset and the project's other datasets, at most `max_rows` rows within `timeout`.
     pub(crate) async fn catalog(&self, http: &Client, t: &Target, max_rows: usize, timeout: Duration) -> Result<Catalog> {
         let cx = Ctx { max_bytes: CATALOG_BYTES, ..Ctx::new(http, t, timeout) };
-        let datasets = self.datasets(&cx, t).await;
-        let mut catalog = Catalog { default_schema: Some(t.dataset.clone()), rows: Vec::new(), truncated: datasets.len() > MAX_DATASETS };
+        let (datasets, more) = self.datasets(&cx, t).await;
+        let mut catalog = Catalog { default_schema: Some(t.dataset.clone()), rows: Vec::new(), truncated: more || datasets.len() > MAX_DATASETS };
         for (i, dataset) in datasets.iter().take(MAX_DATASETS).enumerate() {
             let left = max_rows.saturating_sub(catalog.rows.len());
             if left == 0 || cx.remaining().is_zero() {
@@ -401,7 +402,7 @@ impl BigQuery {
             match self.dataset_catalog(&cx, t, dataset, left).await {
                 Ok(rows) => catalog.rows.extend(rows),
                 Err(e) if i == 0 => return Err(e),
-                Err(e) => catalog.truncated |= e.stage == Some(Stage::Timeout),
+                Err(_) => catalog.truncated = true,
             }
         }
         Ok(catalog)

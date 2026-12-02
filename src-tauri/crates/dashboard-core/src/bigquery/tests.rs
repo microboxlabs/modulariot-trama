@@ -502,3 +502,12 @@ async fn live_bigquery_answers_what_the_fake_answers() {
     eprintln!("unknown table: {:?} {:?} {:?} at {:?}", e.stage, e.code, e.detail, e.position);
     assert_eq!(e.stage, Some(Stage::Query));
 }
+
+#[test]
+fn a_token_is_cached_for_the_key_that_got_it() {
+    let version = super::key_version(EMAIL, "key-a");
+    assert_eq!(version, super::key_version(EMAIL, "key-a"));
+    assert_ne!(version, super::key_version(EMAIL, "key-b"));
+    assert_ne!(version, super::key_version("other@acme-project.example.com", "key-a"));
+    assert_eq!(crate::registry::longest_min_refresh_seconds(), 300);
+}

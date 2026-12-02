@@ -266,6 +266,11 @@ pub const TYPES: &[TypeSpec] = &[
     },
 ];
 
+/// The longest `min_refresh_seconds` of any type: the floor to use when a connection's type is unknown.
+pub fn longest_min_refresh_seconds() -> u64 {
+    TYPES.iter().filter_map(|t| t.min_refresh_seconds).max().map_or(0, u64::from)
+}
+
 pub fn spec(id: &str) -> Option<&'static TypeSpec> {
     TYPES.iter().find(|t| t.id == id)
 }

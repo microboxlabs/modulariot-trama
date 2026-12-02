@@ -646,7 +646,7 @@ impl Store {
                 let token = if draft {
                     grant.await?.0
                 } else {
-                    let version = self.describe_credential(tenant, r)?.map(|c| c.updated_at).unwrap_or_default();
+                    let version = bigquery::key_version(client_email, private_key);
                     self.tokens.cached(&context(tenant, r), &version, grant).await?
                 };
                 (named.unwrap_or(project_id).to_string(), token)
@@ -704,10 +704,12 @@ impl Store {
     }
 
     /// The shortest refresh interval of a board query on the connection, by its type; 0 when the type sets none.
+    /// When the connection cannot be read, the longest minimum of any type.
     pub fn min_refresh_seconds(&self, tenant: &str, id: &str) -> u64 {
         match self.get_datasource(tenant, id) {
             Ok(Some(ds)) => ds.kind.spec().min_refresh_seconds.map_or(0, u64::from),
-            _ => 0,
+            Ok(None) => 0,
+            Err(_) => registry::longest_min_refresh_seconds(),
         }
     }
 

@@ -205,7 +205,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const minEvery = Math.max(MIN_REFRESH_S, connection ? (typeOf(connection.type).minRefreshSeconds ?? 0) : 0);
   const committed = useRef(query);
 
-  useEffect(() => setEvery(String(query.refresh.everySeconds)), [query.refresh.everySeconds]);
+  useEffect(() => setEvery(String(Math.max(minEvery, query.refresh.everySeconds))), [query.refresh.everySeconds, minEvery]);
   useEffect(() => setLimit(String(timeoutOf(query))), [query.refresh.timeoutSeconds]);
   useEffect(() => {
     // Undo, redo or the agent changed the text: the editor follows unless the person has unsaved typing.

@@ -36,7 +36,7 @@ fn cells(raw: &Value) -> Vec<&Value> {
 
 fn integer(s: &str) -> Value {
     match s.parse::<i64>() {
-        Ok(n) if n.abs() <= SAFE_INTEGER => Value::from(n),
+        Ok(n) if (-SAFE_INTEGER..=SAFE_INTEGER).contains(&n) => Value::from(n),
         _ => Value::String(s.into()),
     }
 }
@@ -154,4 +154,16 @@ fn parameter(name: &str, kind: ParameterType, value: Option<&Value>) -> Value {
 
 pub(super) fn parameters(params: &[(String, ParameterType, Option<Value>)]) -> Vec<Value> {
     params.iter().map(|(name, kind, value)| parameter(name, *kind, value.as_ref())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integers_outside_the_safe_range_stay_text() {
+        assert_eq!(integer("-9007199254740991"), Value::from(-9_007_199_254_740_991_i64));
+        assert_eq!(integer("-9223372036854775808"), Value::String("-9223372036854775808".into()));
+        assert_eq!(integer("9007199254740992"), Value::String("9007199254740992".into()));
+    }
 }

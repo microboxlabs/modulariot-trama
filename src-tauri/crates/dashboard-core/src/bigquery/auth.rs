@@ -20,6 +20,16 @@ pub(crate) struct ServiceAccount<'a> {
     pub private_key: &'a str,
 }
 
+/// Names the key a token was granted to, so a cached token is only reused with that same key.
+pub(crate) fn key_version(client_email: &str, private_key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(client_email.as_bytes());
+    h.update([0]);
+    h.update(private_key.as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn credential(stage: Stage, message: &str) -> Error {
     Error::new(ErrorKind::Credential, message).at(stage)
 }
