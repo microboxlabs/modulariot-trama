@@ -51,6 +51,10 @@ impl Source for ShareSource {
     fn concurrency(&self, connection_id: &str) -> usize {
         self.store.concurrency(&self.scope, connection_id)
     }
+
+    fn min_interval(&self, connection_id: &str) -> u64 {
+        self.store.min_refresh_seconds(&self.scope, connection_id)
+    }
 }
 
 struct RoomSink(broadcast::Sender<Event>);

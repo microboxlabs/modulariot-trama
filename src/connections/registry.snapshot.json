@@ -299,6 +299,15 @@
           "key": "target",
           "type": "dataset",
           "required": true
+        },
+        {
+          "key": "maxBytesBilledGb",
+          "type": "integer",
+          "required": false,
+          "default": 1,
+          "min": 1,
+          "max": 100,
+          "section": "cost"
         }
       ],
       "credentials": [
@@ -306,7 +315,9 @@
         "BEARER"
       ],
       "credentialRequired": true,
-      "test": "none"
+      "test": "bigquery",
+      "operation": "SQL",
+      "minRefreshSeconds": 300
     },
     {
       "id": "MAPBOX",
