@@ -1,62 +1,284 @@
-// The Trama plan of the active organisation (`GET /api/v1/orgs/{slug}/products/trama/plan`). `limits.ts` applies it.
+// The Trama plan in force for the active organisation (`GET /api/v1/orgs/{slug}/products/trama/plan`) and the offers on sale.
+import { codeOf } from "./organization";
 import { orgPath, type PlatformClient } from "./client";
 
-export const TIERS = ["FREE", "STANDARD", "MAX", "ENTERPRISE"] as const;
-export type Tier = (typeof TIERS)[number];
+export const PRODUCT = "trama";
 
-export const TIER_LABEL: Record<Tier, string> = { FREE: "Free", STANDARD: "Standard", MAX: "Max", ENTERPRISE: "Enterprise" };
+export const STATUSES = ["NONE", "TRIAL", "ACTIVE", "PAST_DUE", "CANCELED"] as const;
+export type PlanStatus = (typeof STATUSES)[number];
 
-const LIMITS = ["members", "boards", "nodesPerBoard", "minRefreshSeconds", "sharedBoards", "invitedReaders"] as const;
-const FEATURES = ["platformConnection", "teams", "earlyAccess", "saml"] as const;
+export const LIMITS = ["members", "sharedBoards", "invitedReaders", "minRefreshSeconds"] as const;
+export const FEATURES = ["platformConnection", "teams", "earlyAccess", "saml", "emailSupport", "prioritySupport", "invoice"] as const;
 
 export type Limit = (typeof LIMITS)[number];
 export type Feature = (typeof FEATURES)[number];
+/** null: unlimited. */
+export type Limits = Record<Limit, number | null>;
+export type Features = Record<Feature, boolean>;
 
 export interface Plan {
   product: string;
-  tier: Tier;
-  /** `DEFAULT`, `PROMO`, `MANUAL` or `PAYMENT`. */
-  source: string | null;
+  status: PlanStatus;
+  /** null with `NONE`, like `limits` and `features`. */
+  offer: { code: string; name: string } | null;
+  limits: Limits | null;
+  features: Features | null;
   validUntil: string | null;
-  /** null: unlimited. */
-  limits: Record<Limit, number | null>;
-  features: Record<Feature, boolean>;
+  trialEndsAt: string | null;
+  introUntil: string | null;
+  introPrice: number | null;
+  /** `MANUAL`, `PROMO`, `SUBSCRIPTION` or `TRIAL`. */
+  source: string | null;
+}
+
+export interface Offer {
+  code: string;
+  name: string;
+  monthlyPrice: number | null;
+  annualPrice: number | null;
+  limits: Limits;
+  features: Features;
+  sortOrder: number;
+  purchasable: boolean;
 }
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-const text = (v: unknown) => (typeof v === "string" ? v : null);
+const text = (v: unknown) => (typeof v === "string" && v ? v : null);
+const count = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+
+const limitsOf = (raw: unknown): Limits => {
+  const r = record(raw);
+  return Object.fromEntries(LIMITS.map((k) => [k, count(r[k])])) as Limits;
+};
+
+const featuresOf = (raw: unknown): Features => {
+  const r = record(raw);
+  return Object.fromEntries(FEATURES.map((k) => [k, r[k] === true])) as Features;
+};
 
 /** The plan in an answer, or null when the answer is not one. */
 export function parsePlan(raw: unknown): Plan | null {
   const r = record(raw);
-  const tier = TIERS.find((t) => t === r.tier);
-  if (!tier) return null;
-  const limits = record(r.limits);
-  const features = record(r.features);
-  const limit = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+  const status = STATUSES.find((s) => s === r.status);
+  if (!status) return null;
+  const offer = record(r.offer);
+  const code = text(offer.code);
+  const none = status === "NONE";
   return {
-    product: text(r.product) ?? "trama",
-    tier,
-    source: text(r.source),
+    product: text(r.product) ?? PRODUCT,
+    status,
+    offer: !none && code ? { code, name: text(offer.name) ?? code } : null,
+    limits: none || r.limits == null ? null : limitsOf(r.limits),
+    features: none || r.features == null ? null : featuresOf(r.features),
     validUntil: text(r.validUntil),
-    limits: Object.fromEntries(LIMITS.map((k) => [k, limit(limits[k])])) as Plan["limits"],
-    features: Object.fromEntries(FEATURES.map((k) => [k, features[k] === true])) as Plan["features"],
+    trialEndsAt: text(r.trialEndsAt),
+    introUntil: text(r.introUntil),
+    introPrice: count(r.introPrice),
+    source: text(r.source),
   };
+}
+
+export function parseOffers(raw: unknown): Offer[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(record)
+    .filter((o) => text(o.code))
+    .map((o) => ({
+      code: o.code as string,
+      name: text(o.name) ?? (o.code as string),
+      monthlyPrice: count(o.monthlyPrice),
+      annualPrice: count(o.annualPrice),
+      limits: limitsOf(o.limits),
+      features: featuresOf(o.features),
+      sortOrder: typeof o.sortOrder === "number" ? o.sortOrder : 0,
+      purchasable: o.purchasable === true,
+    }))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+const past = (iso: string | null, now: Date) => {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return !Number.isNaN(t) && t <= now.getTime();
+};
+
+/** Whether the plan lets the organisation use Trama now. PAST_DUE and CANCELED keep access until `validUntil`. */
+export function hasAccess(plan: Plan, now = new Date()): boolean {
+  if (plan.status === "NONE") return false;
+  if (plan.status === "PAST_DUE" || plan.status === "CANCELED") return !!plan.validUntil && !past(plan.validUntil, now);
+  return true;
 }
 
 /** The organisation's plan; null (plan unknown) on 404, any other failure or no network. */
 export async function readPlan(client: PlatformClient, slug: string): Promise<Plan | null> {
   try {
-    const res = await client.send("GET", orgPath(slug, "/products/trama/plan"));
+    const res = await client.send("GET", orgPath(slug, `/products/${PRODUCT}/plan`));
     return res.ok ? parsePlan(await res.json()) : null;
   } catch {
     return null;
   }
 }
 
+/** A refused billing call: the platform's `code` and the Spanish text to show. */
+export class BillingError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const BY_CODE: Record<string, string> = {
+  billing_unavailable: "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.",
+  subscription_exists: "Tu organización ya tiene una suscripción. Cancélala antes de contratar otro plan.",
+  offer_not_purchasable: "Ese plan no se vende en línea.",
+  billing_provider_rejected: "El medio de pago rechazó la operación.",
+  billing_provider_error: "El medio de pago no respondió. Inténtalo en un momento.",
+  trial_disabled: "La prueba no está disponible.",
+  trial_used: "Tu organización ya usó su prueba.",
+  trial_not_eligible: "Tu organización ya tuvo una suscripción, así que no puede usar la prueba.",
+  promo_code_invalid: "Ese código no es válido o ya venció.",
+  promo_code_not_found: "Ese código no es válido o ya venció.",
+  too_many_attempts: "Hiciste muchos intentos. Espera un rato y vuelve a intentarlo.",
+  not_top_level: "El plan se contrata desde la organización principal.",
+  subscription_not_found: "Tu organización no tiene una suscripción.",
+};
+
+export const OWNER_ONLY = "Solo el dueño de la organización puede contratar o cambiar el plan. Pídeselo a quien la administra.";
+const FAILED = "No se pudo completar. Revisa tu conexión e inténtalo de nuevo.";
+
+export function billingMessage(status: number, code: string | null): string {
+  if (code && BY_CODE[code]) return BY_CODE[code];
+  if (status === 403) return OWNER_ONLY;
+  return FAILED;
+}
+
+async function call(client: PlatformClient, method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await client.send(method, path, body);
+  } catch {
+    throw new BillingError(0, null, FAILED);
+  }
+  const json: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const code = codeOf(json);
+    throw new BillingError(res.status, code, billingMessage(res.status, code));
+  }
+  return json;
+}
+
+export type Period = "MONTHLY" | "ANNUAL";
+
+export interface Promo {
+  code: string;
+  offers: string[];
+  introPrice: number;
+  introMonths: number;
+}
+
+export interface Subscription {
+  status: string;
+  offer: { code: string; name: string } | null;
+  period: Period;
+  amount: number | null;
+  listAmount: number | null;
+  validUntil: string | null;
+  introPrice: number | null;
+  introUntil: string | null;
+}
+
+const parseSubscription = (raw: unknown): Subscription | null => {
+  const r = record(raw);
+  const status = text(r.status);
+  if (!status) return null;
+  const offer = record(r.offer);
+  const code = text(offer.code);
+  return {
+    status,
+    offer: code ? { code, name: text(offer.name) ?? code } : null,
+    period: r.period === "ANNUAL" ? "ANNUAL" : "MONTHLY",
+    amount: count(r.amount),
+    listAmount: count(r.listAmount),
+    validUntil: text(r.validUntil),
+    introPrice: count(r.introPrice),
+    introUntil: text(r.introUntil),
+  };
+};
+
+/** The platform calls of the plan screens, for one organisation. Every failure is a BillingError. */
+export interface PlanApi {
+  offers(): Promise<Offer[]>;
+  plan(): Promise<Plan | null>;
+  /** True when the caller is an owner; null when unknown. */
+  owner(): Promise<boolean | null>;
+  checkout(offer: string, period: Period, promoCode?: string): Promise<string>;
+  trial(): Promise<Plan>;
+  checkPromo(code: string): Promise<Promo>;
+  subscription(): Promise<Subscription | null>;
+  cancel(): Promise<Subscription | null>;
+}
+
+export function planApi(client: PlatformClient, slug: string): PlanApi {
+  const product = (rest: string) => orgPath(slug, `/products/${PRODUCT}${rest}`);
+  return {
+    offers: async () => parseOffers(await call(client, "GET", `/api/v1/products/${PRODUCT}/offers`)),
+    plan: () => readPlan(client, slug),
+    async owner() {
+      try {
+        const res = await client.send("GET", "/api/v1/me/scopes");
+        if (!res.ok) return null;
+        const list: unknown = await res.json();
+        const role = Array.isArray(list) ? record(list.find((s) => record(s).slug === slug)).role : null;
+        return typeof role === "string" ? role.toUpperCase() === "OWNER" : null;
+      } catch {
+        return null;
+      }
+    },
+    async checkout(offer, period, promoCode) {
+      const body = await call(client, "POST", product("/checkout"), { offer, period, ...(promoCode ? { promoCode } : {}) });
+      const url = text(record(body).url);
+      if (!url || !/^https:\/\//i.test(url)) throw new BillingError(0, null, FAILED);
+      return url;
+    },
+    async trial() {
+      const plan = parsePlan(await call(client, "POST", product("/trial")));
+      if (!plan) throw new BillingError(0, null, FAILED);
+      return plan;
+    },
+    async checkPromo(code) {
+      const r = record(await call(client, "POST", product("/promo-codes/check"), { code }));
+      return {
+        code: text(r.code) ?? code,
+        offers: Array.isArray(r.offers) ? r.offers.filter((o): o is string => typeof o === "string") : [],
+        introPrice: count(r.introPrice) ?? 0,
+        introMonths: count(r.introMonths) ?? 0,
+      };
+    },
+    async subscription() {
+      try {
+        return parseSubscription(await call(client, "GET", product("/subscription")));
+      } catch (e) {
+        if (e instanceof BillingError && (e.status === 404 || e.status === 403)) return null;
+        throw e;
+      }
+    },
+    cancel: async () => parseSubscription(await call(client, "POST", product("/subscription/cancel"))),
+  };
+}
+
+/** Whole pesos as `$19.990`. */
+export function clp(amount: number): string {
+  const digits = String(Math.round(Math.abs(amount)));
+  const groups: string[] = [];
+  for (let end = digits.length; end > 0; end -= 3) groups.unshift(digits.slice(Math.max(0, end - 3), end));
+  return `${amount < 0 ? "-" : ""}$${groups.join(".")}`;
+}
+
 /** The limit, or null when it is unlimited or the plan is unknown. */
-export const limitOf = (plan: Plan | null, key: Limit): number | null => plan?.limits[key] ?? null;
+export const limitOf = (plan: Plan | null, key: Limit): number | null => plan?.limits?.[key] ?? null;
 
-export const hasFeature = (plan: Plan | null, key: Feature): boolean => plan?.features[key] ?? false;
+export const hasFeature = (plan: Plan | null, key: Feature): boolean => plan?.features?.[key] ?? false;
 
-export const tierLabel = (plan: Plan | null): string | null => (plan ? TIER_LABEL[plan.tier] : null);
+export const planName = (plan: Plan | null): string | null => plan?.offer?.name ?? null;

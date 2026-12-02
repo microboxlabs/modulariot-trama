@@ -998,3 +998,29 @@ kbd {
 .release-notes-body li + li { margin-top: 4px; }
 .release-notes-body code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--hover); padding: 1px 4px; border-radius: 4px; }
 .update-confirm .release-notes-body { max-height: 280px; margin-top: 4px; padding: 10px 12px; border-radius: 10px; background: var(--panel); }
+.plan-gate { position: fixed; inset: 0; z-index: 200; background: var(--canvas); }
+.access-panel.wide { width: min(880px, 100%); }
+.picker-org { margin: -14px 0 16px; }
+.picker-tabs, .picker-period { align-self: center; margin-bottom: 16px; }
+.offers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.offer { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+.offer.recommended { box-shadow: 0 0 0 2px var(--accent); }
+.offer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.offer-name { font-size: 15px; font-weight: 600; }
+.offer-badge { padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500; color: var(--accentText); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.offer-price { font-size: 13px; color: var(--muted); }
+.offer-price strong { font-size: 22px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.offer-price s { margin-left: 4px; }
+.offer-intro { display: block; margin-top: 2px; font-size: 12px; }
+.offer-items { flex: 1; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--muted); }
+.offer > button { margin-top: 4px; }
+.picker-extras { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 18px; }
+.picker-promo { display: flex; gap: 8px; width: min(360px, 100%); }
+.picker-promo .dialog-input { flex: 1; margin: 0; }
+.picker-promo .secondary { margin: 0; }
+.picker-promo-on, .picker-member { margin: 0; text-align: center; }
+.picker-member { margin-top: 18px; }
+.picker-enterprise, .picker-waiting { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.plan-confirm { display: flex; flex-direction: column; gap: 8px; }
+.plan-confirm .dialog-actions { justify-content: flex-start; }
+.access-panel.wide > .dialog-error, .access-panel.wide > output { text-align: center; }

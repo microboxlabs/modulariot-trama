@@ -27,9 +27,8 @@ Set these variables in the environment of `pnpm tauri dev` or `pnpm tauri build`
 | `MIOT_OIDC_CLIENT_ID` | Native public client. Callbacks `http://127.0.0.1:{47631,47632,47633}/callback` (`pnpm tauri dev`), `<TRAMA_PUBLIC_SHARING_URL>/desktop/callback` (release), `com.microboxlabs.trama://callback` (release without `TRAMA_PUBLIC_SHARING_URL`). |
 | `MIOT_OIDC_CONNECTIONS` | Federated buttons, `Label:connection` pairs separated by commas, for example `Google:google-oauth2`. |
 | `MIOT_OIDC_PASSWORDLESS` | `true` shows the e-mail field: "Continuar" e-mails a six-digit code (connection `email`). Off by default. |
-| `MIOT_PLAN_URL` | Optional. Page that "Mejorar plan" opens in the browser, from Ajustes › Tu plan. Without it the button is hidden. |
 
-Without `MIOT_OIDC_CONNECTIONS` and `MIOT_OIDC_PASSWORDLESS`, "Continuar" opens the provider's hosted page. Signing out is local: the provider's session stays, and the next browser sign-in asks for the account (`prompt=login`).
+Without the last two, "Continuar" opens the provider's hosted page. Signing out is local: the provider's session stays, and the next browser sign-in asks for the account (`prompt=login`).
 
 ## Sharing server
 

@@ -316,7 +316,6 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `board_not_found` | No board has that id. | Call `board_list`. |
 | `revision_conflict` | The board changed since your `revision`. `currentRevision` is included. | `board_get`, re-plan, retry. |
 | `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index (for example `unknown_connection`, `kind_mismatch`, `multiple_statements`, `missing_parameter`, `invalid_spec`, `query_in_use`, `query_without_node`, `plan_limit` for an `everySeconds` below the plan's minimum). | Fix those operations and resend the whole patch. |
-| `plan_limit` | The organization's plan allows no more boards, or no more query nodes on this board. `limit`, `allowed` and `plan` name it; nothing was changed. | Tell the person; they can upgrade in Trama › Tu plan. Do not remove their content to make room. |
 | `node_not_found` | `live_node_read` got an id that is not a query or live node of that board. | Call `board_get`. |
 | `invalid_arguments` | The arguments do not match the tool schema. | Fix the arguments. |
 | `timeout` | The window did not answer in time. | Retry once. |

@@ -1,5 +1,5 @@
 // Reads what the usage counters need from this computer: every project's boards and agent conversations.
-import { isActiveBoard, type BoardDoc } from "../board/document";
+import type { BoardDoc } from "../board/document";
 import { KINDS } from "../board/kinds";
 import type { Project } from "../projects/projects";
 import { desktopSessions } from "../session/session";
@@ -38,10 +38,4 @@ export async function collectUsage(projects: readonly Project[], sharing: Sharin
   const ids = new Set(boards.filter((b) => !b.archivedAt).map((b) => b.id));
   const extras: UsageExtras = { sharedBoards: await sharedCount(sharing, ids).catch(() => 0), sessionsWithAgent: sessions };
   return { boards, extras, viewKinds: KINDS.map((k) => k.id) };
-}
-
-/** Boards that are not archived, in every project on this computer: the `boards` counter, from the board lists. */
-export async function activeBoardCount(projects: readonly Project[]): Promise<number> {
-  const lists = await Promise.all(projects.map((p) => createStorage(p.id).list().catch(() => [])));
-  return lists.flat().filter(isActiveBoard).length;
 }

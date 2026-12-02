@@ -18,7 +18,7 @@ export default defineConfig(({ mode, command }) => {
     // unrelated MIOT_* variables (CLI tokens) from the shell.
     define: {
       ...Object.fromEntries(
-        ["MIOT_BASE_URL", "MIOT_LOGIN_URL", "MIOT_OAUTH_TOKEN_URL", "MIOT_API_URL", "MIOT_OIDC_ISSUER", "MIOT_OIDC_CLIENT_ID", "MIOT_OIDC_CONNECTIONS", "MIOT_OIDC_PASSWORDLESS", "MIOT_PLAN_URL"].map((name) => [
+        ["MIOT_BASE_URL", "MIOT_LOGIN_URL", "MIOT_OAUTH_TOKEN_URL", "MIOT_API_URL", "MIOT_OIDC_ISSUER", "MIOT_OIDC_CLIENT_ID", "MIOT_OIDC_CONNECTIONS", "MIOT_OIDC_PASSWORDLESS"].map((name) => [
           `import.meta.env.${name}`,
           JSON.stringify(env[name] ?? ""),
         ]),

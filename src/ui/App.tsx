@@ -27,20 +27,20 @@ import { BoardButton, BoardPreview, type BoardPreviewTarget } from "./BoardButto
 import { EXPIRED, useAuth, type Auth } from "../auth/useAuth";
 import { platformApiBase } from "../platform/config";
 import { platformClient } from "../platform/client";
-import { activeBoardCount, collectUsage } from "../platform/collect";
-import { boardsRefusal, dataNodesRefusal, editRefusal, lastPlan, planInForce, refreshFloor } from "../platform/limits";
+import { collectUsage } from "../platform/collect";
+import { lastPlan, planInForce, refreshFloor } from "../platform/limits";
 import { createOrganization, listOrganizations } from "../platform/organization";
-import { readPlan, tierLabel, type Plan } from "../platform/plan";
+import { planApi, planName, readPlan, type Plan } from "../platform/plan";
 import { platformOf, reportUsage, usageCounters } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
 import { NameOrganization } from "./NameOrganization";
 import { SignInScreen, VerifyEmail } from "./SignInScreen";
 import { Splash } from "./Splash";
-import { gateOf, HAD_SESSION } from "./access";
+import { gateOf, HAD_SESSION, planMissing } from "./access";
 import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
-import { planUrl } from "./PlanScreen";
+import { PlanPicker } from "./PlanPicker";
 import { RefreshFloor } from "./planContext";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
@@ -444,14 +444,19 @@ function Workspace({
       setPlanState({ plan: null, stale: false });
       return;
     }
-    setPlanState({ plan: lastPlan(browserStorage, activeOrganization), stale: false });
+    setPlanState({ plan: lastPlan(browserStorage, activeOrganization), stale: true });
     let current = true;
     void readPlan(platform, activeOrganization).then((p) => current && setPlanState(planInForce(browserStorage, activeOrganization, p)));
     return () => {
       current = false;
     };
   }, [platform, account, activeOrganization]);
-  const [limitNotice, setLimitNotice] = useState<string | null>(null);
+  const plans = useMemo(() => (platform && activeOrganization ? planApi(platform, activeOrganization) : null), [platform, activeOrganization]);
+  const [changingPlan, setChangingPlan] = useState(false);
+  const choosePlanNow = useCallback((next: Plan) => {
+    if (activeOrganization) setPlanState(planInForce(browserStorage, activeOrganization, next));
+    setChangingPlan(false);
+  }, [activeOrganization]);
   const [organizationLater, setOrganizationLater] = useState(false);
   const needsOrganization = !!platform && !!account && !organizationLater && sharing.organizations.fetched() && organizations.list.length === 0;
   const projectsRef = useRef(projects);
@@ -587,24 +592,18 @@ function Workspace({
     localServer().setPlatformSession(session).then(() => live.reloadConnections(), (e: unknown) => console.error("platform session", e));
   }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
-  useEffect(() => {
-    if (!store) return;
-    store.setGuard((before, after) => {
-      const refused = editRefusal(plan, before, after);
-      if (refused) setLimitNotice(refused.message);
-      return !refused;
-    });
-    return () => store.setGuard(null);
-  }, [store, plan]);
   const planUsage = useCallback(async () => {
     const { boards, extras, viewKinds } = await collectUsage(projectsRef.current, sharing, null);
     return usageCounters(boards, extras, viewKinds);
   }, [sharing]);
   const planScreen = useMemo(
-    () => ({ plan, stale: planState.stale, organization: activeOrganization, usage: planUsage, upgradeUrl: planUrl() }),
-    [plan, planState.stale, activeOrganization, planUsage],
+    () => ({ plan, stale: planState.stale, organization: activeOrganization, usage: planUsage, api: plans, onPlan: choosePlanNow, onChangePlan: () => {
+      setSettings(null);
+      setChangingPlan(true);
+    } }),
+    [plan, planState.stale, activeOrganization, planUsage, plans, choosePlanNow],
   );
-  const floor = useMemo(() => ({ seconds: refreshFloor(plan), plan: tierLabel(plan) }), [plan]);
+  const floor = useMemo(() => ({ seconds: refreshFloor(plan), plan: planName(plan) }), [plan]);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
   const [remapping, setRemapping] = useState(false);
   const migrate = useCallback(
@@ -616,17 +615,10 @@ function Workspace({
     [],
   );
   const [palette, setPalette] = useState<PaletteState | null>(null);
-  const refuseDataNodes = useCallback((adding: number) => {
-    const board = storeRef.current?.get();
-    const refused = board ? dataNodesRefusal(planRef.current, board, adding) : null;
-    if (refused) setLimitNotice(refused.message);
-    return !!refused;
-  }, []);
   /** A query node on the first usable connection, alone or with a view of `kind`, at `at` or the centre. */
   const newLive = useCallback(async (kind: string | null, at?: Point) => {
     const view = viewRef.current;
     if (!view) return;
-    if (refuseDataNodes(1)) return;
     await live.reloadConnections();
     const start = startConnection(live.connections);
     if (!start) {
@@ -640,7 +632,7 @@ function Workspace({
     if (kind) view.addQueryWithView(newId("q"), query, { kind, spec: {} }, at);
     else view.addQuery(newId("q"), query, at);
     requestAnimationFrame(() => document.querySelector<HTMLElement>(".qnode.open [data-query-text]")?.focus());
-  }, [live, refuseDataNodes]);
+  }, [live]);
   const placeComponent = useCallback((request: PaletteState, entry: PaletteEntry) => {
     const view = viewRef.current;
     setPalette(null);
@@ -651,7 +643,6 @@ function Workspace({
     }
     if (entry.id === GEO_TEMPLATE_ID) {
       const template = (x: number, y: number, z: number) => withRefreshFloor(geoTemplate(x, y, z), refreshFloor(planRef.current));
-      if (refuseDataNodes(template(0, 0, 0).nodes.filter(isQueryNode).length)) return;
       view.addTemplate(template, request.at);
       void live.reloadConnections();
       return;
@@ -664,7 +655,7 @@ function Workspace({
     const node = source && entry.view ? storeRef.current?.get().nodes[source] : undefined;
     if (node && (isQueryNode(node) || isFilterNode(node))) view.addView(node.id, newView(entry.id, view.feedState(node.id)?.reading));
     else newLive(entry.view ? entry.id : null, request.at).catch((e: unknown) => console.error("palette", e));
-  }, [live, newLive, refuseDataNodes]);
+  }, [live, newLive]);
   useEffect(() => {
     if (!boards.length) return;
     setHistory((previous) => {
@@ -769,14 +760,6 @@ function Workspace({
 
   const open = useCallback((id: string) => openBoard(id).then(() => {}, fail), [openBoard]);
   const create = useCallback(() => showNew(emptyBoard()).then(() => {}, fail), [showNew]);
-  const refuseBoard = useCallback(async () => {
-    const refused = boardsRefusal(planRef.current, await activeBoardCount(projectsRef.current));
-    if (refused) setLimitNotice(refused.message);
-    return !!refused;
-  }, []);
-  const newBoard = useCallback(async () => {
-    if (!await refuseBoard()) await create();
-  }, [refuseBoard, create]);
 
   const refreshAfterDeletion = useCallback(async (wasOpen: boolean) => {
     const list = await refresh();
@@ -821,7 +804,6 @@ function Workspace({
   }, [storage, refreshAfterDeletion, fail, assets]);
 
   const createInFolder = async (folder: Project) => {
-    if (await refuseBoard()) return;
     if (folder.id === project.id) {
       setFolderExpanded(folder.id, true);
       return create();
@@ -856,7 +838,6 @@ function Workspace({
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         liveRead: (query) => live.read(query),
         plan: () => planRef.current,
-        boardCount: () => activeBoardCount(projectsRef.current),
         shareStatus: async (boardId) => {
           if (sharing.get().status !== "ready" || !sharing.api) return null;
           const s = await sharing.api.shareOf(boardId);
@@ -1170,6 +1151,7 @@ function Workspace({
   const archivedBoards = allFolders.flatMap(({ folder, list }) => (list ?? []).filter((b) => !isActiveBoard(b)).map((board) => ({ folder, board })));
   const recentBoards = (recentOrder ?? history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id && isActiveBoard(b)) ?? []).slice(0, 4);
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
+  const choosingPlan = gateOf(auth.state.status, auth.configured, true, true, !!plans && planMissing(planState)) === "choosePlan";
   const updateBlocker = () => {
     if (session.running()) return "Hay una sesión de IA en curso. Termínala antes de actualizar.";
     if (presence.list().some((p) => p.state !== "idle")) return "Una IA está trabajando en la pizarra. Espera a que termine antes de actualizar.";
@@ -1282,7 +1264,7 @@ function Workspace({
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
-        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={tierLabel(plan)} showPlan={!!platform}
+        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={planName(plan)} showPlan={!!platform}
           onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
@@ -1425,7 +1407,7 @@ function Workspace({
             onNewNote={() => viewRef.current?.addNoteAtCenter()}
             onAddComponent={() => setPalette({})}
             onRemap={doc && Object.keys(doc.queries).length ? () => setRemapping(true) : undefined}
-            onNewBoard={() => void newBoard()}
+            onNewBoard={create}
             onConnect={(prompt) => {
               if (anyConnected && !prompt) {
                 setSettings("ia");
@@ -1514,17 +1496,6 @@ function Workspace({
             <button onClick={() => setError(null)}>Cerrar</button>
           </div>
         )}
-
-        {limitNotice && !error && (
-          <div className="error" role="alert">
-            {limitNotice}
-            {platform && account && <button onClick={() => {
-              setLimitNotice(null);
-              setSettings("plan");
-            }}>Ver tu plan</button>}
-            <button onClick={() => setLimitNotice(null)}>Cerrar</button>
-          </div>
-        )}
       </main>
       {searching && <Spotlight projects={projects} currentProject={project.id} currentBoard={doc}
         onClose={() => setSearching(false)}
@@ -1587,6 +1558,12 @@ function Workspace({
       {palette && !viewing && <ComponentPalette request={palette} onPick={(e) => placeComponent(palette, e)} onClose={() => setPalette(null)} />}
       {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
+      {plans && (choosingPlan || changingPlan) && (
+        <div className="plan-gate">
+          <PlanPicker api={plans} organization={organizations.list.find((o) => o.slug === activeOrganization)?.name ?? activeOrganization ?? ""} onPlan={choosePlanNow}
+            onSignOut={choosingPlan ? () => void auth.signOut() : undefined} onClose={choosingPlan ? undefined : () => setChangingPlan(false)} />
+        </div>
+      )}
     </div>
     </RefreshFloor.Provider>
   );
