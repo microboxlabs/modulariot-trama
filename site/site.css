@@ -1290,42 +1290,6 @@ html:not(.js) .enterprise {
   background: var(--surface);
 }
 
-/* The example */
-
-.example {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: clamp(28px, 5vw, 72px);
-  margin-top: clamp(40px, 5vw, 64px);
-}
-
-.prompt {
-  margin: 0;
-  padding: 26px 30px 28px;
-  border: 1px solid var(--line-2);
-  border-radius: 20px;
-  background: var(--surface);
-  font: 400 1.34rem/1.42 var(--serif);
-}
-
-.result {
-  display: grid;
-  align-content: start;
-  gap: 16px;
-  color: var(--fg-2);
-}
-
-.result-count {
-  font: 400 1.6rem/1.25 var(--serif);
-  color: var(--fg);
-}
-
-.result-count b {
-  font-weight: 700;
-  font-variant-numeric: lining-nums;
-}
-
-.decisions,
 .files {
   width: 100%;
   min-width: 720px;
@@ -1333,14 +1297,6 @@ html:not(.js) .enterprise {
   font-size: 1.08rem;
 }
 
-.decisions caption {
-  padding-bottom: 12px;
-  text-align: left;
-  font-weight: 700;
-}
-
-.decisions th,
-.decisions td,
 .files th,
 .files td {
   padding: 14px 20px 14px 0;
@@ -1349,13 +1305,11 @@ html:not(.js) .enterprise {
   vertical-align: top;
 }
 
-.decisions th,
 .files th {
   color: var(--fg-3);
   font-weight: 500;
 }
 
-.decisions + .fine,
 .compare-scroll + .fine {
   margin-top: 18px;
 }
@@ -1628,7 +1582,6 @@ html:not(.js) .beta-form,
 
 @media (max-width: 900px) {
   .uses,
-  .example,
   .closing-grid,
   .platforms,
   .dl-two,
