@@ -49,7 +49,7 @@ describe("publishPlan", () => {
   it("blocks SQLite, unsupported types, local certificates and private hosts, with a fix", () => {
     const local = [
       conn("lite", "SQLITE", { settings: { path: "/tmp/x.db" } }),
-      conn("bq", "BIGQUERY"),
+      conn("map", "MAPBOX"),
       conn("ca", "POSTGRESQL", { settings: { host: "db.example.com", caCert: "/etc/ca.pem" } }),
       conn("lan", "POSTGRESQL", { settings: { host: "192.168.1.20" } }),
       conn("rest", "POSTGREST", { target: "http://localhost:3000" }),

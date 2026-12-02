@@ -554,8 +554,6 @@ async fn rejects_connections_that_cannot_be_shared() {
     let mut ca = pg();
     ca["connection"]["settings"]["caCert"] = "/etc/ssl/ca.pem".into();
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![ca], vec![cred()])).await), "ca_cert_not_publishable");
-    let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "p.d", "credentialRef": "cred-pg" } });
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![bq], vec![json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } })])).await), "connection_type_not_publishable");
     let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
     let public_map = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.public-0123456789" } });
     let refused = try_publish(publish(board("select 1 as v", true), vec![pg(), mapbox], vec![cred(), public_map])).await;
@@ -1629,4 +1627,21 @@ async fn map_lookups_run_only_for_keys_of_the_latest_reading() {
     running.stop().await;
     drop(pg);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publishes_a_board_on_a_bigquery_connection() {
+    let dir = temp("bigquery");
+    let running = server(&dir, true).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("owner-bq", Some("ownerbq@example.com"), Some("org-a"));
+    let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "acme-project.sales", "settings": { "maxBytesBilledGb": 2 }, "credentialRef": "cred-pg" } });
+    let bearer = json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } });
+    let (status, body) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![bq], vec![bearer])).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let mut other = board("select 1 as v", false);
+    other["id"] = "b_otra".into();
+    let (status, body) = c.post("/api/shares", Some(&owner), publish(other, vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_connection")), "a published connection keeps its type: {body}");
 }
