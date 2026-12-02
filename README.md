@@ -138,7 +138,7 @@ See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
 
 | Command | Result |
 | --- | --- |
-| `pnpm dev:site` | The page on port 1440. |
+| `pnpm dev:site` | The page on port 1440. `/api` and `/downloads` go to a `trama-server` on port 8787; without one the beta form and the downloads page show their error and empty states. |
 | `pnpm build:site` | `dist-site/`: `index.html`, `robots.txt`, and every other file under `site/`. |
 
 | File | Content |

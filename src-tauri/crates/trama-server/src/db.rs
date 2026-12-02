@@ -579,12 +579,12 @@ impl Db {
 
     /// Requests with a mail still to send and fewer than `max_attempts` failures: failed ones, and
     /// untried ones created before `before` (newer ones are still being sent by their request).
-    pub fn beta_requests_to_mail(&self, max_attempts: i64, before: &str) -> rusqlite::Result<Vec<BetaRequest>> {
+    pub fn beta_requests_to_mail(&self, max_attempts: i64, before: &str, with_notice: bool) -> rusqlite::Result<Vec<BetaRequest>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "SELECT {BETA_COLUMNS} FROM beta_requests WHERE (notified_at IS NULL OR confirmed_at IS NULL) AND attempts < ?1 AND (attempts > 0 OR created_at < ?2) ORDER BY created_at"
+            "SELECT {BETA_COLUMNS} FROM beta_requests WHERE (confirmed_at IS NULL OR (?3 AND notified_at IS NULL)) AND attempts < ?1 AND (attempts > 0 OR created_at < ?2) ORDER BY created_at"
         ))?;
-        let rows = stmt.query_map(params![max_attempts, before], beta_request)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let rows = stmt.query_map(params![max_attempts, before, with_notice], beta_request)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
 

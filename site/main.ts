@@ -192,8 +192,11 @@ const setText = (selector: string, text: string) => {
 
 async function copy(button: HTMLButtonElement, text: string) {
   const label = button.textContent;
-  await navigator.clipboard.writeText(text).catch(() => {});
-  button.textContent = "Copiado";
+  const copied = await navigator.clipboard?.writeText(text).then(
+    () => true,
+    () => false,
+  );
+  button.textContent = copied ? "Copiado" : "No se pudo copiar";
   setTimeout(() => (button.textContent = label), 1600);
 }
 

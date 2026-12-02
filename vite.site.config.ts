@@ -31,5 +31,10 @@ export default defineConfig({
   plugins: [fill()],
   clearScreen: false,
   build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/descargar.html")] } },
-  server: { port: 1440, strictPort: true },
+  server: {
+    port: 1440,
+    strictPort: true,
+    // The beta form and the downloads page talk to a local trama-server.
+    proxy: { "/api": "http://127.0.0.1:8787", "/downloads": "http://127.0.0.1:8787" },
+  },
 });

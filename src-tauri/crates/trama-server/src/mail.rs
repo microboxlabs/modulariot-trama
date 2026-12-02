@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::db::BetaRequest;
 use crate::App;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -76,8 +77,10 @@ impl Mailer {
         Ok(Some(Self { http, endpoint: format!("{url}/emails"), key, from, notify_to: config.beta_notify_to(), site: config.public_base_url.trim_end_matches('/').to_string() }))
     }
 
-    async fn send(&self, email: &Email<'_>) -> Result<(), String> {
-        let res = self.http.post(&self.endpoint).bearer_auth(&self.key).json(email).send().await.map_err(|e| e.without_url().to_string())?;
+    /// `kind` and the address make the idempotency key, so a retry after a lost answer does not send the mail twice.
+    async fn send(&self, kind: &str, address: &str, email: &Email<'_>) -> Result<(), String> {
+        let digest: String = Sha256::digest(address.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let res = self.http.post(&self.endpoint).bearer_auth(&self.key).header("Idempotency-Key", format!("beta-{kind}-{digest}")).json(email).send().await.map_err(|e| e.without_url().to_string())?;
         if res.status().is_success() {
             Ok(())
         } else {
@@ -118,11 +121,11 @@ pub async fn deliver(app: &App, r: &BetaRequest) {
     let Some(mailer) = &app.mailer else { return };
     let mut notice = None;
     if r.notified_at.is_none() && !mailer.notify_to.is_empty() {
-        notice = Some(mailer.send(&mailer.notice(r)).await.inspect_err(|e| tracing::warn!(domain = domain(&r.email), error = %e, "beta request notice not sent")).is_ok());
+        notice = Some(mailer.send("notice", &r.email, &mailer.notice(r)).await.inspect_err(|e| tracing::warn!(domain = domain(&r.email), error = %e, "beta request notice not sent")).is_ok());
     }
     let mut confirmation = None;
     if r.confirmed_at.is_none() {
-        confirmation = Some(mailer.send(&mailer.confirmation(r)).await.inspect_err(|e| tracing::warn!(domain = domain(&r.email), error = %e, "beta request confirmation not sent")).is_ok());
+        confirmation = Some(mailer.send("confirmation", &r.email, &mailer.confirmation(r)).await.inspect_err(|e| tracing::warn!(domain = domain(&r.email), error = %e, "beta request confirmation not sent")).is_ok());
     }
     if notice.is_none() && confirmation.is_none() {
         return;
@@ -135,11 +138,9 @@ pub async fn deliver(app: &App, r: &BetaRequest) {
 
 /// Sends again the mails of requests that failed, or that a restart cut before they were tried.
 pub async fn retry(app: &App) {
-    if app.mailer.is_none() {
-        return;
-    }
+    let Some(mailer) = &app.mailer else { return };
     let before = (chrono::Utc::now() - chrono::Duration::from_std(RETRY_EVERY).unwrap_or_default()).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let rows = match app.db.beta_requests_to_mail(MAX_ATTEMPTS, &before) {
+    let rows = match app.db.beta_requests_to_mail(MAX_ATTEMPTS, &before, !mailer.notify_to.is_empty()) {
         Ok(rows) => rows,
         Err(e) => {
             tracing::error!(error = %e, "could not read beta requests");
