@@ -19,7 +19,7 @@ pub const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
 pub const MAX_CONNECTIONS: usize = 50;
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 const PLATFORM_SESSION: &str = "Usa datos de tu sesión de ModularIoT; aún no se puede publicar.";
-const PUBLISHABLE: [DataSourceKind; 4] = [DataSourceKind::Postgrest, DataSourceKind::Postgresql, DataSourceKind::Mysql, DataSourceKind::Mariadb];
+const PUBLISHABLE: [DataSourceKind; 5] = [DataSourceKind::Postgrest, DataSourceKind::Postgresql, DataSourceKind::Mysql, DataSourceKind::Mariadb, DataSourceKind::Bigquery];
 
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

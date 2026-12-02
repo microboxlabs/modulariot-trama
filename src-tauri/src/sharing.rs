@@ -66,8 +66,14 @@ fn connection_body(ds: &dashboard_core::DataSource) -> Value {
     body.insert("type".into(), json!(ds.kind));
     body.insert("isActive".into(), ds.is_active.into());
     match ds.kind {
-        DataSourceKind::Postgrest | DataSourceKind::Bigquery => {
+        DataSourceKind::Postgrest => {
             body.insert("target".into(), ds.target.clone().into());
+        }
+        DataSourceKind::Bigquery => {
+            body.insert("target".into(), ds.target.clone().into());
+            if let Some(s) = &ds.settings {
+                body.insert("settings".into(), Value::Object(s.clone()));
+            }
         }
         _ => {
             if let Some(s) = &ds.settings {

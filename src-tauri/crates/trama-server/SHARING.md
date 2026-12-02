@@ -174,7 +174,7 @@ Rules, checked before anything is stored:
 | A connection's `credentialRef` is not among the credentials sent | `credential_not_listed` |
 | A connection no query uses | `connection_unused` |
 | `SQLITE` | `sqlite_not_publishable` |
-| `MAPBOX`, `BIGQUERY` or any type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB` | `connection_type_not_publishable` |
+| `MAPBOX` or any type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB`, `BIGQUERY` | `connection_type_not_publishable` |
 | `settings.caCert` set | `ca_cert_not_publishable` |
 | The host (database `host`, PostgREST `target`, OAuth2 `tokenUrl`) resolves to a loopback, private, link-local, CGNAT, multicast or documentation address outside `TRAMA_ALLOW_NETWORKS` | `private_address` |
 | The host does not resolve within 5 s | `host_unresolvable` |

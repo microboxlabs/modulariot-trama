@@ -554,8 +554,10 @@ async fn rejects_connections_that_cannot_be_shared() {
     let mut ca = pg();
     ca["connection"]["settings"]["caCert"] = "/etc/ssl/ca.pem".into();
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![ca], vec![cred()])).await), "ca_cert_not_publishable");
-    let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "p.d", "credentialRef": "cred-pg" } });
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![bq], vec![json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } })])).await), "connection_type_not_publishable");
+    let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "acme-project.sales", "credentialRef": "cred-pg" } });
+    let bearer = json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } });
+    let (status, body) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![bq], vec![bearer])).await;
+    assert_eq!(status, StatusCode::CREATED, "a BigQuery connection is published: {body}");
     let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
     let public_map = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.public-0123456789" } });
     let refused = try_publish(publish(board("select 1 as v", true), vec![pg(), mapbox], vec![cred(), public_map])).await;

@@ -18,7 +18,7 @@ export async function devPublish(input: PublishInput): Promise<ShareDetail> {
     if (c.credentialRef && !refs.has(c.credentialRef)) throw new ShareError(0, "credential_not_listed", `La credencial de «${c.name}» no está en la lista confirmada.`);
     const connection: UploadConnection["connection"] = { name: c.name, type: c.type, isActive: c.isActive, ...(c.description ? { description: c.description } : {}), ...(c.credentialRef ? { credentialRef: c.credentialRef } : {}) };
     if (c.type === "POSTGREST" || c.type === "BIGQUERY") connection.target = c.target;
-    else if (c.settings) connection.settings = c.settings;
+    if (c.type !== "POSTGREST" && c.settings) connection.settings = c.settings;
     return { id, connection };
   });
   const credentials: UploadCredential[] = input.credentialRefs.map((ref) => {
