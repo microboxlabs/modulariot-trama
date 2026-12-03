@@ -72,6 +72,7 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_CORS_ORIGINS` | none | Allowed browser origins, comma separated. |
 | `TRAMA_ALLOW_NETWORKS` | none | CIDR ranges uploaded connections may reach although private. |
 | `TRAMA_STATIC_DIR` | none | Web viewer bundle; `/<shareId>` serves its `index.html`. |
+| `TRAMA_SITE_DIR` | none | Public site (`dist-site`, `/app/site` in the image). Its `index.html` answers `/` in place of the viewer's page; its other files answer by path after the viewer bundle's. Needs `TRAMA_STATIC_DIR`. |
 | `TRAMA_OIDC_VIEWER_CLIENT_ID`, `TRAMA_OIDC_VIEWER_SCOPE` | none, `openid profile email` | Public client the web viewer signs in with (Authorization Code with PKCE; sends its ID token). See SHARING.md, Web viewer sign-in. |
 | `TRAMA_VIEWER_CSP` | computed per page | Replaces the viewer pages' Content-Security-Policy. |
 | `TRAMA_KEEP_VERSIONS` | `5` | Versions kept per share. |
@@ -88,6 +89,10 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_DOWNLOADS_MAX_FILE_MB`, `TRAMA_DOWNLOADS_MAX_VERSION_MB` | `100`, `300` | Upload size caps. |
 | `TRAMA_DOWNLOADS_KEEP_VERSIONS` | `5` | Published versions kept. Size the volume for this many versions. |
 | `TRAMA_DOWNLOADS_PER_MINUTE`, `TRAMA_RELEASE_REQUESTS_PER_MINUTE` | `60`, `20` | Rate limits per client address for downloads and for the release API. |
+| `TRAMA_RESEND_API_KEY` | none | Resend API key for beta request mail. Mail is off unless this and `TRAMA_MAIL_FROM` are set; requests are stored either way. See SHARING.md, Beta requests. |
+| `TRAMA_MAIL_FROM` | none | Sender of beta request mail, such as `Trama <no-reply@example.com>`. |
+| `TRAMA_BETA_NOTIFY_TO` | none | Team addresses, comma separated, that receive each new beta request. |
+| `TRAMA_RESEND_URL` | `https://api.resend.com` | Base URL of the Resend API. |
 | `TRAMA_LOG_FORMAT` | `text` | `json` for structured logs. `RUST_LOG` sets the level. |
 
 Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `TRAMA_TEST_LIVE_PG=1` with `initdb`, `pg_ctl` and `psql` on `PATH` to run the tests that read rows from a temporary PostgreSQL.
@@ -126,6 +131,24 @@ Not ready for production:
 **Downloads trust.** Installed apps check the updater signature with the public key built into the app, so a leaked release token cannot install code on them. First-time DMG downloads rely on Apple notarization. See SHARING.md, Downloads.
 
 See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
+
+## Public site
+
+`site/` is Trama's public page: a static build, apart from the app and the viewer.
+
+| Command | Result |
+| --- | --- |
+| `pnpm dev:site` | The page on port 1440. `/api` and `/downloads` go to a `trama-server` on port 8787; without one the beta form and the downloads page show their error and empty states. |
+| `pnpm build:site` | `dist-site/`: `index.html`, `robots.txt`, and every other file under `site/`. |
+
+| File | Content |
+| --- | --- |
+| `site/index.html` | The page and its text. |
+| `site/offers.json` | The plans shown: the response of the platform's `GET /api/v1/products/trama/offers`. Save it again when the catalog changes. |
+| `site/figures/` | Drawings written into the page at build time. |
+| `site/public/site/media/` | Recordings of the app. |
+
+`trama-server` serves the build with `TRAMA_SITE_DIR`. The page offers the installer once the server has a published version (`/downloads/latest.json`); until then it links to the contact form.
 
 ## License
 

@@ -394,7 +394,8 @@ impl Transport for Poller {
             if let Scope::Organization(org) = self.inner.source.scope(&q.query.connection_id) {
                 q.query.scope = org;
             }
-            let every = q.every_seconds.clamp(self.inner.min_s, MAX_INTERVAL_S);
+            let floor = self.inner.min_s.max(self.inner.source.min_interval(&q.query.connection_id)).min(MAX_INTERVAL_S);
+            let every = q.every_seconds.clamp(floor, MAX_INTERVAL_S);
             let timeout = q.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_S).clamp(MIN_TIMEOUT_S, MAX_TIMEOUT_S);
             let cfg = wanted.entry(q.key).or_insert_with(|| Config {
                 query: q.query.clone(),

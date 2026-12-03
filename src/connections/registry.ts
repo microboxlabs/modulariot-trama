@@ -16,7 +16,7 @@ export interface TypeField {
   min?: number;
   max?: number;
   /** Fields of a section are shown apart from the main ones. */
-  section?: "pool";
+  section?: "pool" | "cost";
   label: string;
   placeholder?: string;
   hint?: string;
@@ -37,6 +37,8 @@ export interface ConnectionType {
   credentials: CredentialKind[];
   credentialRequired: boolean;
   operation?: "HTTP_GET" | "SQL";
+  /** Shortest refresh interval of a board query on this type, in seconds. */
+  minRefreshSeconds?: number;
   /** Words the gallery search also matches. */
   keywords: string;
   /** Credential fields the type sets itself; the form does not ask for them. */
@@ -155,10 +157,15 @@ export const TYPES: ConnectionType[] = [
     id: "BIGQUERY",
     label: "BigQuery",
     available: true,
-    blurb: "Guarda la conexión; las consultas llegan después",
-    fields: [{ key: "target", type: "dataset", required: true, label: "Proyecto y dataset", placeholder: "proyecto.dataset" }],
+    blurb: "Almacén de datos de Google",
+    fields: [
+      { key: "target", type: "dataset", required: true, label: "Proyecto y dataset", placeholder: "proyecto.dataset" },
+      { key: "maxBytesBilledGb", type: "integer", required: false, default: 1, min: 1, max: 100, section: "cost", label: "Máximo por consulta (GB)", hint: "BigQuery cobra por los datos que lee cada consulta. Una consulta que leería más que esto no corre." },
+    ],
     credentials: ["SERVICE_ACCOUNT", "BEARER"],
     credentialRequired: true,
+    operation: "SQL",
+    minRefreshSeconds: 300,
     keywords: "google gcp sql",
   },
   {

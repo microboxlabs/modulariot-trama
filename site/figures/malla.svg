@@ -1,0 +1,107 @@
+<svg class="malla" viewBox="-24 -164 560 700" role="img" aria-label="Una pregunta escrita en tu agente de IA arma la pizarra de Trama por MCP. Los datos entran por las hojas de la malla y se cruzan en el centro, que se enciende en ámbar. El Lynx lo mira.">
+<defs>
+<clipPath id="ml-clip">
+<rect width="512" height="512" rx="24"/>
+</clipPath>
+<pattern id="ml-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+<circle class="dot" cx="12" cy="12" r="1.1"/>
+</pattern>
+<marker id="ml-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+<path class="ah" d="M0 0L10 5L0 10z"/>
+</marker>
+</defs>
+<rect class="card" x="0" y="-150" width="316" height="110" rx="12"/>
+<text class="lab" x="16" y="-126">Tu agente de IA</text>
+<text class="ask" x="16" y="-99">Compro con más vaivén del que vendo.</text>
+<text class="ask" x="16" y="-77">¿Dónde se amplifica?</text>
+<rect class="cover" x="12" y="-116" width="296" height="46"/>
+<text class="stat" x="16" y="-53">crea los nodos</text>
+<path class="wire" d="M96 -40V-5" marker-end="url(#ml-arrow)"/>
+<path class="flow" d="M96 -40V-8"/>
+<text class="lab" x="110" y="-17">MCP</text>
+<text class="lab" x="512" y="-120" text-anchor="end">Tus datos</text>
+<g transform="translate(380 -96)">
+<path class="cyl" d="M-15 -10v20a15 5 0 0 0 30 0v-20"/>
+<ellipse class="cyl" cx="0" cy="-10" rx="15" ry="5"/>
+<path class="cyl2" d="M-15 0a15 5 0 0 0 30 0"/>
+</g>
+<g transform="translate(428 -96)">
+<path class="cyl" d="M-15 -10v20a15 5 0 0 0 30 0v-20"/>
+<ellipse class="cyl" cx="0" cy="-10" rx="15" ry="5"/>
+<path class="cyl2" d="M-15 0a15 5 0 0 0 30 0"/>
+</g>
+<g transform="translate(476 -96)">
+<path class="cyl" d="M-15 -10v20a15 5 0 0 0 30 0v-20"/>
+<ellipse class="cyl" cx="0" cy="-10" rx="15" ry="5"/>
+<path class="cyl2" d="M-15 0a15 5 0 0 0 30 0"/>
+</g>
+<text class="lab live" x="364" y="-50" text-anchor="end">en vivo</text>
+<rect class="board" width="512" height="512" rx="24"/>
+<g clip-path="url(#ml-clip)">
+<rect width="512" height="512" fill="url(#ml-dots)"/>
+<g transform="translate(160.30 351.70) rotate(45) scale(1.88562)">
+<path class="ghost" d="M0 -71.78 A77.67 77.67 0 1 1 0 71.78 A77.67 77.67 0 1 1 0 -71.78 Z M12 -72 L96 -137 L84 -60 L107.33 -60 L84 -36 Z M-84 -36 L-107.33 -60 L-84 -60 L-96 -137 L-12 -72 Z M-77.67 0 A29.67 29.67 0 1 0 -18.33 0 A29.67 29.67 0 1 0 -77.67 0 Z M18.33 0 A29.67 29.67 0 1 0 77.67 0 A29.67 29.67 0 1 0 18.33 0 Z M0 -18.33 A44.5 44.5 0 0 0 0 41 A44.5 44.5 0 0 0 0 -18.33 Z"/>
+<circle class="iris" cx="-48" cy="0" r="18.33"/>
+<circle class="pupil" cx="-48" cy="0" r="11.33"/>
+<circle class="iris" cx="48" cy="0" r="18.33"/>
+<circle class="pupil" cx="48" cy="0" r="11.33"/>
+<path class="ghost" d="M-12 18 L0 24 L12 18 L12 21 L0 27 L-12 21 Z"/>
+</g>
+</g>
+<text class="lab" x="22" y="36">Pizarra</text>
+<path class="feed" d="M380 -80L388.44 28.88M428 -80L414.61 55.05M476 -80L483.12 123.56"/>
+<path class="gaze" d="M135.90 248.10L320 64M263.90 376.10L448 192"/>
+<circle class="m l0" style="animation-delay:0.10s" cx="384.00" cy="128.00" r="21.37"/>
+<path class="m l1" style="animation-delay:0.00s" d="M362.73 125.93 A34.57 34.57 0 0 1 339.99 155.12 L356.88 172.01 A34.57 34.57 0 0 1 386.07 149.27 Z"/>
+<path class="m l1" style="animation-delay:0.49s" d="M396.43 110.62 A34.57 34.57 0 0 1 382.52 76.32 L359.45 82.51 A34.57 34.57 0 0 1 364.55 119.16 Z"/>
+<path class="m l1" style="animation-delay:0.14s" d="M392.84 147.45 A34.57 34.57 0 0 1 429.49 152.55 L435.68 129.48 A34.57 34.57 0 0 1 401.38 115.57 Z"/>
+<circle class="m l1" style="animation-delay:0.17s" cx="344.45" cy="167.55" r="13.21"/>
+<circle class="m l1" style="animation-delay:0.66s" cx="369.52" cy="73.97" r="13.21"/>
+<circle class="m l1" style="animation-delay:0.31s" cx="438.03" cy="142.48" r="13.21"/>
+<path class="m l2" style="animation-delay:0.07s" d="M338.98 155.53 A21.37 21.37 0 0 1 316.33 152.38 L312.51 166.64 A21.37 21.37 0 0 1 333.70 175.23 Z"/>
+<path class="m l2" style="animation-delay:0.28s" d="M336.77 178.30 A21.37 21.37 0 0 1 345.36 199.49 L359.62 195.67 A21.37 21.37 0 0 1 356.47 173.02 Z"/>
+<path class="m l2" style="animation-delay:0.56s" d="M382.67 75.25 A21.37 21.37 0 0 1 396.72 57.20 L386.29 46.77 A21.37 21.37 0 0 1 368.24 60.82 Z"/>
+<path class="m l2" style="animation-delay:0.77s" d="M364.06 61.95 A21.37 21.37 0 0 1 341.41 58.79 L337.59 73.05 A21.37 21.37 0 0 1 358.78 81.65 Z"/>
+<path class="m l2" style="animation-delay:0.21s" d="M430.35 153.22 A21.37 21.37 0 0 1 438.95 174.41 L453.21 170.59 A21.37 21.37 0 0 1 450.05 147.94 Z"/>
+<path class="m l2" style="animation-delay:0.42s" d="M451.18 143.76 A21.37 21.37 0 0 1 465.23 125.71 L454.80 115.28 A21.37 21.37 0 0 1 436.75 129.33 Z"/>
+<circle class="m l2" style="animation-delay:0.24s" cx="311.05" cy="158.61" r="8.16"/>
+<circle class="m l2" style="animation-delay:0.45s" cx="353.39" cy="200.95" r="8.16"/>
+<circle class="m l2" style="animation-delay:0.73s" cx="393.97" cy="49.52" r="8.16"/>
+<circle class="m l2" style="animation-delay:0.10s" cx="336.13" cy="65.02" r="8.16"/>
+<circle class="m l2" style="animation-delay:0.38s" cx="446.98" cy="175.87" r="8.16"/>
+<circle class="m l2" style="animation-delay:0.59s" cx="462.48" cy="118.03" r="8.16"/>
+<path class="m l3" style="animation-delay:0.14s" d="M315.80 151.97 A13.21 13.21 0 0 1 310.49 138.87 L301.67 141.23 A13.21 13.21 0 0 1 303.62 155.23 Z"/>
+<path class="m l3" style="animation-delay:0.21s" d="M302.93 157.82 A13.21 13.21 0 0 1 294.24 168.97 L300.69 175.42 A13.21 13.21 0 0 1 311.84 166.73 Z"/>
+<path class="m l3" style="animation-delay:0.35s" d="M345.27 200.16 A13.21 13.21 0 0 1 336.58 211.31 L343.03 217.76 A13.21 13.21 0 0 1 354.18 209.07 Z"/>
+<path class="m l3" style="animation-delay:0.42s" d="M356.77 208.38 A13.21 13.21 0 0 1 370.77 210.33 L373.13 201.51 A13.21 13.21 0 0 1 360.03 196.20 Z"/>
+<path class="m l3" style="animation-delay:0.63s" d="M397.34 56.95 A13.21 13.21 0 0 1 411.35 58.90 L413.71 50.09 A13.21 13.21 0 0 1 400.61 44.78 Z"/>
+<path class="m l3" style="animation-delay:0.70s" d="M398.71 42.88 A13.21 13.21 0 0 1 393.40 29.78 L384.59 32.14 A13.21 13.21 0 0 1 386.54 46.15 Z"/>
+<path class="m l3" style="animation-delay:0.00s" d="M340.87 58.38 A13.21 13.21 0 0 1 335.56 45.28 L326.75 47.64 A13.21 13.21 0 0 1 328.70 61.64 Z"/>
+<path class="m l3" style="animation-delay:0.07s" d="M328.01 64.23 A13.21 13.21 0 0 1 319.32 75.38 L325.77 81.83 A13.21 13.21 0 0 1 336.92 73.14 Z"/>
+<path class="m l3" style="animation-delay:0.28s" d="M438.86 175.08 A13.21 13.21 0 0 1 430.17 186.23 L436.62 192.68 A13.21 13.21 0 0 1 447.77 183.99 Z"/>
+<path class="m l3" style="animation-delay:0.35s" d="M450.36 183.30 A13.21 13.21 0 0 1 464.36 185.25 L466.72 176.44 A13.21 13.21 0 0 1 453.62 171.13 Z"/>
+<path class="m l3" style="animation-delay:0.49s" d="M465.85 125.46 A13.21 13.21 0 0 1 479.86 127.41 L482.22 118.60 A13.21 13.21 0 0 1 469.12 113.29 Z"/>
+<path class="m l3" style="animation-delay:0.56s" d="M467.22 111.39 A13.21 13.21 0 0 1 461.91 98.29 L453.10 100.65 A13.21 13.21 0 0 1 455.05 114.66 Z"/>
+<circle class="m l3" style="animation-delay:0.31s" cx="305.52" cy="137.97" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.38s" cx="295.94" cy="173.71" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.52s" cx="338.29" cy="216.06" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.59s" cx="374.03" cy="206.48" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.80s" cx="414.61" cy="55.05" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.87s" cx="388.44" cy="28.88" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.17s" cx="330.60" cy="44.38" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.24s" cx="321.02" cy="80.13" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.45s" cx="431.87" cy="190.98" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.52s" cx="467.62" cy="181.40" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.66s" cx="483.12" cy="123.56" r="5.04"/>
+<circle class="m l3" style="animation-delay:0.73s" cx="456.95" cy="97.39" r="5.04"/>
+<circle class="find" cx="384" cy="128" r="21.37"/>
+<circle class="ring" cx="384" cy="128" r="21.37"/>
+<g class="pulses">
+<circle class="p p1" r="3.6"/>
+<circle class="p p2" r="3.6"/>
+<circle class="p p3" r="3.6"/>
+<circle class="p p4" r="3.6"/>
+<circle class="p p5" r="3.6"/>
+<circle class="p p6" r="3.6"/>
+</g>
+</svg>

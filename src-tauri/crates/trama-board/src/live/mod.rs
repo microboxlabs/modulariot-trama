@@ -269,6 +269,10 @@ pub trait Source: Send + Sync + 'static {
     fn concurrency(&self, _connection_id: &str) -> usize {
         dashboard_core::DEFAULT_CONCURRENCY
     }
+    /// The shortest interval the connection's type allows, in seconds; 0 when only the poller's minimum applies.
+    fn min_interval(&self, _connection_id: &str) -> u64 {
+        0
+    }
     fn scope(&self, _connection_id: &str) -> Scope {
         Scope::Shared
     }

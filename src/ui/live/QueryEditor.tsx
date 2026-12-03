@@ -8,6 +8,7 @@ import { localServer, type Connection } from "../../dashboard/server";
 import { errorText, runText, shownStatus, STATUS_LABEL, toFailure, type LiveClient, type LiveFailure, type QueryState } from "../../live/client";
 import { ago, cellText, profile, type Reading } from "../../live/data";
 import { ServiceMark, StatusIcon } from "../connections/marks";
+import { typeOf } from "../../connections/registry";
 import { compatible, operationsOf } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
 import { SqlField } from "./SqlField";
@@ -201,9 +202,10 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const [limit, setLimit] = useState(String(timeoutOf(query)));
   const connections = live.connections;
   const connection = connections?.find((c) => c.id === query.connectionId);
+  const minEvery = Math.max(MIN_REFRESH_S, connection ? (typeOf(connection.type).minRefreshSeconds ?? 0) : 0);
   const committed = useRef(query);
 
-  useEffect(() => setEvery(String(query.refresh.everySeconds)), [query.refresh.everySeconds]);
+  useEffect(() => setEvery(String(Math.max(minEvery, query.refresh.everySeconds))), [query.refresh.everySeconds, minEvery]);
   useEffect(() => setLimit(String(timeoutOf(query))), [query.refresh.timeoutSeconds]);
   useEffect(() => {
     // Undo, redo or the agent changed the text: the editor follows unless the person has unsaved typing.
@@ -262,7 +264,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const commitEvery = () => {
     const n = Math.round(Number(every));
     if (!Number.isFinite(n)) return setEvery(String(query.refresh.everySeconds));
-    const v = Math.min(MAX_REFRESH_S, Math.max(MIN_REFRESH_S, n));
+    const v = Math.min(MAX_REFRESH_S, Math.max(minEvery, n));
     setEvery(String(v));
     if (v !== query.refresh.everySeconds) edit((q) => (q.refresh.everySeconds = v));
   };
@@ -310,7 +312,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
       <div className="qn-row qn-every">
         <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
         <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-        <span>s (mínimo {MIN_REFRESH_S})</span>
+        <span>s (mínimo {minEvery})</span>
       </div>
       <div className="qn-row qn-every">
         <label htmlFor={`qt-${nodeId}`}>Límite de tiempo</label>

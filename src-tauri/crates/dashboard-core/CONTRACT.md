@@ -12,7 +12,7 @@ Unknown fields are refused.
 | `type` | string | Required. A type below with `available` true. |
 | `isActive` | boolean | Required. |
 | `target` | string | `POSTGREST`: https base URL (http only on loopback), no userinfo or fragment. `BIGQUERY`: `project.dataset` or `dataset`. Other types: derived, input ignored. |
-| `settings` | object | Database types only. The type's fields below. |
+| `settings` | object | Database types and `BIGQUERY`. The type's fields below. |
 | `description` | string or `null` | Optional. |
 | `credentialRef` | string or `null` | Optional. The credential's kind must be one the type accepts. `SQLITE` takes none. |
 
@@ -27,9 +27,11 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `MYSQL` | `host`, `port` (3306), `database`, `tls`, `caCert`, pool fields | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
 | `MARIADB` | `host`, `port` (3306), `database`, `tls`, `caCert`, pool fields | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
 | `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
-| `BIGQUERY` | `target` | `SERVICE_ACCOUNT`, `BEARER` (required) | none | none |
+| `BIGQUERY` | `target`, `maxBytesBilledGb` | `SERVICE_ACCOUNT`, `BEARER` (required) | token, read the dataset, dry run of `SELECT 1` | `SQL`. See BigQuery request. |
 | `MODULARIOT` | none | none | none | `HTTP_GET`. `builtin`: part of the app, never created or stored. See ModularIoT. |
 | `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
+
+A type may set `minRefreshSeconds`, the shortest refresh interval of a board query on it: `BIGQUERY` 300. The poller raises a shorter interval to it.
 
 `registry::TYPES` holds this table; `src/connections/registry.snapshot.json` is its JSON and a test keeps both equal.
 
@@ -47,6 +49,7 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `poolAcquireSeconds` | 1 to 120, default 10. Longest wait for a free connection, connecting included. |
 | `poolIdleSeconds` | 10 to 3600, default 60. An unused connection closes after this, checked every `min(idle, lifetime)`. |
 | `poolLifetimeSeconds` | 60 to 86400, default 1800. A connection older than this closes when it comes back. |
+| `maxBytesBilledGb` | `BIGQUERY`. 1 to 100, default 1. Sent as `maximumBytesBilled` (GB × 10^9) with every run. Field section `cost`. |
 
 Pool fields are whole numbers in field section `pool`. A datasource stored without them reads the defaults.
 
@@ -85,14 +88,14 @@ A credential is its own object, kept encrypted under a ref, and any number of da
 | `API_KEY_QUERY` | `param`, **`value`** | query parameter |
 | `BASIC` | `username`, **`password`** | `Authorization: Basic` |
 | `OAUTH2_CLIENT_CREDENTIALS` | `tokenUrl`, `clientId`, **`clientSecret`**, `scope` (optional), `clientAuth` (optional, `basic` or `body`) | token from `tokenUrl`, then `Authorization: Bearer` |
-| `SERVICE_ACCOUNT` | `projectId`, `clientEmail`, **`privateKey`** | not sent here yet |
+| `SERVICE_ACCOUNT` | `projectId`, `clientEmail`, **`privateKey`** | BigQuery: an RS256 assertion (`iss` the client email, scope `https://www.googleapis.com/auth/bigquery`) exchanged at Google's token URL for a token, then `Authorization: Bearer` |
 | `SSH_KEY` | `username`, **`privateKey`**, **`passphrase`** (optional) | not used yet |
 
 | Rule | Value |
 | --- | --- |
 | `CUSTOM_HEADER` names | A header token. Refused: `host`, `content-length`, `content-type`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te`, `trailer`, `expect`, `cookie`, `set-cookie`, `accept`, `accept-encoding`, `cache-control`, `prefer`, `range`, `origin`, `proxy-*`, `sec-*`. |
 | `tokenUrl` | https, or http on loopback. Redirects are not followed. |
-| OAuth2 tokens | Kept in memory until 30 s before `expires_in` (5 minutes without it) or until the credential changes. Never stored. |
+| OAuth2 and service-account tokens | Kept in memory until 30 s before `expires_in` (5 minutes without it) or until the credential changes. Never stored. |
 | Delete | Refused with `conflict` while a datasource names the ref; the message lists their names. |
 | Kind change | Refused when a datasource naming the ref does not accept the new kind. |
 
@@ -216,7 +219,6 @@ Removing a datasource removes its operations.
 | Credential query parameter | `API_KEY_QUERY` adds its parameter. A clash with an operation parameter fails the run. |
 | Redirects | Not followed. A 3xx fails the run. |
 
-Datasources of type `BIGQUERY` cannot hold or run operations.
 
 ## SQL request
 
@@ -226,7 +228,7 @@ Datasources of type `BIGQUERY` cannot hold or run operations.
 | Pool | One per datasource, in memory. Closed and opened again on the next run when the datasource or its credential is saved or removed, when a run fails at stage `dns`, `tcp`, `tls`, `auth` or `config`, and closed on exit. A connection goes back only after the transaction ended; after a timeout, a row or size limit, or an error without an engine code it is closed instead. |
 | Read-only | PostgreSQL: `START TRANSACTION READ ONLY` and `SET LOCAL statement_timeout`. MySQL and MariaDB: `SET SESSION TRANSACTION READ ONLY`, the session statement timeout (`max_execution_time` / `max_statement_time`), then `START TRANSACTION READ ONLY`, set again on every run. Ends with `ROLLBACK`. SQLite: opened `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only`, no `ATTACH`, and a statement SQLite reports as writing is refused. |
 | One statement | PostgreSQL and MySQL prepare the statement, which refuses a second one. SQLite refuses a tail after the first. |
-| Parameters | Bound in declaration order as driver parameters: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB), `?1, ?2…` or `?` (SQLite). A missing optional parameter binds `NULL`. Numbers bind as 64-bit integers when whole, else as doubles; PostgreSQL may need a cast, such as `$1::date`. |
+| Parameters | Bound in declaration order as driver parameters: `$1, $2…` (PostgreSQL), `?` (MySQL, MariaDB), `?1, ?2…` or `?` (SQLite); by name as `@name` on BigQuery. A missing optional parameter binds `NULL`. Numbers bind as 64-bit integers when whole, else as doubles; PostgreSQL may need a cast, such as `$1::date`. |
 
 ## SQL values
 
@@ -244,6 +246,39 @@ Datasources of type `BIGQUERY` cannot hold or run operations.
 | Bytes and other types | refused; cast in the statement, such as `col::text` |
 
 Two columns with the same name are refused; alias them.
+
+## BigQuery request
+
+| Part | Value |
+| --- | --- |
+| Hosts | `https://bigquery.googleapis.com` and `https://oauth2.googleapis.com/token`. Fixed; no stored field changes them. |
+| Project | From `target` (`project.dataset`), or the service account's `projectId` when `target` is a dataset alone. A bearer token needs `project.dataset`, else `invalid` at stage `config`. |
+| Read-only | Before the first run of a statement on a connection, a dry run (`jobs.insert`, `dryRun`) must report `statementType` `SELECT`; anything else is `upstream` at stage `query` with the type as `code`. Accepted statements are kept in memory per connection version, at most 512. |
+| Run | `jobs.query`: GoogleSQL, the connection's dataset as `defaultDataset`, `useQueryCache`, `maximumBytesBilled`, `jobTimeoutMs` and `timeoutMs` from the time limit, `maxResults` one over the row limit, `formatOptions.useInt64Timestamp`. An incomplete job is polled with `jobs.getQueryResults`, pages read with `pageToken`. At the time limit the job is cancelled (`jobs.cancel`) and the run fails with stage `timeout`. |
+| Parameters | `parameterMode` `NAMED`. `string` STRING, `boolean` BOOL, `number` INT64 when whole, else FLOAT64. A missing optional parameter binds a NULL of that type. |
+| Running at once | 4 board queries per connection. |
+| Schema | `INFORMATION_SCHEMA.TABLES` and `COLUMNS` of the connection's dataset, then of the project's other datasets from `datasets.list` (at most 50), each a schema. A failing other dataset is left out. |
+| Test | Token, `datasets.get` of the dataset (404: stage `config`), dry run of `SELECT 1`. |
+
+| BigQuery answer | Error |
+| --- | --- |
+| reason `bytesBilledLimitExceeded` | `limit`, stage `limit`: the query would bill more than the connection's cap |
+| reason `quotaExceeded`, `rateLimitExceeded`, `jobRateLimitExceeded` | `busy` |
+| reason `timeout`, `stopped` | `limit`, stage `timeout` |
+| 401, 403 | `upstream`, stage `auth` |
+| 400, 404 | `upstream`, stage `query`; `detail` BigQuery's message, `position` from its `[line:column]` |
+| Token service refusal | `credential`, stage `auth`, `code` the OAuth `error`; an unreadable private key is stage `credential` |
+
+| BigQuery type | JSON |
+| --- | --- |
+| INT64 | number within ±(2^53 − 1), else text |
+| FLOAT64, BOOL | number, boolean |
+| NUMERIC, BIGNUMERIC, DATE, DATETIME, TIME, STRING, JSON, GEOGRAPHY | text |
+| TIMESTAMP | ISO-8601 UTC text |
+| ARRAY of scalars | list |
+| STRUCT | one column per field, `column.field`; a field holding a struct or array is its JSON text |
+| ARRAY of STRUCT, deeper values | JSON text, `null` over 2,048 characters |
+| BYTES | refused; cast it, such as `TO_BASE64(col)` |
 
 ## Query body
 

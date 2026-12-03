@@ -4,6 +4,7 @@
 //! credentials and status; see CONTRACT.md.
 
 pub mod audit;
+mod bigquery;
 mod cipher;
 pub mod credentials;
 pub mod datasources;

@@ -159,14 +159,14 @@ pub(crate) fn mysql_options(ep: &Endpoint, login: &Login) -> MySqlConnectOptions
     o.disable_statement_logging()
 }
 
-fn add_column(row: &mut Map<String, Value>, name: &str, value: Value) -> Result<()> {
+pub(crate) fn add_column(row: &mut Map<String, Value>, name: &str, value: Value) -> Result<()> {
     if row.insert(name.to_string(), value).is_some() {
         return Err(query_error(format!("Two columns are named \"{name}\"; give them different aliases")));
     }
     Ok(())
 }
 
-fn number(f: f64) -> Value {
+pub(crate) fn number(f: f64) -> Value {
     serde_json::Number::from_f64(f).map_or_else(|| Value::String(f.to_string()), Value::Number)
 }
 
@@ -253,7 +253,7 @@ fn mysql_value(row: &MySqlRow, i: usize, name: &str) -> Result<Value> {
 }
 
 /// Rows within the limits, counting bytes as they arrive.
-fn push_row(rows: &mut Vec<Value>, bytes: &mut usize, row: Map<String, Value>, limits: &RunLimits) -> Result<()> {
+pub(crate) fn push_row(rows: &mut Vec<Value>, bytes: &mut usize, row: Map<String, Value>, limits: &RunLimits) -> Result<()> {
     if rows.len() >= limits.max_rows {
         return Err(limit(format!("The statement returned more than {} rows", limits.max_rows)));
     }
@@ -441,6 +441,8 @@ pub(crate) struct CatalogRow {
 pub(crate) struct Catalog {
     pub default_schema: Option<String>,
     pub rows: Vec<CatalogRow>,
+    /// Set when the reader left something out before the row cap.
+    pub truncated: bool,
 }
 
 type RawRow = (String, String, String, Option<String>, Option<String>);
@@ -493,7 +495,7 @@ pub(crate) async fn catalog(pool: &Pool, waiting: &Arc<AtomicU32>, ep: &Endpoint
                 let result = async {
                     let default_schema: Option<String> = sqlx::query_scalar("SELECT current_schema()::text").fetch_one(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
                     let raw: Vec<RawRow> = sqlx::query_as(PG_CATALOG).bind(n).fetch_all(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
-                    Ok(Catalog { default_schema, rows: catalog_rows(raw) })
+                    Ok(Catalog { default_schema, rows: catalog_rows(raw), truncated: false })
                 }
                 .await;
                 let _ = tx.rollback().await;
@@ -510,7 +512,7 @@ pub(crate) async fn catalog(pool: &Pool, waiting: &Arc<AtomicU32>, ep: &Endpoint
                     let default_schema: Option<String> =
                         sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)").fetch_one(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
                     let raw: Vec<RawRow> = sqlx::query_as(MYSQL_CATALOG).bind(n).fetch_all(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
-                    Ok(Catalog { default_schema, rows: catalog_rows(raw) })
+                    Ok(Catalog { default_schema, rows: catalog_rows(raw), truncated: false })
                 }
                 .await;
                 let _ = tx.rollback().await;
@@ -542,7 +544,7 @@ pub(crate) async fn sqlite_catalog(path: &str, max_rows: usize, timeout: Duratio
     match tokio::time::timeout(timeout, &mut job).await {
         Ok(joined) => {
             let rows = joined.map_err(|_| Error::new(ErrorKind::Upstream, "SQLite stopped unexpectedly").at(Stage::Query))??;
-            Ok(Catalog { default_schema: Some("main".into()), rows })
+            Ok(Catalog { default_schema: Some("main".into()), rows, truncated: false })
         }
         Err(_) => {
             interrupt.interrupt();

@@ -227,17 +227,6 @@ async fn credential_connection_and_operation_against_a_fake_postgrest() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn bigquery_is_stored_but_not_run_or_tested() {
-    let store = Store::open_in_memory(&"k".repeat(44)).unwrap();
-    store.put_credential(T, "sa", &json!({ "kind": "SERVICE_ACCOUNT", "projectId": "p1", "clientEmail": "a@p1.example.com", "privateKey": SECRET }), &me()).unwrap();
-    let ds = store.create_datasource(T, &json!({ "name": "Ventas", "type": "BIGQUERY", "isActive": true, "target": "p1.sales", "credentialRef": "sa" }), &me()).unwrap();
-    let t = store.test_datasource(T, &ds.id, &me()).await.unwrap();
-    assert!(!t.testable && !t.success);
-    let e = store.run_operation(T, &ds.id, "x", &Value::Null, RunLimits::default(), &me()).await.unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Unsupported);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn concurrency_is_capped() {
     let store = Arc::new(Store::open_in_memory(&"k".repeat(44)).unwrap());
     let (port, _) = fake_postgrest().await;

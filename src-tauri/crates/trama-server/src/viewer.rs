@@ -1,5 +1,6 @@
 //! Pages and files of the web viewer. `index.html` answers `/`, `/<shareId>` and the
-//! viewer's own routes; other paths are files of the bundle or a plain 404.
+//! viewer's own routes; other paths are files of the bundle or a plain 404. With a public
+//! site (`TRAMA_SITE_DIR`), `/` is the site's page and its files answer after the bundle's.
 
 use crate::api::{page_shows_mapbox, S};
 use crate::error::ApiError;
@@ -34,9 +35,7 @@ fn set_policy(app: &App, res: &mut Response, mapbox: bool) {
     }
 }
 
-async fn index(app: &App, mapbox: bool) -> Response {
-    let Some(dir) = &app.config.static_dir else { return ApiError::not_found().into_response() };
-    let Ok(html) = tokio::fs::read(dir.join("index.html")).await else { return unknown_path() };
+fn page(app: &App, html: Vec<u8>, mapbox: bool) -> Response {
     let mut res = html.into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
@@ -45,7 +44,23 @@ async fn index(app: &App, mapbox: bool) -> Response {
     res
 }
 
-/// `/` and the viewer's client routes.
+async fn index(app: &App, mapbox: bool) -> Response {
+    let Some(dir) = &app.config.static_dir else { return ApiError::not_found().into_response() };
+    let Ok(html) = tokio::fs::read(dir.join("index.html")).await else { return unknown_path() };
+    page(app, html, mapbox)
+}
+
+/// `/`: the public site's page when there is one, the viewer's otherwise.
+pub async fn home(State(app): S) -> Response {
+    if let Some(dir) = &app.config.site_dir {
+        if let Ok(html) = tokio::fs::read(dir.join("index.html")).await {
+            return page(&app, html, false);
+        }
+    }
+    index(&app, false).await
+}
+
+/// The viewer's client routes.
 pub async fn app_page(State(app): S) -> Response {
     index(&app, false).await
 }
@@ -59,14 +74,18 @@ pub async fn share_page(State(app): S, Path(id): Path<String>, req: Request) -> 
     index(&app, mapbox).await
 }
 
-/// A file of the bundle, or a 404 that never reaches the filesystem for dotfiles, `..` or unusual characters.
+/// A file of the bundle or of the public site, or a 404 that never reaches the filesystem for dotfiles, `..` or unusual characters.
 pub async fn file(State(app): S, req: Request) -> Response {
     let Some(dir) = &app.config.static_dir else { return ApiError::not_found().into_response() };
     let Some(rel) = bundle_path(req.uri().path()) else { return unknown_path() };
-    let path = dir.join(rel);
-    if !tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
-        return unknown_path();
+    let mut found = None;
+    for path in [Some(dir), app.config.site_dir.as_ref()].into_iter().flatten().map(|d| d.join(rel)) {
+        if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
+            found = Some(path);
+            break;
+        }
     }
+    let Some(path) = found else { return unknown_path() };
     let mut res = ServeFile::new(path).oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
     if res.status() == StatusCode::NOT_FOUND {
         return unknown_path();

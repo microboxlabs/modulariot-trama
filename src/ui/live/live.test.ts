@@ -20,7 +20,9 @@ describe("stored operations for a query node", () => {
 
   it("offers only connections of the query's kind", async () => {
     const list = await simulatedServer({ fixtures: true }).listConnections();
-    expect(compatible(list, "SQL").every((c) => c.type !== "POSTGREST" && c.type !== "BIGQUERY")).toBe(true);
+    expect(compatible(list, "SQL").every((c) => c.type !== "POSTGREST")).toBe(true);
+    const bq = { ...list[0], type: "BIGQUERY" as const };
+    expect(compatible([bq], "SQL")).toEqual([bq]);
     expect(compatible(list, "HTTP_GET").map((c) => c.type)).toEqual(expect.arrayContaining(["POSTGREST"]));
   });
 });

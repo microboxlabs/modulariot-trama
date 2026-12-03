@@ -4,7 +4,9 @@
 !pnpm-workspace.yaml
 !tsconfig.json
 !vite.viewer.config.ts
+!vite.site.config.ts
 !viewer/
+!site/
 !src/
 !src-tauri/
 src-tauri/target/

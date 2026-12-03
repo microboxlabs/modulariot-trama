@@ -129,6 +129,10 @@ impl DashboardClient {
         self.store.concurrency(&self.tenant, id)
     }
 
+    pub fn min_refresh_seconds(&self, id: &str) -> u64 {
+        self.store.min_refresh_seconds(&self.tenant, id)
+    }
+
     pub async fn close_pools(&self) {
         self.store.close_pools().await;
     }

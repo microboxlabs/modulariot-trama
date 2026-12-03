@@ -58,7 +58,8 @@ export function locationFrom(type: ConnectionType, values: Fields): { target?: s
     if (value === null) return rangeMessage(f);
     settings[f.key] = value;
   }
-  return type.fields.some((f) => f.key !== "target") ? { settings } : { target };
+  if (!type.fields.some((f) => f.key !== "target")) return { target };
+  return target === undefined ? { settings } : { target, settings };
 }
 
 function FieldInput({ field, value, onChange }: { field: TypeField; value: string; onChange: (v: string) => void }) {
@@ -197,6 +198,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
 
   const main = type.fields.filter((f) => !f.section);
   const pool = type.fields.filter((f) => f.section === "pool");
+  const cost = type.fields.filter((f) => f.section === "cost");
   const field = (f: TypeField) =>
     f.key === "caCert" && !verifiesCertificate(values.tls) ? null : (
       <label key={f.key} className={`conn-field f-${f.key}`}>
@@ -251,6 +253,13 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
           <summary>Avanzado · Pool de conexiones</summary>
           <p className="conn-hint">Trama abre conexiones a esta base cuando una consulta las necesita y las reutiliza. Estos valores limitan cuántas abre y cuánto tiempo las mantiene.</p>
           <div className="field-grid">{pool.map(field)}</div>
+        </details>
+      )}
+
+      {cost.length > 0 && (
+        <details className="conn-advanced">
+          <summary>Avanzado · Costo</summary>
+          <div className="field-grid">{cost.map(field)}</div>
         </details>
       )}
 
@@ -314,7 +323,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
         <button type="submit" className="primary small" disabled={busy || !name.trim()}>
           {busy ? "Guardando…" : "Guardar"}
         </button>
-        <button type="button" className="secondary small" onClick={tryIt} aria-busy={testing} disabled={busy || type.id === "BIGQUERY"}>
+        <button type="button" className="secondary small" onClick={tryIt} aria-busy={testing} disabled={busy}>
           Probar
         </button>
         <button type="button" className="secondary small" onClick={() => onDone()} disabled={busy}>

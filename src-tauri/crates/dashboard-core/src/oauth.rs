@@ -1,5 +1,5 @@
 //! OAuth 2.0 client credentials (RFC 6749 §4.4) with the `oauth2` crate.
-//! Tokens are cached in memory only, keyed by credential and its version.
+//! Tokens, these and BigQuery's, are cached in memory only, keyed by credential and its version.
 
 use crate::error::{Error, ErrorKind, Result, Stage};
 use oauth2::basic::BasicClient;
@@ -35,6 +35,11 @@ impl TokenCache {
 
     /// A cached token for `key` at `version`, or a new one from the token URL.
     pub async fn token(&self, http: &reqwest::Client, key: &str, version: &str, req: &Request<'_>, timeout: Duration) -> Result<String> {
+        self.cached(key, version, fetch(http, req, timeout)).await
+    }
+
+    /// A cached token for `key` at `version`, or the one `fetch` gets: the token and its lifetime.
+    pub async fn cached(&self, key: &str, version: &str, fetch: impl std::future::Future<Output = Result<(String, Option<Duration>)>>) -> Result<String> {
         {
             let cache = self.0.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(c) = cache.get(key) {
@@ -43,7 +48,7 @@ impl TokenCache {
                 }
             }
         }
-        let (token, lifetime) = fetch(http, req, timeout).await?;
+        let (token, lifetime) = fetch.await?;
         let expires = Instant::now() + lifetime.unwrap_or(DEFAULT_LIFETIME);
         self.0.lock().unwrap_or_else(|p| p.into_inner()).insert(key.into(), Cached { token: token.clone(), version: version.into(), expires });
         Ok(token)

@@ -54,6 +54,8 @@ describe("locationFrom", () => {
     expect(locationFrom(typeOf("POSTGRESQL"), { host: "h", port: "99999", database: "v" })).toMatch("puerto");
     expect(locationFrom(typeOf("MYSQL"), { host: "h", port: "3306" })).toEqual({ settings: { host: "h", port: 3306 } });
     expect(locationFrom(typeOf("POSTGREST"), { target: "https://d.example/rest" })).toEqual({ target: "https://d.example/rest" });
+    expect(locationFrom(typeOf("BIGQUERY"), { target: "acme-project.sales", maxBytesBilledGb: "5" })).toEqual({ target: "acme-project.sales", settings: { maxBytesBilledGb: 5 } });
+    expect(locationFrom(typeOf("BIGQUERY"), { target: "acme-project.sales", maxBytesBilledGb: "500" })).toMatch("va de 1 a 100");
     expect(datasourceBody({ name: "x", type: "SQLITE", settings: { path: "/a.db" }, credential: { mode: "none" } })).toEqual({ name: "x", type: "SQLITE", isActive: true, settings: { path: "/a.db" } });
   });
 });
