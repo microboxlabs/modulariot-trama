@@ -48,7 +48,7 @@ jobs:
 
   installer:
     name: Installer (Windows, unsigned)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows-installer')
     runs-on: windows-latest
     timeout-minutes: 90
     env:
