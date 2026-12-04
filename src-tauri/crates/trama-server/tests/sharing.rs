@@ -554,8 +554,6 @@ async fn rejects_connections_that_cannot_be_shared() {
     let mut ca = pg();
     ca["connection"]["settings"]["caCert"] = "/etc/ssl/ca.pem".into();
     assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![ca], vec![cred()])).await), "ca_cert_not_publishable");
-    let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "p.d", "credentialRef": "cred-pg" } });
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![bq], vec![json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } })])).await), "connection_type_not_publishable");
     let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
     let public_map = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.public-0123456789" } });
     let refused = try_publish(publish(board("select 1 as v", true), vec![pg(), mapbox], vec![cred(), public_map])).await;
@@ -756,6 +754,59 @@ async fn the_viewer_shell_answers_only_its_own_paths() {
     assert!(!probe.is_empty() && probe.iter().all(|l| l.contains("DEBUG")), "{probe:?}");
     let page = lines("/auth/signed-out");
     assert!(!page.is_empty() && page.iter().all(|l| l.contains("INFO")), "{page:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_public_site_answers_the_root_next_to_the_viewer() {
+    let dir = temp("site");
+    let (viewer_dir, site_dir) = (dir.join("viewer"), dir.join("site-out"));
+    std::fs::create_dir_all(viewer_dir.join("assets")).unwrap();
+    std::fs::create_dir_all(site_dir.join("site/media")).unwrap();
+    for (name, body) in [("index.html", "<!doctype html><title>Visor</title>"), ("assets/app-1.js", "console.log('visor')")] {
+        std::fs::write(viewer_dir.join(name), body).unwrap();
+    }
+    for (name, body) in [("index.html", "<!doctype html><title>Sitio</title>"), ("robots.txt", "User-agent: *\n"), ("site/app-1.css", "body{}"), ("site/media/clip.mp4", "0123456789"), ("assets/app-1.js", "console.log('sitio')")] {
+        if let Some(parent) = site_dir.join(name).parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(site_dir.join(name), body).unwrap();
+    }
+    let site = site_dir.clone();
+    let running = server_with(&dir, true, |c| {
+        c.static_dir = Some(viewer_dir);
+        c.site_dir = Some(site);
+    })
+    .await;
+    let c = Client::new(&running);
+    let get = |path: &str| c.http.get(format!("{}{path}", c.base)).send();
+
+    let home = get("/").await.unwrap();
+    assert_eq!(home.status(), StatusCode::OK);
+    let h = home.headers();
+    assert_eq!((h["content-type"].to_str().unwrap(), h["cache-control"].to_str().unwrap()), ("text/html; charset=utf-8", "no-cache"));
+    assert!(h["content-security-policy"].to_str().unwrap().contains("script-src 'self'"));
+    assert!(home.text().await.unwrap().contains("Sitio"));
+
+    for path in ["/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out"] {
+        assert!(get(path).await.unwrap().text().await.unwrap().contains("Visor"), "{path}");
+    }
+    for (path, kind, body) in [("/robots.txt", "text/plain", "User-agent"), ("/site/app-1.css", "text/css", "body{}"), ("/site/media/clip.mp4", "video/mp4", "0123456789"), ("/assets/app-1.js", "text/javascript", "visor")] {
+        let res = get(path).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        assert!(res.headers()["content-type"].to_str().unwrap().starts_with(kind), "{path}: {:?}", res.headers()["content-type"]);
+        assert!(res.text().await.unwrap().contains(body), "{path}");
+    }
+    let part = c.http.get(format!("{}/site/media/clip.mp4", c.base)).header("range", "bytes=2-5").send().await.unwrap();
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.text().await.unwrap(), "2345");
+    for path in ["/site/missing.css", "/site/", "/site/.env"] {
+        assert_eq!(get(path).await.unwrap().status(), StatusCode::NOT_FOUND, "{path}");
+    }
+
+    std::fs::remove_file(site_dir.join("index.html")).unwrap();
+    assert!(get("/").await.unwrap().text().await.unwrap().contains("Visor"), "without a site page the viewer answers /");
+    running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1642,4 +1693,21 @@ async fn the_plan_limits_shared_boards_and_invited_readers() {
     assert!(plan_calls >= 3, "{plan_calls}");
     running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publishes_a_board_on_a_bigquery_connection() {
+    let dir = temp("bigquery");
+    let running = server(&dir, true).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("owner-bq", Some("ownerbq@example.com"), Some("org-a"));
+    let bq = json!({ "id": "c-pg", "connection": { "name": "BQ", "type": "BIGQUERY", "isActive": true, "target": "acme-project.sales", "settings": { "maxBytesBilledGb": 2 }, "credentialRef": "cred-pg" } });
+    let bearer = json!({ "ref": "cred-pg", "credential": { "kind": "BEARER", "token": SECRET } });
+    let (status, body) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![bq], vec![bearer])).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let mut other = board("select 1 as v", false);
+    other["id"] = "b_otra".into();
+    let (status, body) = c.post("/api/shares", Some(&owner), publish(other, vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_connection")), "a published connection keeps its type: {body}");
 }

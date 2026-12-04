@@ -11,6 +11,7 @@ describe("registry mirror", () => {
       credentials: t.credentials,
       credentialRequired: t.credentialRequired,
       operation: t.operation,
+      minRefreshSeconds: t.minRefreshSeconds,
       fields: t.fields.map((f) => ({ key: f.key, type: f.type, required: f.required, default: f.default, choices: f.choices, min: f.min, max: f.max, section: f.section })),
     }));
     const theirs = snapshot.types.map((t) => ({
@@ -19,6 +20,7 @@ describe("registry mirror", () => {
       credentials: t.credentials,
       credentialRequired: t.credentialRequired,
       operation: "operation" in t ? t.operation : undefined,
+      minRefreshSeconds: "minRefreshSeconds" in t ? t.minRefreshSeconds : undefined,
       fields: t.fields.map((f) => ({
         key: f.key,
         type: f.type,

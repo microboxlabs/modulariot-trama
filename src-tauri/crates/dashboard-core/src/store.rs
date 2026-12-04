@@ -3,6 +3,7 @@
 //! by `migrate` on open.
 
 use crate::audit::{self, Actor, Event, EventKind, Health, Outcome, Subject};
+use crate::bigquery::{self, BigQuery};
 use crate::cipher::{Cipher, VERSION};
 use crate::credentials::{self, CredentialInput, CredentialKind, CredentialSummary, Resolved};
 use crate::datasources::{self, normalize_settings, DataSource, DataSourceKind};
@@ -84,6 +85,7 @@ pub struct Store {
     schema_caps: Caps,
     pools: Pools,
     policy: Option<AddressPolicy>,
+    bigquery: BigQuery,
 }
 
 pub const SCHEMA_TTL: Duration = Duration::from_secs(600);
@@ -212,6 +214,7 @@ impl Store {
             schema_caps: Caps::default(),
             pools: Pools::default(),
             policy: None,
+            bigquery: BigQuery::default(),
         })
     }
 
@@ -256,6 +259,11 @@ impl Store {
             check_host(policy, &host, port, timeout).await?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_bigquery_endpoints(&mut self, api: &str, token: &str) {
+        self.bigquery.endpoints = bigquery::Endpoints { api: api.into(), token: token.into() };
     }
 
     pub fn set_test_timeout(&mut self, timeout: Duration) {
@@ -597,6 +605,12 @@ impl Store {
                 let answer = op.rows.as_deref().map_or(run::Answer::Rows, |r| run::Answer::Shaped(Some(r)));
                 run::execute(&self.http, url, &declared, &auth, limits, answer).await
             }
+            DataSourceKind::Bigquery => {
+                let Some((op, parameters)) = op else {
+                    return Err(Error::invalid("A BigQuery check goes through test_bigquery"));
+                };
+                self.run_bigquery(tenant, ds, cred, op, parameters, limits).await
+            }
             DataSourceKind::Sqlite => {
                 let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
                 let st = match op {
@@ -622,6 +636,52 @@ impl Store {
         }
     }
 
+    /// BigQuery's project, dataset and token for `ds`. A service-account token is cached unless `draft`.
+    async fn bigquery_target(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> Result<bigquery::Target> {
+        let config = |m: &str| Error::invalid(m).at(Stage::Config);
+        let (named, dataset) = datasources::parse_bigquery_target(&ds.target).ok_or_else(|| config("The connection's dataset is not project.dataset or dataset"))?;
+        let (project, token) = match cred {
+            Some((r, CredentialInput::ServiceAccount { project_id, client_email, private_key })) => {
+                let grant = bigquery::grant(&self.http, &self.bigquery.endpoints.token, bigquery::ServiceAccount { client_email, private_key }, self.test_timeout);
+                let token = if draft {
+                    grant.await?.0
+                } else {
+                    let version = bigquery::key_version(client_email, private_key);
+                    self.tokens.cached(&context(tenant, r), &version, grant).await?
+                };
+                (named.unwrap_or(project_id).to_string(), token)
+            }
+            Some((_, CredentialInput::Bearer { token })) => {
+                let project = named.ok_or_else(|| config("With a bearer token the connection names its project: write project.dataset"))?;
+                (project.to_string(), token.clone())
+            }
+            _ => return Err(Error::new(ErrorKind::Credential, "A BigQuery connection needs a service account or bearer token credential").at(Stage::Credential)),
+        };
+        if datasources::parse_bigquery_target(&format!("{project}.{dataset}")).is_none() {
+            return Err(config("The service account's project id is not a BigQuery project id"));
+        }
+        let key = format!("{tenant}\n{}\n{}", ds.id, ds.updated_at);
+        Ok(bigquery::Target { project, dataset: dataset.into(), token, cap_bytes: ds.bytes_billed_cap(), key })
+    }
+
+    async fn run_bigquery(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: &OperationInput, parameters: &Value, limits: RunLimits) -> Result<QueryResult> {
+        let params = operations::resolve_values(op, parameters)?.into_iter().map(|(p, v)| (p.name.clone(), p.kind, v)).collect();
+        let st = bigquery::Named { text: op.statement.clone().unwrap_or_default(), params };
+        let target = self.bigquery_target(tenant, ds, cred, false).await?;
+        self.bigquery.run(&self.http, &target, &st, &limits).await
+    }
+
+    async fn test_bigquery(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> ConnectionTest {
+        let tested = async {
+            let target = self.bigquery_target(tenant, ds, cred, draft).await?;
+            self.bigquery.test(&self.http, &target, self.test_timeout).await
+        };
+        match tested.await {
+            Ok(()) => ConnectionTest::passed("BigQuery answered"),
+            Err(e) => ConnectionTest::failed(&e),
+        }
+    }
+
     /// A pool whose server refused it or could not be reached opens fresh connections next time.
     fn forget_pool_after(&self, tenant: &str, id: &str, waiting: &Arc<AtomicU32>, error: Option<&Error>) {
         if error.is_some_and(|e| matches!(e.stage, Some(Stage::Dns | Stage::Tcp | Stage::Tls | Stage::Auth | Stage::Config))) {
@@ -634,11 +694,22 @@ impl Store {
         self.pools.state(tenant, id)
     }
 
-    /// Runs the connection takes at once: its pool size, or `DEFAULT_CONCURRENCY`.
+    /// Runs the connection takes at once: its pool size, BigQuery's fixed number, or `DEFAULT_CONCURRENCY`.
     pub fn concurrency(&self, tenant: &str, id: &str) -> usize {
         match self.get_datasource(tenant, id) {
             Ok(Some(ds)) if ds.pooled() => ds.pool_settings().max as usize,
+            Ok(Some(ds)) if ds.kind == DataSourceKind::Bigquery => bigquery::CONCURRENCY,
             _ => DEFAULT_CONCURRENCY,
+        }
+    }
+
+    /// The shortest refresh interval of a board query on the connection, by its type; 0 when the type sets none.
+    /// When the connection cannot be read, the longest minimum of any type.
+    pub fn min_refresh_seconds(&self, tenant: &str, id: &str) -> u64 {
+        match self.get_datasource(tenant, id) {
+            Ok(Some(ds)) => ds.kind.spec().min_refresh_seconds.map_or(0, u64::from),
+            Ok(None) => 0,
+            Err(_) => registry::longest_min_refresh_seconds(),
         }
     }
 
@@ -693,6 +764,9 @@ impl Store {
     }
 
     async fn check(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> ConnectionTest {
+        if ds.kind == DataSourceKind::Bigquery {
+            return self.test_bigquery(tenant, ds, cred, draft).await;
+        }
         if let Some((_, CredentialInput::ServiceAccount { .. } | CredentialInput::SshKey { .. })) = cred {
             return ConnectionTest::not_testable("This kind of credential needs a client this connection type does not use");
         }
@@ -994,20 +1068,7 @@ impl Store {
                 return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
             }
             self.check_reach(&ds, None, schema::SCHEMA_TIMEOUT).await?;
-            let rows = schema::rows_wanted(caps);
-            let catalog = if ds.kind == DataSourceKind::Sqlite {
-                let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
-                sql::sqlite_catalog(path, rows, schema::SCHEMA_TIMEOUT).await?
-            } else {
-                let cred = self.credential_for(tenant, &ds)?;
-                let engine = Self::engine(ds.kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", ds.kind.spec().label)))?;
-                let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
-                let (username, password) = Self::login(cred.as_ref().map(|(_, c)| c))?;
-                let (pool, waiting) = self.pools.checkout(tenant, &ds.id, engine, &ep, &Login { username: &username, password: &password }, &ds.pool_settings())?;
-                let catalog = sql::catalog(&pool, &waiting, &ep, &password, rows, schema::SCHEMA_TIMEOUT).await;
-                self.forget_pool_after(tenant, &ds.id, &waiting, catalog.as_ref().err());
-                catalog?
-            };
+            let catalog = self.read_catalog(tenant, &ds, schema::rows_wanted(caps)).await?;
             Ok(Arc::new(schema::build(catalog, caps)))
         }
         .await;
@@ -1015,6 +1076,28 @@ impl Store {
         let s = result?;
         self.schemas.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, (Instant::now(), s.clone()));
         Ok(s)
+    }
+}
+
+impl Store {
+    /// Up to `rows` catalog rows of a SQL connection.
+    async fn read_catalog(&self, tenant: &str, ds: &DataSource, rows: usize) -> Result<sql::Catalog> {
+        if ds.kind == DataSourceKind::Sqlite {
+            let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
+            return sql::sqlite_catalog(path, rows, schema::SCHEMA_TIMEOUT).await;
+        }
+        let cred = self.credential_for(tenant, ds)?;
+        if ds.kind == DataSourceKind::Bigquery {
+            let target = self.bigquery_target(tenant, ds, cred.as_ref(), false).await?;
+            return self.bigquery.catalog(&self.http, &target, rows, schema::SCHEMA_TIMEOUT).await;
+        }
+        let engine = Self::engine(ds.kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", ds.kind.spec().label)))?;
+        let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
+        let (username, password) = Self::login(cred.as_ref().map(|(_, c)| c))?;
+        let (pool, waiting) = self.pools.checkout(tenant, &ds.id, engine, &ep, &Login { username: &username, password: &password }, &ds.pool_settings())?;
+        let catalog = sql::catalog(&pool, &waiting, &ep, &password, rows, schema::SCHEMA_TIMEOUT).await;
+        self.forget_pool_after(tenant, &ds.id, &waiting, catalog.as_ref().err());
+        catalog
     }
 }
 

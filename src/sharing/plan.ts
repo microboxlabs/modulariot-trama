@@ -29,7 +29,7 @@ export interface PublishPlan {
   ready: boolean;
 }
 
-const SHAREABLE: ReadonlySet<DataSourceKind> = new Set(["POSTGREST", "POSTGRESQL", "MYSQL", "MARIADB"]);
+const SHAREABLE: ReadonlySet<DataSourceKind> = new Set(["POSTGREST", "POSTGRESQL", "MYSQL", "MARIADB", "BIGQUERY"]);
 const PICK_ANOTHER = "Elige otra conexión para sus consultas.";
 
 function ipv4(host: string): number[] | null {
@@ -77,7 +77,7 @@ const PLATFORM_FIX = "Quita sus consultas de la pizarra o pásalas a otra conexi
 function problemOf(c: Connection, allow: readonly string[]): Problem | undefined {
   if (c.type === "MODULARIOT") return { reason: "Usa datos de tu sesión de ModularIoT; aún no se puede publicar.", fix: PLATFORM_FIX };
   if (c.type === "SQLITE") return { reason: "Es un archivo SQLite de este equipo; el servidor no lo puede abrir.", fix: PICK_ANOTHER };
-  if (!SHAREABLE.has(c.type)) return { reason: `Las conexiones ${c.type === "BIGQUERY" ? "BigQuery" : c.type} todavía no se pueden compartir.`, fix: PICK_ANOTHER };
+  if (!SHAREABLE.has(c.type)) return { reason: `Las conexiones ${c.type} todavía no se pueden compartir.`, fix: PICK_ANOTHER };
   if (c.settings?.caCert) return { reason: "Usa un certificado guardado en este equipo.", fix: "Quita el certificado en Ajustes › Conexiones, o elige otra conexión." };
   const host = hostOf(c);
   if (host && privateHost(host, allow)) return { reason: `${host} es una dirección de este equipo o de una red privada; el servidor no la alcanza.`, fix: "Usa una conexión con una dirección pública, o elige otra conexión." };

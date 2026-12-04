@@ -185,8 +185,9 @@ Rules, checked before anything is stored:
 | A connection's `credentialRef` is not among the credentials sent | `credential_not_listed` |
 | A connection no query uses | `connection_unused` |
 | `SQLITE` | `sqlite_not_publishable` |
-| `MAPBOX`, `BIGQUERY` or any type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB` | `connection_type_not_publishable` |
+| `MAPBOX` or any type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB`, `BIGQUERY` | `connection_type_not_publishable` |
 | `settings.caCert` set | `ca_cert_not_publishable` |
+| A connection id this owner already published with another type | `invalid_connection` |
 | The host (database `host`, PostgREST `target`, OAuth2 `tokenUrl`) resolves to a loopback, private, link-local, CGNAT, multicast or documentation address outside `TRAMA_ALLOW_NETWORKS` | `private_address` |
 | The host does not resolve within 5 s | `host_unresolvable` |
 | Body fails the dashboard rules | `invalid_connection`, `invalid_credential` |
@@ -372,7 +373,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 | Path in `TRAMA_DATA_DIR` | Content |
 | --- | --- |
 | `connections.db` | Dashboard store: uploaded connections and credentials (AES-256-GCM), keyed by owner scope. |
-| `sharing.db` | `shares`, `share_versions`, `share_version_connections`, `share_version_assets`, `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`. |
+| `sharing.db` | `shares`, `share_versions`, `share_version_connections`, `share_version_assets`, `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`. |
 | `files/assets/<scope hash>/<name>` | Images. |
 | `files/thumbnails/<shareId>/<version>.<ext>` | Thumbnails. |
 
@@ -427,6 +428,34 @@ A publish retried after a lost answer gets `409`. Check `GET /downloads/latest.j
 | `audit.jsonl` | One JSON line per `upload`, `publish`, `promote` and refused token (`denied`), with the client address |
 
 **Trust.** The server does not hold the updater key. Installed apps install an update only when the archive's minisign signature (`.sig`, in `latest.json`) verifies against the public key built into the app. A leaked release token can publish files and change `latest.json`, but installed apps refuse an unsigned or wrongly signed update. A first download of the DMG is protected only by Apple's Developer ID signature and notarization, which macOS checks when the app opens. Rotate a leaked token by replacing the file and restarting; check `audit.jsonl` and `GET /api/admin/downloads` for what it published.
+
+## Beta requests
+
+The public site's form for beta access. Routed only when `TRAMA_SITE_DIR` is set; otherwise `404 not_found`. Not part of the sharing contract snapshot.
+
+| Method and path | Auth | Success |
+| --- | --- | --- |
+| `POST /api/beta-requests` | none | `202 {"status":"received"}`. Body `{"email","name","company"?,"use"?,"website"?}`. |
+
+| Rule | Value |
+| --- | --- |
+| `email` | Trimmed and lowercased; at most 254 characters; one `@`; a local part and a domain with a dot; no spaces or control characters |
+| `name` | 1 to 120 characters after trimming; no control characters |
+| `company` | At most 160 characters; no control characters |
+| `use` | At most 1000 characters; line breaks allowed |
+| `website` | Honeypot: when not empty, the answer is `202` and nothing is stored or sent |
+| Repeats | An email that already asked gets the same `202`; no new row, no new mail |
+| Errors | `400 invalid_request` for an invalid field; `429 rate_limited` |
+| Rate | 5 valid requests per hour per client address, besides `TRAMA_RATE_PER_IP` |
+
+Requests are stored in `sharing.db`, table `beta_requests`, without the client address. When `TRAMA_RESEND_API_KEY` and `TRAMA_MAIL_FROM` are set, a new request sends two mails through `POST {TRAMA_RESEND_URL}/emails`:
+
+| Mail | To | Recorded in |
+| --- | --- | --- |
+| `Solicitud de beta de Trama`, reply-to the requester | `TRAMA_BETA_NOTIFY_TO` (skipped when empty) | `notified_at` |
+| `Recibimos tu solicitud de acceso a Trama` | The requester | `confirmed_at` |
+
+A mail that Resend does not accept adds one to `attempts`. Every 5 minutes the server sends again the missing mails of rows with fewer than 5 attempts, including rows stored while mail was off.
 
 ## Platform changes required
 

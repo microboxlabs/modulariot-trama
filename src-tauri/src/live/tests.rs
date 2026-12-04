@@ -26,6 +26,10 @@ impl Source for Direct {
     fn concurrency(&self, connection_id: &str) -> usize {
         self.0.client("local").unwrap().concurrency(connection_id)
     }
+
+    fn min_interval(&self, connection_id: &str) -> u64 {
+        self.0.client("local").unwrap().min_refresh_seconds(connection_id)
+    }
 }
 
 #[derive(Default)]
@@ -132,6 +136,32 @@ async fn a_new_interval_is_sent_with_the_next_run_moved() {
     poller.watch(every(300)).unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(sink.len(), mark, "an unchanged request sends nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bigquery_queries_refresh_at_most_every_five_minutes() {
+    let dir = temp("bigquery-floor");
+    let state = store(&dir);
+    let client = state.client("local").unwrap();
+    let input = SaveInput {
+        id: None,
+        name: "Ventas".into(),
+        kind: "BIGQUERY".into(),
+        description: None,
+        is_active: true,
+        target: Some("acme-project.sales".into()),
+        settings: None,
+        credential: CredentialChange::Pending,
+    };
+    let conn = connections::save(&client, &state.local.guard(), input, &Actor::person()).unwrap().datasource.id;
+    let poller = Poller::new(tokio::runtime::Handle::current(), Arc::new(Direct(state.clone())), Arc::new(Collect::default()), Cache::new(dir.join("cache"), 1 << 20, 10), 10);
+    let every = |key: &str, s: u64| {
+        let mut r = watch_query(key, &sql(&conn, "select 1"), true, true);
+        r.queries.iter_mut().for_each(|q| q.every_seconds = s);
+        r
+    };
+    assert_eq!(poller.watch(every("k30", 30)).unwrap()[0].every_seconds, 300);
+    assert_eq!(poller.watch(every("k900", 900)).unwrap()[0].every_seconds, 900);
 }
 
 #[tokio::test(flavor = "multi_thread")]

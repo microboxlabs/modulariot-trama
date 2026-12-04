@@ -44,6 +44,10 @@ impl<R: Runtime> Source for AppSource<R> {
         self.0.try_state::<Dashboard>().and_then(|d| d.client(LOCAL).ok()).map_or(dashboard_core::DEFAULT_CONCURRENCY, |c| c.concurrency(connection_id))
     }
 
+    fn min_interval(&self, connection_id: &str) -> u64 {
+        self.0.try_state::<Dashboard>().and_then(|d| d.client(LOCAL).ok()).map_or_else(dashboard_core::registry::longest_min_refresh_seconds, |c| c.min_refresh_seconds(connection_id))
+    }
+
     fn scope(&self, connection_id: &str) -> Scope {
         if connection_id != CONNECTION_ID {
             return Scope::Shared;

@@ -64,7 +64,7 @@ fn params_schema() -> Value {
     json!({
         "type": "array",
         "maxItems": 100,
-        "description": "Declared parameters in binding order ($1, $2… for PostgreSQL; ? for MySQL, MariaDB and SQLite; query parameters for HTTP_GET), each with the value the board binds.",
+        "description": "Declared parameters in binding order ($1, $2… for PostgreSQL; ? for MySQL, MariaDB and SQLite; @name for BigQuery; query parameters for HTTP_GET), each with the value the board binds.",
         "items": {
             "type": "object",
             "properties": {
@@ -233,7 +233,7 @@ fn op_schema() -> Value {
                     "rows": rows,
                     "paging": paging,
                     "parameters": params_schema(),
-                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30." },
+                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "Refresh interval. Default 30. BigQuery connections run at most every 300 seconds." },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120, "description": "Time limit of one run. Default 20; raise it for heavy aggregations." },
                     "title": { "type": "string", "description": "Name shown on the query node, at most 200 characters." },
                     "paused": { "type": "boolean", "description": "Default false." }
@@ -253,7 +253,7 @@ fn op_schema() -> Value {
                     "rows": rows,
                     "paging": paging,
                     "parameters": params_schema(),
-                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400 },
+                    "everySeconds": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "BigQuery connections run at most every 300 seconds." },
                     "timeoutSeconds": { "type": "integer", "minimum": 5, "maximum": 120 },
                     "title": { "type": "string" },
                     "paused": { "type": "boolean" }
@@ -462,10 +462,10 @@ pub fn all() -> Vec<Tool> {
                 "properties": {
                     "name": { "type": "string", "description": "Display name, for example \"Flota\"." },
                     "type": { "enum": ["POSTGREST", "POSTGRESQL", "MYSQL", "MARIADB", "BIGQUERY"], "description": "See connection_types." },
-                    "target": { "type": "string", "description": "POSTGREST: https base URL without user:password@ or query string. BIGQUERY: project.dataset. Not used by database types." },
+                    "target": { "type": "string", "description": "POSTGREST: https base URL without user:password@ or query string. BIGQUERY: project.dataset, or dataset when a service account names the project. Not used by database types." },
                     "settings": {
                         "type": "object",
-                        "description": "Database types: host, port (default 5432 or 3306), database (required for POSTGRESQL), tls and caCert. tls is the engine's mode: POSTGRESQL disable, allow, prefer, require, verify-ca or verify-full (default); MYSQL and MARIADB disabled, preferred, required, verify-ca or verify-identity (default). disable, allow, prefer, disabled and preferred can send the password unencrypted to a remote host. caCert is an absolute path to a PEM file of CA certificates for the verify modes. Pool: poolMaxConnections (1 to 16, default 2) connections at most, which is also how many board queries run at once on it; poolAcquireSeconds (1 to 120, default 10) wait for a free connection; poolIdleSeconds (10 to 3600, default 60) close an unused connection; poolLifetimeSeconds (60 to 86400, default 1800) replace a connection. Keep the defaults unless the person asks; raise poolMaxConnections only for a server that allows it.",
+                        "description": "Database types: host, port (default 5432 or 3306), database (required for POSTGRESQL), tls and caCert. tls is the engine's mode: POSTGRESQL disable, allow, prefer, require, verify-ca or verify-full (default); MYSQL and MARIADB disabled, preferred, required, verify-ca or verify-identity (default). disable, allow, prefer, disabled and preferred can send the password unencrypted to a remote host. caCert is an absolute path to a PEM file of CA certificates for the verify modes. Pool: poolMaxConnections (1 to 16, default 2) connections at most, which is also how many board queries run at once on it; poolAcquireSeconds (1 to 120, default 10) wait for a free connection; poolIdleSeconds (10 to 3600, default 60) close an unused connection; poolLifetimeSeconds (60 to 86400, default 1800) replace a connection. Keep the defaults unless the person asks; raise poolMaxConnections only for a server that allows it. BIGQUERY: maxBytesBilledGb (1 to 100, default 1), the most one run may bill.",
                         "properties": {
                             "host": { "type": "string" },
                             "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
@@ -475,7 +475,8 @@ pub fn all() -> Vec<Tool> {
                             "poolMaxConnections": { "type": "integer", "minimum": 1, "maximum": 16 },
                             "poolAcquireSeconds": { "type": "integer", "minimum": 1, "maximum": 120 },
                             "poolIdleSeconds": { "type": "integer", "minimum": 10, "maximum": 3600 },
-                            "poolLifetimeSeconds": { "type": "integer", "minimum": 60, "maximum": 86400 }
+                            "poolLifetimeSeconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
+                            "maxBytesBilledGb": { "type": "integer", "minimum": 1, "maximum": 100 }
                         },
                         "additionalProperties": false
                     },
@@ -512,7 +513,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "operation_save",
-            "Create or replace a read-only operation under a connection. POSTGREST connections take HTTP_GET with a path; POSTGRESQL, MYSQL, MARIADB and SQLITE take SQL with one statement whose parameters bind in declaration order ($1, $2 for PostgreSQL; ? for MySQL, MariaDB and SQLite). Without id it is created with a new id. The request uses the connection's stored credential; no argument takes a secret.",
+            "Create or replace a read-only operation under a connection. POSTGREST connections take HTTP_GET with a path; POSTGRESQL, MYSQL, MARIADB, SQLITE and BIGQUERY take SQL with one statement whose parameters bind in declaration order ($1, $2 for PostgreSQL; ? for MySQL, MariaDB and SQLite) or by name (@name for BigQuery). Without id it is created with a new id. The request uses the connection's stored credential; no argument takes a secret.",
             json!({
                 "type": "object",
                 "properties": {
@@ -592,7 +593,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "connection_schema",
-            "List the schemas, tables, views and columns (with types) of a SQL connection, read-only. Call it before writing SQL for a connection. Filter with schema and table (case-insensitive substrings). Answers hold at most 300 tables and 3,000 columns; truncated says when some were left out. Cached for 10 minutes; refresh reads it again.",
+            "List the schemas, tables, views and columns (with types) of a SQL connection, read-only. Call it before writing SQL for a connection. Filter with schema and table (case-insensitive substrings). BigQuery lists the connection's dataset and the project's other datasets as schemas. Answers hold at most 300 tables and 3,000 columns; truncated says when some were left out. Cached for 10 minutes; refresh reads it again.",
             json!({
                 "type": "object",
                 "properties": {
