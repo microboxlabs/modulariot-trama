@@ -322,7 +322,7 @@ describe("window after sign-in", () => {
     await mount(client);
     await flush();
     expect(button("Contratar Pro")).toBeDefined();
-    expect(calls.some((c) => c.endsWith("/checkout"))).toBe(false);
+    expect(calls.some((c) => c.endsWith("/checkout-sessions"))).toBe(false);
     expect(opened).not.toHaveBeenCalled();
   });
 });

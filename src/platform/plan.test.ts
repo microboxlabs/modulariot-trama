@@ -85,18 +85,19 @@ describe("plan api", () => {
     expect(await readPlan(fakeClient({ [`GET ${ORG}/plan`]: () => { throw new TypeError("offline"); } }).client, "norte")).toBeNull();
   });
 
-  it("checks out an offer and answers the payment address", async () => {
-    const { client, calls } = fakeClient({ [`POST ${ORG}/checkout`]: { status: 200, body: { url: "https://pay.example.com/abc" } } });
-    expect(await planApi(client, "norte").checkout("PRO", "MONTHLY", "BETA")).toBe("https://pay.example.com/abc");
+  it("creates a checkout session and accepts only a plain session id", async () => {
+    const { client, calls } = fakeClient({ [`POST ${ORG}/checkout-sessions`]: { status: 201, body: { id: "cs_4f9a8b7c6d", expiresAt: "2026-12-05T12:15:00Z" } } });
+    expect(await planApi(client, "norte").checkoutSession("PRO", "MONTHLY", "BETA")).toEqual({ id: "cs_4f9a8b7c6d", expiresAt: "2026-12-05T12:15:00Z" });
     expect(calls[0].body).toEqual({ offer: "PRO", period: "MONTHLY", promoCode: "BETA" });
-    const plain = fakeClient({ [`POST ${ORG}/checkout`]: { status: 200, body: { url: "javascript:alert(1)" } } });
-    await expect(planApi(plain.client, "norte").checkout("PRO", "ANNUAL")).rejects.toBeInstanceOf(BillingError);
-    expect(plain.calls[0].body).toEqual({ offer: "PRO", period: "ANNUAL" });
+    const odd = fakeClient({ [`POST ${ORG}/checkout-sessions`]: { status: 201, body: { id: "../x#y" } } });
+    await expect(planApi(odd.client, "norte").checkoutSession("PRO", "ANNUAL")).rejects.toBeInstanceOf(BillingError);
+    expect(odd.calls[0].body).toEqual({ offer: "PRO", period: "ANNUAL" });
   });
 
   it("turns the platform's codes into Spanish messages", async () => {
-    const refused = (status: number, code?: string) => fakeClient({ [`POST ${ORG}/checkout`]: { status, body: code ? { error: "x", code } : {} } }).client;
-    const fail = (status: number, code?: string) => planApi(refused(status, code), "norte").checkout("PRO", "MONTHLY").then(() => { throw new Error("resolved"); }, (e: BillingError) => e);
+    const refused = (status: number, code?: string) => fakeClient({ [`POST ${ORG}/checkout-sessions`]: { status, body: code ? { error: "x", code } : {} } }).client;
+    const fail = (status: number, code?: string) => planApi(refused(status, code), "norte").checkoutSession("PRO", "MONTHLY").then(() => { throw new Error("resolved"); }, (e: BillingError) => e);
+    expect((await fail(503, "card_checkout_unavailable")).message).toBe("Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.");
     expect(await fail(503, "billing_unavailable")).toMatchObject({ code: "billing_unavailable", message: "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde." });
     expect((await fail(409, "subscription_exists")).message).toMatch(/Cancélala/);
     expect((await fail(403)).message).toMatch(/Solo el dueño/);

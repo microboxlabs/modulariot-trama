@@ -131,6 +131,7 @@ export class BillingError extends Error {
 
 const BY_CODE: Record<string, string> = {
   billing_unavailable: "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.",
+  card_checkout_unavailable: "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.",
   subscription_exists: "Tu organización ya tiene una suscripción. Cancélala antes de contratar otro plan.",
   offer_not_purchasable: "Ese plan no se vende en línea.",
   billing_provider_rejected: "El medio de pago rechazó la operación.",
@@ -209,6 +210,14 @@ const parseSubscription = (raw: unknown): Subscription | null => {
   };
 };
 
+export interface CheckoutSession {
+  id: string;
+  expiresAt: string | null;
+}
+
+/** Session ids go into the payment page's URL: plain tokens only. */
+export const SESSION_ID = /^[A-Za-z0-9_-]{8,128}$/;
+
 /** The platform calls of the plan screens, for one organisation. Every failure is a BillingError. */
 export interface PlanApi {
   offers(): Promise<Offer[]>;
@@ -217,7 +226,8 @@ export interface PlanApi {
   owner(): Promise<boolean | null>;
   /** Slugs of every organisation the caller owns; null when unknown. */
   owned(): Promise<string[] | null>;
-  checkout(offer: string, period: Period, promoCode?: string): Promise<string>;
+  /** A checkout session for the card payment page, valid 15 minutes. */
+  checkoutSession(offer: string, period: Period, promoCode?: string): Promise<CheckoutSession>;
   trial(): Promise<Plan>;
   checkPromo(code: string): Promise<Promo>;
   subscription(): Promise<Subscription | null>;
@@ -255,11 +265,11 @@ export function planApi(client: PlatformClient, slug: string): PlanApi {
       const roles = await rolesOf(client);
       return roles && [...roles].filter(([, role]) => role === "OWNER").map(([s]) => s);
     },
-    async checkout(offer, period, promoCode) {
-      const body = await call(client, "POST", product("/checkout"), { offer, period, ...(promoCode ? { promoCode } : {}) });
-      const url = text(record(body).url);
-      if (!url || !/^https:\/\//i.test(url)) throw new BillingError(0, null, FAILED);
-      return url;
+    async checkoutSession(offer, period, promoCode) {
+      const r = record(await call(client, "POST", product("/checkout-sessions"), { offer, period, ...(promoCode ? { promoCode } : {}) }));
+      const id = text(r.id);
+      if (!id || !SESSION_ID.test(id)) throw new BillingError(0, null, FAILED);
+      return { id, expiresAt: text(r.expiresAt) };
     },
     async trial() {
       const plan = parsePlan(await call(client, "POST", product("/trial")));

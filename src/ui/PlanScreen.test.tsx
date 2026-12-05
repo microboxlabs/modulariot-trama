@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BillingError, parseOffers, parsePlan, type Plan, type PlanApi, type Subscription } from "../platform/plan";
-import { MAX_CHECKS, paid, PlanPicker, TRIAL_ENDED, waitBefore, type PlanPickerProps } from "./PlanPicker";
+import { CHECK_EVERY, paid, PlanPicker, TRIAL_ENDED, type PlanPickerProps } from "./PlanPicker";
 import { nextCharge, PlanScreen, type PlanScreenProps } from "./PlanScreen";
 import { annualSaving, statusText, trialText } from "./planText";
 
@@ -27,7 +27,7 @@ function fakeApi(over: Partial<PlanApi> = {}) {
     plan: vi.fn(async () => NONE),
     owner: vi.fn(async () => true),
     owned: vi.fn(async () => ["planta-norte"]),
-    checkout: vi.fn(async () => "https://pay.example.com/abc"),
+    checkoutSession: vi.fn(async () => ({ id: "cs_4f9a8b7c6d", expiresAt: "2026-12-01T12:15:00Z" })),
     trial: vi.fn(async () => plan({ status: "TRIAL", offer: { code: "PRO", name: "Pro" }, source: "TRIAL" })),
     checkPromo: vi.fn(async () => ({ code: "BETA", offers: ["STARTER", "PRO"], introPrice: 450, introMonths: 3 })),
     subscription: vi.fn(async () => SUBSCRIPTION),
@@ -165,10 +165,15 @@ describe("Elige tu plan", () => {
     const onPlan = vi.fn();
     const open = vi.fn();
     const onSwitch = vi.fn();
+    const payment = { close: vi.fn(), closedByPerson: () => {} };
+    const openCheckout = vi.fn(async (_url: string, _title: string, onClosed: () => void) => {
+      payment.closedByPerson = onClosed;
+      return { close: payment.close };
+    });
     const api = props.api ?? fakeApi();
-    await act(async () => root.render(<PlanPicker api={api} organizations={ORGS.slice(0, 1)} active="planta-norte" onSwitch={onSwitch} onPlan={onPlan} onSignOut={() => {}} open={open} wait={instant} {...props} />));
+    await act(async () => root.render(<PlanPicker api={api} organizations={ORGS.slice(0, 1)} active="planta-norte" onSwitch={onSwitch} onPlan={onPlan} onSignOut={() => {}} open={open} openCheckout={openCheckout} site="https://trama.example.com" wait={instant} {...props} />));
     await flush();
-    return { onPlan, open, onSwitch, api };
+    return { onPlan, open, onSwitch, api, openCheckout, payment };
   }
   const cards = () => [...host.querySelectorAll(".offer")].map((c) => [c.querySelector(".offer-name")?.textContent, c.querySelector(".offer-price")?.textContent]);
   const annual = async () => {
@@ -208,17 +213,57 @@ describe("Elige tu plan", () => {
     expect([...host.querySelectorAll(".offer-description")].filter((d) => d.textContent)).toHaveLength(1);
   });
 
-  it("contracts an offer, opens the payment in the browser and waits for the plan", async () => {
-    const paid = plan({ offer: { code: "PRO", name: "Pro" } });
-    const answers = [NONE, NONE, paid];
-    const api = fakeApi({ plan: vi.fn(async () => answers.shift() ?? paid) });
-    const { onPlan, open } = await mount({ api });
+  it("contracts an offer in the payment window, closes it once the plan is active and enters", async () => {
+    const paidPro = plan({ offer: { code: "PRO", name: "Pro" } });
+    const answers = [NONE, NONE, paidPro];
+    const api = fakeApi({ plan: vi.fn(async () => answers.shift() ?? paidPro) });
+    const { onPlan, open, openCheckout, payment } = await mount({ api });
     await click("Contratar Pro");
     await flush();
-    expect(api.checkout).toHaveBeenCalledWith("PRO", "MONTHLY", undefined);
-    expect(open).toHaveBeenCalledWith("https://pay.example.com/abc");
-    expect(onPlan).toHaveBeenCalledWith(paid);
+    expect(api.checkoutSession).toHaveBeenCalledWith("PRO", "MONTHLY", undefined);
+    expect(openCheckout).toHaveBeenCalledWith("https://trama.example.com/pagar.html#s=cs_4f9a8b7c6d", "Contratar Pro", expect.any(Function));
+    expect(open).not.toHaveBeenCalled();
+    expect(onPlan).toHaveBeenCalledWith(paidPro);
+    expect(payment.close).toHaveBeenCalled();
     expect(api.plan).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns to the plans without an error when the person closes the payment window", async () => {
+    const api = fakeApi();
+    const { onPlan, payment } = await mount({ api, wait: () => new Promise<void>(() => {}) });
+    await click("Contratar Starter");
+    expect(host.textContent).toContain("Completa el pago en la ventana que se abrió");
+    await act(async () => payment.closedByPerson());
+    await flush();
+    expect(onPlan).not.toHaveBeenCalled();
+    expect(button("Contratar Starter")).toBeDefined();
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("enters when the window is closed after a payment the checks have not seen yet", async () => {
+    const paidStarter = plan();
+    const api = fakeApi({ plan: vi.fn(async () => paidStarter) });
+    const { onPlan, payment } = await mount({ api, wait: () => new Promise<void>(() => {}) });
+    await click("Contratar Starter");
+    await act(async () => payment.closedByPerson());
+    await flush();
+    expect(onPlan).toHaveBeenCalledWith(paidStarter);
+  });
+
+  it("closes the payment window on Elegir otro plan", async () => {
+    const { payment } = await mount({ wait: () => new Promise<void>(() => {}) });
+    await click("Contratar Starter");
+    await click("Elegir otro plan");
+    expect(payment.close).toHaveBeenCalled();
+    expect(button("Contratar Starter")).toBeDefined();
+  });
+
+  it("shows a refused checkout session like any billing error and opens no window", async () => {
+    const api = fakeApi({ checkoutSession: vi.fn(async () => { throw new BillingError(503, "card_checkout_unavailable", "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde."); }) });
+    const { openCheckout } = await mount({ api });
+    await click("Contratar Pro");
+    expect(host.querySelector("[role=alert]")?.textContent).toBe("Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.");
+    expect(openCheckout).not.toHaveBeenCalled();
   });
 
   it("says when the payment is not seen yet on Ya pagué", async () => {
@@ -226,12 +271,10 @@ describe("Elige tu plan", () => {
     const api = fakeApi();
     await mount({ api, wait: () => new Promise<void>((r) => (release = r)) });
     await click("Contratar Starter");
-    expect(host.textContent).toContain("Completa el pago en el navegador");
     await click("Ya pagué");
     expect(host.textContent).toContain("Aún no vemos el pago");
     release();
-    expect(waitBefore(0)).toBe(3000);
-    expect(waitBefore(MAX_CHECKS)).toBe(30_000);
+    expect(CHECK_EVERY).toBe(4000);
   });
 
   it("applies a promo code to the matching cards and sends it on a monthly checkout", async () => {
@@ -246,7 +289,7 @@ describe("Elige tu plan", () => {
       ["Equipo", "$59.990 /mes"],
     ]);
     await click("Contratar Pro");
-    expect(api.checkout).toHaveBeenCalledWith("PRO", "MONTHLY", "BETA");
+    expect(api.checkoutSession).toHaveBeenCalledWith("PRO", "MONTHLY", "BETA");
   });
 
   it("shows why a code is refused", async () => {
@@ -310,14 +353,15 @@ describe("Elige tu plan", () => {
     expect(host.querySelector(".picker-org-trigger .dot.busy")).not.toBeNull();
     expect(button("Contratar Pro")?.disabled).toBe(true);
     await click("Contratar Pro");
-    expect(api.checkout).not.toHaveBeenCalled();
+    expect(api.checkoutSession).not.toHaveBeenCalled();
   });
 
-  it("opens the browser only from a contract button", async () => {
-    const { open, api } = await mount({ organizations: ORGS });
+  it("opens the payment window only from a contract button", async () => {
+    const { open, openCheckout, api } = await mount({ organizations: ORGS });
     await flush();
     expect(open).not.toHaveBeenCalled();
-    expect(api.checkout).not.toHaveBeenCalled();
+    expect(openCheckout).not.toHaveBeenCalled();
+    expect(api.checkoutSession).not.toHaveBeenCalled();
   });
 
   it("tells a member who owns nothing to ask the owner, and offers no purchase", async () => {
@@ -346,7 +390,7 @@ describe("Elige tu plan", () => {
   });
 
   it("turns a refusal for not being the owner into the member note", async () => {
-    const api = fakeApi({ owned: vi.fn(async () => null), checkout: vi.fn(async () => { throw new BillingError(403, null, "x"); }) });
+    const api = fakeApi({ owned: vi.fn(async () => null), checkoutSession: vi.fn(async () => { throw new BillingError(403, null, "x"); }) });
     await mount({ api });
     await click("Contratar Pro");
     expect(member()).toContain("Solo el dueño de Planta Norte");
@@ -354,7 +398,7 @@ describe("Elige tu plan", () => {
   });
 
   it("explains billing_unavailable in plain words and links Enterprise to the quote form", async () => {
-    const api = fakeApi({ checkout: vi.fn(async () => { throw new BillingError(503, "billing_unavailable", "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde."); }) });
+    const api = fakeApi({ checkoutSession: vi.fn(async () => { throw new BillingError(503, "billing_unavailable", "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde."); }) });
     const { open } = await mount({ api });
     await click("Contratar Equipo");
     expect(host.querySelector("[role=alert]")?.textContent).toBe("Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.");
