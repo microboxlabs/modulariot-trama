@@ -52,6 +52,17 @@ const ok = (r: Reply) => {
 const code = (r: Reply) => ("error" in r ? r.error.code : "ok");
 
 describe("AgentDispatcher", () => {
+  it("requires a plan when access to the workspace is blocked", async () => {
+    const { host, disk } = fakeHost();
+    let required = true;
+    const dispatcher = new AgentDispatcher({ ...host, planRequired: () => required });
+    const call = { tool: "board_create", args: { title: "Ideas" }, client: "x" };
+    expect(code(await dispatcher.handle(call))).toBe("plan_required");
+    expect(disk.size).toBe(0);
+    required = false;
+    expect(code(await dispatcher.handle(call))).toBe("ok");
+  });
+
   it("reads whether a board is shared, never more", async () => {
     const { host } = fakeHost();
     const d = new AgentDispatcher(host);

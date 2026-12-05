@@ -208,7 +208,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const minEvery = Math.max(typeFloor, floor.seconds);
   const committed = useRef(query);
 
-  useEffect(() => setEvery(String(Math.max(minEvery, query.refresh.everySeconds))), [query.refresh.everySeconds, minEvery]);
+  useEffect(() => setEvery(String(query.refresh.everySeconds)), [query.refresh.everySeconds]);
   useEffect(() => setLimit(String(timeoutOf(query))), [query.refresh.timeoutSeconds]);
   useEffect(() => {
     // Undo, redo or the agent changed the text: the editor follows unless the person has unsaved typing.
@@ -267,6 +267,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const commitEvery = () => {
     const n = Math.round(Number(every));
     if (!Number.isFinite(n)) return setEvery(String(query.refresh.everySeconds));
+    if (n === query.refresh.everySeconds) return setEvery(String(n));
     const v = Math.min(MAX_REFRESH_S, Math.max(minEvery, n));
     setEvery(String(v));
     if (v !== query.refresh.everySeconds) edit((q) => (q.refresh.everySeconds = v));

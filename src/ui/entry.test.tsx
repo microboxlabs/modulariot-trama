@@ -316,6 +316,29 @@ describe("window after sign-in", () => {
     expect(text()).toContain(TRIAL_ENDED);
   });
 
+  it("keeps the new account's entry when a previous account's organization finishes loading", async () => {
+    const storage = memory();
+    rememberOrganization(storage, "primera", "norte");
+    rememberOrganization(storage, "segunda", "sur");
+    rememberPlan(storage, "norte", ACTIVE);
+    rememberPlan(storage, "sur", ACTIVE);
+    let release = () => {};
+    const old = fakeClient({ [planOf("taller")]: ok(ACTIVE) }).client;
+    const delayed: PlatformClient = { base: old.base, send: async (method, path, body) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return old.send(method, path, body);
+    } };
+    function AccountEntry({ account }: Readonly<{ account: string }>) {
+      const { state, switchTo } = useEntry({ client: delayed, storage, account, hint: null });
+      return <button onClick={() => switchTo("taller")}>{state && state !== "preparing" && state.organization}</button>;
+    }
+    await act(async () => root.render(<AccountEntry account="primera" />));
+    await click("norte");
+    await act(async () => root.render(<AccountEntry account="segunda" />));
+    await act(async () => release());
+    expect(text()).toBe("sur");
+  });
+
   it("never opens the checkout on its own", async () => {
     const opened = vi.spyOn(window, "open").mockImplementation(() => null);
     const { client, calls } = fakeClient({ [SCOPES]: scopes(["taller", "Taller", "OWNER"]), [planOf("taller")]: ok(NONE), [trialOf("taller")]: refused("trial_disabled"), "GET /api/v1/products/trama/offers": OFFERS });

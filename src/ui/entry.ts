@@ -1,5 +1,5 @@
 // The decision after sign-in: which organisation opens and whether the app, the plan picker or another screen comes first.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Identity } from "../auth/handoff";
 import type { PlatformClient } from "../platform/client";
 import { lastPlan, rememberPlan } from "../platform/limits";
@@ -45,14 +45,15 @@ export interface Prepared {
 }
 
 /** Reads the organisations, the roles and their plans, and decides. Null when the organisations cannot be read. */
-export async function prepareEntry(client: PlatformClient, facts: { lastUsed: string | null; hint: string | null; storage?: KeyValue; tried?: Set<string> }): Promise<Prepared | null> {
-  const { lastUsed, hint, storage = browserStorage, tried = new Set<string>() } = facts;
+export async function prepareEntry(client: PlatformClient, facts: { lastUsed: string | null; hint: string | null; storage?: KeyValue; tried?: Set<string>; current?: () => boolean }): Promise<Prepared | null> {
+  const { lastUsed, hint, storage = browserStorage, tried = new Set<string>(), current = () => true } = facts;
   let scopes: Awaited<ReturnType<typeof listScopes>>;
   try {
     scopes = await listScopes(client);
   } catch {
     return null;
   }
+  if (!current()) return null;
   const { organizations, owned } = scopes;
   const listed = new Set(organizations.map((o) => o.slug));
   const plans = new Map<string, Plan | null>();
@@ -69,6 +70,7 @@ export async function prepareEntry(client: PlatformClient, facts: { lastUsed: st
     await read(chosen);
     entry.destination = destinationOf(plans.get(chosen) ?? null, owned.includes(chosen));
   }
+  if (!current()) return null;
   return { entry: await withTrial(client, entry, tried, storage), organizations, owned };
 }
 
@@ -111,11 +113,16 @@ export function useEntry({ client, account, hint, storage = browserStorage }: En
   const [created, setCreated] = useState<Organization | null>(null);
   const before = useRef<Entry | null>(null);
   const tried = useRef(new Set<string>());
+  const operation = useRef(0);
+  useLayoutEffect(() => () => { operation.current++; }, [key]);
   const clientRef = useRef(client);
   clientRef.current = client;
   if (key !== decidedFor) {
     setDecidedFor(key);
     tried.current = new Set();
+    before.current = null;
+    setOrganizations([]);
+    setOwned([]);
     setCreated(null);
     setSwitching(false);
     setState(first(key));
@@ -125,7 +132,7 @@ export function useEntry({ client, account, hint, storage = browserStorage }: En
     const c = clientRef.current;
     if (!key || !c || state !== "preparing") return;
     let current = true;
-    void prepareEntry(c, { lastUsed: lastOrganization(storage, key), hint, storage, tried: tried.current }).then((prepared) => {
+    void prepareEntry(c, { lastUsed: lastOrganization(storage, key), hint, storage, tried: tried.current, current: () => current }).then((prepared) => {
       if (!current) return;
       if (!prepared) return setState({ organization: null, destination: "app" });
       setOrganizations(prepared.organizations);
@@ -143,8 +150,10 @@ export function useEntry({ client, account, hint, storage = browserStorage }: En
   const switchTo = useCallback((slug: string) => {
     const c = clientRef.current;
     if (!key || !c) return;
+    const id = ++operation.current;
     setSwitching(true);
     void readPlan(c, slug).then((plan) => {
+      if (id !== operation.current) return;
       if (plan) rememberPlan(storage, slug, plan);
       rememberOrganization(storage, key, slug);
       setState({ organization: slug, destination: destinationOf(plan, true) === "app" ? "app" : "choosePlan" });
@@ -169,13 +178,16 @@ export function useEntry({ client, account, hint, storage = browserStorage }: En
   const create = useCallback(async (input: { slug: string; name: string }) => {
     const c = clientRef.current;
     if (!key || !c) return;
+    const id = ++operation.current;
     const org = await createOrganization(c, input);
+    if (id !== operation.current) return;
     rememberOrganization(storage, key, org.slug);
     setOrganizations((list) => [...list.filter((o) => o.slug !== org.slug), org]);
     setOwned((list) => [...list.filter((s) => s !== org.slug), org.slug]);
     setCreated(org);
     before.current = null;
-    setState(await withTrial(c, { organization: org.slug, destination: "choosePlan" }, tried.current, storage));
+    const entry = await withTrial(c, { organization: org.slug, destination: "choosePlan" }, tried.current, storage);
+    if (id === operation.current) setState(entry);
   }, [key, storage]);
 
   return { state, organizations, owned, switching, created, switchTo, choosePlan, startCreating, stopCreating, create };

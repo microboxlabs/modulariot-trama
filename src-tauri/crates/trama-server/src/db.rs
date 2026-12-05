@@ -2,12 +2,58 @@
 //! SQLite file. Columns use TEXT, INTEGER and ISO-8601 text only, so the
 //! tables move to PostgreSQL as they are (AUTOINCREMENT becomes IDENTITY).
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+
+pub enum CreateShare {
+    Created,
+    ShareLimit,
+    InviteLimit,
+}
+
+pub struct InviteBatch<'a> {
+    pub emails: &'a [String],
+    pub teams: &'a [(String, Option<String>)],
+    pub role: &'a str,
+    pub at: &'a str,
+    pub limit: Option<u64>,
+}
+
+impl InviteBatch<'_> {
+    fn fits(&self, db: &Connection, tenant: Option<&str>) -> rusqlite::Result<bool> {
+        let (Some(tenant), Some(limit)) = (tenant, self.limit) else { return Ok(true) };
+        let mut stmt = db.prepare(
+            "SELECT 'e:' || i.email FROM share_invites i JOIN shares s ON s.id = i.share_id WHERE s.owner_tenant = ?1
+             UNION SELECT 't:' || t.team FROM share_team_invites t JOIN shares s ON s.id = t.share_id WHERE s.owner_tenant = ?1",
+        )?;
+        let mut all = stmt.query_map([tenant], |r| r.get(0))?.collect::<rusqlite::Result<BTreeSet<String>>>()?;
+        let before = all.len();
+        all.extend(self.emails.iter().map(|e| format!("e:{e}")));
+        all.extend(self.teams.iter().map(|(t, _)| format!("t:{t}")));
+        Ok(all.len() == before || all.len() as u64 <= limit)
+    }
+
+    fn insert(&self, db: &Connection, share: &str) -> rusqlite::Result<()> {
+        for email in self.emails {
+            db.execute(
+                "INSERT INTO share_invites (share_id, email, role, invited_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (share_id, email) DO UPDATE SET role = excluded.role",
+                params![share, email, self.role, self.at],
+            )?;
+        }
+        for (team, name) in self.teams {
+            db.execute(
+                "INSERT INTO share_team_invites (share_id, team, name, role, invited_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (share_id, team) DO UPDATE SET role = excluded.role, name = COALESCE(excluded.name, share_team_invites.name)",
+                params![share, team, name, self.role, self.at],
+            )?;
+        }
+        Ok(())
+    }
+}
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS shares (
@@ -298,14 +344,18 @@ impl Db {
         Ok(())
     }
 
-    /// Inserts the share; false, inserting nothing, when its tenant already has `max_tenant_shares`.
-    pub fn create(&self, s: &Share, v: &Version, max_tenant_shares: Option<u64>) -> rusqlite::Result<bool> {
+    pub fn create(&self, s: &Share, v: &Version, max_tenant_shares: Option<u64>, invites: Option<&InviteBatch<'_>>) -> rusqlite::Result<CreateShare> {
         let mut db = self.db();
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let (Some(max), Some(tenant)) = (max_tenant_shares, &s.owner_tenant) {
             let n: i64 = tx.query_row("SELECT COUNT(*) FROM shares WHERE owner_tenant = ?1", [tenant], |r| r.get(0))?;
             if u64::try_from(n).unwrap_or_default() >= max {
-                return Ok(false);
+                return Ok(CreateShare::ShareLimit);
+            }
+        }
+        if let Some(invites) = invites {
+            if !invites.fits(&tx, s.owner_tenant.as_deref())? {
+                return Ok(CreateShare::InviteLimit);
             }
         }
         tx.execute(
@@ -313,8 +363,11 @@ impl Db {
             params![s.id, s.owner_scope, s.owner_sub, s.owner_tenant, s.owner_name, s.owner_email, s.board_id, s.title, s.access.as_str(), s.version, s.created_at, s.updated_at],
         )?;
         Self::insert_version(&tx, &s.id, v)?;
+        if let Some(invites) = invites {
+            invites.insert(&tx, &s.id)?;
+        }
         tx.commit()?;
-        Ok(true)
+        Ok(CreateShare::Created)
     }
 
     /// Adds `v` as the current version and keeps the newest `keep`.
@@ -383,16 +436,19 @@ impl Db {
         self.db().query_row("SELECT 1 FROM share_invites WHERE share_id = ?1 AND email = ?2", [share_id, email], |_| Ok(())).optional().map(|r| r.is_some())
     }
 
-    pub fn add_invites(&self, share_id: &str, emails: &[String], role: &str, at: &str) -> rusqlite::Result<()> {
+    pub fn can_invite(&self, tenant: Option<&str>, invites: &InviteBatch<'_>) -> rusqlite::Result<bool> {
+        invites.fits(&self.db(), tenant)
+    }
+
+    pub fn add_invites(&self, share: &Share, invites: &InviteBatch<'_>) -> rusqlite::Result<bool> {
         let mut db = self.db();
-        let tx = db.transaction()?;
-        for e in emails {
-            tx.execute(
-                "INSERT INTO share_invites (share_id, email, role, invited_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (share_id, email) DO UPDATE SET role = excluded.role",
-                params![share_id, e, role, at],
-            )?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !invites.fits(&tx, share.owner_tenant.as_deref())? {
+            return Ok(false);
         }
-        tx.commit()
+        invites.insert(&tx, &share.id)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn remove_invite(&self, share_id: &str, email: &str) -> rusqlite::Result<bool> {
@@ -415,19 +471,6 @@ impl Db {
             }
         }
         Ok(false)
-    }
-
-    pub fn add_team_invites(&self, share_id: &str, teams: &[(String, Option<String>)], role: &str, at: &str) -> rusqlite::Result<()> {
-        let mut db = self.db();
-        let tx = db.transaction()?;
-        for (team, name) in teams {
-            tx.execute(
-                "INSERT INTO share_team_invites (share_id, team, name, role, invited_at) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (share_id, team) DO UPDATE SET role = excluded.role, name = COALESCE(excluded.name, share_team_invites.name)",
-                params![share_id, team, name, role, at],
-            )?;
-        }
-        tx.commit()
     }
 
     pub fn remove_team_invite(&self, share_id: &str, team: &str) -> rusqlite::Result<bool> {
@@ -514,17 +557,6 @@ impl Db {
     pub fn tenant_share_count(&self, tenant: &str) -> rusqlite::Result<u64> {
         let n: i64 = self.db().query_row("SELECT COUNT(*) FROM shares WHERE owner_tenant = ?1", [tenant], |r| r.get(0))?;
         Ok(u64::try_from(n).unwrap_or_default())
-    }
-
-    /// Distinct people (`e:<email>`) and teams (`t:<id>`) invited to any share of the organisation.
-    pub fn tenant_invitees(&self, tenant: &str) -> rusqlite::Result<BTreeSet<String>> {
-        let db = self.db();
-        let mut stmt = db.prepare(
-            "SELECT 'e:' || i.email FROM share_invites i JOIN shares s ON s.id = i.share_id WHERE s.owner_tenant = ?1
-             UNION SELECT 't:' || t.team FROM share_team_invites t JOIN shares s ON s.id = t.share_id WHERE s.owner_tenant = ?1",
-        )?;
-        let rows = stmt.query_map([tenant], |r| r.get(0))?.collect::<rusqlite::Result<BTreeSet<String>>>()?;
-        Ok(rows)
     }
 
     /// Invited people and teams.
@@ -648,12 +680,37 @@ mod tests {
     fn create_keeps_the_tenant_share_limit() {
         let db = Db::open_in_memory().unwrap();
         let v = Version { version: 1, document: "{}".into(), thumbnail_key: None, created_at: "2026-12-01T00:00:00Z".into(), connections: vec![], assets: vec![] };
-        assert!(db.create(&share("a", "norte"), &v, Some(2)).unwrap());
-        assert!(db.create(&share("b", "norte"), &v, Some(2)).unwrap());
-        assert!(!db.create(&share("c", "norte"), &v, Some(2)).unwrap());
+        assert!(matches!(db.create(&share("a", "norte"), &v, Some(2), None).unwrap(), CreateShare::Created));
+        assert!(matches!(db.create(&share("b", "norte"), &v, Some(2), None).unwrap(), CreateShare::Created));
+        assert!(matches!(db.create(&share("c", "norte"), &v, Some(2), None).unwrap(), CreateShare::ShareLimit));
         assert!(db.share("c").unwrap().is_none());
-        assert!(db.create(&share("d", "sur"), &v, Some(2)).unwrap(), "another tenant");
-        assert!(db.create(&share("e", "norte"), &v, None).unwrap(), "no limit");
+        assert!(matches!(db.create(&share("d", "sur"), &v, Some(2), None).unwrap(), CreateShare::Created), "another tenant");
+        assert!(matches!(db.create(&share("e", "norte"), &v, None, None).unwrap(), CreateShare::Created), "no limit");
         assert_eq!(db.tenant_share_count("norte").unwrap(), 3);
+    }
+
+    #[test]
+    fn publishing_and_inviting_share_one_tenant_limit() {
+        let db = Db::open_in_memory().unwrap();
+        let s = share("a", "norte");
+        let at = &s.created_at;
+        let v = Version { version: 1, document: "{}".into(), thumbnail_key: None, created_at: at.clone(), connections: vec![], assets: vec![] };
+        db.create(&s, &v, None, None).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let publishing = scope.spawn(|| {
+                let emails = ["first@example.com".into()];
+                let invites = InviteBatch { emails: &emails, teams: &[], role: "reader", at, limit: Some(1) };
+                barrier.wait();
+                db.create(&share("b", "norte"), &v, None, Some(&invites)).unwrap()
+            });
+            let emails = ["second@example.com".into()];
+            let invites = InviteBatch { emails: &emails, teams: &[], role: "reader", at, limit: Some(1) };
+            barrier.wait();
+            let invited = db.add_invites(&s, &invites).unwrap();
+            let published = matches!(publishing.join().unwrap(), CreateShare::Created);
+            assert_ne!(invited, published);
+            assert_eq!(db.share("b").unwrap().is_some(), published);
+        });
     }
 }

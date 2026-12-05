@@ -68,7 +68,7 @@ const textOf = (sel: string) => document.querySelector(sel)?.textContent?.replac
 const settle = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 };
-const CARD: CardData = { token: "tok_123", issuer_id: "310", payment_method_id: "visa", payer: { email: "persona@example.com", identification: { type: "RUT", number: "11111111-1" } } };
+const CARD = { token: "tok_123", issuer_id: "310", payment_method_id: "visa", payer: { email: "boleta@example.com", identification: { type: "RUT", number: "11111111-1" } } };
 
 async function ready(answers: Record<string, Answer>) {
   const h = harness({ ...session(), ...offers, ...answers });
@@ -112,6 +112,11 @@ describe("the order summary", () => {
     const annual = scheduleOf(parseSession({ ...SESSION, period: "ANNUAL", intro: null, listAmount: 199900, firstAmount: 199900 })!, NOW).map((r) => `${r.label} | ${r.amount}`.replaceAll(/\s/g, " "));
     expect(annual).toEqual(["Hoy pagas | $199.900", "Desde el 5 dic 2027 | $199.900 /año"]);
   });
+
+  it("uses the last day when a billing month is shorter", () => {
+    const rows = scheduleOf(parseSession({ ...SESSION, intro: null })!, new Date(2026, 0, 31, 12));
+    expect(rows[1]?.label).toBe("Desde el 28 feb 2026");
+  });
 });
 
 describe("the payment page", () => {
@@ -136,17 +141,23 @@ describe("the payment page", () => {
     const h = await ready(payAnswer(200, { status: "ACTIVE" }));
     await h.brick.settings!.callbacks.onSubmit(CARD);
     const sent = JSON.parse(String(h.calls.find((c) => c.init?.method === "POST")!.init!.body));
-    expect(sent).toEqual({ cardToken: "tok_123", payerEmail: "persona@example.com", paymentMethodId: "visa", issuerId: "310", identification: { type: "RUT", number: "11111111-1" } });
+    expect(sent).toEqual({ cardToken: "tok_123", payerEmail: "boleta@example.com" });
     expect(state()).toBe("success");
     expect(textOf("[data-success-title]")).toBe("Tu plan Pro está activo");
     expect(h.brick.unmount).toHaveBeenCalled();
   });
 
-  it("says the payment is being confirmed when the platform answers PENDING", async () => {
-    const h = await ready(payAnswer(200, { status: "PENDING" }));
+  it("says the payment is being confirmed when the platform answers checkout_pending", async () => {
+    const h = await ready(payAnswer(409, { code: "checkout_pending" }));
     await h.brick.settings!.callbacks.onSubmit(CARD);
     expect(state()).toBe("pending");
     expect(textOf("[data-view=pending]")).toContain("Trama se activará en unos minutos");
+  });
+
+  it("requires the platform to confirm activation", async () => {
+    const h = await ready(payAnswer(200, {}));
+    await expect(h.brick.settings!.callbacks.onSubmit(CARD)).rejects.toThrow();
+    expect(state()).toBe("error");
   });
 
   it("shows the provider's reason for a rejected card and keeps the form", async () => {

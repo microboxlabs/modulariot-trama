@@ -64,6 +64,7 @@ export interface AgentHost {
   shareStatus?(boardId: string): Promise<ShareStatus | null>;
   /** The active organisation's plan in force; null when unknown, which limits nothing. */
   plan?(): OrgPlan | null;
+  planRequired?(): boolean;
 }
 
 export interface ShareStatus {
@@ -189,6 +190,7 @@ export class AgentDispatcher {
   }
 
   private async run(call: Call): Promise<Reply> {
+    if (this.host.planRequired?.()) return fail("plan_required", "Choose a plan in Trama to use this project.");
     const args = call.args && typeof call.args === "object" ? call.args : {};
     const agent = agentName(call.client);
     const open = this.host.project();

@@ -74,7 +74,7 @@ export function EntryScreen({ gate, entry, client, onSignOut }: Readonly<{
   }
   return (
     <div className="plan-gate">
-      <PlanPicker api={api} organizations={entry.organizations} active={active} onSwitch={entry.switchTo} switching={entry.switching} trialEnd={decided?.trial} onPlan={entry.choosePlan} onSignOut={onSignOut} />
+      <PlanPicker key={active} api={api} organizations={entry.organizations} active={active} onSwitch={entry.switchTo} switching={entry.switching} trialEnd={decided?.trial} onPlan={entry.choosePlan} onSignOut={onSignOut} />
     </div>
   );
 }

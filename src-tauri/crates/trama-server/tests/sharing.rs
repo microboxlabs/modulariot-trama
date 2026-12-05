@@ -772,6 +772,7 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
         }
         std::fs::write(site_dir.join(name), body).unwrap();
     }
+    std::fs::write(site_dir.join("pagar.html"), "<!doctype html><title>Pago</title>").unwrap();
     let site = site_dir.clone();
     let running = server_with(&dir, true, |c| {
         c.static_dir = Some(viewer_dir);
@@ -785,8 +786,21 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
     assert_eq!(home.status(), StatusCode::OK);
     let h = home.headers();
     assert_eq!((h["content-type"].to_str().unwrap(), h["cache-control"].to_str().unwrap()), ("text/html; charset=utf-8", "no-cache"));
-    assert!(h["content-security-policy"].to_str().unwrap().contains("script-src 'self'"));
+    let home_policy = h["content-security-policy"].to_str().unwrap();
+    assert!(home_policy.contains("script-src 'self'"));
+    assert!(!home_policy.contains("sdk.mercadopago.com"));
     assert!(home.text().await.unwrap().contains("Sitio"));
+
+    let payment = get("/pagar.html").await.unwrap();
+    assert_eq!(payment.status(), StatusCode::OK);
+    let h = payment.headers();
+    let policy = h["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("https://sdk.mercadopago.com"));
+    assert!(policy.contains("frame-ancestors 'none'"));
+    assert!(policy.contains("worker-src 'none'"));
+    assert_eq!(h["referrer-policy"], "strict-origin");
+    assert_eq!(h["cross-origin-opener-policy"], "same-origin");
+    assert!(payment.text().await.unwrap().contains("Pago"));
 
     for path in ["/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out"] {
         assert!(get(path).await.unwrap().text().await.unwrap().contains("Visor"), "{path}");

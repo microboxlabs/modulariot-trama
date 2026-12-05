@@ -1,5 +1,5 @@
 // The card payment page (pagar.html): reads a checkout session from the platform, shows the
-// order and Mercado Pago's Card Payment Brick, and sends only the card token back.
+// order and Mercado Pago's Card Payment Brick, and submits the token and receipt email.
 import { featuresOf, type Limit, type Offer } from "./offers";
 
 export type Period = "MONTHLY" | "ANNUAL";
@@ -21,9 +21,7 @@ export interface Session {
 
 export interface CardData {
   token?: string;
-  issuer_id?: string | number;
-  payment_method_id?: string;
-  payer?: { email?: string; identification?: { type?: string; number?: string } };
+  payer?: { email?: string };
 }
 
 interface BrickController {
@@ -99,7 +97,10 @@ const PER: Record<Period, string> = { MONTHLY: "/mes", ANNUAL: "/año" };
 
 function addMonths(from: Date, months: number): Date {
   const d = new Date(from);
+  d.setDate(1);
   d.setMonth(d.getMonth() + months);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(from.getDate(), last));
   return d;
 }
 
@@ -116,11 +117,12 @@ export function scheduleOf(s: Session, now: Date): ScheduleRow[] {
   const rows: ScheduleRow[] = [{ label: "Hoy pagas", amount: money(s.firstAmount, s.currency) }];
   if (s.intro && s.intro.months > 1) {
     const { months } = s.intro;
-    const dates = Array.from({ length: months - 1 }, (_, i) => day(addMonths(now, i + 1)));
-    const label = dates.length === 1 ? dates[0] : dates.length === 2 ? `${dates[0]} y ${dates[1]}` : `${dates[0]} a ${dates.at(-1)}`;
+    let label = day(addMonths(now, 1));
+    if (months > 2) label += `${months === 3 ? " y " : " a "}${day(addMonths(now, months - 1))}`;
     rows.push({ label, amount: money(s.intro.amount, s.currency) });
   }
-  const next = s.intro ? s.intro.months : s.period === "ANNUAL" ? 12 : 1;
+  const regularMonths = s.period === "ANNUAL" ? 12 : 1;
+  const next = s.intro?.months ?? regularMonths;
   rows.push({ label: `Desde el ${day(addMonths(now, next), true)}`, amount: `${money(s.listAmount, s.currency)} ${PER[s.period]}` });
   return rows;
 }
@@ -152,15 +154,11 @@ export type PayResult =
 const TOO_MANY = "Hiciste muchos intentos. Espera un rato y vuelve a intentarlo.";
 const NO_ANSWER = "Mercado Pago no respondió. Inténtalo de nuevo en un momento.";
 
-/** Sends the card token of `cardData` to the platform (endpoint `pay`). */
+/** Sends the card token and the receipt email. */
 export async function pay(deps: Deps, id: string, session: Session, cardData: CardData): Promise<PayResult> {
-  const identification = cardData.payer?.identification;
   const body = {
     cardToken: cardData.token,
     payerEmail: text(cardData.payer?.email) ?? session.payerEmail,
-    ...(cardData.payment_method_id ? { paymentMethodId: cardData.payment_method_id } : {}),
-    ...(cardData.issuer_id !== undefined && cardData.issuer_id !== "" ? { issuerId: String(cardData.issuer_id) } : {}),
-    ...(identification?.type && identification.number ? { identification: { type: identification.type, number: identification.number } } : {}),
   };
   let res: Response;
   try {
@@ -170,12 +168,14 @@ export async function pay(deps: Deps, id: string, session: Session, cardData: Ca
       body: JSON.stringify(body),
       credentials: "omit",
       cache: "no-store",
+      redirect: "error",
     });
   } catch {
     return { kind: "error", message: NO_ANSWER };
   }
   const json = record(await res.json().catch(() => null));
-  if (res.ok) return json.status === "PENDING" ? { kind: "pending" } : { kind: "active" };
+  if (res.ok && json.status === "ACTIVE") return { kind: "active" };
+  if ((res.ok && json.status === "PENDING") || (res.status === 409 && json.code === "checkout_pending")) return { kind: "pending" };
   if (res.status === 422 || json.code === "card_rejected") return { kind: "rejected", message: text(json.error) };
   if (res.status === 409 || res.status === 404) return { kind: "expired" };
   if (res.status === 429) return { kind: "error", message: TOO_MANY };
@@ -186,7 +186,7 @@ export type SessionResult = { kind: "ok"; session: Session } | { kind: "expired"
 
 export async function readSession(deps: Deps, id: string): Promise<SessionResult> {
   try {
-    const res = await deps.fetch(`${deps.api}/api/v1/products/trama/checkout-sessions/${id}`, { credentials: "omit", cache: "no-store" });
+    const res = await deps.fetch(`${deps.api}/api/v1/products/trama/checkout-sessions/${id}`, { credentials: "omit", cache: "no-store", redirect: "error" });
     if (res.status === 404) return { kind: "expired" };
     if (!res.ok) return { kind: "unreachable" };
     const session = parseSession(await res.json());

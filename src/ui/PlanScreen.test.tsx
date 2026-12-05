@@ -228,16 +228,19 @@ describe("Elige tu plan", () => {
     expect(api.plan).toHaveBeenCalledTimes(3);
   });
 
-  it("returns to the plans without an error when the person closes the payment window", async () => {
-    const api = fakeApi();
-    const { onPlan, payment } = await mount({ api, wait: () => new Promise<void>(() => {}) });
+  it("keeps checking after the person closes the payment window", async () => {
+    const paidStarter = plan();
+    const api = fakeApi({ plan: vi.fn().mockResolvedValueOnce(NONE).mockResolvedValue(paidStarter) });
+    let advance = () => {};
+    const { onPlan, payment } = await mount({ api, wait: () => new Promise<void>((resolve) => { advance = resolve; }) });
     await click("Contratar Starter");
     expect(host.textContent).toContain("Completa el pago en la ventana que se abrió");
     await act(async () => payment.closedByPerson());
     await flush();
     expect(onPlan).not.toHaveBeenCalled();
-    expect(button("Contratar Starter")).toBeDefined();
-    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(host.textContent).toContain("Trama sigue comprobando el pago.");
+    await act(async () => advance());
+    expect(onPlan).toHaveBeenCalledWith(paidStarter);
   });
 
   it("enters when the window is closed after a payment the checks have not seen yet", async () => {
@@ -256,6 +259,26 @@ describe("Elige tu plan", () => {
     await click("Elegir otro plan");
     expect(payment.close).toHaveBeenCalled();
     expect(button("Contratar Starter")).toBeDefined();
+  });
+
+  it("discards the checkout session if the picker closes while creating it", async () => {
+    let finish = () => {};
+    const api = fakeApi({ checkoutSession: async () => new Promise((resolve) => {
+      finish = () => resolve({ id: "cs_4f9a8b7c6d", expiresAt: "2026-12-01T12:15:00Z" });
+    }) });
+    const { openCheckout } = await mount({ api });
+    await click("Contratar Starter");
+    await act(async () => root.render(null));
+    await act(async () => finish());
+    expect(openCheckout).not.toHaveBeenCalled();
+  });
+
+  it("offers a direct link in the browser", async () => {
+    await mount({ openCheckout: undefined, wait: () => new Promise<void>(() => {}) });
+    await click("Contratar Starter");
+    const link = host.querySelector<HTMLAnchorElement>("a[target=_blank]");
+    expect(link?.href).toBe("https://trama.example.com/pagar.html#s=cs_4f9a8b7c6d");
+    expect(link?.relList.contains("noopener")).toBe(true);
   });
 
   it("shows a refused checkout session like any billing error and opens no window", async () => {
