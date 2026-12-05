@@ -19,6 +19,9 @@ pub const ROUTES: [&str; 2] = ["/auth/callback", "/auth/signed-out"];
 const CHECKOUT_PAGE: &str = "payment.html";
 const CHECKOUT_POLICY: &str = "default-src 'self'; script-src 'self' https://sdk.mercadopago.com https://*.mercadopago.com https://*.mlstatic.com https://*.mercadolibre.com; style-src 'self' 'unsafe-inline' https://*.mlstatic.com; img-src 'self' data: blob: https://*.mlstatic.com https://*.mercadopago.com https://*.mercadolibre.com; font-src 'self' data: https://*.mlstatic.com; connect-src 'self' https://*.modulariot.com https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com; frame-src https://*.mercadopago.com https://*.mercadopago.cl https://*.mercadolibre.com https://*.mercadolibre.cl; worker-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+/// The site's account page: sign-in, plan and checkout session.
+const ACCOUNT_PAGE: &str = "account.html";
+
 /// The downloads page's former address, linked from outside the site.
 pub const OLD_DOWNLOAD_PAGE: &str = "/descargar.html";
 
@@ -94,6 +97,7 @@ pub async fn file(State(app): S, req: Request) -> Response {
     let Some(dir) = &app.config.static_dir else { return ApiError::not_found().into_response() };
     let Some(rel) = bundle_path(req.uri().path()) else { return unknown_path() };
     let checkout = rel == CHECKOUT_PAGE;
+    let account = rel == ACCOUNT_PAGE;
     let mut found = None;
     for path in [Some(dir), app.config.site_dir.as_ref()].into_iter().flatten().map(|d| d.join(rel)) {
         if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
@@ -111,6 +115,12 @@ pub async fn file(State(app): S, req: Request) -> Response {
         let h = res.headers_mut();
         h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CHECKOUT_POLICY));
         h.insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin"));
+    }
+    if account {
+        if let Ok(v) = HeaderValue::from_str(&app.config.account_policy()) {
+            res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
+        }
+        res.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin"));
     }
     res
 }

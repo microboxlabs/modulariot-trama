@@ -330,6 +330,16 @@ impl Config {
         )
     }
 
+    /// The site's account page: sign-in at the issuer (token calls and the silent renewal frame) and the platform API.
+    pub fn account_policy(&self) -> String {
+        let issuer = self.oidc_issuer.as_deref().and_then(origin_of);
+        let connect = issuer.as_deref().map(|o| format!(" {o}")).unwrap_or_default();
+        let frame = issuer.as_deref().unwrap_or("'none'");
+        format!(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.modulariot.com{connect}; frame-src {frame}; font-src 'self'; worker-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        )
+    }
+
     /// The configured Mapbox token, refused when it is a secret one.
     pub fn mapbox_token(&self) -> Result<Option<&str>, String> {
         match self.mapbox_public_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -344,5 +354,21 @@ impl Config {
 
     pub fn share_url(&self, id: &str) -> String {
         format!("{}/{id}", self.public_base_url.trim_end_matches('/'))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn the_account_page_allows_the_issuer_and_the_platform() {
+        let mut config = Config::defaults(std::env::temp_dir());
+        config.oidc_issuer = Some("https://auth.example.com/".into());
+        let policy = config.account_policy();
+        assert!(policy.contains("connect-src 'self' https://*.modulariot.com https://auth.example.com;"), "{policy}");
+        assert!(policy.contains("frame-src https://auth.example.com;"), "{policy}");
+        config.oidc_issuer = None;
+        assert!(config.account_policy().contains("frame-src 'none';"));
     }
 }
