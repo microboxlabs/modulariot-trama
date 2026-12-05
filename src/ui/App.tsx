@@ -490,8 +490,8 @@ function Workspace({
   }, [platform, planContext, refreshPlan]);
   const validUntil = plan?.validUntil;
   useEffect(() => {
-    const expires = validUntil ? Date.parse(validUntil) : NaN;
-    if (!(expires > Date.now())) return;
+    const expires = validUntil ? Date.parse(validUntil) : Number.NaN;
+    if (Number.isNaN(expires) || expires <= Date.now()) return;
     let timer: number;
     const schedule = () => {
       const remaining = expires - Date.now();
