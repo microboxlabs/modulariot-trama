@@ -1,6 +1,6 @@
 // Spanish text of the plan screens: dates, prices, limits and what each offer includes.
 import { BRAND } from "../brand";
-import { clp, type Feature, type Limit, type Offer, type Period, type Plan } from "../platform/plan";
+import { clp, type Feature, type Limit, type Offer, type Period, type Plan, type Subscription } from "../platform/plan";
 
 /** The web's quote form; Enterprise is not sold online. */
 export const ENTERPRISE_URL = `${BRAND.site}/contacto?intent=cotizar`;
@@ -116,4 +116,14 @@ export function annualSaving(offers: readonly Offer[]): string | null {
   if (whole >= 1 && free.every((m) => Math.abs(m - whole) < 0.05)) return whole === 1 ? "1 mes gratis" : `${whole} meses gratis`;
   const share = Math.max(...priced.map((o) => 1 - o.annualPrice! / (12 * o.monthlyPrice!)));
   return share >= 0.01 ? `Ahorra hasta ${Math.floor(share * 100)} %` : null;
+}
+
+/** "Próximo cobro: $450 el 1 de enero · luego $19.990 /mes". */
+export function nextCharge(s: Subscription, now = new Date()): string | null {
+  if (s.status !== "ACTIVE" || s.amount === null) return null;
+  const when = day(s.validUntil, now);
+  const parts = [`Próximo cobro: ${clp(s.amount)}`];
+  if (when) parts.push(`el ${when}`);
+  if (s.introPrice !== null && s.listAmount !== null && s.listAmount !== s.amount) parts.push(`· luego ${clp(s.listAmount)} ${PER[s.period]}`);
+  return parts.join(" ");
 }
