@@ -14,6 +14,8 @@ export interface Session {
   firstAmount: number;
   intro: { amount: number; months: number } | null;
   promoCode: string | null;
+  /** Set when paying replaces the organization's current subscription. */
+  change: { from: { code: string; name: string }; credit: number } | null;
   payerEmail: string;
   publicKey: string;
   locale: string;
@@ -75,6 +77,10 @@ export function parseSession(raw: unknown): Session | null {
   if (!status || !code || listAmount === null || firstAmount === null || (status === "OPEN" && !publicKey)) return null;
   const introAmount = amount(intro.amount);
   const months = amount(intro.months);
+  const change = record(r.change);
+  const from = record(change.from);
+  const fromCode = text(from.code);
+  const credit = amount(change.credit);
   return {
     status,
     organization: text(record(r.organization).name) ?? "",
@@ -85,6 +91,7 @@ export function parseSession(raw: unknown): Session | null {
     firstAmount,
     intro: introAmount !== null && months ? { amount: introAmount, months: Math.round(months) } : null,
     promoCode: text(r.promoCode),
+    change: fromCode && credit !== null ? { from: { code: fromCode, name: text(from.name) ?? fromCode }, credit } : null,
     payerEmail: text(r.payerEmail) ?? "",
     publicKey: publicKey ?? "",
     locale: text(r.locale) ?? "es-CL",
@@ -110,11 +117,14 @@ const day = (d: Date, withYear = false) =>
 export interface ScheduleRow {
   label: string;
   amount: string;
+  today?: boolean;
 }
 
-/** What is charged today and after: the intro months, then the list price. */
+/** What is charged today and after: the credit of a change, the intro months, then the list price. */
 export function scheduleOf(s: Session, now: Date): ScheduleRow[] {
-  const rows: ScheduleRow[] = [{ label: "Hoy pagas", amount: money(s.firstAmount, s.currency) }];
+  const rows: ScheduleRow[] = [];
+  if (s.change) rows.push({ label: `Crédito por días no usados de ${s.change.from.name}`, amount: `−${money(s.change.credit, s.currency)}` });
+  rows.push({ label: "Hoy pagas", amount: money(s.firstAmount, s.currency), today: true });
   if (s.intro && s.intro.months > 1) {
     const { months } = s.intro;
     let label = day(addMonths(now, 1));
@@ -254,6 +264,8 @@ const BRICK_STYLE = {
   },
 };
 
+const actionOf = (s: Session) => `${s.change ? "Cambiar a" : "Contratar"} ${s.offer.name}`;
+
 export function brickSettings(s: Session, callbacks: { onReady: () => void; onError: (e: BrickError) => void; onSubmit: (cardData: CardData) => Promise<void> }) {
   return {
     initialization: { amount: s.firstAmount, ...(s.payerEmail ? { payer: { email: s.payerEmail } } : {}) },
@@ -262,7 +274,7 @@ export function brickSettings(s: Session, callbacks: { onReady: () => void; onEr
         hideFormTitle: false,
         texts: {
           formTitle: "Tarjeta de crédito o débito",
-          formSubmit: `Contratar ${s.offer.name}`,
+          formSubmit: actionOf(s),
           cardholderName: { label: "Nombre del titular como aparece en la tarjeta", placeholder: "Ej.: María López" },
           email: { label: "Correo electrónico", placeholder: "nombre@correo.cl" },
           emailSectionTitle: "Correo para el comprobante",
@@ -337,8 +349,8 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
 
   const fillSummary = (s: Session) => {
     const per = PER[s.period];
-    doc.title = `Contratar ${s.offer.name}`;
-    setText("[data-title]", `Contratar ${s.offer.name}`);
+    doc.title = actionOf(s);
+    setText("[data-title]", actionOf(s));
     setText("[data-lede]", `Revisa tu plan e ingresa una tarjeta. El cobro es ${s.period === "ANNUAL" ? "anual" : "mensual"} y automático.`);
     setText("[data-plan-name]", s.offer.name);
     setText("[data-list-amount]", money(s.listAmount, s.currency));
@@ -362,11 +374,13 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
       promoText.replaceChildren(el("strong", "", s.promoCode ? `Código ${s.promoCode}:` : "Precio de bienvenida:"), ` ${money(s.intro.amount, s.currency)} /mes por ${months}, luego ${money(s.listAmount, s.currency)} ${per}`);
       promo.hidden = false;
     }
+    const change = $("[data-change]");
+    if (change && s.change) change.hidden = false;
     const schedule = $("[data-schedule]");
     schedule?.replaceChildren(
-      ...scheduleOf(s, deps.now()).map((row, i) => {
-        const line = el("div", i === 0 ? "row today" : "row", "");
-        line.append(el("span", "", row.label), el(i === 0 ? "strong" : "span", "", row.amount));
+      ...scheduleOf(s, deps.now()).map((row) => {
+        const line = el("div", row.today ? "row today" : "row", "");
+        line.append(el("span", "", row.label), el(row.today ? "strong" : "span", "", row.amount));
         return line;
       }),
     );
@@ -398,7 +412,7 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
   };
 
   const success = (s: Session) => {
-    setText("[data-success-title]", `Tu plan ${s.offer.name} está activo`);
+    setText("[data-success-title]", s.change ? `Ya tienes ${s.offer.name}.` : `Tu plan ${s.offer.name} está activo`);
     const charged = s.status === "PAID" ? "" : `Cobramos ${money(s.firstAmount, s.currency)} a tu tarjeta. `;
     setText("[data-success-body]", `${charged}Vuelve a Trama: ya puedes usarla.`);
     showView("success");

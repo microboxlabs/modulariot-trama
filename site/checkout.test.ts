@@ -21,6 +21,7 @@ const SESSION = {
   locale: "es-CL",
 };
 const NOW = new Date(2026, 11, 5, 12);
+const CHANGE = { ...SESSION, offer: { code: "TEAM", name: "Equipo", description: null }, listAmount: 59990, firstAmount: 53490, intro: null, promoCode: null, change: { from: { code: "PRO", name: "Pro" }, credit: 6500 } };
 
 type Answer = { status: number; body?: unknown } | (() => never);
 
@@ -114,6 +115,22 @@ describe("the order summary", () => {
     expect(annual).toEqual(["Hoy pagas | $199.900", "Desde el 5 dic 2027 | $199.900 /año"]);
   });
 
+  it("reads a change of plan and ignores one without the previous plan or credit", () => {
+    const change = { from: { code: "STARTER", name: "Starter" }, credit: 6500 };
+    expect(parseSession({ ...SESSION, change })?.change).toEqual(change);
+    expect(parseSession({ ...SESSION, change: { from: { code: "STARTER" }, credit: 0 } })?.change).toEqual({ from: { code: "STARTER", name: "STARTER" }, credit: 0 });
+    expect(parseSession(SESSION)?.change).toBeNull();
+    expect(parseSession({ ...SESSION, change: { from: null, credit: 6500 } })?.change).toBeNull();
+    expect(parseSession({ ...SESSION, change: { from: change.from, credit: -1 } })?.change).toBeNull();
+  });
+
+  it("lists the credit of a change before today's charge and the list price one period from today", () => {
+    const s = parseSession({ ...CHANGE, period: "ANNUAL", listAmount: 599900, firstAmount: 510000, change: { ...CHANGE.change, credit: 89900 } })!;
+    const rows = scheduleOf(s, NOW).map((r) => `${r.label} | ${r.amount}`.replaceAll(/\s/g, " "));
+    expect(rows).toEqual(["Crédito por días no usados de Pro | −$89.900", "Hoy pagas | $510.000", "Desde el 5 dic 2027 | $599.900 /año"]);
+    expect(scheduleOf(s, NOW).map((r) => !!r.today)).toEqual([false, true, false]);
+  });
+
   it("uses the last day when a billing month is shorter", () => {
     const rows = scheduleOf(parseSession({ ...SESSION, intro: null })!, new Date(2026, 0, 31, 12));
     expect(rows[1]?.label).toBe("Desde el 28 feb 2026");
@@ -149,6 +166,45 @@ describe("the payment page", () => {
     expect(document.querySelector<HTMLAnchorElement>("[data-open-app]")?.getAttribute("href")).toBe(`${tauri.plugins["deep-link"].desktop.schemes[0]}://`);
     expect(document.querySelector("[data-view=success] [data-account-link]")?.getAttribute("href")).toBe("/account.html");
     expect(h.brick.unmount).toHaveBeenCalled();
+  });
+
+  it("presents a change of plan: title, credit, today's charge, the note and the button", async () => {
+    const h = harness({ [`GET /api/v1/products/trama/checkout-sessions/${ID}`]: { status: 200, body: CHANGE }, ...offers });
+    await startCheckout(document, `#s=${ID}`, h.deps);
+    h.brick.settings!.callbacks.onReady();
+    await settle();
+    expect(textOf("[data-title]")).toBe("Cambiar a Equipo");
+    expect(document.title).toBe("Cambiar a Equipo");
+    const rows = [...document.querySelectorAll("[data-schedule] .row")].map((r) => r.textContent!.replaceAll(/\s/g, " "));
+    expect(rows).toEqual(["Crédito por días no usados de Pro−$6.500", "Hoy pagas$53.490", "Desde el 5 ene 2027$59.990 /mes"]);
+    expect(document.querySelector("[data-schedule] .row.today")?.textContent?.replaceAll(/\s/g, " ")).toBe("Hoy pagas$53.490");
+    expect(visible("[data-change]")).toBe(true);
+    expect(textOf("[data-change]")).toBe("Cambio de plan Reemplaza tu suscripción actual. Tu fecha de cobro pasa a ser hoy.");
+    expect(visible("[data-promo]")).toBe(false);
+    const settings = h.brick.settings as unknown as { initialization: { amount: number }; customization: { visual: { texts: { formSubmit: string } } } };
+    expect(settings.initialization.amount).toBe(53490);
+    expect(settings.customization.visual.texts.formSubmit).toBe("Cambiar a Equipo");
+  });
+
+  it("says the organization now has the new plan after paying a change", async () => {
+    const h = harness({ [`GET /api/v1/products/trama/checkout-sessions/${ID}`]: { status: 200, body: CHANGE }, ...offers, ...payAnswer(200, { status: "ACTIVE" }) });
+    await startCheckout(document, `#s=${ID}`, h.deps);
+    h.brick.settings!.callbacks.onReady();
+    await h.brick.settings!.callbacks.onSubmit(CARD);
+    expect(state()).toBe("success");
+    expect(textOf("[data-success-title]")).toBe("Ya tienes Equipo.");
+  });
+
+  it("keeps the purchase texts and hides the change note without a change", async () => {
+    const { brick } = await ready({});
+    expect(visible("[data-change]")).toBe(false);
+    expect((brick.settings as unknown as { customization: { visual: { texts: { formSubmit: string } } } }).customization.visual.texts.formSubmit).toBe("Contratar Pro");
+  });
+
+  it("says the link expired when the subscription changed while paying", async () => {
+    const h = await ready(payAnswer(409, { error: "x", code: "session_outdated" }));
+    await h.brick.settings!.callbacks.onSubmit(CARD);
+    expect(state()).toBe("expired");
   });
 
   it("says the payment is being confirmed when the platform answers checkout_pending", async () => {
