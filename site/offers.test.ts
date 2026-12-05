@@ -37,6 +37,12 @@ describe("site offers", () => {
     expect(html).not.toContain("Enterprise");
   });
 
+  it("links each card to the account page with the offer chosen", () => {
+    const html = planCards(offers);
+    expect(html).toContain('href="/account.html?offer=PRO&amp;period=MONTHLY" data-plan-link="PRO">Contratar Pro</a>');
+    expect(html.match(/data-plan-link=/g)).toHaveLength(3);
+  });
+
   it("renders the offer sold by contact apart", () => {
     const html = enterprisePanel(offers);
     expect(html).toContain("<h3>Enterprise</h3>");
