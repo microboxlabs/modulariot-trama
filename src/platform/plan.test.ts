@@ -11,7 +11,7 @@ const PRO = {
 
 const OFFERS = [
   { code: "TEAM", name: "Equipo", currency: "CLP", monthlyPrice: 59990, annualPrice: 599900, limits: { members: 5, sharedBoards: null, invitedReaders: null, minRefreshSeconds: 10 }, features: { teams: true }, sortOrder: 30, visible: true, purchasable: true },
-  { code: "STARTER", name: "Starter", currency: "CLP", monthlyPrice: 9990, annualPrice: 99900, limits: { members: 1, sharedBoards: 3, invitedReaders: 10, minRefreshSeconds: 60 }, features: {}, sortOrder: 10, visible: true, purchasable: true },
+  { code: "STARTER", name: "Starter", currency: "CLP", monthlyPrice: 9990, annualPrice: 99900, limits: { members: 1, sharedBoards: 3, invitedReaders: 10, minRefreshSeconds: 60 }, features: {}, sortOrder: 10, visible: true, purchasable: true, description: " Para empezar solo. " },
   { code: "ENTERPRISE", name: "Enterprise", currency: "CLP", monthlyPrice: null, annualPrice: null, limits: {}, features: { saml: true }, sortOrder: 40, visible: true, purchasable: false },
 ];
 
@@ -68,7 +68,8 @@ describe("plan model", () => {
     const offers = parseOffers(OFFERS);
     expect(offers.map((o) => o.code)).toEqual(["STARTER", "TEAM", "ENTERPRISE"]);
     expect(offers[1].limits.sharedBoards).toBeNull();
-    expect(offers[2]).toMatchObject({ monthlyPrice: null, purchasable: false });
+    expect(offers[2]).toMatchObject({ monthlyPrice: null, purchasable: false, description: null });
+    expect(offers[0].description).toBe("Para empezar solo.");
     expect(parseOffers({})).toEqual([]);
   });
 
@@ -119,6 +120,8 @@ describe("plan api", () => {
     expect(await planApi(scopes("OWNER"), "norte").owner()).toBe(true);
     expect(await planApi(scopes("MEMBER"), "norte").owner()).toBe(false);
     expect(await planApi(fakeClient({}).client, "norte").owner()).toBeNull();
+    expect(await planApi(scopes("member"), "norte").owned()).toEqual(["sur"]);
+    expect(await planApi(fakeClient({}).client, "norte").owned()).toBeNull();
   });
 
   it("reads no subscription as null and cancels it", async () => {

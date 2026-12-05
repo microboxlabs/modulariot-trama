@@ -26,6 +26,7 @@ function fakeApi(over: Partial<PlanApi> = {}) {
     offers: vi.fn(async () => OFFERS),
     plan: vi.fn(async () => NONE),
     owner: vi.fn(async () => true),
+    owned: vi.fn(async () => ["planta-norte"]),
     checkout: vi.fn(async () => "https://pay.example.com/abc"),
     trial: vi.fn(async () => plan({ status: "TRIAL", offer: { code: "PRO", name: "Pro" }, source: "TRIAL" })),
     checkPromo: vi.fn(async () => ({ code: "BETA", offers: ["STARTER", "PRO"], introPrice: 450, introMonths: 3 })),

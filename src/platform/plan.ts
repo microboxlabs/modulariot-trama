@@ -34,6 +34,7 @@ export interface Plan {
 export interface Offer {
   code: string;
   name: string;
+  description: string | null;
   monthlyPrice: number | null;
   annualPrice: number | null;
   limits: Limits;
@@ -86,6 +87,7 @@ export function parseOffers(raw: unknown): Offer[] {
     .map((o) => ({
       code: o.code as string,
       name: text(o.name) ?? (o.code as string),
+      description: text(typeof o.description === "string" ? o.description.trim() : null),
       monthlyPrice: count(o.monthlyPrice),
       annualPrice: count(o.annualPrice),
       limits: limitsOf(o.limits),
@@ -211,11 +213,30 @@ export interface PlanApi {
   plan(): Promise<Plan | null>;
   /** True when the caller is an owner; null when unknown. */
   owner(): Promise<boolean | null>;
+  /** Slugs of every organisation the caller owns; null when unknown. */
+  owned(): Promise<string[] | null>;
   checkout(offer: string, period: Period, promoCode?: string): Promise<string>;
   trial(): Promise<Plan>;
   checkPromo(code: string): Promise<Promo>;
   subscription(): Promise<Subscription | null>;
   cancel(): Promise<Subscription | null>;
+}
+
+/** Role per organisation slug from `GET /api/v1/me/scopes`, upper case; null when unreadable. */
+async function rolesOf(client: PlatformClient): Promise<Map<string, string> | null> {
+  try {
+    const res = await client.send("GET", "/api/v1/me/scopes");
+    if (!res.ok) return null;
+    const list: unknown = await res.json();
+    if (!Array.isArray(list)) return null;
+    const roles = new Map<string, string>();
+    for (const item of list.map(record)) {
+      if (typeof item.slug === "string" && typeof item.role === "string") roles.set(item.slug, item.role.toUpperCase());
+    }
+    return roles;
+  } catch {
+    return null;
+  }
 }
 
 export function planApi(client: PlatformClient, slug: string): PlanApi {
@@ -224,15 +245,13 @@ export function planApi(client: PlatformClient, slug: string): PlanApi {
     offers: async () => parseOffers(await call(client, "GET", `/api/v1/products/${PRODUCT}/offers`)),
     plan: () => readPlan(client, slug),
     async owner() {
-      try {
-        const res = await client.send("GET", "/api/v1/me/scopes");
-        if (!res.ok) return null;
-        const list: unknown = await res.json();
-        const role = Array.isArray(list) ? record(list.find((s) => record(s).slug === slug)).role : null;
-        return typeof role === "string" ? role.toUpperCase() === "OWNER" : null;
-      } catch {
-        return null;
-      }
+      const roles = await rolesOf(client);
+      const role = roles?.get(slug);
+      return role === undefined ? null : role === "OWNER";
+    },
+    async owned() {
+      const roles = await rolesOf(client);
+      return roles && [...roles].filter(([, role]) => role === "OWNER").map(([s]) => s);
     },
     async checkout(offer, period, promoCode) {
       const body = await call(client, "POST", product("/checkout"), { offer, period, ...(promoCode ? { promoCode } : {}) });
