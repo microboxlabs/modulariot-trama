@@ -57,9 +57,9 @@ button:disabled { opacity: .55; cursor: default; }
 .current:not(.loading) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); column-gap: 40px; align-items: start; }
 .current > :not(.current-head):not(.facts):not(.actions) { grid-column: 1 / -1; }
 .current-head { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
-.status { flex: none; font-size: 13px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: rgba(255, 255, 255, .12); color: #fff; }
+.status { flex: none; font-size: 13px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: #24365A; color: #fff; }
 .status-active { background: #2F7D4F; }
-.status-trial { background: var(--amber); }
+.status-trial { background: var(--amber); color: #1F1503; }
 .status-past_due, .status-canceled { background: #B3261E; }
 .facts { grid-column: 2; grid-row: 1 / span 2; list-style: none; margin: 0; padding: 4px 20px; display: grid; font-size: 15px; background: rgba(255, 255, 255, .06); border-radius: var(--radius-sm); }
 .facts:empty { display: none; }

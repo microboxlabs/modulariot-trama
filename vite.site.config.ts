@@ -12,7 +12,8 @@ if (platformApi.protocol !== "https:" || !platformApi.hostname.endsWith(".modula
 
 /** The account page's sign-in; without a client id the page says sign-in is not available. */
 function oidc() {
-  const domain = (process.env.TRAMA_SITE_OIDC_DOMAIN?.trim() ?? "").replace(/^https:\/\//, "").replace(/\/+$/, "");
+  const raw = process.env.TRAMA_SITE_OIDC_DOMAIN?.trim() ?? "";
+  const domain = trimTrailingSlashes(raw.startsWith("https://") ? raw.slice("https://".length) : raw);
   const clientId = process.env.TRAMA_SITE_OIDC_CLIENT_ID?.trim();
   const audience = process.env.TRAMA_SITE_OIDC_AUDIENCE?.trim() || null;
   if (!domain || !clientId) return null;

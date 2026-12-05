@@ -56,7 +56,7 @@ export function accountPath(want: Return): string {
   if (want.offer) q.set("offer", want.offer);
   if (want.period) q.set("period", want.period);
   const query = q.toString();
-  return `/account.html${query ? `?${query}` : ""}`;
+  return query ? `/account.html?${query}` : "/account.html";
 }
 
 /** The platform client of the page: the bearer from the sign-in, renewed once on a 401. */
@@ -208,18 +208,55 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       v.plan = (await v.api.plan()) ?? v.plan;
     });
 
+  const unreadableCard = (v: OrgView) =>
+    el(
+      "section",
+      { class: "card current", "aria-labelledby": "current-title", "data-current": true },
+      el("p", { class: "label" }, "Plan actual"),
+      el("h2", { id: "current-title" }, "Plan sin leer"),
+      el("p", { class: "muted" }, `${PLAN_UNREADABLE} ${UNREACHABLE}`),
+      el("button", { type: "button", class: "btn-secondary", "data-retry-plan": true, click: () => void openOrganization(v.slug) }, "Reintentar"),
+    );
+
+  const confirmBox = (v: OrgView, now: Date) => {
+    const until = day(v.subscription?.validUntil ?? null, now);
+    const keep = () => {
+      v.confirming = false;
+      render();
+    };
+    return el(
+      "div",
+      { class: "confirm", role: "group", "aria-label": "Cancelar suscripción", "data-confirm": true },
+      el("p", {}, until ? `Mantienes el acceso hasta el ${until}. Después tendrás que elegir un plan.` : "Después tendrás que elegir un plan."),
+      el(
+        "div",
+        { class: "actions" },
+        el("button", { type: "button", class: "btn-secondary", disabled: !!v.busy, click: keep }, "No, mantener"),
+        el("button", { type: "button", class: "btn-danger", disabled: !!v.busy, "data-confirm-cancel": true, click: () => void cancel() }, v.busy === "cancel" ? "Cancelando…" : "Cancelar suscripción"),
+      ),
+    );
+  };
+
+  const ownerActions = (v: OrgView, plan: Plan) => {
+    const actions = el("div", { class: "actions" });
+    const choose = () => {
+      v.choosing = true;
+      render();
+      $("[data-choose]")?.scrollIntoView({ block: "start" });
+    };
+    const confirm = () => {
+      v.confirming = true;
+      render();
+    };
+    if (!v.choosing) actions.append(el("button", { type: "button", class: "btn-primary", "data-change-plan": true, click: choose }, plan.status === "ACTIVE" ? "Cambiar plan" : "Elegir plan"));
+    if (v.subscription?.status === "ACTIVE" || v.subscription?.status === "PAST_DUE") actions.append(el("button", { type: "button", class: "btn-link", "data-cancel": true, click: confirm }, "Cancelar suscripción"));
+    return actions.childElementCount ? actions : null;
+  };
+
   const planCard = (v: OrgView): HTMLElement => {
-    const card = el("section", { class: "card current", "aria-labelledby": "current-title", "data-current": true });
-    if (!v.plan) {
-      card.append(
-        el("p", { class: "label" }, "Plan actual"),
-        el("h2", { id: "current-title" }, "Plan sin leer"),
-        el("p", { class: "muted" }, `${PLAN_UNREADABLE} ${UNREACHABLE}`),
-        el("button", { type: "button", class: "btn-secondary", "data-retry-plan": true, click: () => void openOrganization(v.slug) }, "Reintentar"),
-      );
-      return card;
-    }
     const plan = v.plan;
+    if (!plan) return unreadableCard(v);
+    const card = el("section", { class: "card current", "aria-labelledby": "current-title", "data-current": true });
     const now = deps.now();
     const lines = [statusText(plan, now), introText(plan, now), v.subscription && nextCharge(v.subscription, now)].filter((l): l is string => !!l);
     const head = el(
@@ -233,28 +270,8 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       card.append(el("p", { class: "member-note", "data-member-note": true }, OWNER_ONLY));
       return card;
     }
-    const cancellable = v.subscription?.status === "ACTIVE" || v.subscription?.status === "PAST_DUE";
-    if (v.confirming) {
-      const until = day(v.subscription?.validUntil ?? null, now);
-      card.append(
-        el(
-          "div",
-          { class: "confirm", role: "group", "aria-label": "Cancelar suscripción", "data-confirm": true },
-          el("p", {}, until ? `Mantienes el acceso hasta el ${until}. Después tendrás que elegir un plan.` : "Después tendrás que elegir un plan."),
-          el(
-            "div",
-            { class: "actions" },
-            el("button", { type: "button", class: "btn-secondary", disabled: !!v.busy, click: () => { v.confirming = false; render(); } }, "No, mantener"),
-            el("button", { type: "button", class: "btn-danger", disabled: !!v.busy, "data-confirm-cancel": true, click: () => void cancel() }, v.busy === "cancel" ? "Cancelando…" : "Cancelar suscripción"),
-          ),
-        ),
-      );
-    } else {
-      const actions = el("div", { class: "actions" });
-      if (!v.choosing) actions.append(el("button", { type: "button", class: "btn-primary", "data-change-plan": true, click: () => { v.choosing = true; render(); $("[data-choose]")?.scrollIntoView({ block: "start" }); } }, plan.status === "ACTIVE" ? "Cambiar plan" : "Elegir plan"));
-      if (cancellable) actions.append(el("button", { type: "button", class: "btn-link", "data-cancel": true, click: () => { v.confirming = true; render(); } }, "Cancelar suscripción"));
-      if (actions.childElementCount) card.append(actions);
-    }
+    const below = v.confirming ? confirmBox(v, now) : ownerActions(v, plan);
+    if (below) card.append(below);
     if (v.error && !v.choosing) card.append(el("p", { class: "alert-line", role: "alert" }, v.error));
     return card;
   };
@@ -288,38 +305,48 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
     });
   };
 
-  const offerCard = (v: OrgView, offer: Offer) => {
+  const priceOfOffer = (offer: Offer, intro: Promo | null) => {
     const price = priceOf(offer, period);
+    const block = el("p", { class: "offer-price" });
+    if (price === null) return block;
+    if (intro) {
+      const months = intro.introMonths === 1 ? "mes" : "meses";
+      block.append(el("b", {}, clp(intro.introPrice)), ` ${PER.MONTHLY} `, el("s", {}, clp(price)), el("small", {}, `Por ${intro.introMonths} ${months}, luego ${clp(price)} ${PER.MONTHLY}`));
+      return block;
+    }
+    block.append(el("b", {}, clp(price)), ` ${PER[period]}`);
+    if (period === "ANNUAL") block.append(el("small", {}, `Equivale a ${clp(Math.round(price / 12))} ${PER.MONTHLY}`));
+    return block;
+  };
+
+  const offerAction = (v: OrgView, offer: Offer, primary: boolean) => {
+    if (v.plan?.status === "ACTIVE" && v.plan.offer?.code === offer.code) return el("p", { class: "offer-current" }, "Es tu plan actual");
+    return el(
+      "button",
+      { type: "button", class: primary ? "btn-primary" : "btn-secondary", disabled: !!v.busy, "data-contract": offer.code, click: () => void contract(offer) },
+      v.busy === offer.code ? "Preparando el pago…" : `Contratar ${offer.name}`,
+    );
+  };
+
+  const offerTags = (selected: boolean, recommended: boolean) => {
+    if (recommended) return el("span", { class: "offer-tag" }, "Recomendado");
+    return selected ? el("span", { class: "offer-tag chosen" }, "Elegido") : null;
+  };
+
+  const offerCard = (v: OrgView, offer: Offer) => {
     const intro = v.promo && period === "MONTHLY" && v.promo.offers.includes(offer.code) ? v.promo : null;
     const selected = want.offer === offer.code;
-    const current = v.plan?.status === "ACTIVE" && v.plan.offer?.code === offer.code;
     const recommended = offer.code === RECOMMENDED;
-    const priceBlock = el("p", { class: "offer-price" });
-    if (price !== null && intro) {
-      priceBlock.append(el("b", {}, clp(intro.introPrice)), ` ${PER.MONTHLY} `, el("s", {}, clp(price)), el("small", {}, `Por ${intro.introMonths} ${intro.introMonths === 1 ? "mes" : "meses"}, luego ${clp(price)} ${PER.MONTHLY}`));
-    } else if (price !== null) {
-      priceBlock.append(el("b", {}, clp(price)), ` ${PER[period]}`);
-      if (period === "ANNUAL") priceBlock.append(el("small", {}, `Equivale a ${clp(Math.round(price / 12))} ${PER.MONTHLY}`));
-    }
-    let action: HTMLElement;
-    if (current) action = el("p", { class: "offer-current" }, "Es tu plan actual");
-    else {
-      const busy = v.busy === offer.code;
-      action = el(
-        "button",
-        { type: "button", class: selected || (recommended && !want.offer) ? "btn-primary" : "btn-secondary", disabled: !!v.busy, "data-contract": offer.code, click: () => void contract(offer) },
-        busy ? "Preparando el pago…" : `Contratar ${offer.name}`,
-      );
-    }
+    const marks = { ...(selected ? { "data-selected": true } : {}), ...(recommended ? { "data-recommended": true } : {}) };
     return el(
       "li",
-      { class: "offer", "aria-label": offer.name, "data-offer": offer.code, ...(selected ? { "data-selected": true } : {}), ...(recommended ? { "data-recommended": true } : {}) },
-      el("div", { class: "offer-head" }, el("h3", {}, offer.name), recommended ? el("span", { class: "offer-tag" }, "Recomendado") : null, selected && !recommended ? el("span", { class: "offer-tag chosen" }, "Elegido") : null),
+      { class: "offer", "aria-label": offer.name, "data-offer": offer.code, ...marks },
+      el("div", { class: "offer-head" }, el("h3", {}, offer.name), offerTags(selected, recommended)),
       offer.description ? el("p", { class: "offer-desc" }, offer.description) : null,
-      priceBlock,
+      priceOfOffer(offer, intro),
       el("dl", { class: "offer-limits" }, ...LIMITS.map(([key, label]) => el("div", {}, el("dt", {}, label), el("dd", {}, limitValue(key, offer.limits[key]))))),
       el("ul", { class: "offer-features" }, ...featuresOf(offer).map((f) => el("li", {}, f))),
-      el("div", { class: "offer-action" }, action),
+      el("div", { class: "offer-action" }, offerAction(v, offer, selected || (recommended && !want.offer))),
     );
   };
 
@@ -421,7 +448,7 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       owner ? api.offers().then((o) => ({ o, e: null }), (e: unknown) => ({ o: null, e: message(e) })) : Promise.resolve({ o: null, e: null }),
     ]);
     if (id !== load) return;
-    const open = !plan || plan.status !== "ACTIVE" || !hasAccess(plan, deps.now()) || !!want.offer;
+    const open = plan?.status !== "ACTIVE" || !hasAccess(plan, deps.now()) || !!want.offer;
     view = { slug, owner, api, plan, subscription, offers: offers.o, offersError: offers.e, choosing: owner && open, confirming: false, busy: null, error: null, promo: null, promoError: null };
     render();
     root.dataset.state = "account";
@@ -474,7 +501,10 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       e.preventDefault();
       const p = problem();
       error.hidden = !p;
-      if (p) return void (error.textContent = p);
+      if (p) {
+        error.textContent = p;
+        return;
+      }
       if (!client) return;
       submit.disabled = true;
       submit.textContent = "Creando…";
