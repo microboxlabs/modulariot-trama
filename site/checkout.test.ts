@@ -164,6 +164,13 @@ describe("the payment page", () => {
     expect(state()).toBe("error");
   });
 
+  it("does not blame the card when the provider refuses the charge", async () => {
+    const h = await ready(payAnswer(422, { error: "The charge was not accepted", code: "charge_rejected" }));
+    await expect(h.brick.settings!.callbacks.onSubmit(CARD)).rejects.toThrow();
+    expect(state()).toBe("error");
+    expect(textOf("[data-alert]")).toContain("El medio de pago no aceptó el cobro.");
+  });
+
   it("explains a rejected card in Spanish only, without the provider's text, and keeps the form", async () => {
     const h = await ready(payAnswer(422, { error: "The card was not authorized", code: "card_rejected" }));
     await expect(h.brick.settings!.callbacks.onSubmit(CARD)).rejects.toThrow();

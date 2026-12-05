@@ -139,6 +139,7 @@ const BY_CODE: Record<string, string> = {
   trial_disabled: "La prueba no está disponible.",
   trial_used: "Tu organización ya usó su prueba.",
   trial_not_eligible: "Tu organización ya tuvo una suscripción, así que no puede usar la prueba.",
+  amount_below_minimum: "Ese precio queda bajo el mínimo que acepta el medio de pago. Prueba sin el código.",
   promo_code_invalid: "Ese código no es válido o ya venció.",
   promo_code_not_found: "Ese código no es válido o ya venció.",
   too_many_attempts: "Hiciste muchos intentos. Espera un rato y vuelve a intentarlo.",
