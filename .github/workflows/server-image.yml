@@ -79,6 +79,10 @@ jobs:
           platforms: linux/amd64
           load: true
           push: false
+          build-args: |
+            TRAMA_SITE_OIDC_DOMAIN=${{ vars.TRAMA_SITE_OIDC_DOMAIN }}
+            TRAMA_SITE_OIDC_CLIENT_ID=${{ vars.TRAMA_SITE_OIDC_CLIENT_ID }}
+            TRAMA_SITE_OIDC_AUDIENCE=${{ vars.TRAMA_SITE_OIDC_AUDIENCE }}
           tags: ${{ env.IMAGE_NAME }}:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -124,6 +128,10 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            TRAMA_SITE_OIDC_DOMAIN=${{ vars.TRAMA_SITE_OIDC_DOMAIN }}
+            TRAMA_SITE_OIDC_CLIENT_ID=${{ vars.TRAMA_SITE_OIDC_CLIENT_ID }}
+            TRAMA_SITE_OIDC_AUDIENCE=${{ vars.TRAMA_SITE_OIDC_AUDIENCE }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           provenance: true

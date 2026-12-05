@@ -11,6 +11,11 @@ COPY tsconfig.json vite.viewer.config.ts vite.site.config.ts ./
 COPY viewer ./viewer
 COPY site ./site
 COPY src ./src
+# The site's platform API and the account page's sign-in. Without a client id the account page says sign-in is not available.
+ARG TRAMA_SITE_PLATFORM_API_URL= \
+    TRAMA_SITE_OIDC_DOMAIN= \
+    TRAMA_SITE_OIDC_CLIENT_ID= \
+    TRAMA_SITE_OIDC_AUDIENCE=
 RUN pnpm exec vite build --config vite.viewer.config.ts \
     && pnpm exec vite build --config vite.site.config.ts
 
