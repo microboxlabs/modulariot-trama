@@ -62,7 +62,9 @@ export function accountPath(want: Return): string {
 /** The platform client of the page: the bearer from the sign-in, renewed once on a 401. */
 export function siteClient(api: string, auth: SiteAuth, fetchFn: typeof fetch): PlatformClient {
   const once = async (method: string, path: string, body: unknown, fresh: boolean) => {
-    const headers: Record<string, string> = { authorization: `Bearer ${await auth.token(fresh)}`, accept: "application/json" };
+    const headers: Record<string, string> = { accept: "application/json" };
+    // The product's public endpoints (offers) allow no Authorization header across origins.
+    if (!path.startsWith("/api/v1/products/")) headers.authorization = `Bearer ${await auth.token(fresh)}`;
     if (body !== undefined) headers["content-type"] = "application/json";
     return fetchFn(api + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "omit", cache: "no-store", redirect: "error" });
   };
