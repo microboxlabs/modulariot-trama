@@ -35,9 +35,9 @@ export default defineConfig({
   appType: "mpa",
   plugins: [fill()],
   clearScreen: false,
-  // The platform API the payment page (pagar.html) calls.
+  // The platform API the payment page (payment.html) calls.
   define: { __PLATFORM_API__: JSON.stringify(platformApi.origin + trimTrailingSlashes(platformApi.pathname)) },
-  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/descargar.html"), at("./site/pagar.html")] } },
+  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/download.html"), at("./site/payment.html")] } },
   server: {
     port: 1440,
     strictPort: true,

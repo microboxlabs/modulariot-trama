@@ -256,11 +256,14 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; sandbox")))
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
     let api = match &config.static_dir {
-        Some(_) => viewer::ROUTES
-            .iter()
-            .fold(api.route("/", get(viewer::home)), |r, path| r.route(path, get(viewer::app_page)))
-            .route("/{id}", get(viewer::share_page))
-            .fallback(viewer::file),
+        Some(_) => {
+            let pages = viewer::ROUTES
+                .iter()
+                .fold(api.route("/", get(viewer::home)), |r, path| r.route(path, get(viewer::app_page)))
+                .route("/{id}", get(viewer::share_page));
+            let pages = if config.site_dir.is_some() { pages.route(viewer::OLD_DOWNLOAD_PAGE, get(viewer::download_moved)) } else { pages };
+            pages.fallback(viewer::file)
+        }
         None => api.fallback(|| async { error::ApiError::not_found() }),
     };
 

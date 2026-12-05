@@ -2,27 +2,26 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { BillingError, billingMessage, clp, type Offer, type Period, type Plan, type PlanApi, type Promo } from "../platform/plan";
 import { configuredServer } from "../sharing/api";
 import type { Organization } from "../sharing/contract";
-import { isDesktop } from "../storage/storage";
 import type { TrialEnd } from "./access";
 import { filterOrganizations, SEARCH_FROM } from "./Account";
 import { openExternal } from "./external";
 import { ChevronIcon, SearchIcon } from "./icons";
 import { annualSaving, ENTERPRISE_URL, FEATURE_LABEL, PER, priceOf, RECOMMENDED, ROWS, type Row } from "./planText";
 import { AccessFrame } from "./SignInScreen";
-import { checkoutUrl, openCheckoutWindow, type CheckoutWindow, type OpenCheckout } from "./checkoutWindow";
+import { checkoutUrl } from "./checkoutUrl";
 
 const TRIAL_GONE = new Set(["trial_disabled", "trial_used", "trial_not_eligible"]);
 const STILL_WAITING = "Aún no vemos el pago. Puede tardar unos minutos.";
 const ENTERPRISE_TEXT = "SAML, factura y límites a la medida.";
 export const TRIAL_ENDED = "Tu prueba gratuita terminó. Elige un plan para seguir usando Trama.";
 
-/** Milliseconds between plan checks while the payment window is open. */
+/** Milliseconds between plan checks while the payment page is open. */
 export const CHECK_EVERY = 4000;
 /** Checks during the 15 minutes a checkout session lasts; then the screen waits for "Ya pagué". */
 export const MAX_CHECKS = 225;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-type WaitingCheckout = { offer: string; before: Plan | null; url?: string };
+type WaitingCheckout = { offer: string; before: Plan | null; url: string };
 
 export interface PlanPickerProps {
   api: PlanApi;
@@ -42,8 +41,8 @@ export interface PlanPickerProps {
   onClose?: () => void;
   /** The plan in force when the screen opened; a checkout is done when the plan read differs from it. */
   current?: Plan | null;
+  /** Opens a link in the system browser; the payment page too. */
   open?: (url: string) => void;
-  openCheckout?: OpenCheckout;
   /** The product site that serves the payment page. */
   site?: string | null;
   wait?: (ms: number) => Promise<void>;
@@ -111,18 +110,16 @@ function OfferCard({ offer, period, promo, action }: Readonly<{ offer: Offer; pe
   );
 }
 
-function Waiting({ url, closed, busy, onBack, onCheck }: Readonly<{ url?: string; closed: boolean; busy: boolean; onBack: () => void; onCheck: () => void }>) {
-  const message = closed ? "Trama sigue comprobando el pago." : "Completa el pago en la ventana que se abrió.";
+function Waiting({ busy, onBack, onCheck, onReopen }: Readonly<{ busy: boolean; onBack: () => void; onCheck: () => void; onReopen: () => void }>) {
   return (
     <div className="picker-waiting">
-      {url
-        ? <p className="dialog-description"><a className="link" href={url} target="_blank" rel="noopener noreferrer">Abrir página de pago</a></p>
-        : <p className="dialog-description">{message}</p>}
+      <p className="dialog-description">Completa el pago en tu navegador. Cuando termines, vuelve a Trama: entra sola.</p>
       <output className="access-pending"><span className="dot busy" />Esperando el pago</output>
       <div className="dialog-actions">
         <button type="button" className="secondary" disabled={busy} onClick={onBack}>Elegir otro plan</button>
         <button type="button" className="signin" disabled={busy} onClick={onCheck}>Ya pagué</button>
       </div>
+      <p className="dialog-description"><button type="button" className="link" onClick={onReopen}>Abrir de nuevo la página de pago</button></p>
     </div>
   );
 }
@@ -318,7 +315,7 @@ function OfferList({ offers, period, onPeriod, promo, canBuy, busy, onContract, 
 }
 
 /** Offers on sale, monthly or annual, a promo code, the trial and Enterprise. Only an owner contracts. */
-export function PlanPicker({ api, organizations, active, onSwitch, switching = false, trialEnd, onPlan, onSignOut, onClose, current: before = null, open = openExternal, openCheckout = isDesktop() ? openCheckoutWindow : undefined, site = configuredServer(), wait = sleep }: Readonly<PlanPickerProps>) {
+export function PlanPicker({ api, organizations, active, onSwitch, switching = false, trialEnd, onPlan, onSignOut, onClose, current: before = null, open = openExternal, site = configuredServer(), wait = sleep }: Readonly<PlanPickerProps>) {
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [owned, setOwned] = useState<string[] | null>(null);
@@ -332,8 +329,7 @@ export function PlanPicker({ api, organizations, active, onSwitch, switching = f
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<WaitingCheckout | null>(null);
-  const [windowClosed, setWindowClosed] = useState(false);
-  const payment = useRef<{ window?: CheckoutWindow } | null>(null);
+  const payment = useRef<object | null>(null);
   const changing = !!onClose;
 
   const load = useCallback(() => {
@@ -358,21 +354,19 @@ export function PlanPicker({ api, organizations, active, onSwitch, switching = f
   const name = organizations.find((o) => o.slug === active)?.name ?? active;
   const alternative = owned ? organizations.find((o) => o.slug !== active && owned.includes(o.slug)) ?? null : null;
 
-  const closePayment = useCallback(() => {
-    const checkout = payment.current;
+  const forgetPayment = useCallback(() => {
     payment.current = null;
-    checkout?.window?.close();
   }, []);
   useLayoutEffect(() => {
     setWaiting(null);
-    return closePayment;
-  }, [api, closePayment]);
+    return forgetPayment;
+  }, [api, forgetPayment]);
 
   const done = useCallback((plan: Plan) => {
-    closePayment();
+    forgetPayment();
     setWaiting(null);
     onPlan(plan);
-  }, [closePayment, onPlan]);
+  }, [forgetPayment, onPlan]);
 
   useEffect(() => {
     if (!waiting) return;
@@ -389,6 +383,21 @@ export function PlanPicker({ api, organizations, active, onSwitch, switching = f
       current = false;
     };
   }, [waiting, api, done, wait]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    let current = true;
+    const check = async () => {
+      const plan = await api.plan();
+      if (current && paid(plan, waiting.offer, waiting.before)) done(plan);
+    };
+    const onFocus = () => void check();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [waiting, api, done]);
 
   const notOwner = (e: unknown) => e instanceof BillingError && e.status === 403 && !e.code;
 
@@ -411,26 +420,13 @@ export function PlanPicker({ api, organizations, active, onSwitch, switching = f
     run(offer.code, async () => {
       const applies = promo && period === "MONTHLY" && promo.offers.includes(offer.code) ? promo.code : undefined;
       if (!site) throw new BillingError(503, "billing_unavailable", billingMessage(503, "billing_unavailable"));
-      closePayment();
-      setWindowClosed(false);
-      const checkout: { window?: CheckoutWindow } = {};
+      const checkout = {};
       payment.current = checkout;
-      const closed = async () => {
-        if (payment.current !== checkout) return;
-        checkout.window = undefined;
-        setWindowClosed(true);
-        const plan = await api.plan();
-        if (payment.current !== checkout) return;
-        if (paid(plan, offer.code, before)) done(plan);
-      };
       const session = await api.checkoutSession(offer.code, period, applies);
       if (payment.current !== checkout) return;
       const url = checkoutUrl(site, session.id);
-      if (!openCheckout) return setWaiting({ offer: offer.code, before, url });
-      const opened = await openCheckout(url, `Contratar ${offer.name}`, () => void closed());
-      if (payment.current !== checkout) return opened.close();
-      checkout.window = opened;
-      setWaiting({ offer: offer.code, before });
+      open(url);
+      setWaiting({ offer: offer.code, before, url });
     });
 
   const trial = () =>
@@ -475,10 +471,10 @@ export function PlanPicker({ api, organizations, active, onSwitch, switching = f
 
   let body: ReactNode;
   if (waiting) {
-    body = <Waiting url={waiting.url} closed={windowClosed} busy={!!busy} onBack={() => {
-      closePayment();
+    body = <Waiting busy={!!busy} onBack={() => {
+      forgetPayment();
       setWaiting(null);
-    }} onCheck={() => void checkNow(waiting)} />;
+    }} onCheck={() => void checkNow(waiting)} onReopen={() => open(waiting.url)} />;
   } else if (loadError) {
     body = (
       <div className="picker-waiting">
@@ -519,7 +515,7 @@ export function PlanPicker({ api, organizations, active, onSwitch, switching = f
       <div className="signin-links">
         {onClose && <button type="button" className="link" onClick={onClose}>Volver</button>}
         {onSignOut && <button type="button" className="link" onClick={() => {
-          closePayment();
+          forgetPayment();
           onSignOut();
         }}>Cerrar sesión</button>}
       </div>

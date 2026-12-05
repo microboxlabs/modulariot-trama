@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseSession, scheduleOf, sessionIdFrom, startCheckout, type CardData, type Deps, type MercadoPagoCtor } from "./checkout";
 import catalog from "./offers.json";
-import html from "./pagar.html?raw";
+import html from "./payment.html?raw";
+import tauri from "../src-tauri/tauri.conf.json";
 
 const API = "https://api.example.com";
 const ID = "cs_4f9a8b7c6d";
@@ -144,6 +145,8 @@ describe("the payment page", () => {
     expect(sent).toEqual({ cardToken: "tok_123", payerEmail: "boleta@example.com" });
     expect(state()).toBe("success");
     expect(textOf("[data-success-title]")).toBe("Tu plan Pro está activo");
+    expect(textOf("[data-success-body]")).toBe("Cobramos $450 a tu tarjeta. Vuelve a Trama: ya puedes usarla.");
+    expect(document.querySelector<HTMLAnchorElement>("[data-open-app]")?.getAttribute("href")).toBe(`${tauri.plugins["deep-link"].desktop.schemes[0]}://`);
     expect(h.brick.unmount).toHaveBeenCalled();
   });
 
@@ -160,12 +163,12 @@ describe("the payment page", () => {
     expect(state()).toBe("error");
   });
 
-  it("shows the provider's reason for a rejected card and keeps the form", async () => {
-    const h = await ready(payAnswer(422, { error: "Fondos insuficientes.", code: "card_rejected" }));
+  it("explains a rejected card in Spanish only, without the provider's text, and keeps the form", async () => {
+    const h = await ready(payAnswer(422, { error: "The card was not authorized", code: "card_rejected" }));
     await expect(h.brick.settings!.callbacks.onSubmit(CARD)).rejects.toThrow();
     expect(state()).toBe("rejected");
-    expect(textOf("[data-alert]")).toContain("Tu banco rechazó la tarjeta");
-    expect(textOf("[data-alert-body]")).toContain("Fondos insuficientes.");
+    expect(textOf("[data-alert]")).toBe("No se pudo autorizar la tarjeta No se hizo ningún cobro. Revisa los datos o usa otra tarjeta.");
+    expect(textOf("[data-checkout]")).not.toContain("not authorized");
     expect(visible("[data-view=brick]")).toBe(true);
     expect(h.brick.unmount).not.toHaveBeenCalled();
   });
