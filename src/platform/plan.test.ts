@@ -135,4 +135,40 @@ describe("plan api", () => {
     expect((await api.cancel())?.status).toBe("CANCELED");
     expect(await planApi(fakeClient({}).client, "norte").subscription()).toBeNull();
   });
+
+  it("reads a scheduled change and drops one without an offer, amount or valid date", async () => {
+    const base = { status: "ACTIVE", offer: { code: "PRO", name: "Pro" }, period: "MONTHLY", amount: 19990, listAmount: 19990, validUntil: "2027-01-05T12:00:00Z" };
+    const read = async (scheduledChange: unknown) => planApi(fakeClient({ [`GET ${ORG}/subscription`]: { status: 200, body: { ...base, scheduledChange } } }).client, "norte").subscription();
+    const change = { offer: { code: "STARTER", name: "Starter" }, amount: 9990, effectiveAt: "2027-01-05T12:00:00Z" };
+    expect((await read(change))?.scheduledChange).toEqual(change);
+    expect((await read({ ...change, offer: { code: "STARTER" } }))?.scheduledChange?.offer).toEqual({ code: "STARTER", name: "STARTER" });
+    expect((await read(null))?.scheduledChange).toBeNull();
+    expect((await read({ ...change, offer: null }))?.scheduledChange).toBeNull();
+    expect((await read({ ...change, amount: "9990" }))?.scheduledChange).toBeNull();
+    expect((await read({ ...change, effectiveAt: "mañana" }))?.scheduledChange).toBeNull();
+    expect((await read(undefined))?.scheduledChange).toBeNull();
+  });
+
+  it("schedules a lower plan and keeps the current one", async () => {
+    const view = { status: "ACTIVE", offer: { code: "PRO", name: "Pro" }, period: "MONTHLY", amount: 19990, listAmount: 19990, validUntil: "2027-01-05T12:00:00Z" };
+    const scheduled = { offer: { code: "STARTER", name: "Starter" }, amount: 9990, effectiveAt: "2027-01-05T12:00:00Z" };
+    const { client, calls } = fakeClient({
+      [`POST ${ORG}/subscription/change`]: { status: 200, body: { ...view, scheduledChange: scheduled } },
+      [`POST ${ORG}/subscription/change/cancel`]: { status: 200, body: { ...view, scheduledChange: null } },
+    });
+    const api = planApi(client, "norte");
+    expect((await api.change("STARTER"))?.scheduledChange).toEqual(scheduled);
+    expect(calls[0]).toEqual({ method: "POST", path: `${ORG}/subscription/change`, body: { offer: "STARTER" } });
+    expect((await api.keepPlan())?.scheduledChange).toBeNull();
+    expect(calls[1]).toEqual({ method: "POST", path: `${ORG}/subscription/change/cancel`, body: undefined });
+  });
+
+  it("explains the refusals of a change of plan", async () => {
+    const refuse = (code: string, status: number) => planApi(fakeClient({ [`POST ${ORG}/subscription/change`]: { status, body: { error: "x", code } } }).client, "norte").change("STARTER").then(() => { throw new Error("resolved"); }, (e: BillingError) => e);
+    expect(await refuse("change_requires_payment", 409)).toMatchObject({ status: 409, code: "change_requires_payment", message: "Ese plan cuesta más que el tuyo: el cambio se paga ahora." });
+    expect((await refuse("change_not_upgrade", 409)).message).toBe("Ese plan cuesta menos que el tuyo: el cambio se hace en tu próximo cobro.");
+    expect((await refuse("period_change_unsupported", 422)).message).toBe("Un plan anual no puede pasar a pago mensual.");
+    expect((await refuse("subscription_not_active", 409)).message).toBe("Tu suscripción no está activa, así que no puedes cambiar de plan.");
+    expect((await refuse("session_outdated", 409)).message).toBe("Tu suscripción cambió mientras pagabas. Elige el plan otra vez en tu cuenta.");
+  });
 });
