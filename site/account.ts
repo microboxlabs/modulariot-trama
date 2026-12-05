@@ -302,8 +302,8 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       : v.subscription && nextCharge(v.subscription, now);
     const s = v.subscription;
     const offer = v.offers?.find((o) => o.code === plan.offer?.code);
-    const listAmount = s?.listAmount ?? (offer ? priceOf(offer, s?.period ?? "MONTHLY") : null);
-    const list = listAmount === null ? null : { amount: listAmount, period: s?.period ?? "MONTHLY" };
+    const listAmount = s ? (s.listAmount ?? (offer ? priceOf(offer, s.period) : null)) : null;
+    const list = s && listAmount !== null ? { amount: listAmount, period: s.period } : null;
     const lines = [statusText(plan, now), introText(plan, list, now), charge].filter((l): l is string => !!l);
     const head = el(
       "div",
