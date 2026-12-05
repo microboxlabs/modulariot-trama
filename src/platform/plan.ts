@@ -164,7 +164,9 @@ async function call(client: PlatformClient, method: "GET" | "POST", path: string
   const json: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const code = codeOf(json);
-    throw new BillingError(res.status, code, billingMessage(res.status, code));
+    const reason = code === "billing_provider_rejected" && json && typeof json === "object" ? (json as { error?: unknown }).error : null;
+    const message = billingMessage(res.status, code);
+    throw new BillingError(res.status, code, typeof reason === "string" && reason ? `${message} (${reason})` : message);
   }
   return json;
 }
