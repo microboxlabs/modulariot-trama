@@ -149,6 +149,8 @@ describe("account page", () => {
     expect(document.querySelector("[data-choose]")).toBeNull();
     const auth = h.calls.find((c) => c.key === "GET /api/v1/me/scopes")!.init!.headers as Record<string, string>;
     expect(auth.authorization).toBe("Bearer token");
+    const offers = h.calls.find((c) => c.key === "GET /api/v1/products/trama/offers")!.init!.headers as Record<string, string>;
+    expect(offers.authorization).toBeUndefined();
   });
 
   it("opens the plan list from Cambiar plan and marks the current plan", async () => {
