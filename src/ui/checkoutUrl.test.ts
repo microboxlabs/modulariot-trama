@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHECKOUT_LABEL, checkoutUrl } from "./checkoutWindow";
-
-it("keeps the checkout window out of the Tauri capabilities", () => {
-  const capabilities = import.meta.glob<{ windows?: string[]; webviews?: string[] }>("../../src-tauri/capabilities/*.json", { eager: true, import: "default" });
-  const labels = Object.values(capabilities).flatMap(({ windows, webviews }) => [...(windows ?? []), ...(webviews ?? [])]);
-  expect(labels).not.toContain(CHECKOUT_LABEL);
-  expect(labels).toEqual(["main"]);
-});
+import { checkoutUrl } from "./checkoutUrl";
 
 describe("checkoutUrl", () => {
   it("puts the session id in the fragment of the site's payment page", () => {
