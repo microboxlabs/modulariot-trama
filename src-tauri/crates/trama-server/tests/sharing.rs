@@ -773,6 +773,7 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
         std::fs::write(site_dir.join(name), body).unwrap();
     }
     std::fs::write(site_dir.join("payment.html"), "<!doctype html><title>Pago</title>").unwrap();
+    std::fs::write(site_dir.join("download.html"), "<!doctype html><title>Descargas</title>").unwrap();
     let site = site_dir.clone();
     let running = server_with(&dir, true, |c| {
         c.static_dir = Some(viewer_dir);
@@ -801,6 +802,15 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
     assert_eq!(h["referrer-policy"], "strict-origin");
     assert_eq!(h["cross-origin-opener-policy"], "same-origin");
     assert!(payment.text().await.unwrap().contains("Pago"));
+
+    let no_redirects = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    for (from, to) in [("/descargar.html", "/download.html"), ("/descargar.html?utm_source=correo", "/download.html?utm_source=correo")] {
+        let moved = no_redirects.get(format!("{}{from}", c.base)).send().await.unwrap();
+        assert_eq!(moved.status(), StatusCode::PERMANENT_REDIRECT, "{from}");
+        assert_eq!(moved.headers()["location"], to, "{from}");
+    }
+    assert!(get("/descargar.html").await.unwrap().text().await.unwrap().contains("Descargas"));
+    assert_eq!(get("/pagar.html").await.unwrap().status(), StatusCode::NOT_FOUND);
 
     for path in ["/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out"] {
         assert!(get(path).await.unwrap().text().await.unwrap().contains("Visor"), "{path}");
