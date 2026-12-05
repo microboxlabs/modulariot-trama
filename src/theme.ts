@@ -5,7 +5,7 @@ export function tokensOf(css: string, selector: string): Record<string, string> 
   const start = css.indexOf(`${selector} {`);
   if (start < 0) return {};
   const rule = css.slice(start, css.indexOf("}", start));
-  return Object.fromEntries([...rule.matchAll(/--trama-([a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  return Object.fromEntries([...rule.matchAll(/--trama-([a-z0-9-]+):([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 }
 
 const D = tokensOf(TOKENS_CSS, ":root");
