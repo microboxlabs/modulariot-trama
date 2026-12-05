@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { BillingError, clp, OWNER_ONLY, type Offer, type Period, type Plan, type PlanApi, type Promo } from "../platform/plan";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { BillingError, clp, type Offer, type Period, type Plan, type PlanApi, type Promo } from "../platform/plan";
+import type { Organization } from "../sharing/contract";
+import { filterOrganizations, SEARCH_FROM } from "./Account";
 import { openExternal } from "./external";
-import { ENTERPRISE_URL, FEATURE_LABEL, limitText, PER, priceOf, RECOMMENDED, ROWS } from "./planText";
+import { ChevronIcon, SearchIcon } from "./icons";
+import { annualSaving, ENTERPRISE_URL, FEATURE_LABEL, PER, priceOf, RECOMMENDED, ROWS, type Row } from "./planText";
 import { AccessFrame } from "./SignInScreen";
 
 const TRIAL_GONE = new Set(["trial_disabled", "trial_used", "trial_not_eligible"]);
 const STILL_WAITING = "Aún no vemos el pago. Puede tardar unos minutos.";
+const ENTERPRISE_TEXT = "SAML, factura y límites a la medida.";
 
 /** Milliseconds before the `attempt`-th plan check after a checkout: 3 s growing to 30 s. */
 export const waitBefore = (attempt: number) => Math.min(30_000, Math.round(3000 * 1.6 ** attempt));
@@ -16,7 +20,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export interface PlanPickerProps {
   api: PlanApi;
-  organization: string;
+  organizations: readonly Organization[];
+  /** Slug of the active organisation, the one `api` reads. */
+  active: string;
+  /** Makes another organisation the active one. */
+  onSwitch?: (slug: string) => void;
   onPlan: (plan: Plan) => void;
   /** First choice: the window has nothing behind it, so it offers to sign out. */
   onSignOut?: () => void;
@@ -34,16 +42,29 @@ const same = (a: Plan, b: Plan) => a.status === b.status && a.offer?.code === b.
 export const paid = (plan: Plan | null, offer: string, before: Plan | null = null): plan is Plan =>
   plan?.status === "ACTIVE" && plan.offer?.code === offer && !(before && same(before, plan));
 
+const limitValue = (row: Row, allowed: number | null) => {
+  if (allowed === null) return "Sin límite";
+  return row.limit === "minRefreshSeconds" ? `cada ${allowed} s` : String(allowed);
+};
+
+const CheckMark = () => (
+  <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m3.5 8.5 3 3 6-7" />
+  </svg>
+);
+
 function OfferCard({ offer, period, promo, action }: Readonly<{ offer: Offer; period: Period; promo: Promo | null; action: ReactNode }>) {
   const price = priceOf(offer, period);
   const intro = promo && period === "MONTHLY" && promo.offers.includes(offer.code) ? promo : null;
   const recommended = offer.code === RECOMMENDED;
+  const features = FEATURE_LABEL.filter(([f]) => offer.features[f]);
   return (
     <li className={recommended ? "offer recommended" : "offer"} aria-label={offer.name}>
       <div className="offer-head">
         <span className="offer-name">{offer.name}</span>
         {recommended && <span className="offer-badge">Recomendado</span>}
       </div>
+      <p className="offer-description">{offer.description}</p>
       {price !== null && (
         <div className="offer-price">
           {intro ? (
@@ -54,21 +75,25 @@ function OfferCard({ offer, period, promo, action }: Readonly<{ offer: Offer; pe
           ) : (
             <>
               <strong>{clp(price)}</strong> {PER[period]}
+              {period === "ANNUAL" && <span className="offer-intro">Equivale a {clp(Math.round(price / 12))} {PER.MONTHLY}</span>}
             </>
           )}
         </div>
       )}
-      <ul className="offer-items">
+      <dl className="offer-limits">
         {ROWS.map((row) => (
-          <li key={row.limit}>
-            {row.label}: {limitText(row, offer.limits[row.limit])}
-          </li>
+          <div key={row.limit}>
+            <dt>{row.limit === "minRefreshSeconds" ? "Actualización" : row.label}</dt>
+            <dd>{limitValue(row, offer.limits[row.limit])}</dd>
+          </div>
         ))}
-        {FEATURE_LABEL.filter(([f]) => offer.features[f]).map(([f, label]) => (
-          <li key={f}>{label}</li>
+      </dl>
+      <ul className="offer-features">
+        {features.map(([f, label]) => (
+          <li key={f}><CheckMark />{label}</li>
         ))}
       </ul>
-      {action}
+      <div className="offer-action">{action}</div>
     </li>
   );
 }
@@ -83,6 +108,101 @@ function Waiting({ busy, onBack, onCheck }: Readonly<{ busy: boolean; onBack: ()
         <button type="button" className="signin" disabled={busy} onClick={onCheck}>Ya pagué</button>
       </div>
     </div>
+  );
+}
+
+interface OrganizationMenuProps {
+  organizations: readonly Organization[];
+  active: string;
+  owned: readonly string[] | null;
+  onPick: (slug: string) => void;
+}
+
+function OrganizationMenu({ organizations, active, owned, onPick }: Readonly<OrganizationMenuProps>) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const name = organizations.find((o) => o.slug === active)?.name ?? active;
+  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"], .menu-search-input') ?? [])];
+
+  useEffect(() => {
+    if (!open) return;
+    items()[0]?.focus();
+    const outside = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+
+  if (organizations.length < 2) {
+    return <p className="picker-org">Organización: <strong>{name}</strong></p>;
+  }
+
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+    trigger.current?.focus();
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    const move = (to: number) => {
+      e.preventDefault();
+      list[(to + list.length) % list.length]?.focus();
+    };
+    if (e.key === "ArrowDown") move(i + 1);
+    else if (e.key === "ArrowUp") move(i - 1);
+    else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === "Tab") setOpen(false);
+  };
+  const shown = filterOrganizations(organizations, query);
+  return (
+    <div className="picker-org" ref={ref}>
+      <span id="picker-org-label">Organización:</span>
+      <button ref={trigger} type="button" className="picker-org-trigger" aria-haspopup="menu" aria-expanded={open} aria-describedby="picker-org-label" onClick={() => (open ? close() : setOpen(true))}>
+        <span className="picker-org-name">{name}</span>
+        <ChevronIcon />
+      </button>
+      {open && (
+        <div className="menu picker-org-menu" role="menu" aria-label="Organización" onKeyDown={onKeyDown}>
+          {organizations.length > SEARCH_FROM && (
+            <label className="menu-search">
+              <SearchIcon />
+              <input className="menu-search-input" aria-label="Buscar organización" placeholder="Buscar organización" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+          )}
+          <div className="menu-orgs-list">
+            {shown.map((o) => (
+              <button key={o.slug} type="button" role="menuitemradio" aria-checked={o.slug === active} className="menu-row" title={o.name} onClick={() => {
+                close();
+                if (o.slug !== active) onPick(o.slug);
+              }}>
+                <span className="menu-check" aria-hidden="true">{o.slug === active ? "✓" : ""}</span>
+                <span className="menu-label">{o.name}</span>
+                {owned?.includes(o.slug) && <span className="menu-aside">Tuya</span>}
+              </button>
+            ))}
+            {!shown.length && <div className="menu-heading">Ninguna coincide.</div>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MemberNote({ name, alternative, onSwitch }: Readonly<{ name: string; alternative: Organization | null; onSwitch: (slug: string) => void }>) {
+  return (
+    <p className="picker-member">
+      Solo el dueño de {name} puede contratar su plan.{" "}
+      {alternative ? (
+        <>Pídeselo o <button type="button" className="link picker-member-switch" onClick={() => onSwitch(alternative.slug)}>cambia a {alternative.name}</button>, que es tuya.</>
+      ) : "Pídeselo a esa persona."}
+    </p>
   );
 }
 
@@ -102,20 +222,37 @@ interface ExtrasProps {
 function Extras({ promo, period, code, onCode, onCheck, onDrop, promoError, busy, trial }: Readonly<ExtrasProps>) {
   return (
     <div className="picker-extras">
-      {promo ? (
-        <p className="dialog-description picker-promo-on">
-          Código {promo.code} aplicado{period === "ANNUAL" ? ". Vale solo para el pago mensual." : "."}{" "}
-          <button type="button" className="link" onClick={onDrop}>Quitar</button>
+      <div className="picker-extras-promo">
+        {promo ? (
+          <p className="picker-promo-on">
+            Código <strong>{promo.code}</strong> aplicado{period === "ANNUAL" ? ". Vale solo para el pago mensual." : "."}{" "}
+            <button type="button" className="link" onClick={onDrop}>Quitar</button>
+          </p>
+        ) : (
+          <form className="picker-promo" onSubmit={onCheck}>
+            <input className="dialog-input" aria-label="¿Tienes un código?" placeholder="¿Tienes un código?" value={code} onChange={(e) => onCode(e.target.value)} disabled={busy === "promo"} />
+            <button type="submit" className="secondary" disabled={!code.trim() || !!busy}>Aplicar</button>
+          </form>
+        )}
+        {promoError && <p className="dialog-error" role="alert">{promoError}</p>}
+      </div>
+      {trial && (
+        <p className="picker-trial">
+          ¿Prefieres probar antes?{" "}
+          <button type="button" className="link" disabled={!!busy} onClick={trial}>Probar 14 días</button>
         </p>
-      ) : (
-        <form className="picker-promo" onSubmit={onCheck}>
-          <input className="dialog-input" aria-label="¿Tienes un código?" placeholder="¿Tienes un código?" value={code} onChange={(e) => onCode(e.target.value)} disabled={busy === "promo"} />
-          <button type="submit" className="secondary" disabled={!code.trim() || !!busy}>Aplicar</button>
-        </form>
       )}
-      {promoError && <p className="dialog-error" role="alert">{promoError}</p>}
-      {trial && <button type="button" className="link picker-trial" disabled={!!busy} onClick={trial}>Probar 14 días</button>}
     </div>
+  );
+}
+
+function PeriodSwitch({ period, saving, onPeriod }: Readonly<{ period: Period; saving: string | null; onPeriod: (p: Period) => void }>) {
+  return (
+    <label className="picker-period">
+      <input type="checkbox" role="switch" checked={period === "ANNUAL"} onChange={(e) => onPeriod(e.target.checked ? "ANNUAL" : "MONTHLY")} />
+      <span>Pago anual</span>
+      {saving && <span className="picker-saving">{saving}</span>}
+    </label>
   );
 }
 
@@ -127,19 +264,19 @@ interface OfferListProps {
   canBuy: boolean;
   busy: string | null;
   onContract: (o: Offer) => void;
+  onEnterprise: () => void;
   children: ReactNode;
 }
 
-function OfferList({ offers, period, onPeriod, promo, canBuy, busy, onContract, children }: Readonly<OfferListProps>) {
+function OfferList({ offers, period, onPeriod, promo, canBuy, busy, onContract, onEnterprise, children }: Readonly<OfferListProps>) {
   const onSale = offers.filter((o) => o.purchasable && priceOf(o, "MONTHLY") !== null);
+  const annual = onSale.some((o) => o.annualPrice !== null);
+  const enterprise = offers.find((o) => !o.purchasable);
   return (
     <>
-      <div className="picker-period segmented" role="radiogroup" aria-label="Forma de pago">
-        {(["MONTHLY", "ANNUAL"] as const).map((p) => (
-          <button key={p} type="button" role="radio" aria-checked={period === p} className={period === p ? "on" : ""} onClick={() => onPeriod(p)}>
-            {p === "MONTHLY" ? "Mensual" : "Anual"}
-          </button>
-        ))}
+      <div className="picker-bar">
+        <h2>Planes</h2>
+        {annual && <PeriodSwitch period={period} saving={annualSaving(onSale)} onPeriod={onPeriod} />}
       </div>
       <ul className="offers">
         {onSale.map((o) => (
@@ -151,17 +288,24 @@ function OfferList({ offers, period, onPeriod, promo, canBuy, busy, onContract, 
             )} />
         ))}
       </ul>
+      <div className="picker-enterprise">
+        <div>
+          <span className="offer-name">{enterprise?.name ?? "Enterprise"}</span>
+          <span className="picker-enterprise-text">{enterprise?.description ?? ENTERPRISE_TEXT}</span>
+        </div>
+        <button type="button" className="secondary" onClick={onEnterprise}>Hablemos</button>
+      </div>
       {children}
     </>
   );
 }
 
 /** Offers on sale, monthly or annual, a promo code, the trial and Enterprise. Only an owner contracts. */
-export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, current: before = null, open = openExternal, wait = sleep }: Readonly<PlanPickerProps>) {
+export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSignOut, onClose, current: before = null, open = openExternal, wait = sleep }: Readonly<PlanPickerProps>) {
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [owner, setOwner] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<"planes" | "enterprise">("planes");
+  const [owned, setOwned] = useState<string[] | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("MONTHLY");
   const [code, setCode] = useState("");
   const [promo, setPromo] = useState<Promo | null>(null);
@@ -171,6 +315,8 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
+  const preselected = useRef(false);
+  const changing = !!onClose;
 
   const load = useCallback(() => {
     setLoadError(null);
@@ -178,12 +324,27 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
   }, [api]);
   useEffect(() => {
     load();
+    setPromo(null);
+    setPromoError(null);
+    setTrialGone(changing);
+    setError(null);
+    setNotice(null);
     let current = true;
-    void api.owner().then((o) => current && setOwner(o));
+    void api.owned().then((o) => current && setOwned(o));
     return () => {
       current = false;
     };
-  }, [api, load]);
+  }, [api, load, changing]);
+
+  const owner = refused === active ? false : owned && owned.includes(active);
+  const name = organizations.find((o) => o.slug === active)?.name ?? active;
+  const alternative = owned ? organizations.find((o) => o.slug !== active && owned.includes(o.slug)) ?? null : null;
+
+  useEffect(() => {
+    if (preselected.current || !owned) return;
+    preselected.current = true;
+    if (onSwitch && alternative && !owned.includes(active) && (!before || before.status === "NONE")) onSwitch(alternative.slug);
+  }, [owned, active, alternative, onSwitch, before]);
 
   useEffect(() => {
     if (!waiting) return;
@@ -201,10 +362,7 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
     };
   }, [waiting, api, onPlan, wait, before]);
 
-  const fail = (e: unknown) => {
-    if (e instanceof BillingError && e.status === 403 && !e.code) setOwner(false);
-    setError(e instanceof Error ? e.message : String(e));
-  };
+  const notOwner = (e: unknown) => e instanceof BillingError && e.status === 403 && !e.code;
 
   const run = async (what: string, action: () => Promise<void>) => {
     if (busy) return;
@@ -214,7 +372,8 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
     try {
       await action();
     } catch (e) {
-      fail(e);
+      if (notOwner(e)) setRefused(active);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -250,8 +409,8 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
         setCode("");
       },
       (err: unknown) => {
-        if (err instanceof BillingError && err.status === 403 && !err.code) setOwner(false);
-        setPromoError(err instanceof Error ? err.message : String(err));
+        if (notOwner(err)) setRefused(active);
+        else setPromoError(err instanceof Error ? err.message : String(err));
       },
     ).finally(() => setBusy(null));
   };
@@ -264,22 +423,14 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
     });
 
   const canBuy = owner !== false;
+  const switchTo = (slug: string) => onSwitch?.(slug);
 
   let body: ReactNode;
   if (waiting) {
     body = <Waiting busy={!!busy} onBack={() => setWaiting(null)} onCheck={() => void checkNow(waiting)} />;
-  } else if (tab === "enterprise") {
-    body = (
-      <div className="picker-enterprise">
-        <p className="dialog-description">Límites a la medida, inicio de sesión SAML y factura. Te preparamos una cotización.</p>
-        <div className="dialog-actions">
-          <button type="button" className="signin" onClick={() => open(ENTERPRISE_URL)}>Hablemos</button>
-        </div>
-      </div>
-    );
   } else if (loadError) {
     body = (
-      <div className="picker-enterprise">
+      <div className="picker-waiting">
         <p className="dialog-error" role="alert">{loadError}</p>
         <div className="dialog-actions">
           <button type="button" className="secondary" onClick={load}>Reintentar</button>
@@ -290,12 +441,10 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
     body = <output className="access-pending"><span className="dot busy" />Cargando planes</output>;
   } else {
     body = (
-      <OfferList offers={offers} period={period} onPeriod={setPeriod} promo={promo} canBuy={canBuy} busy={busy} onContract={(o) => void contract(o)}>
-        {canBuy ? (
+      <OfferList offers={offers} period={period} onPeriod={setPeriod} promo={promo} canBuy={canBuy} busy={busy} onContract={(o) => void contract(o)} onEnterprise={() => open(ENTERPRISE_URL)}>
+        {canBuy && (
           <Extras promo={promo} period={period} code={code} onCode={setCode} onCheck={checkPromo} onDrop={() => setPromo(null)} promoError={promoError}
             busy={busy} trial={trialGone ? null : () => void trial()} />
-        ) : (
-          <p className="dialog-description picker-member">{OWNER_ONLY}</p>
         )}
       </OfferList>
     );
@@ -304,13 +453,14 @@ export function PlanPicker({ api, organization, onPlan, onSignOut, onClose, curr
   return (
     <AccessFrame label="Elige tu plan" wide>
       <h1>{onClose ? "Cambiar plan" : "Elige tu plan"}</h1>
-      <p className="dialog-description picker-org">{organization}</p>
-      {!waiting && (
-        <div className="segmented picker-tabs" role="tablist" aria-label="Planes">
-          <button type="button" role="tab" aria-selected={tab === "planes"} className={tab === "planes" ? "on" : ""} onClick={() => setTab("planes")}>Planes</button>
-          <button type="button" role="tab" aria-selected={tab === "enterprise"} className={tab === "enterprise" ? "on" : ""} onClick={() => setTab("enterprise")}>Enterprise</button>
-        </div>
-      )}
+      <div className="picker-context">
+        {waiting || !onSwitch ? (
+          <p className="picker-org">Organización: <strong>{name}</strong></p>
+        ) : (
+          <OrganizationMenu organizations={organizations} active={active} owned={owned} onPick={switchTo} />
+        )}
+        {!waiting && owner === false && <MemberNote name={name} alternative={onSwitch ? alternative : null} onSwitch={switchTo} />}
+      </div>
       {body}
       {notice && <output className="dialog-description signin-notice">{notice}</output>}
       {error && <p className="dialog-error signin-error" role="alert">{error}</p>}

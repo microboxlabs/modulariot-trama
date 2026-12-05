@@ -440,15 +440,21 @@ function Workspace({
   const planRef = useRef(plan);
   planRef.current = plan;
   const planChosen = useRef(0);
+  const [pickerSwitching, setPickerSwitching] = useState(false);
   useEffect(() => {
     if (!platform || !account || !activeOrganization) {
       setPlanState({ plan: null, stale: false });
+      setPickerSwitching(false);
       return;
     }
     setPlanState({ plan: lastPlan(browserStorage, activeOrganization), stale: true });
     let current = true;
     const chosen = planChosen.current;
-    void readPlan(platform, activeOrganization).then((p) => current && chosen === planChosen.current && setPlanState(planInForce(browserStorage, activeOrganization, p)));
+    void readPlan(platform, activeOrganization).then((p) => {
+      if (!current) return;
+      if (chosen === planChosen.current) setPlanState(planInForce(browserStorage, activeOrganization, p));
+      setPickerSwitching(false);
+    });
     return () => {
       current = false;
     };
@@ -1154,7 +1160,7 @@ function Workspace({
   const archivedBoards = allFolders.flatMap(({ folder, list }) => (list ?? []).filter((b) => !isActiveBoard(b)).map((board) => ({ folder, board })));
   const recentBoards = (recentOrder ?? history?.recent ?? []).flatMap((id) => boards.find((b) => b.id === id && isActiveBoard(b)) ?? []).slice(0, 4);
   const nodeCount = doc ? Object.keys(doc.nodes).length : 0;
-  const choosingPlan = gateOf(auth.state.status, auth.configured, true, true, !!plans && planMissing(planState)) === "choosePlan";
+  const choosingPlan = gateOf(auth.state.status, auth.configured, true, true, !!plans && planMissing(planState)) === "choosePlan" || (pickerSwitching && !changingPlan);
   const updateBlocker = () => {
     if (session.running()) return "Hay una sesión de IA en curso. Termínala antes de actualizar.";
     if (presence.list().some((p) => p.state !== "idle")) return "Una IA está trabajando en la pizarra. Espera a que termine antes de actualizar.";
@@ -1563,7 +1569,11 @@ function Workspace({
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
       {plans && (choosingPlan || changingPlan) && (
         <div className="plan-gate">
-          <PlanPicker api={plans} organization={organizations.list.find((o) => o.slug === activeOrganization)?.name ?? activeOrganization ?? ""} onPlan={choosePlanNow} current={choosingPlan ? null : plan}
+          <PlanPicker api={plans} organizations={organizations.list} active={activeOrganization ?? ""} onPlan={choosePlanNow} current={choosingPlan ? null : plan}
+            onSwitch={(slug) => {
+              setPickerSwitching(true);
+              void sharing.switchOrganization(slug).then(() => sharing.organizations.get().active !== slug && setPickerSwitching(false));
+            }}
             onSignOut={choosingPlan ? () => void auth.signOut() : undefined} onClose={choosingPlan ? undefined : () => setChangingPlan(false)} />
         </div>
       )}

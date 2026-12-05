@@ -81,3 +81,14 @@ export function introText(plan: Plan, now = new Date()): string | null {
   const text = `Precio de lanzamiento ${clp(plan.introPrice)} /mes`;
   return until ? `${text} hasta el ${until}` : text;
 }
+
+/** "2 meses gratis" when every annual price is a whole number of monthly ones less than 12; otherwise "Ahorra hasta 17 %". */
+export function annualSaving(offers: readonly Offer[]): string | null {
+  const priced = offers.filter((o) => o.monthlyPrice && o.annualPrice !== null);
+  if (!priced.length) return null;
+  const free = priced.map((o) => 12 - o.annualPrice! / o.monthlyPrice!);
+  const whole = Math.round(free[0]);
+  if (whole >= 1 && free.every((m) => Math.abs(m - whole) < 0.05)) return whole === 1 ? "1 mes gratis" : `${whole} meses gratis`;
+  const share = Math.max(...priced.map((o) => 1 - o.annualPrice! / (12 * o.monthlyPrice!)));
+  return share >= 0.01 ? `Ahorra hasta ${Math.floor(share * 100)} %` : null;
+}
