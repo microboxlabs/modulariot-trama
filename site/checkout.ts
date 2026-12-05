@@ -13,6 +13,7 @@ export interface Session {
   listAmount: number;
   firstAmount: number;
   intro: { amount: number; months: number } | null;
+  promoCode: string | null;
   payerEmail: string;
   publicKey: string;
   locale: string;
@@ -85,6 +86,7 @@ export function parseSession(raw: unknown): Session | null {
     listAmount,
     firstAmount,
     intro: introAmount !== null && months ? { amount: introAmount, months: Math.round(months) } : null,
+    promoCode: text(r.promoCode),
     payerEmail: text(r.payerEmail) ?? "",
     publicKey: publicKey ?? "",
     locale: text(r.locale) ?? "es-CL",
@@ -355,7 +357,7 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
     const promoText = $("[data-promo-text]");
     if (promo && promoText && s.intro) {
       const months = s.intro.months === 1 ? "1 mes" : `${s.intro.months} meses`;
-      promoText.replaceChildren(el("strong", "", "Precio de bienvenida:"), ` ${money(s.intro.amount, s.currency)} /mes por ${months}, luego ${money(s.listAmount, s.currency)} ${per}`);
+      promoText.replaceChildren(el("strong", "", s.promoCode ? `Código ${s.promoCode}:` : "Precio de bienvenida:"), ` ${money(s.intro.amount, s.currency)} /mes por ${months}, luego ${money(s.listAmount, s.currency)} ${per}`);
       promo.hidden = false;
     }
     const schedule = $("[data-schedule]");

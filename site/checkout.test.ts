@@ -14,7 +14,7 @@ const SESSION = {
   currency: "CLP",
   listAmount: 19990,
   firstAmount: 450,
-  intro: { amount: 450, months: 3 },
+  intro: { amount: 450, months: 3 }, promoCode: "BETA",
   payerEmail: "persona@example.com",
   publicKey: "TEST-public-key",
   locale: "es-CL",
@@ -120,7 +120,7 @@ describe("the payment page", () => {
     expect(state()).toBe("ready");
     expect(textOf("[data-title]")).toBe("Contratar Pro");
     expect(textOf("[data-org]")).toBe("Planta Norte");
-    expect(textOf("[data-promo-text]")).toBe("Precio de bienvenida: $450 /mes por 3 meses, luego $19.990 /mes");
+    expect(textOf("[data-promo-text]")).toBe("Código BETA: $450 /mes por 3 meses, luego $19.990 /mes");
     expect(textOf("[data-limits]")).toContain("20pizarras compartidas");
     expect(textOf("[data-features]")).toContain("Conexión a ModularIoT");
     expect(brick.key).toBe("TEST-public-key");
