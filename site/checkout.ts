@@ -153,6 +153,7 @@ export type PayResult =
 
 const TOO_MANY = "Hiciste muchos intentos. Espera un rato y vuelve a intentarlo.";
 const NO_ANSWER = "Mercado Pago no respondió. Inténtalo de nuevo en un momento.";
+const NOT_CHARGED = "El medio de pago no aceptó el cobro. No se cobró nada. Inténtalo más tarde o escríbenos.";
 
 /** Sends the card token and the receipt email. */
 export async function pay(deps: Deps, id: string, session: Session, cardData: CardData): Promise<PayResult> {
@@ -176,7 +177,8 @@ export async function pay(deps: Deps, id: string, session: Session, cardData: Ca
   const json = record(await res.json().catch(() => null));
   if (res.ok && json.status === "ACTIVE") return { kind: "active" };
   if ((res.ok && json.status === "PENDING") || (res.status === 409 && json.code === "checkout_pending")) return { kind: "pending" };
-  if (res.status === 422 || json.code === "card_rejected") return { kind: "rejected" };
+  if (json.code === "card_rejected") return { kind: "rejected" };
+  if (res.status === 422) return { kind: "error", message: NOT_CHARGED };
   if (res.status === 409 || res.status === 404) return { kind: "expired" };
   if (res.status === 429) return { kind: "error", message: TOO_MANY };
   return { kind: "error", message: NO_ANSWER };
