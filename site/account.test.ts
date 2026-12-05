@@ -57,10 +57,10 @@ function harness(answers: Record<string, Answer | Answer[]>, opts: { auth?: Site
   return { deps, calls, go, replace, sent: (key: string) => JSON.parse(String(calls.find((c) => c.key === key)?.init?.body)) };
 }
 
-const owner = (plan: unknown = ACTIVE, extra: Record<string, Answer | Answer[]> = {}) => ({
+const owner = (plan: { status: string; [k: string]: unknown } = ACTIVE, extra: Record<string, Answer | Answer[]> = {}) => ({
   "GET /api/v1/me/scopes": { status: 200, body: [OWNER] },
   [`GET ${PLAN}/plan`]: { status: 200, body: plan },
-  [`GET ${PLAN}/subscription`]: { status: 200, body: SUBSCRIPTION },
+  [`GET ${PLAN}/subscription`]: plan.status === "NONE" ? { status: 404, body: { error: "x", code: "subscription_not_found" } } : { status: 200, body: SUBSCRIPTION },
   "GET /api/v1/products/trama/offers": { status: 200, body: catalog },
   ...extra,
 });
@@ -158,8 +158,8 @@ describe("account page", () => {
     await startAccount(document, h.deps);
     click("[data-change-plan]");
     expect(shown("[data-choose]")).toBe(true);
-    expect(textOf("[data-offer=PRO] .offer-action")).toBe("Es tu plan actual");
-    expect(document.querySelectorAll("[data-contract]")).toHaveLength(2);
+    expect(textOf("[data-offer=PRO] .offer-action")).toBe("Tu plan");
+    expect(document.querySelectorAll("[data-change-to]")).toHaveLength(2);
     expect(textOf(".enterprise-row")).toContain("Hablemos");
   });
 
@@ -325,5 +325,160 @@ describe("account page", () => {
     await startAccount(document, h.deps);
     click("[data-sign-out]");
     expect(auth.signOut).toHaveBeenCalled();
+  });
+});
+
+describe("changing plan", () => {
+  const SCHEDULED = { offer: { code: "STARTER", name: "Starter" }, amount: 9990, effectiveAt: "2027-01-05T12:00:00Z" };
+  const SESSION_OK = { status: 201, body: { id: "cs_4f9a8b7c6d", expiresAt: "2026-12-05T12:15:00Z" } };
+  const subscribed = (subscription: Record<string, unknown>, extra: Record<string, Answer | Answer[]> = {}) => owner(ACTIVE, { [`GET ${PLAN}/subscription`]: { status: 200, body: { ...SUBSCRIPTION, ...subscription } }, ...extra });
+  const action = (code: string) => textOf(`[data-offer=${code}] .offer-action`);
+  const openList = async (h: ReturnType<typeof harness>) => {
+    await startAccount(document, h.deps);
+    click("[data-change-plan]");
+  };
+
+  it("offers going up or down by price on a monthly subscription, without the promotion code", async () => {
+    const h = harness(owner());
+    await openList(h);
+    expect(action("PRO")).toBe("Tu plan");
+    expect(action("STARTER")).toBe("Bajar a Starter");
+    expect(action("TEAM")).toBe("Subir a Equipo");
+    expect(document.querySelector("[data-promo-box]")).toBeNull();
+    expect(document.querySelector("[data-period=MONTHLY]")?.hasAttribute("disabled")).toBe(false);
+    expect(document.querySelector("[data-period-note]")).toBeNull();
+  });
+
+  it("treats every annual price as an upgrade on a monthly subscription", async () => {
+    const h = harness(owner(ACTIVE, { [`POST ${PLAN}/checkout-sessions`]: SESSION_OK }));
+    await openList(h);
+    click("[data-period=ANNUAL]");
+    expect(action("STARTER")).toBe("Subir a Starter");
+    expect(action("PRO")).toBe("Pasar a pago anual");
+    expect(action("TEAM")).toBe("Subir a Equipo");
+    click("[data-change-to=PRO]");
+    await settle();
+    expect(h.sent(`POST ${PLAN}/checkout-sessions`)).toEqual({ offer: "PRO", period: "ANNUAL" });
+    expect(h.go).toHaveBeenCalledWith("/payment.html#s=cs_4f9a8b7c6d");
+  });
+
+  it("keeps an annual subscription on annual prices and says why", async () => {
+    const h = harness(subscribed({ period: "ANNUAL", amount: 199900, listAmount: 199900 }));
+    await openList(h);
+    expect(document.querySelector("[data-period=ANNUAL]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-period=MONTHLY]")?.hasAttribute("disabled")).toBe(true);
+    expect(textOf("[data-period-note]")).toBe("Un plan anual no puede volver a pago mensual desde aquí.");
+    expect(action("STARTER")).toBe("Bajar a Starter");
+    expect(action("PRO")).toBe("Tu plan");
+    expect(action("TEAM")).toBe("Subir a Equipo");
+  });
+
+  it("upgrades with one click: a checkout session without a code, then the payment page", async () => {
+    const h = harness(owner(ACTIVE, { [`POST ${PLAN}/checkout-sessions`]: SESSION_OK }));
+    await openList(h);
+    click("[data-change-to=TEAM]");
+    await settle();
+    expect(h.sent(`POST ${PLAN}/checkout-sessions`)).toEqual({ offer: "TEAM", period: "MONTHLY" });
+    expect(h.go).toHaveBeenCalledWith("/payment.html#s=cs_4f9a8b7c6d");
+    expect(document.querySelector("[data-confirm-downgrade]")).toBeNull();
+  });
+
+  it("asks before scheduling a downgrade, and can go back", async () => {
+    const h = harness(owner());
+    await openList(h);
+    click("[data-change-to=STARTER]");
+    expect(textOf("[data-confirm-downgrade=STARTER] p")).toBe("Bajas a Starter el 5 ene 2027. Hasta entonces mantienes Pro. Desde esa fecha pagas $9.990 /mes.");
+    expect([...document.querySelectorAll("[data-confirm-downgrade=STARTER] button")].map((b) => b.textContent)).toEqual(["Bajar a Starter", "Volver"]);
+    expect(h.calls.some((c) => c.key.startsWith("POST"))).toBe(false);
+    click("[data-confirm-downgrade=STARTER] .btn-secondary");
+    expect(document.querySelector("[data-confirm-downgrade]")).toBeNull();
+    expect(action("STARTER")).toBe("Bajar a Starter");
+  });
+
+  it("schedules the downgrade and shows it on the current plan", async () => {
+    const h = harness(owner(ACTIVE, { [`POST ${PLAN}/subscription/change`]: { status: 200, body: { ...SUBSCRIPTION, scheduledChange: SCHEDULED } } }));
+    await openList(h);
+    click("[data-change-to=STARTER]");
+    click("[data-confirm-change=STARTER]");
+    await settle();
+    expect(h.sent(`POST ${PLAN}/subscription/change`)).toEqual({ offer: "STARTER" });
+    expect(textOf("[data-current]")).toContain("Cambia a Starter el 5 ene 2027. Desde esa fecha pagas $9.990 /mes.");
+    expect(textOf("[data-current]")).not.toContain("Próximo cobro");
+    expect(textOf("[data-keep-plan]")).toBe("Mantener Pro");
+    expect(document.querySelector("[data-choose]")).toBeNull();
+  });
+
+  it("keeps the current plan by dropping the scheduled change", async () => {
+    const h = harness(subscribed({ scheduledChange: SCHEDULED }, { [`POST ${PLAN}/subscription/change/cancel`]: { status: 200, body: { ...SUBSCRIPTION, scheduledChange: null } } }));
+    await startAccount(document, h.deps);
+    expect(textOf("[data-current]")).toContain("Cambia a Starter el 5 ene 2027");
+    click("[data-keep-plan]");
+    await settle();
+    expect(h.calls.some((c) => c.key === `POST ${PLAN}/subscription/change/cancel`)).toBe(true);
+    expect(textOf("[data-current]")).not.toContain("Cambia a");
+    expect(textOf("[data-current]")).toContain("Próximo cobro: $19.990");
+    expect(document.querySelector("[data-keep-plan]")).toBeNull();
+  });
+
+  it("still allows upgrading or another downgrade while a change is scheduled", async () => {
+    const h = harness(subscribed({ scheduledChange: { ...SCHEDULED, offer: { code: "STARTER", name: "Starter" } } }));
+    await openList(h);
+    expect(action("STARTER")).toBe("Desde el 5 ene 2027");
+    expect(action("TEAM")).toBe("Subir a Equipo");
+    click("[data-period=ANNUAL]");
+    expect(action("STARTER")).toBe("Subir a Starter");
+  });
+
+  it("asks for the confirmation when the platform says the change is not an upgrade", async () => {
+    const h = harness(subscribed({ listAmount: 5000 }, { [`POST ${PLAN}/checkout-sessions`]: { status: 409, body: { error: "x", code: "change_not_upgrade" } } }));
+    await openList(h);
+    expect(action("STARTER")).toBe("Subir a Starter");
+    click("[data-change-to=STARTER]");
+    await settle();
+    expect(h.go).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-alert]")).toBeNull();
+    expect(shown("[data-confirm-downgrade=STARTER]")).toBe(true);
+  });
+
+  it("goes to the payment page when the platform says the downgrade needs payment", async () => {
+    const h = harness(owner(ACTIVE, {
+      [`POST ${PLAN}/subscription/change`]: { status: 409, body: { error: "x", code: "change_requires_payment" } },
+      [`POST ${PLAN}/checkout-sessions`]: SESSION_OK,
+    }));
+    await openList(h);
+    click("[data-change-to=STARTER]");
+    click("[data-confirm-change=STARTER]");
+    await settle();
+    await settle();
+    expect(h.sent(`POST ${PLAN}/checkout-sessions`)).toEqual({ offer: "STARTER", period: "MONTHLY" });
+    expect(h.go).toHaveBeenCalledWith("/payment.html#s=cs_4f9a8b7c6d");
+    expect(document.querySelector("[data-alert]")).toBeNull();
+  });
+
+  it("shows other refusals of a change in Spanish", async () => {
+    const h = harness(owner(ACTIVE, {
+      [`POST ${PLAN}/subscription/change`]: { status: 409, body: { error: "x", code: "subscription_not_active" } },
+      [`POST ${PLAN}/checkout-sessions`]: { status: 422, body: { error: "x", code: "amount_below_minimum" } },
+    }));
+    await openList(h);
+    click("[data-change-to=STARTER]");
+    click("[data-confirm-change=STARTER]");
+    await settle();
+    expect(textOf("[data-alert]")).toBe("No se pudo cambiar el planTu suscripción no está activa, así que no puedes cambiar de plan.");
+    click("[data-change-to=TEAM]");
+    await settle();
+    expect(textOf("[data-alert]")).toBe("No se pudo preparar el pagoLo que pagas hoy queda bajo el mínimo que acepta el medio de pago. Escríbenos para hacer el cambio.");
+    expect(h.go).not.toHaveBeenCalled();
+  });
+
+  it("offers no change of plan on a subscription past due or cancelled", async () => {
+    for (const status of ["PAST_DUE", "CANCELED"]) {
+      const h = harness(owner({ ...ACTIVE, status, validUntil: "2026-12-20T12:00:00" }, { [`GET ${PLAN}/subscription`]: { status: 200, body: { ...SUBSCRIPTION, status, scheduledChange: SCHEDULED } } }));
+      await startAccount(document, h.deps);
+      expect(document.querySelector("[data-change-to]")).toBeNull();
+      expect(document.querySelector("[data-keep-plan]")).toBeNull();
+      expect(document.querySelectorAll("[data-contract]").length).toBeGreaterThan(0);
+      document.documentElement.innerHTML = html.replace(/^<!doctype html>/i, "").replaceAll(/<link rel="stylesheet"[^>]*>/g, "");
+    }
   });
 });

@@ -110,6 +110,9 @@ button:disabled { opacity: .55; cursor: default; }
 .offer-features li { padding-left: 22px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20'%3E%3Cpath d='m5 10.5 3 3 7-7' fill='none' stroke='%2316233B' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat 0 3px; }
 .offer-action { margin-top: auto; padding-top: 6px; }
 .offer-action button { width: 100%; }
+.offer .confirm { margin-top: 0; padding-top: 0; border-top: 0; }
+.offer .confirm p { color: var(--ink); font-size: 14px; }
+.offer .confirm .actions { display: grid; gap: 8px; }
 .offer-current { margin: 0; height: 44px; display: grid; place-items: center; border-radius: var(--radius-sm); background: #FAF8F4; color: var(--ink-2); font-size: 14px; font-weight: 500; }
 
 .enterprise-row { margin-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 22px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }

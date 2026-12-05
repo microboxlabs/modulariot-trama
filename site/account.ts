@@ -121,7 +121,29 @@ interface OrgView {
   error: string | null;
   promo: Promo | null;
   promoError: string | null;
+  /** The lower offer whose change is being confirmed. */
+  downgrade: string | null;
+  /** Where `error` is shown: on the plan card or above the plan list. */
+  errorAt: "card" | "list";
+  errorTitle: string;
 }
+
+/** Up: paid now on the payment page. Down: scheduled for the next charge. Annual: the same plan paid yearly, an upgrade. */
+type Move = "current" | "up" | "down" | "annual";
+
+const PAY_FAILED = "No se pudo preparar el pago";
+const CHANGE_FAILED = "No se pudo cambiar el plan";
+const CHANGE_BELOW_MINIMUM = "Lo que pagas hoy queda bajo el mínimo que acepta el medio de pago. Escríbenos para hacer el cambio.";
+const ANNUAL_ONLY = "Un plan anual no puede volver a pago mensual desde aquí.";
+
+/** "5 ene 2027". */
+const shortDay = (iso: string | null) => {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString("es-CL", { day: "numeric", month: "short", year: "numeric" }).replaceAll(".", "");
+};
+
+const refusedWith = (e: unknown, code: string) => e instanceof BillingError && e.code === code;
 
 /** Runs the page in `doc`. */
 export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
@@ -184,11 +206,13 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
 
   // --- Current plan ---
 
-  const run = async (what: string, action: (v: OrgView) => Promise<void>) => {
+  const run = async (what: string, action: (v: OrgView) => Promise<void>, at: OrgView["errorAt"] = "list", title = PAY_FAILED) => {
     const v = view;
     if (!v || v.busy) return;
     v.busy = what;
     v.error = null;
+    v.errorAt = at;
+    v.errorTitle = title;
     render();
     try {
       await action(v);
@@ -208,7 +232,15 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       v.subscription = await v.api.cancel();
       v.confirming = false;
       v.plan = (await v.api.plan()) ?? v.plan;
-    });
+    }, "card");
+
+  const keepPlan = () =>
+    run("keep", async (v) => {
+      v.subscription = (await v.api.keepPlan()) ?? (await v.api.subscription());
+    }, "card");
+
+  /** The subscription a change of plan starts from; null when the organization cannot change plan here. */
+  const changingFrom = (v: OrgView) => (v.subscription?.status === "ACTIVE" && v.subscription.offer ? v.subscription : null);
 
   const unreadableCard = (v: OrgView) =>
     el(
@@ -251,6 +283,10 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       render();
     };
     if (!v.choosing) actions.append(el("button", { type: "button", class: "btn-primary", "data-change-plan": true, click: choose }, plan.status === "ACTIVE" ? "Cambiar plan" : "Elegir plan"));
+    const s = changingFrom(v);
+    if (s?.scheduledChange && s.offer) {
+      actions.append(el("button", { type: "button", class: "btn-secondary", disabled: !!v.busy, "data-keep-plan": true, click: () => void keepPlan() }, v.busy === "keep" ? "Guardando…" : `Mantener ${s.offer.name}`));
+    }
     if (v.subscription?.status === "ACTIVE" || v.subscription?.status === "PAST_DUE") actions.append(el("button", { type: "button", class: "btn-link", "data-cancel": true, click: confirm }, "Cancelar suscripción"));
     return actions.childElementCount ? actions : null;
   };
@@ -260,7 +296,11 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
     if (!plan) return unreadableCard(v);
     const card = el("section", { class: "card current", "aria-labelledby": "current-title", "data-current": true });
     const now = deps.now();
-    const lines = [statusText(plan, now), introText(plan, now), v.subscription && nextCharge(v.subscription, now)].filter((l): l is string => !!l);
+    const scheduled = v.subscription?.scheduledChange;
+    const charge = scheduled && v.subscription
+      ? `Cambia a ${scheduled.offer.name} el ${shortDay(scheduled.effectiveAt) ?? day(scheduled.effectiveAt, now)}. Desde esa fecha pagas ${clp(scheduled.amount)} ${PER[v.subscription.period]}.`
+      : v.subscription && nextCharge(v.subscription, now);
+    const lines = [statusText(plan, now), introText(plan, now), charge].filter((l): l is string => !!l);
     const head = el(
       "div",
       { class: "current-head" },
@@ -274,11 +314,47 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
     }
     const below = v.confirming ? confirmBox(v, now) : ownerActions(v, plan);
     if (below) card.append(below);
-    if (v.error && !v.choosing) card.append(el("p", { class: "alert-line", role: "alert" }, v.error));
+    if (v.error && v.errorAt === "card") card.append(el("p", { class: "alert-line", role: "alert" }, v.error));
     return card;
   };
 
   // --- Plans on sale ---
+
+  const toPayment = (v: OrgView, id: string) => {
+    if (view === v) deps.go(`/payment.html#s=${id}`);
+  };
+
+  /** Upgrades go to the payment page; the platform may answer that the change is a downgrade, which needs a confirmation. */
+  const upgrade = (offer: Offer, s: Subscription) =>
+    run(offer.code, async (v) => {
+      let session;
+      try {
+        session = await v.api.checkoutSession(offer.code, period);
+      } catch (e) {
+        if (refusedWith(e, "change_not_upgrade") && period === s.period) {
+          v.downgrade = offer.code;
+          return;
+        }
+        if (refusedWith(e, "amount_below_minimum")) throw new BillingError(422, "amount_below_minimum", CHANGE_BELOW_MINIMUM);
+        throw e;
+      }
+      toPayment(v, session.id);
+    });
+
+  const downgrade = (offer: Offer) =>
+    run(offer.code, async (v) => {
+      let next: Subscription | null;
+      try {
+        next = await v.api.change(offer.code);
+      } catch (e) {
+        if (!refusedWith(e, "change_requires_payment")) throw e;
+        toPayment(v, (await v.api.checkoutSession(offer.code, period)).id);
+        return;
+      }
+      v.subscription = next ?? (await v.api.subscription());
+      v.downgrade = null;
+      v.choosing = false;
+    }, "list", CHANGE_FAILED);
 
   const contract = (offer: Offer) =>
     run(offer.code, async (v) => {
@@ -321,8 +397,66 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
     return block;
   };
 
+  const moveTo = (v: OrgView, s: Subscription, offer: Offer): Move => {
+    const from = s.offer?.code;
+    if (period !== s.period) return offer.code === from ? "annual" : "up";
+    if (offer.code === from) return "current";
+    const target = priceOf(offer, s.period);
+    const currentOffer = v.offers?.find((o) => o.code === from);
+    const current = s.listAmount ?? (currentOffer ? priceOf(currentOffer, s.period) : null);
+    if (target === null || current === null) return "up";
+    return target > current ? "up" : "down";
+  };
+
+  const downgradeBox = (v: OrgView, s: Subscription, offer: Offer) => {
+    const when = shortDay(s.validUntil);
+    const price = priceOf(offer, s.period);
+    const back = () => {
+      v.downgrade = null;
+      render();
+    };
+    return el(
+      "div",
+      { class: "confirm", role: "group", "aria-label": `Bajar a ${offer.name}`, "data-confirm-downgrade": offer.code },
+      el(
+        "p",
+        {},
+        when ? `Bajas a ${offer.name} el ${when}.` : `Bajas a ${offer.name} en tu próximo cobro.`,
+        ` Hasta entonces mantienes ${s.offer?.name ?? "tu plan"}.`,
+        price === null ? null : ` Desde esa fecha pagas ${clp(price)} ${PER[s.period]}.`,
+      ),
+      el(
+        "div",
+        { class: "actions" },
+        el("button", { type: "button", class: "btn-primary", disabled: !!v.busy, "data-confirm-change": offer.code, click: () => void downgrade(offer) }, v.busy === offer.code ? "Guardando…" : `Bajar a ${offer.name}`),
+        el("button", { type: "button", class: "btn-secondary", disabled: !!v.busy, click: back }, "Volver"),
+      ),
+    );
+  };
+
+  const changeAction = (v: OrgView, s: Subscription, offer: Offer, primary: boolean) => {
+    const move = moveTo(v, s, offer);
+    if (move === "current") return el("p", { class: "offer-current" }, "Tu plan");
+    if (move === "down" && s.scheduledChange?.offer.code === offer.code) {
+      return el("p", { class: "offer-current", "data-scheduled": true }, `Desde el ${shortDay(s.scheduledChange.effectiveAt) ?? "próximo cobro"}`);
+    }
+    if (v.downgrade === offer.code && period === s.period) return downgradeBox(v, s, offer);
+    const down = move === "down";
+    const click = () => {
+      if (!down) return void upgrade(offer, s);
+      v.downgrade = offer.code;
+      render();
+    };
+    let label = down ? `Bajar a ${offer.name}` : `Subir a ${offer.name}`;
+    if (move === "annual") label = "Pasar a pago anual";
+    if (v.busy === offer.code) label = "Preparando el pago…";
+    return el("button", { type: "button", class: primary ? "btn-primary" : "btn-secondary", disabled: !!v.busy, "data-change-to": offer.code, "data-move": move, click }, label);
+  };
+
   const offerAction = (v: OrgView, offer: Offer, primary: boolean) => {
-    if (v.plan?.status === "ACTIVE" && v.plan.offer?.code === offer.code) return el("p", { class: "offer-current" }, "Es tu plan actual");
+    const s = changingFrom(v);
+    if (s) return changeAction(v, s, offer, primary);
+    if (v.plan?.status === "ACTIVE" && v.plan.offer?.code === offer.code) return el("p", { class: "offer-current" }, "Tu plan");
     return el(
       "button",
       { type: "button", class: primary ? "btn-primary" : "btn-secondary", disabled: !!v.busy, "data-contract": offer.code, click: () => void contract(offer) },
@@ -336,7 +470,7 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
   };
 
   const offerCard = (v: OrgView, offer: Offer) => {
-    const intro = v.promo && period === "MONTHLY" && v.promo.offers.includes(offer.code) ? v.promo : null;
+    const intro = v.promo && !changingFrom(v) && period === "MONTHLY" && v.promo.offers.includes(offer.code) ? v.promo : null;
     const selected = want.offer === offer.code;
     const recommended = offer.code === RECOMMENDED;
     const marks = { ...(selected ? { "data-selected": true } : {}), ...(recommended ? { "data-recommended": true } : {}) };
@@ -392,19 +526,28 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
     const onSale = v.offers.filter((o) => o.purchasable && o.monthlyPrice !== null);
     const enterprise = v.offers.find((o) => !o.purchasable);
     const saving = annualSaving(onSale);
+    const from = changingFrom(v);
+    const annualOnly = from?.period === "ANNUAL";
+    const pick = (p: Period) => {
+      period = p;
+      v.downgrade = null;
+      remember({ ...want, period: p });
+      render();
+    };
     const toggle = el(
       "div",
       { class: "period", role: "group", "aria-label": "Periodo de pago" },
       ...(["MONTHLY", "ANNUAL"] as Period[]).map((p) =>
-        el("button", { type: "button", "aria-pressed": String(period === p), "data-period": p, click: () => { period = p; remember({ ...want, period: p }); render(); } }, p === "MONTHLY" ? "Mensual" : "Anual"),
+        el("button", { type: "button", "aria-pressed": String(period === p), "data-period": p, disabled: annualOnly && p === "MONTHLY", click: () => pick(p) }, p === "MONTHLY" ? "Mensual" : "Anual"),
       ),
       saving ? el("span", { class: "saving" }, saving) : null,
     );
     section.append(el("div", { class: "choose-head" }, el("h2", { id: "choose-title" }, hasPlan ? "Cambia de plan" : "Elige un plan"), toggle));
-    if (v.error) section.append(el("div", { class: "alert", role: "alert", "data-alert": true }, el("div", {}, el("p", { class: "alert-title" }, "No se pudo preparar el pago"), el("p", { class: "alert-body" }, v.error))));
+    if (annualOnly) section.append(el("p", { class: "muted", "data-period-note": true }, ANNUAL_ONLY));
+    if (v.error && v.errorAt === "list") section.append(el("div", { class: "alert", role: "alert", "data-alert": true }, el("div", {}, el("p", { class: "alert-title" }, v.errorTitle), el("p", { class: "alert-body" }, v.error))));
     section.append(
       el("ul", { class: "offers" }, ...onSale.map((o) => offerCard(v, o))),
-      promoBox(v),
+      ...(from ? [] : [promoBox(v)]),
       el(
         "div",
         { class: "enterprise-row" },
@@ -451,7 +594,8 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
     ]);
     if (id !== load) return;
     const open = plan?.status !== "ACTIVE" || !hasAccess(plan, deps.now()) || !!want.offer;
-    view = { slug, owner, api, plan, subscription, offers: offers.o, offersError: offers.e, choosing: owner && open, confirming: false, busy: null, error: null, promo: null, promoError: null };
+    if (subscription?.status === "ACTIVE" && subscription.period === "ANNUAL") period = "ANNUAL";
+    view = { slug, owner, api, plan, subscription, offers: offers.o, offersError: offers.e, choosing: owner && open, confirming: false, busy: null, error: null, promo: null, promoError: null, downgrade: null, errorAt: "list", errorTitle: PAY_FAILED };
     render();
     root.dataset.state = "account";
     if (view.choosing && want.offer) $(`[data-offer="${want.offer}"]`)?.scrollIntoView({ block: "center" });
