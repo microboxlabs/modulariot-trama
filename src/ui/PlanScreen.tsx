@@ -69,7 +69,7 @@ export function PlanScreen({ plan, stale, organization, usage, api, open = openE
   if (!plan) return <p className="plan-note">No se pudo leer tu plan. Revisa tu conexión e inténtalo más tarde.</p>;
 
   const status = statusText(plan);
-  const intro = introText(plan);
+  const intro = introText(plan, subscription?.listAmount != null ? { amount: subscription.listAmount, period: subscription.period } : null);
   const charge = subscription && nextCharge(subscription);
   return (
     <div className="plan">

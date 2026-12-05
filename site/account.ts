@@ -300,7 +300,11 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
     const charge = scheduled && v.subscription
       ? `Cambia a ${scheduled.offer.name} el ${shortDay(scheduled.effectiveAt) ?? day(scheduled.effectiveAt, now)}. Desde esa fecha pagas ${clp(scheduled.amount)} ${PER[v.subscription.period]}.`
       : v.subscription && nextCharge(v.subscription, now);
-    const lines = [statusText(plan, now), introText(plan, now), charge].filter((l): l is string => !!l);
+    const s = v.subscription;
+    const offer = v.offers?.find((o) => o.code === plan.offer?.code);
+    const listAmount = s?.listAmount ?? (offer ? priceOf(offer, s?.period ?? "MONTHLY") : null);
+    const list = listAmount === null ? null : { amount: listAmount, period: s?.period ?? "MONTHLY" };
+    const lines = [statusText(plan, now), introText(plan, list, now), charge].filter((l): l is string => !!l);
     const head = el(
       "div",
       { class: "current-head" },
