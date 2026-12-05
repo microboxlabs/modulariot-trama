@@ -30,7 +30,9 @@ export default defineConfig({
   appType: "mpa",
   plugins: [fill()],
   clearScreen: false,
-  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/descargar.html")] } },
+  // The platform API the payment page (pagar.html) calls.
+  define: { __PLATFORM_API__: JSON.stringify(process.env.TRAMA_SITE_PLATFORM_API_URL?.trim().replace(/\/+$/, "") || "https://api.modulariot.com") },
+  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/descargar.html"), at("./site/pagar.html")] } },
   server: {
     port: 1440,
     strictPort: true,
