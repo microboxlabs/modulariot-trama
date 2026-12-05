@@ -236,50 +236,60 @@ export function loadMercadoPago(doc: Document): Promise<MercadoPagoCtor> {
   });
 }
 
-const BRICK_STYLE = {
-  theme: "flat",
-  customVariables: {
-    formBackgroundColor: "#FFFFFF",
-    inputBackgroundColor: "#FFFFFF",
-    textPrimaryColor: "#161616",
-    textSecondaryColor: "#55534E",
-    baseColor: "#16233B",
-    baseColorFirstVariant: "#24365A",
-    baseColorSecondVariant: "#0E1729",
-    buttonTextColor: "#FFFFFF",
-    outlinePrimaryColor: "#D6D0C4",
-    outlineSecondaryColor: "#E7E3DA",
-    errorColor: "#B3261E",
-    successColor: "#2F7D4F",
-    inputFocusedBoxShadow: "0 0 0 3px rgba(200, 132, 43, 0.22)",
-    inputErrorFocusedBoxShadow: "0 0 0 3px rgba(179, 38, 30, 0.18)",
-    inputBorderWidth: "1px",
-    inputFocusedBorderWidth: "1px",
-    borderRadiusSmall: "8px",
-    borderRadiusMedium: "10px",
-    borderRadiusLarge: "14px",
-    fontWeightNormal: "400",
-    fontWeightSemiBold: "600",
-    formPadding: "0px",
-  },
-};
+/** The Brick's colours, read from the page's --trama-* properties; the rest are fixed. */
+export function brickStyle(token: (name: string) => string) {
+  const colours = {
+    formBackgroundColor: token("surface"),
+    inputBackgroundColor: token("surface"),
+    textPrimaryColor: token("text"),
+    textSecondaryColor: token("text-2"),
+    baseColor: token("action"),
+    baseColorFirstVariant: token("action"),
+    baseColorSecondVariant: token("action"),
+    buttonTextColor: token("action-text"),
+    outlinePrimaryColor: token("border-strong"),
+    outlineSecondaryColor: token("border"),
+    errorColor: token("danger"),
+    successColor: token("ok"),
+  };
+  return {
+    theme: "flat",
+    customVariables: {
+      ...Object.fromEntries(Object.entries(colours).filter(([, v]) => v)),
+      inputFocusedBoxShadow: "0 0 0 3px rgba(224, 138, 40, 0.25)",
+      inputErrorFocusedBoxShadow: "0 0 0 3px rgba(190, 74, 58, 0.18)",
+      inputBorderWidth: "1px",
+      inputFocusedBorderWidth: "1px",
+      borderRadiusSmall: "8px",
+      borderRadiusMedium: "10px",
+      borderRadiusLarge: "14px",
+      fontWeightNormal: "400",
+      fontWeightSemiBold: "600",
+      formInputsTextTransform: "none",
+      formPadding: "0px",
+    },
+  };
+}
 
 const actionOf = (s: Session) => `${s.change ? "Cambiar a" : "Contratar"} ${s.offer.name}`;
 
-export function brickSettings(s: Session, callbacks: { onReady: () => void; onError: (e: BrickError) => void; onSubmit: (cardData: CardData) => Promise<void> }) {
+export function brickSettings(
+  s: Session,
+  callbacks: { onReady: () => void; onError: (e: BrickError) => void; onSubmit: (cardData: CardData) => Promise<void> },
+  token: (name: string) => string = () => "",
+) {
   return {
     initialization: { amount: s.firstAmount, ...(s.payerEmail ? { payer: { email: s.payerEmail } } : {}) },
     customization: {
       visual: {
-        hideFormTitle: false,
+        hideFormTitle: true,
         texts: {
-          formTitle: "Tarjeta de crédito o débito",
           formSubmit: actionOf(s),
           cardholderName: { label: "Nombre del titular como aparece en la tarjeta", placeholder: "Ej.: María López" },
           email: { label: "Correo electrónico", placeholder: "nombre@correo.cl" },
           emailSectionTitle: "Correo para el comprobante",
         },
-        style: BRICK_STYLE,
+        style: brickStyle(token),
       },
       paymentMethods: { maxInstallments: 1 },
     },
@@ -466,7 +476,7 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
             if (e?.type === "critical") showView("sdk-failed");
           },
           onSubmit,
-        }),
+        }, (name) => (doc.defaultView?.getComputedStyle(doc.documentElement).getPropertyValue(`--trama-${name}`) ?? "").trim()),
       );
     } catch {
       wrap?.classList.remove("mounting");

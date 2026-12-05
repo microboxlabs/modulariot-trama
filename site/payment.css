@@ -209,3 +209,6 @@ h1 { font-size: 30px; font-weight: 650; line-height: 1.2; }
 @media (max-width: 480px) {
   .limits { grid-template-columns: 1fr; }
 }
+
+/* The Brick leaves room for an error message under every row except the cardholder's name. */
+#cardPaymentBrick_container form > div > div:has(> label + input):not(:has(> input ~ div)) { padding-bottom: 20px; }
