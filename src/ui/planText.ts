@@ -1,9 +1,5 @@
 // Spanish text of the plan screens: dates, prices, limits and what each offer includes.
-import { BRAND } from "../brand";
-import { clp, type Feature, type Limit, type Offer, type Period, type Plan, type Subscription } from "../platform/plan";
-
-/** The web's quote form; Enterprise is not sold online. */
-export const ENTERPRISE_URL = `${BRAND.site}/contacto?intent=cotizar`;
+import { clp, type Limit, type Offer, type Period, type Plan, type Subscription } from "../platform/plan";
 
 export const RECOMMENDED = "PRO";
 
@@ -41,16 +37,6 @@ export function limitText(row: Row, allowed: number | null, used?: number): stri
   if (used === undefined || !row.used) return `hasta ${allowed}`;
   return `${used} de ${allowed}`;
 }
-
-export const FEATURE_LABEL: [Feature, string][] = [
-  ["platformConnection", "Conexión a ModularIoT"],
-  ["teams", "Equipos"],
-  ["emailSupport", "Soporte por correo"],
-  ["prioritySupport", "Soporte prioritario"],
-  ["earlyAccess", "Acceso anticipado"],
-  ["saml", "Inicio de sesión SAML"],
-  ["invoice", "Factura"],
-];
 
 const DAY_MS = 86_400_000;
 

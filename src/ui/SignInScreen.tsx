@@ -16,11 +16,11 @@ const SLOT_KEYS = Array.from({ length: CODE_LENGTH }, (_, i) => `digit-${i + 1}`
 /** Module-level so the ref is stable and focuses only on mount. */
 export const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
-export function AccessFrame({ label, wide = false, children }: Readonly<{ label: string; wide?: boolean; children: ReactNode }>) {
+export function AccessFrame({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
   return (
     <div className="access">
       <div className="access-drag" data-tauri-drag-region />
-      <main className={wide ? "access-panel wide" : "access-panel"} aria-label={label}>
+      <main className="access-panel" aria-label={label}>
         <TramaMark size={40} />
         {children}
       </main>
