@@ -66,6 +66,12 @@ export interface Plan {
 /** Connections of this computer by id, with the query kind their type runs (undefined: none). */
 export type Catalog = Map<string, QueryKind | undefined>;
 
+/** The plan's shortest refresh interval, when it is above the app's own. */
+export interface RefreshFloor {
+  seconds: number;
+  plan: string;
+}
+
 const QUERY_FIELDS = ["connectionId", "statement", "path", "rows", "paging", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
 
 const FIELDS: Record<string, string[]> = {
@@ -146,6 +152,7 @@ class Planner {
     doc: BoardDoc,
     private readonly newId: (prefix: string) => string,
     private readonly catalog: Catalog,
+    private readonly floor: RefreshFloor | null,
   ) {
     this.nodes = new Map(Object.entries(doc.nodes));
     this.edges = new Map(Object.entries(doc.edges));
@@ -297,6 +304,10 @@ class Planner {
     if (v === undefined) return undefined;
     if (typeof v !== "number" || !Number.isInteger(v) || v < MIN_REFRESH_S || v > MAX_REFRESH_S) {
       this.fail("invalid_interval", `everySeconds must be an integer from ${MIN_REFRESH_S} to ${MAX_REFRESH_S}.`);
+      return undefined;
+    }
+    if (this.floor && v < this.floor.seconds) {
+      this.fail("plan_limit", `The ${this.floor.plan} plan of the active organization refreshes at most every ${this.floor.seconds} seconds (minRefreshSeconds); use everySeconds of ${this.floor.seconds} or more.`);
       return undefined;
     }
     return v;
@@ -589,7 +600,7 @@ class Planner {
     }
     const text = kind ? this.queryText(kind, {}) : undefined;
     const parameters = this.parameters() ?? [];
-    const seconds = this.every() ?? DEFAULT_REFRESH_S;
+    const seconds = this.every() ?? Math.max(DEFAULT_REFRESH_S, this.floor?.seconds ?? 0);
     const timeout = this.timeout();
     const extras = this.queryExtras();
     const rows = this.queryRows(kind);
@@ -716,6 +727,7 @@ export function planPatch(
   ops: unknown,
   newId: (prefix: string) => string = defaultNewId,
   catalog: Catalog = new Map(),
+  floor: RefreshFloor | null = null,
 ): { problems: Problem[] } | { plan: Plan } {
   if (!Array.isArray(ops) || ops.length === 0) {
     return { problems: [{ index: -1, code: "empty_patch", message: "ops must be a non-empty array." }] };
@@ -723,7 +735,7 @@ export function planPatch(
   if (ops.length > MAX_OPS) {
     return { problems: [{ index: -1, code: "too_many_ops", message: `At most ${MAX_OPS} operations per patch.` }] };
   }
-  const p = new Planner(doc, newId, catalog);
+  const p = new Planner(doc, newId, catalog, floor);
   p.run(ops);
   if (p.problems.length) return { problems: p.problems };
   return { plan: { steps: p.steps, created: Object.fromEntries(p.refs) } };

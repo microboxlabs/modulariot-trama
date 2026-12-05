@@ -186,3 +186,11 @@ export function geoTemplate(x: number, y: number, z: number): Template {
     size: { w: vx - x + MAP.w, h: MAP.h + 40 + TABLE.h },
   };
 }
+
+/** The template with no query refreshing faster than every `seconds`. */
+export function withRefreshFloor(t: Template, seconds: number): Template {
+  const queries = Object.fromEntries(
+    Object.entries(t.queries).map(([id, q]) => [id, { ...q, refresh: { ...q.refresh, everySeconds: Math.max(q.refresh.everySeconds, seconds) } }]),
+  );
+  return { ...t, queries };
+}

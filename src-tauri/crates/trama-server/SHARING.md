@@ -90,6 +90,7 @@ Platform calls:
 | `GET /api/v1/orgs/{slug}/team/members` | Suggestions; checking email invitees | `200 {organization, members: [{userId, email, name, baseRole, status, ...}]}`. Only `status` `ACTIVE`. Needs `members:read` (every base role). |
 | `GET /api/v1/orgs/{slug}/team/teams` | Suggestions; checking team invitations | `200 [{id, name, description, source, members: [userId], roles, createdAt}]`. Needs `members:read`. |
 | `GET /api/v1/me/scopes` | `GET /api/organizations`; the organisation's display name in `/api/me` | `200 [{organizationId, slug, displayName, ...}]`. |
+| `GET /api/v1/orgs/{slug}/products/trama/plan` | Plan limits on publishing and inviting | `200 {status, offer: {code, name}, limits: {sharedBoards, invitedReaders, ...}}`. Needs a member. |
 
 | Platform status | Server answer |
 | --- | --- |
@@ -113,6 +114,16 @@ Invitations with `platform`:
 | Team | A platform team id (UUID) of the share's organisation; its platform name is stored | `400 invalid_request`, `details.team` |
 
 People outside the organisation are invited to it in the platform. Without that, `enlace` is the only access for them.
+
+Plan limits with `platform`. The plan is read with the caller's token and kept at most 60 s.
+
+| Plan | Rule | Error |
+| --- | --- | --- |
+| `status` `NONE` | No new share and no new invitation | `403 plan_required` |
+| `limits.sharedBoards` | Shares of the organisation, of all members, after publishing a new board | `403 plan_limit`, `details.limit` `sharedBoards`, `details.allowed`, `details.plan` |
+| `limits.invitedReaders` | Distinct people and teams invited to any share of the organisation, after the invitation | `403 plan_limit`, `details.limit` `invitedReaders` |
+
+A null limit is unlimited. A `403` or `404` from the plan endpoint, or an answer without `status`, limits nothing. Publishing a new version, removing invitations and existing shares over the limit are not checked.
 
 ## Endpoints
 
@@ -273,7 +284,7 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | --- | --- |
 | `invalid_request` (`details.email`, `details.team`), `invalid_board` (`details.field`), `invalid_asset`, `invalid_thumbnail`, `organization_required` | 400 |
 | `unauthenticated`, `ticket_invalid` | 401 |
-| `forbidden`, `not_member`, `email_unverified` | 403 |
+| `forbidden`, `not_member`, `email_unverified`, `plan_required`, `plan_limit` | 403 |
 | `not_found` | 404 |
 | `already_shared`, `not_live` | 409 |
 | `body_too_large` | 413 |

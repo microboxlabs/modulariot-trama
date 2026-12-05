@@ -4,7 +4,7 @@ import { Organizations, type KeyValue } from "../sharing/organizations";
 import { platformClient, type Fetcher } from "./client";
 import { createErrorMessage, createOrganization, listOrganizations, nameProblem, slugFromName, slugProblem, SLUG } from "./organization";
 import { appVersionOf, MAX_BODY_BYTES } from "./usage";
-import { hasFeature, limitOf, parsePlan, readPlan, tierLabel } from "./plan";
+import { hasFeature, limitOf, parsePlan, planName, readPlan } from "./plan";
 import { DAY_MS, installationId, platformOf, reportUsage, resetStart, setUsageEnabled, usageCounters, usageEnabled, type UsagePayload } from "./usage";
 
 const API = "https://api.example.com";
@@ -141,44 +141,48 @@ describe("organisation form", () => {
 });
 
 describe("plan", () => {
-  const answer = JSON.parse(`{"product":"trama","tier":"FREE","source":"DEFAULT","validUntil":null,"limits":{"members":1,"boards":3,"nodesPerBoard":5,"minRefreshSeconds":60,"sharedBoards":1,"invitedReaders":3},"features":{"platformConnection":false,"teams":false,"earlyAccess":false,"saml":false}}`) as Record<string, unknown>;
-  const enterprise = { product: "trama", tier: "ENTERPRISE", source: "MANUAL", validUntil: "2027-01-31T00:00:00Z", limits: { members: null, boards: null, nodesPerBoard: null, minRefreshSeconds: null, sharedBoards: null, invitedReaders: null }, features: { platformConnection: true, teams: true, earlyAccess: true, saml: true } };
+  const answer = JSON.parse(`{"product":"trama","status":"TRIAL","offer":{"code":"PRO","name":"Pro"},"limits":{"members":1,"sharedBoards":20,"invitedReaders":50,"minRefreshSeconds":10},"features":{"platformConnection":true,"teams":false,"earlyAccess":false,"saml":false,"emailSupport":true,"prioritySupport":false,"invoice":false},"validUntil":"2026-12-15T12:00:00Z","trialEndsAt":"2026-12-15T12:00:00Z","introUntil":null,"introPrice":null,"source":"TRIAL"}`) as Record<string, unknown>;
+  const enterprise = { product: "trama", status: "ACTIVE", offer: { code: "ENTERPRISE", name: "Enterprise" }, source: "MANUAL", validUntil: "2027-01-31T00:00:00Z", limits: { members: null, sharedBoards: null, invitedReaders: null, minRefreshSeconds: null }, features: { platformConnection: true, teams: true, earlyAccess: true, saml: true } };
 
-  it("reads the platform's FREE answer", () => {
+  it("reads the platform's trial answer", () => {
     expect(parsePlan(answer)).toEqual({
       product: "trama",
-      tier: "FREE",
-      source: "DEFAULT",
-      validUntil: null,
-      limits: { members: 1, boards: 3, nodesPerBoard: 5, minRefreshSeconds: 60, sharedBoards: 1, invitedReaders: 3 },
-      features: { platformConnection: false, teams: false, earlyAccess: false, saml: false },
+      status: "TRIAL",
+      offer: { code: "PRO", name: "Pro" },
+      limits: { members: 1, sharedBoards: 20, invitedReaders: 50, minRefreshSeconds: 10 },
+      features: { platformConnection: true, teams: false, earlyAccess: false, saml: false, emailSupport: true, prioritySupport: false, invoice: false },
+      validUntil: "2026-12-15T12:00:00Z",
+      trialEndsAt: "2026-12-15T12:00:00Z",
+      introUntil: null,
+      introPrice: null,
+      source: "TRIAL",
     });
-    expect(tierLabel(parsePlan(answer))).toBe("Free");
+    expect(planName(parsePlan(answer))).toBe("Pro");
   });
 
   it("reads null limits as unlimited", () => {
     const plan = parsePlan(enterprise)!;
-    expect(tierLabel(plan)).toBe("Enterprise");
+    expect(planName(plan)).toBe("Enterprise");
     expect(limitOf(plan, "minRefreshSeconds")).toBeNull();
-    expect(limitOf(plan, "nodesPerBoard")).toBeNull();
     expect(hasFeature(plan, "saml")).toBe(true);
-    expect(limitOf(parsePlan(answer), "nodesPerBoard")).toBe(5);
+    expect(limitOf(parsePlan(answer), "sharedBoards")).toBe(20);
   });
 
-  it("refuses an unknown tier and tolerates missing or malformed fields", () => {
-    expect(parsePlan({ ...answer, tier: "GOLD" })).toBeNull();
+  it("refuses an unknown status and tolerates missing or malformed fields", () => {
+    expect(parsePlan({ ...answer, status: "GOLD" })).toBeNull();
     expect(parsePlan(null)).toBeNull();
-    const thin = parsePlan({ tier: "FREE", limits: { boards: "3", members: -1 } })!;
-    expect(thin.limits.boards).toBeNull();
-    expect(thin.limits.members).toBeNull();
-    expect(thin.features.teams).toBe(false);
-    expect(limitOf(null, "boards")).toBeNull();
-    expect(tierLabel(null)).toBeNull();
+    const thin = parsePlan({ status: "ACTIVE", offer: { code: "STARTER" }, limits: { sharedBoards: "3", members: -1 }, features: {} })!;
+    expect(thin.offer).toEqual({ code: "STARTER", name: "STARTER" });
+    expect(thin.limits?.sharedBoards).toBeNull();
+    expect(thin.limits?.members).toBeNull();
+    expect(thin.features?.teams).toBe(false);
+    expect(limitOf(null, "sharedBoards")).toBeNull();
+    expect(planName(null)).toBeNull();
   });
 
   it("reads the active organisation's plan; 404 and network failures are an unknown plan", async () => {
     const ok = fakeApi(() => json(answer));
-    expect((await readPlan(ok.client, "norte"))?.tier).toBe("FREE");
+    expect((await readPlan(ok.client, "norte"))?.status).toBe("TRIAL");
     expect(ok.calls[0].url).toBe(`${API}/api/v1/orgs/norte/products/trama/plan`);
     expect(await readPlan(fakeApi(() => json({}, 404)).client, "norte")).toBeNull();
     expect(await readPlan(fakeApi(() => Promise.reject(new TypeError("offline"))).client, "norte")).toBeNull();

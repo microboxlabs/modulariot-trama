@@ -2,10 +2,11 @@
 
 use crate::auth::{Identity, TICKET_TTL};
 use crate::blobs::{asset_key, thumbnail_key};
-use crate::db::{Access, Cursor, Share, Version};
+use crate::db::{Access, CreateShare, Cursor, InviteBatch, Share, Version};
 use crate::error::{ApiError, ApiResult};
 use crate::hub::{Event, LivePlan, ACTOR};
 use crate::ids::{is_share_id, random_id};
+use crate::platform::Plan as OrgPlan;
 use crate::publish::{self, Plan, PublishRequest};
 use crate::App;
 use axum::body::Bytes;
@@ -442,6 +443,39 @@ fn collect_garbage(app: &App, scope: &str) -> ApiResult<()> {
     Ok(())
 }
 
+fn plan_required() -> ApiError {
+    ApiError::new("plan_required", "Tu organización no tiene un plan. Elige uno en Trama para compartir.")
+}
+
+fn plan_limit(plan: &OrgPlan, limit: &str, allowed: u64, what: &str, fix: &str) -> ApiError {
+    let name = plan.name.as_deref().unwrap_or("actual");
+    ApiError::new("plan_limit", format!("Tu plan {name} permite {allowed} {what} en la organización. {fix}"))
+        .with("limit", limit)
+        .with("allowed", allowed)
+        .with("plan", name)
+}
+
+/// The organisation's plan, when it limits `who`; `plan_required` when it has none.
+async fn limiting_plan(app: &App, who: &Identity) -> ApiResult<Option<OrgPlan>> {
+    if who.tenant.is_none() {
+        return Ok(None);
+    }
+    match app.tenancy.plan(who).await? {
+        Some(plan) if !plan.active(chrono::Utc::now()) => Err(plan_required()),
+        plan => Ok(plan),
+    }
+}
+
+fn shared_boards_limit(plan: &OrgPlan, allowed: u64) -> ApiError {
+    let what = if allowed == 1 { "pizarra compartida" } else { "pizarras compartidas" };
+    plan_limit(plan, "sharedBoards", allowed, what, "Deja de compartir otra o cambia de plan en Tu plan.")
+}
+
+fn invited_readers_limit(plan: &OrgPlan, allowed: u64) -> ApiError {
+    let what = if allowed == 1 { "lector invitado" } else { "lectores invitados" };
+    plan_limit(plan, "invitedReaders", allowed, what, "Quita una invitación o cambia de plan en Tu plan.")
+}
+
 pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Response> {
     let who = signed_in(&app, &headers).await?;
     writes(&app, &who)?;
@@ -456,10 +490,25 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
             return Err(ApiError::new("already_shared", "Esta pizarra ya está publicada en otra organización.").with("shareId", other.id).with("organization", other.owner_tenant));
         }
     }
+    let org_plan = limiting_plan(&app, &who).await?;
+    let share_limit = org_plan.as_ref().and_then(|p| p.shared_boards);
+    if let (Some(tenant), Some(allowed)) = (&who.tenant, share_limit) {
+        if app.db.tenant_share_count(tenant)? >= allowed {
+            return Err(shared_boards_limit(org_plan.as_ref().unwrap(), allowed));
+        }
+    }
+    let invited = match &plan.invites {
+        Some(i) => principals(&app, &who, "", &i.emails, &i.teams).await?,
+        None => Principals::default(),
+    };
+    let at = now();
+    let invites = invited.batch(&at, org_plan.as_ref());
+    if !invited.is_empty() && !app.db.can_invite(who.tenant.as_deref(), &invites)? {
+        return Err(invited_readers_limit(org_plan.as_ref().unwrap(), invites.limit.unwrap()));
+    }
     missing_assets(&app, &scope, &plan)?;
     apply(&app, &scope, &plan.board.title, &plan)?;
     let id = random_id();
-    let at = now();
     let share = Share {
         id: id.clone(),
         owner_scope: scope,
@@ -472,17 +521,23 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         access: plan.access.unwrap_or(Access::SoloYo),
         version: 1,
         created_at: at.clone(),
-        updated_at: at,
-    };
-    let invited = match &plan.invites {
-        Some(i) => principals(&app, &who, &id, &i.emails, &i.teams).await?,
-        None => Principals::default(),
+        updated_at: at.clone(),
     };
     let version = version_of(&app, &id, 1, &plan)?;
-    app.db.create(&share, &version)?;
+    let refused = match app.db.create(&share, &version, share_limit, (!invited.is_empty()).then_some(&invites))? {
+        CreateShare::Created => None,
+        CreateShare::ShareLimit => Some(shared_boards_limit(org_plan.as_ref().unwrap(), share_limit.unwrap())),
+        CreateShare::InviteLimit => Some(invited_readers_limit(org_plan.as_ref().unwrap(), invites.limit.unwrap())),
+    };
+    if let Some(error) = refused {
+        if let Some(key) = &version.thumbnail_key {
+            app.blobs.delete(key)?;
+        }
+        collect_garbage(&app, &share.owner_scope)?;
+        return Err(error);
+    }
     audit(&app, &id, Some(&who), "publish", Some(json!({ "version": 1, "connections": version.connections, "access": share.access })));
     if !invited.is_empty() {
-        store_invites(&app, &id, &invited)?;
         audit(&app, &id, Some(&who), "invite", Some(invited.audit()));
     }
     Ok((StatusCode::CREATED, Json(detail(&app, &share)?)).into_response())
@@ -581,6 +636,10 @@ struct Principals {
 }
 
 impl Principals {
+    fn batch<'a>(&'a self, at: &'a str, plan: Option<&OrgPlan>) -> InviteBatch<'a> {
+        InviteBatch { emails: &self.emails, teams: &self.teams, role: ROLE, at, limit: plan.and_then(|p| p.invited_readers) }
+    }
+
     fn is_empty(&self) -> bool {
         self.emails.is_empty() && self.teams.is_empty()
     }
@@ -633,26 +692,20 @@ async fn principals(app: &App, who: &Identity, share: &str, emails: &[String], t
     Ok(out)
 }
 
-fn store_invites(app: &App, share: &str, p: &Principals) -> ApiResult<()> {
-    let at = now();
-    if !p.emails.is_empty() {
-        app.db.add_invites(share, &p.emails, ROLE, &at)?;
-    }
-    if !p.teams.is_empty() {
-        app.db.add_team_invites(share, &p.teams, ROLE, &at)?;
-    }
-    Ok(())
-}
-
 pub async fn add_invites(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
-    let (who, _) = owned(&app, &headers, &id).await?;
+    let (who, share) = owned(&app, &headers, &id).await?;
     writes(&app, &who)?;
     let req: InviteRequest = body(raw)?;
     if req.role != ROLE {
         return Err(ApiError::invalid("El único rol es «lector»."));
     }
     let p = principals(&app, &who, &id, &req.emails, &req.teams).await?;
-    store_invites(&app, &id, &p)?;
+    let plan = limiting_plan(&app, &who).await?;
+    let at = now();
+    let invites = p.batch(&at, plan.as_ref());
+    if !app.db.add_invites(&share, &invites)? {
+        return Err(invited_readers_limit(plan.as_ref().unwrap(), invites.limit.unwrap()));
+    }
     audit(&app, &id, Some(&who), "invite", Some(p.audit()));
     Ok(Json(detail(&app, &share_or_404(&app, &id)?)?))
 }

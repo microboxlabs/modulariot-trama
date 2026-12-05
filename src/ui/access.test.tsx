@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { FormConfig } from "../auth/auth0";
 import type { AuthState } from "../auth/useAuth";
 import type { Auth } from "../auth/useAuth";
-import { gateOf } from "./access";
+import { parsePlan } from "../platform/plan";
+import { gateOf, planMissing } from "./access";
 import { Account } from "./Account";
 import { SignInScreen, type AccessAuth } from "./SignInScreen";
 
@@ -25,6 +26,25 @@ describe("gate", () => {
     expect(gateOf("loading", true, true, false)).toBe("loading");
     expect(gateOf("verifyEmail", true, true, false)).toBe("verifyEmail");
     expect(gateOf("signedOut", false, false, false)).toBe("app");
+  });
+
+  it("asks for a plan only to a signed-in person whose organisation has none now", () => {
+    expect(gateOf("signedIn", true, true, false, true)).toBe("choosePlan");
+    expect(gateOf("signedOut", true, true, false, true)).toBe("signIn");
+    expect(gateOf("signedIn", false, true, false, true)).toBe("app");
+  });
+
+  it("needs a plan read now that gives no access; a kept or missing plan never blocks", () => {
+    const now = new Date("2026-12-15T00:00:00Z");
+    const plan = (status: string, validUntil: string | null = null) => parsePlan({ status, offer: { code: "PRO", name: "Pro" }, limits: {}, features: {}, validUntil })!;
+    expect(planMissing({ plan: plan("NONE"), stale: false }, now)).toBe(true);
+    expect(planMissing({ plan: plan("NONE"), stale: true }, now)).toBe(false);
+    expect(planMissing({ plan: null, stale: true }, now)).toBe(false);
+    expect(planMissing({ plan: plan("ACTIVE"), stale: false }, now)).toBe(false);
+    expect(planMissing({ plan: plan("TRIAL", "2026-12-20T00:00:00Z"), stale: false }, now)).toBe(false);
+    expect(planMissing({ plan: plan("CANCELED", "2026-12-20T00:00:00Z"), stale: false }, now)).toBe(false);
+    expect(planMissing({ plan: plan("CANCELED", "2026-12-10T00:00:00Z"), stale: false }, now)).toBe(true);
+    expect(planMissing({ plan: plan("PAST_DUE", "2026-12-10T00:00:00Z"), stale: false }, now)).toBe(true);
   });
 });
 

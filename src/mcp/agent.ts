@@ -1,6 +1,8 @@
 import { produce } from "immer";
 import { platformConfigured } from "../platform/config";
-import { emptyBoard, isLive, isQueryNode, summarize, type BoardDoc, type BoardNode, type BoardQuery, type BoardSummary, type QueryKind } from "../board/document";
+import { refreshFloor } from "../platform/limits";
+import { planName, type Plan as OrgPlan } from "../platform/plan";
+import { emptyBoard, isLive, isQueryNode, MIN_REFRESH_S, summarize, type BoardDoc, type BoardNode, type BoardQuery, type BoardSummary, type QueryKind } from "../board/document";
 import { queryTitle, sourceOf, viewsOf } from "../board/query";
 import { boardFeed } from "../board/feed";
 import { conditionText, filterSpecOf, isActive, isFilterNode } from "../board/filter";
@@ -9,7 +11,7 @@ import { shownStatus, type QueryState } from "../live/client";
 import { snapshot } from "../board/paint";
 import type { BoardStore } from "../board/store";
 import { agentName } from "./activity";
-import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan } from "./patch";
+import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan, type RefreshFloor } from "./patch";
 
 export interface Call {
   tool: string;
@@ -60,6 +62,9 @@ export interface AgentHost {
   liveRead(query: BoardQuery): Promise<QueryState | null>;
   /** The board's share on the sharing server, null when not shared or when sharing is unavailable. Read-only. */
   shareStatus?(boardId: string): Promise<ShareStatus | null>;
+  /** The active organisation's plan in force; null when unknown, which limits nothing. */
+  plan?(): OrgPlan | null;
+  planRequired?(): boolean;
 }
 
 export interface ShareStatus {
@@ -130,6 +135,12 @@ function title(args: Record<string, unknown>): string {
   return t;
 }
 
+const floorOf = (plan: OrgPlan | null): RefreshFloor | null => {
+  const seconds = refreshFloor(plan);
+  const name = planName(plan);
+  return name && seconds > MIN_REFRESH_S ? { seconds, plan: name } : null;
+};
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Spanish one-line description of a step, used when the agent gives no summary. */
@@ -179,6 +190,7 @@ export class AgentDispatcher {
   }
 
   private async run(call: Call): Promise<Reply> {
+    if (this.host.planRequired?.()) return fail("plan_required", "Choose a plan in Trama to use this project.");
     const args = call.args && typeof call.args === "object" ? call.args : {};
     const agent = agentName(call.client);
     const open = this.host.project();
@@ -370,7 +382,7 @@ export class AgentDispatcher {
     const expected = expectedRevision(args);
     const doc = await this.read(id);
     checkRevision(doc, expected);
-    const planned = planPatch(doc, args.ops, undefined, await this.catalog());
+    const planned = planPatch(doc, args.ops, undefined, await this.catalog(), floorOf(this.host.plan?.() ?? null));
     if ("problems" in planned) {
       throw new ToolError(
         fail("invalid_patch", `${planned.problems.length} invalid operation(s); nothing was applied.`, { problems: planned.problems }),

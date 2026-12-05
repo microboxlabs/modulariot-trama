@@ -31,6 +31,11 @@ export const browserStorage: KeyValue = {
   },
 };
 
+/** The organisation `account` last made active on this computer. */
+export const lastOrganization = (storage: KeyValue, account: string) => storage.get(KEY + account) || null;
+
+export const rememberOrganization = (storage: KeyValue, account: string, slug: string) => storage.set(KEY + account, slug);
+
 export class Organizations {
   private account: string | null = null;
   private hint: string | null = null;
@@ -77,7 +82,7 @@ export class Organizations {
       this.set({ list: [], active: null });
       return;
     }
-    const active = this.storage.get(KEY + account) || hint;
+    const active = lastOrganization(this.storage, account) ?? hint;
     this.set({ list: active ? [{ slug: active, name: active }] : [], active });
   }
 
@@ -107,7 +112,7 @@ export class Organizations {
     if (!this.account) return false;
     this.fetchedAt = this.now();
     this.created = [...this.created.filter((c) => c.slug !== org.slug), org];
-    this.storage.set(KEY + this.account, org.slug);
+    rememberOrganization(this.storage, this.account, org.slug);
     this.set({ list: [...this.state.list.filter((o) => o.slug !== org.slug), org], active: org.slug });
     return true;
   }
@@ -115,7 +120,7 @@ export class Organizations {
   /** Makes `slug` the active organisation and remembers it for this account. */
   select(slug: string): boolean {
     if (!this.account || slug === this.state.active || !this.state.list.some((o) => o.slug === slug)) return false;
-    this.storage.set(KEY + this.account, slug);
+    rememberOrganization(this.storage, this.account, slug);
     this.set({ ...this.state, active: slug });
     return true;
   }

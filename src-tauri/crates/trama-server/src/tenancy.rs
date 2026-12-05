@@ -4,7 +4,7 @@
 use crate::auth::Identity;
 use crate::directory::BoxFuture;
 use crate::error::{ApiError, ApiResult};
-use crate::platform::{self, Organization, Platform};
+use crate::platform::{self, Organization, Plan, Platform};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,6 +39,9 @@ pub trait Tenancy: Send + Sync {
 
     /// How long an open stream stays open while memberships cannot be checked.
     fn offline_grace(&self) -> Option<Duration>;
+
+    /// The plan of `who`'s tenant. Claims, or no plan to read: `None`, which limits nothing.
+    fn plan<'a>(&'a self, who: &'a Identity) -> BoxFuture<'a, ApiResult<Option<Plan>>>;
 }
 
 pub struct ClaimsTenancy;
@@ -80,6 +83,10 @@ impl Tenancy for ClaimsTenancy {
 
     fn offline_grace(&self) -> Option<Duration> {
         None
+    }
+
+    fn plan<'a>(&'a self, _who: &'a Identity) -> BoxFuture<'a, ApiResult<Option<Plan>>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -171,6 +178,15 @@ impl Tenancy for PlatformTenancy {
 
     fn offline_grace(&self) -> Option<Duration> {
         Some(self.offline_grace)
+    }
+
+    fn plan<'a>(&'a self, who: &'a Identity) -> BoxFuture<'a, ApiResult<Option<Plan>>> {
+        Box::pin(async move {
+            match who.tenant.as_deref() {
+                Some(org) => self.platform.plan(who, org).await,
+                None => Ok(None),
+            }
+        })
     }
 }
 

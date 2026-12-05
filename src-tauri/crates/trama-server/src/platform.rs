@@ -3,6 +3,7 @@
 
 use crate::auth::Identity;
 use crate::error::{ApiError, ApiResult};
+use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -74,6 +75,57 @@ struct ScopeDto {
     display_name: Option<String>,
 }
 
+/// `GET /api/v1/orgs/{slug}/products/trama/plan`, the fields used here.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct PlanDto {
+    status: Option<String>,
+    valid_until: Option<String>,
+    offer: Option<OfferRef>,
+    limits: Option<HashMap<String, Option<u64>>>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+struct OfferRef {
+    code: String,
+    name: Option<String>,
+}
+
+/// The organisation's plan in force, as far as sharing needs it. `None` limits are unlimited.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    active: bool,
+    expires: Option<DateTime<Utc>>,
+    pub name: Option<String>,
+    pub shared_boards: Option<u64>,
+    pub invited_readers: Option<u64>,
+}
+
+impl Plan {
+    pub fn active(&self, now: DateTime<Utc>) -> bool {
+        self.active && self.expires.is_none_or(|expires| expires > now)
+    }
+}
+
+impl PlanDto {
+    fn plan(self) -> Option<Plan> {
+        let status = self.status?;
+        let limit = |k: &str| self.limits.as_ref().and_then(|l| l.get(k).copied().flatten());
+        let expires = self.valid_until.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|date| date.to_utc());
+        let ends = matches!(status.as_str(), "CANCELED" | "PAST_DUE");
+        Some(Plan {
+            active: status != "NONE" && (!ends || expires.is_some()),
+            expires: if ends { expires } else { None },
+            name: self.offer.as_ref().map(|o| o.name.clone().unwrap_or_else(|| o.code.clone())),
+            shared_boards: limit("sharedBoards"),
+            invited_readers: limit("invitedReaders"),
+        })
+    }
+}
+
+/// Plans are read again at least this often, so a payment counts soon.
+const PLAN_TTL: Duration = Duration::from_secs(60);
+
 /// A platform slug: `[a-z0-9][a-z0-9-]{1,98}[a-z0-9]`, as `PlatformOrganizationsResource.SLUG`.
 pub fn slug(raw: &str) -> Option<&str> {
     let s = raw.trim();
@@ -142,6 +194,7 @@ pub struct Platform {
     members: Cache<Key, Arc<Vec<Member>>>,
     teams: Cache<Key, Arc<Vec<Team>>>,
     organizations: Cache<String, Arc<Vec<Organization>>>,
+    plans: Cache<Key, Option<Plan>>,
 }
 
 /// One of the caller's organisations: platform slug and display name.
@@ -243,6 +296,7 @@ impl Platform {
             members: Cache::new(ttl, small),
             teams: Cache::new(ttl, small),
             organizations: Cache::new(ttl, entries),
+            plans: Cache::new(ttl.min(PLAN_TTL), entries),
         })
     }
 
@@ -345,6 +399,20 @@ impl Platform {
         Ok(list)
     }
 
+    /// `org`'s Trama plan read with `who`'s token, or `None` when the platform has no plan to give.
+    pub async fn plan(&self, who: &Identity, org: &str) -> ApiResult<Option<Plan>> {
+        let k = key(who, org);
+        if let Some(hit) = self.plans.get(&k) {
+            return Ok(hit);
+        }
+        let plan = match self.get::<PlanDto>(who, &format!("/api/v1/orgs/{org}/products/trama/plan")).await? {
+            Reply::Ok(p) => p.plan(),
+            Reply::Forbidden | Reply::Unverified => None,
+        };
+        self.plans.put(k, plan.clone());
+        Ok(plan)
+    }
+
     /// The display name of `org` among `who`'s organisations.
     pub async fn organization_name(&self, who: &Identity, org: &str) -> ApiResult<Option<String>> {
         Ok(self.organizations(who).await?.iter().find(|o| o.slug == org).map(|o| o.name.clone()))
@@ -398,6 +466,25 @@ mod tests {
         }
         for entry in ["*", ".example.com", "platform.example.com", ".com", "10.0.0.1", "."] {
             assert!(check_url("https://platform.example.com", &allow(&[entry])).is_err(), "{entry}");
+        }
+    }
+
+    #[test]
+    fn plans() {
+        let read = |v: serde_json::Value| serde_json::from_value::<PlanDto>(v).unwrap().plan();
+        let pro = read(serde_json::json!({ "status": "ACTIVE", "offer": { "code": "PRO", "name": "Pro" }, "limits": { "members": 1, "sharedBoards": 20, "invitedReaders": 50, "minRefreshSeconds": 10 } }));
+        assert_eq!(pro, Some(Plan { active: true, expires: None, name: Some("Pro".into()), shared_boards: Some(20), invited_readers: Some(50) }));
+        let team = read(serde_json::json!({ "status": "TRIAL", "offer": { "code": "TEAM" }, "limits": { "sharedBoards": null, "invitedReaders": null } }));
+        assert_eq!(team, Some(Plan { active: true, expires: None, name: Some("TEAM".into()), shared_boards: None, invited_readers: None }));
+        let none = read(serde_json::json!({ "status": "NONE", "offer": null, "limits": null }));
+        assert_eq!(none.map(|p| p.active), Some(false));
+        assert_eq!(read(serde_json::json!({ "tier": "FREE" })), None, "an answer without a status limits nothing");
+        let expires = DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z").unwrap().to_utc();
+        for status in ["CANCELED", "PAST_DUE"] {
+            let plan = read(serde_json::json!({ "status": status, "validUntil": expires.to_rfc3339() })).unwrap();
+            assert!(plan.active(expires - chrono::Duration::seconds(1)));
+            assert!(!plan.active(expires));
+            assert!(!read(serde_json::json!({ "status": status })).unwrap().active(expires));
         }
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import { can, keyAction, type BoardMode } from "../board/access";
@@ -28,17 +28,23 @@ import { EXPIRED, useAuth, type Auth } from "../auth/useAuth";
 import { platformApiBase } from "../platform/config";
 import { platformClient } from "../platform/client";
 import { collectUsage } from "../platform/collect";
+import { lastPlan, planInForce, refreshFloor } from "../platform/limits";
 import { createOrganization, listOrganizations } from "../platform/organization";
-import { readPlan, tierLabel, type Plan } from "../platform/plan";
-import { platformOf, reportUsage } from "../platform/usage";
+import { planApi, planName, readPlan, type Plan } from "../platform/plan";
+import { platformOf, reportUsage, usageCounters } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
 import { NameOrganization } from "./NameOrganization";
 import { SignInScreen, VerifyEmail } from "./SignInScreen";
 import { Splash } from "./Splash";
-import { gateOf, HAD_SESSION } from "./access";
-import { geoTemplate, GEO_TEMPLATE_ID } from "../platform/template";
+import { gateOf, HAD_SESSION, planMissing } from "./access";
+import { accountOf, useEntry } from "./entry";
+import { EntryScreen, Preparing } from "./EntryScreens";
+import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
+import { PlanPicker } from "./PlanPicker";
+import { RefreshFloor } from "./planContext";
+import { trialText } from "./planText";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
 import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
@@ -46,7 +52,7 @@ import { Sharing } from "../sharing/session";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { SharedExplorer, SharedSidebar } from "./sharing/SharedExplorer";
 import { SharedView } from "./sharing/SharedView";
-import type { ListScope, ShareListItem } from "../sharing/contract";
+import type { ListScope, Organization, ShareListItem } from "../sharing/contract";
 import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { LiveClient } from "../live/client";
 import { createTransport } from "../live/transport";
@@ -114,6 +120,13 @@ export function App() {
     writeLocal(HAD_SESSION, "1");
     setHadSession(true);
   }, [signedIn, hadSession]);
+  const platformApi = useMemo(() => platformApiBase(), []);
+  const platform = useMemo(
+    () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refused, unverified: auth.markUnverified }) : null),
+    [platformApi, auth.accessToken, auth.refused, auth.markUnverified],
+  );
+  const identity = auth.state.status === "signedIn" && !auth.state.offline ? auth.state.identity : null;
+  const entry = useEntry({ client: platform, account: identity ? accountOf(auth.baseUrl, identity) : null, hint: identity?.organization ?? null });
   const api = useMemo(createProjects, []);
   const [collapsedFolders, setCollapsedFolders] = useState(() => new Set<string>());
   const setFolderExpanded = (id: string, expanded: boolean) => {
@@ -147,11 +160,13 @@ export function App() {
       setState(next);
     }
   }, [api]);
-  const gate = gateOf(auth.state.status, auth.configured, hadSession, started);
+  const gate = gateOf(auth.state.status, auth.configured, hadSession, started, false, entry.state);
   if (gate === "loading") return <div className="app-loading" />;
   if (gate === "splash") return <Splash onStart={() => setStarted(true)} />;
   if (gate === "signIn") return <SignInScreen auth={auth} />;
   if (gate === "verifyEmail") return <VerifyEmail auth={auth} />;
+  if (gate === "preparing") return <Preparing />;
+  if (gate !== "app" && platform) return <EntryScreen gate={gate} entry={entry} client={platform} onSignOut={() => void auth.signOut()} />;
   if (!state) {
     return <div className="app-loading">{error ?? ""}</div>;
   }
@@ -175,6 +190,7 @@ export function App() {
       desktop={api.desktop}
       initialBoard={state.initialBoard}
       initialNote={state.initialNote}
+      created={entry.created}
       onOpenProject={(id, board, note) => run(api.open(id), board, note)}
       onRevealProject={api.reveal}
       onCreateProject={createProject}
@@ -195,6 +211,8 @@ interface WorkspaceProps {
   desktop: boolean;
   initialBoard?: string;
   initialNote?: string;
+  /** An organisation created before the workspace opened. */
+  created?: Organization | null;
   onOpenProject: (id: string, board?: string, note?: string) => void;
   onRevealProject: (id: string, board?: string) => Promise<void>;
   onCreateProject: (name: string) => Promise<void>;
@@ -277,7 +295,7 @@ function knownApp(value: string | null): AppId | null {
 }
 
 function Workspace({
-  auth, project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
+  auth, project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote, created,
   desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject,
 }: Readonly<WorkspaceProps>) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
@@ -346,9 +364,11 @@ function Workspace({
   const [store, setStore] = useState<BoardStore | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  const planGate = useRef({ open: false, required: false });
   const [noteTarget, setNoteTarget] = useState(initialBoard && initialNote ? { board: initialBoard, note: initialNote } : null);
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
+      if (planGate.current.open) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
       if (document.querySelector('[aria-modal="true"]') && !searching) return;
       e.preventDefault();
@@ -418,13 +438,14 @@ function Workspace({
     [auth.accessToken, auth.refused, auth.markUnverified, platform],
   );
   const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
-  const account = signedIn ? `${auth.baseUrl ?? ""}|${signedIn.subject ?? signedIn.email ?? signedIn.name}` : null;
+  const account = signedIn ? accountOf(auth.baseUrl, signedIn) : null;
   const organizationHint = signedIn?.organization ?? null;
   useEffect(() => {
     if (auth.state.status === "loading" || auth.state.status === "pending") return;
     sharing.organizations.setAccount(account, organizationHint);
+    if (created && sharing.organizations.active() === created.slug) sharing.organizations.include(created);
     void sharing.load();
-  }, [sharing, auth.state.status, account, organizationHint]);
+  }, [sharing, auth.state.status, account, organizationHint, created]);
   useEffect(() => {
     const onFocus = () => void sharing.syncOrganizations();
     window.addEventListener("focus", onFocus);
@@ -432,16 +453,66 @@ function Workspace({
   }, [sharing]);
   const organizations = useSyncExternalStore(sharing.organizations.subscribe, sharing.organizations.get);
   const activeOrganization = signedIn ? organizations.active : null;
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const planContext = useMemo(() => ({ account, organization: activeOrganization }), [account, activeOrganization]);
+  const currentPlanContext = useRef<typeof planContext | null>(planContext);
+  useLayoutEffect(() => {
+    currentPlanContext.current = planContext;
+    return () => { currentPlanContext.current = null; };
+  }, [planContext]);
+  const [loadedPlan, setLoadedPlan] = useState<{ context: typeof planContext; plan: Plan | null; stale: boolean } | null>(null);
+  const planState = loadedPlan?.context === planContext ? loadedPlan : { plan: null, stale: false };
+  const plan = planState.plan;
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const planRequest = useRef(0);
+  const [pickerSwitching, setPickerSwitching] = useState(false);
+  const refreshPlan = useCallback(async () => {
+    if (!platform || !planContext.account || !planContext.organization) return;
+    const request = ++planRequest.current;
+    const plan = await readPlan(platform, planContext.organization);
+    if (currentPlanContext.current !== planContext || request !== planRequest.current) return;
+    setLoadedPlan({ context: planContext, ...planInForce(browserStorage, planContext.organization, plan) });
+    setPickerSwitching(false);
+  }, [platform, planContext]);
   useEffect(() => {
-    setPlan(null);
-    if (!platform || !account || !activeOrganization) return;
-    let current = true;
-    void readPlan(platform, activeOrganization).then((p) => current && setPlan(p));
+    if (!platform || !planContext.account || !planContext.organization) {
+      setLoadedPlan(null);
+      setPickerSwitching(false);
+      return;
+    }
+    setLoadedPlan({ context: planContext, plan: lastPlan(browserStorage, planContext.organization), stale: true });
+    void refreshPlan();
+    window.addEventListener("focus", refreshPlan);
     return () => {
-      current = false;
+      planRequest.current++;
+      window.removeEventListener("focus", refreshPlan);
     };
-  }, [platform, account, activeOrganization]);
+  }, [platform, planContext, refreshPlan]);
+  const validUntil = plan?.validUntil;
+  useEffect(() => {
+    const expires = validUntil ? Date.parse(validUntil) : Number.NaN;
+    if (Number.isNaN(expires) || expires <= Date.now()) return;
+    let timer: number;
+    const schedule = () => {
+      const remaining = expires - Date.now();
+      if (remaining <= 0) void refreshPlan();
+      else timer = window.setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [validUntil, refreshPlan]);
+  const plans = useMemo(() => (platform && activeOrganization ? planApi(platform, activeOrganization) : null), [platform, activeOrganization]);
+  const [changingPlan, setChangingPlan] = useState(false);
+  const choosingPlan = gateOf(auth.state.status, auth.configured, true, true, !!plans && planMissing(planState)) === "choosePlan" || (pickerSwitching && !changingPlan);
+  const planPickerOpen = !!plans && (choosingPlan || changingPlan);
+  planGate.current = { open: planPickerOpen, required: !!plans && choosingPlan };
+  const choosePlanNow = useCallback((next: Plan) => {
+    if (currentPlanContext.current !== planContext || !planContext.organization) return;
+    planRequest.current++;
+    setLoadedPlan({ context: planContext, ...planInForce(browserStorage, planContext.organization, next) });
+    setPickerSwitching(false);
+    setChangingPlan(false);
+  }, [planContext]);
   const [organizationLater, setOrganizationLater] = useState(false);
   const needsOrganization = !!platform && !!account && !organizationLater && sharing.organizations.fetched() && organizations.list.length === 0;
   const projectsRef = useRef(projects);
@@ -577,6 +648,18 @@ function Workspace({
     localServer().setPlatformSession(session).then(() => live.reloadConnections(), (e: unknown) => console.error("platform session", e));
   }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
+  const planUsage = useCallback(async () => {
+    const { boards, extras, viewKinds } = await collectUsage(projectsRef.current, sharing, null);
+    return usageCounters(boards, extras, viewKinds);
+  }, [sharing]);
+  const planScreen = useMemo(
+    () => ({ plan, stale: planState.stale, organization: activeOrganization, usage: planUsage, api: plans, onPlan: choosePlanNow, onChangePlan: () => {
+      setSettings(null);
+      setChangingPlan(true);
+    } }),
+    [plan, planState.stale, activeOrganization, planUsage, plans, choosePlanNow],
+  );
+  const floor = useMemo(() => ({ seconds: refreshFloor(plan), plan: planName(plan) }), [plan]);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
   const [remapping, setRemapping] = useState(false);
   const migrate = useCallback(
@@ -601,6 +684,7 @@ function Workspace({
     }
     rememberConnection(start.id, live.connections);
     const query = emptyQuery(start.id, kindOfConnection(start)!);
+    query.refresh.everySeconds = Math.max(query.refresh.everySeconds, refreshFloor(planRef.current));
     if (kind) view.addQueryWithView(newId("q"), query, { kind, spec: {} }, at);
     else view.addQuery(newId("q"), query, at);
     requestAnimationFrame(() => document.querySelector<HTMLElement>(".qnode.open [data-query-text]")?.focus());
@@ -614,7 +698,8 @@ function Workspace({
       return;
     }
     if (entry.id === GEO_TEMPLATE_ID) {
-      view.addTemplate(geoTemplate, request.at);
+      const template = (x: number, y: number, z: number) => withRefreshFloor(geoTemplate(x, y, z), refreshFloor(planRef.current));
+      view.addTemplate(template, request.at);
       void live.reloadConnections();
       return;
     }
@@ -808,6 +893,8 @@ function Workspace({
         onCall: (agent, tool) => activity.call(agent, tool),
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         liveRead: (query) => live.read(query),
+        plan: () => planRef.current,
+        planRequired: () => planGate.current.required,
         shareStatus: async (boardId) => {
           if (sharing.get().status !== "ready" || !sharing.api) return null;
           const s = await sharing.api.shareOf(boardId);
@@ -993,6 +1080,7 @@ function Workspace({
       else setFullscreen(!fullscreen);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (planGate.current.open) return;
       const el = e.target as HTMLElement;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1128,6 +1216,8 @@ function Workspace({
   };
 
   return (
+    <RefreshFloor.Provider value={floor}>
+    <Activity mode={planPickerOpen ? "hidden" : "visible"}>
     <div className={desktop ? "app desktop" : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
       <header className="window-bar" data-tauri-drag-region>
         <button
@@ -1232,7 +1322,7 @@ function Workspace({
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
-        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={tierLabel(plan)}
+        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={trialText(plan) ?? planName(plan)} showPlan={!!platform}
           onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
@@ -1497,6 +1587,7 @@ function Workspace({
             setPending("");
             setOnboarding("open");
           }}
+          plan={platform && account ? planScreen : undefined}
           initial={settings} onClose={() => {
             setSettings(null);
             void live.reloadConnections();
@@ -1526,5 +1617,17 @@ function Workspace({
       {viewDialog && store && <ViewDialog store={store} live={live} nodeId={viewDialog} onClose={() => setViewDialog(null)} />}
       {remapping && store && <RemapDialog store={store} live={live} onClose={() => setRemapping(false)} onDone={setToast} />}
     </div>
+    </Activity>
+      {plans && planPickerOpen && (
+        <div className="plan-gate">
+          <PlanPicker key={activeOrganization} api={plans} organizations={organizations.list} active={activeOrganization ?? ""} onPlan={choosePlanNow} current={choosingPlan ? null : plan} switching={pickerSwitching}
+            onSwitch={(slug) => {
+              setPickerSwitching(true);
+              void sharing.switchOrganization(slug).then(() => sharing.organizations.get().active !== slug && setPickerSwitching(false));
+            }}
+            onSignOut={choosingPlan ? () => void auth.signOut() : undefined} onClose={choosingPlan ? undefined : () => setChangingPlan(false)} />
+        </div>
+      )}
+    </RefreshFloor.Provider>
   );
 }

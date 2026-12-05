@@ -3,6 +3,7 @@ import { emptyBoard, summarize, type BoardDoc } from "../board/document";
 import { BoardStore } from "../board/store";
 import { AgentDispatcher, describe as describeStep, type AgentEdit, type AgentHost, type Reply } from "./agent";
 import { planPatch, revision } from "./patch";
+import { parsePlan } from "../platform/plan";
 
 function fakeHost() {
   const disk = new Map<string, BoardDoc>();
@@ -51,6 +52,17 @@ const ok = (r: Reply) => {
 const code = (r: Reply) => ("error" in r ? r.error.code : "ok");
 
 describe("AgentDispatcher", () => {
+  it("requires a plan when access to the workspace is blocked", async () => {
+    const { host, disk } = fakeHost();
+    let required = true;
+    const dispatcher = new AgentDispatcher({ ...host, planRequired: () => required });
+    const call = { tool: "board_create", args: { title: "Ideas" }, client: "x" };
+    expect(code(await dispatcher.handle(call))).toBe("plan_required");
+    expect(disk.size).toBe(0);
+    required = false;
+    expect(code(await dispatcher.handle(call))).toBe("ok");
+  });
+
   it("reads whether a board is shared, never more", async () => {
     const { host } = fakeHost();
     const d = new AgentDispatcher(host);
@@ -258,5 +270,39 @@ describe("queries and live nodes through the dispatcher", () => {
     expect(code(await call("live_node_read", { boardId, nodeId: "n_nope" }))).toBe("node_not_found");
     const got = ok(await call("board_get", { boardId }));
     expect(Object.keys((got.board as { queries: object }).queries)).toHaveLength(1);
+  });
+});
+
+describe("plan limits through MCP", () => {
+  const STARTER = parsePlan({ status: "ACTIVE", offer: { code: "STARTER", name: "Starter" }, limits: { members: 1, sharedBoards: 3, invitedReaders: 10, minRefreshSeconds: 60 }, features: {} });
+  const dataNode = (ref: string) => [
+    { op: "add_query", ref: `q${ref}`, connectionId: "c1", statement: "select 1" },
+    { op: "add_node", ref: `n${ref}`, kind: "query", x: 0, y: 0, queryId: `q${ref}` },
+  ];
+
+  function limited() {
+    const fake = fakeHost();
+    const d = new AgentDispatcher({ ...fake.host, plan: () => STARTER });
+    const call = (tool: string, args: Record<string, unknown>) => d.handle({ tool, args, client: "claude-code" });
+    return { ...fake, call };
+  }
+
+  it("creates boards and data nodes with no count limit", async () => {
+    const { call, shown } = limited();
+    const created = ok(await call("board_create", { title: "Flota" }));
+    const many = Array.from({ length: 12 }, (_, i) => dataNode(String(i))).flat();
+    ok(await call("board_patch", { boardId: created.boardId, ifMatch: created.revision, ops: many }));
+    expect(Object.keys(shown()!.get().queries)).toHaveLength(12);
+  });
+
+  it("holds new queries to the plan's refresh floor", async () => {
+    const { call, shown } = limited();
+    const created = ok(await call("board_create", { title: "Flota" }));
+    const boardId = created.boardId as string;
+    const fast = await call("board_patch", { boardId, ifMatch: created.revision, ops: [{ ...dataNode("a")[0], everySeconds: 10 }, dataNode("a")[1]] });
+    expect(fast).toEqual({ error: expect.objectContaining({ code: "invalid_patch", problems: expect.arrayContaining([expect.objectContaining({ code: "plan_limit", index: 0 })]) }) });
+    expect(JSON.stringify(fast)).toMatch(/Starter plan/);
+    ok(await call("board_patch", { boardId, ifMatch: created.revision, ops: dataNode("a") }));
+    expect(Object.values(shown()!.get().queries)[0].refresh.everySeconds).toBe(60);
   });
 });
