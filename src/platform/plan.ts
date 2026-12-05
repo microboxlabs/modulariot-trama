@@ -145,6 +145,11 @@ const BY_CODE: Record<string, string> = {
   too_many_attempts: "Hiciste muchos intentos. Espera un rato y vuelve a intentarlo.",
   not_top_level: "El plan se contrata desde la organización principal.",
   subscription_not_found: "Tu organización no tiene una suscripción.",
+  change_not_upgrade: "Ese plan cuesta menos que el tuyo: el cambio se hace en tu próximo cobro.",
+  change_requires_payment: "Ese plan cuesta más que el tuyo: el cambio se paga ahora.",
+  period_change_unsupported: "Un plan anual no puede pasar a pago mensual.",
+  subscription_not_active: "Tu suscripción no está activa, así que no puedes cambiar de plan.",
+  session_outdated: "Tu suscripción cambió mientras pagabas. Elige el plan otra vez en tu cuenta.",
 };
 
 export const OWNER_ONLY = "Solo el dueño de la organización puede contratar o cambiar el plan. Pídeselo a quien la administra.";
@@ -182,6 +187,12 @@ export interface Promo {
   introMonths: number;
 }
 
+export interface ScheduledChange {
+  offer: { code: string; name: string };
+  amount: number;
+  effectiveAt: string;
+}
+
 export interface Subscription {
   status: string;
   offer: { code: string; name: string } | null;
@@ -191,7 +202,19 @@ export interface Subscription {
   validUntil: string | null;
   introPrice: number | null;
   introUntil: string | null;
+  /** A lower plan that starts at the next charge. */
+  scheduledChange: ScheduledChange | null;
 }
+
+const parseScheduledChange = (raw: unknown): ScheduledChange | null => {
+  const r = record(raw);
+  const offer = record(r.offer);
+  const code = text(offer.code);
+  const amount = count(r.amount);
+  const effectiveAt = text(r.effectiveAt);
+  if (!code || amount === null || !effectiveAt || Number.isNaN(Date.parse(effectiveAt))) return null;
+  return { offer: { code, name: text(offer.name) ?? code }, amount, effectiveAt };
+};
 
 const parseSubscription = (raw: unknown): Subscription | null => {
   const r = record(raw);
@@ -208,6 +231,7 @@ const parseSubscription = (raw: unknown): Subscription | null => {
     validUntil: text(r.validUntil),
     introPrice: count(r.introPrice),
     introUntil: text(r.introUntil),
+    scheduledChange: parseScheduledChange(r.scheduledChange),
   };
 };
 
@@ -227,12 +251,16 @@ export interface PlanApi {
   owner(): Promise<boolean | null>;
   /** Slugs of every organisation the caller owns; null when unknown. */
   owned(): Promise<string[] | null>;
-  /** A checkout session for the card payment page, valid 15 minutes. */
+  /** A checkout session for the card payment page, valid 15 minutes. With an active subscription it pays an upgrade. */
   checkoutSession(offer: string, period: Period, promoCode?: string): Promise<CheckoutSession>;
   trial(): Promise<Plan>;
   checkPromo(code: string): Promise<Promo>;
   subscription(): Promise<Subscription | null>;
   cancel(): Promise<Subscription | null>;
+  /** Schedules a lower plan for the next charge. */
+  change(offer: string): Promise<Subscription | null>;
+  /** Drops the scheduled change. */
+  keepPlan(): Promise<Subscription | null>;
 }
 
 /** Role per organisation slug from `GET /api/v1/me/scopes`, upper case; null when unreadable. */
@@ -295,6 +323,8 @@ export function planApi(client: PlatformClient, slug: string): PlanApi {
       }
     },
     cancel: async () => parseSubscription(await call(client, "POST", product("/subscription/cancel"))),
+    change: async (offer) => parseSubscription(await call(client, "POST", product("/subscription/change"), { offer })),
+    keepPlan: async () => parseSubscription(await call(client, "POST", product("/subscription/change/cancel"))),
   };
 }
 

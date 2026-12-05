@@ -19,7 +19,7 @@ const OFFERS = parseOffers([
 const plan = (over: Record<string, unknown> = {}): Plan =>
   parsePlan({ product: "trama", status: "ACTIVE", offer: { code: "STARTER", name: "Starter" }, limits: limits(LIMITS.STARTER), features: {}, validUntil: "2027-01-01T12:00:00Z", source: "SUBSCRIPTION", ...over })!;
 const NONE = parsePlan({ status: "NONE" })!;
-const SUBSCRIPTION: Subscription = { status: "ACTIVE", offer: { code: "STARTER", name: "Starter" }, period: "MONTHLY", amount: 450, listAmount: 9990, validUntil: "2027-01-01T12:00:00Z", introPrice: 450, introUntil: "2027-03-01T12:00:00Z" };
+const SUBSCRIPTION: Subscription = { status: "ACTIVE", offer: { code: "STARTER", name: "Starter" }, period: "MONTHLY", amount: 450, listAmount: 9990, validUntil: "2027-01-01T12:00:00Z", introPrice: 450, introUntil: "2027-03-01T12:00:00Z", scheduledChange: null };
 
 function fakeApi(over: Partial<PlanApi> = {}) {
   const api: PlanApi = {
@@ -32,6 +32,8 @@ function fakeApi(over: Partial<PlanApi> = {}) {
     checkPromo: vi.fn(async () => ({ code: "BETA", offers: ["STARTER", "PRO"], introPrice: 450, introMonths: 3 })),
     subscription: vi.fn(async () => SUBSCRIPTION),
     cancel: vi.fn(async () => ({ ...SUBSCRIPTION, status: "CANCELED" })),
+    change: vi.fn(async () => SUBSCRIPTION),
+    keepPlan: vi.fn(async () => SUBSCRIPTION),
     ...over,
   };
   return api;
