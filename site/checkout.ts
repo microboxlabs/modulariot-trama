@@ -147,7 +147,7 @@ export function limitsOf(offer: Offer): { num: string | null; label: string }[] 
 export type PayResult =
   | { kind: "active" }
   | { kind: "pending" }
-  | { kind: "rejected"; message: string | null }
+  | { kind: "rejected" }
   | { kind: "expired" }
   | { kind: "error"; message: string };
 
@@ -176,7 +176,7 @@ export async function pay(deps: Deps, id: string, session: Session, cardData: Ca
   const json = record(await res.json().catch(() => null));
   if (res.ok && json.status === "ACTIVE") return { kind: "active" };
   if ((res.ok && json.status === "PENDING") || (res.status === 409 && json.code === "checkout_pending")) return { kind: "pending" };
-  if (res.status === 422 || json.code === "card_rejected") return { kind: "rejected", message: text(json.error) };
+  if (res.status === 422 || json.code === "card_rejected") return { kind: "rejected" };
   if (res.status === 409 || res.status === 404) return { kind: "expired" };
   if (res.status === 429) return { kind: "error", message: TOO_MANY };
   return { kind: "error", message: NO_ANSWER };
@@ -397,7 +397,7 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
 
   const success = (s: Session) => {
     setText("[data-success-title]", `Tu plan ${s.offer.name} está activo`);
-    setText("[data-success-body]", s.status === "PAID" ? "Ya puedes volver a Trama." : `Cobramos ${money(s.firstAmount, s.currency)} a tu tarjeta. Ya puedes volver a Trama.`);
+    setText("[data-success-body]", `${s.status === "PAID" ? "" : `Cobramos ${money(s.firstAmount, s.currency)} a tu tarjeta. `}Vuelve a Trama: ya puedes usarla.`);
     showView("success");
   };
 
@@ -426,7 +426,7 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
         case "expired":
           return showPanel("expired");
         case "rejected":
-          alert({ title: "Tu banco rechazó la tarjeta", body: [result.message, "No se hizo ningún cobro. Revisa los datos o usa otra tarjeta."].filter(Boolean).join(" "), state: "rejected" });
+          alert({ title: "No se pudo autorizar la tarjeta", body: "No se hizo ningún cobro. Revisa los datos o usa otra tarjeta.", state: "rejected" });
           throw new Error("card_rejected");
         case "error":
           alert({ title: "No se completó el pago", body: result.message, state: "error" });

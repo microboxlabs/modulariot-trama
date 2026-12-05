@@ -155,6 +155,7 @@ h1 { font-size: 30px; font-weight: 650; line-height: 1.2; }
 .result-icon.wait { background: var(--amber-soft); color: var(--amber); }
 .result h3 { font-size: 20px; font-weight: 650; }
 .result p { margin: 8px auto 0; max-width: 34ch; color: var(--ink-2); font-size: 14px; }
+.result .btn-primary { margin-top: 20px; }
 
 .sdk-failed { text-align: center; padding: 40px 8px 24px; }
 .sdk-failed p { margin: 0 0 16px; color: var(--ink-2); }
