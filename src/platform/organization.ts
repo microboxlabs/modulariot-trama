@@ -110,14 +110,20 @@ export async function createOrganization(client: PlatformClient, input: { slug: 
   return asOrganization(created);
 }
 
-/** The person's organisations straight from the platform, for builds without a sharing server. */
-export async function listOrganizations(client: PlatformClient): Promise<Organization[]> {
+/** The person's organisations, sorted by name, and the slugs of those where their role is `OWNER`. */
+export async function listScopes(client: PlatformClient): Promise<{ organizations: Organization[]; owned: string[] }> {
   const res = await client.send("GET", "/api/v1/me/scopes");
   if (!res.ok) throw new Error(`El servidor respondió ${res.status}.`);
   const body: unknown = await res.json();
   if (!Array.isArray(body)) throw new Error("Respuesta no válida.");
-  return (body as ScopeOrganization[])
-    .filter((s) => typeof s?.slug === "string" && SLUG.test(s.slug))
-    .map(asOrganization)
-    .sort((a, b) => a.name.localeCompare(b.name, "es") || a.slug.localeCompare(b.slug));
+  const scopes = (body as ScopeOrganization[]).filter((s) => typeof s?.slug === "string" && SLUG.test(s.slug));
+  return {
+    organizations: scopes.map(asOrganization).sort((a, b) => a.name.localeCompare(b.name, "es") || a.slug.localeCompare(b.slug)),
+    owned: scopes.filter((s) => typeof s.role === "string" && s.role.toUpperCase() === "OWNER").map((s) => s.slug),
+  };
+}
+
+/** The person's organisations straight from the platform, for builds without a sharing server. */
+export async function listOrganizations(client: PlatformClient): Promise<Organization[]> {
+  return (await listScopes(client)).organizations;
 }
