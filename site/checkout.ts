@@ -127,7 +127,7 @@ const LIMIT_LABEL: [Limit, string, string][] = [
   ["members", "miembros", "Miembros sin límite"],
   ["sharedBoards", "pizarras compartidas", "Pizarras compartidas sin límite"],
   ["invitedReaders", "lectores invitados", "Lectores invitados sin límite"],
-  ["minRefreshSeconds", "entre actualizaciones", "Actualización sin límite"],
+  ["minRefreshSeconds", "", "Actualización sin límite"],
 ];
 
 /** The plan's limits as a number and its label, or one phrase when unlimited. */
@@ -135,7 +135,8 @@ export function limitsOf(offer: Offer): { num: string | null; label: string }[] 
   return LIMIT_LABEL.map(([key, label, unlimited]) => {
     const value = offer.limits[key];
     if (value === null || value === undefined) return { num: null, label: unlimited };
-    return { num: key === "minRefreshSeconds" ? `${value} s` : String(value), label: value === 1 && key === "members" ? "miembro" : label };
+    if (key === "minRefreshSeconds") return { num: null, label: `Actualiza cada ${value} s` };
+    return { num: String(value), label: value === 1 && key === "members" ? "miembro" : label };
   });
 }
 
