@@ -107,6 +107,14 @@ describe("account page", () => {
     expect(h.calls).toHaveLength(0);
   });
 
+  it("goes straight to the sign-in when opened from the app signed out", async () => {
+    const auth = fakeAuth({ signedIn: false });
+    const h = harness({}, { auth, url: `${SITE}/account.html?org=sur` });
+    await startAccount(document, h.deps);
+    expect(auth.signIn).toHaveBeenCalledWith({ org: "sur" });
+    expect(h.calls).toHaveLength(0);
+  });
+
   it("finishes the sign-in and restores the organization and plan from before it", async () => {
     const auth = fakeAuth({ callback: { org: "norte", offer: "TEAM", period: "ANNUAL" } });
     const h = harness(owner(), { auth, url: `${SITE}/account.html?code=abc&state=xyz` });

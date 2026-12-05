@@ -539,7 +539,10 @@ export function startAccount(doc: Document, deps: AccountDeps): Promise<void> {
       deps.replace(accountPath(want));
     }
     period = want.period ?? period;
-    if (problem || !(await auth.signedIn())) {
+    const signedIn = !problem && (await auth.signedIn());
+    // Arriving from the app: the provider's own session, when the browser has one, signs the person in without a click.
+    if (!problem && !signedIn && want.org) return auth.signIn(want);
+    if (!signedIn) {
       const alert = $("[data-sign-in-error]");
       if (alert) {
         alert.textContent = problem ?? "";
