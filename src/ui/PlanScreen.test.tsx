@@ -96,12 +96,12 @@ describe("Tu plan", () => {
 
   it("shows an intro price as the first charge, then the subscription's list price", async () => {
     await mount({ plan: plan({ introPrice: 450, introUntil: "2027-03-01T12:00:00Z" }) });
-    expect(host.textContent).toContain("Primer cobro: $450. Desde el 1 de marzo de 2027: $9.990 /mes");
+    expect(host.textContent).toContain("Hasta el 1 de marzo de 2027: $450. Después: $9.990 /mes");
   });
 
   it("says the plan's price follows the first charge when the list price is unknown", async () => {
     await mount({ plan: plan({ introPrice: 450, introUntil: "2027-03-01T12:00:00Z" }), api: null });
-    expect(host.textContent).toContain("Primer cobro: $450. Desde el 1 de marzo de 2027 pagas el precio del plan.");
+    expect(host.textContent).toContain("Hasta el 1 de marzo de 2027: $450. Después pagas el precio del plan.");
   });
 
   it("opens the organization's account page on the site from Administrar plan", async () => {

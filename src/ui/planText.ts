@@ -86,15 +86,15 @@ export function statusText(plan: Plan, now = new Date()): string | null {
 }
 
 /**
- * "Primer cobro: $12.340. Desde el 5 de enero: $19.990 /mes". The platform reports a promotion and the
+ * "Hasta el 5 de enero: $12.340. Después: $19.990 /mes". The platform reports a promotion of several months and the
  * prorated first charge of an upgrade the same way, so the text names neither.
  */
 export function introText(plan: Plan, list: { amount: number; period: Period } | null, now = new Date()): string | null {
   if (plan.introPrice === null) return null;
-  const first = `Primer cobro: ${clp(plan.introPrice)}.`;
   const until = day(plan.introUntil, now);
-  if (!until) return first;
-  return list ? `${first} Desde el ${until}: ${clp(list.amount)} ${PER[list.period]}` : `${first} Desde el ${until} pagas el precio del plan.`;
+  if (!until) return `Precio inicial: ${clp(plan.introPrice)}.`;
+  const first = `Hasta el ${until}: ${clp(plan.introPrice)}.`;
+  return list ? `${first} Después: ${clp(list.amount)} ${PER[list.period]}` : `${first} Después pagas el precio del plan.`;
 }
 
 /** "2 meses gratis" when every annual price is a whole number of monthly ones less than 12; otherwise "Ahorra hasta 17 %". */

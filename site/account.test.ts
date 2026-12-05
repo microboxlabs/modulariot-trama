@@ -156,7 +156,7 @@ describe("account page", () => {
   it("shows an intro price as the first charge, then the list price, without calling it a promotion", async () => {
     const h = harness(owner({ ...ACTIVE, introPrice: 12340, introUntil: "2027-01-05T12:00:00Z" }));
     await startAccount(document, h.deps);
-    expect(textOf("[data-current]")).toContain("Primer cobro: $12.340. Desde el 5 de enero de 2027: $19.990 /mes");
+    expect(textOf("[data-current]")).toContain("Hasta el 5 de enero de 2027: $12.340. Después: $19.990 /mes");
     expect(textOf("[data-current]")).not.toMatch(/lanzamiento|promoci/i);
   });
 
