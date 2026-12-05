@@ -397,7 +397,8 @@ export function startCheckout(doc: Document, hash: string, deps: Deps) {
 
   const success = (s: Session) => {
     setText("[data-success-title]", `Tu plan ${s.offer.name} está activo`);
-    setText("[data-success-body]", `${s.status === "PAID" ? "" : `Cobramos ${money(s.firstAmount, s.currency)} a tu tarjeta. `}Vuelve a Trama: ya puedes usarla.`);
+    const charged = s.status === "PAID" ? "" : `Cobramos ${money(s.firstAmount, s.currency)} a tu tarjeta. `;
+    setText("[data-success-body]", `${charged}Vuelve a Trama: ya puedes usarla.`);
     showView("success");
   };
 
