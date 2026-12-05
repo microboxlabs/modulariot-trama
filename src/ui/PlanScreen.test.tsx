@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BillingError, parseOffers, parsePlan, type Plan, type PlanApi, type Subscription } from "../platform/plan";
-import { CHECK_EVERY, paid, PlanPicker, TRIAL_ENDED, type PlanPickerProps } from "./PlanPicker";
-import { nextCharge, PlanScreen, type PlanScreenProps } from "./PlanScreen";
-import { annualSaving, statusText, trialText } from "./planText";
+import { parseOffers, parsePlan, type Plan, type PlanApi, type Subscription } from "../platform/plan";
+import { ChoosePlan, ON_THE_SITE, TRIAL_ENDED, type ChoosePlanProps } from "./ChoosePlan";
+import { PlanScreen, type PlanScreenProps } from "./PlanScreen";
+import { annualSaving, nextCharge, statusText, trialText } from "./planText";
 
 const LIMITS = { STARTER: [1, 3, 10, 60], PRO: [1, 20, 50, 10], TEAM: [5, null, null, 10] } as const;
 const limits = (l: readonly (number | null)[]) => ({ members: l[0], sharedBoards: l[1], invitedReaders: l[2], minRefreshSeconds: l[3] });
@@ -65,19 +65,14 @@ const click = async (text: string) => {
   await act(async () => b.click());
   await flush();
 };
-const type = async (selector: string, value: string) => {
-  const input = host.querySelector<HTMLInputElement>(selector)!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-};
 
 describe("Tu plan", () => {
   const usage = async () => ({ boards: 2, sharedBoards: 1 });
   async function mount(props: Partial<PlanScreenProps>) {
-    await act(async () => root.render(<PlanScreen plan={plan()} stale={false} organization="norte" usage={usage} api={fakeApi()} onChangePlan={() => {}} onPlan={() => {}} {...props} />));
+    const open = vi.fn();
+    await act(async () => root.render(<PlanScreen plan={plan()} stale={false} organization="norte" usage={usage} api={fakeApi()} open={open} site="https://trama.example.com" {...props} />));
     await flush();
+    return { open };
   }
   const rows = () => [...host.querySelectorAll(".plan-row")].map((r) => [r.querySelector(".plan-row-label")?.textContent, r.querySelector(".plan-row-value")?.textContent]);
 
@@ -92,40 +87,34 @@ describe("Tu plan", () => {
     ]);
     expect(host.textContent).not.toMatch(/Nodos|Pizarras(?! compartidas)/);
     expect(host.textContent).toContain("Próximo cobro: $450 el 1 de enero de 2027 · luego $9.990 /mes");
-    expect(button("Cambiar plan")).toBeDefined();
+    expect(button("Administrar plan")).toBeDefined();
+    expect(button("Cancelar suscripción")).toBeUndefined();
+    expect(host.querySelector(".tier-table")).toBeNull();
   });
 
-  it("compares the offers sold online with prices, and Enterprise apart", async () => {
-    await mount({});
-    const head = [...host.querySelectorAll(".tier-table thead th")].map((th) => th.textContent);
-    expect(head).toEqual(["Límite", "StarterTu plan", "Pro", "Equipo"]);
-    const cells = (i: number) => [...[...host.querySelectorAll(".tier-table tbody tr")][i].querySelectorAll("td")].map((td) => td.textContent);
-    expect(cells(0)).toEqual(["$9.990 /mes", "$19.990 /mes", "$59.990 /mes"]);
-    expect(cells(1)).toEqual(["hasta 3", "hasta 20", "Sin límite"]);
-    expect(host.querySelector(".tier-enterprise")?.textContent).toContain("Hablemos");
+  it("opens the organization's account page on the site from Administrar plan", async () => {
+    const { open } = await mount({});
+    await click("Administrar plan");
+    expect(open).toHaveBeenCalledWith("https://trama.example.com/account.html?org=norte");
   });
 
-  it("cancels the subscription only after a confirmation, then reads the plan again", async () => {
-    const onPlan = vi.fn();
-    const canceled = plan({ status: "CANCELED" });
-    const api = fakeApi({ plan: vi.fn(async () => canceled) });
-    await mount({ api, onPlan });
-    await click("Cancelar suscripción");
-    expect(api.cancel).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Mantienes el acceso hasta el 1 de enero de 2027");
-    await click("No, mantener");
-    expect(host.querySelector(".plan-confirm")).toBeNull();
-    await click("Cancelar suscripción");
-    await click("Cancelar suscripción");
-    expect(api.cancel).toHaveBeenCalledOnce();
-    expect(onPlan).toHaveBeenCalledWith(canceled);
+  it("offers Elegir plan during a trial", async () => {
+    const { open } = await mount({ plan: plan({ status: "TRIAL", source: "TRIAL" }) });
+    await click("Elegir plan");
+    expect(open).toHaveBeenCalledWith("https://trama.example.com/account.html?org=norte");
   });
 
-  it("hides Cambiar plan and Cancelar from a member", async () => {
+  it("explains when the build has no site to manage the plan", async () => {
+    const { open } = await mount({ site: null });
+    await click("Administrar plan");
+    expect(open).not.toHaveBeenCalled();
+    expect(host.querySelector("[role=alert]")?.textContent).toBe("Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.");
+  });
+
+  it("hides Administrar plan from a member", async () => {
     const api = fakeApi({ owner: vi.fn(async () => false) });
     await mount({ api });
-    expect(button("Cambiar plan")).toBeUndefined();
-    expect(button("Cancelar suscripción")).toBeUndefined();
+    expect(button("Administrar plan")).toBeUndefined();
     expect(api.subscription).not.toHaveBeenCalled();
   });
 
@@ -137,6 +126,13 @@ describe("Tu plan", () => {
     expect(statusText(plan({ source: "PROMO", validUntil: "2026-12-31T12:00:00Z" }), now)).toBe("Promoción hasta el 31 de diciembre");
     expect(statusText(plan(), now)).toBe("Se renueva el 1 de enero de 2027");
     expect(nextCharge({ ...SUBSCRIPTION, status: "CANCELED" })).toBeNull();
+  });
+
+  it("labels the annual saving from the prices", () => {
+    expect(annualSaving(OFFERS)).toBe("2 meses gratis");
+    expect(annualSaving(parseOffers([{ code: "A", monthlyPrice: 10000, annualPrice: 100000 }, { code: "B", monthlyPrice: 10000, annualPrice: 110000 }]))).toBe("Ahorra hasta 16 %");
+    expect(annualSaving(parseOffers([{ code: "A", monthlyPrice: 10000, annualPrice: 110000 }]))).toBe("1 mes gratis");
+    expect(annualSaving(parseOffers([{ code: "A", monthlyPrice: 10000, annualPrice: 120000 }]))).toBeNull();
   });
 
   it("counts the days left of a trial", () => {
@@ -159,178 +155,52 @@ describe("Tu plan", () => {
 });
 
 describe("Elige tu plan", () => {
-  const instant = async () => {};
   const ORGS = [{ slug: "planta-norte", name: "Planta Norte" }, { slug: "planta-sur", name: "Planta Sur" }, { slug: "taller", name: "Taller" }];
-  async function mount(props: Partial<PlanPickerProps> = {}) {
+  async function mount(props: Partial<ChoosePlanProps> = {}) {
     const onPlan = vi.fn();
     const open = vi.fn();
     const onSwitch = vi.fn();
     const api = props.api ?? fakeApi();
-    await act(async () => root.render(<PlanPicker api={api} organizations={ORGS.slice(0, 1)} active="planta-norte" onSwitch={onSwitch} onPlan={onPlan} onSignOut={() => {}} open={open} site="https://trama.example.com" wait={instant} {...props} />));
+    await act(async () => root.render(<ChoosePlan api={api} organizations={ORGS.slice(0, 1)} active="planta-norte" onSwitch={onSwitch} onPlan={onPlan} onSignOut={() => {}} open={open} site="https://trama.example.com" {...props} />));
     await flush();
     return { onPlan, open, onSwitch, api };
   }
-  const cards = () => [...host.querySelectorAll(".offer")].map((c) => [c.querySelector(".offer-name")?.textContent, c.querySelector(".offer-price")?.textContent]);
-  const annual = async () => {
-    const input = host.querySelector<HTMLInputElement>(".picker-period input")!;
-    await act(async () => input.click());
-  };
   const member = () => host.querySelector(".picker-member")?.textContent ?? null;
+  const focus = async () => {
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flush();
+  };
 
-  it("lists the offers sold online, monthly by default, with Pro recommended and its limits first", async () => {
-    await mount();
-    expect(cards()).toEqual([["Starter", "$9.990 /mes"], ["Pro", "$19.990 /mes"], ["Equipo", "$59.990 /mes"]]);
-    expect(host.querySelector(".offer.recommended .offer-badge")?.textContent).toBe("Recomendado");
-    const pro = host.querySelector('.offer[aria-label="Pro"]')!;
-    expect([...pro.querySelectorAll(".offer-limits dd")].map((d) => d.textContent)).toEqual(["20", "50", "1", "cada 10 s"]);
-    expect(pro.querySelector(".offer-limits dt")?.textContent).toBe("Pizarras compartidas");
-    expect([...pro.querySelectorAll(".offer-features li")].map((d) => d.textContent)).toEqual(["Conexión a ModularIoT", "Soporte por correo"]);
-    await annual();
-    expect(cards()[1]).toEqual(["Pro", "$199.900 /añoEquivale a $16.658 /mes"]);
-    expect(button("Cerrar sesión")).toBeDefined();
+  it("sends an owner to the account page on the site, with no plans or payment in the app", async () => {
+    const { open } = await mount();
+    expect(host.textContent).toContain(ON_THE_SITE);
+    expect(host.querySelector(".offer, .picker-promo, .tier-table")).toBeNull();
+    await click("Elegir plan");
+    expect(open).toHaveBeenCalledWith("https://trama.example.com/account.html?org=planta-norte");
   });
 
-  it("labels the annual saving from the prices", async () => {
-    await mount();
-    expect(host.querySelector(".picker-saving")?.textContent).toBe("2 meses gratis");
-    expect(annualSaving(parseOffers([{ code: "A", monthlyPrice: 10000, annualPrice: 100000 }, { code: "B", monthlyPrice: 10000, annualPrice: 110000 }]))).toBe("Ahorra hasta 16 %");
-    expect(annualSaving(parseOffers([{ code: "A", monthlyPrice: 10000, annualPrice: 110000 }]))).toBe("1 mes gratis");
-    expect(annualSaving(parseOffers([{ code: "A", monthlyPrice: 10000, annualPrice: 120000 }]))).toBeNull();
-    const monthlyOnly = fakeApi({ offers: vi.fn(async () => OFFERS.map((o) => ({ ...o, annualPrice: null }))) });
-    await mount({ api: monthlyOnly });
-    expect(host.querySelector(".picker-period")).toBeNull();
-  });
-
-  it("shows an offer's description under its name", async () => {
-    const api = fakeApi({ offers: vi.fn(async () => OFFERS.map((o) => (o.code === "PRO" ? { ...o, description: "Para quien comparte cada semana." } : o))) });
-    await mount({ api });
-    expect(host.querySelector('.offer[aria-label="Pro"] .offer-description')?.textContent).toBe("Para quien comparte cada semana.");
-    expect([...host.querySelectorAll(".offer-description")].filter((d) => d.textContent)).toHaveLength(1);
-  });
-
-  const PAGE = "https://trama.example.com/payment.html#s=cs_4f9a8b7c6d";
-  const never = () => new Promise<void>(() => {});
-  const focus = () => act(async () => {
-    window.dispatchEvent(new Event("focus"));
-  });
-
-  it("opens the payment page in the browser and waits for the payment", async () => {
-    const { open, api } = await mount({ wait: never });
-    await click("Contratar Pro");
-    expect(api.checkoutSession).toHaveBeenCalledWith("PRO", "MONTHLY", undefined);
-    expect(open).toHaveBeenCalledWith(PAGE);
-    expect(host.textContent).toContain("Completa el pago en tu navegador. Cuando termines, vuelve a Trama: entra sola.");
-    expect(host.textContent).toContain("Esperando el pago");
-  });
-
-  it("enters once the plan read shows the offer paid", async () => {
-    const paidPro = plan({ offer: { code: "PRO", name: "Pro" } });
-    const answers = [NONE, NONE, paidPro];
-    const api = fakeApi({ plan: vi.fn(async () => answers.shift() ?? paidPro) });
+  it("enters once the plan read after the window regains focus is in force", async () => {
+    const api = fakeApi({ plan: vi.fn(async () => NONE) });
     const { onPlan } = await mount({ api });
-    await click("Contratar Pro");
-    await flush();
-    expect(onPlan).toHaveBeenCalledWith(paidPro);
-    expect(api.plan).toHaveBeenCalledTimes(3);
-  });
-
-  it("checks the plan when the window regains focus", async () => {
-    const paidStarter = plan();
-    const api = fakeApi({ plan: vi.fn(async () => paidStarter) });
-    const { onPlan } = await mount({ api, wait: never });
-    await click("Contratar Starter");
-    expect(onPlan).not.toHaveBeenCalled();
     await focus();
-    await flush();
-    expect(onPlan).toHaveBeenCalledWith(paidStarter);
+    expect(api.plan).toHaveBeenCalledOnce();
+    expect(onPlan).not.toHaveBeenCalled();
+    const active = plan({ offer: { code: "PRO", name: "Pro" } });
+    vi.mocked(api.plan).mockResolvedValue(active);
+    await focus();
+    expect(onPlan).toHaveBeenCalledWith(active);
   });
 
-  it("reopens the same payment page", async () => {
-    const { open, api } = await mount({ wait: never });
-    await click("Contratar Starter");
-    await click("Abrir de nuevo la página de pago");
-    expect(open.mock.calls).toEqual([[PAGE], [PAGE]]);
-    expect(api.checkoutSession).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns to the list on Elegir otro plan and stops checking", async () => {
-    const api = fakeApi();
-    await mount({ api, wait: never });
-    await click("Contratar Starter");
-    await click("Elegir otro plan");
-    expect(button("Contratar Starter")).toBeDefined();
+  it("stops checking the plan once closed", async () => {
+    const { api } = await mount();
+    act(() => root.unmount());
+    root = createRoot(host);
     await focus();
     expect(api.plan).not.toHaveBeenCalled();
   });
 
-  it("discards the checkout session if the picker closes while creating it", async () => {
-    let finish = () => {};
-    const api = fakeApi({ checkoutSession: async () => new Promise((resolve) => {
-      finish = () => resolve({ id: "cs_4f9a8b7c6d", expiresAt: "2026-12-01T12:15:00Z" });
-    }) });
-    const { open } = await mount({ api });
-    await click("Contratar Starter");
-    await act(async () => root.render(null));
-    await act(async () => finish());
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("shows a refused checkout session like any billing error and opens no page", async () => {
-    const api = fakeApi({ checkoutSession: vi.fn(async () => { throw new BillingError(503, "card_checkout_unavailable", "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde."); }) });
-    const { open } = await mount({ api });
-    await click("Contratar Pro");
-    expect(host.querySelector("[role=alert]")?.textContent).toBe("Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.");
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("says when the payment is not seen yet on Ya pagué", async () => {
-    let release = () => {};
-    const api = fakeApi();
-    await mount({ api, wait: () => new Promise<void>((r) => (release = r)) });
-    await click("Contratar Starter");
-    await click("Ya pagué");
-    expect(host.textContent).toContain("Aún no vemos el pago");
-    release();
-    expect(CHECK_EVERY).toBe(4000);
-  });
-
-  it("applies a promo code to the matching cards and sends it on a monthly checkout", async () => {
-    const { api } = await mount();
-    await type(".picker-promo input", "beta");
-    await act(async () => host.querySelector<HTMLFormElement>(".picker-promo")!.requestSubmit());
-    await flush();
-    expect(api.checkPromo).toHaveBeenCalledWith("beta");
-    expect(cards()).toEqual([
-      ["Starter", "$450 /mes $9.990Por 3 meses, luego $9.990 /mes"],
-      ["Pro", "$450 /mes $19.990Por 3 meses, luego $19.990 /mes"],
-      ["Equipo", "$59.990 /mes"],
-    ]);
-    await click("Contratar Pro");
-    expect(api.checkoutSession).toHaveBeenCalledWith("PRO", "MONTHLY", "BETA");
-  });
-
-  it("shows why a code is refused", async () => {
-    const api = fakeApi({ checkPromo: vi.fn(async () => { throw new BillingError(422, "promo_code_invalid", "Ese código no es válido o ya venció."); }) });
-    await mount({ api });
-    await type(".picker-promo input", "nada");
-    await act(async () => host.querySelector<HTMLFormElement>(".picker-promo")!.requestSubmit());
-    await flush();
-    expect(host.textContent).toContain("Ese código no es válido o ya venció.");
-  });
-
-  it("starts the trial, and hides it once the platform says it is gone", async () => {
-    const { onPlan } = await mount();
-    await click("Probar 14 días");
-    expect(onPlan).toHaveBeenCalledWith(expect.objectContaining({ status: "TRIAL" }));
-    const used = fakeApi({ trial: vi.fn(async () => { throw new BillingError(409, "trial_used", "Tu organización ya usó su prueba."); }) });
-    await mount({ api: used });
-    await click("Probar 14 días");
-    expect(button("Probar 14 días")).toBeUndefined();
-    expect(host.textContent).toContain("Tu organización ya usó su prueba.");
-  });
-
   it("names the organization as plain text when there is only one", async () => {
-    await mount();
+    await mount({ onSwitch: undefined });
     expect(host.querySelector(".picker-org")?.textContent).toBe("Organización: Planta Norte");
     expect(host.querySelector(".picker-org-trigger")).toBeNull();
   });
@@ -344,101 +214,45 @@ describe("Elige tu plan", () => {
     expect(rows).toEqual([["Planta Norte", "true", "Tuya"], ["Planta Sur", "false", null], ["Taller", "false", "Tuya"]]);
     await act(async () => host.querySelector<HTMLButtonElement>('[role="menuitemradio"][title="Planta Sur"]')!.click());
     expect(onSwitch).toHaveBeenCalledWith("planta-sur");
-    expect(host.querySelector('[role="menu"]')).toBeNull();
     expect(member()).toBeNull();
   });
 
-  it("never switches the organization on its own", async () => {
-    const { onSwitch } = await mount({ api: fakeApi({ owned: vi.fn(async () => ["taller"]) }), organizations: ORGS });
-    expect(onSwitch).not.toHaveBeenCalled();
+  it("holds the selector and the button while another organization is read", async () => {
+    await mount({ organizations: ORGS, switching: true });
+    expect(host.querySelector<HTMLButtonElement>(".picker-org-trigger")?.disabled).toBe(true);
+    expect(button("Elegir plan")?.disabled).toBe(true);
   });
 
-  it("says the trial ended and offers no trial when it was used at entry", async () => {
+  it("says the trial ended when it was used at entry", async () => {
     await mount({ trialEnd: "ended" });
     expect(host.querySelector(".picker-trial-ended")?.textContent).toBe(TRIAL_ENDED);
-    expect(button("Probar 14 días")).toBeUndefined();
     await mount({ trialEnd: "unavailable" });
     expect(host.querySelector(".picker-trial-ended")).toBeNull();
-    expect(button("Probar 14 días")).toBeUndefined();
-    await mount();
-    expect(button("Probar 14 días")).toBeDefined();
   });
 
-  it("keeps the picker while another organization is read, with the selector and purchases on hold", async () => {
-    const { api } = await mount({ organizations: ORGS, switching: true });
-    expect(host.querySelector<HTMLButtonElement>(".picker-org-trigger")?.disabled).toBe(true);
-    expect(host.querySelector(".picker-org-trigger .dot.busy")).not.toBeNull();
-    expect(button("Contratar Pro")?.disabled).toBe(true);
-    await click("Contratar Pro");
-    expect(api.checkoutSession).not.toHaveBeenCalled();
-  });
-
-  it("opens the payment page only from a contract button", async () => {
-    const { open, api } = await mount({ organizations: ORGS });
-    await flush();
-    expect(open).not.toHaveBeenCalled();
-    expect(api.checkoutSession).not.toHaveBeenCalled();
-  });
-
-  it("tells a member who owns nothing to ask the owner, and offers no purchase", async () => {
+  it("tells a member who owns nothing to ask the owner, and offers no plan", async () => {
     await mount({ api: fakeApi({ owned: vi.fn(async () => []) }), organizations: ORGS });
-    expect(cards()).toHaveLength(3);
-    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.startsWith("Contratar"))).toBe(false);
-    expect(host.querySelector(".picker-promo")).toBeNull();
     expect(member()).toBe("Solo el dueño de Planta Norte puede contratar su plan. Pídeselo a esa persona.");
-    expect(host.querySelector(".picker-context .picker-member")).not.toBeNull();
+    expect(button("Elegir plan")).toBeUndefined();
   });
 
   it("offers a member the way to an organization they own", async () => {
-    const api = fakeApi({ owned: vi.fn(async () => ["taller"]) });
-    const { onSwitch } = await mount({ api, organizations: ORGS, current: plan(), onClose: () => {}, onSignOut: undefined });
+    const { onSwitch } = await mount({ api: fakeApi({ owned: vi.fn(async () => ["taller"]) }), organizations: ORGS });
     expect(member()).toBe("Solo el dueño de Planta Norte puede contratar su plan. Pídeselo o cambia a Taller, que es tuya.");
     await click("cambia a Taller");
     expect(onSwitch).toHaveBeenCalledWith("taller");
   });
 
-  it("never shows the member note to an owner, nor while ownership is unknown", async () => {
-    await mount({ organizations: ORGS });
+  it("keeps the button while ownership is unknown", async () => {
+    await mount({ api: fakeApi({ owned: vi.fn(async () => null) }) });
     expect(member()).toBeNull();
-    await mount({ api: fakeApi({ owned: vi.fn(async () => null) }), organizations: ORGS });
-    expect(member()).toBeNull();
-    expect(button("Contratar Pro")).toBeDefined();
+    expect(button("Elegir plan")).toBeDefined();
   });
 
-  it("turns a refusal for not being the owner into the member note", async () => {
-    const api = fakeApi({ owned: vi.fn(async () => null), checkoutSession: vi.fn(async () => { throw new BillingError(403, null, "x"); }) });
-    await mount({ api });
-    await click("Contratar Pro");
-    expect(member()).toContain("Solo el dueño de Planta Norte");
-    expect(host.querySelector("[role=alert]")).toBeNull();
-  });
-
-  it("explains billing_unavailable in plain words and links Enterprise to the quote form", async () => {
-    const api = fakeApi({ checkoutSession: vi.fn(async () => { throw new BillingError(503, "billing_unavailable", "Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde."); }) });
-    const { open } = await mount({ api });
-    await click("Contratar Equipo");
+  it("explains billing_unavailable in plain words when the build has no site", async () => {
+    const { open } = await mount({ site: null });
+    await click("Elegir plan");
+    expect(open).not.toHaveBeenCalled();
     expect(host.querySelector("[role=alert]")?.textContent).toBe("Por ahora no se pueden contratar planes desde Trama. Inténtalo más tarde.");
-    expect(host.querySelector(".picker-enterprise")?.textContent).toContain("Enterprise");
-    await click("Hablemos");
-    expect(open).toHaveBeenCalledWith("https://modulariot.com/contacto?intent=cotizar");
-  });
-
-  it("finishes a checkout only on a plan that differs from the one before it", () => {
-    const starter = plan();
-    expect(paid(starter, "STARTER")).toBe(true);
-    expect(paid(starter, "STARTER", starter), "the same plan, read again").toBe(false);
-    expect(paid(plan({ validUntil: "2027-12-01T12:00:00Z" }), "STARTER", starter)).toBe(true);
-    expect(paid(plan({ offer: { code: "PRO", name: "Pro" } }), "PRO", starter)).toBe(true);
-    expect(paid(NONE, "STARTER")).toBe(false);
-  });
-
-  it("offers Volver and no trial when changing an existing plan", async () => {
-    const onClose = vi.fn();
-    await mount({ onSignOut: undefined, onClose });
-    expect(host.querySelector("h1")?.textContent).toBe("Cambiar plan");
-    expect(button("Probar 14 días")).toBeUndefined();
-    expect(button("Cerrar sesión")).toBeUndefined();
-    await click("Volver");
-    expect(onClose).toHaveBeenCalled();
   });
 });

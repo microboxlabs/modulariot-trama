@@ -55,6 +55,9 @@ export const featuresOf = (offer: Offer) => FEATURES.filter(([key]) => offer.fea
 /** What a year paid at once saves against twelve months, or 0. */
 export const annualSaving = (offer: Offer) => (offer.monthlyPrice === null || offer.annualPrice === null ? 0 : Math.max(0, offer.monthlyPrice * 12 - offer.annualPrice));
 
+/** The account page with the offer chosen; it asks to sign in first. */
+export const accountLink = (code: string, period: "MONTHLY" | "ANNUAL") => `/account.html?offer=${encodeURIComponent(code)}&amp;period=${period}`;
+
 const list = (items: string[]) => (items.length ? ['  <ul class="plan-features">', ...items.map((item) => `    <li>${item}</li>`), "  </ul>"].join("\n") : "");
 
 function card(offer: Offer): string {
@@ -74,6 +77,7 @@ function card(offer: Offer): string {
     ...LIMITS.map(([key, label]) => `    <div><dt>${label}</dt><dd>${limitText(key, offer.limits[key])}</dd></div>`),
     "  </dl>",
     list(featuresOf(offer)),
+    `  <p class="plan-cta"><a class="${recommended ? "btn" : "btn btn-quiet"}" href="${accountLink(offer.code, "MONTHLY")}" data-plan-link="${esc(offer.code)}">Contratar ${esc(offer.name)}</a></p>`,
     "</article>",
   ]
     .filter(Boolean)

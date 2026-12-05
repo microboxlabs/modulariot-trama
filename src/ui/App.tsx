@@ -42,7 +42,7 @@ import { EntryScreen, Preparing } from "./EntryScreens";
 import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
-import { PlanPicker } from "./PlanPicker";
+import { ChoosePlan } from "./ChoosePlan";
 import { RefreshFloor } from "./planContext";
 import { trialText } from "./planText";
 import { Spotlight } from "./Spotlight";
@@ -502,16 +502,14 @@ function Workspace({
     return () => window.clearTimeout(timer);
   }, [validUntil, refreshPlan]);
   const plans = useMemo(() => (platform && activeOrganization ? planApi(platform, activeOrganization) : null), [platform, activeOrganization]);
-  const [changingPlan, setChangingPlan] = useState(false);
-  const choosingPlan = gateOf(auth.state.status, auth.configured, true, true, !!plans && planMissing(planState)) === "choosePlan" || (pickerSwitching && !changingPlan);
-  const planPickerOpen = !!plans && (choosingPlan || changingPlan);
-  planGate.current = { open: planPickerOpen, required: !!plans && choosingPlan };
+  const choosingPlan = gateOf(auth.state.status, auth.configured, true, true, !!plans && planMissing(planState)) === "choosePlan" || pickerSwitching;
+  const planPickerOpen = !!plans && choosingPlan;
+  planGate.current = { open: planPickerOpen, required: planPickerOpen };
   const choosePlanNow = useCallback((next: Plan) => {
     if (currentPlanContext.current !== planContext || !planContext.organization) return;
     planRequest.current++;
     setLoadedPlan({ context: planContext, ...planInForce(browserStorage, planContext.organization, next) });
     setPickerSwitching(false);
-    setChangingPlan(false);
   }, [planContext]);
   const [organizationLater, setOrganizationLater] = useState(false);
   const needsOrganization = !!platform && !!account && !organizationLater && sharing.organizations.fetched() && organizations.list.length === 0;
@@ -653,11 +651,8 @@ function Workspace({
     return usageCounters(boards, extras, viewKinds);
   }, [sharing]);
   const planScreen = useMemo(
-    () => ({ plan, stale: planState.stale, organization: activeOrganization, usage: planUsage, api: plans, onPlan: choosePlanNow, onChangePlan: () => {
-      setSettings(null);
-      setChangingPlan(true);
-    } }),
-    [plan, planState.stale, activeOrganization, planUsage, plans, choosePlanNow],
+    () => ({ plan, stale: planState.stale, organization: activeOrganization, usage: planUsage, api: plans }),
+    [plan, planState.stale, activeOrganization, planUsage, plans],
   );
   const floor = useMemo(() => ({ seconds: refreshFloor(plan), plan: planName(plan) }), [plan]);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
@@ -1620,12 +1615,12 @@ function Workspace({
     </Activity>
       {plans && planPickerOpen && (
         <div className="plan-gate">
-          <PlanPicker key={activeOrganization} api={plans} organizations={organizations.list} active={activeOrganization ?? ""} onPlan={choosePlanNow} current={choosingPlan ? null : plan} switching={pickerSwitching}
+          <ChoosePlan key={activeOrganization} api={plans} organizations={organizations.list} active={activeOrganization ?? ""} onPlan={choosePlanNow} switching={pickerSwitching}
             onSwitch={(slug) => {
               setPickerSwitching(true);
               void sharing.switchOrganization(slug).then(() => sharing.organizations.get().active !== slug && setPickerSwitching(false));
             }}
-            onSignOut={choosingPlan ? () => void auth.signOut() : undefined} onClose={choosingPlan ? undefined : () => setChangingPlan(false)} />
+            onSignOut={() => void auth.signOut()} />
         </div>
       )}
     </RefreshFloor.Provider>

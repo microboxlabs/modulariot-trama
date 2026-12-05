@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tu cuenta · Trama</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#fbfaf7" />
+    <link rel="icon" href="/site/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./payment.css" />
+    <link rel="stylesheet" href="./account.css" />
+    <script type="module" src="./account-page.ts"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="/"><img src="/site/icon.svg" alt="" width="26" height="26" />Trama</a>
+        <div class="user" data-user hidden>
+          <span class="org-chip" data-org-chip hidden><span class="org-dot" aria-hidden="true" data-org-initials></span><span data-org-name></span></span>
+          <span class="user-email" data-user-email></span>
+          <button type="button" class="btn-link" data-sign-out>Cerrar sesión</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="page" data-account data-state="loading">
+      <div class="notice-panel" data-panel="loading" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <p>Cargando tu cuenta…</p>
+      </div>
+
+      <div class="notice-panel" data-panel="unavailable" hidden>
+        <h1>Tu cuenta</h1>
+        <p>El inicio de sesión no está disponible.</p>
+      </div>
+
+      <div class="signin" data-panel="signedOut" hidden>
+        <div class="signin-mark" aria-hidden="true"><img src="/site/icon.svg" alt="" width="44" height="44" /></div>
+        <h1>Tu cuenta de Trama</h1>
+        <p>Aquí eliges el plan de tu organización, lo pagas y lo cancelas. Entra con la misma cuenta que usas en la app.</p>
+        <p class="alert-line" role="alert" data-sign-in-error hidden></p>
+        <button type="button" class="btn-primary" data-sign-in>Iniciar sesión</button>
+        <p class="signin-foot">¿Aún no tienes Trama? <a href="/download.html">Descárgala</a></p>
+      </div>
+
+      <div class="notice-panel" data-panel="error" hidden>
+        <h1>No pudimos cargar tu cuenta</h1>
+        <p data-error-text></p>
+        <button type="button" class="btn-primary" data-retry>Reintentar</button>
+      </div>
+
+      <div class="create" data-panel="create" hidden>
+        <div class="page-head">
+          <h1>Crea tu organización</h1>
+          <p class="lede">Tus pizarras y las de tu equipo quedarán en ella. Después eliges su plan.</p>
+        </div>
+        <form class="card create-form" data-create-form novalidate>
+          <label class="field">
+            <span>Nombre</span>
+            <input class="input" name="name" autocomplete="organization" placeholder="Transportes Norte" data-create-name />
+          </label>
+          <label class="field">
+            <span>Identificador</span>
+            <input class="input mono" name="slug" spellcheck="false" autocapitalize="off" placeholder="transportes-norte" data-create-slug />
+            <small>Minúsculas, números y guiones. Aparece en las direcciones de tu organización.</small>
+          </label>
+          <p class="alert-line" role="alert" data-create-error hidden></p>
+          <button type="submit" class="btn-primary" data-create-submit>Crear organización</button>
+        </form>
+      </div>
+
+      <div data-panel="account" hidden>
+        <div class="page-head account-head">
+          <div>
+            <h1>Tu cuenta</h1>
+            <p class="lede" data-lede></p>
+          </div>
+          <label class="org-picker" data-org-picker hidden>
+            <span>Organización</span>
+            <select class="input" data-org-select></select>
+          </label>
+        </div>
+        <div class="account-body" data-account-body></div>
+      </div>
+    </main>
+  </body>
+</html>

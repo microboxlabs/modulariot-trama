@@ -10,6 +10,17 @@ if (platformApi.protocol !== "https:" || !platformApi.hostname.endsWith(".modula
   throw new Error("TRAMA_SITE_PLATFORM_API_URL must use an HTTPS origin allowed by the checkout page CSP (https://*.modulariot.com).");
 }
 
+/** The account page's sign-in; without a client id the page says sign-in is not available. */
+function oidc() {
+  const raw = process.env.TRAMA_SITE_OIDC_DOMAIN?.trim() ?? "";
+  const domain = trimTrailingSlashes(raw.startsWith("https://") ? raw.slice("https://".length) : raw);
+  const clientId = process.env.TRAMA_SITE_OIDC_CLIENT_ID?.trim();
+  const audience = process.env.TRAMA_SITE_OIDC_AUDIENCE?.trim() || null;
+  if (!domain || !clientId) return null;
+  if (!/^[a-z0-9.-]+$/i.test(domain)) throw new Error("TRAMA_SITE_OIDC_DOMAIN must be a host name, such as auth.example.com.");
+  return { domain, clientId, audience };
+}
+
 /** Fills `<!-- figure:name -->` and `<!-- part:name -->` with files of `site/figures` and `site/parts`, and the two offers markers with the plans of `site/offers.json`. */
 function fill(): Plugin {
   return {
@@ -35,9 +46,9 @@ export default defineConfig({
   appType: "mpa",
   plugins: [fill()],
   clearScreen: false,
-  // The platform API the payment page (payment.html) calls.
-  define: { __PLATFORM_API__: JSON.stringify(platformApi.origin + trimTrailingSlashes(platformApi.pathname)) },
-  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/download.html"), at("./site/payment.html")] } },
+  // The platform API the payment and account pages call.
+  define: { __PLATFORM_API__: JSON.stringify(platformApi.origin + trimTrailingSlashes(platformApi.pathname)), __OIDC__: JSON.stringify(oidc()) },
+  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/download.html"), at("./site/payment.html"), at("./site/account.html")] } },
   server: {
     port: 1440,
     strictPort: true,

@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import type { PlatformClient } from "../platform/client";
 import { planApi } from "../platform/plan";
 import type { Destination } from "./access";
+import { ChoosePlan } from "./ChoosePlan";
 import type { EntryControl } from "./entry";
 import { NameOrganization } from "./NameOrganization";
-import { PlanPicker } from "./PlanPicker";
 import { AccessFrame } from "./SignInScreen";
 
 export const PREPARING = "Preparando tu espacio…";
@@ -74,7 +74,7 @@ export function EntryScreen({ gate, entry, client, onSignOut }: Readonly<{
   }
   return (
     <div className="plan-gate">
-      <PlanPicker key={active} api={api} organizations={entry.organizations} active={active} onSwitch={entry.switchTo} switching={entry.switching} trialEnd={decided?.trial} onPlan={entry.choosePlan} onSignOut={onSignOut} />
+      <ChoosePlan key={active} api={api} organizations={entry.organizations} active={active} onSwitch={entry.switchTo} switching={entry.switching} owned={entry.owned} trialEnd={decided?.trial} onPlan={entry.choosePlan} onSignOut={onSignOut} />
     </div>
   );
 }

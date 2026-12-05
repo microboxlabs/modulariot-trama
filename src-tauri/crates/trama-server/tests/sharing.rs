@@ -774,6 +774,7 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
     }
     std::fs::write(site_dir.join("payment.html"), "<!doctype html><title>Pago</title>").unwrap();
     std::fs::write(site_dir.join("download.html"), "<!doctype html><title>Descargas</title>").unwrap();
+    std::fs::write(site_dir.join("account.html"), "<!doctype html><title>Cuenta</title>").unwrap();
     let site = site_dir.clone();
     let running = server_with(&dir, true, |c| {
         c.static_dir = Some(viewer_dir);
@@ -802,6 +803,16 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
     assert_eq!(h["referrer-policy"], "strict-origin");
     assert_eq!(h["cross-origin-opener-policy"], "same-origin");
     assert!(payment.text().await.unwrap().contains("Pago"));
+
+    let account = get("/account.html").await.unwrap();
+    assert_eq!(account.status(), StatusCode::OK);
+    let h = account.headers();
+    let policy = h["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("connect-src 'self' https://*.modulariot.com"), "{policy}");
+    assert!(!policy.contains("mercadopago"), "{policy}");
+    assert!(policy.contains("frame-ancestors 'none'"));
+    assert_eq!(h["referrer-policy"], "strict-origin");
+    assert!(account.text().await.unwrap().contains("Cuenta"));
 
     let no_redirects = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     for (from, to) in [("/descargar.html", "/download.html"), ("/descargar.html?utm_source=correo", "/download.html?utm_source=correo")] {

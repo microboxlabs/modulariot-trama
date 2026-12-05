@@ -147,6 +147,7 @@ describe("the payment page", () => {
     expect(textOf("[data-success-title]")).toBe("Tu plan Pro está activo");
     expect(textOf("[data-success-body]")).toBe("Cobramos $450 a tu tarjeta. Vuelve a Trama: ya puedes usarla.");
     expect(document.querySelector<HTMLAnchorElement>("[data-open-app]")?.getAttribute("href")).toBe(`${tauri.plugins["deep-link"].desktop.schemes[0]}://`);
+    expect(document.querySelector("[data-view=success] [data-account-link]")?.getAttribute("href")).toBe("/account.html");
     expect(h.brick.unmount).toHaveBeenCalled();
   });
 
@@ -186,7 +187,8 @@ describe("the payment page", () => {
     const h = harness({});
     await startCheckout(document, `#s=${ID}`, h.deps);
     expect(state()).toBe("expired");
-    expect(textOf("[data-panel=expired]")).toBe("Este enlace de pago venció Vuelve a Trama y elige tu plan otra vez.");
+    expect(textOf("[data-panel=expired]")).toBe("Este enlace de pago venció Elige tu plan otra vez en tu cuenta. Ir a tu cuenta");
+    expect(document.querySelector("[data-panel=expired] [data-account-link]")?.getAttribute("href")).toBe("/account.html");
     expect(h.loadSdk).not.toHaveBeenCalled();
   });
 

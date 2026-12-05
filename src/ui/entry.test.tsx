@@ -10,7 +10,7 @@ import { lastOrganization, rememberOrganization } from "../sharing/organizations
 import { entryOf, gateOf, type EntryFacts } from "./access";
 import { MAX_PLAN_READS, prepareEntry, useEntry } from "./entry";
 import { EntryScreen, PREPARING, Preparing } from "./EntryScreens";
-import { TRIAL_ENDED } from "./PlanPicker";
+import { TRIAL_ENDED } from "./ChoosePlan";
 
 const NOW = new Date("2026-12-01T12:00:00Z");
 const ACTIVE = parsePlan({ status: "ACTIVE", offer: { code: "PRO", name: "Pro" }, limits: {}, features: {}, validUntil: "2027-01-01T00:00:00Z", source: "SUBSCRIPTION" })!;
@@ -304,8 +304,8 @@ describe("window after sign-in", () => {
     await act(async () => document.body.querySelector<HTMLFormElement>("form")!.requestSubmit());
     await flush();
     expect(host.querySelector("h1")?.textContent).toBe("Elige tu plan");
-    expect(text()).toContain("Organización:");
-    expect(button("Probar 14 días")).toBeUndefined();
+    expect(text()).toContain("Mi taller");
+    expect(button("Elegir plan")).toBeDefined();
   });
 
   it("says the trial ended on the plan picker of an owned organization", async () => {
@@ -339,13 +339,13 @@ describe("window after sign-in", () => {
     expect(text()).toBe("sur");
   });
 
-  it("never opens the checkout on its own", async () => {
+  it("never opens the account page on its own", async () => {
     const opened = vi.spyOn(window, "open").mockImplementation(() => null);
     const { client, calls } = fakeClient({ [SCOPES]: scopes(["taller", "Taller", "OWNER"]), [planOf("taller")]: ok(NONE), [trialOf("taller")]: refused("trial_disabled"), "GET /api/v1/products/trama/offers": OFFERS });
     await mount(client);
     await flush();
-    expect(button("Contratar Pro")).toBeDefined();
-    expect(calls.some((c) => c.endsWith("/checkout-sessions"))).toBe(false);
+    expect(button("Elegir plan")).toBeDefined();
+    expect(calls.some((c) => c.endsWith("/checkout-sessions") || c.endsWith("/offers"))).toBe(false);
     expect(opened).not.toHaveBeenCalled();
   });
 });

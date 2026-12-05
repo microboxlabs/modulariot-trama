@@ -120,6 +120,8 @@ function pricing() {
     button.addEventListener("click", () => {
       box.dataset.period = button.dataset.period;
       for (const other of periods) other.setAttribute("aria-pressed", String(other === button));
+      const period = button.dataset.period === "annual" ? "ANNUAL" : "MONTHLY";
+      for (const link of all<HTMLAnchorElement>("[data-plan-link]", box)) link.href = `/account.html?offer=${encodeURIComponent(link.dataset.planLink ?? "")}&period=${period}`;
     });
   }
   const tabs = all<HTMLButtonElement>('[role="tab"]', box);

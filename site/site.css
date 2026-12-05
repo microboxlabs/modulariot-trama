@@ -1091,6 +1091,16 @@ html:not(.js) .per-year b {
   transform: translateY(-4px) rotate(-45deg);
 }
 
+.plan-cta {
+  margin-top: auto;
+  padding-top: 28px;
+}
+
+.plan-cta .btn {
+  width: 100%;
+  justify-content: center;
+}
+
 .enterprise {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
