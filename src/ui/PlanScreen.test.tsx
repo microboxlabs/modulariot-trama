@@ -208,7 +208,7 @@ describe("Elige tu plan", () => {
     expect([...host.querySelectorAll(".offer-description")].filter((d) => d.textContent)).toHaveLength(1);
   });
 
-  const PAGE = "https://trama.example.com/pagar.html#s=cs_4f9a8b7c6d";
+  const PAGE = "https://trama.example.com/payment.html#s=cs_4f9a8b7c6d";
   const never = () => new Promise<void>(() => {});
   const focus = () => act(async () => {
     window.dispatchEvent(new Event("focus"));

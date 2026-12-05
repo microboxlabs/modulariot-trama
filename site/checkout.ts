@@ -1,4 +1,4 @@
-// The card payment page (pagar.html): reads a checkout session from the platform, shows the
+// The card payment page (payment.html): reads a checkout session from the platform, shows the
 // order and Mercado Pago's Card Payment Brick, and submits the token and receipt email.
 import { featuresOf, type Limit, type Offer } from "./offers";
 

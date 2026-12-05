@@ -772,7 +772,7 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
         }
         std::fs::write(site_dir.join(name), body).unwrap();
     }
-    std::fs::write(site_dir.join("pagar.html"), "<!doctype html><title>Pago</title>").unwrap();
+    std::fs::write(site_dir.join("payment.html"), "<!doctype html><title>Pago</title>").unwrap();
     let site = site_dir.clone();
     let running = server_with(&dir, true, |c| {
         c.static_dir = Some(viewer_dir);
@@ -791,7 +791,7 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
     assert!(!home_policy.contains("sdk.mercadopago.com"));
     assert!(home.text().await.unwrap().contains("Sitio"));
 
-    let payment = get("/pagar.html").await.unwrap();
+    let payment = get("/payment.html").await.unwrap();
     assert_eq!(payment.status(), StatusCode::OK);
     let h = payment.headers();
     let policy = h["content-security-policy"].to_str().unwrap();

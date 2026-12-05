@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseSession, scheduleOf, sessionIdFrom, startCheckout, type CardData, type Deps, type MercadoPagoCtor } from "./checkout";
 import catalog from "./offers.json";
-import html from "./pagar.html?raw";
+import html from "./payment.html?raw";
 import tauri from "../src-tauri/tauri.conf.json";
 
 const API = "https://api.example.com";

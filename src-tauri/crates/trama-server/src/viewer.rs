@@ -16,7 +16,7 @@ use tower_http::services::ServeFile;
 pub const ROUTES: [&str; 2] = ["/auth/callback", "/auth/signed-out"];
 
 /// The site's card payment page. It loads Mercado Pago's SDK and card iframes and calls the platform API.
-const CHECKOUT_PAGE: &str = "pagar.html";
+const CHECKOUT_PAGE: &str = "payment.html";
 const CHECKOUT_POLICY: &str = "default-src 'self'; script-src 'self' https://sdk.mercadopago.com https://*.mercadopago.com https://*.mlstatic.com https://*.mercadolibre.com; style-src 'self' 'unsafe-inline' https://*.mlstatic.com; img-src 'self' data: blob: https://*.mlstatic.com https://*.mercadopago.com https://*.mercadolibre.com; font-src 'self' data: https://*.mlstatic.com; connect-src 'self' https://*.modulariot.com https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com; frame-src https://*.mercadopago.com https://*.mercadopago.cl https://*.mercadolibre.com https://*.mercadolibre.cl; worker-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /// Marks a 404 for a path the server does not serve; it is logged at debug level.
