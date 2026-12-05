@@ -3,9 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BillingError, parseOffers, parsePlan, type Plan, type PlanApi, type Subscription } from "../platform/plan";
-import { MAX_CHECKS, paid, PlanPicker, waitBefore, type PlanPickerProps } from "./PlanPicker";
+import { MAX_CHECKS, paid, PlanPicker, TRIAL_ENDED, waitBefore, type PlanPickerProps } from "./PlanPicker";
 import { nextCharge, PlanScreen, type PlanScreenProps } from "./PlanScreen";
-import { annualSaving, statusText } from "./planText";
+import { annualSaving, statusText, trialText } from "./planText";
 
 const LIMITS = { STARTER: [1, 3, 10, 60], PRO: [1, 20, 50, 10], TEAM: [5, null, null, 10] } as const;
 const limits = (l: readonly (number | null)[]) => ({ members: l[0], sharedBoards: l[1], invitedReaders: l[2], minRefreshSeconds: l[3] });
@@ -131,12 +131,23 @@ describe("Tu plan", () => {
 
   it("describes each status", () => {
     const now = new Date("2026-12-01T12:00:00Z");
-    expect(statusText(plan({ status: "TRIAL", trialEndsAt: "2026-12-15T12:00:00Z" }), now)).toBe("Prueba hasta el 15 de diciembre");
+    expect(statusText(plan({ status: "TRIAL", trialEndsAt: "2026-12-15T12:00:00Z" }), now)).toBe("Prueba hasta el 15 de diciembre, quedan 14 días");
     expect(statusText(plan({ status: "PAST_DUE" }), now)).toBe("Pago pendiente. Mantienes el acceso hasta el 1 de enero de 2027.");
     expect(statusText(plan({ status: "CANCELED" }), now)).toBe("Cancelado. Mantienes el acceso hasta el 1 de enero de 2027.");
     expect(statusText(plan({ source: "PROMO", validUntil: "2026-12-31T12:00:00Z" }), now)).toBe("Promoción hasta el 31 de diciembre");
     expect(statusText(plan(), now)).toBe("Se renueva el 1 de enero de 2027");
     expect(nextCharge({ ...SUBSCRIPTION, status: "CANCELED" })).toBeNull();
+  });
+
+  it("counts the days left of a trial", () => {
+    const now = new Date("2026-12-01T12:00:00Z");
+    const trial = (trialEndsAt: string | null) => plan({ status: "TRIAL", trialEndsAt, validUntil: trialEndsAt });
+    expect(trialText(trial("2026-12-15T12:00:00Z"), now)).toBe("Prueba · 14 días");
+    expect(trialText(trial("2026-12-02T09:00:00Z"), now)).toBe("Prueba · 1 día");
+    expect(trialText(trial("2026-12-01T11:00:00Z"), now)).toBe("Prueba · último día");
+    expect(trialText(trial(null), now)).toBe("Prueba");
+    expect(trialText(plan(), now)).toBeNull();
+    expect(trialText(null, now)).toBeNull();
   });
 
   it("shows the last known plan without network, and says so", async () => {
@@ -277,13 +288,36 @@ describe("Elige tu plan", () => {
     expect(member()).toBeNull();
   });
 
-  it("moves to an organization the person owns when the active one has no plan and is not theirs", async () => {
-    const api = fakeApi({ owned: vi.fn(async () => ["taller"]) });
-    const { onSwitch } = await mount({ api, organizations: ORGS });
-    expect(onSwitch).toHaveBeenCalledExactlyOnceWith("taller");
-    const changing = fakeApi({ owned: vi.fn(async () => ["taller"]) });
-    const later = await mount({ api: changing, organizations: ORGS, current: plan(), onClose: () => {}, onSignOut: undefined });
-    expect(later.onSwitch).not.toHaveBeenCalled();
+  it("never switches the organization on its own", async () => {
+    const { onSwitch } = await mount({ api: fakeApi({ owned: vi.fn(async () => ["taller"]) }), organizations: ORGS });
+    expect(onSwitch).not.toHaveBeenCalled();
+  });
+
+  it("says the trial ended and offers no trial when it was used at entry", async () => {
+    await mount({ trialEnd: "ended" });
+    expect(host.querySelector(".picker-trial-ended")?.textContent).toBe(TRIAL_ENDED);
+    expect(button("Probar 14 días")).toBeUndefined();
+    await mount({ trialEnd: "unavailable" });
+    expect(host.querySelector(".picker-trial-ended")).toBeNull();
+    expect(button("Probar 14 días")).toBeUndefined();
+    await mount();
+    expect(button("Probar 14 días")).toBeDefined();
+  });
+
+  it("keeps the picker while another organization is read, with the selector and purchases on hold", async () => {
+    const { api } = await mount({ organizations: ORGS, switching: true });
+    expect(host.querySelector<HTMLButtonElement>(".picker-org-trigger")?.disabled).toBe(true);
+    expect(host.querySelector(".picker-org-trigger .dot.busy")).not.toBeNull();
+    expect(button("Contratar Pro")?.disabled).toBe(true);
+    await click("Contratar Pro");
+    expect(api.checkout).not.toHaveBeenCalled();
+  });
+
+  it("opens the browser only from a contract button", async () => {
+    const { open, api } = await mount({ organizations: ORGS });
+    await flush();
+    expect(open).not.toHaveBeenCalled();
+    expect(api.checkout).not.toHaveBeenCalled();
   });
 
   it("tells a member who owns nothing to ask the owner, and offers no purchase", async () => {

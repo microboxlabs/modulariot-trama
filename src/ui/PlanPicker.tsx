@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { BillingError, clp, type Offer, type Period, type Plan, type PlanApi, type Promo } from "../platform/plan";
 import type { Organization } from "../sharing/contract";
+import type { TrialEnd } from "./access";
 import { filterOrganizations, SEARCH_FROM } from "./Account";
 import { openExternal } from "./external";
 import { ChevronIcon, SearchIcon } from "./icons";
@@ -10,6 +11,7 @@ import { AccessFrame } from "./SignInScreen";
 const TRIAL_GONE = new Set(["trial_disabled", "trial_used", "trial_not_eligible"]);
 const STILL_WAITING = "Aún no vemos el pago. Puede tardar unos minutos.";
 const ENTERPRISE_TEXT = "SAML, factura y límites a la medida.";
+export const TRIAL_ENDED = "Tu prueba gratuita terminó. Elige un plan para seguir usando Trama.";
 
 /** Milliseconds before the `attempt`-th plan check after a checkout: 3 s growing to 30 s. */
 export const waitBefore = (attempt: number) => Math.min(30_000, Math.round(3000 * 1.6 ** attempt));
@@ -25,6 +27,10 @@ export interface PlanPickerProps {
   active: string;
   /** Makes another organisation the active one. */
   onSwitch?: (slug: string) => void;
+  /** The organisation picked with `onSwitch` is being read. */
+  switching?: boolean;
+  /** The trial did not start at entry: used already, or not offered. */
+  trialEnd?: TrialEnd;
   onPlan: (plan: Plan) => void;
   /** First choice: the window has nothing behind it, so it offers to sign out. */
   onSignOut?: () => void;
@@ -115,10 +121,11 @@ interface OrganizationMenuProps {
   organizations: readonly Organization[];
   active: string;
   owned: readonly string[] | null;
+  busy: boolean;
   onPick: (slug: string) => void;
 }
 
-function OrganizationMenu({ organizations, active, owned, onPick }: Readonly<OrganizationMenuProps>) {
+function OrganizationMenu({ organizations, active, owned, busy, onPick }: Readonly<OrganizationMenuProps>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const ref = useRef<HTMLDivElement>(null);
@@ -164,9 +171,9 @@ function OrganizationMenu({ organizations, active, owned, onPick }: Readonly<Org
   return (
     <div className="picker-org" ref={ref}>
       <span id="picker-org-label">Organización:</span>
-      <button ref={trigger} type="button" className="picker-org-trigger" aria-haspopup="menu" aria-expanded={open} aria-describedby="picker-org-label" onClick={() => (open ? close() : setOpen(true))}>
+      <button ref={trigger} type="button" className="picker-org-trigger" aria-haspopup="menu" aria-expanded={open} aria-describedby="picker-org-label" aria-busy={busy} disabled={busy} onClick={() => (open ? close() : setOpen(true))}>
         <span className="picker-org-name">{name}</span>
-        <ChevronIcon />
+        {busy ? <span className="dot busy" aria-hidden="true" /> : <ChevronIcon />}
       </button>
       {open && (
         <div className="menu picker-org-menu" role="menu" aria-label="Organización" onKeyDown={onKeyDown}>
@@ -301,7 +308,7 @@ function OfferList({ offers, period, onPeriod, promo, canBuy, busy, onContract, 
 }
 
 /** Offers on sale, monthly or annual, a promo code, the trial and Enterprise. Only an owner contracts. */
-export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSignOut, onClose, current: before = null, open = openExternal, wait = sleep }: Readonly<PlanPickerProps>) {
+export function PlanPicker({ api, organizations, active, onSwitch, switching = false, trialEnd, onPlan, onSignOut, onClose, current: before = null, open = openExternal, wait = sleep }: Readonly<PlanPickerProps>) {
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [owned, setOwned] = useState<string[] | null>(null);
@@ -310,12 +317,11 @@ export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSig
   const [code, setCode] = useState("");
   const [promo, setPromo] = useState<Promo | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
-  const [trialGone, setTrialGone] = useState(!!onClose);
+  const [trialGone, setTrialGone] = useState(!!onClose || !!trialEnd);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
-  const preselected = useRef(false);
   const changing = !!onClose;
 
   const load = useCallback(() => {
@@ -326,7 +332,7 @@ export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSig
     load();
     setPromo(null);
     setPromoError(null);
-    setTrialGone(changing);
+    setTrialGone(changing || !!trialEnd);
     setError(null);
     setNotice(null);
     let current = true;
@@ -334,17 +340,11 @@ export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSig
     return () => {
       current = false;
     };
-  }, [api, load, changing]);
+  }, [api, load, changing, trialEnd]);
 
   const owner = refused === active ? false : owned && owned.includes(active);
   const name = organizations.find((o) => o.slug === active)?.name ?? active;
   const alternative = owned ? organizations.find((o) => o.slug !== active && owned.includes(o.slug)) ?? null : null;
-
-  useEffect(() => {
-    if (preselected.current || !owned) return;
-    preselected.current = true;
-    if (onSwitch && alternative && !owned.includes(active) && (!before || before.status === "NONE")) onSwitch(alternative.slug);
-  }, [owned, active, alternative, onSwitch, before]);
 
   useEffect(() => {
     if (!waiting) return;
@@ -365,7 +365,7 @@ export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSig
   const notOwner = (e: unknown) => e instanceof BillingError && e.status === 403 && !e.code;
 
   const run = async (what: string, action: () => Promise<void>) => {
-    if (busy) return;
+    if (busy || switching) return;
     setBusy(what);
     setError(null);
     setNotice(null);
@@ -441,7 +441,7 @@ export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSig
     body = <output className="access-pending"><span className="dot busy" />Cargando planes</output>;
   } else {
     body = (
-      <OfferList offers={offers} period={period} onPeriod={setPeriod} promo={promo} canBuy={canBuy} busy={busy} onContract={(o) => void contract(o)} onEnterprise={() => open(ENTERPRISE_URL)}>
+      <OfferList offers={offers} period={period} onPeriod={setPeriod} promo={promo} canBuy={canBuy} busy={busy ?? (switching ? "switch" : null)} onContract={(o) => void contract(o)} onEnterprise={() => open(ENTERPRISE_URL)}>
         {canBuy && (
           <Extras promo={promo} period={period} code={code} onCode={setCode} onCheck={checkPromo} onDrop={() => setPromo(null)} promoError={promoError}
             busy={busy} trial={trialGone ? null : () => void trial()} />
@@ -457,8 +457,9 @@ export function PlanPicker({ api, organizations, active, onSwitch, onPlan, onSig
         {waiting || !onSwitch ? (
           <p className="picker-org">Organización: <strong>{name}</strong></p>
         ) : (
-          <OrganizationMenu organizations={organizations} active={active} owned={owned} onPick={switchTo} />
+          <OrganizationMenu organizations={organizations} active={active} owned={owned} busy={switching} onPick={switchTo} />
         )}
+        {!waiting && trialEnd === "ended" && <p className="picker-trial-ended">{TRIAL_ENDED}</p>}
         {!waiting && owner === false && <MemberNote name={name} alternative={onSwitch ? alternative : null} onSwitch={switchTo} />}
       </div>
       {body}

@@ -37,11 +37,14 @@ import { NameOrganization } from "./NameOrganization";
 import { SignInScreen, VerifyEmail } from "./SignInScreen";
 import { Splash } from "./Splash";
 import { gateOf, HAD_SESSION, planMissing } from "./access";
+import { accountOf, useEntry } from "./entry";
+import { EntryScreen, Preparing } from "./EntryScreens";
 import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
 import { PlanPicker } from "./PlanPicker";
 import { RefreshFloor } from "./planContext";
+import { trialText } from "./planText";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
 import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
@@ -49,7 +52,7 @@ import { Sharing } from "../sharing/session";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { SharedExplorer, SharedSidebar } from "./sharing/SharedExplorer";
 import { SharedView } from "./sharing/SharedView";
-import type { ListScope, ShareListItem } from "../sharing/contract";
+import type { ListScope, Organization, ShareListItem } from "../sharing/contract";
 import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { LiveClient } from "../live/client";
 import { createTransport } from "../live/transport";
@@ -117,6 +120,13 @@ export function App() {
     writeLocal(HAD_SESSION, "1");
     setHadSession(true);
   }, [signedIn, hadSession]);
+  const platformApi = useMemo(() => platformApiBase(), []);
+  const platform = useMemo(
+    () => (platformApi ? platformClient(platformApi, { token: auth.accessToken, refresh: auth.refused, unverified: auth.markUnverified }) : null),
+    [platformApi, auth.accessToken, auth.refused, auth.markUnverified],
+  );
+  const identity = auth.state.status === "signedIn" && !auth.state.offline ? auth.state.identity : null;
+  const entry = useEntry({ client: platform, account: identity ? accountOf(auth.baseUrl, identity) : null, hint: identity?.organization ?? null });
   const api = useMemo(createProjects, []);
   const [collapsedFolders, setCollapsedFolders] = useState(() => new Set<string>());
   const setFolderExpanded = (id: string, expanded: boolean) => {
@@ -150,11 +160,13 @@ export function App() {
       setState(next);
     }
   }, [api]);
-  const gate = gateOf(auth.state.status, auth.configured, hadSession, started);
+  const gate = gateOf(auth.state.status, auth.configured, hadSession, started, false, entry.state);
   if (gate === "loading") return <div className="app-loading" />;
   if (gate === "splash") return <Splash onStart={() => setStarted(true)} />;
   if (gate === "signIn") return <SignInScreen auth={auth} />;
   if (gate === "verifyEmail") return <VerifyEmail auth={auth} />;
+  if (gate === "preparing") return <Preparing />;
+  if (gate !== "app" && platform) return <EntryScreen gate={gate} entry={entry} client={platform} onSignOut={() => void auth.signOut()} />;
   if (!state) {
     return <div className="app-loading">{error ?? ""}</div>;
   }
@@ -178,6 +190,7 @@ export function App() {
       desktop={api.desktop}
       initialBoard={state.initialBoard}
       initialNote={state.initialNote}
+      created={entry.created}
       onOpenProject={(id, board, note) => run(api.open(id), board, note)}
       onRevealProject={api.reveal}
       onCreateProject={createProject}
@@ -198,6 +211,8 @@ interface WorkspaceProps {
   desktop: boolean;
   initialBoard?: string;
   initialNote?: string;
+  /** An organisation created before the workspace opened. */
+  created?: Organization | null;
   onOpenProject: (id: string, board?: string, note?: string) => void;
   onRevealProject: (id: string, board?: string) => Promise<void>;
   onCreateProject: (name: string) => Promise<void>;
@@ -280,7 +295,7 @@ function knownApp(value: string | null): AppId | null {
 }
 
 function Workspace({
-  auth, project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote,
+  auth, project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote, created,
   desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject,
 }: Readonly<WorkspaceProps>) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
@@ -421,13 +436,14 @@ function Workspace({
     [auth.accessToken, auth.refused, auth.markUnverified, platform],
   );
   const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
-  const account = signedIn ? `${auth.baseUrl ?? ""}|${signedIn.subject ?? signedIn.email ?? signedIn.name}` : null;
+  const account = signedIn ? accountOf(auth.baseUrl, signedIn) : null;
   const organizationHint = signedIn?.organization ?? null;
   useEffect(() => {
     if (auth.state.status === "loading" || auth.state.status === "pending") return;
     sharing.organizations.setAccount(account, organizationHint);
+    if (created && sharing.organizations.active() === created.slug) sharing.organizations.include(created);
     void sharing.load();
-  }, [sharing, auth.state.status, account, organizationHint]);
+  }, [sharing, auth.state.status, account, organizationHint, created]);
   useEffect(() => {
     const onFocus = () => void sharing.syncOrganizations();
     window.addEventListener("focus", onFocus);
@@ -1273,7 +1289,7 @@ function Workspace({
           </nav>
         </div>
         {showLabels && boardPreview && <BoardPreview key={boardPreview.id} target={boardPreview} />}
-        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={planName(plan)} showPlan={!!platform}
+        <Account compact={!showLabels} auth={auth} organizations={organizations} tier={trialText(plan) ?? planName(plan)} showPlan={!!platform}
           onRefreshOrganizations={() => void sharing.syncOrganizations(30_000)} onSwitchOrganization={(slug) => void sharing.switchOrganization(slug)} aiLabel={aiLabel} aiApp={activeApp} onSettings={setSettings} onShortcuts={() => setShortcuts(true)}
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>

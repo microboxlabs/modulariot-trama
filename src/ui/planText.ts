@@ -52,6 +52,29 @@ export const FEATURE_LABEL: [Feature, string][] = [
   ["invoice", "Factura"],
 ];
 
+const DAY_MS = 86_400_000;
+
+/** Whole days left of a trial, rounded up; null when the plan is not a trial or has no end. */
+function trialDaysLeft(plan: Plan | null, now: Date): number | null {
+  if (plan?.status !== "TRIAL") return null;
+  const end = Date.parse(plan.trialEndsAt ?? plan.validUntil ?? "");
+  return Number.isNaN(end) ? null : Math.max(0, Math.ceil((end - now.getTime()) / DAY_MS));
+}
+
+const left = (days: number) => {
+  if (days === 0) return "termina hoy";
+  return days === 1 ? "queda 1 día" : `quedan ${days} días`;
+};
+
+/** "Prueba · 12 días" while the plan is a trial; null otherwise. Short: it sits next to the organisation's name. */
+export function trialText(plan: Plan | null, now = new Date()): string | null {
+  if (plan?.status !== "TRIAL") return null;
+  const days = trialDaysLeft(plan, now);
+  if (days === null) return "Prueba";
+  if (days === 0) return "Prueba · último día";
+  return `Prueba · ${days} ${days === 1 ? "día" : "días"}`;
+}
+
 /** The line under the plan's name on Tu plan. */
 export function statusText(plan: Plan, now = new Date()): string | null {
   const until = day(plan.validUntil, now);
@@ -60,7 +83,9 @@ export function statusText(plan: Plan, now = new Date()): string | null {
       return "Tu organización no tiene un plan.";
     case "TRIAL": {
       const end = day(plan.trialEndsAt ?? plan.validUntil, now);
-      return end ? `Prueba hasta el ${end}` : "Prueba";
+      const days = trialDaysLeft(plan, now);
+      if (!end || days === null) return "Prueba";
+      return `Prueba hasta el ${end}, ${left(days)}`;
     }
     case "PAST_DUE":
       return until ? `Pago pendiente. Mantienes el acceso hasta el ${until}.` : "Pago pendiente.";

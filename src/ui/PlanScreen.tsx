@@ -110,7 +110,7 @@ export function PlanScreen({ plan, stale, organization, usage, api, onChangePlan
         </div>
         {owner && api && (
           <button type="button" className="secondary plan-upgrade" onClick={onChangePlan}>
-            Cambiar plan
+            {plan.status === "TRIAL" ? "Elegir plan" : "Cambiar plan"}
           </button>
         )}
       </div>

@@ -1010,7 +1010,8 @@ kbd {
 .picker-org-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .picker-org-menu { left: 50%; right: auto; top: calc(100% + 6px); bottom: auto; width: 280px; margin-left: -140px; transform-origin: top center; text-align: left; }
 .picker-org-menu .menu-check { width: 12px; color: var(--accentText); }
-.picker-member { max-width: 460px; margin: 0; font-size: 13px; line-height: 1.5; text-align: center; color: var(--muted); }
+.picker-member, .picker-trial-ended { max-width: 460px; margin: 0; font-size: 13px; line-height: 1.5; text-align: center; color: var(--muted); }
+.picker-trial-ended { color: var(--ink); }
 .picker-member-switch { padding: 0 2px; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--lineStrong); }
 .picker-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .picker-bar h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--brandInk); }
