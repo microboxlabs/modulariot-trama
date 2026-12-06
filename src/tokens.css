@@ -1,0 +1,48 @@
+/* Trama's colours, radius and type, from the landing page (site/site.css). The site pages read
+   them as custom properties; the app reads this file in src/theme.ts. */
+:root {
+  --trama-action: #13273d;
+  --trama-action-text: #ffffff;
+  --trama-page: #fcfcfb;
+  --trama-panel: #f5f5f2;
+  --trama-surface: #ffffff;
+  --trama-surface-raised: #ffffff;
+  --trama-border: rgba(19, 39, 61, 0.12);
+  --trama-border-strong: rgba(19, 39, 61, 0.22);
+  --trama-text: #13273d;
+  --trama-text-2: #45566b;
+  --trama-text-3: #5f6c7d;
+  --trama-accent: #e08a28;
+  --trama-accent-text: #8a4f0b;
+  --trama-on-accent: #13273d;
+  --trama-danger: #be4a3a;
+  --trama-ok: #3f8f5a;
+  --trama-ok-text: #2f6f45;
+  --trama-dots: #dededa;
+  --trama-radius: 16px;
+  --trama-radius-pill: 999px;
+  --trama-font: "Alegreya Sans", "Gill Sans", "Trebuchet MS", sans-serif;
+  --trama-font-serif: "Alegreya Variable", "Iowan Old Style", Palatino, Georgia, serif;
+}
+
+/* The landing's night sections; panel and raised surface sit between its page and card. */
+[data-theme="night"] {
+  --trama-action: #e8eff7;
+  --trama-action-text: #0f1d30;
+  --trama-page: #0f1d30;
+  --trama-panel: #132337;
+  --trama-surface: #17283d;
+  --trama-surface-raised: #1f3249;
+  --trama-border: rgba(232, 239, 247, 0.12);
+  --trama-border-strong: rgba(232, 239, 247, 0.24);
+  --trama-text: #e8eff7;
+  --trama-text-2: #a9b6c7;
+  --trama-text-3: #8291a5;
+  --trama-accent: #f5ae55;
+  --trama-accent-text: #f5ae55;
+  --trama-on-accent: #0f1d30;
+  --trama-danger: #e0705a;
+  --trama-ok: #57b97c;
+  --trama-ok-text: #86d6a3;
+  --trama-dots: #22344b;
+}

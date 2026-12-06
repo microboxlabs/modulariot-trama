@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { parseSession, scheduleOf, sessionIdFrom, startCheckout, type CardData, type Deps, type MercadoPagoCtor } from "./checkout";
+import { brickSettings, parseSession, scheduleOf, sessionIdFrom, startCheckout, type CardData, type Deps, type MercadoPagoCtor } from "./checkout";
 import catalog from "./offers.json";
 import html from "./payment.html?raw";
 import tauri from "../src-tauri/tauri.conf.json";
@@ -199,6 +199,16 @@ describe("the payment page", () => {
     const { brick } = await ready({});
     expect(visible("[data-change]")).toBe(false);
     expect((brick.settings as unknown as { customization: { visual: { texts: { formSubmit: string } } } }).customization.visual.texts.formSubmit).toBe("Contratar Pro");
+  });
+
+  it("hides the Brick's own title, keeps labels in sentence case and takes the page's colours", () => {
+    const tokens: Record<string, string> = { action: "#13273d", "action-text": "#ffffff" };
+    const settings = brickSettings(parseSession(SESSION)!, { onReady: () => {}, onError: () => {}, onSubmit: async () => {} }, (n) => tokens[n] ?? "");
+    const { visual } = settings.customization;
+    expect(visual.hideFormTitle).toBe(true);
+    expect(visual.texts).not.toHaveProperty("formTitle");
+    expect(visual.style.customVariables).toMatchObject({ formInputsTextTransform: "none", baseColor: "#13273d", buttonTextColor: "#ffffff" });
+    expect(visual.style.customVariables).not.toHaveProperty("textPrimaryColor");
   });
 
   it("says the link expired when the subscription changed while paying", async () => {

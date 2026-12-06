@@ -1000,3 +1000,13 @@ kbd {
 .picker-member, .picker-trial-ended { max-width: 460px; margin: 0; font-size: 13px; line-height: 1.5; text-align: center; color: var(--muted); }
 .picker-trial-ended { color: var(--ink); }
 .picker-member-switch { padding: 0 2px; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--lineStrong); }
+
+/* Every select: the native arrow sits flush against the border, so the arrow is drawn here with its own inset. */
+select {
+  appearance: none !important; -webkit-appearance: none !important;
+  padding-right: 28px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%237a8798' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 10px center !important;
+  background-size: 12px 12px !important;
+}

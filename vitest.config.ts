@@ -7,6 +7,8 @@ const KINDS = "src/board/kinds/*.test.ts";
 export default defineConfig((env) =>
   mergeConfig(vite(env), {
     test: {
+      // src/theme.ts reads the shared design tokens as text.
+      css: { include: [/tokens\.css/] },
       projects: [
         { extends: true, test: { name: "unit", exclude: [...configDefaults.exclude, KINDS] } },
         { extends: true, test: { name: "kinds", include: [KINDS], fileParallelism: false, sequence: { groupOrder: 1 } } },

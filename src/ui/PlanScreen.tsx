@@ -48,6 +48,7 @@ export function PlanScreen({ plan, stale, organization, usage, api, open = openE
     };
   }, [usage]);
 
+  const offerCode = plan?.offer?.code;
   useEffect(() => {
     setOwner(false);
     setSubscription(null);
@@ -63,13 +64,13 @@ export function PlanScreen({ plan, stale, organization, usage, api, open = openE
     return () => {
       current = false;
     };
-  }, [api]);
+  }, [api, offerCode]);
 
   if (!organization) return <p className="plan-note">Elige una organización para ver su plan.</p>;
   if (!plan) return <p className="plan-note">No se pudo leer tu plan. Revisa tu conexión e inténtalo más tarde.</p>;
 
   const status = statusText(plan);
-  const intro = introText(plan);
+  const intro = introText(plan, subscription?.listAmount != null ? { amount: subscription.listAmount, period: subscription.period } : null);
   const charge = subscription && nextCharge(subscription);
   return (
     <div className="plan">

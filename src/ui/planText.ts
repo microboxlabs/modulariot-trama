@@ -85,12 +85,16 @@ export function statusText(plan: Plan, now = new Date()): string | null {
   return until ? `Se renueva el ${until}` : null;
 }
 
-/** "Precio de lanzamiento $450 /mes hasta el 1 de marzo". */
-export function introText(plan: Plan, now = new Date()): string | null {
+/**
+ * "Hasta el 5 de enero: $12.340. Después: $19.990 /mes". The platform reports a promotion of several months and the
+ * prorated first charge of an upgrade the same way, so the text names neither.
+ */
+export function introText(plan: Plan, list: { amount: number; period: Period } | null, now = new Date()): string | null {
   if (plan.introPrice === null) return null;
   const until = day(plan.introUntil, now);
-  const text = `Precio de lanzamiento ${clp(plan.introPrice)} /mes`;
-  return until ? `${text} hasta el ${until}` : text;
+  if (!until) return `Precio inicial: ${clp(plan.introPrice)}.`;
+  const first = `Hasta el ${until}: ${clp(plan.introPrice)}.`;
+  return list ? `${first} Después: ${clp(list.amount)} ${PER[list.period]}` : `${first} Después pagas el precio del plan.`;
 }
 
 /** "2 meses gratis" when every annual price is a whole number of monthly ones less than 12; otherwise "Ahorra hasta 17 %". */
