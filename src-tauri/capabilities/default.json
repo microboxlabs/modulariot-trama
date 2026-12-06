@@ -9,6 +9,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-set-fullscreen",
     "core:window:allow-set-focus",
+    "core:webview:allow-print",
     "dialog:allow-open",
     "dialog:allow-save",
     "oauth:allow-start",

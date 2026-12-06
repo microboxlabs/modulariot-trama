@@ -16,7 +16,32 @@ pub fn reference(project_info: &Value) -> String {
 }
 pub const REFERENCE_URI: &str = "trama://reference";
 
-pub const INSTRUCTIONS: &str = "Trama is the person's live board app. Everything you do with these tools appears in their Trama window as you do it. Read board_reference (or the trama://reference resource) once before editing. Edit in small board_patch steps so the person can follow and undo each one.";
+pub const DISCOVERY: &str = include_str!("discovery.md");
+pub const DISCOVERY_URI: &str = "trama://discovery";
+/// Methods of `discovery_guide`, by name; `trama://discovery/<name>` serves each.
+pub const METHODS: &[(&str, &str)] = &[("material-flow", include_str!("methods/material-flow.md"))];
+
+/// The conduct text without a method, the method's text with one.
+pub fn discovery(method: Option<&str>) -> Result<&'static str, String> {
+    match method {
+        None => Ok(DISCOVERY),
+        Some(name) => METHODS.iter().find(|(n, _)| *n == name).map(|(_, text)| *text).ok_or_else(|| {
+            let names: Vec<_> = METHODS.iter().map(|(n, _)| *n).collect();
+            format!("Unknown method {name}. Valid methods: {}.", names.join(", "))
+        }),
+    }
+}
+
+/// Text of a `trama://discovery` resource.
+pub fn discovery_resource(uri: &str) -> Option<&'static str> {
+    if uri == DISCOVERY_URI {
+        return Some(DISCOVERY);
+    }
+    let name = uri.strip_prefix(DISCOVERY_URI)?.strip_prefix('/')?;
+    discovery(Some(name)).ok()
+}
+
+pub const INSTRUCTIONS: &str = "Trama is the person's live board app. Everything you do with these tools appears in their Trama window as you do it. When the person asks a question about their data or their operation, or starts a new subject, call discovery_guide before you propose or build anything. Read board_reference (or the trama://reference resource) once before editing. Edit in small board_patch steps so the person can follow and undo each one.";
 
 const BOARD_ID: &str = "Board id, as returned by board_list or board_create (for example \"b_1a2b3c4d5e6f\").";
 
@@ -294,6 +319,22 @@ pub fn all() -> Vec<Tool> {
             true,
         ),
         tool(
+            "discovery_guide",
+            "Call this when the person asks a question about their data or their operation, or starts a new subject, before you propose or build anything. Without method: the rules of the discovery conversation, the plan board and the list of methods. With method: that method's opening questions, data roles, probing order, analyses, boards and pitfalls. Same text as the trama://discovery resources.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "method": {
+                        "type": "string",
+                        "enum": METHODS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                        "description": "Method name from the list the call without method returns."
+                    }
+                },
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
             "board_list",
             "List the person's boards (id, title, node count, last update), most recent first. Also tells which board is open in the window.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
@@ -426,6 +467,87 @@ pub fn all() -> Vec<Tool> {
             true,
         ),
         tool(
+            "board_export",
+            "Write an image of a board, one node or some nodes to a file in the project's exportaciones/ folder, as readers see it: query and filter nodes and their edges are left out, views show the rows this computer last read, colours follow the app's theme. Never replaces a file: a taken name gets \" (2)\". Returns path (absolute), format, width and height (pixels for png; CSS pixels for svg), scale or dpi, bytes, reduced (true when a large png came out smaller than asked) and problems.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": "Board id. Default: the board open in the window." },
+                    "format": { "enum": ["png", "svg"], "description": "svg keeps text as text and scales without loss; png is a picture." },
+                    "scale": { "enum": [1, 2, 4], "description": "png only: pixels per CSS pixel (1 = 96 dpi). Default 2. Not with dpi." },
+                    "dpi": { "enum": [150, 300], "description": "png only: print resolution instead of scale." },
+                    "nodeIds": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "type": "string" }, "description": "Only these notes and views, framed together. Default: the whole board." }
+                },
+                "required": ["format"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "story_get",
+            "Return the default story of a board as JSON: the document Trama writes from its notes, views and the folder's plan board. Start from it, rewrite it, then pass it to story_export.",
+            json!({
+                "type": "object",
+                "properties": { "boardId": { "type": "string", "description": "Board id. Default: the board open in the window." } },
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "story_export",
+            "Render a story of a board as one self-contained HTML file (fonts and figures inline, no network request when opened) in the project's exportaciones/ folder. Figures are drawn from the board's views in the day palette. format slides: 16:9 slides; page: an article for phone and desktop; report: the print-ready A4 report as HTML (Trama does not print it from here). Returns path (absolute), format, bytes and problems (what could not be drawn).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": "Board id. Default: the board open in the window." },
+                    "format": { "enum": ["slides", "page", "report"] },
+                    "story": {
+                        "type": "object",
+                        "description": "Same shape as story_get returns. Text fields take note Markdown. board_reference, section Exports and stories, says how to write it.",
+                        "properties": {
+                            "title": { "type": "string", "minLength": 1 },
+                            "subtitle": { "type": "string" },
+                            "date": { "type": "string", "description": "YYYY-MM-DD." },
+                            "author": { "type": "string" },
+                            "question": { "type": "string", "description": "The question the analysis answers, one sentence." },
+                            "sections": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": { "enum": ["question", "finding", "figure", "text", "decisions", "limits", "next", "closing"] },
+                                        "heading": { "type": "string" },
+                                        "body": { "type": "string" },
+                                        "figures": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "nodes": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Ids of notes or views of this board drawn as one picture, usually one view." },
+                                                    "caption": { "type": "string" }
+                                                },
+                                                "required": ["nodes"],
+                                                "additionalProperties": false
+                                            }
+                                        },
+                                        "evidence": { "type": "string", "description": "finding only: what supports it." },
+                                        "limits": { "type": "string", "description": "finding only: what it does not allow to conclude." }
+                                    },
+                                    "required": ["kind", "heading"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "required": ["title", "sections"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["format", "story"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
             "board_share_status",
             "Read whether a board of the open project is shared: shared (false when it is not, or when sharing is not set up or the person has no session), and when shared its shareId, url, access (solo_yo, organizacion or enlace), invites (count), version and updatedAt. Read-only: publishing, changing access and unsharing are done by the person in Trama.",
             json!({
@@ -456,7 +578,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "connection_create",
-            "Create a data connection without a secret. Link an existing credential with credentialRef (from credential_list); otherwise a connection that needs one stays missing_credential until the person picks or creates it in Trama › Conexiones. Never ask the person for a secret in chat; no tool accepts one. SQLite connections are added by the person only.",
+            "Create a data connection without a secret. Link an existing credential with credentialRef (from credential_list); otherwise a connection that needs one stays missing_credential until the person picks or creates it; call connection_open to show them the form. Never ask the person for a secret in chat; no tool accepts one. SQLite connections are added by the person only.",
             json!({
                 "type": "object",
                 "properties": {
@@ -496,6 +618,20 @@ pub fn all() -> Vec<Tool> {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "Connection id from connection_list." } },
                 "required": ["id"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "connection_open",
+            "Open Trama's Connections window on one connection so the person lands on what they must do there. focus \"credential\" (default when the connection has no credential) opens its credential form with the first field focused and the type's credential kind chosen; \"details\" shows the connection. Returns what it opened and whether the connection has a credential. Never ask the person to paste a secret in chat; they type it in that form.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "connectionId": { "type": "string", "description": "Connection id from connection_list or connection_create." },
+                    "focus": { "enum": ["credential", "details"], "description": "What to open. Default: credential when the connection has none, else details." }
+                },
+                "required": ["connectionId"],
                 "additionalProperties": false
             }),
             true,

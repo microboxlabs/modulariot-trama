@@ -19,6 +19,7 @@ pub mod ids;
 pub mod mail;
 pub mod platform;
 pub mod publish;
+pub mod readings;
 pub mod tenancy;
 pub mod viewer;
 
@@ -66,10 +67,14 @@ pub struct App {
     pub writes: DefaultKeyedRateLimiter<String>,
     pub downloads: Option<Arc<Downloads>>,
     pub lookups: DefaultKeyedRateLimiter<String>,
+    /// Data requests per share.
+    pub pushes: DefaultKeyedRateLimiter<String>,
     pub beta: DefaultKeyedRateLimiter<String>,
     pub mailer: Option<Mailer>,
     pub shutdown: watch::Receiver<bool>,
 }
+
+const PUSH_PERIOD: Duration = Duration::from_secs(5);
 
 fn policy(config: &Config) -> AddressPolicy {
     let allowed = config.allow_networks.clone();
@@ -150,6 +155,7 @@ impl App {
             mailer,
             writes: RateLimiter::keyed(Quota::per_minute(per_minute)),
             lookups: RateLimiter::keyed(Quota::per_minute(lookups)),
+            pushes: RateLimiter::keyed(Quota::with_period(PUSH_PERIOD).expect("non-zero period").allow_burst(NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN))),
             hub,
             downloads,
             store,
@@ -221,6 +227,7 @@ pub fn router(app: Arc<App>) -> Router {
     let config = &app.config;
     let publish_limit = DefaultBodyLimit::max(contract::MAX_PUBLISH_BYTES);
     let asset_limit = DefaultBodyLimit::max(trama_board::assets::MAX_BYTES + 1024);
+    let data_limit = DefaultBodyLimit::max(readings::MAX_DATA_BYTES + contract::MAX_REQUEST_BYTES);
     let mut api = Router::new()
         .route("/healthz", get(api::health))
         .route("/api/info", get(api::info))
@@ -232,6 +239,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/shares/{id}", get(api::share_detail).delete(api::unpublish))
         .route("/api/shares/{id}/board", get(api::share_board))
         .route("/api/shares/{id}/versions", post(api::publish_version).layer(publish_limit))
+        .route("/api/shares/{id}/data", put(api::put_data).layer(data_limit))
         .route("/api/shares/{id}/access", patch(api::set_access))
         .route("/api/shares/{id}/invites", post(api::add_invites))
         .route("/api/shares/{id}/invites/{email}", delete(api::remove_invite))

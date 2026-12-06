@@ -246,14 +246,14 @@ describe("Vista geográfica on the platform's answer", () => {
 });
 
 describe("sharing", () => {
-  it("does not publish a board that reads the ModularIoT session", () => {
+  it("publishes a board that reads the ModularIoT session with this computer's rows", () => {
     const doc: BoardDoc = emptyBoard();
     doc.queries.q = { connectionId: PLATFORM_CONNECTION_ID, ...positions, refresh: { everySeconds: 30 } };
     doc.nodes.n = { id: "n", kind: "query", x: 0, y: 0, w: 280, h: 56, z: 1, spec: {}, queryId: "q" };
     const local = [{ id: PLATFORM_CONNECTION_ID, name: "ModularIoT", type: "MODULARIOT", isActive: true, target: "", updatedAt: "", status: "active", origin: "local", health: { state: "active", useCount: 0 }, credential: null, session: { state: "signed_in", organization: "norte" } }] as Connection[];
     const plan = publishPlan(doc, local);
-    expect(plan.ready).toBe(false);
-    expect(plan.connections[0].problem?.reason).toBe("Usa datos de tu sesión de ModularIoT; aún no se puede publicar.");
-    expect(plan.credentialRefs).toEqual([]);
+    expect(plan.ready).toBe(true);
+    expect(plan.connections[0].server).toBe(false);
+    expect([plan.connectionIds, plan.credentialRefs]).toEqual([[], []]);
   });
 });

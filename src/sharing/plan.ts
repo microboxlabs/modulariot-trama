@@ -1,9 +1,9 @@
-// What a publish sends: the board, its images, and each connection with its credential, or why it cannot go.
+// What a publish sends: the board, its images, and the connections the sharing server can run itself.
+// Queries on any other connection go with the rows this computer read.
 import { isQueryNode, queryText, type BoardDoc } from "../board/document";
 import { boardAssets } from "../board/assets";
 import { queryTitle } from "../board/query";
 import type { Connection, CredentialKind, DataSourceKind } from "../dashboard/server";
-import type { ApiError } from "./contract";
 
 export interface Problem {
   reason: string;
@@ -15,7 +15,8 @@ export interface PlanConnection {
   name: string;
   type: DataSourceKind;
   credential: { ref: string; name: string; kind: CredentialKind } | null;
-  problem?: Problem;
+  /** The server runs its queries; otherwise this computer sends their rows. */
+  server: boolean;
 }
 
 export interface PublishPlan {
@@ -24,13 +25,13 @@ export interface PublishPlan {
   connections: PlanConnection[];
   /** Problems of the board itself, as a query without text. */
   board: Problem[];
+  /** The connections and credentials uploaded: only those of `server` connections. */
   connectionIds: string[];
   credentialRefs: string[];
   ready: boolean;
 }
 
 const SHAREABLE: ReadonlySet<DataSourceKind> = new Set(["POSTGREST", "POSTGRESQL", "MYSQL", "MARIADB", "BIGQUERY"]);
-const PICK_ANOTHER = "Elige otra conexión para sus consultas.";
 
 function ipv4(host: string): number[] | null {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
@@ -72,17 +73,11 @@ function hostOf(c: Connection): string | null {
   return typeof h === "string" ? h : null;
 }
 
-const PLATFORM_FIX = "Quita sus consultas de la pizarra o pásalas a otra conexión.";
-
-function problemOf(c: Connection, allow: readonly string[]): Problem | undefined {
-  if (c.type === "MODULARIOT") return { reason: "Usa datos de tu sesión de ModularIoT; aún no se puede publicar.", fix: PLATFORM_FIX };
-  if (c.type === "SQLITE") return { reason: "Es un archivo SQLite de este equipo; el servidor no lo puede abrir.", fix: PICK_ANOTHER };
-  if (!SHAREABLE.has(c.type)) return { reason: `Las conexiones ${c.type} todavía no se pueden compartir.`, fix: PICK_ANOTHER };
-  if (c.settings?.caCert) return { reason: "Usa un certificado guardado en este equipo.", fix: "Quita el certificado en Ajustes › Conexiones, o elige otra conexión." };
+/** Whether the server can run `c` itself: a type it has a driver for, a credential, no local certificate, and an address it reaches. */
+function serverRuns(c: Connection, allow: readonly string[]): boolean {
+  if (!SHAREABLE.has(c.type) || c.settings?.caCert || c.status === "missing_credential") return false;
   const host = hostOf(c);
-  if (host && privateHost(host, allow)) return { reason: `${host} es una dirección de este equipo o de una red privada; el servidor no la alcanza.`, fix: "Usa una conexión con una dirección pública, o elige otra conexión." };
-  if (c.status === "missing_credential") return { reason: "Le falta la credencial.", fix: "Agrégala en Ajustes › Conexiones." };
-  return undefined;
+  return host === null ? c.type === "BIGQUERY" : !privateHost(host, allow);
 }
 
 /** The plan for `doc` with this computer's connections. `allowNetworks` comes from the server's info. */
@@ -98,58 +93,41 @@ export function publishPlan(doc: BoardDoc, local: readonly Connection[], allowNe
   }
   const connections: PlanConnection[] = [...used].map((id) => {
     const c = local.find((x) => x.id === id);
-    if (!c) return { id, name: "Conexión que falta", type: "POSTGRESQL", credential: null, problem: { reason: "La conexión ya no existe en este equipo.", fix: PICK_ANOTHER } };
+    if (!c) return { id, name: "Conexión de otro equipo", type: "POSTGRESQL", credential: null, server: false };
     const credential = c.credential ? { ref: c.credential.ref, name: c.credential.name, kind: c.credential.kind } : null;
-    return { id, name: c.name, type: c.type, credential, problem: problemOf(c, allowNetworks) };
+    return { id, name: c.name, type: c.type, credential, server: serverRuns(c, allowNetworks) };
   });
   connections.sort((a, b) => a.name.localeCompare(b.name, "es"));
-  const connectionIds = connections.map((c) => c.id);
-  const credentialRefs = [...new Set(connections.flatMap((c) => (c.credential ? [c.credential.ref] : [])))];
+  const uploaded = connections.filter((c) => c.server);
   return {
     boardId: doc.id,
     images: boardAssets(doc),
     connections,
     board,
-    connectionIds,
-    credentialRefs,
-    ready: !board.length && connections.every((c) => !c.problem),
+    connectionIds: uploaded.map((c) => c.id),
+    credentialRefs: [...new Set(uploaded.flatMap((c) => (c.credential ? [c.credential.ref] : [])))],
+    ready: !board.length,
   };
 }
 
-/** The first thing that stops the publish: a connection's problem, then the board's. */
-export function firstProblem(plan: PublishPlan): (Problem & { connection: boolean }) | null {
-  const c = plan.connections.find((x) => x.problem);
-  if (c?.problem) return { ...c.problem, connection: true };
-  return plan.board[0] ? { ...plan.board[0], connection: false } : null;
-}
+/** The first thing that stops the publish: a query the server would refuse. */
+export const firstProblem = (plan: PublishPlan): Problem | null => plan.board[0] ?? null;
 
 /** The one line above the footer saying what goes with the publish. */
 export function publishLine(plan: Pick<PublishPlan, "connections">): string {
-  const n = plan.connections.length;
-  if (n === 0) return "Se publica sin conexiones";
-  if (n === 1) return `Se publica con la conexión «${plan.connections[0].name}»`;
-  return `Se publica con ${n} conexiones`;
+  const server = plan.connections.filter((c) => c.server);
+  const local = plan.connections.length - server.length;
+  if (!plan.connections.length) return "Se publica sin conexiones";
+  let runs = `${server.length} conexiones`;
+  if (server.length === 1) runs = `la conexión «${server[0].name}»`;
+  if (!local) return `Se publica con ${runs}`;
+  return server.length ? `Se publica con ${runs} y los datos que leyó este equipo` : "Se publica con los datos que leyó este equipo";
 }
 
-const FIXES: Partial<Record<string, string>> = {
-  private_address: "Usa una conexión con una dirección pública, o elige otra conexión.",
-  host_unresolvable: "Revisa el nombre del servidor en Ajustes › Conexiones.",
-  sqlite_not_publishable: PICK_ANOTHER,
-  platform_session_not_publishable: PLATFORM_FIX,
-  connection_type_not_publishable: PICK_ANOTHER,
-  ca_cert_not_publishable: "Quita el certificado en Ajustes › Conexiones, o elige otra conexión.",
-  invalid_connection: "Revisa la conexión en Ajustes › Conexiones.",
-  invalid_credential: "Revisa la credencial en Ajustes › Conexiones.",
-};
-
-/** Marks the connection a server refusal names, so the plan shows it with its reason. */
-export function withServerProblem(plan: PublishPlan, error: { code: string; message: string; details?: NonNullable<ApiError["error"]["details"]> }): PublishPlan {
-  const id = error.details?.connectionId;
-  const ref = error.details?.credentialRef;
-  const hit = (c: PlanConnection) => (id && c.id === id) || (ref && c.credential?.ref === ref);
-  if (!plan.connections.some(hit)) return plan;
-  const fix = FIXES[error.code] ?? PICK_ANOTHER;
-  return { ...plan, ready: false, connections: plan.connections.map((c) => (hit(c) ? { ...c, problem: { reason: error.message, fix } } : c)) };
+/** How a connection's data reaches the people who open the link. */
+export function connectionLine(c: PlanConnection): string {
+  if (!c.server) return "Datos leídos en este equipo; se actualizan mientras Trama está abierta";
+  return c.credential ? `Credencial «${c.credential.name}» · ${credentialKindLabel(c.credential.kind)}` : "Sin credencial";
 }
 
 const KIND_LABEL: Record<CredentialKind, string> = {

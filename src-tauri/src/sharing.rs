@@ -33,6 +33,9 @@ pub struct PublishInput {
     pub access: Option<String>,
     #[serde(default)]
     pub invites: Option<Value>,
+    /// The rows this computer last read, by query id.
+    #[serde(default)]
+    pub data: Option<Value>,
 }
 
 /// The server's error shape, or one of ours with status 0.
@@ -138,6 +141,9 @@ pub fn request_body(client: &DashboardClient, input: &PublishInput) -> Result<Va
     if let Some(i) = &input.invites {
         body["invites"] = i.clone();
     }
+    if let Some(d) = &input.data {
+        body["data"] = d.clone();
+    }
     Ok(body)
 }
 
@@ -235,7 +241,7 @@ mod tests {
     }
 
     fn input(server: &str, token: &str, board: Value, ids: Vec<String>, refs: Vec<String>) -> PublishInput {
-        PublishInput { server: server.into(), token: token.into(), organization: None, share_id: None, board, connection_ids: ids, credential_refs: refs, thumbnail: None, access: None, invites: None }
+        PublishInput { server: server.into(), token: token.into(), organization: None, share_id: None, board, connection_ids: ids, credential_refs: refs, thumbnail: None, access: None, invites: None, data: None }
     }
 
     #[test]
@@ -260,6 +266,10 @@ mod tests {
         assert_eq!(body["credentials"][0]["credential"]["password"], SECRET);
         assert_eq!(body["credentials"][0]["credential"]["name"], "Lector");
         assert_eq!(body["confirm"], json!({ "connectionIds": [id], "credentialRefs": [cred] }));
+        assert!(body.get("data").is_none());
+        let mut with_rows = input("https://x", "t", board(&id), vec![], vec![]);
+        with_rows.data = Some(json!({ "q_1": { "columns": ["v"], "rows": [{ "v": 1 }], "at": "2026-12-05T14:32:00.000Z", "rowCount": 1, "truncated": false } }));
+        assert_eq!(request_body(&client, &with_rows).unwrap()["data"]["q_1"]["rows"][0]["v"], 1);
 
         let missing_cred = request_body(&client, &input("https://x", "t", board(&id), vec![id.clone()], vec![])).unwrap_err();
         assert_eq!(missing_cred.code, "credential_not_listed");

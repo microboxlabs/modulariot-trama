@@ -1,24 +1,26 @@
 import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
-import { shownStatus, type LiveClient, type LiveStatus, type QueryState } from "../live/client";
+import { shownStatus, type LiveClient, type QueryState } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
-import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, worstStatus, type LiveEntry } from "./live";
+import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
 import { missingOf, type DataLayer, type LayerFeed } from "./kinds/geo/layer";
 import { kindOf, loadAllKinds, onKindLoaded, parseSpec } from "./kinds";
-import { defaultLayer, localFilterSchema, type MapSpec } from "./kinds/map.info";
+import { defaultLayer } from "./kinds/map.info";
 import { fitView } from "./kinds/fit";
 import type { DetailCard, NodeAction, SearchHit } from "./kinds/types";
-import { adoptLayer, edgeFlow, isExpanded, isMapNode, keepOneSource, layerInputsOf, nextViewSpot, outputsOf, queryIdsOf, queryNode, queryTitle, renameLayerSource, setExpanded, sourceOf, viewNode } from "./query";
+import { adoptLayer, edgeFlow, isExpanded, isMapNode, keepOneSource, nextViewSpot, outputsOf, queryIdsOf, queryNode, renameLayerSource, setExpanded, sourceOf, viewNode } from "./query";
 import { Feeds } from "./feed";
 import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type Condition, type FilterSpec } from "./filter";
 import { drawFilterNode } from "./filternode";
+import { isDataNode, isShownEdge } from "./presentation";
+import { layerFeedsOf, legendOf, liveInputs, localConditions, savedLayerVisible, savedLegend } from "./viewinputs";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
 import { RestGuard } from "./rest";
 import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, PULSE_S, pulseDot, type FlowMode, type FlowNeed } from "./flow";
-import { legendRows, legendTarget, withSelection, writes, type LegendRow, type LegendTarget } from "./legend";
+import { legendTarget, withSelection, writes, type LegendRow, type LegendTarget } from "./legend";
 import {
   CORNERS,
   SIDES,
@@ -62,9 +64,8 @@ import { planPlayback, type Playback, type PlayStep } from "../agent/playback";
 import type { PresenceHub } from "../agent/presence";
 import type { BasemapLayer } from "./basemap/layer";
 import type { Template } from "../platform/template";
+import type { BoardSource } from "../export/render";
 
-const NO_CONDITIONS: readonly Condition[] = [];
-const savedLegends = new WeakMap<object, readonly Condition[]>();
 
 export interface PerfStats {
   renders: number;
@@ -392,6 +393,7 @@ export class BoardView {
     this.mode = mode;
     this.feeds.reset();
     if (mode === "view") {
+      for (const id of this.selected) if (this.hidden(this.store.get().nodes[id])) this.selected.delete(id);
       this.commitEdit();
       if (this.gesture.kind !== "pan") this.gesture = { kind: "none" };
       this.selectedEdges.clear();
@@ -402,6 +404,19 @@ export class BoardView {
 
   private can(action: BoardAction) {
     return can(this.mode, action);
+  }
+
+  /** Data nodes are not drawn in view mode (`presentation.ts`). */
+  private hidden(n: BoardNode | undefined): boolean {
+    return this.mode === "view" && isDataNode(n);
+  }
+
+  private shownNodes(): BoardNode[] {
+    return Object.values(this.store.get().nodes).filter((n) => !this.hidden(n));
+  }
+
+  private edgeHidden(e: BoardEdge): boolean {
+    return this.mode === "view" && !isShownEdge(this.store.get(), e);
   }
 
   /** The images notes of this project show. */
@@ -474,7 +489,7 @@ export class BoardView {
   }
 
   fit(animate = true) {
-    const nodes = Object.values(this.store.get().nodes);
+    const nodes = this.shownNodes();
     let k = 1;
     let cx = 0;
     let cy = 0;
@@ -719,7 +734,7 @@ export class BoardView {
   private visibleNodes(): BoardNode[] {
     const k = this.cam.k;
     const view = { x: -this.cam.x / k, y: -this.cam.y / k, w: this.w / k, h: this.h / k };
-    return Object.values(this.store.get().nodes).filter(
+    return this.shownNodes().filter(
       (n) => n.x < view.x + view.w && n.x + n.w > view.x && n.y < view.y + view.h && n.y + n.h > view.y,
     );
   }
@@ -866,6 +881,21 @@ export class BoardView {
   /** The drawing state of a live node, with its parsed spec and model. */
   liveEntry(id: string): LiveEntry | undefined {
     return this.entries.get(id);
+  }
+
+  /** What an export of this board reads: this session's filters, legends and layers, and where its maps look. */
+  exportSource(): BoardSource {
+    const maps = this.basemaps;
+    const doc = this.store.get();
+    const session = new Map(this.layerSession);
+    return {
+      doc,
+      live: this.live,
+      feeds: this.feeds,
+      layerVisible: (m, src) => session.get(`${m}\u0000${src}`) ?? savedLayerVisible(doc, m, src),
+      images: this.assets ?? undefined,
+      maps: maps ? { token: maps.tokenNow(), camera: (id) => maps.cameraOf(id) } : undefined,
+    };
   }
 
   selectedIds(): string[] {
@@ -1023,7 +1053,7 @@ export class BoardView {
   }
 
   private sorted(): BoardNode[] {
-    return Object.values(this.store.get().nodes).sort((a, b) => a.z - b.z);
+    return this.shownNodes().sort((a, b) => a.z - b.z);
   }
 
   private single(): BoardNode | null {
@@ -1054,7 +1084,7 @@ export class BoardView {
     for (const e of Object.values(edges)) {
       const a = nodes[e.from];
       const b = nodes[e.to];
-      if (!a || !b) continue;
+      if (!a || !b || this.edgeHidden(e)) continue;
       const d = distanceToRoute(route(a, b), p);
       if (d <= bestD) {
         bestD = d;
@@ -1396,7 +1426,7 @@ export class BoardView {
         g.to = w;
         if (far) {
           const area = rectFrom(g.origin, w);
-          this.selected = new Set([...g.base, ...marquee(Object.values(this.store.get().nodes), area)]);
+          this.selected = new Set([...g.base, ...marquee(this.shownNodes(), area)]);
         }
         break;
     }
@@ -1540,7 +1570,7 @@ export class BoardView {
       } else if (this.can("editText")) this.startEdit(one.id);
     } else if (mod && key === "a") {
       e.preventDefault();
-      this.selectOnly(Object.keys(this.store.get().nodes));
+      this.selectOnly(this.shownNodes().map((n) => n.id));
       this.invalidate();
     } else if (mod && key === "c") {
       if (!this.selected.size) return;
@@ -1793,7 +1823,7 @@ export class BoardView {
       const minK = Number(el.dataset.minK ?? READABLE_K);
       const near = el.dataset.near === undefined || this.entries.get(el.dataset.node!)?.level === "near";
       const onScreen = !!r && !!n && near && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
-      const shown = onScreen && !this.coveredBy(n, r, nodes);
+      const shown = onScreen && !this.hidden(n) && !this.coveredBy(n, r, nodes);
       el.style.visibility = shown ? "visible" : "hidden";
       if (!r || !n || !shown) continue;
       el.style.width = `${n.w}px`;
@@ -1806,7 +1836,7 @@ export class BoardView {
   /** Whether a node drawn above `n` overlaps it: DOM controls cannot go under a card drawn on the canvas. */
   private coveredBy(n: BoardNode, r: { x: number; y: number; w: number; h: number }, nodes: Record<string, BoardNode>): boolean {
     for (const m of Object.values(nodes)) {
-      if (m.z <= n.z) continue;
+      if (m.z <= n.z || this.hidden(m)) continue;
       const o = this.screenRect(m.id);
       if (o && o.x < r.x + r.w && o.x + o.w > r.x && o.y < r.y + r.h && o.y + o.h > r.y) return true;
     }
@@ -2044,6 +2074,21 @@ export class BoardView {
     ctx.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * cam.x, dpr * cam.y);
   }
 
+  private lifted(): Set<string> {
+    const g = this.gesture;
+    if (g.kind === "move" && g.moved) return new Set(g.ids);
+    if (g.kind === "resize") return new Set([g.id]);
+    return new Set();
+  }
+
+  private drawGhosts(t: number) {
+    for (const gh of this.ghosts) {
+      if (this.hidden(gh.node)) continue;
+      const out = clamp((t - gh.removedAt) / EXIT_S, 0, 1);
+      this.drawAnimated(gh.node, gh.anim, 1 - easeOutCubic(out), 1 - 0.06 * out, false);
+    }
+  }
+
   private draw(t: number) {
     const { ctx, cam, dpr, w, h } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2062,13 +2107,10 @@ export class BoardView {
     this.visible = 0;
     const shown = new Set<string>();
     const g = this.gesture;
-    const lifted = new Set(g.kind === "move" && g.moved ? g.ids : g.kind === "resize" ? [g.id] : []);
+    const lifted = this.lifted();
     const order = this.sorted();
     order.sort((a, b) => Number(lifted.has(a.id)) - Number(lifted.has(b.id)));
-    for (const gh of this.ghosts) {
-      const out = clamp((t - gh.removedAt) / EXIT_S, 0, 1);
-      this.drawAnimated(gh.node, gh.anim, 1 - easeOutCubic(out), 1 - 0.06 * out, false);
-    }
+    this.drawGhosts(t);
     for (const n of order) {
       const a = this.anim.get(n.id);
       if (!a) continue;
@@ -2252,41 +2294,9 @@ export class BoardView {
     this.liveWhy.push(`node ${id}`);
   }
 
-  /** Legend conditions map `n` saves for its own rows (`scope` null) or a layer. */
-  private savedLegend(n: BoardNode | undefined, scope: string | null): readonly Condition[] {
-    if (!isMapNode(n)) return NO_CONDITIONS;
-    const spec = n.view.spec as { filter?: unknown; layers?: { source?: unknown; filter?: unknown }[] };
-    const raw = scope === null ? spec.filter : spec.layers?.find((l) => l?.source === scope)?.filter;
-    if (raw === undefined) return NO_CONDITIONS;
-    let parsed = savedLegends.get(raw as object);
-    if (!parsed) {
-      const r = localFilterSchema.safeParse(raw);
-      parsed = r.success ? r.data : NO_CONDITIONS;
-      if (raw && typeof raw === "object") savedLegends.set(raw, parsed);
-    }
-    return parsed;
-  }
-
-  /** Legend conditions a map without a filter above applies now: this session's, else the saved ones. */
-  private localConditions(n: BoardNode, scope: string | null): readonly Condition[] {
-    return this.feeds.localOf(n.id, scope, this.savedLegend(n, scope));
-  }
-
-  /** The map's own legend conditions on its rows or a layer, while no filter node above takes them instead. */
-  private appliedLegend(doc: BoardDoc, n: BoardNode, scope: string | null): readonly Condition[] {
-    const saved = this.localConditions(n, scope);
-    return saved.length && legendTarget(doc, n.id, scope).kind === "local" ? saved : NO_CONDITIONS;
-  }
-
   /** The legend rows of map `id`: its channels and facets, from the rows before the legend's own conditions. */
   legendOf(id: string): LegendRow[] {
-    const doc = this.store.get();
-    const e = this.entries.get(id);
-    if (!isMapNode(doc.nodes[id]) || !e?.spec) return [];
-    const own = this.feeds.state(doc, id, this.live)?.reading;
-    const model = e.model as { layers?: DataLayer[] } | null;
-    const layers = (model?.layers ?? []).filter((l) => l.kind === "shapes").map((l) => ({ source: l.source, name: l.name, spec: l.spec, kind: l.cols.kind, reading: this.feeds.state(doc, l.source, this.live)?.reading }));
-    return legendRows(e.spec as MapSpec, own, layers);
+    return legendOf(this.store.get(), id, this.entries.get(id), this.feeds, this.live);
   }
 
   /** Where a legend row writes and the conditions it reads there. */
@@ -2294,7 +2304,7 @@ export class BoardView {
     const doc = this.store.get();
     const target = legendTarget(doc, id, row.scope);
     if (target.kind === "filter") return { target, conditions: this.feeds.specOf(target.node).conditions };
-    return { target, conditions: this.localConditions(doc.nodes[id], row.scope) };
+    return { target, conditions: localConditions(this.feeds, doc.nodes[id], row.scope) };
   }
 
   /**
@@ -2352,7 +2362,7 @@ export class BoardView {
   legendOverridden(id: string): boolean {
     const doc = this.store.get();
     const n = doc.nodes[id];
-    if (this.feeds.localOverridden(id, (scope) => this.savedLegend(n, scope))) return true;
+    if (this.feeds.localOverridden(id, (scope) => savedLegend(n, scope))) return true;
     return this.legendOf(id).some((row) => {
       const t = legendTarget(doc, id, row.scope);
       return t.kind === "filter" && this.feeds.overridden(t.node);
@@ -2380,11 +2390,7 @@ export class BoardView {
 
   /** The session's choice for a map layer, else its saved default. */
   layerVisible(mapId: string, source: string): boolean {
-    const own = this.layerSession.get(`${mapId}\u0000${source}`);
-    if (own !== undefined) return own;
-    const n = this.store.get().nodes[mapId];
-    const layers = isMapNode(n) ? (n.view.spec as { layers?: { source?: unknown; visible?: unknown }[] }).layers : undefined;
-    return layers?.find((l) => l?.source === source)?.visible !== false;
+    return this.layerSession.get(`${mapId}\u0000${source}`) ?? savedLayerVisible(this.store.get(), mapId, source);
   }
 
   /** Shows or hides a map layer for this session only; null goes back to the saved default. */
@@ -2397,13 +2403,7 @@ export class BoardView {
 
   /** A map's inputs after the first, each with its rows, state, visibility and query. */
   layerFeeds(id: string): (LayerFeed & { state: QueryState | undefined; query: BoardQuery | undefined })[] {
-    const doc = this.store.get();
-    return layerInputsOf(doc, id).map((src) => {
-      const state = this.feeds.state(doc, src.id, this.live);
-      const qid = queryIdsOf(doc, src)[0];
-      const query = qid ? doc.queries[qid] : undefined;
-      return { source: src.id, reading: state?.reading, visible: this.layerVisible(id, src.id), name: query ? queryTitle(query) : undefined, state, query };
-    });
+    return layerFeedsOf(this.store.get(), id, this.feeds, this.live, (m, src) => this.layerVisible(m, src));
   }
 
   /** What the map model made of each layer: its name, how many items and the column it lacks. */
@@ -2416,11 +2416,8 @@ export class BoardView {
     const { ctx, cam } = this;
     const doc = this.store.get();
     const source = sourceOf(doc, n.id);
-    const state = this.feeds.state(doc, n.id, this.live);
+    const { state, own, fed, dot } = liveInputs(doc, n, this.feeds, this.live, (m, src) => this.layerVisible(m, src));
     const t = now();
-    const layers = isMapNode(n) ? this.layerFeeds(n.id) : undefined;
-    const own = state?.reading && isMapNode(n) ? this.feeds.narrowed(n.id, null, state.reading, this.appliedLegend(doc, n, null)) : state?.reading;
-    const fed = layers?.map(({ source: s, reading, visible, name }) => ({ source: s, reading: reading && this.feeds.narrowed(n.id, s, reading, this.appliedLegend(doc, n, s)), visible, name }));
     const entry = syncEntry(this.entries.get(n.id), n, own, t, fed);
     this.entries.set(n.id, entry);
     const a = this.anim.get(n.id);
@@ -2428,8 +2425,6 @@ export class BoardView {
     const level = levelOf(w, h, cam.k, this.thumbing ? undefined : entry.level);
     if (!this.thumbing) entry.level = level;
     const underlay = this.thumbing || !this.basemaps ? undefined : this.basemaps.underlay(n.id, entry, tileBox(level, w, h, cam.k), level !== "tile");
-    let dot: LiveStatus | undefined;
-    if (layers?.length) dot = layers.reduce((worst, l) => worstStatus(worst, shownStatus(l.state)), shownStatus(state));
     const o = { w, h, px, k: cam.k, level, t, dt: this.frameDt, reduced: this.reduced, hover, unbound: !source, edit: this.can("attach"), underlay, dot };
     if (drawLive(ctx, entry, state, o)) this.markBusy(n.id);
     if (state?.runningSince || state?.queued) this.clockWanted = true;
@@ -2601,7 +2596,7 @@ export class BoardView {
     const dots = this.cam.k >= FLOW_MIN_K;
     let need: FlowNeed = "none";
     ctx.lineCap = "round";
-    for (const e of edges) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
+    for (const e of edges) if (!this.edgeHidden(e)) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
     ctx.globalAlpha = 1;
     if (this.legendPulse) {
       if (t - this.legendPulse.at < PULSE_S) need = "burst";

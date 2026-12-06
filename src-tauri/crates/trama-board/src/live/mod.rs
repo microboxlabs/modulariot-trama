@@ -171,6 +171,8 @@ pub enum Origin {
     Live,
     Cache,
     None,
+    /// Rows the author's desktop read and sent to a sharing server.
+    Snapshot,
 }
 
 /// The state of one query. `reading` is present when the rows changed or the

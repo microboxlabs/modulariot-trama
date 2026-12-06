@@ -10,6 +10,9 @@ import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
+import { fetchMapboxToken } from "../board/basemap/token";
+import { lastRows } from "../export/exporter";
+import { saveInProject } from "../export/save";
 import { boardAssets, createAssets } from "../board/assets";
 import { NameDialog } from "./NameDialog";
 import { Modal } from "./Modal";
@@ -29,6 +32,7 @@ import { platformApiBase } from "../platform/config";
 import { platformClient } from "../platform/client";
 import { collectUsage } from "../platform/collect";
 import { lastPlan, planInForce, refreshFloor } from "../platform/limits";
+import { useShareSync } from "./sharing/useShareSync";
 import { createOrganization, listOrganizations } from "../platform/organization";
 import { planApi, planName, readPlan, type Plan } from "../platform/plan";
 import { platformOf, reportUsage, usageCounters } from "../platform/usage";
@@ -42,6 +46,7 @@ import { EntryScreen, Preparing } from "./EntryScreens";
 import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
+import type { ConnectionTarget } from "./Connections";
 import { ChoosePlan } from "./ChoosePlan";
 import { RefreshFloor } from "./planContext";
 import { trialText } from "./planText";
@@ -50,6 +55,7 @@ import { Shortcuts } from "./Shortcuts";
 import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
 import { Sharing } from "../sharing/session";
 import { ShareDialog } from "./sharing/ShareDialog";
+import { ExportDialog, type ExportScope } from "./ExportDialog";
 import { SharedExplorer, SharedSidebar } from "./sharing/SharedExplorer";
 import { SharedView } from "./sharing/SharedView";
 import type { ListScope, Organization, ShareListItem } from "../sharing/contract";
@@ -532,6 +538,7 @@ function Workspace({
   }, [platform, account, activeOrganization, sharing]);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [sharingOpen, setSharingOpen] = useState(false);
+  const [exporting, setExporting] = useState<ExportScope | null>(null);
   const sharingState = useSyncExternalStore(sharing.subscribe, sharing.get);
 
   const [sharedPane, setSharedPane] = useState<{ kind: "list"; scope: ListScope } | { kind: "board"; item: ShareListItem; from: ListScope } | null>(null);
@@ -624,6 +631,11 @@ function Workspace({
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer-field")?.focus());
   }, []);
   const openConnections = useCallback(() => setSettings("conexiones"), []);
+  const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget | null>(null);
+  const openConnection = useCallback((id: string, focus: ConnectionTarget["focus"]) => {
+    setConnectionTarget((t) => ({ id, focus, seq: (t?.seq ?? 0) + 1 }));
+    setSettings("conexiones");
+  }, []);
   const drawNode = useCallback<DrawNode>((ctx, id, w, h, dpr) => viewRef.current?.drawThumb(ctx, id, w, h, dpr) ?? false, []);
   const focusNode = useCallback((id: string) => {
     viewRef.current?.select(id);
@@ -655,6 +667,7 @@ function Workspace({
     [plan, planState.stale, activeOrganization, planUsage, plans],
   );
   const floor = useMemo(() => ({ seconds: refreshFloor(plan), plan: planName(plan) }), [plan]);
+  useShareSync(sharing, doc, live, floor.seconds);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
   const [remapping, setRemapping] = useState(false);
   const migrate = useCallback(
@@ -887,7 +900,17 @@ function Workspace({
         show: showNew,
         onCall: (agent, tool) => activity.call(agent, tool),
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
+        connection: async (id) => (await localServer().listConnections()).find((c) => c.id === id) ?? null,
+        openConnection,
         liveRead: (query) => live.read(query),
+        exportSource: async (doc) => {
+          const view = viewRef.current;
+          if (view && storeRef.current?.get().id === doc.id) return { src: view.exportSource(), problems: [] };
+          const [{ rows, unread }, token] = await Promise.all([lastRows(doc, (q) => live.read(q)), fetchMapboxToken()]);
+          const problems = unread ? ["Some views have no rows on this computer yet: open the board with board_open, wait for its queries, and export again."] : [];
+          return { src: { doc, live: rows, images: assets, maps: { token } }, problems };
+        },
+        saveExport: desktop ? (name, bytes) => saveInProject(project.id, bytes, name) : undefined,
         plan: () => planRef.current,
         planRequired: () => planGate.current.required,
         shareStatus: async (boardId) => {
@@ -910,7 +933,7 @@ function Workspace({
           presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing, openConnection, assets, desktop],
   );
 
   const removeProject = async (folder: Project) => {
@@ -1269,7 +1292,8 @@ function Workspace({
               }}
               onCreateBoard={(folder) => void createInFolder(folder)}
               onReveal={(folder) => void onRevealProject(folder.id).catch(fail)}
-              onExport={(folder) => void exportProject(folder)} onRemove={removeProject} />
+              onExport={(folder) => void exportProject(folder)} onRemove={removeProject}
+              onExportImages={(folder) => void flushRef.current().then((saved) => saved && setExporting({ kind: "folder", folder }), fail)} />
             {favoriteBoards.length > 0 && (
               <section className="board-folder favorite-boards" aria-label="Favoritas">
                 <h3 className="sidebar-section-title">Favoritas</h3>
@@ -1322,7 +1346,7 @@ function Workspace({
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} />}
+        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -1583,8 +1607,9 @@ function Workspace({
             setOnboarding("open");
           }}
           plan={platform && account ? planScreen : undefined}
-          initial={settings} onClose={() => {
+          initial={settings} connection={connectionTarget} onClose={() => {
             setSettings(null);
+            setConnectionTarget(null);
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
@@ -1600,10 +1625,14 @@ function Workspace({
           onClose={() => setSharingOpen(false)} onToast={setToast} onRename={(name) => {
             setTitle(name);
             store?.edit((d) => { d.title = name; });
-          }} onOpenConnections={() => {
+          }} onExportImage={() => {
             setSharingOpen(false);
-            openConnections();
+            setExporting({ kind: "board" });
           }} />
+      )}
+      {exporting && (
+        <ExportDialog start={exporting} view={viewRef.current} folder={project} live={live} onClose={() => setExporting(null)}
+          folderBoards={(folder) => ({ list: () => createStorage(folder.id).list(), load: async (id) => migrate(await createStorage(folder.id).load(id)) })} />
       )}
       {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
       <UpdatePrompt updater={updater} save={() => flushRef.current()}

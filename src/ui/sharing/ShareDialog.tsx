@@ -6,12 +6,13 @@ import type { BoardDoc } from "../../board/document";
 import type { BoardView } from "../../board/view";
 import type { LiveClient } from "../../live/client";
 import { ShareError, type SharingApi } from "../../sharing/api";
-import type { ApiError, DirectoryEntry, GeneralAccess, Identity, ShareDetail } from "../../sharing/contract";
+import type { DirectoryEntry, GeneralAccess, Identity, ShareDetail } from "../../sharing/contract";
 import {
   accessOptions, COPY_LABEL, elsewhereOf, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Elsewhere, type Principal, type Problem, type Screen, type Suggestion,
 } from "../../sharing/dialog";
-import { boardFile, boardPng, exportName, saveExport } from "../../sharing/export";
-import { credentialKindLabel, firstProblem, publishLine, publishPlan, withServerProblem, type PublishPlan } from "../../sharing/plan";
+import { fileName, saveFile } from "../../export/save";
+import { connectionLine, firstProblem, publishLine, publishPlan, type Problem as PlanProblem, type PublishPlan } from "../../sharing/plan";
+import { boardData } from "../../sharing/snapshot";
 import { runPublish } from "../../sharing/publish";
 import type { Sharing } from "../../sharing/session";
 import { drawBoard, renderThumbnail } from "../../sharing/thumbnail";
@@ -31,13 +32,13 @@ interface Props {
   view: BoardView | null;
   onClose: () => void;
   onToast: (message: string) => void;
-  onOpenConnections: () => void;
   onRename: (title: string) => void;
+  /** Opens the image export of this board. */
+  onExportImage: () => void;
 }
 
 type Tab = "share" | "export";
 type Busy = null | "publish" | "invite" | "access" | "unpublish" | "export";
-type Refusal = { code: string; message: string; details?: NonNullable<ApiError["error"]["details"]> };
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const ACCESS_ICON = { solo_yo: LockIcon, organizacion: BuildingIcon, enlace: GlobeIcon } as const;
@@ -61,7 +62,19 @@ function ProblemLine({ problem }: Readonly<{ problem: Problem }>) {
 function Preview({ view, doc }: Readonly<{ view: BoardView | null; doc: BoardDoc }>) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    if (view && ref.current) drawBoard(view, doc, ref.current, 2);
+    if (!view) return;
+    let current = true;
+    const off = document.createElement("canvas");
+    void drawBoard(view.exportSource(), off, 2).then(() => {
+      const target = ref.current;
+      if (!current || !target) return;
+      target.width = off.width;
+      target.height = off.height;
+      target.getContext("2d")!.drawImage(off, 0, 0);
+    });
+    return () => {
+      current = false;
+    };
   }, [view, doc]);
   return (
     <span className="share-thumb-frame" aria-hidden="true">
@@ -108,7 +121,7 @@ function MenuButton({ label, buttonLabel, className, items, menuClass = "", chil
 }
 
 /** The share popover of the open board, anchored to its Compartir button. */
-export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, onClose, onToast, onOpenConnections, onRename }: Readonly<Props>) {
+export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, onClose, onToast, onRename, onExportImage }: Readonly<Props>) {
   const titleId = useId();
   const tabsId = useId();
   const state = useSyncExternalStore(sharing.subscribe, sharing.get);
@@ -121,7 +134,6 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
   const [pending, setPending] = useState<Principal[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<Problem | null>(null);
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [devEmail, setDevEmail] = useState("duena@example.com");
   const [devName, setDevName] = useState("Dueña de prueba");
@@ -170,7 +182,6 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
   }, [sharing, state.status]);
   useEffect(() => void loadShare(), [loadShare]);
   useEffect(() => void live.reloadConnections(), [live]);
-  useEffect(() => setRefusal(null), [liveVersion, doc]);
 
   const close = useRef(onClose);
   close.current = onClose;
@@ -202,8 +213,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
   }, [confirmUnpublish]);
 
   const screen = screenOf(state, share, doc, published, import.meta.env.DEV, elsewhere);
-  const basePlan = useMemo(() => (live.connections ? publishPlan(doc, live.connections, allow) : null), [doc, live.connections, liveVersion, allow]); // eslint-disable-line react-hooks/exhaustive-deps
-  const plan = basePlan && refusal ? withServerProblem(basePlan, refusal) : basePlan;
+  const plan = useMemo(() => (live.connections ? publishPlan(doc, live.connections, allow) : null), [doc, live.connections, liveVersion, allow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (what: Busy, fn: () => Promise<void>) => {
     setBusy(what);
@@ -226,7 +236,6 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
   const publish = async () => {
     setBusy("publish");
     setError(null);
-    setRefusal(null);
     try {
       await live.reloadConnections();
       const fresh = publishPlan(doc, live.connections ?? [], allow);
@@ -240,7 +249,8 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
         shareId: share?.id ?? null,
         access: first ? access : null,
         invites: first ? invitees(pending) : null,
-        thumbnail: () => (view ? renderThumbnail(view, doc) : Promise.resolve(null)),
+        thumbnail: () => (view ? renderThumbnail(view.exportSource()) : Promise.resolve(null)),
+        data: () => boardData(doc, (q) => live.read(q)),
       });
       setShare(next);
       setPublished(doc);
@@ -252,8 +262,6 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       if (e instanceof ShareError && e.code === "already_shared") {
         await loadShare();
         if (!e.details?.organization) setError({ text: "Esta pizarra ya estaba publicada. Revisa la publicación y actualízala.", link: null });
-      } else if (e instanceof ShareError && basePlan && withServerProblem(basePlan, e) !== basePlan) {
-        setRefusal({ code: e.code, message: e.message, details: e.details });
       } else setError(problemOf(e, org));
     } finally {
       setBusy(null);
@@ -305,10 +313,9 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       onToast("La pizarra ya no está compartida");
     });
 
-  const exportAs = (kind: "trama" | "png") =>
+  const exportFile = () =>
     run("export", async () => {
-      const blob = kind === "trama" ? boardFile(doc) : await boardPng(view!, doc);
-      const saved = await saveExport(blob, exportName(doc.title, kind), kind === "trama" ? { name: "Pizarra de Trama", ext: "trama" } : { name: "Imagen PNG", ext: "png" });
+      const saved = await saveFile(new TextEncoder().encode(JSON.stringify(doc)), fileName(doc.title, "trama"), "trama");
       if (saved) onToast("Pizarra exportada");
     });
 
@@ -340,7 +347,6 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
         onRemove={remove}
         onAccess={changeAccess}
         onError={setError}
-        onOpenConnections={onOpenConnections}
         onConfirmUnpublish={setConfirmUnpublish}
         onUnpublish={() => void unpublish()}
         onPublish={() => void publish()}
@@ -358,7 +364,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       />
     );
 
-  const exportBody = <ExportList busy={busy} view={view} error={tab === "export" ? error : null} onExport={(kind) => void exportAs(kind)} />;
+  const exportBody = <ExportList busy={busy} view={view} error={tab === "export" ? error : null} onFile={() => void exportFile()} onImage={onExportImage} />;
 
   return (
     <FloatingPortal>
@@ -503,7 +509,6 @@ interface ShareFormProps {
   onRemove: (p: Principal) => void;
   onAccess: (a: GeneralAccess) => void;
   onError: (p: Problem | null) => void;
-  onOpenConnections: () => void;
   onConfirmUnpublish: (v: boolean) => void;
   onUnpublish: () => void;
   onPublish: () => void;
@@ -537,7 +542,7 @@ function ShareForm(p: Readonly<ShareFormProps>) {
         <AccessPicker value={p.access} org={p.org} onChange={p.onAccess} />
       </section>
       {plan && (!published || p.changed || blocked) && (
-        <PublishLine plan={plan} blocked={blocked} onOpenConnections={p.onOpenConnections} />
+        <PublishLine plan={plan} blocked={blocked} />
       )}
       {p.error && <ProblemLine problem={p.error} />}
       <ShareFoot {...p} blocked={blocked} />
@@ -565,7 +570,7 @@ function PersonRow({ person, onRemove }: Readonly<{ person: Principal; onRemove:
   );
 }
 
-function ShareFoot({ published, busy, changed, blocked, confirmUnpublish, access, people, org, onConfirmUnpublish, onUnpublish, onPublish, onCopy }: Readonly<ShareFormProps & { blocked: ReturnType<typeof firstProblem> | null }>) {
+function ShareFoot({ published, busy, changed, blocked, confirmUnpublish, access, people, org, onConfirmUnpublish, onUnpublish, onPublish, onCopy }: Readonly<ShareFormProps & { blocked: PlanProblem | null }>) {
   if (confirmUnpublish && published) {
     return (
       <div className="share-foot">
@@ -600,11 +605,11 @@ function ShareFoot({ published, busy, changed, blocked, confirmUnpublish, access
   );
 }
 
-function ExportList({ busy, view, error, onExport }: Readonly<{ busy: Busy; view: BoardView | null; error: Problem | null; onExport: (kind: "trama" | "png") => void }>) {
+function ExportList({ busy, view, error, onFile, onImage }: Readonly<{ busy: Busy; view: BoardView | null; error: Problem | null; onFile: () => void; onImage: () => void }>) {
   return (
     <ul className="share-exports">
       <li>
-        <button type="button" className="share-export" disabled={busy === "export"} onClick={() => onExport("trama")}>
+        <button type="button" className="share-export" disabled={busy === "export"} onClick={onFile}>
           <span className="share-export-icon"><FileIcon /></span>
           <span className="share-person">
             <span>Archivo de Trama (.trama)</span>
@@ -613,11 +618,11 @@ function ExportList({ busy, view, error, onExport }: Readonly<{ busy: Busy; view
         </button>
       </li>
       <li>
-        <button type="button" className="share-export" disabled={busy === "export" || !view} onClick={() => onExport("png")}>
+        <button type="button" className="share-export" disabled={busy === "export" || !view} onClick={onImage}>
           <span className="share-export-icon"><ImageIcon /></span>
           <span className="share-person">
-            <span>Imagen (PNG)</span>
-            <span className="share-muted">Un dibujo de la pizarra, sin el fondo de los mapas.</span>
+            <span>Imagen (PNG o SVG)…</span>
+            <span className="share-muted">La pizarra, una selección o un nodo, en alta resolución.</span>
           </span>
         </button>
       </li>
@@ -702,12 +707,11 @@ function AccessPicker({ value, org, onChange }: Readonly<{ value: GeneralAccess;
   );
 }
 
-function PublishLine({ plan, blocked, onOpenConnections }: Readonly<{ plan: PublishPlan; blocked: ReturnType<typeof firstProblem>; onOpenConnections: () => void }>) {
+function PublishLine({ plan, blocked }: Readonly<{ plan: PublishPlan; blocked: PlanProblem | null }>) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const images = plan.images.length;
-  const problems = plan.connections.filter((c) => c.problem).length + plan.board.length;
-  const hasDetails = plan.connections.length > 0 || images > 0 || problems > 1;
+  const hasDetails = plan.connections.length > 0 || images > 0 || plan.board.length > 1;
   return (
     <div className="share-line">
       <div className="share-line-row">
@@ -716,7 +720,6 @@ function PublishLine({ plan, blocked, onOpenConnections }: Readonly<{ plan: Publ
         ) : (
           <span className="share-muted">{publishLine(plan)}</span>
         )}
-        {blocked?.connection && <button type="button" className="link" onClick={onOpenConnections}>Abrir Conexiones</button>}
         {hasDetails && (
           <button type="button" className="link" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((o) => !o)}>
             Detalles
@@ -730,12 +733,11 @@ function PublishLine({ plan, blocked, onOpenConnections }: Readonly<{ plan: Publ
               <ServiceMark type={c.type} size={18} />
               <span className="share-person">
                 <span>{c.name}</span>
-                <span className="share-muted">{c.credential ? `Credencial «${c.credential.name}» · ${credentialKindLabel(c.credential.kind)}` : "Sin credencial"}</span>
-                {c.problem && c.problem.reason !== blocked?.reason && <span className="share-problem">{c.problem.reason} {c.problem.fix}</span>}
+                <span className="share-muted">{connectionLine(c)}</span>
               </span>
             </li>
           ))}
-          {plan.board.slice(blocked && !blocked.connection ? 1 : 0).map((p) => (
+          {plan.board.slice(1).map((p) => (
             <li key={p.reason}><span className="share-problem">{p.reason} {p.fix}</span></li>
           ))}
           {images > 0 && <li><span className="share-muted">{images === 1 ? "1 imagen de notas" : `${images} imágenes de notas`}</span></li>}

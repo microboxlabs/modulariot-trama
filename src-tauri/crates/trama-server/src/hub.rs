@@ -195,6 +195,15 @@ impl Hub {
         let _ = room.tx.send(Event::Version(version));
     }
 
+    /// States from outside the poller: rows the owner's desktop sent.
+    pub fn send(&self, share: &str, updates: Vec<Update>) {
+        if let Some(room) = self.rooms().get(share) {
+            for u in updates {
+                let _ = room.tx.send(Event::Update(Box::new(u)));
+            }
+        }
+    }
+
     pub fn recheck(&self, share: &str) {
         if let Some(room) = self.rooms().get(share) {
             let _ = room.tx.send(Event::Recheck);

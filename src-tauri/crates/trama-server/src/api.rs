@@ -8,6 +8,7 @@ use crate::hub::{Event, LivePlan, ACTOR};
 use crate::ids::{is_share_id, random_id};
 use crate::platform::Plan as OrgPlan;
 use crate::publish::{self, Plan, PublishRequest};
+use crate::readings;
 use crate::App;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -28,7 +29,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 use trama_board::document;
-use trama_board::live::{has_key, with_value, Failure, Update};
+use trama_board::live::{has_key, with_value, Failure, Reading, Update};
 
 pub type S = State<Arc<App>>;
 
@@ -233,6 +234,9 @@ fn detail(app: &App, s: &Share) -> ApiResult<Value> {
         connections.extend(connection_summary(app, &s.owner_scope, id, vec![s.id.clone()])?);
     }
     let versions: Vec<Value> = app.db.versions(&s.id)?.into_iter().map(|(n, at)| json!({ "version": n, "createdAt": at })).collect();
+    let board = document::check(&serde_json::from_str::<Value>(&v.document).map_err(ApiError::internal)?).map_err(|e| ApiError::internal(e.message))?;
+    let run = readings::server_run(&board, &v.connections);
+    let desktop: Vec<&String> = board.queries.keys().filter(|k| !run.contains(*k)).collect();
     Ok(json!({
         "id": s.id,
         "url": app.config.share_url(&s.id),
@@ -246,6 +250,7 @@ fn detail(app: &App, s: &Share) -> ApiResult<Value> {
         "invites": invites(app, &s.id)?,
         "thumbnailUrl": thumbnail_url(s, &v),
         "connections": connections,
+        "desktopQueries": desktop,
         "versions": versions,
     }))
 }
@@ -363,25 +368,29 @@ pub async fn put_asset(State(app): S, Path(name): Path<String>, headers: HeaderM
 
 // ---- publish
 
-fn apply(app: &App, scope: &str, title: &str, plan: &Plan) -> ApiResult<()> {
+/// Stores the connections and credentials the server runs. A connection this owner already published with
+/// another type stays out, and its queries show the desktop's rows; returns the ids stored.
+fn apply(app: &App, scope: &str, title: &str, plan: &Plan) -> ApiResult<BTreeSet<String>> {
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let actor = Actor::agent(ACTOR, Some(title.to_string()));
     // Shared boards already polling a connection keep the interval of its type. The lock keeps another publish from storing between the check and the writes.
     let _held = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut kept = BTreeSet::new();
     for (id, body) in &plan.connections {
         let stored = app.store.get_datasource(scope, id).map_err(ApiError::internal)?;
         let kind = body.get("type").and_then(Value::as_str);
-        if stored.is_some_and(|d| Some(d.kind.as_str()) != kind) {
-            return Err(ApiError::new("invalid_connection", "La conexión ya está publicada con otro tipo. Crea una conexión nueva para este tipo.").with("connectionId", id));
+        if stored.is_none_or(|d| Some(d.kind.as_str()) == kind) {
+            kept.insert(id.clone());
         }
     }
-    for (reference, body) in &plan.credentials {
-        app.store.put_credential(scope, reference, body, &actor).map_err(|e| ApiError::new("invalid_credential", e.message).with("credentialRef", reference))?;
+    let refs: BTreeSet<&str> = plan.connections.iter().filter(|(id, _)| kept.contains(id)).filter_map(|(_, b)| b.get("credentialRef").and_then(Value::as_str)).collect();
+    for (reference, body) in plan.credentials.iter().filter(|(r, _)| refs.contains(r.as_str())) {
+        app.store.put_credential(scope, reference, body, &actor).map_err(|e| ApiError::internal(e.message))?;
     }
-    for (id, body) in &plan.connections {
-        app.store.put_datasource(scope, id, body, &actor).map_err(|e| ApiError::new("invalid_connection", e.message).with("connectionId", id))?;
+    for (id, body) in plan.connections.iter().filter(|(id, _)| kept.contains(id)) {
+        app.store.put_datasource(scope, id, body, &actor).map_err(|e| ApiError::internal(e.message))?;
     }
-    Ok(())
+    Ok(kept)
 }
 
 fn missing_assets(app: &App, scope: &str, plan: &Plan) -> ApiResult<()> {
@@ -397,7 +406,7 @@ fn missing_assets(app: &App, scope: &str, plan: &Plan) -> ApiResult<()> {
     Ok(())
 }
 
-fn version_of(app: &App, share: &str, number: i64, plan: &Plan) -> ApiResult<Version> {
+fn version_of(app: &App, share: &str, number: i64, plan: &Plan, connections: BTreeSet<String>) -> ApiResult<Version> {
     let thumbnail_key = match &plan.thumbnail {
         Some((bytes, ext)) => {
             let key = thumbnail_key(share, number, ext);
@@ -406,8 +415,6 @@ fn version_of(app: &App, share: &str, number: i64, plan: &Plan) -> ApiResult<Ver
         }
         None => None,
     };
-    let mut connections: BTreeSet<String> = plan.board.connection_ids.clone();
-    connections.extend(plan.connections.iter().map(|(id, _)| id.clone()));
     Ok(Version {
         version: number,
         document: plan.document.clone(),
@@ -418,8 +425,15 @@ fn version_of(app: &App, share: &str, number: i64, plan: &Plan) -> ApiResult<Ver
     })
 }
 
-fn live_plan(scope: &str, title: &str, version: i64, board: &document::Board) -> LivePlan {
-    LivePlan { version, scope: scope.into(), title: title.into(), queries: board.queries.iter().map(|(k, q)| (k.clone(), q.clone())).collect() }
+fn live_plan(scope: &str, title: &str, version: &Version, board: &document::Board) -> LivePlan {
+    let run = readings::server_run(board, &version.connections);
+    LivePlan { version: version.version, scope: scope.into(), title: title.into(), queries: board.queries.iter().filter(|(k, _)| run.contains(*k)).map(|(k, q)| (k.clone(), q.clone())).collect() }
+}
+
+fn store_readings(app: &App, share: &str, plan: &Plan) -> ApiResult<()> {
+    let rows: Vec<(&str, &str)> = plan.data.iter().map(|(id, _, text)| (id.as_str(), text.as_str())).collect();
+    app.db.replace_readings(share, &rows)?;
+    Ok(())
 }
 
 /// Removes connections, credentials and images of `scope` that no kept version uses.
@@ -507,7 +521,7 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         return Err(invited_readers_limit(org_plan.as_ref().unwrap(), invites.limit.unwrap()));
     }
     missing_assets(&app, &scope, &plan)?;
-    apply(&app, &scope, &plan.board.title, &plan)?;
+    let kept = apply(&app, &scope, &plan.board.title, &plan)?;
     let id = random_id();
     let share = Share {
         id: id.clone(),
@@ -523,7 +537,7 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         created_at: at.clone(),
         updated_at: at.clone(),
     };
-    let version = version_of(&app, &id, 1, &plan)?;
+    let version = version_of(&app, &id, 1, &plan, kept)?;
     let refused = match app.db.create(&share, &version, share_limit, (!invited.is_empty()).then_some(&invites))? {
         CreateShare::Created => None,
         CreateShare::ShareLimit => Some(shared_boards_limit(org_plan.as_ref().unwrap(), share_limit.unwrap())),
@@ -536,6 +550,7 @@ pub async fn create_share(State(app): S, headers: HeaderMap, raw: Result<Bytes, 
         collect_garbage(&app, &share.owner_scope)?;
         return Err(error);
     }
+    store_readings(&app, &id, &plan)?;
     audit(&app, &id, Some(&who), "publish", Some(json!({ "version": 1, "connections": version.connections, "access": share.access })));
     if !invited.is_empty() {
         audit(&app, &id, Some(&who), "invite", Some(invited.audit()));
@@ -555,17 +570,40 @@ pub async fn publish_version(State(app): S, Path(id): Path<String>, headers: Hea
         return Err(ApiError::invalid("La pizarra no corresponde a este enlace."));
     }
     missing_assets(&app, &share.owner_scope, &plan)?;
-    apply(&app, &share.owner_scope, &plan.board.title, &plan)?;
+    let kept = apply(&app, &share.owner_scope, &plan.board.title, &plan)?;
     let number = share.version + 1;
-    let version = version_of(&app, &id, number, &plan)?;
+    let version = version_of(&app, &id, number, &plan, kept)?;
     let removed = app.db.add_version(&id, &plan.board.title, &who.name, &version, app.config.keep_versions)?;
     for key in removed.thumbnails {
         app.blobs.delete(&key)?;
     }
+    store_readings(&app, &id, &plan)?;
     collect_garbage(&app, &share.owner_scope)?;
-    app.hub.publish(&id, live_plan(&share.owner_scope, &plan.board.title, number, &plan.board));
+    app.hub.publish(&id, live_plan(&share.owner_scope, &plan.board.title, &version, &plan.board));
     audit(&app, &id, Some(&who), "republish", Some(json!({ "version": number, "connections": version.connections })));
     Ok((StatusCode::CREATED, Json(detail(&app, &share_or_404(&app, &id)?)?)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DataRequest {
+    data: std::collections::BTreeMap<String, Reading>,
+}
+
+/// New rows of the queries whose data the desktop sends. Rows of other queries are ignored; viewers get the rest at once.
+pub async fn put_data(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
+    let (_, share) = owned(&app, &headers, &id).await?;
+    app.pushes.check_key(&id).map_err(|_| ApiError::new("rate_limited", "Los datos se envían a lo más cada 5 segundos."))?;
+    let req: DataRequest = body(raw)?;
+    let (v, board, _) = current(&app, &share)?;
+    let run = readings::server_run(&board, &v.connections);
+    let data = readings::check(req.data, |q| board.queries.contains_key(q) && !run.contains(q))?;
+    let rows: Vec<(&str, &str)> = data.iter().map(|(q, _, text)| (q.as_str(), text.as_str())).collect();
+    app.db.put_readings(&id, &rows)?;
+    let stored: Vec<&String> = data.iter().map(|(q, _, _)| q).collect();
+    let answer = json!({ "stored": stored });
+    app.hub.send(&id, data.into_iter().filter_map(|(q, r, _)| readings::update(&board, &q, Some(r))).collect());
+    Ok(Json(answer))
 }
 
 pub async fn unpublish(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<StatusCode> {
@@ -845,7 +883,8 @@ const VIEWER_QUERY_FIELDS: [&str; 4] = ["kind", "title", "refresh", "paused"];
 
 /// The document without what only the server needs to run it: statements, paths,
 /// parameter values and connection ids. `connectionId` is empty and `parameters` an empty list.
-pub fn viewer_board(doc: &Value) -> Value {
+/// A map keeps its detail lookup only when the server runs both its rows and the lookup.
+pub fn viewer_board(doc: &Value, board: &document::Board, run: &BTreeSet<String>) -> Value {
     let mut out = doc.clone();
     if let Some(queries) = out.get_mut("queries").and_then(Value::as_object_mut) {
         for q in queries.values_mut() {
@@ -856,13 +895,46 @@ pub fn viewer_board(doc: &Value) -> Value {
             *q = Value::Object(kept);
         }
     }
+    if let Some(nodes) = out.get_mut("nodes").and_then(Value::as_object_mut) {
+        for (id, n) in nodes.iter_mut() {
+            let runs = board.lookups.get(id).is_some_and(|l| run.contains(&l.source) && run.contains(&l.query));
+            if !runs {
+                if let Some(detail) = n.pointer_mut("/view/spec/detail").and_then(Value::as_object_mut) {
+                    detail.remove("lookup");
+                }
+            }
+        }
+    }
     out
+}
+
+/// What a viewer receives on joining or after a new version: for queries the server runs, the stored rows
+/// while it has not read them yet and then its state; for the others, the rows the desktop sent.
+fn states(app: &App, share: &str, board: &document::Board, v: &Version, live: &[Update]) -> ApiResult<Vec<Update>> {
+    let mut stored: std::collections::BTreeMap<String, Reading> = app.db.readings(share)?.into_iter().filter_map(|(id, text)| serde_json::from_str(&text).ok().map(|r| (id, r))).collect();
+    let run = readings::server_run(board, &v.connections);
+    let mut out = Vec::new();
+    for id in board.queries.keys() {
+        if !run.contains(id) {
+            out.extend(readings::update(board, id, stored.remove(id)));
+            continue;
+        }
+        let state = live.iter().find(|u| u.key == *id);
+        if state.is_none_or(|u| u.reading_at.is_none()) {
+            if let Some(r) = stored.remove(id) {
+                out.extend(readings::update(board, id, Some(r)));
+            }
+        }
+        out.extend(state.cloned());
+    }
+    Ok(out)
 }
 
 pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let share = share_or_404(&app, &id)?;
     let (who, role) = viewer(&app, &headers, &share).await?;
     let (v, board, doc) = current(&app, &share)?;
+    let run = readings::server_run(&board, &v.connections);
     if let Some(w) = &who {
         seen(&app, w);
     }
@@ -876,7 +948,7 @@ pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> 
         "updatedAt": share.updated_at,
         "access": share.access,
         "role": role,
-        "board": viewer_board(&doc),
+        "board": viewer_board(&doc, &board, &run),
         "mapboxToken": mapbox,
         "thumbnailUrl": thumbnail_url(&share, &v),
     })))
@@ -1003,6 +1075,13 @@ fn updates(list: Vec<Update>) -> impl Iterator<Item = SseEvent> {
 }
 
 impl Feed {
+    /// The state of every query of the share's current version.
+    fn resync(&self) -> Vec<Update> {
+        let found = self.app.db.share(&self.share).ok().flatten().and_then(|s| current(&self.app, &s).ok());
+        let Some((v, board, _)) = found else { return Vec::new() };
+        states(&self.app, &self.share, &board, &v, &self.app.hub.resync(&self.share)).unwrap_or_default()
+    }
+
     fn finish(&mut self, name: &str, data: Value) {
         self.pending.push_back(sse(name, &data));
         self.done = true;
@@ -1065,11 +1144,15 @@ impl Feed {
                     Ok(Event::Version(v)) => {
                         self.viewer.version = v;
                         self.pending.push_back(sse("version", &json!({ "version": v })));
-                        self.pending.extend(updates(self.app.hub.resync(&self.share)));
+                        let all = self.resync();
+                        self.pending.extend(updates(all));
                     }
                     Ok(Event::Recheck) => self.recheck_now().await,
                     Ok(Event::Revoked(reason)) => self.finish("revoked", json!({ "reason": reason })),
-                    Err(RecvError::Lagged(_)) => self.pending.extend(updates(self.app.hub.resync(&self.share))),
+                    Err(RecvError::Lagged(_)) => {
+                        let all = self.resync();
+                        self.pending.extend(updates(all));
+                    }
                     Err(RecvError::Closed) => self.done = true,
                 },
             }
@@ -1087,12 +1170,12 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
         }
         None => viewer(&app, &headers, &share).await?,
     };
-    let (_, board, _) = current(&app, &share)?;
-    let viewer = app.hub.join(&id, live_plan(&share.owner_scope, &share.title, share.version, &board));
+    let (v, board, _) = current(&app, &share)?;
+    let viewer = app.hub.join(&id, live_plan(&share.owner_scope, &share.title, &v, &board));
     let deadline = who.as_ref().map(|w| tokio::time::Instant::now() + Duration::from_secs(w.seconds_left()));
     let mut pending = VecDeque::new();
     pending.push_back(sse("ready", &json!({ "id": id, "version": viewer.version, "role": role, "queries": viewer.keys })));
-    pending.extend(updates(viewer.snapshot.clone()));
+    pending.extend(updates(states(&app, &id, &board, &v, &viewer.snapshot)?));
     let recheck = match (app.tenancy.recheck_every(), &who) {
         (Some(every), Some(_)) => {
             let mut i = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
@@ -1128,8 +1211,9 @@ pub async fn lookup(State(app): S, Path(id): Path<String>, headers: HeaderMap, r
     }
     let viewer_key = format!("{id}:{}", who.as_ref().map_or_else(|| "publico".to_string(), Identity::scope));
     app.lookups.check_key(&viewer_key).map_err(|_| ApiError::new("rate_limited", "Demasiadas consultas de detalle; espera un momento."))?;
-    let (_, board, _) = current(&app, &share)?;
-    let plan = board.lookups.get(&req.node).ok_or_else(ApiError::not_found)?;
+    let (v, board, _) = current(&app, &share)?;
+    let run = readings::server_run(&board, &v.connections);
+    let plan = board.lookups.get(&req.node).filter(|l| run.contains(&l.source) && run.contains(&l.query)).ok_or_else(ApiError::not_found)?;
     let not_live = || ApiError::new("not_live", "El mapa todavía no tiene lecturas; vuelve a intentarlo en un momento.");
     let reading = app.hub.latest(&id, share.version, &plan.source).ok_or_else(not_live)?;
     if !has_key(&reading, &plan.key, &req.key) {

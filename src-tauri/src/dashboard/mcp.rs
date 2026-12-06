@@ -26,7 +26,7 @@ pub const TOOLS: [&str; 10] = [
 pub const RUN_ROWS: usize = 50;
 pub const MAX_RUN_ROWS: usize = 500;
 
-const ADD_SECRET: &str = "The connection waits for its credential. Ask the person to open Trama › Conexiones and pick or create one there; never ask them to paste a secret in this chat.";
+const ADD_SECRET: &str = "The connection waits for its credential. Call connection_open with its id so the person types it in the form it opens; never ask them to paste a secret in this chat.";
 
 pub fn handles(tool: &str) -> bool {
     TOOLS.contains(&tool)

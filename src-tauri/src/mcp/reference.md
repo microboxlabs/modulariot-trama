@@ -4,6 +4,8 @@ Trama is a desktop app with an infinite board (canvas). The person watches the b
 
 ## Workflow
 
+When the person asks a question about their data or their operation, or starts a new subject, call `discovery_guide` first: it gives the rules of the conversation, the plan board and a method per domain.
+
 1. `board_list` to see the project open in Trama and its boards, or `board_create` to start a new one (it opens in the window).
 2. `board_open` to show an existing board in the window before you edit it.
 3. `board_get` to read the board and its `revision`.
@@ -16,6 +18,24 @@ The person sees your cursor on the board: it moves to each node you read or chan
 `board_share_status` tells whether a board is shared, with its link, general access, number of invitations and published version. Publishing, changing access and unsharing reach other people, so only the person does them, from the Compartir button in Trama; you cannot.
 
 Use `board_delete` only when the person asks to delete a whole board. Pass its ID and the `revision` from `board_get` as `ifMatch`. Deletion is permanent and updates the sidebar. Use `board_patch` to remove individual notes.
+
+## Exports and stories
+
+Exports draw what readers see: notes and views, never query or filter nodes or their edges. Files go to `exportaciones/` in the project folder; a taken name gets " (2)". Tools return the absolute path.
+
+- `board_export`: an image of a board, one node or some nodes (`nodeIds`). `png` at `scale` 1, 2 or 4 (default 2) or `dpi` 150 or 300; `svg` keeps text as text. Colours follow the app's theme. Views show the rows this computer last read; for a board that is not open, `problems` says when some have none.
+- `story_get`, then `story_export`: a document of what the analysis found, as `slides`, `page` or `report`. Documents are always light. `report` writes the print-ready HTML; the person prints it to PDF from a browser, or uses Exportar > Informe PDF in Trama.
+
+Write the story yourself from the person's question, the findings, their evidence and their limits:
+
+1. Call `story_get` and start from its JSON.
+2. `title`: the main finding as a sentence, not the board's name. `question`: the person's question, one sentence.
+3. One idea per section. A `finding` has a `heading` that states it, a short `body`, `evidence` (what supports it) and `limits` (what it does not show).
+4. Figures: pick the views that prove each finding by node id from `board_get`; one view per figure, with a `caption` that says what to look at.
+5. End with `decisions`, `limits` and `next` when the board has them.
+6. Call `story_export`. Fix any `invalid_story` error at the field it names.
+
+Each file is one self-contained HTML file with no network requests. When you have your own tool to publish a page or an artifact, you may offer to publish the file with it. Ask before you publish: the file leaves the person's computer. Trama itself publishes nothing.
 
 ## Document
 
@@ -220,7 +240,7 @@ Steps:
 2. One `board_patch`: `add_query` (with a `ref`), `add_node` with `kind: "query"` and that `queryId`, `add_node` with `kind: "live"` and a `view`, and `add_edge` from the query node to the live node.
 3. `live_node_read` on the query node or a live node: the query, a one-line `summary` of what the view shows (top items, totals, states), `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
 
-States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
+States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value. `paging` (`modulariot` only) reads every page of a paged answer in one run; see the ModularIoT reference.
 
@@ -283,8 +303,9 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
 - `connection_list` shows `status`: `active`, `untested`, `failing` (see `lastError.stage`: `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `config`, `credential`) or `missing_credential`.
 - Each database connection has its own pool of connections. `settings` may set `poolMaxConnections` (1 to 16, default 2: also how many board queries run at once on it; the others wait as `queued`), `poolAcquireSeconds` (1 to 120, default 10), `poolIdleSeconds` (10 to 3600, default 60) and `poolLifetimeSeconds` (60 to 86400, default 1800). Keep the defaults unless the person asks. `connection_list` shows `pool`: `inUse`, `idle`, `max`, `waiting`.
-- `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, tell the person to open Trama › Conexiones and pick or create it there.
+- `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, call `connection_open` so the person types it in the form it opens.
 - `connection_test` checks the connection with its stored credential.
+- `connection_open` shows the Connections window in Trama on one connection. `focus: "credential"` (the default when the connection has no credential) opens its credential form with the first field focused and the type's credential kind chosen; `"details"` shows the connection. It returns `opened`, `hasCredential`, `status` and, for the form, `credentialKind`. A connection from the platform or of another origin opens on its details. Unknown ids answer `connection_not_found`. Call it instead of describing where the person should click.
 - A `map` view with a `basemap` other than `esquematico` needs a `MAPBOX` connection in `connection_list`. Without one it draws the schematic map and asks the person for the token. The token never reaches you.
 
 ## Operations
@@ -329,7 +350,9 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `board_not_found` | No board has that id. | Call `board_list`. |
 | `revision_conflict` | The board changed since your `revision`. `currentRevision` is included. | `board_get`, re-plan, retry. |
 | `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index (for example `unknown_connection`, `kind_mismatch`, `multiple_statements`, `missing_parameter`, `invalid_spec`, `query_in_use`, `query_without_node`, `plan_limit` for an `everySeconds` below the plan's minimum). | Fix those operations and resend the whole patch. |
-| `node_not_found` | `live_node_read` got an id that is not a query or live node of that board. | Call `board_get`. |
+| `node_not_found` | `live_node_read` got an id that is not a query or live node of that board, or an export names a node the board does not have. | Call `board_get`. |
+| `nothing_to_export` | The board or the chosen nodes have no notes or views to draw. | Export other nodes, or add views first. |
+| `invalid_story` | The story does not match its schema; `message` names each field. | Fix those fields and call `story_export` again. |
 | `invalid_arguments` | The arguments do not match the tool schema. | Fix the arguments. |
 | `timeout` | The window did not answer in time. | Retry once. |
 | `connection_not_found` | No connection has that id. | Call `connection_list`. |
@@ -338,7 +361,7 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `not_found` | No connection or operation has that id. | Call `connection_list` or `operation_list`. |
 | `inactive` | The connection or operation is switched off. | Tell the person. |
 | `not_supported` | The connection type cannot run this operation kind here (`SQL` on PostgREST, `HTTP_GET` on a database). | Use the type's operation kind. |
-| `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Ask the person to fix it in Trama › Conexiones. |
+| `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Call `connection_open` on the connection so the person fixes it. |
 | `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text, `position` (PostgreSQL) the 1-based character in the statement where it failed. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
 | `limit_exceeded` | The answer passed a time, row, size or column limit, or a BigQuery run would bill more than the connection's cap. | Narrow the operation with parameters or a `select` const. |
 | `busy` | 8 operations are already running, every connection of the pool stayed in use, or BigQuery refused the run for a quota or rate limit. | Retry in a moment, or raise `poolMaxConnections` if the person agrees. |

@@ -12,13 +12,20 @@ import "./connections.css";
 
 export { PlugIcon };
 
+/** A connection to show when the dialog opens, from an AI app's `connection_open`; `seq` tells a repeat from the same one. */
+export interface ConnectionTarget {
+  id: string;
+  focus: "credential" | "details";
+  seq: number;
+}
+
 type Tab = "connections" | "credentials";
 type View =
   | { kind: "list" }
   | { kind: "gallery" }
   | { kind: "new"; type: TypeId }
   | { kind: "connection"; id: string }
-  | { kind: "edit"; id: string }
+  | { kind: "edit"; id: string; credential?: boolean }
   | { kind: "credential-gallery" }
   | { kind: "new-credential"; credential: CredentialKind }
   | { kind: "credential"; ref: string }
@@ -343,6 +350,7 @@ function ConnectionBody({ view, connection, credentials, nav, onSignIn }: Readon
         type={typeOf(connection.type)}
         existing={connection}
         credentials={credentials}
+        focusCredential={view.credential}
         onDone={() => {
           reload();
           open({ kind: "connection", id: connection.id });
@@ -366,7 +374,7 @@ function ConnectionBody({ view, connection, credentials, nav, onSignIn }: Readon
   );
 }
 
-export function Connections({ onSignIn }: Readonly<{ onSignIn?: () => void }> = {}) {
+export function Connections({ onSignIn, target }: Readonly<{ onSignIn?: () => void; target?: ConnectionTarget | null }> = {}) {
   const server = localServer();
   const [tab, setTab] = useState<Tab>("connections");
   const [view, setView] = useState<View>({ kind: "list" });
@@ -386,8 +394,18 @@ export function Connections({ onSignIn }: Readonly<{ onSignIn?: () => void }> = 
     }, (e) => setError(message(e)));
   }, [server]);
   useEffect(reload, [reload]);
+  useEffect(() => {
+    if (!target) return;
+    setTab("connections");
+    setQuery("");
+    setConnections(null);
+    setView(target.focus === "credential" ? { kind: "edit", id: target.id, credential: true } : { kind: "connection", id: target.id });
+    reload();
+  }, [target, reload]);
 
   const picking = view.kind === "gallery" || view.kind === "credential-gallery";
+  const showsRecord = view.kind === "connection" || view.kind === "edit" || view.kind === "credential" || view.kind === "edit-credential";
+  const waiting = showsRecord && connections === null;
   const items: GalleryItem[] = view.kind === "credential-gallery" ? KIND_ITEMS : TYPE_ITEMS;
 
   const go = (next: View) => {
@@ -506,9 +524,11 @@ export function Connections({ onSignIn }: Readonly<{ onSignIn?: () => void }> = 
           </button>
         </div>
       )}
-      {view.kind === "list" ? (
+      {view.kind === "list" && (
         <ConnectionList error={error} reload={reload} connections={connections} tab={tab} query={query} shownConnections={shownConnections} shownCredentials={shownCredentials} go={go} />
-      ) : (
+      )}
+      {waiting && <p className="ai-muted">{error ?? "Abriendo conexiones…"}</p>}
+      {view.kind !== "list" && !waiting && (
         <div className={picking ? "conn-view gallery" : "conn-view"} key={view.kind}>
           {body}
         </div>

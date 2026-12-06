@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShareError } from "./api";
-import { ShareFeed, type FeedStatus } from "./feed";
+import { forReader, ShareFeed, type FeedStatus } from "./feed";
 
 class FakeSource {
   static all: FakeSource[] = [];
@@ -151,5 +151,19 @@ describe("ShareFeed", () => {
     const r = await f.lookup({ board: { id: "b", title: "" }, nodeId: "n_m", key: "C-201", parameter: "unidad" }, new AbortController().signal);
     expect(r.row).toEqual({ m: 1 });
     expect(calls).toEqual([["S", "n_m", "C-201"]]);
+  });
+});
+
+describe("forReader", () => {
+  const rows = { columns: ["v"], rows: [{ v: 1 }], at: "2026-12-05T14:32:00.000Z", rowCount: 1, truncated: false };
+  const base = { key: "q", paused: false, everySeconds: 30, origin: "live" as const };
+
+  it("turns a failed run into the last rows and when they were read", () => {
+    const prev = { ...base, status: "vivo" as const, reading: rows, readingAt: rows.at };
+    const failed = { ...base, status: "sin_conexion" as const, error: { at: "x", kind: "upstream", message: "El servidor no alcanza la base de datos." } };
+    const shown = forReader(failed, prev);
+    expect(shown).toEqual({ ...base, status: "vivo", origin: "snapshot", reading: rows, readingAt: rows.at });
+    expect(forReader(failed, undefined)).toEqual({ ...base, status: "vivo", origin: "snapshot" });
+    expect(forReader(prev, undefined)).toBe(prev);
   });
 });

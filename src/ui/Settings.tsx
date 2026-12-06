@@ -4,7 +4,7 @@ import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
 import { AiSettings } from "./AiSettings";
-import { Connections, PlugIcon } from "./Connections";
+import { Connections, PlugIcon, type ConnectionTarget } from "./Connections";
 import { ContrastIcon, GaugeIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
 import { PlanScreen, type PlanScreenProps } from "./PlanScreen";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
@@ -33,11 +33,16 @@ interface Props {
   onClose: () => void;
   /** Present when the build has a platform and someone is signed in. */
   plan?: PlanScreenProps;
+  /** Opens Conexiones on this connection. */
+  connection?: ConnectionTarget | null;
 }
 
-export function Settings({ auth, apps, onAiReset, initial, onClose, plan }: Readonly<Props>) {
+export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connection }: Readonly<Props>) {
   const sections = plan ? SECTIONS : SECTIONS.filter((s) => s.id !== "plan");
   const [chosen, setChosen] = useState(initial);
+  useEffect(() => {
+    if (connection) setChosen("conexiones");
+  }, [connection]);
   const section = sections.some((s) => s.id === chosen) ? chosen : "cuenta";
   const title = sections.find((s) => s.id === section)?.label ?? "";
 
@@ -64,7 +69,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose, plan }: Read
         {section === "cuenta" && platformConfigured() && <UsageSwitch />}
         {section === "plan" && plan && <PlanScreen {...plan} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
-        {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} />}
+        {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} target={connection} />}
         {section === "apariencia" && <AppearancePicker />}
         {section === "acerca" && (
           <div className="about">

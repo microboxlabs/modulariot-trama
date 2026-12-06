@@ -31,6 +31,9 @@ const TOOL_TEXT: Record<string, string> = {
   board_snapshot: "Revisando cómo quedó",
   board_patch: "Editando",
   board_share_status: "Revisando si está compartida",
+  board_export: "Exportando una imagen",
+  story_get: "Leyendo lo encontrado",
+  story_export: "Preparando un documento",
   board_create: "Creando una pizarra",
   board_delete: "Eliminando una pizarra",
 };

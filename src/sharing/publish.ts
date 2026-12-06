@@ -1,4 +1,4 @@
-// Runs a publish: images first, then the board with its connections and credentials.
+// Runs a publish: images first, then the board with the rows this computer read and the connections the server runs.
 import type { Assets } from "../board/assets";
 import type { BoardDoc } from "../board/document";
 import { isDesktop } from "../storage/storage";
@@ -6,6 +6,7 @@ import { ShareError } from "./api";
 import type { GeneralAccess, Invitees, PublishRequest, ShareDetail } from "./contract";
 import type { PublishPlan } from "./plan";
 import type { Sharing } from "./session";
+import { fitData, type BoardData } from "./snapshot";
 
 export interface PublishInput {
   server: string;
@@ -18,6 +19,7 @@ export interface PublishInput {
   thumbnail: PublishRequest["thumbnail"];
   access: GeneralAccess | null;
   invites: Invitees | null;
+  data: BoardData;
 }
 
 /** The native failure shape of `share_publish`. */
@@ -53,6 +55,8 @@ export interface RunOptions {
   access: GeneralAccess | null;
   invites: Invitees | null;
   thumbnail: () => Promise<PublishRequest["thumbnail"]>;
+  /** The rows this computer last read. */
+  data: () => Promise<BoardData>;
 }
 
 export async function runPublish(o: RunOptions): Promise<ShareDetail> {
@@ -73,5 +77,6 @@ export async function runPublish(o: RunOptions): Promise<ShareDetail> {
     thumbnail: await o.thumbnail().catch(() => null),
     access: first ? o.access : null,
     invites,
+    data: fitData(await o.data().catch(() => ({}))),
   });
 }

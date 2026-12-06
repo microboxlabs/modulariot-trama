@@ -4,6 +4,7 @@ import { BoardStore } from "../board/store";
 import { AgentDispatcher, describe as describeStep, type AgentEdit, type AgentHost, type Reply } from "./agent";
 import { planPatch, revision } from "./patch";
 import { parsePlan } from "../platform/plan";
+import type { Connection } from "../dashboard/server";
 
 function fakeHost() {
   const disk = new Map<string, BoardDoc>();
@@ -61,6 +62,27 @@ describe("AgentDispatcher", () => {
     expect(disk.size).toBe(0);
     required = false;
     expect(code(await dispatcher.handle(call))).toBe("ok");
+  });
+
+  it("opens a connection on its credential form, or its details, and refuses unknown ids", async () => {
+    const { host } = fakeHost();
+    const opened: [string, string][] = [];
+    const pg = { id: "c1", name: "Ventas", type: "POSTGRESQL", origin: "local", credential: null, status: "missing_credential" } as unknown as Connection;
+    const withCredential = { ...pg, id: "c2", credential: { ref: "k1", name: "k", kind: "USERNAME_PASSWORD" }, status: "active" } as unknown as Connection;
+    const d = new AgentDispatcher({
+      ...host,
+      connection: async (id) => [pg, withCredential].find((c) => c.id === id) ?? null,
+      openConnection: (id, focus) => opened.push([id, focus]),
+    });
+    const call = (args: Record<string, unknown>) => d.handle({ tool: "connection_open", args, client: "claude-code" });
+    expect(ok(await call({ connectionId: "c1" }))).toEqual({ connectionId: "c1", name: "Ventas", opened: "credential", hasCredential: false, status: "missing_credential", credentialKind: "USERNAME_PASSWORD" });
+    expect(ok(await call({ connectionId: "c2" }))).toMatchObject({ opened: "details", hasCredential: true });
+    expect(ok(await call({ connectionId: "c2", focus: "credential" }))).toMatchObject({ opened: "credential" });
+    expect(opened).toEqual([["c1", "credential"], ["c2", "details"], ["c2", "credential"]]);
+    expect(code(await call({ connectionId: "nope" }))).toBe("connection_not_found");
+    expect(code(await call({ connectionId: "c1", focus: "secret" }))).toBe("invalid_arguments");
+    expect(code(await call({ connectionId: "c1", password: "x" }))).toBe("invalid_arguments");
+    expect(opened).toHaveLength(3);
   });
 
   it("reads whether a board is shared, never more", async () => {

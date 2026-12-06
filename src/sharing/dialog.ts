@@ -1,7 +1,7 @@
 // What the share dialog shows, as plain functions of its inputs.
 import type { BoardDoc } from "../board/document";
 import { ShareError } from "./api";
-import type { DirectoryEntry, GeneralAccess, Invite, Invitees, ShareDetail } from "./contract";
+import { ERRORS, type DirectoryEntry, type GeneralAccess, type Invite, type Invitees, type ShareDetail } from "./contract";
 import type { SharingState } from "./session";
 
 export interface AccessOption {
@@ -104,11 +104,23 @@ export interface Problem {
   link: string | null;
 }
 
-/** What the dialog says about a failed request. An invitee outside the organisation is invited from ModularIoT. */
+/** Server codes whose message can be parser or internal text. */
+const RAW_CODES = new Set(["invalid_request", "invalid_board", "invalid_thumbnail", "internal"]);
+/** Codes this app sets itself, with messages in Spanish. */
+const APP_CODES = ["unreachable", "unsupported", "invalid_server", "connection_missing", "connection_type_not_publishable", "credential_missing"];
+const READABLE_CODES = new Set([...Object.keys(ERRORS).filter((code) => !RAW_CODES.has(code)), ...APP_CODES]);
+
+export const SHARE_FAILED = "No se pudo publicar. Inténtalo de nuevo.";
+
+/** What the dialog says about a failed request. An invitee outside the organisation is invited from ModularIoT; a rejection with an unknown code gets a generic line and goes to the console. */
 export function problemOf(e: unknown, org: string | null): Problem {
   if (e instanceof ShareError && e.code === "invitee_not_member") {
     const name = e.details?.organization ?? org ?? "la organización";
     return { text: `No es miembro de ${name}. Invítale a la organización desde ModularIoT.`, link: e.details?.teamUrl ?? null };
+  }
+  if (e instanceof ShareError && !READABLE_CODES.has(e.code)) {
+    console.error(`Sharing request failed (${e.status} ${e.code}): ${e.message}`);
+    return { text: SHARE_FAILED, link: null };
   }
   return { text: e instanceof Error ? e.message : String(e), link: null };
 }

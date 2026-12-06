@@ -1,6 +1,6 @@
 // HTTP client of the sharing server (SHARING.md). Secrets never pass here: publishing with credentials runs natively.
 import type { BoardDoc } from "../board/document";
-import type { ApiError, DirectoryEntry, GeneralAccess, Identity, Info, Invitees, ListScope, Organization, ShareDetail, SharePage, Ticket, View } from "./contract";
+import type { ApiError, DataRequest, DirectoryEntry, GeneralAccess, Identity, Info, Invitees, ListScope, Organization, ShareDetail, SharePage, Ticket, View } from "./contract";
 
 export class ShareError extends Error {
   constructor(
@@ -38,6 +38,8 @@ export interface SharingApi {
   directory(query: string, limit?: number): Promise<DirectoryEntry[]>;
   unpublish(id: string): Promise<void>;
   putAsset(name: string, blob: Blob): Promise<void>;
+  /** New rows of the share's `desktopQueries`; returns the ids stored. */
+  putData(id: string, data: DataRequest["data"]): Promise<string[]>;
   view(id: string): Promise<View>;
   /** An image the server holds for viewers: a thumbnail URL from the API or an asset of a share. */
   image(path: string): Promise<Blob>;
@@ -98,6 +100,7 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
     putAsset: async (name, blob) => {
       await call("PUT", `/api/assets/${encodeURIComponent(name)}`, { raw: blob });
     },
+    putData: async (id, data) => (await json<{ stored: string[] }>("PUT", `/api/shares/${serverId(id)}/data`, { data })).stored,
     view: (id) => json("GET", `/api/view/${encodeURIComponent(id)}`),
     image: async (path) => {
       if (!isViewPath(root, path)) throw new ShareError(0, "invalid_request", "Ruta de imagen no válida.");

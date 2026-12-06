@@ -3,6 +3,7 @@
 import type { BoardDoc } from "../board/document";
 import type { CredentialInput, CredentialKind, DataSourceKind } from "../dashboard/server";
 import type { LiveUpdate } from "../live/client";
+import type { Reading } from "../live/data";
 
 export const GENERAL_ACCESS = ["solo_yo", "organizacion", "enlace"] as const;
 /** `enlace` is public: anyone with the URL opens the board without a session. */
@@ -40,17 +41,8 @@ export const ERRORS = {
   not_live: 409,
   body_too_large: 413,
   upload_list_mismatch: 422,
-  connection_not_listed: 422,
   connection_unused: 422,
   credential_not_listed: 422,
-  invalid_connection: 422,
-  invalid_credential: 422,
-  sqlite_not_publishable: 422,
-  platform_session_not_publishable: 422,
-  connection_type_not_publishable: 422,
-  ca_cert_not_publishable: 422,
-  private_address: 422,
-  host_unresolvable: 422,
   asset_missing: 422,
   too_many_invites: 422,
   invitee_not_member: 422,
@@ -66,6 +58,7 @@ export const LIMITS = {
   maxRequestBytes: 65_536,
   maxPublishBytes: 16_777_216,
   maxBoardBytes: 4_194_304,
+  maxDataBytes: 8_388_608,
   maxAssetBytes: 10_485_760,
   maxThumbnailBytes: 1_048_576,
   maxConnections: 50,
@@ -96,6 +89,7 @@ export const ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/api/shares/{id}", auth: "owner" },
   { method: "GET", path: "/api/shares/{id}/board", auth: "owner" },
   { method: "POST", path: "/api/shares/{id}/versions", auth: "owner" },
+  { method: "PUT", path: "/api/shares/{id}/data", auth: "owner" },
   { method: "PATCH", path: "/api/shares/{id}/access", auth: "owner" },
   { method: "POST", path: "/api/shares/{id}/invites", auth: "owner" },
   { method: "DELETE", path: "/api/shares/{id}/invites/{email}", auth: "owner" },
@@ -156,7 +150,7 @@ export interface Info {
 
 // ---- publish
 
-/** A connection as the desktop stores it, under its local id. `SQLITE`, `MAPBOX` and a `caCert` path are refused. */
+/** A connection the server can run, as the desktop stores it, under its local id. */
 export interface UploadConnection {
   id: string;
   connection: {
@@ -188,6 +182,13 @@ export interface PublishRequest {
   access?: GeneralAccess;
   /** `POST /api/shares` only. */
   invites?: Invitees;
+  /** The rows this computer last read, by query id; at most `maxDataBytes` in all. */
+  data?: Record<string, Reading>;
+}
+
+/** `PUT /api/shares/{id}/data`: new rows of the queries in `ShareDetail.desktopQueries`. */
+export interface DataRequest {
+  data: Record<string, Reading>;
 }
 
 export interface Invitees {
@@ -231,7 +232,10 @@ export interface ShareDetail {
   invites: Invite[];
   /** Relative to the server; fetch it with the session token. */
   thumbnailUrl: string | null;
+  /** The connections the server runs. */
   connections: SharedConnection[];
+  /** Query ids of the current version whose rows this computer sends. */
+  desktopQueries: string[];
   versions: { version: number; createdAt: string }[];
 }
 
@@ -304,7 +308,7 @@ export interface Ticket {
   expiresInSeconds: number;
 }
 
-/** `key` is the board's query id (`BoardDoc.queries` key), not the desktop's query key. */
+/** `key` is the board's query id (`BoardDoc.queries` key), not the desktop's query key. `origin` `snapshot`: rows the owner's desktop sent. */
 export type ShareUpdate = LiveUpdate;
 
 export type ShareEvent =

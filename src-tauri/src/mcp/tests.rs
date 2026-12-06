@@ -32,6 +32,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
         names,
         [
             "board_reference",
+            "discovery_guide",
             "board_list",
             "board_get",
             "board_create",
@@ -41,12 +42,16 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "live_node_read",
             "board_snapshot",
             "board_focus",
+            "board_export",
+            "story_get",
+            "story_export",
             "board_share_status",
             "connection_types",
             "credential_list",
             "connection_list",
             "connection_create",
             "connection_test",
+            "connection_open",
             "operation_list",
             "operation_save",
             "operation_run",
@@ -70,6 +75,86 @@ async fn answers_the_reference_without_the_app() {
     let r = client.call_tool(CallToolRequestParams::new("board_reference")).await.unwrap();
     assert_ne!(r.is_error, Some(true));
     assert!(matches!(&r.content[0], ContentBlock::Text(t) if t.text.contains("board_patch")));
+}
+
+fn text_of(r: &rmcp::model::CallToolResult) -> String {
+    match &r.content[0] {
+        ContentBlock::Text(t) => t.text.clone(),
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+async fn guide(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>, a: Value) -> rmcp::model::CallToolResult {
+    client
+        .call_tool(CallToolRequestParams::new("discovery_guide").with_arguments(args(a)))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn answers_the_discovery_guide_without_the_app() {
+    let client = connect(|_| panic!("must not forward")).await;
+    let conduct = guide(&client, json!({})).await;
+    assert_ne!(conduct.is_error, Some(true));
+    assert!(text_of(&conduct).contains("## Conduct") && text_of(&conduct).contains("## Plan board"));
+
+    let method = guide(&client, json!({ "method": "material-flow" })).await;
+    assert_ne!(method.is_error, Some(true));
+    assert!(text_of(&method).starts_with("# Method: material flow"));
+
+    let unknown = guide(&client, json!({ "method": "astrology" })).await;
+    assert_eq!(unknown.is_error, Some(true));
+    let error = &unknown.structured_content.unwrap()["error"];
+    assert_eq!(error["code"], "invalid_arguments");
+    assert!(error["message"].as_str().unwrap().contains("material-flow"));
+    assert_eq!(error["methods"], json!(["material-flow"]));
+
+    let res = client
+        .read_resource(ReadResourceRequestParams::new("trama://discovery/material-flow"))
+        .await
+        .unwrap();
+    assert!(serde_json::to_string(&res).unwrap().contains("Method: material flow"));
+}
+
+#[tokio::test]
+async fn every_method_the_guide_names_resolves() {
+    let section = super::tools::DISCOVERY.split("## Methods").nth(1).expect("Methods section");
+    let names: Vec<&str> = section
+        .lines()
+        .filter_map(|l| l.strip_prefix("| `")?.split('`').next())
+        .collect();
+    assert!(!names.is_empty());
+    let client = connect(|_| panic!("must not forward")).await;
+    for name in &names {
+        let r = guide(&client, json!({ "method": name })).await;
+        assert_ne!(r.is_error, Some(true), "{name}");
+    }
+    let listed: Vec<&str> = super::tools::METHODS.iter().map(|(n, _)| *n).collect();
+    assert_eq!(names, listed);
+}
+
+#[tokio::test]
+async fn connection_open_goes_to_the_window_and_unknown_ids_come_back_as_errors() {
+    let client = connect(|call| {
+        assert_eq!(call.tool, "connection_open");
+        match call.args["connectionId"].as_str() {
+            Some("c1") => json!({ "ok": { "connectionId": "c1", "opened": "credential", "hasCredential": false } }),
+            _ => channel::error("connection_not_found", "No connection has that id. Call connection_list."),
+        }
+    })
+    .await;
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = serde_json::to_value(&tools.iter().find(|t| t.name == "connection_open").unwrap().input_schema).unwrap();
+    assert_eq!(schema["required"], json!(["connectionId"]));
+    assert_eq!(schema["properties"]["focus"]["enum"], json!(["credential", "details"]));
+    assert_eq!(schema["additionalProperties"], json!(false));
+
+    let open = |id: &str| CallToolRequestParams::new("connection_open").with_arguments(args(json!({ "connectionId": id, "focus": "credential" })));
+    let r = client.call_tool(open("c1")).await.unwrap();
+    assert_eq!(r.structured_content.unwrap()["opened"], "credential");
+    let missing = client.call_tool(open("nope")).await.unwrap();
+    assert_eq!(missing.is_error, Some(true));
+    assert_eq!(missing.structured_content.unwrap()["error"]["code"], "connection_not_found");
 }
 
 #[tokio::test]
@@ -146,4 +231,38 @@ async fn calls_emit_start_before_and_end_after_the_work() {
     let l3 = log2.clone();
     traced(presence::start(10, &quiet), move |_| *l3.lock().unwrap() += 1, async { json!({ "ok": true }) }).await;
     assert_eq!(*log2.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn exports_go_to_the_window_with_strict_schemas() {
+    let seen = Arc::new(Mutex::new(Vec::<Call>::new()));
+    let s = seen.clone();
+    let client = connect(move |call| {
+        s.lock().unwrap().push(call.clone());
+        json!({ "ok": { "path": "/p/exportaciones/Ventas.png", "format": "png", "width": 1200, "height": 800 } })
+    })
+    .await;
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = |name: &str| serde_json::to_value(&tools.iter().find(|t| t.name == name).unwrap().input_schema).unwrap();
+    let export = schema("board_export");
+    assert_eq!(export["required"], json!(["format"]));
+    assert_eq!(export["properties"]["scale"]["enum"], json!([1, 2, 4]));
+    assert_eq!(export["additionalProperties"], json!(false));
+    let story = schema("story_export");
+    assert_eq!(story["required"], json!(["format", "story"]));
+    assert_eq!(story["properties"]["story"]["additionalProperties"], json!(false));
+    assert_eq!(story["properties"]["story"]["properties"]["sections"]["items"]["properties"]["kind"]["enum"][1], "finding");
+    assert_eq!(schema("story_get").get("required"), None);
+
+    let r = client
+        .call_tool(CallToolRequestParams::new("board_export").with_arguments(args(json!({ "format": "png", "scale": 2 }))))
+        .await
+        .unwrap();
+    assert_eq!(r.structured_content.unwrap()["path"], "/p/exportaciones/Ventas.png");
+    let story_call = CallToolRequestParams::new("story_export").with_arguments(args(json!({ "format": "page", "story": { "title": "T", "sections": [] } })));
+    client.call_tool(story_call).await.unwrap();
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls[0].tool, "board_export");
+    assert_eq!(calls[0].args, json!({ "format": "png", "scale": 2 }));
+    assert_eq!(calls[1].args["story"]["title"], "T");
 }

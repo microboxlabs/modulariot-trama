@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardDoc } from "../board/document";
 import type { Connection } from "../dashboard/server";
-import { firstProblem, privateHost, publishLine, publishPlan, withServerProblem } from "./plan";
+import { connectionLine, firstProblem, privateHost, publishLine, publishPlan } from "./plan";
 
 const conn = (id: string, type: Connection["type"], extra: Partial<Connection> = {}): Connection => ({
   id, name: `Conexión ${id}`, type, isActive: true, target: "", updatedAt: "", status: "active", origin: "local",
@@ -40,52 +40,45 @@ describe("publishPlan", () => {
   });
 
   it("says in one line what goes with the publish", () => {
-    const local = [conn("pg", "POSTGRESQL", { settings: { host: "db.example.com" } }), conn("my", "MYSQL", { settings: { host: "db.example.com" } })];
+    const local = [conn("pg", "POSTGRESQL", { settings: { host: "db.example.com" } }), conn("my", "MYSQL", { settings: { host: "db.example.com" } }), conn("lite", "SQLITE", { settings: { path: "/tmp/x.db" } })];
     expect(publishLine(publishPlan(board({ q1: { connectionId: "pg" } }), local))).toBe("Se publica con la conexión «Conexión pg»");
     expect(publishLine(publishPlan(board({ q1: { connectionId: "pg" }, q2: { connectionId: "my" } }), local))).toBe("Se publica con 2 conexiones");
+    expect(publishLine(publishPlan(board({ q1: { connectionId: "pg" }, q2: { connectionId: "lite" } }), local))).toBe("Se publica con la conexión «Conexión pg» y los datos que leyó este equipo");
+    expect(publishLine(publishPlan(board({ q1: { connectionId: "lite" } }), local))).toBe("Se publica con los datos que leyó este equipo");
     expect(publishLine(publishPlan(board({}), local))).toBe("Se publica sin conexiones");
   });
 
-  it("blocks SQLite, unsupported types, local certificates and private hosts, with a fix", () => {
+  it("keeps on this computer what the server cannot run, and still publishes", () => {
     const local = [
       conn("lite", "SQLITE", { settings: { path: "/tmp/x.db" } }),
-      conn("map", "MAPBOX"),
       conn("ca", "POSTGRESQL", { settings: { host: "db.example.com", caCert: "/etc/ca.pem" } }),
       conn("lan", "POSTGRESQL", { settings: { host: "192.168.1.20" } }),
       conn("rest", "POSTGREST", { target: "http://localhost:3000" }),
       conn("nocred", "POSTGRESQL", { settings: { host: "db.example.com" }, status: "missing_credential", credential: null }),
+      conn("bq", "BIGQUERY", { target: "acme.sales" }),
     ];
     const plan = publishPlan(board(Object.fromEntries(local.map((c) => [`q_${c.id}`, { connectionId: c.id }]))), local);
-    expect(plan.ready).toBe(false);
-    for (const c of plan.connections) {
-      expect(c.problem?.reason, c.id).toBeTruthy();
-      expect(c.problem?.fix, c.id).toBeTruthy();
-    }
-    expect(plan.connections.find((c) => c.id === "lite")?.problem?.reason).toContain("SQLite");
-    expect(plan.connections.find((c) => c.id === "lan")?.problem?.reason).toContain("192.168.1.20");
-    expect(firstProblem(plan)).toMatchObject({ connection: true });
+    expect(plan.ready).toBe(true);
+    expect(firstProblem(plan)).toBeNull();
+    expect(plan.connections.filter((c) => c.server).map((c) => c.id)).toEqual(["bq"]);
+    expect(plan.connectionIds).toEqual(["bq"]);
+    expect(plan.credentialRefs).toEqual(["cred-bq"]);
+    expect(connectionLine(plan.connections.find((c) => c.id === "lite")!)).toBe("Datos leídos en este equipo; se actualizan mientras Trama está abierta");
   });
 
   it("follows the networks the server allows", () => {
     const local = [conn("pg", "POSTGRESQL", { settings: { host: "127.0.0.1" } })];
     const doc = board({ q1: { connectionId: "pg" } });
-    expect(publishPlan(doc, local).ready).toBe(false);
-    expect(publishPlan(doc, local, ["127.0.0.0/8"]).ready).toBe(true);
+    expect(publishPlan(doc, local).connectionIds).toEqual([]);
+    expect(publishPlan(doc, local, ["127.0.0.0/8"]).connectionIds).toEqual(["pg"]);
   });
 
-  it("reports board problems and missing connections", () => {
+  it("reports board problems; a connection missing here keeps its rows", () => {
     const plan = publishPlan(board({ q1: { connectionId: "gone" }, q2: { connectionId: "x", statement: "  " }, q3: { connectionId: "x", legacy: true } }), []);
     expect(plan.board).toHaveLength(2);
-    expect(firstProblem({ ...plan, connections: [] })).toMatchObject({ connection: false, reason: plan.board[0].reason });
-    expect(plan.connections[0].problem?.reason).toContain("ya no existe");
+    expect(firstProblem(plan)).toEqual(plan.board[0]);
+    expect(plan.connections).toMatchObject([{ id: "gone", server: false }]);
     expect(plan.ready).toBe(false);
-  });
-
-  it("puts a server refusal on the connection it names", () => {
-    const local = [conn("pg", "POSTGRESQL", { settings: { host: "db.example.com" } })];
-    const plan = withServerProblem(publishPlan(board({ q1: { connectionId: "pg" } }), local), { code: "host_unresolvable", message: "No se encontró db.example.com", details: { connectionId: "pg" } });
-    expect(plan.ready).toBe(false);
-    expect(plan.connections[0].problem).toEqual({ reason: "No se encontró db.example.com", fix: "Revisa el nombre del servidor en Ajustes › Conexiones." });
   });
 });
 
