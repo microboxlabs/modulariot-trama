@@ -402,14 +402,14 @@ button:focus-visible, input:focus-visible { outline: 0; box-shadow: 0 0 0 3px va
 .dialog-actions :is(.signin, .secondary) { height: 36px; margin: 0; padding-inline: 14px; }
 .export-dialog .export-field { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; }
 .export-dialog .export-field .dialog-input { margin: 0; }
-.export-dialog .export-field .segmented { align-self: flex-start; }
+.export-dialog .export-field .segmented { align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
 .export-label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .export-label-next { margin-top: 8px; }
 .export-hint, .export-progress, .export-saved { margin: 0 0 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .export-progress, .export-saved { color: var(--ink); }
 .export-progress { display: block; }
 .export-path { font-weight: 600; overflow-wrap: anywhere; }
-.export-notes { margin: 12px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.export-notes { margin: 12px 0 0; padding-left: 18px; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .shortcut-group + .shortcut-group { margin-top: 18px; }
 .shortcut-group h3 { margin: 0 0 4px; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .shortcut-group dl { margin: 0; }

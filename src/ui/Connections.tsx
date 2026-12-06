@@ -404,6 +404,8 @@ export function Connections({ onSignIn, target }: Readonly<{ onSignIn?: () => vo
   }, [target, reload]);
 
   const picking = view.kind === "gallery" || view.kind === "credential-gallery";
+  const showsRecord = view.kind === "connection" || view.kind === "edit" || view.kind === "credential" || view.kind === "edit-credential";
+  const waiting = showsRecord && connections === null;
   const items: GalleryItem[] = view.kind === "credential-gallery" ? KIND_ITEMS : TYPE_ITEMS;
 
   const go = (next: View) => {
@@ -525,8 +527,8 @@ export function Connections({ onSignIn, target }: Readonly<{ onSignIn?: () => vo
       {view.kind === "list" && (
         <ConnectionList error={error} reload={reload} connections={connections} tab={tab} query={query} shownConnections={shownConnections} shownCredentials={shownCredentials} go={go} />
       )}
-      {view.kind !== "list" && connections === null && !picking && <p className="ai-muted">{error ?? "Abriendo conexiones…"}</p>}
-      {view.kind !== "list" && (connections !== null || picking) && (
+      {waiting && <p className="ai-muted">{error ?? "Abriendo conexiones…"}</p>}
+      {view.kind !== "list" && !waiting && (
         <div className={picking ? "conn-view gallery" : "conn-view"} key={view.kind}>
           {body}
         </div>

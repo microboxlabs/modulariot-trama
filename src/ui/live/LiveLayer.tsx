@@ -103,10 +103,10 @@ const filterSpecHas = (view: BoardView, n: FilterNode) => {
   return s.conditions.length > 0 || s.text !== "";
 };
 
-/** The menu entry that exports the shown nodes of a selection, or the node the menu is on. */
-function exportEntry(shownIds: string[], menuId: string | undefined, onExport: (scope: ExportScope) => void): Entry {
+/** The menu entry that exports the nodes of a selection that exports draw, or the one node left. */
+function exportEntry(shownIds: string[], onExport: (scope: ExportScope) => void): Entry {
   if (shownIds.length > 1) return { label: `Exportar ${shownIds.length} como imagen…`, run: () => onExport({ kind: "selection", ids: shownIds }) };
-  return { label: "Exportar como imagen…", run: () => menuId !== undefined && onExport({ kind: "node", id: menuId }) };
+  return { label: "Exportar como imagen…", run: () => shownIds.length === 1 && onExport({ kind: "node", id: shownIds[0] }) };
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
@@ -231,7 +231,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   };
   const noteItems = (n: { id: string }): Entry[] => [{ label: "Eliminar nota", run: () => removeNode(store, n.id), needs: "delete" }];
   const shownIds = menuIds.filter((id) => !isDataNode(doc.nodes[id]));
-  const exportItem = exportEntry(shownIds, menu?.id, onExport);
+  const exportItem = exportEntry(shownIds, onExport);
   const selectionItems = shownIds.length ? [attachItem, exportItem] : [attachItem];
 
   let items: MenuEntry[] | null = null;

@@ -1293,7 +1293,7 @@ function Workspace({
               onCreateBoard={(folder) => void createInFolder(folder)}
               onReveal={(folder) => void onRevealProject(folder.id).catch(fail)}
               onExport={(folder) => void exportProject(folder)} onRemove={removeProject}
-              onExportImages={(folder) => void flushRef.current().then(() => setExporting({ kind: "folder", folder }), fail)} />
+              onExportImages={(folder) => void flushRef.current().then((saved) => saved && setExporting({ kind: "folder", folder }), fail)} />
             {favoriteBoards.length > 0 && (
               <section className="board-folder favorite-boards" aria-label="Favoritas">
                 <h3 className="sidebar-section-title">Favoritas</h3>
