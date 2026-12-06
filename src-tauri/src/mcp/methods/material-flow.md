@@ -14,14 +14,16 @@ Opening questions, two or three per turn, in this order:
 | 2 | Between which places does it move, and through which stages inside each place? | The stages of the plan and the network. |
 | 3 | Which systems record each stage? | The sources to connect later. |
 | 4 | What do you promise to your customer: a date, a time window, a lead time, complete orders? | The basis of the promise analyses. |
-| 5 | What worries you most today? | The first step of the plan. |
+| 5 | Who will read the answer, and what will they decide with it? | The decision line of the question note; which analysis comes first. |
+| 6 | Do you or someone on your team already suspect a cause? | The hypotheses on the plan board. |
 
 Build the plan board after the first answers. A typical route, renamed in the person's words and cut to their question:
 
 1. Data confidence.
 2. Flow map by stage.
-3. The analysis their worry points to (promise, network, inventory, paths or cost).
-4. Findings.
+3. The analyses the question and the hypotheses point to (promise, network, inventory, paths or cost), one step each.
+
+The route ends with its last analysis. Findings go to the Findings note of the plan board, not to a step.
 
 ## Roles to find in the data
 
@@ -46,7 +48,7 @@ Reference models that define these roles, for your own mapping: GS1 EPCIS 2.0 an
 
 ## Probing an unknown source
 
-Use `connection_schema`, then `query_run` with read-only, aggregated statements. Keep each answer small: the run limits are 20 seconds by default and 5,000 rows. Write each result that matters on the data confidence board.
+Get the connection as the Connections section of `discovery_guide` says, at the time its conduct rules allow. Then use `connection_schema`, then `query_run` with read-only, aggregated statements. Keep each answer small: the run limits are 20 seconds by default and 5,000 rows. Write each result that matters on the data confidence board.
 
 Order:
 
@@ -116,7 +118,6 @@ Lay each board out left to right. One query node per query; views to its right. 
 | Network | Origin-destination, load factor, cost per unit. | `sankey` or `graph` of origin → destination with volume; `map` of places when coordinates exist; `table` of lanes with load factor and cost per unit (`display: "bar"` on load factor); `ranking` of lanes by volume. |
 | Promise | Arrival against commitment, by carrier and lane; incidents. | `timeseries` of on-time share per week; `ranking` of carriers by on-time share (`order: "asc"`); `heatmap` of lane × week on-time share; `table` of incidents by code. |
 | Paths | Real sequences against the designed one. | `table` of variants (path, units, share, on the designed path yes or no); `sankey` of step → next step; `timeline` of a sample of units (`key` unit, `time` step start, `state` step). |
-| Findings | One note per finding: the finding in the person's words, the evidence (board and node), the limits, the next step. | Notes only. |
 
 ## SQL patterns (PostgreSQL)
 
