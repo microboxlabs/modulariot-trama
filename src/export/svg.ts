@@ -159,6 +159,8 @@ export class SvgContext {
     private readonly text: TextMeasure,
     /** The font family SVG text names for a family list the code set. */
     private readonly family: (family: string) => string = (f) => f,
+    /** Put before every id, so several SVGs can sit in one HTML page. */
+    private readonly idPrefix = "",
   ) {
     this.canvas = { width, height };
     this.s = {
@@ -185,7 +187,7 @@ export class SvgContext {
   }
 
   private id(prefix: string) {
-    return `${prefix}${++this.next}`;
+    return `${this.idPrefix}${prefix}${++this.next}`;
   }
 
   get fillStyle(): Paint { return this.s.fillStyle; }

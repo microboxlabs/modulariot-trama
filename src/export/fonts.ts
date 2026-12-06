@@ -87,7 +87,8 @@ export function loadExportFonts(): Promise<void> {
 
 const isLatin = (cp: number) => cp <= 0xff || (cp >= 0x2000 && cp <= 0x206f);
 
-async function dataUrl(url: string): Promise<string> {
+/** A WOFF2 file as a data URL. */
+export async function woff2DataUrl(url: string): Promise<string> {
   const blob = await (await fetch(url)).blob();
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -110,7 +111,7 @@ export async function embeddedFontCss(used: Map<string, Set<string>>, parse: (fo
   const rules = await Promise.all(
     [...want].map(
       async (f) =>
-        `@font-face{font-family:"${EXPORT_FAMILY[f.face]}";font-style:${f.italic ? "italic" : "normal"};font-weight:100 900;unicode-range:${RANGE[f.subset]};src:url(${await dataUrl(f.url)}) format("woff2")}`,
+        `@font-face{font-family:"${EXPORT_FAMILY[f.face]}";font-style:${f.italic ? "italic" : "normal"};font-weight:100 900;unicode-range:${RANGE[f.subset]};src:url(${await woff2DataUrl(f.url)}) format("woff2")}`,
     ),
   );
   return rules.join("");

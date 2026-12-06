@@ -1,5 +1,5 @@
 // The board export renderer: a board, or some of its nodes, drawn as readers see it, to SVG and to PNG at any scale.
-import { THEME } from "../theme";
+import { PALETTES, THEME } from "../theme";
 import { boardAssets } from "../board/assets";
 import { isLive, type BoardDoc, type BoardNode, type LiveNode } from "../board/document";
 import { route } from "../board/edges";
@@ -42,6 +42,10 @@ export interface RenderOptions {
   margin?: number;
   /** Device pixels per board unit map tiles are drawn at. */
   tileScale?: number;
+  /** Draw in the day palette whatever the app's theme. */
+  day?: boolean;
+  /** Leave the space around the cards unpainted. */
+  transparent?: boolean;
 }
 
 /** A board drawing independent of any window: `width` × `height` board units. */
@@ -60,6 +64,21 @@ const MARGIN = 32;
 const SETTLED_S = 60;
 
 const night = () => typeof document !== "undefined" && document.documentElement.dataset.theme === "night";
+
+/** Runs `fn` with the day palette, for drawing code that reads the theme; synchronous so the app never paints in it. */
+function asDay<T>(fn: () => T): T {
+  const root = document.documentElement;
+  if (root.dataset.theme !== "night") return fn();
+  const saved = { ...THEME };
+  Object.assign(THEME, PALETTES.day);
+  root.dataset.theme = "day";
+  try {
+    return fn();
+  } finally {
+    root.dataset.theme = "night";
+    Object.assign(THEME, saved);
+  }
+}
 
 function paintCard(ctx: CanvasRenderingContext2D, n: BoardNode, px: number) {
   const fill = n.kind === "note" ? cardFill(noteStyle(n.spec).background, night(), THEME.card) : THEME.card;
@@ -87,9 +106,9 @@ interface LivePart {
 }
 
 /** Map tiles for map node `n`, or why there are none; null for a schematic map. */
-async function tilesOf(n: LiveNode, entry: LiveEntry, src: BoardSource, scale: number): Promise<Underlay | string | null> {
+async function tilesOf(n: LiveNode, entry: LiveEntry, src: BoardSource, scale: number, dark: boolean): Promise<Underlay | string | null> {
   const spec = entry.spec as MapSpec | undefined;
-  const style = spec ? styleUrl(spec.basemap, night()) : null;
+  const style = spec ? styleUrl(spec.basemap, dark) : null;
   if (!spec || !style || !entry.reading) return null;
   const token = src.maps?.token;
   if (!token) return "Los mapas sin token de Mapbox salen sin mapa base.";
@@ -154,7 +173,7 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     const entry = syncEntry(undefined, n, own, t, fed);
     const part: LivePart = { entry, state, dot, unbound: !sourceOf(full, n.id), legend: [] };
     if (isMapNode(n)) {
-      const tiles = await tilesOf(n, entry, src, opts.tileScale ?? 2);
+      const tiles = await tilesOf(n, entry, src, opts.tileScale ?? 2, !opts.day && night());
       if (typeof tiles === "string") problems.add(tiles);
       else if (tiles) part.underlay = tiles;
       part.legend = legendSelection(full, n, legendOf(full, n.id, entry, feeds, src.live), feeds);
@@ -177,11 +196,13 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     return img ? { w: img.naturalWidth || 300, h: img.naturalHeight || 150 } : null;
   };
 
-  const draw = (ctx: CanvasRenderingContext2D, px: number) => {
+  const paint = (ctx: CanvasRenderingContext2D, px: number) => {
     const dark = night();
     ctx.save();
-    ctx.fillStyle = THEME.canvas;
-    ctx.fillRect(0, 0, frame.w, frame.h);
+    if (!opts.transparent) {
+      ctx.fillStyle = THEME.canvas;
+      ctx.fillRect(0, 0, frame.w, frame.h);
+    }
     ctx.translate(-frame.x, -frame.y);
     ctx.lineCap = "round";
     ctx.lineWidth = 1.5;
@@ -216,6 +237,7 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     ctx.restore();
   };
 
+  const draw = opts.day ? (ctx: CanvasRenderingContext2D, px: number) => asDay(() => paint(ctx, px)) : paint;
   return { width: frame.w, height: frame.h, nodes: nodes.map((n) => n.id), problems: [...problems], draw };
 }
 
@@ -273,12 +295,26 @@ async function dataUrlOf(source: CanvasImageSource, w: number, h: number): Promi
   return c.toDataURL("image/png");
 }
 
-/** The picture as a standalone SVG: text stays text in embedded faces, images are inlined. */
-export async function pictureSvg(p: BoardPicture): Promise<string> {
-  const ctx = new SvgContext(p.width, p.height, exportMeasure(), exportFamily);
+async function drawSvg(p: BoardPicture, idPrefix = "") {
+  const ctx = new SvgContext(p.width, p.height, exportMeasure(), exportFamily, idPrefix);
   p.draw(ctx as unknown as CanvasRenderingContext2D, 1);
   const hrefs = new Map<string, string>();
   await Promise.all(ctx.imageList().map(async (i) => hrefs.set(i.id, await dataUrlOf(i.source, i.w, i.h))));
+  return { ctx, hrefs };
+}
+
+/** The picture as an SVG without its fonts, and the characters each font draws, for pages that hold several pictures. */
+export async function pictureSvgPart(p: BoardPicture, idPrefix: string): Promise<{ svg: string; fonts: Map<string, Set<string>> }> {
+  const { ctx, hrefs } = await drawSvg(p, idPrefix);
+  return { svg: ctx.document(hrefs), fonts: ctx.fonts };
+}
+
+/** `@font-face` rules for the export faces that `fonts` (font → characters) uses. */
+export const pictureFontCss = (fonts: Map<string, Set<string>>) => embeddedFontCss(fonts, parseFont);
+
+/** The picture as a standalone SVG: text stays text in embedded faces, images are inlined. */
+export async function pictureSvg(p: BoardPicture): Promise<string> {
+  const { ctx, hrefs } = await drawSvg(p);
   return ctx.document(hrefs, await embeddedFontCss(ctx.fonts, parseFont));
 }
 
