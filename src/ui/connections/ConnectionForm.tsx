@@ -107,18 +107,26 @@ interface Props {
   credentials: Credential[];
   onDone: (saved?: Connection) => void;
   onChangeType?: () => void;
+  /** Open on a new credential of the type's first kind, with its first field focused. */
+  focusCredential?: boolean;
 }
 
 const NAME_EXAMPLE: Partial<Record<string, string>> = { POSTGREST: "Flota", MAPBOX: "Mapas" };
 
-export function ConnectionForm({ type, existing, credentials, onDone, onChangeType }: Props) {
+export function ConnectionForm({ type, existing, credentials, onDone, onChangeType, focusCredential }: Props) {
   const nameField = useRef<HTMLInputElement>(null);
-  useEffect(() => nameField.current?.focus(), []);
+  const secretFields = useRef<HTMLDivElement>(null);
   const accepted = type.credentials.filter((k) => k !== "NONE");
+  const opensCredential = !!focusCredential && accepted.length > 0;
+  useEffect(() => {
+    const first = opensCredential ? secretFields.current?.querySelector<HTMLElement>("input, textarea, select") : null;
+    (first ?? nameField.current)?.focus();
+  }, [opensCredential]);
   const compatible = credentials.filter((c) => type.credentials.includes(c.kind));
   const [name, setName] = useState(existing?.name ?? "");
   const [values, setValues] = useState<Fields>(() => initialValues(type, existing));
   const [pick, setPick] = useState<CredPick>(() => {
+    if (opensCredential) return { mode: "new" };
     if (existing?.credential) return { mode: "use", ref: existing.credential.ref };
     if (existing && !existing.credentialRef && !type.credentialRequired) return { mode: "none" };
     if (compatible[0]) return { mode: "use", ref: compatible[0].ref };
@@ -301,7 +309,9 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
             <>
               {accepted.length > 1 && <Gallery compact items={kindItems(accepted)} label="Tipo de credencial" selected={newKind} onPick={pickKind} />}
               {type.id === "MAPBOX" && <p className="conn-hint">Pega el token público (pk.…) de tu cuenta de Mapbox. Trama no acepta tokens secretos (sk.…). Los mapas de todas las pizarras usan esta conexión.</p>}
-              <CredentialFields kind={newKind} fields={secret} onChange={setSecret} preset={type.preset?.[newKind]} />
+              <div ref={secretFields}>
+                <CredentialFields kind={newKind} fields={secret} onChange={setSecret} preset={type.preset?.[newKind]} />
+              </div>
             </>
           )}
         </div>

@@ -98,6 +98,7 @@ export function toolLabel(tool: string | null): string {
     board_create: "creando una pizarra",
     board_delete: "eliminando una pizarra",
     board_open: "abriendo una pizarra",
+    connection_open: "abriendo una conexión",
     Bash: "ejecutando un comando",
     Read: "leyendo archivos",
     Write: "escribiendo archivos",

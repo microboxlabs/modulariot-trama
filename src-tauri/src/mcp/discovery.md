@@ -31,12 +31,14 @@ Follow this guide when the person asks a question about their data or their oper
 ## Connections
 
 1. Call `connection_list`. If a connection fits the source the step needs, say which one you will use, what you will read, and that the access is read-only. Use it.
-2. If none fits and the source is a Trama connection type (`POSTGRESQL`, `MYSQL`, `MARIADB`, `BIGQUERY`, `POSTGREST`), ask the person for the details that are not secret: type, host, port and database (for `BIGQUERY` project and dataset; for `POSTGREST` the https URL). Then call `connection_create` with `name`, `type`, `settings` or `target`. It takes no user name, password or key. Call `credential_list`: if a credential of an accepted kind already exists for that source, pass its `credentialRef`. Otherwise tell the person to open Trama › Conexiones and create the credential (user and password, or key) there.
-3. A `SQLITE` file is added by the person in Trama › Conexiones; `connection_create` refuses it.
-4. Never ask for a user name with its password, a token or a key in the chat.
-5. Call `connection_test` once the credential is in place. Report the failing stage in plain words if it fails.
-6. If the source is not a Trama connection type (for example SQL Server, Oracle or a spreadsheet), say so plainly. Ask whether they have a copy or an export in a supported type (a PostgreSQL replica, a BigQuery dataset, a SQLite file) and use it if they do. Otherwise mark the steps that need it as without data, with what would be needed.
-7. While you wait for the person to create a connection or a credential, set the step's status to waiting for connection.
+2. If none fits and the source is a Trama connection type (`POSTGRESQL`, `MYSQL`, `MARIADB`, `BIGQUERY`, `POSTGREST`), ask the person for the details that are not secret: type, host, port and database (for `BIGQUERY` project and dataset; for `POSTGREST` the https URL). Then call `connection_create` with `name`, `type`, `settings` or `target`. It takes no user name, password or key. Call `credential_list`: if a credential of an accepted kind already exists for that source, pass its `credentialRef`.
+3. After `connection_create` without a credential, or when a fitting connection has no credential, call `connection_open` with its id. Tell the person in one sentence what to type in the form it opened, for example "Escribe el usuario y la contraseña de solo lectura en el formulario que abrí". Do not describe menu paths.
+4. Wait for the person to say it is done. Then call `connection_test`. Report the failing stage in plain words if it fails, and call `connection_open` again when the credential needs fixing.
+5. A `SQLITE` file is added by the person in Trama; `connection_create` refuses it. Call `connection_open` on it once it exists.
+6. Never ask for a password, token or key in the chat. If you need the user name, ask the person for it.
+7. Never read, open or point the person to files that may hold credentials (for example `.env` files, configuration files or shell history) to find a user name or password.
+8. If the source is not a Trama connection type (for example SQL Server, Oracle or a spreadsheet), say so plainly. Ask whether they have a copy or an export in a supported type (a PostgreSQL replica, a BigQuery dataset, a SQLite file) and use it if they do. Otherwise mark the steps that need it as without data, with what would be needed.
+9. While you wait for the person to type a credential, set the step's status to waiting for connection.
 
 ## Plan board
 

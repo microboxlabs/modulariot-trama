@@ -48,6 +48,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "connection_list",
             "connection_create",
             "connection_test",
+            "connection_open",
             "operation_list",
             "operation_save",
             "operation_run",
@@ -127,6 +128,30 @@ async fn every_method_the_guide_names_resolves() {
     }
     let listed: Vec<&str> = super::tools::METHODS.iter().map(|(n, _)| *n).collect();
     assert_eq!(names, listed);
+}
+
+#[tokio::test]
+async fn connection_open_goes_to_the_window_and_unknown_ids_come_back_as_errors() {
+    let client = connect(|call| {
+        assert_eq!(call.tool, "connection_open");
+        match call.args["connectionId"].as_str() {
+            Some("c1") => json!({ "ok": { "connectionId": "c1", "opened": "credential", "hasCredential": false } }),
+            _ => channel::error("connection_not_found", "No connection has that id. Call connection_list."),
+        }
+    })
+    .await;
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = serde_json::to_value(&tools.iter().find(|t| t.name == "connection_open").unwrap().input_schema).unwrap();
+    assert_eq!(schema["required"], json!(["connectionId"]));
+    assert_eq!(schema["properties"]["focus"]["enum"], json!(["credential", "details"]));
+    assert_eq!(schema["additionalProperties"], json!(false));
+
+    let open = |id: &str| CallToolRequestParams::new("connection_open").with_arguments(args(json!({ "connectionId": id, "focus": "credential" })));
+    let r = client.call_tool(open("c1")).await.unwrap();
+    assert_eq!(r.structured_content.unwrap()["opened"], "credential");
+    let missing = client.call_tool(open("nope")).await.unwrap();
+    assert_eq!(missing.is_error, Some(true));
+    assert_eq!(missing.structured_content.unwrap()["error"]["code"], "connection_not_found");
 }
 
 #[tokio::test]

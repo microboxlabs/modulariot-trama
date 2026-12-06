@@ -10,6 +10,8 @@ import { describeLive } from "../board/live";
 import { shownStatus, type QueryState } from "../live/client";
 import { snapshot } from "../board/paint";
 import type { BoardStore } from "../board/store";
+import { typeOf } from "../connections/registry";
+import type { Connection } from "../dashboard/server";
 import { agentName } from "./activity";
 import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan, type RefreshFloor } from "./patch";
 
@@ -58,6 +60,10 @@ export interface AgentHost {
   onEdit(edit: AgentEdit): void;
   /** Connections of this computer, with the query kind their type runs. */
   connections(): Promise<{ id: string; kind?: QueryKind }[]>;
+  /** One connection of this computer with its credential summary, null when no connection has that id. */
+  connection?(id: string): Promise<Connection | null>;
+  /** Shows the Connections window on one connection: its credential form or its details. */
+  openConnection?(id: string, focus: ConnectionFocus): void;
   /** Latest state and rows of a query, live or cached. */
   liveRead(query: BoardQuery): Promise<QueryState | null>;
   /** The board's share on the sharing server, null when not shared or when sharing is unavailable. Read-only. */
@@ -66,6 +72,8 @@ export interface AgentHost {
   plan?(): OrgPlan | null;
   planRequired?(): boolean;
 }
+
+export type ConnectionFocus = "credential" | "details";
 
 export interface ShareStatus {
   shareId: string;
@@ -265,6 +273,8 @@ export class AgentDispatcher {
         return this.snapshot(args);
       case "board_focus":
         return this.focus(args);
+      case "connection_open":
+        return this.openConnection(args);
       case "board_share_status": {
         const id = boardId(args);
         await this.read(id);
@@ -299,6 +309,30 @@ export class AgentDispatcher {
     }
     if (ids === undefined && args.region === undefined) throw new ToolError(fail("invalid_arguments", "Give nodeIds or region."));
     return { boardId: doc.id, focused: true };
+  }
+
+  private async openConnection(args: Record<string, unknown>) {
+    const extra = Object.keys(args).filter((k) => !["connectionId", "focus"].includes(k));
+    if (extra.length) throw new ToolError(fail("invalid_arguments", `Unknown argument(s): ${extra.join(", ")}.`));
+    if (typeof args.connectionId !== "string" || !args.connectionId) throw new ToolError(fail("invalid_arguments", "connectionId must be a connection id from connection_list."));
+    if (args.focus !== undefined && args.focus !== "credential" && args.focus !== "details") {
+      throw new ToolError(fail("invalid_arguments", "focus must be \"credential\" or \"details\"."));
+    }
+    const c = await this.host.connection?.(args.connectionId);
+    if (!c) throw new ToolError(fail("connection_not_found", "No connection has that id. Call connection_list."));
+    const kinds = typeOf(c.type).credentials.filter((k) => k !== "NONE");
+    const editable = c.origin === "local" && !c.session && kinds.length > 0;
+    const wanted: ConnectionFocus = (args.focus as ConnectionFocus | undefined) ?? (c.credential ? "details" : "credential");
+    const opened: ConnectionFocus = wanted === "credential" && editable ? "credential" : "details";
+    this.host.openConnection?.(c.id, opened);
+    return {
+      connectionId: c.id,
+      name: c.name,
+      opened,
+      hasCredential: !!c.credential,
+      status: c.status,
+      ...(opened === "credential" ? { credentialKind: kinds[0] } : {}),
+    };
   }
 
   /** The query a query or live node shows, its latest state and a one-line summary. */

@@ -42,6 +42,7 @@ import { EntryScreen, Preparing } from "./EntryScreens";
 import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
+import type { ConnectionTarget } from "./Connections";
 import { ChoosePlan } from "./ChoosePlan";
 import { RefreshFloor } from "./planContext";
 import { trialText } from "./planText";
@@ -624,6 +625,11 @@ function Workspace({
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer-field")?.focus());
   }, []);
   const openConnections = useCallback(() => setSettings("conexiones"), []);
+  const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget | null>(null);
+  const openConnection = useCallback((id: string, focus: ConnectionTarget["focus"]) => {
+    setConnectionTarget((t) => ({ id, focus, seq: (t?.seq ?? 0) + 1 }));
+    setSettings("conexiones");
+  }, []);
   const drawNode = useCallback<DrawNode>((ctx, id, w, h, dpr) => viewRef.current?.drawThumb(ctx, id, w, h, dpr) ?? false, []);
   const focusNode = useCallback((id: string) => {
     viewRef.current?.select(id);
@@ -887,6 +893,8 @@ function Workspace({
         show: showNew,
         onCall: (agent, tool) => activity.call(agent, tool),
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
+        connection: async (id) => (await localServer().listConnections()).find((c) => c.id === id) ?? null,
+        openConnection,
         liveRead: (query) => live.read(query),
         plan: () => planRef.current,
         planRequired: () => planGate.current.required,
@@ -910,7 +918,7 @@ function Workspace({
           presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing, openConnection],
   );
 
   const removeProject = async (folder: Project) => {
@@ -1583,8 +1591,9 @@ function Workspace({
             setOnboarding("open");
           }}
           plan={platform && account ? planScreen : undefined}
-          initial={settings} onClose={() => {
+          initial={settings} connection={connectionTarget} onClose={() => {
             setSettings(null);
+            setConnectionTarget(null);
             void live.reloadConnections();
           }} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}

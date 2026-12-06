@@ -222,7 +222,7 @@ Steps:
 2. One `board_patch`: `add_query` (with a `ref`), `add_node` with `kind: "query"` and that `queryId`, `add_node` with `kind: "live"` and a `view`, and `add_edge` from the query node to the live node.
 3. `live_node_read` on the query node or a live node: the query, a one-line `summary` of what the view shows (top items, totals, states), `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
 
-States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (the person fixes it in Trama › Conexiones), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
+States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value. `paging` (`modulariot` only) reads every page of a paged answer in one run; see the ModularIoT reference.
 
@@ -285,8 +285,9 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
 - `connection_list` shows `status`: `active`, `untested`, `failing` (see `lastError.stage`: `dns`, `tcp`, `tls`, `auth`, `http`, `query`, `config`, `credential`) or `missing_credential`.
 - Each database connection has its own pool of connections. `settings` may set `poolMaxConnections` (1 to 16, default 2: also how many board queries run at once on it; the others wait as `queued`), `poolAcquireSeconds` (1 to 120, default 10), `poolIdleSeconds` (10 to 3600, default 60) and `poolLifetimeSeconds` (60 to 86400, default 1800). Keep the defaults unless the person asks. `connection_list` shows `pool`: `inUse`, `idle`, `max`, `waiting`.
-- `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, tell the person to open Trama › Conexiones and pick or create it there.
+- `connection_create` creates one without a secret. Pass `credentialRef` to reuse an existing credential of an accepted kind. Otherwise, if it needs one, call `connection_open` so the person types it in the form it opens.
 - `connection_test` checks the connection with its stored credential.
+- `connection_open` shows the Connections window in Trama on one connection. `focus: "credential"` (the default when the connection has no credential) opens its credential form with the first field focused and the type's credential kind chosen; `"details"` shows the connection. It returns `opened`, `hasCredential`, `status` and, for the form, `credentialKind`. A connection from the platform or of another origin opens on its details. Unknown ids answer `connection_not_found`. Call it instead of describing where the person should click.
 - A `map` view with a `basemap` other than `esquematico` needs a `MAPBOX` connection in `connection_list`. Without one it draws the schematic map and asks the person for the token. The token never reaches you.
 
 ## Operations
@@ -340,7 +341,7 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `not_found` | No connection or operation has that id. | Call `connection_list` or `operation_list`. |
 | `inactive` | The connection or operation is switched off. | Tell the person. |
 | `not_supported` | The connection type cannot run this operation kind here (`SQL` on PostgREST, `HTTP_GET` on a database). | Use the type's operation kind. |
-| `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Ask the person to fix it in Trama › Conexiones. |
+| `credential_unusable` | The stored credential is missing or cannot be sent by this connection (an API-key header other than `authorization`, `x-api-key` or `apikey`). | Call `connection_open` on the connection so the person fixes it. |
 | `upstream_failed` | The target or database refused, redirected or did not answer rows. `status` holds the HTTP status, `stage` where it failed, `engineCode` and `detail` the database's own code and text, `position` (PostgreSQL) the 1-based character in the statement where it failed. | Fix the path, statement or parameters; stage `auth` means the credential was refused. |
 | `limit_exceeded` | The answer passed a time, row, size or column limit, or a BigQuery run would bill more than the connection's cap. | Narrow the operation with parameters or a `select` const. |
 | `busy` | 8 operations are already running, every connection of the pool stayed in use, or BigQuery refused the run for a quota or rate limit. | Retry in a moment, or raise `poolMaxConnections` if the person agrees. |

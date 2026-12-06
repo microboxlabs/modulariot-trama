@@ -69,6 +69,7 @@ const READS: Record<string, string> = {
   credential_list: "mirando las credenciales",
   connection_list: "mirando las conexiones",
   connection_test: "probando la conexión",
+  connection_open: "abriendo una conexión",
   operation_list: "mirando las operaciones",
   operation_run: "ejecutando una operación",
 };

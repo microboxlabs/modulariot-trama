@@ -497,7 +497,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "connection_create",
-            "Create a data connection without a secret. Link an existing credential with credentialRef (from credential_list); otherwise a connection that needs one stays missing_credential until the person picks or creates it in Trama › Conexiones. Never ask the person for a secret in chat; no tool accepts one. SQLite connections are added by the person only.",
+            "Create a data connection without a secret. Link an existing credential with credentialRef (from credential_list); otherwise a connection that needs one stays missing_credential until the person picks or creates it; call connection_open to show them the form. Never ask the person for a secret in chat; no tool accepts one. SQLite connections are added by the person only.",
             json!({
                 "type": "object",
                 "properties": {
@@ -537,6 +537,20 @@ pub fn all() -> Vec<Tool> {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "Connection id from connection_list." } },
                 "required": ["id"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "connection_open",
+            "Open Trama's Connections window on one connection so the person lands on what they must do there. focus \"credential\" (default when the connection has no credential) opens its credential form with the first field focused and the type's credential kind chosen; \"details\" shows the connection. Returns what it opened and whether the connection has a credential. Never ask the person to paste a secret in chat; they type it in that form.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "connectionId": { "type": "string", "description": "Connection id from connection_list or connection_create." },
+                    "focus": { "enum": ["credential", "details"], "description": "What to open. Default: credential when the connection has none, else details." }
+                },
+                "required": ["connectionId"],
                 "additionalProperties": false
             }),
             true,
