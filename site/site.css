@@ -1640,8 +1640,46 @@ select,
 
 .notes {
   margin-top: 16px;
-  white-space: pre-wrap;
   color: var(--fg-2);
+}
+
+.notes h2,
+.notes h3 {
+  margin-top: 36px;
+  color: var(--fg);
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+
+.notes p,
+.notes ul,
+.notes table {
+  margin-top: 12px;
+}
+
+.notes ul {
+  padding-left: 1.2em;
+}
+
+.notes li + li {
+  margin-top: 8px;
+}
+
+.notes strong {
+  color: var(--fg);
+}
+
+.notes table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.notes th,
+.notes td {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
 }
 
 @media (max-width: 900px) {

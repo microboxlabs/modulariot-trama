@@ -2,7 +2,7 @@
 // plays the recordings while they are on screen, turns the manifesto from night to day and
 // switches the plans.
 
-import { checkCommand, installersOf, offerFor, platformOf, SYSTEM_NAME, type Installer, type Platform } from "./downloads";
+import { checkCommand, installersOf, offerFor, platformOf, publicNotes, SYSTEM_NAME, type Installer, type Platform } from "./downloads";
 
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const all = <T extends Element>(selector: string, root: ParentNode = document) => [...root.querySelectorAll<T>(selector)];
@@ -300,8 +300,11 @@ async function downloads() {
   setText("[data-dl-version]", version);
   setText("[data-dl-date]", date?.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" }) ?? "");
   box.dataset.dl = "ready";
-  if (notes) {
-    setText("[data-dl-notes]", notes);
+  const target = document.querySelector<HTMLElement>("[data-dl-notes]");
+  if (notes && target) {
+    const { default: MarkdownIt } = await import("markdown-it");
+    target.innerHTML = new MarkdownIt({ html: false, linkify: true }).render(publicNotes(notes));
+    for (const a of all<HTMLAnchorElement>("a", target)) a.rel = "noopener";
     document.querySelector<HTMLElement>("[data-dl-notes-box]")?.removeAttribute("hidden");
   }
 

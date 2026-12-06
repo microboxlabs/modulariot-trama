@@ -59,3 +59,12 @@ export function checkCommand(platform: Platform, name: string): string {
   if (platform === "linux") return `sha256sum ~/Downloads/${name}`;
   return `shasum -a 256 ~/Downloads/${name}`;
 }
+
+/** Release notes for the download page: without the date line, which the page shows, and without the issue list. */
+export function publicNotes(markdown: string): string {
+  const lines = markdown.replaceAll("\r\n", "\n").split("\n").filter((l) => !l.startsWith("### Fecha:"));
+  const from = lines.findIndex((l) => l.trim() === "## Referencias");
+  if (from < 0) return lines.join("\n").trim();
+  const next = lines.findIndex((l, i) => i > from && l.startsWith("## "));
+  return [...lines.slice(0, from), ...(next < 0 ? [] : lines.slice(next))].join("\n").trim();
+}
