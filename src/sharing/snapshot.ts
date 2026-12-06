@@ -9,11 +9,9 @@ export type BoardData = Record<string, Reading>;
 /** The last reading of every query a query node holds; queries never read are left out. */
 export async function boardData(doc: BoardDoc, read: (q: BoardQuery) => Promise<QueryState | null>): Promise<BoardData> {
   const ids = new Set(Object.values(doc.nodes).flatMap((n) => (isQueryNode(n) && doc.queries[n.queryId] ? [n.queryId] : [])));
+  const readings = await Promise.all([...ids].map(async (id) => [id, (await read(doc.queries[id]).catch(() => null))?.reading] as const));
   const out: BoardData = {};
-  for (const id of ids) {
-    const reading = (await read(doc.queries[id]).catch(() => null))?.reading;
-    if (reading) out[id] = reading;
-  }
+  for (const [id, reading] of readings) if (reading) out[id] = reading;
   return out;
 }
 
@@ -25,7 +23,8 @@ export function fitData(data: BoardData, budget: number = LIMITS.maxDataBytes - 
   const size = new Map(Object.entries(out).map(([id, r]) => [id, bytes(r)]));
   let total = [...size.values()].reduce((a, b) => a + b, 0);
   while (total > budget) {
-    const [id, largest] = [...size.entries()].reduce((a, b) => (b[1] > a[1] ? b : a));
+    const entries = [...size.entries()];
+    const [id, largest] = entries.reduce((a, b) => (b[1] > a[1] ? b : a), entries[0]);
     const r = out[id];
     total -= largest;
     if (r.rows.length <= 1) {
