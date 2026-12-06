@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCommand, installersOf, offerFor, platformOf } from "./downloads";
+import { checkCommand, installersOf, offerFor, platformOf, publicNotes } from "./downloads";
 
 const ALL = [
   "SHA256SUMS.txt",
@@ -49,5 +49,15 @@ describe("downloads page", () => {
     expect(checkCommand("macos", "a.dmg")).toBe("shasum -a 256 ~/Downloads/a.dmg");
     expect(checkCommand("windows", "a.exe")).toBe("certutil -hashfile %USERPROFILE%\\Downloads\\a.exe SHA256");
     expect(checkCommand("linux", "a.deb")).toBe("sha256sum ~/Downloads/a.deb");
+  });
+});
+
+describe("publicNotes", () => {
+  it("drops the date line and the issue list, keeps what follows", () => {
+    const md = "### Fecha: 06/12/2026\n\n## Novedades\n\n- **A**: b\n\n## Referencias\n\nMilestone: X.\n\n- [t](u)\n\n## Instalación\n\n| a | b |";
+    expect(publicNotes(md)).toBe("## Novedades\n\n- **A**: b\n\n## Instalación\n\n| a | b |");
+  });
+  it("keeps notes without that section", () => {
+    expect(publicNotes("## Novedades\n\n- x")).toBe("## Novedades\n\n- x");
   });
 });
