@@ -53,6 +53,25 @@ pub fn result(tool: &str, reply: Reply) -> CallToolResult {
     CallToolResult::structured(ok)
 }
 
+fn discovery_guide(args: Option<&rmcp::model::JsonObject>) -> CallToolResult {
+    let invalid = |message: String| {
+        let names: Vec<_> = tools::METHODS.iter().map(|(n, _)| *n).collect();
+        result("discovery_guide", json!({ "error": { "code": "invalid_arguments", "message": message, "methods": names } }))
+    };
+    let mut method = None;
+    for (key, value) in args.into_iter().flatten() {
+        match (key.as_str(), value) {
+            ("method", Value::String(s)) => method = Some(s.as_str()),
+            ("method", _) => return invalid("method must be a string.".into()),
+            (other, _) => return invalid(format!("Unknown argument {other}.")),
+        }
+    }
+    match tools::discovery(method) {
+        Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+        Err(message) => invalid(message),
+    }
+}
+
 fn client_name(context: &RequestContext<RoleServer>) -> String {
     context
         .peer
@@ -85,6 +104,9 @@ impl ServerHandler for Bridge {
         if !tools::known(&name) {
             return Ok(result(&name, channel::error("unknown_tool", &format!("Trama has no tool named {name}."))).into());
         }
+        if name == "discovery_guide" {
+            return Ok(discovery_guide(request.arguments.as_ref()).into());
+        }
         let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned());
         if tools::is_local(&name) {
             let info = Call { tool: "project_info".into(), args: json!({}), client: client_name(&context), cwd: cwd.clone() };
@@ -107,10 +129,24 @@ impl ServerHandler for Bridge {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        Ok(ListResourcesResult::with_all_items(vec![Resource::new(tools::REFERENCE_URI, "board_reference")
-            .with_title("Trama board reference")
-            .with_description("Board format, node kinds, coordinates, layout guidance and workflow.")
-            .with_mime_type("text/markdown")]))
+        let mut resources = vec![
+            Resource::new(tools::REFERENCE_URI, "board_reference")
+                .with_title("Trama board reference")
+                .with_description("Board format, node kinds, coordinates, layout guidance and workflow.")
+                .with_mime_type("text/markdown"),
+            Resource::new(tools::DISCOVERY_URI, "discovery_guide")
+                .with_title("Trama discovery guide")
+                .with_description("Rules of the discovery conversation, the plan board and the list of methods.")
+                .with_mime_type("text/markdown"),
+        ];
+        for (name, _) in tools::METHODS {
+            resources.push(
+                Resource::new(format!("{}/{name}", tools::DISCOVERY_URI), *name)
+                    .with_title(format!("Discovery method: {name}"))
+                    .with_mime_type("text/markdown"),
+            );
+        }
+        Ok(ListResourcesResult::with_all_items(resources))
     }
 
     async fn read_resource(
@@ -118,6 +154,12 @@ impl ServerHandler for Bridge {
         request: ReadResourceRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
+        if let Some(text) = tools::discovery_resource(&request.uri) {
+            return Ok(ReadResourceResult::new(vec![
+                ResourceContents::text(text, request.uri.clone()).with_mime_type("text/markdown")
+            ])
+            .into());
+        }
         if request.uri != tools::REFERENCE_URI {
             return Err(ErrorData::resource_not_found(format!("No resource {}", request.uri), None));
         }

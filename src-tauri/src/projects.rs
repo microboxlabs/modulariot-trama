@@ -130,6 +130,7 @@ pub fn instructions(name: &str) -> String {
          Esta carpeta es un proyecto de Trama, una app de pizarras que la persona tiene abierta mientras trabajas.\n\n\
          - Las pizarras están en `{BOARDS}/` como archivos `.trama`. No las edites como archivos: usa solo las herramientas MCP de Trama (`board_*`), así la persona ve cada cambio y puede deshacerlo.\n\
          - Antes de editar, llama a `board_reference` una vez para conocer el formato, las medidas y el flujo de trabajo.\n\
+         - Si la persona pregunta por sus datos o su operación, o empieza un tema nuevo, llama a `discovery_guide` antes de proponer o construir nada.\n\
          - Guarda lo que produzcas al analizar (extractos de datos, scripts, notas largas) en `{WORK}/`.\n\
          - Si Trama responde `wrong_project`, la persona tiene abierto otro proyecto: pídele que abra este en Trama."
     )

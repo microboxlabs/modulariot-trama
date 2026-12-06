@@ -4,6 +4,8 @@ Trama is a desktop app with an infinite board (canvas). The person watches the b
 
 ## Workflow
 
+When the person asks a question about their data or their operation, or starts a new subject, call `discovery_guide` first: it gives the rules of the conversation, the plan board and a method per domain.
+
 1. `board_list` to see the project open in Trama and its boards, or `board_create` to start a new one (it opens in the window).
 2. `board_open` to show an existing board in the window before you edit it.
 3. `board_get` to read the board and its `revision`.

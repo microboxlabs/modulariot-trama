@@ -16,7 +16,32 @@ pub fn reference(project_info: &Value) -> String {
 }
 pub const REFERENCE_URI: &str = "trama://reference";
 
-pub const INSTRUCTIONS: &str = "Trama is the person's live board app. Everything you do with these tools appears in their Trama window as you do it. Read board_reference (or the trama://reference resource) once before editing. Edit in small board_patch steps so the person can follow and undo each one.";
+pub const DISCOVERY: &str = include_str!("discovery.md");
+pub const DISCOVERY_URI: &str = "trama://discovery";
+/// Methods of `discovery_guide`, by name; `trama://discovery/<name>` serves each.
+pub const METHODS: &[(&str, &str)] = &[("material-flow", include_str!("methods/material-flow.md"))];
+
+/// The conduct text without a method, the method's text with one.
+pub fn discovery(method: Option<&str>) -> Result<&'static str, String> {
+    match method {
+        None => Ok(DISCOVERY),
+        Some(name) => METHODS.iter().find(|(n, _)| *n == name).map(|(_, text)| *text).ok_or_else(|| {
+            let names: Vec<_> = METHODS.iter().map(|(n, _)| *n).collect();
+            format!("Unknown method {name}. Valid methods: {}.", names.join(", "))
+        }),
+    }
+}
+
+/// Text of a `trama://discovery` resource.
+pub fn discovery_resource(uri: &str) -> Option<&'static str> {
+    if uri == DISCOVERY_URI {
+        return Some(DISCOVERY);
+    }
+    let name = uri.strip_prefix(DISCOVERY_URI)?.strip_prefix('/')?;
+    discovery(Some(name)).ok()
+}
+
+pub const INSTRUCTIONS: &str = "Trama is the person's live board app. Everything you do with these tools appears in their Trama window as you do it. When the person asks a question about their data or their operation, or starts a new subject, call discovery_guide before you propose or build anything. Read board_reference (or the trama://reference resource) once before editing. Edit in small board_patch steps so the person can follow and undo each one.";
 
 const BOARD_ID: &str = "Board id, as returned by board_list or board_create (for example \"b_1a2b3c4d5e6f\").";
 
@@ -291,6 +316,22 @@ pub fn all() -> Vec<Tool> {
             "board_reference",
             "Read this first. Explains the board document format, the node kinds that exist, the coordinate system, sizing and layout rules, the editing workflow and the error codes. Same text as the trama://reference resource.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            true,
+        ),
+        tool(
+            "discovery_guide",
+            "Call this when the person asks a question about their data or their operation, or starts a new subject, before you propose or build anything. Without method: the rules of the discovery conversation, the plan board and the list of methods. With method: that method's opening questions, data roles, probing order, analyses, boards and pitfalls. Same text as the trama://discovery resources.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "method": {
+                        "type": "string",
+                        "enum": METHODS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                        "description": "Method name from the list the call without method returns."
+                    }
+                },
+                "additionalProperties": false
+            }),
             true,
         ),
         tool(

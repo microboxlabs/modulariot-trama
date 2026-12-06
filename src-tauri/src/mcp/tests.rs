@@ -32,6 +32,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
         names,
         [
             "board_reference",
+            "discovery_guide",
             "board_list",
             "board_get",
             "board_create",
@@ -70,6 +71,62 @@ async fn answers_the_reference_without_the_app() {
     let r = client.call_tool(CallToolRequestParams::new("board_reference")).await.unwrap();
     assert_ne!(r.is_error, Some(true));
     assert!(matches!(&r.content[0], ContentBlock::Text(t) if t.text.contains("board_patch")));
+}
+
+fn text_of(r: &rmcp::model::CallToolResult) -> String {
+    match &r.content[0] {
+        ContentBlock::Text(t) => t.text.clone(),
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+async fn guide(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>, a: Value) -> rmcp::model::CallToolResult {
+    client
+        .call_tool(CallToolRequestParams::new("discovery_guide").with_arguments(args(a)))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn answers_the_discovery_guide_without_the_app() {
+    let client = connect(|_| panic!("must not forward")).await;
+    let conduct = guide(&client, json!({})).await;
+    assert_ne!(conduct.is_error, Some(true));
+    assert!(text_of(&conduct).contains("## Conduct") && text_of(&conduct).contains("## Plan board"));
+
+    let method = guide(&client, json!({ "method": "material-flow" })).await;
+    assert_ne!(method.is_error, Some(true));
+    assert!(text_of(&method).starts_with("# Method: material flow"));
+
+    let unknown = guide(&client, json!({ "method": "astrology" })).await;
+    assert_eq!(unknown.is_error, Some(true));
+    let error = &unknown.structured_content.unwrap()["error"];
+    assert_eq!(error["code"], "invalid_arguments");
+    assert!(error["message"].as_str().unwrap().contains("material-flow"));
+    assert_eq!(error["methods"], json!(["material-flow"]));
+
+    let res = client
+        .read_resource(ReadResourceRequestParams::new("trama://discovery/material-flow"))
+        .await
+        .unwrap();
+    assert!(serde_json::to_string(&res).unwrap().contains("Method: material flow"));
+}
+
+#[tokio::test]
+async fn every_method_the_guide_names_resolves() {
+    let section = super::tools::DISCOVERY.split("## Methods").nth(1).expect("Methods section");
+    let names: Vec<&str> = section
+        .lines()
+        .filter_map(|l| l.strip_prefix("| `")?.split('`').next())
+        .collect();
+    assert!(!names.is_empty());
+    let client = connect(|_| panic!("must not forward")).await;
+    for name in &names {
+        let r = guide(&client, json!({ "method": name })).await;
+        assert_ne!(r.is_error, Some(true), "{name}");
+    }
+    let listed: Vec<&str> = super::tools::METHODS.iter().map(|(n, _)| *n).collect();
+    assert_eq!(names, listed);
 }
 
 #[tokio::test]
