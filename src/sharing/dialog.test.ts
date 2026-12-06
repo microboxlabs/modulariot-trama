@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { emptyBoard } from "../board/document";
 import type { DirectoryEntry, Info, ShareDetail } from "./contract";
 import { ShareError } from "./api";
-import { accessOptions, boardDigest, COPY_LABEL, invitees, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen } from "./dialog";
+import { accessOptions, boardDigest, COPY_LABEL, invitees, parseEmails, principalKey, problemOf, screenOf, SHARE_FAILED, statusLine, suggestions, whoCanOpen } from "./dialog";
 
 const info = { devAuth: true } as Info;
 const share = { id: "S", version: 3, updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(), connections: [] } as unknown as ShareDetail;
@@ -13,6 +13,16 @@ describe("share dialog", () => {
     expect(problemOf(outside, "Otra")).toEqual({ text: "No es miembro de Planta Norte. Invítale a la organización desde ModularIoT.", link: "https://platform.example.com/team" });
     expect(problemOf(new ShareError(422, "invitee_not_member", "x"), "Planta Sur")).toEqual({ text: "No es miembro de Planta Sur. Invítale a la organización desde ModularIoT.", link: null });
     expect(problemOf(new Error("falló"), null)).toEqual({ text: "falló", link: null });
+  });
+
+  it("shows server messages written for people and hides raw ones", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(problemOf(new ShareError(413, "body_too_large", "La pizarra pesa más de 4 MB."), null).text).toBe("La pizarra pesa más de 4 MB.");
+    expect(problemOf(new ShareError(0, "unreachable", "No se pudo contactar al servidor de compartir."), null).text).toBe("No se pudo contactar al servidor de compartir.");
+    expect(problemOf(new ShareError(400, "invalid_request", "JSON no válido: unknown field `data`"), null)).toEqual({ text: SHARE_FAILED, link: null });
+    expect(problemOf(new ShareError(502, "http", "El servidor respondió 502."), null).text).toBe(SHARE_FAILED);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("unknown field `data`"));
+    log.mockRestore();
   });
 
   it("parses emails from typed or pasted text", () => {
