@@ -1,6 +1,36 @@
-# Releasing Trama for macOS
+# Releasing Trama
 
-A release is a signed, notarized universal DMG, an updater archive, `latest.json` and checksums, attached to a draft GitHub Release. You publish the draft by hand.
+A release is a draft GitHub Release with the installers of the three systems, the signed updater files, one `latest.json` and `SHA256SUMS.txt`. You publish the draft by hand.
+
+## Systems
+
+| System | Runner | Files |
+|---|---|---|
+| macOS universal (Apple silicon and Intel) | `macos-15` | `Trama_X.Y.Z_universal.dmg`, `Trama_X.Y.Z_universal.app.tar.gz` (updater) |
+| Windows x64 | `windows-2022` | `Trama_X.Y.Z_x64-setup.exe` (NSIS), `Trama_X.Y.Z_x64_en-US.msi` |
+| Linux x64 | `ubuntu-22.04` | `Trama_X.Y.Z_amd64.AppImage`, `Trama_X.Y.Z_amd64.deb`, `Trama_X.Y.Z_x86_64.rpm` |
+
+On Windows and Linux the installers are also the updater files. With the updater key each file gets a `.sig` and a `latest.json` entry:
+
+| `latest.json` key | File |
+|---|---|
+| `darwin-aarch64`, `darwin-x86_64`, `darwin-universal` | `.app.tar.gz` |
+| `windows-x86_64`, `windows-x86_64-nsis` | `-setup.exe` |
+| `windows-x86_64-msi` | `.msi` |
+| `linux-x86_64`, `linux-x86_64-appimage` | `.AppImage` |
+| `linux-x86_64-deb`, `linux-x86_64-rpm` | `.deb`, `.rpm` |
+
+Linux builds on the oldest supported Ubuntu runner, so the AppImage runs on distributions with glibc 2.35 or later.
+
+**Code signing per system**
+
+| System | Needs | Without it |
+|---|---|---|
+| macOS | Apple Developer ID Application certificate and notarization | Gatekeeper blocks the app; the user must allow it in System Settings › Privacy & Security |
+| Windows | A code-signing certificate (OV, EV or Azure Trusted Signing). Not set up | SmartScreen shows "Windows protected your PC"; the user clicks More info › Run anyway. Some company policies block unsigned installers |
+| Linux | Nothing | The AppImage runs after `chmod +x`; the `.deb` and `.rpm` install with the package manager |
+
+The updater key is separate from code signing. Every system needs it to update itself.
 
 | File | Purpose |
 |---|---|
@@ -8,7 +38,8 @@ A release is a signed, notarized universal DMG, an updater archive, `latest.json
 | `.github/workflows/release-desktop-publish.yml` | Copies the files to the public update location when you publish the draft |
 | `scripts/version.mjs` | Sets and checks the app version |
 | `scripts/release-notes.mjs` | Drafts, checks and prints the notes of a version |
-| `scripts/updates.mjs` | Collects the build into the download folder and writes `latest.json` |
+| `scripts/updates.mjs` | Collects the build of one system into a download folder and writes `latest.json`; `merge` joins the three folders |
+| `scripts/smoke-mcp.sh` | Checks that `trama mcp` answers `initialize` and `tools/list` on stdio |
 | `scripts/publish-server.mjs` | Uploads and publishes the folder on a Trama sharing server, then checks it |
 | `src/releases/vX.Y.Z.md` | Release notes, bundled in the app and used for the release and the updater |
 
@@ -30,7 +61,7 @@ pnpm tauri signer generate -w ~/.tauri/trama-updater.key
 
 The command asks for a password and prints the public key. Then:
 
-- Store the private key file and its password in the team password manager. If you lose the key, installed apps cannot verify a new version and every user must reinstall from a DMG.
+- Store the private key file and its password in the team password manager. If you lose the key, installed apps cannot verify a new version and every user must reinstall.
 - Put the content of `~/.tauri/trama-updater.key` and the password in the secrets below.
 - Commit the public key as `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, in place of `TRAMA_UPDATER_PUBLIC_KEY_PLACEHOLDER`. The release workflow fails while the placeholder is there.
 
@@ -49,7 +80,7 @@ The command asks for a password and prints the public key. Then:
 | `TRAMA_RELEASE_TOKEN` | Only for a `server:` update target: the release token of that sharing server (`TRAMA_RELEASE_TOKEN_FILE` there) |
 | `TRAMA_UPDATES_TOKEN` | Only for a `github:` update target: a token with write access to that repository's contents |
 
-Without the Apple and updater secrets the workflow still builds. The artifact name ends in `UNSIGNED-for-testing`, no release is created, and a tag run fails at the end.
+Without the Apple and updater secrets the workflow still builds. The artifact name ends in `UNSIGNED-for-testing`, no release is created, and a tag run fails at the end. Windows and Linux need only the updater secrets.
 
 **Repository variables**
 
@@ -61,7 +92,7 @@ Without the Apple and updater secrets the workflow still builds. The artifact na
 
 **Build settings**
 
-The job `macos` in `release-desktop.yml` sets these values in its `env`. They are public. Vite puts them in the bundle, and the Rust build reads `MIOT_OIDC_ISSUER`, `MIOT_OIDC_CLIENT_ID` and `MIOT_API_URL` to allow those hosts. The workflow fails when `MIOT_OIDC_ISSUER` or `MIOT_OIDC_CLIENT_ID` is empty.
+The workflow-level `env` of `release-desktop.yml` sets these values for every system. They are public. Vite puts them in the bundle, and the Rust build reads `MIOT_OIDC_ISSUER`, `MIOT_OIDC_CLIENT_ID` and `MIOT_API_URL` to allow those hosts. The workflow fails when `MIOT_OIDC_ISSUER` or `MIOT_OIDC_CLIENT_ID` is empty.
 
 | Variable | Value |
 |---|---|
@@ -119,16 +150,20 @@ Open issues are left out. The script lists them, the left-out issues, and merged
    git tag desktop-vX.Y.Z && git push origin desktop-vX.Y.Z
    ```
 
-7. Wait for **Release desktop (macOS)**. It checks the version against the tag and the notes, builds the universal app, signs, notarizes and staples it, and creates the draft release with the DMG, the updater archive, its signature, `latest.json` and `SHA256SUMS.txt`.
-8. Smoke test on a clean Mac (or a new macOS user account):
-   - Download the DMG from the draft, check `shasum -a 256` against `SHA256SUMS.txt`, open it, drag Trama to Applications.
-   - Trama opens without a Gatekeeper warning.
-   - Sign in, open a board, connect an AI app, dictate a message.
-   - In Novedades, the notes of the new version show.
+7. Wait for **Release desktop (macOS, Windows, Linux)**. The `macos` job checks the version against the tag and the notes, builds the universal app, signs, notarizes and staples it, and creates the draft release. The `desktop` jobs build Windows and Linux and smoke test them. The last job merges the three folders and uploads every file, `latest.json` and `SHA256SUMS.txt` to the draft.
+8. Smoke test each system. Check every download with `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` first.
+
+   | System | Test |
+   |---|---|
+   | macOS, clean Mac or new user account | Open the DMG, drag Trama to Applications. Trama opens without a Gatekeeper warning. Sign in, open a board, connect an AI app, dictate a message. Novedades shows the notes of the new version |
+   | Windows 10 or 11 | Run the `-setup.exe`. Sign in, open a board, connect an AI app |
+   | Linux (Ubuntu 22.04 or later, GNOME or KDE) | Install the `.deb` or run the AppImage. Sign in, open a board, connect an AI app |
+
+   The workflow already checks on Windows and Linux that the installed app stays up for 20 s and that `trama mcp` answers. The Linux job keeps a screenshot in the `smoke-linux` artifact.
 9. Publish the draft release. If `TRAMA_UPDATES_TARGET` is set, **Publish desktop update** copies the files to the update location and installed apps see the version on their next check. Publishing the draft is the only step that reaches users.
 10. Check the run's last line: `ok: …/downloads/latest.json is X.Y.Z`. Open `https://trama.modulariot.com/downloads/Trama-latest.dmg`; it downloads the new DMG.
 
-A manual run of **Release desktop (macOS)** builds the current `trunk` without a release. Use it to test the build and the secrets.
+A manual run of **Release desktop (macOS, Windows, Linux)** builds the chosen branch without a release. Use it to test the build and the secrets. The `all-systems-X.Y.Z` artifact holds the merged folder.
 
 ## Update hosting
 
@@ -158,6 +193,8 @@ A version that is already published answers `409`; the script then only runs ste
 
 The server keeps the last 5 published versions (`TRAMA_DOWNLOADS_KEEP_VERSIONS`).
 
+**Server limits for Windows and Linux files.** The downloads server accepts only `.dmg`, `.tar.gz`, `.zip`, their `.sig`, `.md`, `latest.json` and `SHA256SUMS.txt`. It refuses `.exe`, `.msi`, `.AppImage`, `.deb`, `.rpm` and their `.sig`. A file may have at most 100 MB (`TRAMA_DOWNLOADS_MAX_FILE_MB`) and a version 300 MB (`TRAMA_DOWNLOADS_MAX_VERSION_MB`). Until the server accepts these files and the version limit covers all of them, `publish-server.mjs` fails at the first refused file and publishes nothing. Use a `github:` target meanwhile.
+
 **Self-hosted sharing servers.** Installed apps check the endpoint built into them. An app built with the default endpoint updates from `trama.modulariot.com` whatever sharing server it uses. For a build that updates from another server, set `TRAMA_UPDATE_ENDPOINT` and `TRAMA_DOWNLOAD_BASE_URL` to that server and `TRAMA_UPDATES_TARGET=server:<its URL>`.
 
 **Public releases repository.** Still supported: `TRAMA_UPDATES_TARGET=github:microboxlabs/trama-releases`, `TRAMA_DOWNLOAD_BASE_URL=https://github.com/microboxlabs/trama-releases/releases/download/desktop-v{version}`, `TRAMA_UPDATE_ENDPOINT=https://github.com/microboxlabs/trama-releases/releases/latest/download/latest.json`, and the `TRAMA_UPDATES_TOKEN` secret. With this target, `latest.json` is not switched atomically: upload it last.
@@ -167,6 +204,12 @@ The server keeps the last 5 published versions (`TRAMA_DOWNLOADS_KEEP_VERSIONS`)
 The app checks for updates 5 seconds after start and from **Buscar actualizaciones…** (app menu and account menu). It shows the version and its notes, saves the boards, and waits while an AI session is running or an AI is working on the board. It downloads the archive, verifies its signature with the public key, replaces the app in place and relaunches.
 
 The updater replaces `/Applications/Trama.app` at the same path, so the MCP command that AI apps run (`…/Trama.app/Contents/MacOS/trama mcp`) keeps working after an update. Installs from before the rename keep the path `/Applications/ModularIoT Trama.app` after an update. If such a user installs the DMG again, they get a second copy at `/Applications/Trama.app`; tell them to delete the old one and reconnect AI apps. If a user runs Trama from the DMG or from Downloads, macOS runs it from a random path; AI apps then show Trama as connected to another copy. Tell users to move Trama to Applications before connecting AI apps.
+
+| System | Install path and MCP command after an update |
+|---|---|
+| Windows (NSIS, per user) | `%LOCALAPPDATA%\Trama\trama.exe mcp`; the updater runs the new installer in passive mode at the same path |
+| Linux AppImage | The AppImage file itself (`$APPIMAGE`); the updater replaces the file in place |
+| Linux `.deb`, `.rpm` | `/usr/bin/trama mcp`; the updater asks for the administrator password to install the package |
 
 ## Test an update locally
 
@@ -222,6 +265,8 @@ The updater does not install a lower version.
 
 ## Not covered
 
-- Windows and Linux builds.
+- Windows code signing.
+- arm64 builds for Windows and Linux.
+- Flatpak, Snap and package repositories (apt, dnf).
 - The Mac App Store (needs App Sandbox entitlements and a different certificate).
 - Release channels such as beta.
