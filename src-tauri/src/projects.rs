@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const BOARDS: &str = "pizarras";
 pub const WORK: &str = "trabajo";
+pub const EXPORTS: &str = "exportaciones";
 const EXT: &str = "trama";
 pub const DEFAULT_NAME: &str = "Mis pizarras";
 
@@ -424,6 +425,47 @@ pub async fn board_export_write(webview: tauri::Webview, destination: PathBuf, d
         .map_err(|e| e.to_string())?
 }
 
+/// Writes an export made for an AI app into `<project>/exportaciones/`, numbering the name
+/// instead of replacing a file; returns the absolute path written.
+#[tauri::command]
+pub async fn project_export_save(webview: tauri::Webview, reg: Reg<'_>, project: String, name: String, data: String) -> Result<PathBuf, String> {
+    let page = webview.url().map_err(|e| e.to_string())?;
+    if webview.label() != "main" || !crate::dashboard::app_page(&page) {
+        return Err("Solo la ventana de Trama puede exportar.".into());
+    }
+    let root = reg.root(&project)?;
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "La exportación no es válida.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || save_in_exports(&root, &name, &bytes))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn export_name_ok(name: &str) -> bool {
+    let path = Path::new(name);
+    name.len() <= 200
+        && !name.starts_with('.')
+        && path.file_name().is_some_and(|f| f == name)
+        && path.extension().is_some_and(|e| e == "png" || e == "svg" || e == "html")
+}
+
+fn save_in_exports(root: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    if !export_name_ok(name) {
+        return Err("El nombre de la exportación no es válido.".into());
+    }
+    let dir = root.join(EXPORTS);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear la carpeta de exportaciones. {e}"))?;
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    for n in 1..1000 {
+        let file = if n == 1 { name.to_string() } else { format!("{stem} ({n}).{ext}") };
+        let path = dir.join(file);
+        if write_export(&path, bytes, true)? {
+            return Ok(path);
+        }
+    }
+    Err(format!("Ya hay demasiados archivos llamados «{name}» en la carpeta."))
+}
+
 fn write_export(destination: &std::path::Path, bytes: &[u8], fresh: bool) -> Result<bool, String> {
     use std::io::Write;
     if !fresh {
@@ -601,6 +643,19 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"one");
         assert!(write_export(&path, b"three", false).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), b"three");
+    }
+
+    #[test]
+    fn agent_exports_stay_in_the_exports_folder_and_never_replace_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = save_in_exports(dir.path(), "Ventas.png", b"one").unwrap();
+        let second = save_in_exports(dir.path(), "Ventas.png", b"two").unwrap();
+        assert_eq!(first, dir.path().join("exportaciones/Ventas.png"));
+        assert_eq!(second, dir.path().join("exportaciones/Ventas (2).png"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        for bad in ["../x.png", "a/b.png", ".png", "x.exe", "x"] {
+            assert!(save_in_exports(dir.path(), bad, b"x").is_err(), "{bad}");
+        }
     }
 
     #[test]

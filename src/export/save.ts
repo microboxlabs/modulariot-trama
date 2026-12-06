@@ -79,3 +79,9 @@ export async function revealFile(path: string) {
   const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
   await revealItemInDir(path);
 }
+
+/** Writes `bytes` as `name` in the project's exports folder, numbering the name instead of replacing a file; returns the absolute path. */
+export async function saveInProject(project: string, bytes: Uint8Array, name: string): Promise<string> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("project_export_save", { project, name, data: base64(bytes) });
+}

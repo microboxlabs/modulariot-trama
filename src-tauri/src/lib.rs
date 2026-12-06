@@ -97,6 +97,7 @@ pub fn run() {
             projects::project_reveal,
             projects::project_export,
             projects::board_export_write,
+            projects::project_export_save,
             projects::project_import,
             projects::project_opened_files,
             projects::boards_list,
