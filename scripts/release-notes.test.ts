@@ -34,7 +34,7 @@ describe("release notes from a milestone", () => {
   });
 
   it("reads the version from the milestone title", () => {
-    expect(versionOf("Trama-0.2.0")).toBe("0.2.0");
+    expect(versionOf("TRAMA-0.2.0")).toBe("0.2.0");
     expect(versionOf("Trama 1.10.3")).toBe("1.10.3");
     expect(() => versionOf("Next")).toThrow();
   });
@@ -51,7 +51,7 @@ describe("release notes from a milestone", () => {
   });
 
   it("renders the sections in order with links only in the footer", () => {
-    const text = render({ version: "0.2.0", date: "01/12/2026", milestone: "Trama-0.2.0", issues: fixture.issues });
+    const text = render({ version: "0.2.0", date: "01/12/2026", milestone: "TRAMA-0.2.0", issues: fixture.issues });
     expect(text.startsWith("# Release Notes v0.2.0 — Trama\n\n### Fecha: 01/12/2026\n")).toBe(true);
     const headings = text.split("\n").filter((l: string) => l.startsWith("## "));
     expect(headings).toEqual(["## Novedades", "## Mejoras", "## Correcciones", "## Otros cambios", "## Referencias"]);
@@ -65,8 +65,8 @@ describe("release notes from a milestone", () => {
   it("refuses notes that are missing or still a draft, and gives the body without the title", () => {
     const root = mkdtempSync(join(tmpdir(), "trama-notes-"));
     mkdirSync(join(root, "src/releases"), { recursive: true });
-    expect(checkNotes(root, "0.2.0")[0]).toMatch(/Missing src\/releases\/v0.2.0.md/);
-    const draft = render({ version: "0.2.0", date: "01/12/2026", milestone: "Trama-0.2.0", issues: fixture.issues });
+    expect(checkNotes(root, "0.2.0")[0]).toMatch(/Missing src\/releases\/v0.2.0.md; run: .* --milestone TRAMA-0.2.0$/);
+    const draft = render({ version: "0.2.0", date: "01/12/2026", milestone: "TRAMA-0.2.0", issues: fixture.issues });
     writeFileSync(join(root, "src/releases/v0.2.0.md"), draft);
     expect(checkNotes(root, "0.2.0")).toEqual([expect.stringMatching(/PENDIENTE/)]);
     writeFileSync(join(root, "src/releases/v0.2.0.md"), draft.replace(/PENDIENTE: [^\n]+/, "Exportar pizarras."));

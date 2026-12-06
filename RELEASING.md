@@ -111,7 +111,7 @@ To change one, edit the workflow and this table in the same PR. The variables ar
 Release notes come from the **issues** of a milestone, not from PRs. The owner's issue bot creates them: for each merged PR in a repository it observes, it opens an issue, puts it in the next patch milestone, links it to the PR (`## Reference` / `PR: <url>`) so the PR closes it, and adds the project. On the platform the milestones are `MIOT-X.Y.Z`.
 
 - The owner adds `microboxlabs/modulariot-trama` to the bot's observed repositories. Nothing in this repository configures it.
-- The notes script expects milestones named `Trama-X.Y.Z`. Set `TRAMA_MILESTONE_PREFIX` if the bot uses another prefix.
+- The notes script expects milestones named `TRAMA-X.Y.Z`. Set `TRAMA_MILESTONE_PREFIX` if the bot uses another prefix.
 - For a minor or major version, rename or retitle the milestone before running the script.
 
 The script sorts closed issues by label, then by the title prefix the bot copies from the PR:
@@ -128,11 +128,11 @@ Open issues are left out. The script lists them, the left-out issues, and merged
 
 ## Release step by step
 
-1. Check the milestone `Trama-X.Y.Z`: every issue is closed, and nothing from the PR list above is missing.
+1. Check the milestone `TRAMA-X.Y.Z`: every issue is closed, and nothing from the PR list above is missing.
 2. Draft the notes:
 
    ```sh
-   node scripts/release-notes.mjs draft --milestone Trama-X.Y.Z
+   node scripts/release-notes.mjs draft --milestone TRAMA-X.Y.Z
    ```
 
    Add `--repo owner/name` once per repository to read more than this one.

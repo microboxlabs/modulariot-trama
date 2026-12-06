@@ -1,6 +1,6 @@
 ---
 name: trama-release-notes
-description: Write the release notes of a Trama desktop version from the issues of its GitHub milestone (Trama-X.Y.Z) into src/releases/vX.Y.Z.md, in Spanish for analysts. Use when asked to write, draft or review Trama release notes, "notas de versión" or "novedades" for a milestone or version.
+description: Write the release notes of a Trama desktop version from the issues of its GitHub milestone (TRAMA-X.Y.Z) into src/releases/vX.Y.Z.md, in Spanish for analysts. Use when asked to write, draft or review Trama release notes, "notas de versión" or "novedades" for a milestone or version.
 ---
 
 # Trama release notes
@@ -12,7 +12,7 @@ Adapted from the platform's `gh-release-writer`. The notes come from the closed 
 1. Draft the file (read-only `gh` calls):
 
    ```sh
-   node scripts/release-notes.mjs draft --milestone Trama-X.Y.Z [--repo owner/name]...
+   node scripts/release-notes.mjs draft --milestone TRAMA-X.Y.Z [--repo owner/name]...
    ```
 
    Pass `--force` to replace an existing draft. The output lists open issues, left-out issues and merged PRs without an issue. Report those lists to the user; do not create issues.
