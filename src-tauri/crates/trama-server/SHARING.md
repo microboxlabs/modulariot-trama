@@ -1,6 +1,6 @@
 # Sharing server API
 
-`trama-server` stores shared boards with their connections and credentials. Viewers open a board read-only and receive its query updates. Types for the UI are in `src/sharing/contract.ts`; `src/sharing/contract.snapshot.json` holds the tables below that both sides test against.
+`trama-server` stores shared boards, the rows the owner's desktop read for each query, and the connections and credentials it can run itself. Viewers open a board read-only and receive its query updates. Types for the UI are in `src/sharing/contract.ts`; `src/sharing/contract.snapshot.json` holds the tables below that both sides test against.
 
 ## Conventions
 
@@ -140,6 +140,7 @@ A null limit is unlimited. A `403` or `404` from the plan endpoint, or an answer
 | `GET /api/shares/{id}` | owner | `200 ShareDetail` |
 | `GET /api/shares/{id}/board` | owner | `200` the current version's document as published |
 | `POST /api/shares/{id}/versions` | owner | `201 ShareDetail` |
+| `PUT /api/shares/{id}/data` | owner | `200 {"stored": [queryId]}` |
 | `PATCH /api/shares/{id}/access` | owner | `200 ShareDetail` |
 | `POST /api/shares/{id}/invites` | owner | `200 ShareDetail` |
 | `DELETE /api/shares/{id}/invites/{email}` | owner | `200 ShareDetail` |
@@ -174,30 +175,42 @@ Body `PublishRequest`:
 | `thumbnail` | Optional `{ "contentType": "image/png"\|"image/jpeg"\|"image/webp", "data": <base64> }`, at most 1 MiB. A schematic render without map tiles. |
 | `access` | First publish only. Default `solo_yo`. On `/versions` it is refused. |
 | `invites` | First publish only: `{"emails": [...], "teams": [...]}`, the same rules as `POST .../invites`. |
+| `data` | Optional `{queryId: Reading}`: the rows the desktop last read (`columns`, `rows`, `at`, `rowCount`, `truncated`). At most 5 000 rows and 100 columns per query and 8 MiB in all. Ids that are not queries of the board are ignored. |
 
 Rules, checked before anything is stored:
 
 | Rule | Error |
 | --- | --- |
-| A board query names a connection missing from `confirm.connectionIds` | `connection_not_listed` |
-| A board query uses the ModularIoT connection (`modulariot`), or a `MODULARIOT` connection is uploaded | `platform_session_not_publishable` |
 | `confirm` lists differ from the ids sent, or a credential no connection names | `upload_list_mismatch` |
 | A connection's `credentialRef` is not among the credentials sent | `credential_not_listed` |
 | A connection no query uses | `connection_unused` |
-| `SQLITE` | `sqlite_not_publishable` |
-| `MAPBOX` or any type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB`, `BIGQUERY` | `connection_type_not_publishable` |
-| `settings.caCert` set | `ca_cert_not_publishable` |
-| A connection id this owner already published with another type | `invalid_connection` |
-| The host (database `host`, PostgREST `target`, OAuth2 `tokenUrl`) resolves to a loopback, private, link-local, CGNAT, multicast or documentation address outside `TRAMA_ALLOW_NETWORKS` | `private_address` |
-| The host does not resolve within 5 s | `host_unresolvable` |
-| Body fails the dashboard rules | `invalid_connection`, `invalid_credential` |
+| A reading with too many rows or columns, or `at` not ISO-8601 | `invalid_request`, `details.queryId` |
+| Readings over 8 MiB | `body_too_large` |
+| Body fails the board rules | `invalid_board` |
 | An `asset:<name>` in a note was not uploaded by this owner | `asset_missing`, `details.assets` |
 | First publish of a board id this owner already shared | `already_shared`, `details.shareId`: publish to `/versions` instead |
 | `/versions` with another board id | `invalid_request` |
 
-Then the server stores the credentials encrypted with its own key, stores the connections under their local ids in the owner scope (a later publish with the same id replaces them), and saves the version. A new version replaces the current one for viewers at once; the newest `TRAMA_KEEP_VERSIONS` stay.
+A connection the server cannot run does not fail the publish. It is not stored, and its queries show the rows in `data` and later data requests. The server cannot run:
+
+| Connection | Reason |
+| --- | --- |
+| Not sent | The desktop keeps it, as for `SQLITE` and the ModularIoT session (`modulariot`). |
+| A type other than `POSTGREST`, `POSTGRESQL`, `MYSQL`, `MARIADB`, `BIGQUERY` | The server has no driver for it or no file to read. |
+| `settings.caCert` set | The certificate is a file on the desktop. |
+| A host (database `host`, PostgREST `target`, OAuth2 `tokenUrl`) that does not resolve within 5 s, or resolves to a loopback, private, link-local, CGNAT, multicast or documentation address outside `TRAMA_ALLOW_NETWORKS` | The server does not reach it. |
+| A body or credential the dashboard rules refuse | |
+| An id this owner already published with another type | The stored connection keeps its type. |
+
+`ShareDetail.desktopQueries` lists the query ids whose rows come from the desktop.
+
+Then the server stores the credentials of the connections it runs, encrypted with its own key, stores those connections under their local ids in the owner scope (a later publish with the same id replaces them), saves the version, and replaces the share's readings with `data`. A new version replaces the current one for viewers at once; the newest `TRAMA_KEEP_VERSIONS` stay.
 
 Secrets travel only in this request body. No endpoint returns them, and they are not logged.
+
+### `PUT /api/shares/{id}/data`
+
+Body `{"data": {queryId: Reading}}`, the same rules as `data` in a publish. The desktop sends it while the board is open and its queries refresh. Only queries in `desktopQueries` of the current version are stored; other ids are ignored. Viewers get the new rows at once, as `update` events. At most one request every 5 s per share, with bursts of 2: `429 rate_limited`. A data request does not create a version.
 
 ### `GET /api/shares`
 
@@ -241,7 +254,7 @@ Ends open streams (`revoked`, reason `unpublished`), deletes the share, its vers
 
 Returns `View`: the current document for viewers, the owner's name, the viewer's role, and `mapboxToken`: `TRAMA_MAPBOX_PUBLIC_TOKEN` when the board has a map view, else `null`. Without it the viewer draws maps without tiles. Each call is recorded as a `view`.
 
-The document keeps nodes (filter nodes with their conditions), edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
+The document keeps nodes (filter nodes with their conditions), edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. A map keeps `detail.lookup` only when the server runs both its rows and the lookup query. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
 
 Images and the thumbnail need the same access. Fetch them with the `Authorization` header and show them through a blob URL. Assets answer only names the current version uses.
 
@@ -252,7 +265,7 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | Event | Data |
 | --- | --- |
 | `ready` | `{"id", "version", "role", "queries": [queryId]}`. First event. |
-| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
+| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. A query in `desktopQueries` has `origin` `snapshot`, status `vivo`, and `reading` and `readingAt` from the last rows the desktop sent; without rows it has no `reading`. A query the server runs gets the stored rows the same way until its first run. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
 | `version` | `{"version"}`. A new version replaced the current one: fetch `/api/view/{id}` again. Fresh `update` events follow. |
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
@@ -268,7 +281,7 @@ Body `{"node", "key"}`. Runs the lookup of map node `node` (`detail.lookup` in i
 | Check | Error |
 | --- | --- |
 | At most `TRAMA_LOOKUPS_PER_MINUTE` lookups per viewer of the share; anonymous viewers of a link share share one budget | `429 rate_limited` |
-| `node` is a map of the current version whose lookup query exists and declares the parameter; the map's own rows (its first input without a layer config) come from a query node directly or through filter nodes | `404 not_found` |
+| `node` is a map of the current version whose lookup query exists, declares the parameter and runs on the server; the map's own rows (its first input without a layer config) come from a query node directly or through filter nodes | `404 not_found` |
 | A viewer holds the event stream, so the map's query has a reading | `409 not_live` |
 | `key` is in the map's `key` column of that latest reading, and fits the parameter's type | `422 key_not_shown` |
 
@@ -288,7 +301,7 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | `not_found` | 404 |
 | `already_shared`, `not_live` | 409 |
 | `body_too_large` | 413 |
-| `upload_list_mismatch`, `connection_not_listed`, `connection_unused`, `credential_not_listed`, `invalid_connection`, `invalid_credential`, `sqlite_not_publishable`, `connection_type_not_publishable`, `ca_cert_not_publishable`, `platform_session_not_publishable`, `private_address`, `host_unresolvable`, `asset_missing`, `too_many_invites`, `invitee_not_member`, `key_not_shown` | 422 |
+| `upload_list_mismatch`, `connection_unused`, `credential_not_listed`, `asset_missing`, `too_many_invites`, `invitee_not_member`, `key_not_shown` | 422 |
 | `rate_limited` | 429 |
 | `internal` | 500 |
 | `lookup_failed` | 502 |
@@ -300,7 +313,9 @@ Publish errors about one connection or credential carry `details.connectionId` o
 
 | Limit | Value |
 | --- | --- |
-| Request body | 64 KiB; publish 16 MiB; image 10 MiB |
+| Request body | 64 KiB; publish 16 MiB; data 8 MiB plus 64 KiB; image 10 MiB |
+| Readings | 5 000 rows and 100 columns per query; 8 MiB per publish or data request |
+| Data requests per share | One every 5 s, bursts of 2 |
 | Board document | 4 MiB, 200 queries, 5 000 nodes |
 | Thumbnail | 1 MiB |
 | Requests per client address | `TRAMA_RATE_PER_IP` per second, bursts of 3×. See Client address. |
@@ -373,7 +388,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 | Path in `TRAMA_DATA_DIR` | Content |
 | --- | --- |
 | `connections.db` | Dashboard store: uploaded connections and credentials (AES-256-GCM), keyed by owner scope. |
-| `sharing.db` | `shares`, `share_versions`, `share_version_connections`, `share_version_assets`, `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`. |
+| `sharing.db` | `shares`, `share_versions`, `share_version_connections` (the connections the server runs), `share_version_assets`, `share_readings` (the last rows per share and query), `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`. |
 | `files/assets/<scope hash>/<name>` | Images. |
 | `files/thumbnails/<shareId>/<version>.<ext>` | Thumbnails. |
 

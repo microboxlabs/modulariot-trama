@@ -529,7 +529,7 @@ async fn access_matrix() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn rejects_connections_that_cannot_be_shared() {
+async fn connections_the_server_cannot_run_keep_the_desktop_rows() {
     let dir = temp("reject");
     let running = server(&dir, true).await;
     let c = Client::new(&running);
@@ -543,29 +543,39 @@ async fn rejects_connections_that_cannot_be_shared() {
             body
         }
     };
+    let desktop_only = |req: Value| {
+        let (c, owner) = (&c, &owner);
+        async move {
+            let (status, share) = c.post("/api/shares", Some(owner), req).await;
+            assert_eq!(status, StatusCode::CREATED, "{share}");
+            assert_eq!((share["desktopQueries"].clone(), share["connections"].clone()), (json!(["q_1"]), json!([])), "{share}");
+            let id = share["id"].as_str().unwrap().to_string();
+            let (status, _) = c.call(reqwest::Method::DELETE, &format!("/api/shares/{id}"), Some(owner), None).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+    };
     let pg = || pg_connection("127.0.0.1", free_port());
     let cred = pg_credential;
 
     let sqlite = json!({ "id": "c-pg", "connection": { "name": "Local", "type": "SQLITE", "isActive": true, "settings": { "path": "/tmp/x.db" } } });
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![sqlite], vec![])).await), "sqlite_not_publishable");
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg_connection("10.20.30.40", 5432)], vec![cred()])).await), "private_address");
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg_connection("169.254.169.254", 5432)], vec![cred()])).await), "private_address");
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![pg_connection("nothing.invalid", 5432)], vec![cred()])).await), "host_unresolvable");
+    desktop_only(publish(board("select 1 as v", false), vec![sqlite], vec![])).await;
+    desktop_only(publish(board("select 1 as v", false), vec![pg_connection("10.20.30.40", 5432)], vec![cred()])).await;
+    desktop_only(publish(board("select 1 as v", false), vec![pg_connection("169.254.169.254", 5432)], vec![cred()])).await;
+    desktop_only(publish(board("select 1 as v", false), vec![pg_connection("nothing.invalid", 5432)], vec![cred()])).await;
     let mut ca = pg();
     ca["connection"]["settings"]["caCert"] = "/etc/ssl/ca.pem".into();
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![ca], vec![cred()])).await), "ca_cert_not_publishable");
+    desktop_only(publish(board("select 1 as v", false), vec![ca], vec![cred()])).await;
+    desktop_only(publish(board("select 1 as v", false), vec![], vec![])).await;
+    let mut on_session = board("select 1 as v", false);
+    on_session["queries"]["q_1"] = json!({ "connectionId": "modulariot", "kind": "HTTP_GET", "path": "control-tower/map/positions", "parameters": [], "refresh": { "everySeconds": 30 } });
+    desktop_only(publish(on_session.clone(), vec![], vec![])).await;
+    let uploaded = json!({ "id": "modulariot", "connection": { "name": "ModularIoT", "type": "MODULARIOT", "isActive": true } });
+    desktop_only(publish(on_session, vec![uploaded], vec![])).await;
+    assert!(running.app.store.list_credentials("t:org-a:u:owner-4").unwrap().is_empty(), "a credential of a connection the server does not run is not stored");
     let mapbox = json!({ "id": "c-map", "connection": { "name": "Mapas", "type": "MAPBOX", "isActive": true, "credentialRef": "cred-map" } });
     let public_map = json!({ "ref": "cred-map", "credential": { "kind": "API_KEY_QUERY", "param": "access_token", "value": "pk.public-0123456789" } });
     let refused = try_publish(publish(board("select 1 as v", true), vec![pg(), mapbox], vec![cred(), public_map])).await;
-    assert_eq!((code(&refused).as_str(), refused["error"]["details"]["connectionId"].as_str()), ("connection_type_not_publishable", Some("c-map")), "Mapbox is never uploaded");
-    assert_eq!(code(&try_publish(publish(board("select 1 as v", false), vec![], vec![])).await), "connection_not_listed");
-    let mut on_session = board("select 1 as v", false);
-    on_session["queries"]["q_1"] = json!({ "connectionId": "modulariot", "kind": "HTTP_GET", "path": "control-tower/map/positions", "parameters": [], "refresh": { "everySeconds": 30 } });
-    let refused = try_publish(publish(on_session.clone(), vec![], vec![])).await;
-    assert_eq!(code(&refused), "platform_session_not_publishable");
-    assert!(refused["error"]["message"].as_str().unwrap().contains("sesión de ModularIoT"));
-    let uploaded = json!({ "id": "modulariot", "connection": { "name": "ModularIoT", "type": "MODULARIOT", "isActive": true } });
-    assert_eq!(code(&try_publish(publish(on_session, vec![uploaded], vec![])).await), "platform_session_not_publishable");
+    assert_eq!((code(&refused).as_str(), refused["error"]["details"]["connectionId"].as_str()), ("connection_unused", Some("c-map")), "Mapbox is never uploaded");
     let mut mismatch = publish(board("select 1 as v", false), vec![pg()], vec![cred()]);
     mismatch["confirm"]["connectionIds"] = json!([]);
     assert_eq!(code(&try_publish(mismatch).await), "upload_list_mismatch");
@@ -597,8 +607,8 @@ async fn rejects_connections_that_cannot_be_shared() {
 
     let strict = server(&temp("strict"), false).await;
     let c = Client::new(&strict);
-    let (_, body) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![pg_connection("localhost", 5432)], vec![pg_credential()])).await;
-    assert_eq!(code(&body), "private_address", "loopback needs TRAMA_ALLOW_NETWORKS");
+    let (status, share) = c.post("/api/shares", Some(&owner), publish(board("select 1 as v", false), vec![pg_connection("localhost", 5432)], vec![pg_credential()])).await;
+    assert_eq!((status, share["desktopQueries"].clone()), (StatusCode::CREATED, json!(["q_1"])), "loopback without TRAMA_ALLOW_NETWORKS stays on the desktop");
     strict.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1744,5 +1754,57 @@ async fn publishes_a_board_on_a_bigquery_connection() {
     let mut other = board("select 1 as v", false);
     other["id"] = "b_otra".into();
     let (status, body) = c.post("/api/shares", Some(&owner), publish(other, vec![pg_connection("127.0.0.1", free_port())], vec![pg_credential()])).await;
-    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_connection")), "a published connection keeps its type: {body}");
+    assert_eq!((status, body["desktopQueries"].clone()), (StatusCode::CREATED, json!(["q_1"])), "a published connection keeps its type; this board shows the desktop's rows: {body}");
+    assert_eq!(running.app.store.get_datasource("t:org-a:u:owner-bq", "c-pg").unwrap().unwrap().kind, dashboard_core::DataSourceKind::Bigquery);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn viewers_get_the_rows_the_desktop_read() {
+    let dir = temp("desktop-rows");
+    let running = server(&dir, false).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("owner-d", Some("ownerd@example.com"), Some("org-a"));
+    let reader = issuer().await.token("reader-d", Some("readerd@example.com"), Some("org-a"));
+    let reading = |v: i64, at: &str| json!({ "columns": ["v"], "rows": [{ "v": v }], "at": at, "rowCount": 1, "truncated": false });
+    let mut req = publish(board("select 1 as v", false), vec![pg_connection("127.0.0.1", 5432)], vec![pg_credential()]);
+    req["data"] = json!({ "q_1": reading(1, "2026-12-05T14:32:00.000Z"), "q_otra": reading(9, "2026-12-05T14:32:00.000Z") });
+    req["access"] = "organizacion".into();
+    let (status, share) = c.post("/api/shares", Some(&owner), req).await;
+    assert_eq!((status, share["desktopQueries"].clone()), (StatusCode::CREATED, json!(["q_1"])), "{share}");
+    let id = share["id"].as_str().unwrap().to_string();
+
+    let mut events = c.events(&format!("/api/view/{id}/events"), Some(&reader)).await;
+    let first = events.until("the published rows", |n, _| n == "update").await;
+    assert_eq!((first["key"].as_str(), first["origin"].as_str(), first["readingAt"].as_str()), (Some("q_1"), Some("snapshot"), Some("2026-12-05T14:32:00.000Z")));
+    assert_eq!(rows(&first), vec![json!({ "v": 1 })]);
+
+    let data = format!("/api/shares/{id}/data");
+    let push = |v: i64| json!({ "data": { "q_1": reading(v, "2026-12-05T14:33:00.000Z"), "q_otra": reading(9, "2026-12-05T14:33:00.000Z") } });
+    let (status, answer) = c.call(reqwest::Method::PUT, &data, Some(&owner), Some(push(2))).await;
+    assert_eq!((status, answer["stored"].clone()), (StatusCode::OK, json!(["q_1"])));
+    let next = events.until("the pushed rows", |n, d| n == "update" && rows(d) == vec![json!({ "v": 2 })]).await;
+    assert_eq!(next["readingAt"], "2026-12-05T14:33:00.000Z");
+    assert_eq!(c.call(reqwest::Method::PUT, &data, Some(&reader), Some(push(5))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.call(reqwest::Method::PUT, &data, Some(&owner), Some(push(3))).await.0, StatusCode::OK);
+    let (status, body) = c.call(reqwest::Method::PUT, &data, Some(&owner), Some(push(4))).await;
+    assert_eq!((status, body["error"]["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited")));
+    drop(events);
+
+    let mut again = c.events(&format!("/api/view/{id}/events"), Some(&reader)).await;
+    let latest = again.until("the stored rows", |n, _| n == "update").await;
+    assert_eq!(rows(&latest), vec![json!({ "v": 3 })], "a new viewer gets the last rows sent");
+    drop(again);
+
+    let (status, _) = c.post(&format!("/api/shares/{id}/versions"), Some(&owner), publish(board("select 2 as v", false), vec![], vec![])).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mut empty = c.events(&format!("/api/view/{id}/events"), Some(&reader)).await;
+    let none = empty.until("the state without rows", |n, _| n == "update").await;
+    assert_eq!((none["origin"].as_str(), none.get("reading")), (Some("snapshot"), None), "a version published without rows opens without them");
+    drop(empty);
+
+    let (status, _) = c.call(reqwest::Method::DELETE, &format!("/api/shares/{id}"), Some(&owner), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(running.app.db.readings(&id).unwrap().is_empty());
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
 }

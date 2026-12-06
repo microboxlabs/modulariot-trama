@@ -96,6 +96,12 @@ CREATE TABLE IF NOT EXISTS share_version_assets (
   PRIMARY KEY (share_id, version, asset_name),
   FOREIGN KEY (share_id, version) REFERENCES share_versions (share_id, version) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS share_readings (
+  share_id TEXT NOT NULL REFERENCES shares (id) ON DELETE CASCADE,
+  query_id TEXT NOT NULL,
+  reading  TEXT NOT NULL,
+  PRIMARY KEY (share_id, query_id)
+);
 CREATE TABLE IF NOT EXISTS share_invites (
   share_id   TEXT NOT NULL REFERENCES shares (id) ON DELETE CASCADE,
   email      TEXT NOT NULL,
@@ -557,6 +563,40 @@ impl Db {
     pub fn tenant_share_count(&self, tenant: &str) -> rusqlite::Result<u64> {
         let n: i64 = self.db().query_row("SELECT COUNT(*) FROM shares WHERE owner_tenant = ?1", [tenant], |r| r.get(0))?;
         Ok(u64::try_from(n).unwrap_or_default())
+    }
+
+    /// Makes `rows` (query id, reading JSON) the share's only readings.
+    pub fn replace_readings(&self, share_id: &str, rows: &[(&str, &str)]) -> rusqlite::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM share_readings WHERE share_id = ?1", [share_id])?;
+        Self::upsert_readings(&tx, share_id, rows)?;
+        tx.commit()
+    }
+
+    pub fn put_readings(&self, share_id: &str, rows: &[(&str, &str)]) -> rusqlite::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        Self::upsert_readings(&tx, share_id, rows)?;
+        tx.commit()
+    }
+
+    fn upsert_readings(tx: &Connection, share_id: &str, rows: &[(&str, &str)]) -> rusqlite::Result<()> {
+        for (query, reading) in rows {
+            tx.execute(
+                "INSERT INTO share_readings (share_id, query_id, reading) VALUES (?1, ?2, ?3) ON CONFLICT (share_id, query_id) DO UPDATE SET reading = excluded.reading",
+                params![share_id, query, reading],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// (query id, reading JSON) of the share.
+    pub fn readings(&self, share_id: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT query_id, reading FROM share_readings WHERE share_id = ?1 ORDER BY query_id")?;
+        let rows = stmt.query_map([share_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Invited people and teams.

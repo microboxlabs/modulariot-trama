@@ -42,17 +42,8 @@
     "not_live": 409,
     "body_too_large": 413,
     "upload_list_mismatch": 422,
-    "connection_not_listed": 422,
     "connection_unused": 422,
     "credential_not_listed": 422,
-    "invalid_connection": 422,
-    "invalid_credential": 422,
-    "sqlite_not_publishable": 422,
-    "connection_type_not_publishable": 422,
-    "ca_cert_not_publishable": 422,
-    "platform_session_not_publishable": 422,
-    "private_address": 422,
-    "host_unresolvable": 422,
     "asset_missing": 422,
     "too_many_invites": 422,
     "invitee_not_member": 422,
@@ -111,6 +102,11 @@
     {
       "method": "POST",
       "path": "/api/shares/{id}/versions",
+      "auth": "owner"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/shares/{id}/data",
       "auth": "owner"
     },
     {
@@ -188,6 +184,7 @@
     "maxRequestBytes": 65536,
     "maxPublishBytes": 16777216,
     "maxBoardBytes": 4194304,
+    "maxDataBytes": 8388608,
     "maxAssetBytes": 10485760,
     "maxThumbnailBytes": 1048576,
     "maxConnections": 50,
