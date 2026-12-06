@@ -404,6 +404,7 @@ button:focus-visible, input:focus-visible { outline: 0; box-shadow: 0 0 0 3px va
 .export-dialog .export-field .dialog-input { margin: 0; }
 .export-dialog .export-field .segmented { align-self: flex-start; }
 .export-label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.export-label-next { margin-top: 8px; }
 .export-hint, .export-progress, .export-saved { margin: 0 0 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .export-progress, .export-saved { color: var(--ink); }
 .export-path { font-weight: 600; overflow-wrap: anywhere; }

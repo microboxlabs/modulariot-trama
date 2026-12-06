@@ -406,7 +406,7 @@ pub async fn project_export(reg: Reg<'_>, id: String, destination: PathBuf) -> R
     }).await.map_err(|error| error.to_string())?
 }
 
-/// Writes a board export the person chose in a save dialog or a folder: a `.trama` board file or a `.png` or `.svg` image.
+/// Writes a board export the person chose in a save dialog or a folder: a `.trama` board file, a `.png` or `.svg` image or an `.html` document.
 /// With `fresh`, an existing file is left alone and the answer is `false`.
 #[tauri::command]
 pub async fn board_export_write(webview: tauri::Webview, destination: PathBuf, data: String, fresh: Option<bool>) -> Result<bool, String> {
@@ -414,8 +414,8 @@ pub async fn board_export_write(webview: tauri::Webview, destination: PathBuf, d
     if webview.label() != "main" || !crate::dashboard::app_page(&page) {
         return Err("Solo la ventana de Trama puede exportar.".into());
     }
-    if !destination.is_absolute() || !destination.extension().is_some_and(|e| e == "trama" || e == "png" || e == "svg") {
-        return Err("Guarda la exportación como .trama, .png o .svg.".into());
+    if !destination.is_absolute() || !destination.extension().is_some_and(|e| e == "trama" || e == "png" || e == "svg" || e == "html") {
+        return Err("Guarda la exportación como .trama, .png, .svg o .html.".into());
     }
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "La exportación no es válida.".to_string())?;

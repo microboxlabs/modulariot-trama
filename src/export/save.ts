@@ -1,9 +1,9 @@
 // Where exports go: a save dialog for one file, a chosen folder for many; downloads in the browser build.
 import { isDesktop } from "../storage/storage";
 
-export type FileKind = "trama" | "png" | "svg";
+export type FileKind = "trama" | "png" | "svg" | "html";
 
-const FILTERS: Record<FileKind, string> = { trama: "Pizarra de Trama", png: "Imagen PNG", svg: "Imagen SVG" };
+const FILTERS: Record<FileKind, string> = { trama: "Pizarra de Trama", png: "Imagen PNG", svg: "Imagen SVG", html: "Página HTML" };
 const MAX_NAME = 120;
 
 /** A file name from a title: no path separators or characters Windows and macOS refuse, never empty. */
@@ -34,7 +34,7 @@ function download(bytes: Uint8Array, name: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const TYPES: Record<FileKind, string> = { trama: "application/json", png: "image/png", svg: "image/svg+xml" };
+const TYPES: Record<FileKind, string> = { trama: "application/json", png: "image/png", svg: "image/svg+xml", html: "text/html" };
 
 /** Asks where to save `bytes` and writes them; the path written, the name in the browser, or null when cancelled. */
 export async function saveFile(bytes: Uint8Array, name: string, kind: FileKind): Promise<string | null> {

@@ -1620,7 +1620,7 @@ function Workspace({
           }} />
       )}
       {exporting && (
-        <ExportDialog start={exporting} view={viewRef.current} live={live} onClose={() => setExporting(null)}
+        <ExportDialog start={exporting} view={viewRef.current} folder={project} live={live} onClose={() => setExporting(null)}
           folderBoards={(folder) => ({ list: () => createStorage(folder.id).list(), load: async (id) => migrate(await createStorage(folder.id).load(id)) })} />
       )}
       {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
