@@ -186,8 +186,8 @@ On time and in full, with the person's definitions as parameters (`$1` tolerance
 
 ```sql
 select date_trunc('week', s.<promised_at>) as week,
-       avg((s.<delivered_at> <= s.<promised_at> + make_interval(hours => $1))::int) as on_time,
-       avg((s.<delivered_at> <= s.<promised_at> + make_interval(hours => $1)
+       avg((s.<delivered_at> <= s.<promised_at> + interval '1 hour' * $1)::int) as on_time,
+       avg((s.<delivered_at> <= s.<promised_at> + interval '1 hour' * $1
             and l.shipped_qty >= l.ordered_qty)::int) as otif
 from <shipments> s
 join (select <order_id>, sum(<ordered>) as ordered_qty, sum(<shipped>) as shipped_qty
@@ -209,8 +209,8 @@ order by value desc
 Load factor per trip:
 
 ```sql
-select t.<trip_id>, sum(u.<weight>) / nullif(t.<capacity_weight>, 0) as lf_weight,
-       sum(u.<volume>) / nullif(t.<capacity_volume>, 0) as lf_volume
+select t.<trip_id>, sum(u.<weight>)::numeric / nullif(t.<capacity_weight>, 0) as lf_weight,
+       sum(u.<volume>)::numeric / nullif(t.<capacity_volume>, 0) as lf_volume
 from <trips> t join <units> u on u.<trip_id> = t.<trip_id>
 group by t.<trip_id>, t.<capacity_weight>, t.<capacity_volume>
 ```

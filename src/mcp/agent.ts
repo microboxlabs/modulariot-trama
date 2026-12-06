@@ -162,7 +162,7 @@ function nodeList(doc: BoardDoc, raw: unknown, field: string): string[] {
     throw new ToolError(fail("invalid_arguments", `${field} must list 1 to ${MAX_EXPORT_NODES} node ids.`));
   }
   raw.forEach((id, i) => {
-    const node = typeof id === "string" ? doc.nodes[id] : undefined;
+    const node = typeof id === "string" && Object.hasOwn(doc.nodes, id) ? doc.nodes[id] : undefined;
     if (!node) throw new ToolError(fail("node_not_found", `${field}.${i}: the board has no node ${JSON.stringify(id)}. Call board_get.`));
     if (isDataNode(node)) throw new ToolError(fail("invalid_arguments", `${field}.${i}: ${id} is a ${node.kind} node; exports draw notes and views only.`));
   });
