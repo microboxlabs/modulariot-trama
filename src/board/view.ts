@@ -886,11 +886,13 @@ export class BoardView {
   /** What an export of this board reads: this session's filters, legends and layers, and where its maps look. */
   exportSource(): BoardSource {
     const maps = this.basemaps;
+    const doc = this.store.get();
+    const session = new Map(this.layerSession);
     return {
-      doc: this.store.get(),
+      doc,
       live: this.live,
       feeds: this.feeds,
-      layerVisible: (m, src) => this.layerVisible(m, src),
+      layerVisible: (m, src) => session.get(`${m}\u0000${src}`) ?? savedLayerVisible(doc, m, src),
       images: this.assets ?? undefined,
       maps: maps ? { token: maps.tokenNow(), camera: (id) => maps.cameraOf(id) } : undefined,
     };
@@ -2094,6 +2096,7 @@ export class BoardView {
     const order = this.sorted();
     order.sort((a, b) => Number(lifted.has(a.id)) - Number(lifted.has(b.id)));
     for (const gh of this.ghosts) {
+      if (this.hidden(gh.node)) continue;
       const out = clamp((t - gh.removedAt) / EXIT_S, 0, 1);
       this.drawAnimated(gh.node, gh.anim, 1 - easeOutCubic(out), 1 - 0.06 * out, false);
     }

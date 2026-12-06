@@ -58,6 +58,6 @@ export function nodeLabel(doc: BoardDoc, id: string): string {
     return (info && "spec" in parsed ? info.title(parsed.spec) : info?.label) || "Vista";
   }
   const text = typeof n.spec.text === "string" ? n.spec.text : "";
-  const line = text.split("\n").map((l) => l.replace(/^[#>\-*\s[\]x]+/i, "").replace(/[*_`~]/g, "").trim()).find(Boolean);
+  const line = text.split("\n").map((l) => l.replace(/^[#>\-*\s]+/, "").replace(/^\[[ xX]\]\s*/, "").replace(/[*_`~]/g, "").trim()).find(Boolean);
   return line ? line.slice(0, 60) : "Nota";
 }

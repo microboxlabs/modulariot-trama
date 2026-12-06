@@ -40,11 +40,13 @@ export function mercator(center: [number, number], zoom: number, w: number, h: n
 
 /** Mapbox reads the pixel ratio from the window, so it is set for as long as the hidden map draws. */
 async function withPixelRatio<T>(ratio: number, run: () => Promise<T>): Promise<T> {
+  const own = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
   Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => ratio });
   try {
     return await run();
   } finally {
-    delete (window as { devicePixelRatio?: number }).devicePixelRatio;
+    if (own) Object.defineProperty(window, "devicePixelRatio", own);
+    else delete (window as { devicePixelRatio?: number }).devicePixelRatio;
   }
 }
 
