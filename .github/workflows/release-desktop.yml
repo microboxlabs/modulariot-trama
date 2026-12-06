@@ -1,4 +1,4 @@
-name: Release desktop (macOS)
+name: Release desktop (macOS, Windows, Linux)
 
 on:
   push:
@@ -19,21 +19,24 @@ env:
   DOWNLOAD_BASE_URL: ${{ vars.TRAMA_DOWNLOAD_BASE_URL || 'https://trama.modulariot.com/downloads/{version}' }}
   UPDATE_ENDPOINT: ${{ vars.TRAMA_UPDATE_ENDPOINT }}
   PUBKEY_PLACEHOLDER: TRAMA_UPDATER_PUBLIC_KEY_PLACEHOLDER
+  # Public sign-in and platform settings, read by Vite and by the Rust build (option_env!).
+  MIOT_OIDC_ISSUER: https://auth0.microboxlabs.com/
+  MIOT_OIDC_CLIENT_ID: XtCojMH2hxqLzI7hyNXsRfYueDXJJqCn
+  MIOT_OIDC_CONNECTIONS: Google:google-oauth2,Microsoft:ModularIoT-Entra-ID,GitHub:github
+  MIOT_OIDC_PASSWORDLESS: "true"
+  MIOT_API_URL: https://api.modulariot.com
+  MIOT_BASE_URL: https://modulariot.com
+  TRAMA_PUBLIC_SHARING_URL: https://trama.modulariot.com
 
 jobs:
   macos:
     name: Build macOS universal
     runs-on: macos-15
     timeout-minutes: 90
-    # Public sign-in and platform settings, read by Vite and by the Rust build (option_env!).
-    env:
-      MIOT_OIDC_ISSUER: https://auth0.microboxlabs.com/
-      MIOT_OIDC_CLIENT_ID: XtCojMH2hxqLzI7hyNXsRfYueDXJJqCn
-      MIOT_OIDC_CONNECTIONS: Google:google-oauth2,Microsoft:ModularIoT-Entra-ID,GitHub:github
-      MIOT_OIDC_PASSWORDLESS: "true"
-      MIOT_API_URL: https://api.modulariot.com
-      MIOT_BASE_URL: https://modulariot.com
-      TRAMA_PUBLIC_SHARING_URL: https://trama.modulariot.com
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      released: ${{ steps.release.outcome }}
     steps:
       - uses: actions/checkout@v4
 
@@ -255,3 +258,249 @@ jobs:
             echo "::error::Tag pushed without the signing secrets. The unsigned build is in the workflow artifacts; no release was created."
             exit 1
           fi
+
+  desktop:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows
+            arch: x64
+            runner: windows-2022
+          # The oldest supported runner, so the AppImage links against an old glibc.
+          - name: Linux x64
+            os: linux
+            arch: x64
+            runner: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Install the Linux build packages
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Resolve version
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            version="$(node scripts/version.mjs check --tag "$REF_NAME")"
+          else
+            version="$(node scripts/version.mjs check)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Detect the updater key
+        id: creds
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          put() {
+            local name="$1" value="$2" delimiter
+            [[ -n "$value" ]] || return 0
+            delimiter="EOF_$(openssl rand -hex 8)"
+            { echo "$name<<$delimiter"; echo "$value"; echo "$delimiter"; } >> "$GITHUB_ENV"
+          }
+          updater=false
+          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            updater=true
+            put TAURI_SIGNING_PRIVATE_KEY "$TAURI_SIGNING_PRIVATE_KEY"
+            put TAURI_SIGNING_PRIVATE_KEY_PASSWORD "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+          fi
+          echo "updater=$updater" >> "$GITHUB_OUTPUT"
+          echo "Updater key: $updater"
+
+      - name: Check the updater public key
+        if: steps.creds.outputs.updater == 'true'
+        run: |
+          pubkey="$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json)"
+          if [[ -z "$pubkey" || "$pubkey" == "$PUBKEY_PLACEHOLDER" ]]; then
+            echo "::error file=src-tauri/tauri.conf.json::plugins.updater.pubkey is still the placeholder. Commit the public key from 'pnpm tauri signer generate' (see RELEASING.md)."
+            exit 1
+          fi
+
+      - name: Write build configuration
+        env:
+          UPDATER: ${{ steps.creds.outputs.updater }}
+        run: |
+          jq -n \
+            --argjson updater "$UPDATER" \
+            --arg endpoint "$UPDATE_ENDPOINT" \
+            '{bundle: {createUpdaterArtifacts: $updater}}
+             * (if $endpoint != "" then {plugins: {updater: {endpoints: [$endpoint]}}} else {} end)' \
+            > "$RUNNER_TEMP/build.conf.json"
+          cat "$RUNNER_TEMP/build.conf.json"
+
+      - name: Build
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        with:
+          args: --config ${{ runner.temp }}/build.conf.json
+
+      - name: Collect downloads, latest.json and checksums
+        env:
+          OS: ${{ matrix.os }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          node scripts/updates.mjs \
+            --os "$OS" \
+            --version "$VERSION" \
+            --bundle src-tauri/target/release/bundle \
+            --base-url "$DOWNLOAD_BASE_URL" \
+            --out "$RUNNER_TEMP/updates"
+          ls -l "$RUNNER_TEMP/updates"
+
+      - name: Smoke test the Linux package
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get install -y "$RUNNER_TEMP"/updates/Trama_*_amd64.deb xvfb xdotool imagemagick
+          mkdir -p "$RUNNER_TEMP/smoke"
+          cat > "$RUNNER_TEMP/smoke/run.sh" <<'SCRIPT'
+          set -u
+          dir="$RUNNER_TEMP/smoke"
+          trama > "$dir/app.log" 2>&1 &
+          pid=$!
+          sleep 20
+          status=0
+          if kill -0 "$pid" 2>/dev/null; then echo "Trama is running after 20 s"; else echo "::error::Trama exited within 20 s"; status=1; fi
+          if xdotool search --name '^Trama$' > "$dir/windows.txt"; then echo "Window ids: $(tr '\n' ' ' < "$dir/windows.txt")"; else echo "::error::No window named Trama"; status=1; fi
+          import -window root "$dir/linux.png" || true
+          scripts/smoke-mcp.sh trama || status=1
+          kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+          echo "--- app log"; cat "$dir/app.log"
+          exit "$status"
+          SCRIPT
+          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash "$RUNNER_TEMP/smoke/run.sh"
+
+      - name: Smoke test the AppImage stdio entry
+        if: matrix.os == 'linux'
+        run: |
+          appimage="$(ls "$RUNNER_TEMP"/updates/Trama_*_amd64.AppImage)"
+          chmod +x "$appimage"
+          APPIMAGE_EXTRACT_AND_RUN=1 scripts/smoke-mcp.sh "$appimage"
+
+      - name: Smoke test the Windows installer
+        id: winsmoke
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "$env:RUNNER_TEMP\updates\Trama_*_x64-setup.exe" | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Trama" -Recurse -Filter trama.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "trama.exe is not under $env:LOCALAPPDATA\Trama after the installer ran" }
+          "Installed: $($exe.FullName)"
+          "exe=$($exe.FullName)" >> $env:GITHUB_OUTPUT
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 20
+          $p.Refresh()
+          if ($p.HasExited) { throw "Trama exited within 20 s with code $($p.ExitCode)" }
+          "Trama is running after 20 s; window title: '$($p.MainWindowTitle)'"
+          Stop-Process -Id $p.Id -Force
+
+      - name: Smoke test the Windows stdio entry
+        if: matrix.os == 'windows'
+        env:
+          EXE: ${{ steps.winsmoke.outputs.exe }}
+        run: scripts/smoke-mcp.sh "$(cygpath -u "$EXE")"
+
+      - name: Upload the Linux screenshot
+        if: always() && matrix.os == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-linux
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.creds.outputs.updater == 'true' && format('trama-{0}-{1}-{2}', steps.meta.outputs.version, matrix.os, matrix.arch) || format('trama-{0}-{1}-{2}-UNSIGNED-for-testing', steps.meta.outputs.version, matrix.os, matrix.arch) }}
+          path: ${{ runner.temp }}/updates
+          retention-days: 14
+
+      - name: Summary
+        env:
+          NAME: ${{ matrix.name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          UPDATER: ${{ steps.creds.outputs.updater }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          {
+            echo "## Trama $VERSION ($NAME)"
+            echo ""
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| Updater files signed | $UPDATER |"
+            echo "| Code signature | false |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$REF_TYPE" == "tag" && "$UPDATER" != "true" ]]; then
+            echo "::error::Tag pushed without the updater key. The build is in the workflow artifacts."
+            exit 1
+          fi
+
+  release-files:
+    name: Join the downloads of the three systems
+    needs: [macos, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: trama-*
+          path: ${{ runner.temp }}/parts
+
+      - name: Merge latest.json and checksums
+        run: |
+          node scripts/updates.mjs merge --out "$RUNNER_TEMP/updates" "$RUNNER_TEMP"/parts/*
+          ls -l "$RUNNER_TEMP/updates"
+
+      - name: Upload the joined files to the draft release
+        if: github.ref_type == 'tag' && needs.macos.outputs.released == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.macos.outputs.tag }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/updates/* --clobber -R "$GITHUB_REPOSITORY"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: all-systems-${{ needs.macos.outputs.version }}
+          path: ${{ runner.temp }}/updates
+          retention-days: 14

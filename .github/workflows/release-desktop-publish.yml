@@ -48,7 +48,7 @@ jobs:
         run: |
           repo="${TARGET#github:}"
           gh release view "$TAG" -R "$repo" >/dev/null 2>&1 \
-            || gh release create "$TAG" -R "$repo" --title "Trama ${TAG#desktop-v}" --notes "Trama ${TAG#desktop-v} para macOS." --latest
+            || gh release create "$TAG" -R "$repo" --title "Trama ${TAG#desktop-v}" --notes "Trama ${TAG#desktop-v} para macOS, Windows y Linux." --latest
           gh release upload "$TAG" -R "$repo" updates/* --clobber
 
       - name: Publish to a Trama sharing server
