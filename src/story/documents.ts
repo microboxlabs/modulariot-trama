@@ -38,7 +38,8 @@ export function storyDate(iso: string | undefined): string {
 /** The picture fills the box it is given and keeps its proportions. */
 function art(p: StoryPicture | undefined, label: string): string {
   if (!p) return "";
-  return p.svg.replace(/^<svg([^>]*?) width="[^"]*" height="[^"]*"/, `<svg$1 role="img" aria-label="${esc(label)}" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${Math.round(p.width)}/${Math.round(p.height)}"`);
+  const attrs = ` role="img" aria-label="${esc(label)}" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${Math.round(p.width)}/${Math.round(p.height)}"`;
+  return p.svg.replace(/^<svg([^>]*?) width="[^"]*" height="[^"]*"/, (_, rest: string) => `<svg${rest}${attrs}`);
 }
 
 const plain = (s: string) => s.replace(/[*_`~]/g, "").replace(/\[([^[\]]*)\]\{[^}]*\}/g, "$1");
@@ -134,7 +135,7 @@ const size=()=>d.style.setProperty("--scale",Math.min(innerWidth/1600,innerHeigh
 const go=n=>{i=Math.max(0,Math.min(s.length-1,n));s.forEach((e,j)=>e.classList.toggle("on",j===i));bar.style.width=(i+1)/s.length*100+"%";try{history.replaceState(null,"","#"+(i+1))}catch{}};
 const fit=()=>s.forEach(e=>{const b=e.querySelector(".fit");if(!b)return;let f=1;e.style.setProperty("--fit",f);while(b.scrollHeight>b.clientHeight+4&&f>.5){f-=.04;e.style.setProperty("--fit",f.toFixed(2))}});
 addEventListener("resize",size);addEventListener("hashchange",()=>{const n=(parseInt(location.hash.slice(1),10)||1)-1;if(n!==i)go(n)});
-addEventListener("keydown",e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const k=e.key;if(["ArrowRight","ArrowDown","PageDown"," ","Enter"].includes(k)){go(i+1);e.preventDefault()}else if(["ArrowLeft","ArrowUp","PageUp","Backspace"].includes(k)){go(i-1);e.preventDefault()}else if(k==="Home")go(0);else if(k==="End")go(s.length-1)});
+addEventListener("keydown",e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const k=e.key;if(k==="Enter"&&e.target.closest?.("a"))return;if(["ArrowRight","ArrowDown","PageDown"," ","Enter"].includes(k)){go(i+1);e.preventDefault()}else if(["ArrowLeft","ArrowUp","PageUp","Backspace"].includes(k)){go(i-1);e.preventDefault()}else if(k==="Home")go(0);else if(k==="End")go(s.length-1)});
 d.addEventListener("click",e=>{if(e.target.closest("a"))return;const r=d.getBoundingClientRect();go(e.clientX<r.left+r.width/3?i-1:i+1)});
 let x0=null;addEventListener("touchstart",e=>{x0=e.touches[0].clientX},{passive:true});addEventListener("touchend",e=>{if(x0===null)return;const dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>40)go(dx<0?i+1:i-1);x0=null});
 size();go((parseInt(location.hash.slice(1),10)||1)-1);(document.fonts?document.fonts.ready:Promise.resolve()).then(fit)})();`;
@@ -182,7 +183,8 @@ function findingSlides(p: SlideParts, k: { finding: number; findings: number }):
 function textSlides({ s, h, body }: SlideParts): Slide[] {
   if (h && body) return [{ cls: "split", html: `<div><h2>${h}</h2></div><div class="prose">${body}</div>` }];
   if (h) return [{ cls: "divider", html: `<h2>${h}</h2>` }];
-  if ((s.body ?? "").length < 260 && !/\n[^\S\n]*[-*\d]/.test(s.body ?? "")) return [{ cls: "quote", html: `<p class="say">${lineHtml(s.body ?? "")}</p>` }];
+  const text = s.body ?? "";
+  if (text.length < 260 && !/\n[^\S\n]*[-*\d]/.test(text) && text.trim().split(/\n[^\S\n]*\n/).length === 1) return [{ cls: "quote", html: `<p class="say">${lineHtml(s.body ?? "")}</p>` }];
   return [{ cls: "list one", html: `<div class="prose">${body}</div>` }];
 }
 
@@ -325,8 +327,9 @@ function articleBody(story: Story, assets: StoryAssets): { html: string; toc: En
     } else if (s.kind === "finding") {
       finding++;
       if (!inFindings) {
-        html += `<section class="findings" id="hallazgos"><h2>Lo que encontramos</h2>`;
-        toc.push({ id: "hallazgos", label: "Lo que encontramos" });
+        const group = toc.some((entry) => entry.id === "hallazgos") ? `hallazgos-${id}` : "hallazgos";
+        html += `<section class="findings" id="${group}"><h2>Lo que encontramos</h2>`;
+        toc.push({ id: group, label: "Lo que encontramos" });
         inFindings = true;
       }
       html += findingArticle(s, id, h, `Hallazgo ${finding}${ofTotal}`, figures(s));
@@ -479,7 +482,7 @@ export interface ReportParts {
 }
 
 const cssString = (s: string) => {
-  const escaped = plain(s).replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`).replaceAll("\n", " ");
+  const escaped = plain(s).replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`).replaceAll("\n", " ").replaceAll("<", String.raw`\3C `);
   return `"${escaped}"`;
 };
 

@@ -60,7 +60,7 @@ export interface StoryAssets {
   problems: string[];
 }
 
-export const figureKey = (f: Figure) => f.nodes.join(",");
+export const figureKey = (f: Figure) => JSON.stringify(f.nodes);
 
 const storyText = (s: Story) => JSON.stringify(s);
 

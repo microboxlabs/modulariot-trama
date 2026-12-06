@@ -35,6 +35,12 @@ export interface Story {
   sections: Section[];
 }
 
+function isCalendarDay(iso: string): boolean {
+  const [y, m, d] = iso.split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d));
+  return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
+}
+
 const figure = z.object({ nodes: z.array(z.string().min(1)).min(1), caption: z.string().optional() }).strict();
 const section = z.object({
   kind: z.enum(SECTION_KINDS),
@@ -47,7 +53,7 @@ const section = z.object({
 export const storySchema = z.object({
   title: z.string().min(1),
   subtitle: z.string().optional(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDay, "not a calendar date").optional(),
   author: z.string().optional(),
   question: z.string().optional(),
   sections: z.array(section),

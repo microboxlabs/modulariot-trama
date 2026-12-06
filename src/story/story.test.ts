@@ -73,6 +73,11 @@ describe("boardStory", () => {
     ]);
   });
 
+  it("skips empty notes", () => {
+    const story = boardStory(board([note("e", "", 0, 0), note("t", "Texto.", 0, 300)]));
+    expect(story.sections).toEqual([{ kind: "text", heading: "", body: "Texto." }]);
+  });
+
   it("takes question and findings from the folder's plan board", () => {
     const plan = board([note("q", "# ¿Cuánto vendimos?", 0, 0), note("f", "## Hallazgos\n- Las ventas subieron 12%. Evidencia: Ventas", 0, 300)], "Plan: ¿Cuánto vendimos?");
     const doc = board([view("v", "Ventas por mes", 0, 0)], "Ventas");
@@ -107,6 +112,8 @@ describe("markdownHtml", () => {
   it("renders lists, tasks, tags and escapes text", () => {
     expect(markdownHtml("- uno\n  - dos\n- [x] <b>")).toBe('<ul><li>uno<ul><li>dos</li></ul></li><li class="task done"><span class="box done" aria-label="hecho"></span>&lt;b&gt;</li></ul>');
     expect(markdownHtml("[hecho]{.green}")).toBe('<p><span class="tag tone-green">hecho</span></p>');
+    expect(markdownHtml("- a\n1. b\n2. c")).toBe('<ul><li>a</li></ul><ol><li>b</li><li>c</li></ol>');
+    expect(markdownHtml("3. Medir\n4. Comparar")).toBe('<ol start="3"><li>Medir</li><li>Comparar</li></ol>');
   });
 });
 
@@ -114,6 +121,8 @@ describe("parseStory", () => {
   it("accepts a story and names what is wrong", () => {
     expect("story" in parseStory({ title: "T", sections: [{ kind: "finding", heading: "H", figures: [{ nodes: ["n1"] }] }] })).toBe(true);
     expect(parseStory({ title: "T", sections: [{ kind: "chart", heading: "H" }] })).toEqual({ error: expect.stringContaining("sections.0.kind") });
+    expect(parseStory({ title: "T", date: "2026-02-31", sections: [] })).toEqual({ error: expect.stringContaining("date") });
+    expect("story" in parseStory({ title: "T", date: "2028-02-29", sections: [] })).toBe(true);
     expect(parseStory({ title: "T", sections: [{ kind: "text", heading: "H", figures: [{ nodes: ["n1"], size: 2 }] }] })).toEqual({ error: expect.stringContaining("sections.0.figures.0") });
   });
 });

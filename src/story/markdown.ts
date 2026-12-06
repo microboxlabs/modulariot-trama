@@ -37,10 +37,14 @@ function closeLists(open: OpenList, depth: number): string {
   return out;
 }
 
+const listTag = (b: Li) => (/\d/.test(b.marker) ? "ol" : "ul");
+
 function openList(open: OpenList, b: Li): string {
-  const tag = /\d/.test(b.marker) ? "ol" : "ul";
+  const tag = listTag(b);
   open.push({ tag, depth: b.depth });
-  return `<${tag}${b.check ? ' class="tasks"' : ""}>`;
+  const first = Number.parseInt(b.marker, 10);
+  const start = tag === "ol" && first !== 1 && Number.isFinite(first) ? ` start="${first}"` : "";
+  return `<${tag}${start}${b.check ? ' class="tasks"' : ""}>`;
 }
 
 function itemStart(b: Li): string {
@@ -59,6 +63,8 @@ function listHtml(items: Li[]): string {
       continue;
     }
     out += closeLists(open, b.depth);
+    const top = open.at(-1);
+    if (top?.depth === b.depth && top.tag !== listTag(b)) out += closeLists(open, b.depth - 1);
     if (!open.length || open.at(-1)!.depth < b.depth) out += openList(open, b);
     else if (itemOpen) out += "</li>";
     out += itemStart(b) + inlineHtml(b.runs);

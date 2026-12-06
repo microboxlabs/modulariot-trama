@@ -289,7 +289,8 @@ function addQuestion(story: Story, qNode: BoardNode | undefined, title: string) 
   if (q.context) story.subtitle = stripMd(q.context.split("\n").find((l) => l.trim()) ?? "");
   const rest = q.context.split("\n").slice(1).join("\n").trim();
   const body = [rest, q.hypotheses && `#### Hipótesis\n${q.hypotheses}`].filter(Boolean).join("\n\n");
-  if (!same || body) story.sections.push({ kind: "question", heading: same ? "Hipótesis de partida" : q.question, body: same ? q.hypotheses || rest : body || undefined });
+  const hypotheses = [rest, q.hypotheses].filter(Boolean).join("\n\n");
+  if (!same || body) story.sections.push({ kind: "question", heading: same ? "Hipótesis de partida" : q.question, body: same ? hypotheses : body || undefined });
 }
 
 /** The unused view whose title the finding names best, or the first unused one when its evidence names the board. */
@@ -332,15 +333,15 @@ function noteAndView(a: BoardNode | undefined, b: BoardNode | undefined): [Board
   return null;
 }
 
-/** For each view, the text note an edge joins to it; a note goes to one view only. */
-function linkedNotes(shown: BoardDoc, text: BoardNode[]): Map<string, BoardNode> {
+/** For each view the findings do not show, the text note an edge joins to it; a note goes to one view only. */
+function linkedNotes(shown: BoardDoc, text: BoardNode[], used: Set<string>): Map<string, BoardNode> {
   const linked = new Map<string, BoardNode>();
   const notesUsed = new Set<string>();
   for (const e of Object.values(shown.edges)) {
     const pair = noteAndView(shown.nodes[e.from], shown.nodes[e.to]);
     if (!pair) continue;
     const [note, view] = pair;
-    if (text.includes(note) && !linked.has(view.id) && !notesUsed.has(note.id)) {
+    if (text.includes(note) && !used.has(view.id) && !linked.has(view.id) && !notesUsed.has(note.id)) {
       linked.set(view.id, note);
       notesUsed.add(note.id);
     }
@@ -412,7 +413,7 @@ export function boardStory(doc: BoardDoc, opts: StoryOptions = {}): Story {
   const views = ordered.filter(isLive);
   const titles = new Map(views.map((v) => [v.id, nodeLabel(doc, v.id)]));
   const used = addFindings(story, pick("findings"), views, titles, fold(title));
-  addBody(story, ordered, own.text, linkedNotes(shown, own.text), titles, used);
+  addBody(story, ordered, own.text, linkedNotes(shown, own.text, used), titles, used);
   addClosing(story, pick);
   return story;
 }
