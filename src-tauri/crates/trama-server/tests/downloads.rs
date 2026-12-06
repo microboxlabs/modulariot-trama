@@ -266,6 +266,68 @@ async fn publish_is_checked_and_atomic() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn publishes_an_unsigned_release_of_the_three_systems() {
+    let dir = temp("unsigned");
+    let (running, base) = start(enabled(&dir)).await;
+    let ci = Ci::new(&base);
+    let latest = json!({ "version": "0.3.0", "notes": "", "pub_date": "2026-12-06T10:00:00Z", "platforms": {} });
+    let files: Vec<(String, Vec<u8>)> = vec![
+        ("Trama_0.3.0_universal.dmg".into(), b"dmg".to_vec()),
+        ("Trama_0.3.0_x64-setup.exe".into(), b"exe".to_vec()),
+        ("Trama_0.3.0_x64_en-US.msi".into(), b"msi".to_vec()),
+        ("Trama_0.3.0_amd64.AppImage".into(), b"appimage".to_vec()),
+        ("Trama_0.3.0_amd64.deb".into(), b"deb".to_vec()),
+        ("Trama_0.3.0_x86_64.rpm".into(), b"rpm".to_vec()),
+        ("latest.json".into(), serde_json::to_vec(&latest).unwrap()),
+    ];
+    ci.upload_all("0.3.0", &files).await;
+    let (status, body) = ci.post("0.3.0/publish", manifest(&files)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for (name, mime) in [
+        ("Trama_0.3.0_x64-setup.exe", "application/vnd.microsoft.portable-executable"),
+        ("Trama_0.3.0_x64_en-US.msi", "application/x-msi"),
+        ("Trama_0.3.0_amd64.AppImage", "application/vnd.appimage"),
+        ("Trama_0.3.0_amd64.deb", "application/vnd.debian.binary-package"),
+        ("Trama_0.3.0_x86_64.rpm", "application/x-rpm"),
+    ] {
+        let res = ci.get(&format!("/downloads/0.3.0/{name}")).await;
+        assert_eq!(res.status(), StatusCode::OK, "{name}");
+        assert_eq!(res.headers()["content-type"], mime, "{name}");
+        assert_eq!(res.headers()["content-disposition"], format!("attachment; filename=\"{name}\"").as_str());
+    }
+    for (alias, file) in [
+        ("Trama-latest.dmg", "Trama_0.3.0_universal.dmg"),
+        ("Trama-latest-setup.exe", "Trama_0.3.0_x64-setup.exe"),
+        ("Trama-latest.msi", "Trama_0.3.0_x64_en-US.msi"),
+        ("Trama-latest.AppImage", "Trama_0.3.0_amd64.AppImage"),
+        ("Trama-latest.deb", "Trama_0.3.0_amd64.deb"),
+        ("Trama-latest.rpm", "Trama_0.3.0_x86_64.rpm"),
+    ] {
+        let res = ci.get(&format!("/downloads/{alias}")).await;
+        assert_eq!(res.status(), StatusCode::FOUND, "{alias}");
+        assert_eq!(res.headers()["location"], format!("/downloads/0.3.0/{file}").as_str());
+    }
+    assert_eq!(ci.get("/downloads/Trama-latest.zip").await.status(), StatusCode::NOT_FOUND);
+    let manifest: Value = ci.get("/downloads/latest.json").await.json().await.unwrap();
+    assert_eq!(manifest["platforms"], json!({}));
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_without_an_alias_file_answers_404() {
+    let dir = temp("noalias");
+    let (running, base) = start(enabled(&dir)).await;
+    let ci = Ci::new(&base);
+    assert_eq!(ci.publish("0.2.0").await.0, StatusCode::OK);
+    assert_eq!(ci.get("/downloads/Trama-latest.AppImage").await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(ci.get("/downloads/Trama-latest.dmg").await.status(), StatusCode::FOUND);
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn paths_outside_the_published_files_are_not_served() {
     let dir = temp("paths");
     let (running, base) = start(enabled(&dir)).await;
@@ -296,7 +358,7 @@ async fn paths_outside_the_published_files_are_not_served() {
         assert_eq!(status, 404, "{uri}: {body}");
     }
     assert_eq!(raw(&running, "GET", "/downloads/0.1.0/Trama_0.1.0_universal.dmg").await.0, 200);
-    for name in ["..%2Fx.dmg", ".env", "x.exe", "manifest.json", "index.html"] {
+    for name in ["..%2Fx.dmg", ".env", "x.bat", "x.dmg.sig", "manifest.json", "index.html"] {
         assert_eq!(ci.put("0.1.2", name, b"x".to_vec(), Some(TOKEN)).await, StatusCode::BAD_REQUEST, "{name}");
     }
     assert_eq!(ci.put("..", "x.dmg", b"x".to_vec(), Some(TOKEN)).await.as_u16() / 100, 4);

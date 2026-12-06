@@ -25,6 +25,17 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 pub const ALIAS: &str = "Trama-latest.dmg";
+/// `/downloads/<alias>` redirects to the current version's file with this ending.
+const ALIASES: [(&str, &str); 6] = [
+    (ALIAS, ".dmg"),
+    ("Trama-latest-setup.exe", "-setup.exe"),
+    ("Trama-latest.msi", ".msi"),
+    ("Trama-latest.AppImage", ".AppImage"),
+    ("Trama-latest.deb", ".deb"),
+    ("Trama-latest.rpm", ".rpm"),
+];
+/// Files the updater installs, and so may carry a `.sig`.
+const SIGNED: [&str; 7] = [".tar.gz", ".zip", ".exe", ".msi", ".AppImage", ".deb", ".rpm"];
 pub const MIN_TOKEN_LENGTH: usize = 32;
 const MAX_PUBLISH_BODY: usize = 64 * 1024;
 const MAX_FILES: usize = 32;
@@ -119,14 +130,23 @@ pub fn kind(name: &str) -> Option<(&'static str, bool)> {
     let found = match name {
         "latest.json" => ("application/json", false),
         "SHA256SUMS.txt" => ("text/plain; charset=utf-8", false),
+        n if n.strip_suffix(".sig").is_some_and(|b| SIGNED.iter().any(|e| b.ends_with(e))) => ("text/plain; charset=utf-8", false),
         n if n.ends_with(".dmg") => ("application/x-apple-diskimage", true),
         n if n.ends_with(".tar.gz") => ("application/gzip", true),
         n if n.ends_with(".zip") => ("application/zip", true),
-        n if n.ends_with(".tar.gz.sig") || n.ends_with(".zip.sig") => ("text/plain; charset=utf-8", false),
+        n if n.ends_with(".exe") => ("application/vnd.microsoft.portable-executable", true),
+        n if n.ends_with(".msi") => ("application/x-msi", true),
+        n if n.ends_with(".AppImage") => ("application/vnd.appimage", true),
+        n if n.ends_with(".deb") => ("application/vnd.debian.binary-package", true),
+        n if n.ends_with(".rpm") => ("application/x-rpm", true),
         n if n.ends_with(".md") => ("text/markdown; charset=utf-8", false),
         _ => return None,
     };
     Some(found)
+}
+
+fn aliased(alias: &str, file: &str) -> bool {
+    ALIASES.iter().any(|(a, ending)| *a == alias && file.ends_with(ending))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -348,10 +368,15 @@ pub async fn download(State(app): State<Arc<App>>, Path(path): Path<String>, req
             let Some(entry) = d.published(&cur.version).and_then(|p| p.files.get("latest.json").cloned()) else { return not_found() };
             serve(d.root.join("versions").join(&cur.version).join("latest.json"), "latest.json", &entry.sha256, "no-cache", req).await
         }
-        [ALIAS] => {
-            let Some((version, installer)) = d.current().and_then(|c| Some((c.version, c.installer?))) else { return not_found() };
+        [name] if ALIASES.iter().any(|(a, _)| a == name) => {
+            let Some((version, file)) = d.current().and_then(|c| {
+                let file = d.published(&c.version)?.files.into_keys().find(|n| aliased(name, n))?;
+                Some((c.version, file))
+            }) else {
+                return not_found();
+            };
             let mut res = StatusCode::FOUND.into_response();
-            set(&mut res, header::LOCATION, &format!("/downloads/{version}/{installer}"));
+            set(&mut res, header::LOCATION, &format!("/downloads/{version}/{file}"));
             set(&mut res, header::CACHE_CONTROL, "no-cache");
             res
         }
@@ -483,7 +508,8 @@ fn check_latest(path: &FsPath, version: &str, files: &BTreeMap<String, String>) 
     if doc.get("version").and_then(Value::as_str) != Some(version) {
         return Err("latest.json declara otra versión.".into());
     }
-    let platforms = doc.get("platforms").and_then(Value::as_object).filter(|p| !p.is_empty()).ok_or("latest.json no tiene plataformas.")?;
+    // A release without updater signatures has no platforms; installed apps then find nothing to install.
+    let platforms = doc.get("platforms").and_then(Value::as_object).ok_or("latest.json no tiene plataformas.")?;
     for (platform, entry) in platforms {
         let url = entry.get("url").and_then(Value::as_str).unwrap_or_default();
         let file = url.rsplit('/').next().unwrap_or_default();
@@ -614,12 +640,21 @@ mod tests {
         for bad in ["", "1.2", "1.2.3.4", "../1.2.3", "1.2.3-", "1.2.3-a..b", "v1.2.3", "1.2.3/x", "1.2.3+b", ".1.2.3"] {
             assert!(!valid_version(bad), "{bad}");
         }
-        for ok in ["latest.json", "SHA256SUMS.txt", "Trama_0.2.0_universal.dmg", "Trama_0.2.0_universal.app.tar.gz", "Trama_0.2.0_universal.app.tar.gz.sig", "notes.md"] {
+        for ok in ["latest.json", "SHA256SUMS.txt", "Trama_0.2.0_universal.dmg", "Trama_0.2.0_universal.app.tar.gz", "Trama_0.2.0_universal.app.tar.gz.sig", "notes.md", "Trama_0.2.0_x64-setup.exe", "Trama_0.2.0_x64-setup.exe.sig", "Trama_0.2.0_x64_en-US.msi", "Trama_0.2.0_amd64.AppImage", "Trama_0.2.0_amd64.AppImage.sig", "Trama_0.2.0_amd64.deb", "Trama_0.2.0_x86_64.rpm.sig"] {
             assert!(kind(ok).is_some(), "{ok}");
         }
-        for bad in [".env", ".latest.json", "manifest.json", "a/../b.dmg", "x..dmg", "a b.dmg", "evil.exe", "index.html", "x.sig", "audit.jsonl", "current.json", "%2e%2e.dmg"] {
+        for bad in [".env", ".latest.json", "manifest.json", "a/../b.dmg", "x..dmg", "a b.dmg", "evil.bat", "evil.sh", "index.html", "x.sig", "x.dmg.sig", "x.appimage", "audit.jsonl", "current.json", "%2e%2e.dmg"] {
             assert!(kind(bad).is_none(), "{bad}");
         }
         assert_eq!(kind("a.dmg"), Some(("application/x-apple-diskimage", true)));
+        assert_eq!(kind("a_x64-setup.exe"), Some(("application/vnd.microsoft.portable-executable", true)));
+        assert_eq!(kind("a.AppImage"), Some(("application/vnd.appimage", true)));
+        assert_eq!(kind("a.deb"), Some(("application/vnd.debian.binary-package", true)));
+        assert_eq!(kind("a.rpm"), Some(("application/x-rpm", true)));
+        assert_eq!(kind("a.msi"), Some(("application/x-msi", true)));
+        assert_eq!(kind("a.deb.sig"), Some(("text/plain; charset=utf-8", false)));
+        assert!(aliased("Trama-latest-setup.exe", "Trama_0.2.0_x64-setup.exe"));
+        assert!(!aliased("Trama-latest-setup.exe", "Trama_0.2.0_x64-setup.exe.sig"));
+        assert!(!aliased("Trama-latest.deb", "Trama_0.2.0_amd64.AppImage"));
     }
 }
