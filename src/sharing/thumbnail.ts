@@ -4,6 +4,7 @@ import type { BoardDoc } from "../board/document";
 import { route } from "../board/edges";
 import { bounds } from "../board/geometry";
 import { arrowHead, edgeInk, strokeRoute } from "../board/paint";
+import { presented } from "../board/presentation";
 import type { BoardView } from "../board/view";
 import type { PublishRequest } from "./contract";
 
@@ -37,8 +38,9 @@ async function encode(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return null;
 }
 
-/** Renders the board `view` shows, in the current theme, at `pixels` device pixels per point. */
-export function drawBoard(view: BoardView, doc: BoardDoc, canvas: HTMLCanvasElement, pixels = 1) {
+/** Renders the board `view` shows as readers see it, in the current theme, at `pixels` device pixels per point. */
+export function drawBoard(view: BoardView, full: BoardDoc, canvas: HTMLCanvasElement, pixels = 1) {
+  const doc = presented(full);
   canvas.width = THUMB.w * pixels;
   canvas.height = THUMB.h * pixels;
   const ctx = canvas.getContext("2d")!;

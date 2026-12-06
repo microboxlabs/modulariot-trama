@@ -118,7 +118,6 @@
 .shared-gate-card label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .shared-gate-card input { font: 13px var(--font); color: var(--ink); background: var(--canvas); border: 1px solid var(--lineStrong); border-radius: 8px; min-height: 34px; padding: 6px 10px; }
 .shared-gate-card .signin { padding: 0 14px; align-self: flex-start; }
-.shared-query .qn-read-title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
 @media (max-width: 640px) { .shared-owner { display: none; } }
 
 .shared-pane { position: absolute; inset: 0; z-index: 8; background: var(--canvas); }

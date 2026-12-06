@@ -13,6 +13,7 @@ import { adoptLayer, edgeFlow, isExpanded, isMapNode, keepOneSource, layerInputs
 import { Feeds } from "./feed";
 import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type Condition, type FilterSpec } from "./filter";
 import { drawFilterNode } from "./filternode";
+import { isDataNode, isShownEdge } from "./presentation";
 import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
@@ -392,6 +393,7 @@ export class BoardView {
     this.mode = mode;
     this.feeds.reset();
     if (mode === "view") {
+      for (const id of this.selected) if (this.hidden(this.store.get().nodes[id])) this.selected.delete(id);
       this.commitEdit();
       if (this.gesture.kind !== "pan") this.gesture = { kind: "none" };
       this.selectedEdges.clear();
@@ -402,6 +404,19 @@ export class BoardView {
 
   private can(action: BoardAction) {
     return can(this.mode, action);
+  }
+
+  /** Data nodes are not drawn in view mode (`presentation.ts`). */
+  private hidden(n: BoardNode | undefined): boolean {
+    return this.mode === "view" && isDataNode(n);
+  }
+
+  private shownNodes(): BoardNode[] {
+    return Object.values(this.store.get().nodes).filter((n) => !this.hidden(n));
+  }
+
+  private edgeHidden(e: BoardEdge): boolean {
+    return this.mode === "view" && !isShownEdge(this.store.get(), e);
   }
 
   /** The images notes of this project show. */
@@ -474,7 +489,7 @@ export class BoardView {
   }
 
   fit(animate = true) {
-    const nodes = Object.values(this.store.get().nodes);
+    const nodes = this.shownNodes();
     let k = 1;
     let cx = 0;
     let cy = 0;
@@ -719,7 +734,7 @@ export class BoardView {
   private visibleNodes(): BoardNode[] {
     const k = this.cam.k;
     const view = { x: -this.cam.x / k, y: -this.cam.y / k, w: this.w / k, h: this.h / k };
-    return Object.values(this.store.get().nodes).filter(
+    return this.shownNodes().filter(
       (n) => n.x < view.x + view.w && n.x + n.w > view.x && n.y < view.y + view.h && n.y + n.h > view.y,
     );
   }
@@ -1023,7 +1038,7 @@ export class BoardView {
   }
 
   private sorted(): BoardNode[] {
-    return Object.values(this.store.get().nodes).sort((a, b) => a.z - b.z);
+    return this.shownNodes().sort((a, b) => a.z - b.z);
   }
 
   private single(): BoardNode | null {
@@ -1054,7 +1069,7 @@ export class BoardView {
     for (const e of Object.values(edges)) {
       const a = nodes[e.from];
       const b = nodes[e.to];
-      if (!a || !b) continue;
+      if (!a || !b || this.edgeHidden(e)) continue;
       const d = distanceToRoute(route(a, b), p);
       if (d <= bestD) {
         bestD = d;
@@ -1396,7 +1411,7 @@ export class BoardView {
         g.to = w;
         if (far) {
           const area = rectFrom(g.origin, w);
-          this.selected = new Set([...g.base, ...marquee(Object.values(this.store.get().nodes), area)]);
+          this.selected = new Set([...g.base, ...marquee(this.shownNodes(), area)]);
         }
         break;
     }
@@ -1540,7 +1555,7 @@ export class BoardView {
       } else if (this.can("editText")) this.startEdit(one.id);
     } else if (mod && key === "a") {
       e.preventDefault();
-      this.selectOnly(Object.keys(this.store.get().nodes));
+      this.selectOnly(this.shownNodes().map((n) => n.id));
       this.invalidate();
     } else if (mod && key === "c") {
       if (!this.selected.size) return;
@@ -1793,7 +1808,7 @@ export class BoardView {
       const minK = Number(el.dataset.minK ?? READABLE_K);
       const near = el.dataset.near === undefined || this.entries.get(el.dataset.node!)?.level === "near";
       const onScreen = !!r && !!n && near && this.cam.k >= minK && r.x + r.w > 0 && r.y + r.h > 0 && r.x < this.w && r.y < this.h;
-      const shown = onScreen && !this.coveredBy(n, r, nodes);
+      const shown = onScreen && !this.hidden(n) && !this.coveredBy(n, r, nodes);
       el.style.visibility = shown ? "visible" : "hidden";
       if (!r || !n || !shown) continue;
       el.style.width = `${n.w}px`;
@@ -1806,7 +1821,7 @@ export class BoardView {
   /** Whether a node drawn above `n` overlaps it: DOM controls cannot go under a card drawn on the canvas. */
   private coveredBy(n: BoardNode, r: { x: number; y: number; w: number; h: number }, nodes: Record<string, BoardNode>): boolean {
     for (const m of Object.values(nodes)) {
-      if (m.z <= n.z) continue;
+      if (m.z <= n.z || this.hidden(m)) continue;
       const o = this.screenRect(m.id);
       if (o && o.x < r.x + r.w && o.x + o.w > r.x && o.y < r.y + r.h && o.y + o.h > r.y) return true;
     }
@@ -2601,7 +2616,7 @@ export class BoardView {
     const dots = this.cam.k >= FLOW_MIN_K;
     let need: FlowNeed = "none";
     ctx.lineCap = "round";
-    for (const e of edges) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
+    for (const e of edges) if (!this.edgeHidden(e)) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
     ctx.globalAlpha = 1;
     if (this.legendPulse) {
       if (t - this.legendPulse.at < PULSE_S) need = "burst";
