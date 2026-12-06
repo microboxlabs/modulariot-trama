@@ -1,7 +1,7 @@
 // Note Markdown as HTML for story documents, through the parser the board draws notes with.
 import { parseNote, type Block, type Inline } from "../board/note/markdown";
 
-export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const esc = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 export function inlineHtml(runs: Inline[]): string {
   return runs
@@ -20,33 +20,62 @@ export function inlineHtml(runs: Inline[]): string {
     .join("");
 }
 
-export const inlineText = (runs: Inline[]) => runs.map((r) => ("text" in r ? r.text : "br" in r ? " " : "")).join("");
+function runText(r: Inline): string {
+  if ("text" in r) return r.text;
+  return "br" in r ? " " : "";
+}
+
+export const inlineText = (runs: Inline[]) => runs.map(runText).join("");
 
 type Li = Extract<Block, { t: "li" }>;
+type OpenList = { tag: string; depth: number }[];
+
+/** Closes the open lists deeper than `depth`. */
+function closeLists(open: OpenList, depth: number): string {
+  let out = "";
+  while (open.length && open.at(-1)!.depth > depth) out += `</li></${open.pop()!.tag}>`;
+  return out;
+}
+
+function openList(open: OpenList, b: Li): string {
+  const tag = /\d/.test(b.marker) ? "ol" : "ul";
+  open.push({ tag, depth: b.depth });
+  return `<${tag}${b.check ? ' class="tasks"' : ""}>`;
+}
+
+function itemStart(b: Li): string {
+  if (!b.check) return "<li>";
+  const done = b.check.done ? " done" : "";
+  return `<li class="task${done}"><span class="box${done}" aria-label="${b.check.done ? "hecho" : "pendiente"}"></span>`;
+}
 
 function listHtml(items: Li[]): string {
   let out = "";
-  const open: { tag: string; depth: number }[] = [];
+  const open: OpenList = [];
   let itemOpen = false;
   for (const b of items) {
     if (!b.marker && itemOpen) {
       out += `<br>${inlineHtml(b.runs)}`;
       continue;
     }
-    while (open.length && open.at(-1)!.depth > b.depth) {
-      out += `</li></${open.pop()!.tag}>`;
-    }
-    if (!open.length || open.at(-1)!.depth < b.depth) {
-      const tag = /\d/.test(b.marker) ? "ol" : "ul";
-      out += `<${tag}${b.check ? ' class="tasks"' : ""}>`;
-      open.push({ tag, depth: b.depth });
-    } else if (itemOpen) out += "</li>";
-    const check = b.check ? `<span class="box${b.check.done ? " done" : ""}" aria-label="${b.check.done ? "hecho" : "pendiente"}"></span>` : "";
-    out += `<li${b.check ? ` class="task${b.check.done ? " done" : ""}"` : ""}>${check}${inlineHtml(b.runs)}`;
+    out += closeLists(open, b.depth);
+    if (!open.length || open.at(-1)!.depth < b.depth) out += openList(open, b);
+    else if (itemOpen) out += "</li>";
+    out += itemStart(b) + inlineHtml(b.runs);
     itemOpen = true;
   }
-  while (open.length) out += `</li></${open.pop()!.tag}>`;
-  return out;
+  return out + closeLists(open, -Infinity);
+}
+
+function tableHtml(b: Extract<Block, { t: "table" }>): string {
+  const cell = (tag: string, runs: Inline[], i: number) => {
+    const align = b.align[i];
+    const style = align && align !== "left" ? ` style="text-align:${align}"` : "";
+    return `<${tag}${style}>${inlineHtml(runs)}</${tag}>`;
+  };
+  const head = b.head.length ? `<thead><tr>${b.head.map((c, i) => cell("th", c, i)).join("")}</tr></thead>` : "";
+  const rows = b.rows.map((r) => `<tr>${r.map((c, i) => cell("td", c, i)).join("")}</tr>`).join("");
+  return `<div class="table"><table>${head}<tbody>${rows}</tbody></table></div>`;
 }
 
 function blockHtml(b: Exclude<Block, Li>, shift: number): string {
@@ -61,11 +90,8 @@ function blockHtml(b: Exclude<Block, Li>, shift: number): string {
       return `<pre><code>${esc(b.text)}</code></pre>`;
     case "hr":
       return "<hr>";
-    case "table": {
-      const cell = (tag: string, runs: Inline[], i: number) => `<${tag}${b.align[i] && b.align[i] !== "left" ? ` style="text-align:${b.align[i]}"` : ""}>${inlineHtml(runs)}</${tag}>`;
-      const head = b.head.length ? `<thead><tr>${b.head.map((c, i) => cell("th", c, i)).join("")}</tr></thead>` : "";
-      return `<div class="table"><table>${head}<tbody>${b.rows.map((r) => `<tr>${r.map((c, i) => cell("td", c, i)).join("")}</tr>`).join("")}</tbody></table></div>`;
-    }
+    case "table":
+      return tableHtml(b);
     case "img":
       return "";
   }

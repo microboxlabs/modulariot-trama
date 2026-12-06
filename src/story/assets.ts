@@ -9,6 +9,7 @@ import sansBold from "@fontsource/alegreya-sans/files/alegreya-sans-latin-700-no
 import sansExt from "@fontsource/alegreya-sans/files/alegreya-sans-latin-ext-400-normal.woff2?url";
 import { woff2DataUrl } from "../export/fonts";
 import { pictureFontCss, pictureSvgPart, renderBoard, type BoardSource } from "../export/render";
+import { inOrder } from "../export/sequence";
 import type { Figure, Story } from "./story";
 
 /** The site's faces (Alegreya and Alegreya Sans, SIL Open Font License) under names of their own. */
@@ -70,13 +71,13 @@ export async function storyAssets(story: Story, src: BoardSource): Promise<Story
   const fonts = new Map<string, Set<string>>();
   const figures = story.sections.flatMap((s) => s.figures ?? []);
   let n = 0;
-  for (const f of figures) {
+  await inOrder(figures, async (f) => {
     const key = figureKey(f);
-    if (pictures.has(key)) continue;
+    if (pictures.has(key)) return;
     const ids = f.nodes.filter((id) => src.doc.nodes[id]);
     if (!ids.length) {
       problems.add("Una figura nombra nodos que la pizarra no tiene; quedó fuera.");
-      continue;
+      return;
     }
     try {
       const picture = await renderBoard(src, { nodes: ids, margin: 14, day: true, transparent: true });
@@ -91,7 +92,7 @@ export async function storyAssets(story: Story, src: BoardSource): Promise<Story
     } catch (e) {
       problems.add(e instanceof Error ? e.message : String(e));
     }
-  }
+  });
   const [own, drawn] = await Promise.all([storyFontCss(storyText(story)), pictureFontCss(fonts)]);
   return { pictures, fontCss: own + drawn, problems: [...problems] };
 }

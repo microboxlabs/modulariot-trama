@@ -6,6 +6,8 @@ import type { Story } from "./story";
 
 export type StoryFormat = "slides" | "page" | "report";
 
+const RENDER = { slides: storySlides, page: storyPage, report: storyReport };
+
 export interface StoryFile {
   html: string;
   /** What could not be drawn, in the person's words. */
@@ -15,8 +17,7 @@ export interface StoryFile {
 /** `story` as one self-contained HTML file: fonts and figures inline, no network request when opened. */
 export async function storyHtml(format: StoryFormat, story: Story, src: BoardSource): Promise<StoryFile> {
   const assets = await storyAssets(story, src);
-  const render = format === "slides" ? storySlides : format === "page" ? storyPage : storyReport;
-  return { html: render(story, assets), problems: assets.problems };
+  return { html: RENDER[format](story, assets), problems: assets.problems };
 }
 
 const HOST = "trama-print";

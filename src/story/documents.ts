@@ -41,13 +41,18 @@ function art(p: StoryPicture | undefined, label: string): string {
   return p.svg.replace(/^<svg([^>]*?) width="[^"]*" height="[^"]*"/, `<svg$1 role="img" aria-label="${esc(label)}" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${Math.round(p.width)}/${Math.round(p.height)}"`);
 }
 
-const plain = (s: string) => s.replace(/[*_`~]/g, "").replace(/\[([^\]]*)\]\{[^}]*\}/g, "$1");
+const plain = (s: string) => s.replace(/[*_`~]/g, "").replace(/\[([^[\]]*)\]\{[^}]*\}/g, "$1");
 
 function head(title: string, css: string, fontCss: string): string {
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="generator" content="Trama"><title>${esc(plain(title))}</title><style>${fontCss}</style><style>${css}</style></head>`;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
+const proseDiv = (html: string) => (html ? `<div class="prose">${html}</div>` : "");
+const dekHtml = (subtitle: string | undefined) => (subtitle ? `<p class="dek">${lineHtml(subtitle)}</p>` : "");
+const headingItems = (sections: Section[]) => sections.map((s) => `<li>${lineHtml(s.heading)}</li>`).join("");
+const isQuestion = (heading: string) => /\?\s*$/.test(heading);
+const askKicker = (heading: string) => (isQuestion(heading) ? "La pregunta" : "Punto de partida");
 
 /* ---------- Slides ---------- */
 
@@ -151,47 +156,67 @@ function factsHtml(s: Section): string {
 /** The body cut at its `####` headings, each part a column. */
 function groupsHtml(body: string | undefined): string {
   const parts = (body ?? "").split(/\n(?=#{3,5}\s)/).map((p) => p.trim()).filter(Boolean);
-  return `<div class="groups rows prose">${parts.map((p) => `<div>${markdownHtml(p)}</div>`).join("")}</div>`;
+  const columns = parts.map((p) => `<div>${markdownHtml(p)}</div>`).join("");
+  return `<div class="groups rows prose">${columns}</div>`;
 }
 
 const isLong = (body: string | undefined) => (body ?? "").length > 420 || (body ?? "").split("\n").filter((l) => l.trim()).length > 6;
 
+/** What every slide of a section draws from. */
+interface SlideParts {
+  s: Section;
+  h: string;
+  body: string;
+  pic: StoryPicture | undefined;
+  figure: Figure | undefined;
+}
+
+const figureArt = ({ s, pic, figure }: SlideParts) => `<div class="art">${art(pic, plain(figure?.caption || s.heading))}</div>`;
+
+function findingSlides(p: SlideParts, k: { finding: number; findings: number }): Slide[] {
+  const say = `<p class="kicker">Hallazgo ${k.finding} de ${k.findings}</p><h2>${p.h}</h2>${proseDiv(p.body)}${factsHtml(p.s)}`;
+  if (!p.pic) return [{ cls: "finding solo", html: say }];
+  return [{ cls: "finding", html: `<div class="say">${say}</div>${figureArt(p)}` }];
+}
+
+function textSlides({ s, h, body }: SlideParts): Slide[] {
+  if (h && body) return [{ cls: "split", html: `<div><h2>${h}</h2></div><div class="prose">${body}</div>` }];
+  if (h) return [{ cls: "divider", html: `<h2>${h}</h2>` }];
+  if ((s.body ?? "").length < 260 && !/\n[^\S\n]*[-*\d]/.test(s.body ?? "")) return [{ cls: "quote", html: `<p class="say">${lineHtml(s.body ?? "")}</p>` }];
+  return [{ cls: "list one", html: `<div class="prose">${body}</div>` }];
+}
+
+function figureSlides(p: SlideParts): Slide[] {
+  const { s, h, body, figure } = p;
+  if (!p.pic) return textSlides(p);
+  const note = body && !isLong(s.body) ? `<div class="prose">${body}</div>` : "";
+  const kicker = esc(plain(figure?.caption && figure.caption !== s.heading ? figure.caption : "Figura"));
+  const slides: Slide[] = [{ cls: "figure panel", html: `<div class="head"><div><p class="kicker">${kicker}</p><h2>${h}</h2></div>${note}</div>${figureArt(p)}` }];
+  if (body && !note) slides.push({ cls: "split", html: `<div><p class="kicker">Lectura</p><h2>${h}</h2></div><div class="prose">${body}</div>` });
+  return slides;
+}
+
 function sectionSlides(s: Section, k: { finding: number; findings: number }, assets: StoryAssets): Slide[] {
   const figure = s.figures?.find((f) => assets.pictures.has(figureKey(f)));
-  const pic = pictureOf(assets, figure);
-  const body = markdownHtml(s.body);
-  const h = s.heading ? lineHtml(s.heading) : "";
+  const p: SlideParts = { s, h: s.heading ? lineHtml(s.heading) : "", body: markdownHtml(s.body), pic: pictureOf(assets, figure), figure };
   switch (s.kind) {
     case "question":
-      return [{ cls: "statement", html: `<p class="kicker">${/\?\s*$/.test(s.heading) ? "La pregunta" : "Punto de partida"}</p><h2>${h}</h2>${body ? `<div class="prose">${body}</div>` : ""}` }];
-    case "finding": {
-      const kicker = `<p class="kicker">Hallazgo ${k.finding} de ${k.findings}</p>`;
-      if (!pic) return [{ cls: "finding solo", html: `${kicker}<h2>${h}</h2>${body ? `<div class="prose">${body}</div>` : ""}${factsHtml(s)}` }];
-      return [{ cls: "finding", html: `<div class="say">${kicker}<h2>${h}</h2>${body ? `<div class="prose">${body}</div>` : ""}${factsHtml(s)}</div><div class="art">${art(pic, plain(figure?.caption || s.heading))}</div>` }];
-    }
+      return [{ cls: "statement", html: `<p class="kicker">${askKicker(s.heading)}</p><h2>${p.h}</h2>${proseDiv(p.body)}` }];
+    case "finding":
+      return findingSlides(p, k);
     case "figure":
-    case "text": {
-      if (pic) {
-        const note = body && !isLong(s.body) ? `<div class="prose">${body}</div>` : "";
-        const slides: Slide[] = [{ cls: "figure panel", html: `<div class="head"><div><p class="kicker">${esc(plain(figure?.caption && figure.caption !== s.heading ? figure.caption : "Figura"))}</p><h2>${h}</h2></div>${note}</div><div class="art">${art(pic, plain(figure?.caption || s.heading))}</div>` }];
-        if (body && !note) slides.push({ cls: "split", html: `<div><p class="kicker">Lectura</p><h2>${h}</h2></div><div class="prose">${body}</div>` });
-        return slides;
-      }
-      if (h && body) return [{ cls: "split", html: `<div><h2>${h}</h2></div><div class="prose">${body}</div>` }];
-      if (h) return [{ cls: "divider", html: `<h2>${h}</h2>` }];
-      if ((s.body ?? "").length < 260 && !/\n\s*[-*\d]/.test(s.body ?? "")) return [{ cls: "quote", html: `<p class="say">${lineHtml(s.body ?? "")}</p>` }];
-      return [{ cls: "list one", html: `<div class="prose">${body}</div>` }];
-    }
+    case "text":
+      return figureSlides(p);
     case "decisions":
     case "limits": {
       const label = s.kind === "decisions" ? "Decisiones" : "Límites";
       const kicker = plain(s.heading) === label ? "" : `<p class="kicker">${label}</p>`;
-      return [{ cls: "list", html: `<div>${kicker}<h2>${h || label}</h2></div><div class="prose rows">${body}</div>` }];
+      return [{ cls: "list", html: `<div>${kicker}<h2>${p.h || label}</h2></div><div class="prose rows">${p.body}</div>` }];
     }
     case "next":
     case "closing": {
       const label = s.kind === "next" ? "Lo que sigue" : "Cierre";
-      return [{ cls: "close dark", html: `<p class="kicker">${label}</p><h2>${h}</h2>${s.body ? groupsHtml(s.body) : ""}` }];
+      return [{ cls: "close dark", html: `<p class="kicker">${label}</p><h2>${p.h}</h2>${s.body ? groupsHtml(s.body) : ""}` }];
     }
   }
 }
@@ -203,7 +228,7 @@ export function storySlides(story: Story, assets: StoryAssets): string {
   const slides: Slide[] = [
     {
       cls: "cover dark",
-      html: `<div class="top"><p class="kicker">Informe de análisis</p><p class="when">${esc(date)}</p></div><div class="fit"><h1>${lineHtml(story.title)}</h1>${story.subtitle ? `<p class="dek">${lineHtml(story.subtitle)}</p>` : ""}<p class="sign">${sign}</p></div>`,
+      html: `<div class="top"><p class="kicker">Informe de análisis</p><p class="when">${esc(date)}</p></div><div class="fit"><h1>${lineHtml(story.title)}</h1>${dekHtml(story.subtitle)}<p class="sign">${sign}</p></div>`,
     },
   ];
   const findings = story.sections.filter((s) => s.kind === "finding").length;
@@ -214,7 +239,7 @@ export function storySlides(story: Story, assets: StoryAssets): string {
   }
   const summary = (): Slide => ({
     cls: "sumslide",
-    html: `<p class="kicker">En resumen</p><h2>${lineHtml(story.question || story.title)}</h2><ol class="sum">${story.sections.filter((s) => s.kind === "finding").map((s) => `<li>${lineHtml(s.heading)}</li>`).join("")}</ol>`,
+    html: `<p class="kicker">En resumen</p><h2>${lineHtml(story.question || story.title)}</h2><ol class="sum">${headingItems(story.sections.filter((s) => s.kind === "finding"))}</ol>`,
   });
   const tail = new Set(["decisions", "limits", "next", "closing"]);
   let summed = findings < 2;
@@ -245,6 +270,30 @@ interface Entry {
   label: string;
 }
 
+function askSection(s: Section, id: string, h: string): string {
+  return `<section class="ask" id="${id}"><p class="kicker">${askKicker(s.heading)}</p><p class="ask-q">${h}</p>${proseDiv(markdownHtml(s.body))}</section>`;
+}
+
+function findingArticle(s: Section, id: string, h: string, kicker: string, figures: string): string {
+  const facts = [s.evidence && `<div><dt>Evidencia</dt><dd>${lineHtml(s.evidence)}</dd></div>`, s.limits && `<div><dt>Límite</dt><dd>${lineHtml(s.limits)}</dd></div>`].filter(Boolean).join("");
+  const dl = facts ? `<dl class="facts">${facts}</dl>` : "";
+  return `<article class="finding" id="${id}"><header class="keep"><p class="kicker">${kicker}</p><h3>${h}</h3>${proseDiv(markdownHtml(s.body))}</header>${figures}${dl}</article>`;
+}
+
+function sectionClass(kind: Section["kind"]): string {
+  if (kind === "next" || kind === "closing") return "sec end";
+  if (kind === "limits") return "sec muted";
+  return "sec";
+}
+
+function otherSection(s: Section, id: string, h: string, figures: string): string {
+  const [first, ...rest] = (s.body ?? "").split(/\n(?=#{3,5}\s)/).map((x) => x.trim()).filter(Boolean);
+  const lead = first && first.length < 900 ? `<div class="prose">${markdownHtml(first)}</div>` : "";
+  const more = (lead ? rest : [first, ...rest]).filter(Boolean).map((x) => `<div class="prose keep">${markdownHtml(x)}</div>`).join("");
+  const title = h ? `<h2>${h}</h2>` : "";
+  return `<section class="${sectionClass(s.kind)}" id="${id}"><div class="keep">${title}${lead}</div>${more}${figures}</section>`;
+}
+
 /** The sections as article HTML, with the entries a table of contents lists. */
 function articleBody(story: Story, assets: StoryAssets): { html: string; toc: Entry[] } {
   const toc: Entry[] = [];
@@ -255,48 +304,46 @@ function articleBody(story: Story, assets: StoryAssets): { html: string; toc: En
     if (!p || !f) return "";
     figureN++;
     const caption = f.caption || fallback;
-    return `<figure class="fig"><div class="art" style="--w:${Math.round(p.width)}px">${art(p, plain(caption))}</div><figcaption><span class="fig-n">Figura ${figureN}</span>${caption ? ` ${lineHtml(caption)}` : ""}</figcaption></figure>`;
+    const text = caption ? ` ${lineHtml(caption)}` : "";
+    return `<figure class="fig"><div class="art" style="--w:${Math.round(p.width)}px">${art(p, plain(caption))}</div><figcaption><span class="fig-n">Figura ${figureN}</span>${text}</figcaption></figure>`;
   };
   const figures = (s: Section) => (s.figures ?? []).map((f) => fig(f, s.heading)).join("");
-  const findings = story.sections.filter((s) => s.kind === "finding");
+  const findings = story.sections.filter((s) => s.kind === "finding").length;
+  const ofTotal = findings > 1 ? ` de ${findings}` : "";
   let finding = 0;
   let inFindings = false;
   story.sections.forEach((s, i) => {
     const id = `s${i + 1}`;
     const h = s.heading ? lineHtml(s.heading) : "";
-    const body = markdownHtml(s.body);
     if (s.kind !== "finding" && inFindings) {
       html += "</section>";
       inFindings = false;
     }
-    switch (s.kind) {
-      case "question":
-        html += `<section class="ask" id="${id}"><p class="kicker">${/\?\s*$/.test(s.heading) ? "La pregunta" : "Punto de partida"}</p><p class="ask-q">${h}</p>${body ? `<div class="prose">${body}</div>` : ""}</section>`;
-        toc.push({ id, label: /\?\s*$/.test(s.heading) ? "La pregunta" : plain(s.heading) });
-        break;
-      case "finding": {
-        finding++;
-        if (!inFindings) {
-          html += `<section class="findings" id="hallazgos"><h2>Lo que encontramos</h2>`;
-          toc.push({ id: "hallazgos", label: "Lo que encontramos" });
-          inFindings = true;
-        }
-        const facts = [s.evidence && `<div><dt>Evidencia</dt><dd>${lineHtml(s.evidence)}</dd></div>`, s.limits && `<div><dt>Límite</dt><dd>${lineHtml(s.limits)}</dd></div>`].filter(Boolean).join("");
-        html += `<article class="finding" id="${id}"><header class="keep"><p class="kicker">Hallazgo ${finding}${findings.length > 1 ? ` de ${findings.length}` : ""}</p><h3>${h}</h3>${body ? `<div class="prose">${body}</div>` : ""}</header>${figures(s)}${facts ? `<dl class="facts">${facts}</dl>` : ""}</article>`;
-        break;
+    if (s.kind === "question") {
+      html += askSection(s, id, h);
+      toc.push({ id, label: isQuestion(s.heading) ? "La pregunta" : plain(s.heading) });
+    } else if (s.kind === "finding") {
+      finding++;
+      if (!inFindings) {
+        html += `<section class="findings" id="hallazgos"><h2>Lo que encontramos</h2>`;
+        toc.push({ id: "hallazgos", label: "Lo que encontramos" });
+        inFindings = true;
       }
-      default: {
-        const cls = s.kind === "next" || s.kind === "closing" ? "sec end" : s.kind === "limits" ? "sec muted" : "sec";
-        const [first, ...rest] = (s.body ?? "").split(/\n(?=#{3,5}\s)/).map((x) => x.trim()).filter(Boolean);
-        const lead = first && first.length < 900 ? `<div class="prose">${markdownHtml(first)}</div>` : "";
-        const more = (lead ? rest : [first, ...rest]).filter(Boolean).map((x) => `<div class="prose keep">${markdownHtml(x)}</div>`).join("");
-        html += `<section class="${cls}" id="${id}"><div class="keep">${h ? `<h2>${h}</h2>` : ""}${lead}</div>${more}${figures(s)}</section>`;
-        if (h) toc.push({ id, label: plain(s.heading) });
-      }
+      html += findingArticle(s, id, h, `Hallazgo ${finding}${ofTotal}`, figures(s));
+    } else {
+      html += otherSection(s, id, h, figures(s));
+      if (h) toc.push({ id, label: plain(s.heading) });
     }
   });
   if (inFindings) html += "</section>";
   return { html, toc };
+}
+
+const tocItems = (toc: Entry[]) => toc.map((t) => `<li><a href="#${t.id}">${esc(t.label)}</a></li>`).join("");
+
+function colophonHtml(title: string, date: string): string {
+  const when = date ? ` · ${esc(date)}` : "";
+  return `<footer class="colophon">${esc(plain(title))}${when} · Hecho con Trama</footer>`;
 }
 
 const ARTICLE_CSS = `.kicker{font:700 .74rem/1.3 var(--sans);letter-spacing:.18em;text-transform:uppercase;font-variant-numeric:lining-nums;color:var(--accent-ink)}
@@ -364,10 +411,12 @@ export function storyPage(story: Story, assets: StoryAssets): string {
   const date = storyDate(story.date);
   const by = [story.author, date, "Hecho con Trama"].filter(Boolean).map((x) => `<span>${esc(x!)}</span>`).join("");
   const findings = story.sections.filter((s) => s.kind === "finding");
-  const summary = findings.length > 1 ? `<nav class="summary" aria-label="En resumen"><h2>En resumen</h2><ol>${findings.map((s) => `<li><a href="#s${story.sections.indexOf(s) + 1}" style="color:inherit;text-decoration:none">${lineHtml(s.heading)}</a></li>`).join("")}</ol></nav>` : "";
-  const contents = toc.length >= 5 ? `<nav class="toc" aria-label="Contenido"><h2>Contenido</h2><ol>${toc.map((t) => `<li><a href="#${t.id}">${esc(t.label)}</a></li>`).join("")}</ol></nav>` : "";
+  const links = findings.map((s) => `<li><a href="#s${story.sections.indexOf(s) + 1}" style="color:inherit;text-decoration:none">${lineHtml(s.heading)}</a></li>`).join("");
+  const summary = findings.length > 1 ? `<nav class="summary" aria-label="En resumen"><h2>En resumen</h2><ol>${links}</ol></nav>` : "";
+  const contents = toc.length >= 5 ? `<nav class="toc" aria-label="Contenido"><h2>Contenido</h2><ol>${tocItems(toc)}</ol></nav>` : "";
   const ask = !story.sections.some((s) => s.kind === "question") && story.question && plain(story.question).toLowerCase() !== plain(story.title).toLowerCase() ? `<section class="ask"><p class="kicker">La pregunta</p><p class="ask-q">${lineHtml(story.question)}</p></section>` : "";
-  return `${head(story.title, `${PAGE_CSS}${ARTICLE_CSS}${PROSE}@media (max-width:640px){body{font-size:1.0625rem}.facts{grid-template-columns:1fr}.fig figcaption{text-align:left}}`, assets.fontCss)}<body><div class="story"><header class="masthead"><p class="kicker">Informe de análisis</p><h1>${lineHtml(story.title)}</h1>${story.subtitle ? `<p class="dek">${lineHtml(story.subtitle)}</p>` : ""}<p class="byline">${by}</p></header>${ask}${summary}${contents}${html}<footer class="colophon">${esc(plain(story.title))}${date ? ` · ${esc(date)}` : ""} · Hecho con Trama</footer></div></body></html>`;
+  const css = `${PAGE_CSS}${ARTICLE_CSS}${PROSE}@media (max-width:640px){body{font-size:1.0625rem}.facts{grid-template-columns:1fr}.fig figcaption{text-align:left}}`;
+  return `${head(story.title, css, assets.fontCss)}<body><div class="story"><header class="masthead"><p class="kicker">Informe de análisis</p><h1>${lineHtml(story.title)}</h1>${dekHtml(story.subtitle)}<p class="byline">${by}</p></header>${ask}${summary}${contents}${html}${colophonHtml(story.title, date)}</div></body></html>`;
 }
 
 /* ---------- Report ---------- */
@@ -429,24 +478,31 @@ export interface ReportParts {
   html: string;
 }
 
-const cssString = (s: string) => `"${plain(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, " ")}"`;
+const cssString = (s: string) => {
+  const escaped = plain(s).replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`).replaceAll("\n", " ");
+  return `"${escaped}"`;
+};
+
+const scopeSelector = (x: string) => `.report ${x.trim()}`;
+/** Puts `.report` before every selector of a stylesheet without nested blocks other than `@` rules. */
+const scoped = (css: string) => css.replace(/(^|\})([^{}@]+)\{/g, (_, close: string, sel: string) => `${close}${sel.split(",").map(scopeSelector).join(",")}{`);
 
 export function reportParts(story: Story, assets: StoryAssets): ReportParts {
   const { html, toc } = articleBody(story, assets);
   const date = storyDate(story.date);
   const findings = story.sections.filter((s) => s.kind === "finding");
   const ask = story.question && plain(story.question).toLowerCase() !== plain(story.title).toLowerCase() && !story.sections.some((s) => s.kind === "question") ? `<div class="ask"><p class="kicker">La pregunta</p><p class="ask-q">${lineHtml(story.question)}</p></div>` : "";
-  const titlePage = `<section class="title-page"><div class="top"><p class="kicker">Informe de análisis</p><p class="when">${esc(date)}</p></div><div class="mid"><h1>${lineHtml(story.title)}</h1>${story.subtitle ? `<p class="dek">${lineHtml(story.subtitle)}</p>` : ""}${ask}</div><p class="foot">${[story.author, "Hecho con Trama"].filter(Boolean).map((x) => esc(x!)).join(" · ")}</p></section>`;
-  const summary = findings.length || toc.length >= 4
-    ? `<section class="summary">${findings.length ? `<h2>En resumen</h2><ol>${findings.map((s) => `<li>${lineHtml(s.heading)}</li>`).join("")}</ol>` : ""}${toc.length >= 4 ? `<nav class="toc"><h2>Contenido</h2><ol>${toc.map((t) => `<li><a href="#${t.id}">${esc(t.label)}</a></li>`).join("")}</ol></nav>` : ""}</section>`
-    : "";
+  const titlePage = `<section class="title-page"><div class="top"><p class="kicker">Informe de análisis</p><p class="when">${esc(date)}</p></div><div class="mid"><h1>${lineHtml(story.title)}</h1>${dekHtml(story.subtitle)}${ask}</div><p class="foot">${[story.author, "Hecho con Trama"].filter(Boolean).map((x) => esc(x!)).join(" · ")}</p></section>`;
+  const inBrief = findings.length ? `<h2>En resumen</h2><ol>${headingItems(findings)}</ol>` : "";
+  const contents = toc.length >= 4 ? `<nav class="toc"><h2>Contenido</h2><ol>${tocItems(toc)}</ol></nav>` : "";
+  const summary = findings.length || toc.length >= 4 ? `<section class="summary">${inBrief}${contents}</section>` : "";
   const pageCss = `@page{size:A4;margin:20mm 20mm 22mm 22mm;@bottom-left{content:${cssString(story.title)};font:400 8pt "${SANS}",sans-serif;color:${DAY["text-3"]};letter-spacing:.04em}@bottom-right{content:counter(page) " / " counter(pages);font:500 8pt "${SANS}",sans-serif;color:${DAY["text-3"]}}}@page:first{@bottom-left{content:none}@bottom-right{content:none}}`;
   return {
     title: story.title,
     fontCss: assets.fontCss,
     pageCss,
-    css: ARTICLE_CSS.replace(/(^|\})\s*([^{}@]+)\{/g, (_, close: string, sel: string) => `${close}${sel.split(",").map((x) => `.report ${x.trim()}`).join(",")}{`) + PROSE.replace(/(^|\})\s*([^{}@]+)\{/g, (_, close: string, sel: string) => `${close}${sel.split(",").map((x) => `.report ${x.trim()}`).join(",")}{`) + REPORT_CSS,
-    html: `<div class="report"><div class="story">${titlePage}${summary}${html}<footer class="colophon">${esc(plain(story.title))}${date ? ` · ${esc(date)}` : ""} · Hecho con Trama</footer></div></div>`,
+    css: scoped(ARTICLE_CSS) + scoped(PROSE) + REPORT_CSS,
+    html: `<div class="report"><div class="story">${titlePage}${summary}${html}${colophonHtml(story.title, date)}</div></div>`,
   };
 }
 

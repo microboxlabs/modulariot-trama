@@ -26,7 +26,7 @@ interface Part {
 function partsOf(text: string): Part[] {
   const parts: Part[] = [{ heading: null, level: 0, lines: [] }];
   for (const line of text.split("\n")) {
-    const m = /^(#{1,6})\s+(.*)$/.exec(line);
+    const m = /^(#{1,6})\s(.*)$/.exec(line);
     if (m) parts.push({ heading: m[2].trim(), level: m[1].length, lines: [] });
     else parts.at(-1)!.lines.push(line);
   }
@@ -35,7 +35,7 @@ function partsOf(text: string): Part[] {
 
 const noteText = (n: BoardNode) => (typeof n.spec.text === "string" ? n.spec.text : "");
 const bodyOf = (lines: string[]) => lines.join("\n").trim();
-const stripMd = (s: string) => s.replace(/[*_`~]/g, "").replace(/\[([^\]]*)\]\{[^}]*\}/g, "$1").trim();
+const stripMd = (s: string) => s.replace(/[*_`~]/g, "").replace(/\[([^[\]]*)\]\{[^}]*\}/g, "$1").trim();
 
 function roleOf(n: BoardNode): Role {
   const parts = partsOf(noteText(n));
@@ -62,9 +62,11 @@ function itemsOf(lines: string[]): { head: string; rest: string[]; done: boolean
   return out;
 }
 
-const LABEL = /(?:\*\*|__)?\b(evidencia|evidence|pizarra|board|l[ií]mites?|limits?|limitaci[oó]n(?:es)?)\b(?:\*\*|__)?\s*:\s*(?:\*\*|__)?/gi;
-const DATE = /\s*\(?\b(\d{4}-\d{2}-\d{2})\b\)?/g;
-const trimSep = (s: string) => s.replace(/^[\s·;,—–-]+|[\s·;,—–-]+$/g, "").trim();
+const MARK = String.raw`(?:\*\*|__)?`;
+const LABEL_NAME = String.raw`(evidencia|evidence|pizarra|board|l[ií]mites?|limits?|limitaci[oó]n(?:es)?)`;
+const LABEL = new RegExp(String.raw`${MARK}\b${LABEL_NAME}\b${MARK}\s*:\s*${MARK}`, "gi");
+const DATE = /(?<!\s)\s*\(?\b(\d{4}-\d{2}-\d{2})\b\)?/g;
+const trimSep = (s: string) => s.replace(/^[\s·;,—–-]+|(?<![\s·;,—–-])[\s·;,—–-]+$/g, "").trim();
 
 interface Finding {
   statement: string;
@@ -73,34 +75,29 @@ interface Finding {
   limits: string;
 }
 
+const joined = (a: string, b: string) => (a ? `${a} ${b}` : b);
+
+/** Adds the labelled parts of `text` to `f`; returns the text before the first label. */
+function takeLabels(f: Finding, text: string): string {
+  const pieces = text.replace(DATE, "").split(LABEL);
+  for (let i = 1; i < pieces.length; i += 2) {
+    const value = trimSep(pieces[i + 1] ?? "");
+    if (!value) continue;
+    if (fold(pieces[i]).startsWith("lim")) f.limits = joined(f.limits, value);
+    else f.evidence = joined(f.evidence, value);
+  }
+  return trimSep(pieces[0]);
+}
+
 /** One finding item: the statement, then `Evidencia:` and `Límite:` parts wherever they are. */
 function findingOf(item: { head: string; rest: string[] }): Finding {
   const f: Finding = { statement: "", body: "", evidence: "", limits: "" };
-  const body: string[] = [];
-  const take = (text: string, into: "statement" | "body") => {
-    const clean = text.replace(DATE, "");
-    const pieces = clean.split(LABEL);
-    const lead = trimSep(pieces[0]);
-    if (lead) {
-      if (into === "statement") f.statement = lead;
-      else body.push(lead);
-    }
-    for (let i = 1; i < pieces.length; i += 2) {
-      const value = trimSep(pieces[i + 1] ?? "");
-      if (!value) continue;
-      const key = fold(pieces[i]);
-      if (key.startsWith("lim")) f.limits = f.limits ? `${f.limits} ${value}` : value;
-      else f.evidence = f.evidence ? `${f.evidence} ${value}` : value;
-    }
-  };
-  take(item.head, "statement");
-  item.rest.forEach((r) => take(r, "body"));
-  if (f.statement.length > 170) {
-    const cut = /^(.{40,170}?[.;:])\s+(.+)$/s.exec(f.statement);
-    if (cut) {
-      f.statement = cut[1];
-      body.unshift(cut[2]);
-    }
+  f.statement = takeLabels(f, item.head);
+  const body = item.rest.map((r) => takeLabels(f, r)).filter(Boolean);
+  const cut = f.statement.length > 170 ? /^(.{40,170}?[.;:])\s+(\S.*)$/s.exec(f.statement) : null;
+  if (cut) {
+    f.statement = cut[1];
+    body.unshift(cut[2]);
   }
   f.body = body.join("\n\n");
   return f;
@@ -133,18 +130,18 @@ function byRows<T extends Rect>(items: T[]): T[] {
   let line = -Infinity;
   for (const it of sorted) {
     if (row.length && it.y >= line) {
-      out.push(...row.sort((a, b) => a.x - b.x));
+      out.push(...row.toSorted((a, b) => a.x - b.x));
       row = [];
     }
     if (!row.length) line = center(it).y;
     row.push(it);
   }
-  out.push(...row.sort((a, b) => a.x - b.x));
+  out.push(...row.toSorted((a, b) => a.x - b.x));
   return out;
 }
 
-/** Nodes in reading order: frames as blocks, rows within each, then edges move a node after the nodes that point to it. */
-export function readingOrder(doc: Pick<BoardDoc, "edges" | "frames">, nodes: BoardNode[]): BoardNode[] {
+/** Nodes by position: frames as blocks, rows within each. */
+function placeOrder(doc: Pick<BoardDoc, "frames">, nodes: BoardNode[]): BoardNode[] {
   const frames = Object.values(doc.frames ?? {}).sort((a, b) => a.w * a.h - b.w * b.h);
   const groups = new Map<string, BoardNode[]>();
   const loose: (Rect & { node?: BoardNode; frame?: string })[] = [];
@@ -156,8 +153,12 @@ export function readingOrder(doc: Pick<BoardDoc, "edges" | "frames">, nodes: Boa
     } else loose.push({ x: n.x, y: n.y, w: n.w, h: n.h, node: n });
   }
   for (const f of frames) if (groups.has(f.id)) loose.push({ x: f.x, y: f.y, w: f.w, h: f.h, frame: f.id });
-  const base = byRows(loose).flatMap((it) => (it.node ? [it.node] : byRows(groups.get(it.frame!)!)));
+  return byRows(loose).flatMap((it) => (it.node ? [it.node] : byRows(groups.get(it.frame!)!)));
+}
 
+/** Nodes in reading order: frames as blocks, rows within each, then edges move a node after the nodes that point to it. */
+export function readingOrder(doc: Pick<BoardDoc, "edges" | "frames">, nodes: BoardNode[]): BoardNode[] {
+  const base = placeOrder(doc, nodes);
   const index = new Map(base.map((n, i) => [n.id, i]));
   const incoming = new Map(base.map((n) => [n.id, 0]));
   const next = new Map<string, string[]>();
@@ -169,8 +170,7 @@ export function readingOrder(doc: Pick<BoardDoc, "edges" | "frames">, nodes: Boa
   const out: BoardNode[] = [];
   const left = new Set(base.map((n) => n.id));
   while (left.size) {
-    const ready = base.filter((n) => left.has(n.id) && incoming.get(n.id) === 0);
-    const pick = ready[0] ?? base.find((n) => left.has(n.id))!;
+    const pick = base.find((n) => left.has(n.id) && incoming.get(n.id) === 0) ?? base.find((n) => left.has(n.id))!;
     left.delete(pick.id);
     out.push(pick);
     for (const to of next.get(pick.id) ?? []) incoming.set(to, incoming.get(to)! - 1);
@@ -207,22 +207,27 @@ function classify(ordered: BoardNode[]): Notes {
 const afterHeading = (n: BoardNode) => {
   const parts = partsOf(noteText(n));
   const i = parts.findIndex((p) => p.heading !== null);
-  return parts.slice(i < 0 ? 0 : i);
+  return parts.slice(Math.max(0, i));
 };
 
 function questionOf(n: BoardNode): { question: string; context: string; hypotheses: string } {
   const [head, ...rest] = afterHeading(n);
   const hyp = rest.find((p) => /^(hip[oó]tesis|hypotheses)$/i.test(stripMd(p.heading ?? "")));
   const others = rest.filter((p) => p !== hyp).map((p) => (p.heading ? `### ${p.heading}\n${bodyOf(p.lines)}` : bodyOf(p.lines)));
-  const hypotheses = hyp
-    ? itemsOf(hyp.lines)
-        .map((i) => `- ${i.head.replace(/\s*→\s*(?:paso|step)\s*\d+\s*·\s*([^·]+)$/i, (_, state: string) => ` [${state.trim()}]{.${STATE_TONE[fold(state)] ?? "gray"}}`)}`)
-        .join("\n")
-    : "";
+  const hypotheses = hyp ? itemsOf(hyp.lines).map((i) => hypothesisLine(i.head)).join("\n") : "";
   return { question: stripMd(head.heading ?? ""), context: [bodyOf(head.lines), ...others].filter(Boolean).join("\n\n"), hypotheses };
 }
 
 const STATE_TONE: Record<string, string> = { confirmada: "green", confirmed: "green", descartada: "red", rejected: "red", abierta: "yellow", open: "yellow" };
+
+/** A hypothesis item with its `→ paso N · state` ending as a coloured tag. */
+function hypothesisLine(head: string): string {
+  const line = head.replace(/(?<!\s)\s*→\s*(?:paso|step)\s*\d+\s*·([^·]+)$/i, (_, state: string) => {
+    const tone = STATE_TONE[fold(state)] ?? "gray";
+    return ` [${state.trim()}]{.${tone}}`;
+  });
+  return `- ${line}`;
+}
 
 const listBody = (nodes: BoardNode[]) => nodes.map((n) => afterHeading(n).map((p, i) => (i === 0 ? bodyOf(p.lines) : `#### ${p.heading}\n${bodyOf(p.lines)}`)).filter(Boolean).join("\n\n")).filter(Boolean).join("\n\n");
 const headingOf = (n: BoardNode | undefined, fallback: string) => {
@@ -230,13 +235,14 @@ const headingOf = (n: BoardNode | undefined, fallback: string) => {
   return h ? stripMd(h) : fallback;
 };
 
+const stepName = (n: BoardNode) => stripMd(partsOf(noteText(n)).find((p) => p.heading)?.heading ?? "").replace(/^\d+\.\s*/, "");
+
 function routeOf(steps: BoardNode[]): string {
   return steps
     .map((n) => {
-      const text = noteText(n);
-      const name = stripMd(partsOf(text).find((p) => p.heading)?.heading ?? "").replace(/^\d+\.\s*/, "");
-      const status = /\*\*(?:estado|status):\*\*\s*(.+)$/im.exec(text)?.[1].trim();
-      return `1. **${name}**${status ? ` — ${status}` : ""}`;
+      const status = /\*\*(?:estado|status):\*\*\s*(\S.*)$/im.exec(noteText(n))?.[1].trim();
+      const tail = status ? ` — ${status}` : "";
+      return `1. **${stepName(n)}**${tail}`;
     })
     .join("\n");
 }
@@ -259,89 +265,121 @@ export interface StoryOptions {
 
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-/** The default story of `doc`: question, findings first with the views that support them, the rest in reading order, then decisions, limits and next steps. */
-export function boardStory(doc: BoardDoc, opts: StoryOptions = {}): Story {
-  const shown = presented(doc);
-  const ordered = readingOrder(doc, Object.values(shown.nodes));
-  const own = classify(ordered);
-  const planDoc = opts.plan && opts.plan.id !== doc.id ? opts.plan : null;
+type NotePicker = <K extends keyof Notes>(k: K) => Notes[K];
+
+/** Reads each kind of note from `doc`, or from the plan board when `doc` has none of that kind. */
+function notePicker(own: Notes, doc: BoardDoc, planBoard: BoardDoc | null | undefined): NotePicker {
+  const planDoc = planBoard && planBoard.id !== doc.id ? planBoard : null;
   const plan = planDoc ? classify(readingOrder(planDoc, Object.values(presented(planDoc).nodes))) : null;
-  const pick = <K extends keyof Notes>(k: K): Notes[K] => {
+  return (k) => {
     const mine = own[k];
     const has = Array.isArray(mine) ? mine.length > 0 : !!mine;
     return has || !plan ? mine : plan[k];
   };
+}
 
-  const title = doc.title.replace(/^plan:\s*/i, "").trim() || "Sin título";
-  const story: Story = { title, date: isoDay(opts.now ?? new Date()), sections: [] };
-  if (opts.author) story.author = opts.author;
+function addQuestion(story: Story, qNode: BoardNode | undefined, title: string) {
+  if (!qNode) {
+    if (/\?\s*$/.test(title)) story.question = title;
+    return;
+  }
+  const q = questionOf(qNode);
+  story.question = q.question;
+  const same = fold(q.question).replace(/[¿?]/g, "") === fold(title).replace(/[¿?]/g, "");
+  if (q.context) story.subtitle = stripMd(q.context.split("\n").find((l) => l.trim()) ?? "");
+  const rest = q.context.split("\n").slice(1).join("\n").trim();
+  const body = [rest, q.hypotheses && `#### Hipótesis\n${q.hypotheses}`].filter(Boolean).join("\n\n");
+  if (!same || body) story.sections.push({ kind: "question", heading: same ? "Hipótesis de partida" : q.question, body: same ? q.hypotheses || rest : body || undefined });
+}
 
-  const qNode = pick("question");
-  if (qNode) {
-    const q = questionOf(qNode);
-    story.question = q.question;
-    const same = fold(q.question).replace(/[¿?]/g, "") === fold(title).replace(/[¿?]/g, "");
-    if (q.context) story.subtitle = stripMd(q.context.split("\n").find((l) => l.trim()) ?? "");
-    const rest = q.context.split("\n").slice(1).join("\n").trim();
-    const body = [rest, q.hypotheses && `#### Hipótesis\n${q.hypotheses}`].filter(Boolean).join("\n\n");
-    if (!same || body) story.sections.push({ kind: "question", heading: same ? "Hipótesis de partida" : q.question, body: same ? q.hypotheses || rest : body || undefined });
-  } else if (/\?\s*$/.test(title)) story.question = title;
+/** The unused view whose title the finding names best, or the first unused one when its evidence names the board. */
+function viewFor(f: Finding, views: BoardNode[], titles: Map<string, string>, used: Set<string>, boardTitle: string): string | null {
+  const text = `${f.statement} ${f.body} ${f.evidence}`;
+  let best: { id: string; score: number } | null = null;
+  for (const v of views) {
+    if (used.has(v.id)) continue;
+    const score = overlap(text, titles.get(v.id)!);
+    if (score >= 0.5 && (!best || score > best.score)) best = { id: v.id, score };
+  }
+  if (best) return best.id;
+  if (f.evidence && fold(f.evidence).includes(boardTitle)) return views.find((x) => !used.has(x.id))?.id ?? null;
+  return null;
+}
 
-  const views = ordered.filter(isLive);
+/** Adds a section per finding; returns the views the findings show. */
+function addFindings(story: Story, notes: BoardNode[], views: BoardNode[], titles: Map<string, string>, boardTitle: string): Set<string> {
   const used = new Set<string>();
-  const titles = new Map(views.map((v) => [v.id, nodeLabel(doc, v.id)]));
-  const titleWords = fold(title);
-  const findingNotes = pick("findings");
-  const findings = findingNotes.flatMap((n) => afterHeading(n).flatMap((p) => itemsOf(p.lines))).map(findingOf).filter((f) => f.statement);
+  const findings = notes.flatMap((n) => afterHeading(n).flatMap((p) => itemsOf(p.lines))).map(findingOf).filter((f) => f.statement);
   for (const f of findings) {
-    const text = `${f.statement} ${f.body} ${f.evidence}`;
-    let best: { id: string; score: number } | null = null;
-    for (const v of views) {
-      if (used.has(v.id)) continue;
-      const score = overlap(text, titles.get(v.id)!);
-      if (score >= 0.5 && (!best || score > best.score)) best = { id: v.id, score };
-    }
-    if (!best && f.evidence && fold(f.evidence).includes(titleWords)) {
-      const v = views.find((x) => !used.has(x.id));
-      if (v) best = { id: v.id, score: 0 };
-    }
+    const view = viewFor(f, views, titles, used, boardTitle);
     const section: Section = { kind: "finding", heading: f.statement };
     if (f.body) section.body = f.body;
     if (f.evidence) section.evidence = f.evidence;
     if (f.limits) section.limits = f.limits;
-    if (best) {
-      used.add(best.id);
-      section.figures = [{ nodes: [best.id], caption: titles.get(best.id) }];
+    if (view) {
+      used.add(view);
+      section.figures = [{ nodes: [view], caption: titles.get(view) }];
     }
     story.sections.push(section);
   }
+  return used;
+}
 
+/** The note and the view an edge joins, in that order. */
+function noteAndView(a: BoardNode | undefined, b: BoardNode | undefined): [BoardNode, BoardNode] | null {
+  if (isLive(a) && b?.kind === "note") return [b, a];
+  if (isLive(b) && a?.kind === "note") return [a, b];
+  return null;
+}
+
+/** For each view, the text note an edge joins to it; a note goes to one view only. */
+function linkedNotes(shown: BoardDoc, text: BoardNode[]): Map<string, BoardNode> {
   const linked = new Map<string, BoardNode>();
   const notesUsed = new Set<string>();
   for (const e of Object.values(shown.edges)) {
-    const a = shown.nodes[e.from];
-    const b = shown.nodes[e.to];
-    const [note, view] = isLive(a) && b?.kind === "note" ? [b, a] : isLive(b) && a?.kind === "note" ? [a, b] : [null, null];
-    if (note && view && own.text.includes(note) && !linked.has(view.id) && !notesUsed.has(note.id)) {
+    const pair = noteAndView(shown.nodes[e.from], shown.nodes[e.to]);
+    if (!pair) continue;
+    const [note, view] = pair;
+    if (text.includes(note) && !linked.has(view.id) && !notesUsed.has(note.id)) {
       linked.set(view.id, note);
       notesUsed.add(note.id);
     }
   }
+  return linked;
+}
+
+/** A text note as a section: its first heading as the heading, the rest as the body. */
+function textSection(n: BoardNode): Section | null {
+  const parts = partsOf(noteText(n));
+  const first: Part | undefined = parts[0];
+  const lead = first?.heading === null ? null : first;
+  const heading = lead ? stripMd(lead.heading!) : "";
+  const body = (lead ? parts.slice(1) : parts).reduce((acc, p, i) => acc + (i || lead ? "\n\n" : "") + (p.heading ? `#### ${p.heading}\n` : "") + bodyOf(p.lines), lead ? bodyOf(lead.lines) : "").trim();
+  if (!heading && !body) return null;
+  return { kind: "text", heading, ...(body ? { body } : {}) };
+}
+
+/** Views the findings did not show, each with its linked note, and text notes, in reading order. */
+function addBody(story: Story, ordered: BoardNode[], text: BoardNode[], linked: Map<string, BoardNode>, titles: Map<string, string>, used: Set<string>) {
+  const notesUsed = new Set([...linked.values()].map((n) => n.id));
   for (const n of ordered) {
     if (isLive(n)) {
       if (used.has(n.id)) continue;
       const note = linked.get(n.id);
       const figure: Figure = { nodes: [n.id], caption: titles.get(n.id) };
       story.sections.push({ kind: "figure", heading: titles.get(n.id)!, ...(note ? { body: noteText(note).trim() } : {}), figures: [figure] });
-    } else if (own.text.includes(n) && !notesUsed.has(n.id)) {
-      const parts = partsOf(noteText(n));
-      const lead = parts[0].heading !== null ? parts[0] : null;
-      const heading = lead ? stripMd(lead.heading!) : "";
-      const body = (lead ? parts.slice(1) : parts).reduce((acc, p, i) => acc + (i || lead ? "\n\n" : "") + (p.heading ? `#### ${p.heading}\n` : "") + bodyOf(p.lines), lead ? bodyOf(lead.lines) : "").trim();
-      if (heading || body) story.sections.push({ kind: "text", heading, ...(body ? { body } : {}) });
+    } else if (text.includes(n) && !notesUsed.has(n.id)) {
+      const section = textSection(n);
+      if (section) story.sections.push(section);
     }
   }
+}
 
+const bullets = (lines: string[]) => lines.map((l) => `- ${l}`).join("\n");
+const openLine = (head: string) => head.replace(/(?<!\s)\s*→\s*(?:paso|step)\s*\d+\s*(?:·(.+))?$/i, (_, who?: string) => (who ? ` *(${who.trim()})*` : ""));
+
+/** Route, decisions, limits and what is left. */
+function addClosing(story: Story, pick: NotePicker) {
   const steps = pick("steps");
   if (steps.length) story.sections.push({ kind: "text", heading: "Cómo lo abordamos", body: routeOf(steps) });
   const decisions = pick("decisions");
@@ -350,12 +388,31 @@ export function boardStory(doc: BoardDoc, opts: StoryOptions = {}): Story {
   if (limits.length) story.sections.push({ kind: "limits", heading: headingOf(limits[0], "Límites"), body: listBody(limits) });
   const next = pick("next");
   const open = pick("ops").flatMap((n) => afterHeading(n).flatMap((p) => itemsOf(p.lines))).filter((i) => !i.done);
-  const pending = steps.filter((n) => /\{\.(gray|blue|purple)\}/.test(noteText(n))).map((n) => stripMd(partsOf(noteText(n)).find((p) => p.heading)?.heading ?? "").replace(/^\d+\.\s*/, ""));
+  const pending = steps.filter((n) => /\{\.(gray|blue|purple)\}/.test(noteText(n))).map(stepName);
   const nextBody = [
     listBody(next),
-    pending.length ? `#### Pasos pendientes\n${pending.map((p) => `- ${p}`).join("\n")}` : "",
-    open.length ? `#### Preguntas para la operación\n${open.map((i) => `- ${i.head.replace(/\s*→\s*(?:paso|step)\s*\d+\s*(?:·\s*(.+))?$/i, (_, who?: string) => (who ? ` *(${who.trim()})*` : ""))}`).join("\n")}` : "",
+    pending.length ? `#### Pasos pendientes\n${bullets(pending)}` : "",
+    open.length ? `#### Preguntas para la operación\n${bullets(open.map((i) => openLine(i.head)))}` : "",
   ].filter(Boolean).join("\n\n");
   if (nextBody) story.sections.push({ kind: "next", heading: headingOf(next[0], "Próximos pasos"), body: nextBody });
+}
+
+/** The default story of `doc`: question, findings first with the views that support them, the rest in reading order, then decisions, limits and next steps. */
+export function boardStory(doc: BoardDoc, opts: StoryOptions = {}): Story {
+  const shown = presented(doc);
+  const ordered = readingOrder(doc, Object.values(shown.nodes));
+  const own = classify(ordered);
+  const pick = notePicker(own, doc, opts.plan);
+
+  const title = doc.title.replace(/^plan:\s*/i, "").trim() || "Sin título";
+  const story: Story = { title, date: isoDay(opts.now ?? new Date()), sections: [] };
+  if (opts.author) story.author = opts.author;
+  addQuestion(story, pick("question"), title);
+
+  const views = ordered.filter(isLive);
+  const titles = new Map(views.map((v) => [v.id, nodeLabel(doc, v.id)]));
+  const used = addFindings(story, pick("findings"), views, titles, fold(title));
+  addBody(story, ordered, own.text, linkedNotes(shown, own.text), titles, used);
+  addClosing(story, pick);
   return story;
 }
