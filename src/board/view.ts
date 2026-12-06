@@ -2074,6 +2074,21 @@ export class BoardView {
     ctx.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * cam.x, dpr * cam.y);
   }
 
+  private lifted(): Set<string> {
+    const g = this.gesture;
+    if (g.kind === "move" && g.moved) return new Set(g.ids);
+    if (g.kind === "resize") return new Set([g.id]);
+    return new Set();
+  }
+
+  private drawGhosts(t: number) {
+    for (const gh of this.ghosts) {
+      if (this.hidden(gh.node)) continue;
+      const out = clamp((t - gh.removedAt) / EXIT_S, 0, 1);
+      this.drawAnimated(gh.node, gh.anim, 1 - easeOutCubic(out), 1 - 0.06 * out, false);
+    }
+  }
+
   private draw(t: number) {
     const { ctx, cam, dpr, w, h } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2092,14 +2107,10 @@ export class BoardView {
     this.visible = 0;
     const shown = new Set<string>();
     const g = this.gesture;
-    const lifted = new Set(g.kind === "move" && g.moved ? g.ids : g.kind === "resize" ? [g.id] : []);
+    const lifted = this.lifted();
     const order = this.sorted();
     order.sort((a, b) => Number(lifted.has(a.id)) - Number(lifted.has(b.id)));
-    for (const gh of this.ghosts) {
-      if (this.hidden(gh.node)) continue;
-      const out = clamp((t - gh.removedAt) / EXIT_S, 0, 1);
-      this.drawAnimated(gh.node, gh.anim, 1 - easeOutCubic(out), 1 - 0.06 * out, false);
-    }
+    this.drawGhosts(t);
     for (const n of order) {
       const a = this.anim.get(n.id);
       if (!a) continue;

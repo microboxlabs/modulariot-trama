@@ -125,20 +125,20 @@ function initialPick(type: ConnectionType, existing: Connection | undefined, com
 function TestLine({ test, testing }: Readonly<{ test: ConnectionTest | null; testing: boolean }>) {
   if (testing) {
     return (
-      <div className="test-line" role="status">
+      <output className="test-line">
         <StatusIcon status="testing" flash={null} />
         <span>Probando…</span>
         {test?.detail && <code className="test-detail">{test.detail}</code>}
-      </div>
+      </output>
     );
   }
   if (!test) return null;
   return (
-    <div className={`test-line ${test.success ? "ok" : "bad"}`} role="status">
+    <output className={`test-line ${test.success ? "ok" : "bad"}`}>
       <StatusIcon status={test.success ? "active" : "failing"} flash={test.success ? "ok" : "bad"} />
       <span>{testLine(test)}</span>
       {test.detail && <code className="test-detail">{test.detail}</code>}
-    </div>
+    </output>
   );
 }
 

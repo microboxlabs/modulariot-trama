@@ -63,7 +63,7 @@ function itemsOf(lines: string[]): { head: string; rest: string[]; done: boolean
 }
 
 const MARK = String.raw`(?:\*\*|__)?`;
-const LABEL_NAME = String.raw`(evidencia|evidence|pizarra|board|l[ií]mites?|limits?|limitaci[oó]n(?:es)?)`;
+const LABEL_NAME = "(evidencia|evidence|pizarra|board|l[ií]mites?|limits?|limitaci[oó]n(?:es)?)";
 const LABEL = new RegExp(String.raw`${MARK}\b${LABEL_NAME}\b${MARK}\s*:\s*${MARK}`, "gi");
 const DATE = /(?<!\s)\s*\(?\b(\d{4}-\d{2}-\d{2})\b\)?/g;
 const trimSep = (s: string) => s.replace(/^[\s·;,—–-]+|(?<![\s·;,—–-])[\s·;,—–-]+$/g, "").trim();
