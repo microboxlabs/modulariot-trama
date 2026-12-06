@@ -29,6 +29,7 @@ import { platformApiBase } from "../platform/config";
 import { platformClient } from "../platform/client";
 import { collectUsage } from "../platform/collect";
 import { lastPlan, planInForce, refreshFloor } from "../platform/limits";
+import { useShareSync } from "./sharing/useShareSync";
 import { createOrganization, listOrganizations } from "../platform/organization";
 import { planApi, planName, readPlan, type Plan } from "../platform/plan";
 import { platformOf, reportUsage, usageCounters } from "../platform/usage";
@@ -661,6 +662,7 @@ function Workspace({
     [plan, planState.stale, activeOrganization, planUsage, plans],
   );
   const floor = useMemo(() => ({ seconds: refreshFloor(plan), plan: planName(plan) }), [plan]);
+  useShareSync(sharing, doc, live, floor.seconds);
   const [viewDialog, setViewDialog] = useState<string | null>(null);
   const [remapping, setRemapping] = useState(false);
   const migrate = useCallback(
@@ -1609,9 +1611,6 @@ function Workspace({
           onClose={() => setSharingOpen(false)} onToast={setToast} onRename={(name) => {
             setTitle(name);
             store?.edit((d) => { d.title = name; });
-          }} onOpenConnections={() => {
-            setSharingOpen(false);
-            openConnections();
           }} />
       )}
       {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
