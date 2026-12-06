@@ -1,6 +1,7 @@
 // The ModularIoT platform's vehicle pin: a drop with a face (viewBox 30 × 50, anchored at its round
 // centre) whose colour follows the speed-limit condition, a symptom badge at its tip, and grey states.
 import { font } from "../draw";
+import { PathBuilder, svgPath } from "../../svgpath";
 import { notifyKindsChanged } from "../index";
 import { countPill } from "./cluster";
 
@@ -128,20 +129,17 @@ let paths: Paths | null = null;
 function pathsOf(): Paths {
   if (paths) return paths;
   const face = (f: FaceShape) => {
-    const fill = new Path2D();
-    for (const d of f.fill) fill.addPath(new Path2D(d));
-    for (const [cx, cy, rx, ry] of f.ellipses) {
-      fill.moveTo(cx + rx, cy);
-      fill.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    }
-    const stroke = new Path2D();
-    for (const d of f.stroke) stroke.addPath(new Path2D(d));
-    return { fill, stroke };
+    const fill = new PathBuilder();
+    for (const d of f.fill) fill.add(d);
+    for (const [cx, cy, rx, ry] of f.ellipses) fill.ellipse(cx, cy, rx, ry);
+    const stroke = new PathBuilder();
+    for (const d of f.stroke) stroke.add(d);
+    return { fill: fill.build()!, stroke: stroke.build()! };
   };
   paths = {
-    background: new Path2D(BACKGROUND),
-    inner: new Path2D(INNER),
-    outer: new Path2D(OUTER),
+    background: svgPath(BACKGROUND)!,
+    inner: svgPath(INNER)!,
+    outer: svgPath(OUTER)!,
     faces: { happy: face(FACES.happy), serious: face(FACES.serious), angry: face(FACES.angry), disconnected: face(FACES.disconnected) },
   };
   return paths;

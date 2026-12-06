@@ -2,6 +2,7 @@
 import { cellText, toNumber, type Reading, type Row } from "../../../live/data";
 import { categorical } from "../color";
 import { font } from "../draw";
+import { PathBuilder, svgPath } from "../../svgpath";
 import { compareKeys } from "../pin/cluster";
 import type { LayerColumns, LayerSpec } from "../map.info";
 import { inArea, jsonObject, lineDistance2, mercX, mercY, parseGeometry, simplify, wkbGeometry, type Geo } from "./shape";
@@ -444,7 +445,7 @@ function icon(name: keyof typeof ICON_PATHS): Path2D | null {
   if (typeof Path2D === "undefined") return null;
   let p = ICONS.get(name);
   if (!p) {
-    p = new Path2D(ICON_PATHS[name]);
+    p = svgPath(ICON_PATHS[name])!;
     ICONS.set(name, p);
   }
   return p;
@@ -554,7 +555,7 @@ function pathOf(it: Item, z: number): { path: Path2D; scale: number } | null {
 function buildPath(it: Item, z: number, scale: number): Path2D {
   const [x0, y0] = it.geo.bbox;
   const tol = (0.5 / (512 * 2 ** z)) * scale;
-  const path = new Path2D();
+  const path = new PathBuilder();
   for (const part of it.geo.parts) {
     const local = new Float64Array(part.length);
     for (let i = 0; i < part.length; i += 2) {
@@ -566,7 +567,7 @@ function buildPath(it: Item, z: number, scale: number): Path2D {
     for (let i = 2; i < s.length; i += 2) path.lineTo(s[i], s[i + 1]);
     if (it.geo.kind === "area") path.closePath();
   }
-  return path;
+  return path.build()!;
 }
 
 const visibleIn = (it: Item, v: MapView, pad: number) => {
