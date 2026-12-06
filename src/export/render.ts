@@ -1,0 +1,346 @@
+// The board export renderer: a board, or some of its nodes, drawn as readers see it, to SVG and to PNG at any scale.
+import { THEME } from "../theme";
+import { boardAssets } from "../board/assets";
+import { isLive, type BoardDoc, type BoardNode, type LiveNode } from "../board/document";
+import { route } from "../board/edges";
+import { Feeds, type StateSource } from "../board/feed";
+import { bounds } from "../board/geometry";
+import { loadAllKinds } from "../board/kinds";
+import type { MapSpec } from "../board/kinds/map.info";
+import type { Underlay } from "../board/kinds/types";
+import { drawLive, levelOf, syncEntry, tileBox, type LiveEntry } from "../board/live";
+import { canvasMeasure, layoutFor, paintNote } from "../board/note/paint";
+import { cardFill, noteStyle } from "../board/note/style";
+import { arrowHead, edgeInk, strokeRoute } from "../board/paint";
+import { isShownEdge, presented } from "../board/presentation";
+import { isMapNode, sourceOf } from "../board/query";
+import { legendOf, liveInputs, savedLayerVisible, type LayerVisible } from "../board/viewinputs";
+import { styleUrl } from "../board/basemap/styles";
+import { captureTiles } from "../board/basemap/capture";
+import { drawLegend, legendIcons, legendSelection } from "./legend";
+import { exportFamily, exportFont, embeddedFontCss, loadExportFonts } from "./fonts";
+import { encodePng } from "./png";
+import { parseFont, SvgContext, type TextMeasure } from "./svg";
+
+/** Everything a board export reads besides the document; the open board passes its session, other boards their saved state. */
+export interface BoardSource {
+  doc: BoardDoc;
+  /** The rows of each query. */
+  live: StateSource | null;
+  /** This session's filter and legend conditions; the saved ones when absent. */
+  feeds?: Feeds;
+  /** This session's map layer choices; the saved ones when absent. */
+  layerVisible?: LayerVisible;
+  images?: { decoded(board: string, name: string): Promise<HTMLImageElement | null> };
+  maps?: { token: string | null; camera?(id: string): { center: [number, number]; zoom: number } | null };
+}
+
+export interface RenderOptions {
+  /** Node ids to draw; every node readers see when absent. */
+  nodes?: string[];
+  /** Space around the nodes, in board units. */
+  margin?: number;
+  /** Device pixels per board unit map tiles are drawn at. */
+  tileScale?: number;
+}
+
+/** A board drawing independent of any window: `width` × `height` board units. */
+export interface BoardPicture {
+  width: number;
+  height: number;
+  /** Ids of the nodes drawn. */
+  nodes: string[];
+  /** What could not be drawn as on the board, in the person's words. */
+  problems: string[];
+  /** Draws at `ctx`'s current transform, one unit per board unit; `px` is device pixels per unit. */
+  draw(ctx: CanvasRenderingContext2D, px: number): void;
+}
+
+const MARGIN = 32;
+const SETTLED_S = 60;
+
+const night = () => typeof document !== "undefined" && document.documentElement.dataset.theme === "night";
+
+function paintCard(ctx: CanvasRenderingContext2D, n: BoardNode, px: number) {
+  const fill = n.kind === "note" ? cardFill(noteStyle(n.spec).background, night(), THEME.card) : THEME.card;
+  ctx.save();
+  ctx.shadowColor = `rgba(${THEME.shadowRgb},${Math.min(0.6, 0.06 * Number(THEME.shadowK))})`;
+  ctx.shadowBlur = 10 * px;
+  ctx.shadowOffsetY = 2 * px;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, n.w, n.h, 12);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.restore();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.08)`;
+  ctx.stroke();
+}
+
+interface LivePart {
+  entry: LiveEntry;
+  state: ReturnType<typeof liveInputs>["state"];
+  dot: ReturnType<typeof liveInputs>["dot"];
+  unbound: boolean;
+  underlay?: Underlay;
+  legend: ReturnType<typeof legendSelection>;
+}
+
+/** Map tiles for map node `n`, or why there are none; null for a schematic map. */
+async function tilesOf(n: LiveNode, entry: LiveEntry, src: BoardSource, scale: number): Promise<Underlay | string | null> {
+  const spec = entry.spec as MapSpec | undefined;
+  const style = spec ? styleUrl(spec.basemap, night()) : null;
+  if (!spec || !style || !entry.reading) return null;
+  const token = src.maps?.token;
+  if (!token) return "Los mapas sin token de Mapbox salen sin mapa base.";
+  const camera = src.maps?.camera?.(n.id) ?? null;
+  const fitted = entry.model ? (entry.kind?.camera?.(entry.model) ?? null) : null;
+  if (!camera && !fitted) return null;
+  const box = tileBox(levelOf(n.w, n.h, 1), n.w, n.h, 1);
+  try {
+    const shot = await captureTiles({ token, style, traffic: spec.traffic, w: box.w, h: box.h, scale, view: camera ?? { bounds: fitted! } });
+    return {
+      kind: "tiles",
+      box,
+      image: shot.image,
+      project: (ll) => {
+        const [x, y] = shot.project(ll);
+        return [box.x + x, box.y + y];
+      },
+    };
+  } catch (e) {
+    return `El mapa base de un mapa no se pudo dibujar: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+/** The nodes an export draws, back to front: what view mode shows, of `ids` when given. */
+function shownNodes(doc: BoardDoc, ids?: string[]): BoardNode[] {
+  const chosen = ids ? new Set(ids) : null;
+  return Object.values(presented(doc).nodes)
+    .filter((n) => !chosen || chosen.has(n.id))
+    .sort((a, b) => a.z - b.z);
+}
+
+function frameOf(nodes: BoardNode[], margin = MARGIN) {
+  const box = bounds(nodes);
+  return box && { x: box.x - margin, y: box.y - margin, w: box.w + margin * 2, h: box.h + margin * 2 };
+}
+
+/** The size in board units of the picture `renderBoard` makes of `ids`, or null when nothing would be drawn. */
+export function pictureSize(doc: BoardDoc, ids?: string[]): { width: number; height: number } | null {
+  const f = frameOf(shownNodes(doc, ids));
+  return f && { width: f.w, height: f.h };
+}
+
+/** Lays out the board or the chosen nodes and prepares rows, images and map tiles; the picture draws without waiting. */
+export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): Promise<BoardPicture> {
+  await Promise.all([loadExportFonts(), loadAllKinds()]);
+  const full = src.doc;
+  const shown = presented(full);
+  const nodes = shownNodes(full, opts.nodes);
+  const frame = frameOf(nodes, opts.margin);
+  if (!frame) throw new Error(opts.nodes ? "Los nodos elegidos no se muestran en el modo vista." : "La pizarra no tiene nada que mostrar en el modo vista.");
+  const ids = new Set(nodes.map((n) => n.id));
+  const edges = Object.values(shown.edges).filter((e) => ids.has(e.from) && ids.has(e.to) && isShownEdge(full, e));
+
+  const feeds = src.feeds ?? new Feeds();
+  const visible = src.layerVisible ?? ((m: string, s: string) => savedLayerVisible(full, m, s));
+  const t = (typeof performance === "undefined" ? Date.now() : performance.now()) / 1000;
+  const problems = new Set<string>();
+  const parts = new Map<string, LivePart>();
+  for (const n of nodes) {
+    if (!isLive(n)) continue;
+    const { state, own, fed, dot } = liveInputs(full, n, feeds, src.live, visible);
+    const entry = syncEntry(undefined, n, own, t, fed);
+    const part: LivePart = { entry, state, dot, unbound: !sourceOf(full, n.id), legend: [] };
+    if (isMapNode(n)) {
+      const tiles = await tilesOf(n, entry, src, opts.tileScale ?? 2);
+      if (typeof tiles === "string") problems.add(tiles);
+      else if (tiles) part.underlay = tiles;
+      part.legend = legendSelection(full, n, legendOf(full, n.id, entry, feeds, src.live), feeds);
+    }
+    parts.set(n.id, part);
+  }
+  const icons = await legendIcons([...parts.values()].flatMap((p) => p.legend));
+
+  const images = new Map<string, HTMLImageElement>();
+  const names = boardAssets({ ...full, nodes: Object.fromEntries(nodes.map((n) => [n.id, n])) });
+  await Promise.all(
+    names.map(async (name) => {
+      const img = await src.images?.decoded(full.id, name);
+      if (img) images.set(name, img);
+      else problems.add("Una imagen de una nota no se pudo leer.");
+    }),
+  );
+  const imageSize = (name: string) => {
+    const img = images.get(name);
+    return img ? { w: img.naturalWidth || 300, h: img.naturalHeight || 150 } : null;
+  };
+
+  const draw = (ctx: CanvasRenderingContext2D, px: number) => {
+    const dark = night();
+    ctx.save();
+    ctx.fillStyle = THEME.canvas;
+    ctx.fillRect(0, 0, frame.w, frame.h);
+    ctx.translate(-frame.x, -frame.y);
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1.5;
+    for (const e of edges) {
+      const r = route(shown.nodes[e.from], shown.nodes[e.to]);
+      ctx.strokeStyle = edgeInk();
+      ctx.fillStyle = edgeInk();
+      strokeRoute(ctx, r);
+      arrowHead(ctx, r, 7);
+    }
+    for (const n of nodes) {
+      ctx.save();
+      ctx.translate(n.x, n.y);
+      paintCard(ctx, n, px);
+      const part = parts.get(n.id);
+      if (part) {
+        const level = levelOf(n.w, n.h, 1);
+        drawLive(ctx, part.entry, part.state, {
+          w: n.w, h: n.h, px: 1, k: 1, level, t: t + SETTLED_S, dt: 0, reduced: true, hover: null, unbound: part.unbound, edit: false, underlay: level === "tile" ? undefined : part.underlay, dot: part.dot,
+        });
+        if (part.legend.length && level === "near") drawLegend(ctx, part.legend, tileBox(level, n.w, n.h, 1), icons);
+      } else if (n.kind === "note") {
+        const text = typeof n.spec.text === "string" ? n.spec.text : "";
+        const layout = layoutFor(text, n.spec, n.w, n.h, canvasMeasure(ctx), imageSize);
+        ctx.beginPath();
+        ctx.roundRect(0, 0, n.w, n.h, 12);
+        ctx.clip();
+        paintNote(ctx, layout, { night: dark, far: false, image: (name) => images.get(name) ?? null });
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+
+  return { width: frame.w, height: frame.h, nodes: nodes.map((n) => n.id), problems: [...problems], draw };
+}
+
+let scratch: CanvasRenderingContext2D | null = null;
+
+/** Measures text in the export faces, like the canvas a PNG is drawn on. */
+function exportMeasure(): TextMeasure {
+  scratch ??= document.createElement("canvas").getContext("2d")!;
+  const ctx = scratch;
+  const shifts = new Map<string, number>();
+  return {
+    measure(font, text) {
+      ctx.font = exportFont(font);
+      return ctx.measureText(text);
+    },
+    shift(font, baseline) {
+      if (baseline === "alphabetic") return 0;
+      const key = `${font}\u0000${baseline}`;
+      let s = shifts.get(key);
+      if (s === undefined) {
+        ctx.font = exportFont(font);
+        ctx.textBaseline = "alphabetic";
+        const a = ctx.measureText("Hg");
+        ctx.textBaseline = baseline;
+        const b = ctx.measureText("Hg");
+        s = (a.fontBoundingBoxAscent ?? a.actualBoundingBoxAscent) - (b.fontBoundingBoxAscent ?? b.actualBoundingBoxAscent);
+        ctx.textBaseline = "alphabetic";
+        shifts.set(key, s);
+      }
+      return s;
+    },
+  };
+}
+
+function readAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error ?? new Error("No se pudo leer una imagen."));
+    r.readAsDataURL(blob);
+  });
+}
+
+/** An image as a data URL: its own bytes when it has a URL, a PNG of its pixels otherwise. */
+async function dataUrlOf(source: CanvasImageSource, w: number, h: number): Promise<string> {
+  if (source instanceof HTMLImageElement) {
+    if (source.src.startsWith("data:")) return source.src;
+    return readAsDataUrl(await (await fetch(source.src)).blob());
+  }
+  if (source instanceof HTMLCanvasElement) return source.toDataURL("image/png");
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  c.getContext("2d")!.drawImage(source, 0, 0);
+  return c.toDataURL("image/png");
+}
+
+/** The picture as a standalone SVG: text stays text in embedded faces, images are inlined. */
+export async function pictureSvg(p: BoardPicture): Promise<string> {
+  const ctx = new SvgContext(p.width, p.height, exportMeasure(), exportFamily);
+  p.draw(ctx as unknown as CanvasRenderingContext2D, 1);
+  const hrefs = new Map<string, string>();
+  await Promise.all(ctx.imageList().map(async (i) => hrefs.set(i.id, await dataUrlOf(i.source, i.w, i.h))));
+  return ctx.document(hrefs, await embeddedFontCss(ctx.fonts, parseFont));
+}
+
+/** Sides and area a PNG may have; larger requests get a smaller scale. */
+export const PNG_LIMITS = { side: 16384, pixels: 100_000_000 };
+const STRIP_PIXELS = 4_194_304;
+/** CSS pixels per inch: a 1x export is 96 DPI. */
+export const BASE_DPI = 96;
+
+export type Quality = { scale: number } | { dpi: number };
+
+export interface PngResult {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  scale: number;
+  dpi: number;
+  /** The scale asked for did not fit the limits. */
+  reduced: boolean;
+}
+
+/** The scale a PNG of `p` gets for quality `q`, within PNG_LIMITS. */
+export function pngScale(p: Pick<BoardPicture, "width" | "height">, q: Quality): { scale: number; reduced: boolean } {
+  const want = "dpi" in q ? q.dpi / BASE_DPI : q.scale;
+  const fit = Math.min(want, PNG_LIMITS.side / p.width, PNG_LIMITS.side / p.height, Math.sqrt(PNG_LIMITS.pixels / (p.width * p.height)));
+  return { scale: fit, reduced: fit < want - 1e-9 };
+}
+
+/** A canvas context that draws text in the export faces. */
+function withExportFonts(ctx: CanvasRenderingContext2D): CanvasRenderingContext2D {
+  return new Proxy(ctx, {
+    get(target, key) {
+      const v = Reflect.get(target, key, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+    set(target, key, value) {
+      return Reflect.set(target, key, key === "font" ? exportFont(String(value)) : value, target);
+    },
+  });
+}
+
+/** The picture as a PNG at quality `q`, drawn in strips so a large board does not exceed what one canvas holds. */
+export async function picturePng(p: BoardPicture, q: Quality): Promise<PngResult> {
+  const { scale, reduced } = pngScale(p, q);
+  const width = Math.max(1, Math.round(p.width * scale));
+  const height = Math.max(1, Math.round(p.height * scale));
+  const dpi = BASE_DPI * scale;
+  const rows = Math.max(1, Math.floor(STRIP_PIXELS / width));
+  async function* strips() {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    for (let y = 0; y < height; y += rows) {
+      const h = Math.min(rows, height - y);
+      if (canvas.height !== h) canvas.height = h;
+      const raw = canvas.getContext("2d");
+      if (!raw) throw new Error("No se pudo crear la imagen.");
+      raw.setTransform(scale, 0, 0, scale, 0, -y);
+      p.draw(withExportFonts(raw), scale);
+      yield raw.getImageData(0, 0, width, h).data;
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  const bytes = await encodePng(width, height, dpi, strips());
+  return { bytes, width, height, scale, dpi, reduced };
+}

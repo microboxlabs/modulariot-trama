@@ -143,6 +143,19 @@ export class BasemapLayer {
     };
   }
 
+  /** The Mapbox token maps use now, or null. */
+  tokenNow(): string | null {
+    return this.token;
+  }
+
+  /** Where the live map of node `id` looks, for a container `k` times smaller than the one on screen. */
+  cameraOf(id: string): { center: [number, number]; zoom: number } | null {
+    const live = this.alive.get(id);
+    if (!live?.ready) return null;
+    const c = live.map.getCenter();
+    return { center: [c.lng, c.lat], zoom: live.map.getZoom() + Math.log2(1 / live.k0) };
+  }
+
   /** True when node `id` shows tiles, so the board draws it without hover lift or tilt. */
   holds(id: string): boolean {
     return !!this.alive.get(id)?.shown;
@@ -389,25 +402,8 @@ export class BasemapLayer {
     const map = live.map;
     if (!live.styled) return;
     const has = !!map.getLayer(TRAFFIC);
-    if (live.traffic && !has) {
-      if (!map.getSource(TRAFFIC)) map.addSource(TRAFFIC, { type: "vector", url: TRAFFIC_SOURCE });
-      const before = map.getStyle()?.layers?.find((l) => l.type === "symbol")?.id;
-      map.addLayer(
-        {
-          id: TRAFFIC,
-          type: "line",
-          source: TRAFFIC,
-          "source-layer": "traffic",
-          layout: { "line-cap": "round", "line-join": "round" },
-          paint: {
-            "line-color": ["match", ["get", "congestion"], "low", CONGESTION.low, "moderate", CONGESTION.moderate, "heavy", CONGESTION.heavy, "severe", CONGESTION.severe, CONGESTION.low],
-            "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.8, 12, 1.8, 16, 3.6],
-            "line-opacity": 0.85,
-          },
-        },
-        before,
-      );
-    } else if (!live.traffic && has) {
+    if (live.traffic && !has) addTraffic(map);
+    else if (!live.traffic && has) {
       map.removeLayer(TRAFFIC);
       if (map.getSource(TRAFFIC)) map.removeSource(TRAFFIC);
     }
@@ -541,4 +537,25 @@ function renderNow(map: GlMap) {
   } catch {
     map.triggerRepaint();
   }
+}
+
+/** The traffic overlay under the first label layer of `map`'s style. */
+export function addTraffic(map: GlMap) {
+  if (!map.getSource(TRAFFIC)) map.addSource(TRAFFIC, { type: "vector", url: TRAFFIC_SOURCE });
+  const before = map.getStyle()?.layers?.find((l) => l.type === "symbol")?.id;
+  map.addLayer(
+    {
+      id: TRAFFIC,
+      type: "line",
+      source: TRAFFIC,
+      "source-layer": "traffic",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["match", ["get", "congestion"], "low", CONGESTION.low, "moderate", CONGESTION.moderate, "heavy", CONGESTION.heavy, "severe", CONGESTION.severe, CONGESTION.low],
+        "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.8, 12, 1.8, 16, 3.6],
+        "line-opacity": 0.85,
+      },
+    },
+    before,
+  );
 }

@@ -112,7 +112,7 @@ class BrowserAssets implements AssetFiles {
   }
 }
 
-type Entry = { state: "loading" | "ok" | "error"; img?: HTMLImageElement; url?: string };
+type Entry = { state: "loading" | "ok" | "error"; img?: HTMLImageElement; url?: string; done?: Promise<void> };
 
 /** Images of the open project: stored files plus the decoded images the board draws. */
 export class Assets {
@@ -145,6 +145,12 @@ export class Assets {
     return e.state === "ok" ? e.url! : null;
   }
 
+  /** The decoded image once it loaded, or null when it cannot be read. */
+  async decoded(board: string, name: string): Promise<HTMLImageElement | null> {
+    await this.load(board, name).done;
+    return this.image(board, name);
+  }
+
   failed(board: string, name: string): boolean {
     return this.cache.get(`${board}/${name}`)?.state === "error";
   }
@@ -156,7 +162,7 @@ export class Assets {
     e = { state: "loading" };
     this.cache.set(key, e);
     const entry = e;
-    this.files
+    e.done = this.files
       .read(board, name)
       .then(async (blob) => {
         const url = URL.createObjectURL(blob);
@@ -165,7 +171,9 @@ export class Assets {
         await img.decode();
         Object.assign(entry, { state: "ok", img, url });
       })
-      .catch(() => (entry.state = "error"))
+      .catch(() => {
+        entry.state = "error";
+      })
       .finally(() => {
         this.version++;
         this.listeners.forEach((fn) => fn());

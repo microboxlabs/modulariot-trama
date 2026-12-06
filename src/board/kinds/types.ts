@@ -46,9 +46,12 @@ export interface Frame {
 
 /**
  * `tiles`: the map's box and a projection of longitude and latitude, in node-local units; `follow` is false
- * while the person moved the map, so it does not follow the view's camera. `no_token`: tiles were asked for and no token exists.
+ * while the person moved the map, so it does not follow the view's camera; `image` holds the tiles when an export drew them
+ * instead of the map under the canvas. `no_token`: tiles were asked for and no token exists.
  */
-export type Underlay = { kind: "tiles"; box: { x: number; y: number; w: number; h: number }; project(lonLat: [number, number]): [number, number]; follow?: boolean } | { kind: "no_token" };
+export type Underlay =
+  | { kind: "tiles"; box: { x: number; y: number; w: number; h: number }; project(lonLat: [number, number]): [number, number]; follow?: boolean; image?: CanvasImageSource }
+  | { kind: "no_token" };
 
 /** Something a click on a view asks the app to do outside the canvas. */
 export type NodeAction =
