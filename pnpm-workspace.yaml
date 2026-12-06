@@ -13,3 +13,5 @@ minimumReleaseAgeExclude:
   - '@tauri-apps/cli@2.13.0'
 overrides:
   '@tauri-apps/api': 2.12.5
+allowBuilds:
+  browser-tabs-lock: false
