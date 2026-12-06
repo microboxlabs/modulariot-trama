@@ -59,10 +59,11 @@ describe("update folder", () => {
     expect(manifest.platforms["darwin-x86_64"].url).toBe("https://github.com/o/r/releases/download/desktop-v0.2.0/Trama_0.2.0_universal.app.tar.gz");
   });
 
-  it("collects an unsigned build without latest.json", () => {
+  it("collects an unsigned build with a latest.json that has no platforms", () => {
     const out = mkdtempSync(join(tmpdir(), "trama-updates-"));
-    const result = collect({ version: "0.2.0", bundle: bundle(false), baseUrl: "https://example.test", out, notes: "" });
-    expect(result).toEqual({ updater: false, files: ["Trama_0.2.0_universal.dmg", "SHA256SUMS.txt"] });
+    const result = collect({ version: "0.2.0", bundle: bundle(false), baseUrl: "https://example.test", out, notes: "n" });
+    expect(result).toEqual({ updater: false, files: ["Trama_0.2.0_universal.dmg", "latest.json", "SHA256SUMS.txt"] });
+    expect(JSON.parse(readFileSync(join(out, "latest.json"), "utf8"))).toMatchObject({ version: "0.2.0", notes: "n", platforms: {} });
   });
 
   it("collects a Windows build: NSIS for the plain key, MSI under its own key", () => {
@@ -77,9 +78,9 @@ describe("update folder", () => {
 
   it("keeps unsigned Windows and Linux installers without latest.json", () => {
     const win = collect({ os: "windows", version: "0.2.0", bundle: windows(false), baseUrl: "https://h", out: mkdtempSync(join(tmpdir(), "trama-updates-")), notes: "" });
-    expect(win).toEqual({ updater: false, files: ["Trama_0.2.0_x64-setup.exe", "Trama_0.2.0_x64_en-US.msi", "SHA256SUMS.txt"] });
+    expect(win).toEqual({ updater: false, files: ["Trama_0.2.0_x64-setup.exe", "Trama_0.2.0_x64_en-US.msi", "latest.json", "SHA256SUMS.txt"] });
     const lin = collect({ os: "linux", version: "0.2.0", bundle: linux(false), baseUrl: "https://h", out: mkdtempSync(join(tmpdir(), "trama-updates-")), notes: "" });
-    expect(lin).toEqual({ updater: false, files: ["Trama_0.2.0_amd64.AppImage", "Trama_0.2.0_amd64.deb", "Trama_0.2.0_x86_64.rpm", "SHA256SUMS.txt"] });
+    expect(lin).toEqual({ updater: false, files: ["Trama_0.2.0_amd64.AppImage", "Trama_0.2.0_amd64.deb", "Trama_0.2.0_x86_64.rpm", "latest.json", "SHA256SUMS.txt"] });
   });
 
   it("collects a Linux build with an entry per package kind", () => {
@@ -111,6 +112,19 @@ describe("update folder", () => {
     expect(sums.at(-1)).toMatch(/  latest\.json$/);
     const manifest = JSON.parse(readFileSync(join(out, "latest.json"), "utf8"));
     expect(manifest).toMatchObject({ version: "0.2.0", notes: "n", pub_date: "2026-12-01T10:00:00Z" });
+  });
+
+  it("merges unsigned folders into a latest.json without platforms", () => {
+    const at = (os: string, dir: string) => {
+      const out = mkdtempSync(join(tmpdir(), `trama-${os}-`));
+      collect({ os, version: "0.2.0", bundle: dir, baseUrl: "https://h", out, notes: "n" });
+      return out;
+    };
+    const out = mkdtempSync(join(tmpdir(), "trama-all-"));
+    const result = merge({ dirs: [at("macos", bundle(false)), at("windows", windows(false)), at("linux", linux(false))], out });
+    expect(result.platforms).toEqual([]);
+    expect(result.files).toHaveLength(6 + 2);
+    expect(JSON.parse(readFileSync(join(out, "latest.json"), "utf8")).platforms).toEqual({});
   });
 
   it("refuses to merge folders of different versions", () => {

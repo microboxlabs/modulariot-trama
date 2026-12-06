@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Collects a build into a folder ready to serve: the installers, the signed updater files,
-// latest.json and SHA256SUMS.txt. `merge` joins the folders of several systems into one.
+// latest.json and SHA256SUMS.txt. Without updater signatures latest.json has no platforms. `merge` joins the folders of several systems into one.
 //   node scripts/updates.mjs --os macos|windows|linux --version X.Y.Z --bundle <target>/release/bundle --base-url https://host/path --out updates
 //   node scripts/updates.mjs merge --out updates <folder>…
 // `{version}` in the base URL becomes the version.
@@ -74,11 +74,9 @@ export function collect({ os = "macos", version, bundle, baseUrl, out, notes, no
   for (const [name, source] of Object.entries(files)) copyFileSync(source, join(out, name));
   const names = Object.keys(files);
   const updater = Object.keys(platforms).length > 0;
-  if (updater) {
-    const manifest = { version, notes, pub_date: pubDate(now), platforms };
-    writeFileSync(join(out, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    names.push("latest.json");
-  }
+  const manifest = { version, notes, pub_date: pubDate(now), platforms };
+  writeFileSync(join(out, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  names.push("latest.json");
   writeSums(out, names);
   return { files: [...names, "SHA256SUMS.txt"], updater };
 }
@@ -139,7 +137,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         notes: body(root, options.version),
       });
       console.log(result.files.join("\n"));
-      if (!result.updater) console.error("No signed updater file found: latest.json was not written.");
+      if (!result.updater) console.error("No signed updater file found: latest.json has no platforms.");
     }
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));

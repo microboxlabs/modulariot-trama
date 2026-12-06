@@ -11,6 +11,9 @@ const dmg = Buffer.alloc(4096, 7);
 function folder() {
   const dir = mkdtempSync(join(tmpdir(), "trama-publish-"));
   writeFileSync(join(dir, "Trama_0.2.0_universal.dmg"), dmg);
+  writeFileSync(join(dir, "Trama_0.2.0_amd64.AppImage"), dmg);
+  writeFileSync(join(dir, "Trama_0.2.0_x64-setup.exe"), dmg);
+  writeFileSync(join(dir, "Trama_0.2.0_x64-setup.exe.sig"), "sig");
   writeFileSync(join(dir, "latest.json"), JSON.stringify({ version: "0.2.0" }));
   writeFileSync(join(dir, "SHA256SUMS.txt"), "sums\n");
   return dir;
@@ -40,12 +43,13 @@ const run = (fetch: unknown, dir = folder()) =>
 describe("publish to a sharing server", () => {
   it("uploads every file, latest.json last, then publishes their checksums and checks the public files", async () => {
     const { calls, fetch } = fakeServer();
-    await expect(run(fetch)).resolves.toEqual({ version: "0.2.0", dmg: "Trama_0.2.0_universal.dmg" });
+    const installers = ["Trama_0.2.0_amd64.AppImage", "Trama_0.2.0_universal.dmg", "Trama_0.2.0_x64-setup.exe"];
+    await expect(run(fetch)).resolves.toEqual({ version: "0.2.0", installers });
     const puts = calls.filter((c) => c.method === "PUT").map((c) => c.url.split("/").pop());
-    expect(puts).toEqual(["SHA256SUMS.txt", "Trama_0.2.0_universal.dmg", "latest.json"]);
+    expect(puts).toEqual(["SHA256SUMS.txt", ...installers, "Trama_0.2.0_x64-setup.exe.sig", "latest.json"]);
     const publish = calls.find((c) => c.url.endsWith("/publish"));
     expect(JSON.parse(String(publish?.body)).files["Trama_0.2.0_universal.dmg"]).toBe(createHash("sha256").update(dmg).digest("hex"));
-    expect(calls.slice(-2).map((c) => new URL(c.url).pathname)).toEqual(["/downloads/latest.json", "/downloads/0.2.0/Trama_0.2.0_universal.dmg"]);
+    expect(calls.slice(-4).map((c) => new URL(c.url).pathname)).toEqual(["/downloads/latest.json", ...installers.map((n) => `/downloads/0.2.0/${n}`)]);
   });
 
   it("retries 5xx and network errors with backoff", async () => {
@@ -80,10 +84,13 @@ describe("publish to a sharing server", () => {
     await expect(run(fetch)).rejects.toThrow(/is 0.1.0, not 0.2.0/);
   });
 
-  it("refuses plain http and a folder without latest.json", async () => {
+  it("refuses plain http, a folder without latest.json and one without an installer", async () => {
     await expect(publishToServer({ server: "http://trama.example.com", token: "t", version: "0.2.0", dir: folder() })).rejects.toThrow(/https/);
     const dir = mkdtempSync(join(tmpdir(), "trama-publish-"));
     writeFileSync(join(dir, "Trama_0.2.0_universal.dmg"), dmg);
-    await expect(run(fakeServer().fetch, dir)).rejects.toThrow(/unsigned/);
+    await expect(run(fakeServer().fetch, dir)).rejects.toThrow(/No latest.json/);
+    const empty = mkdtempSync(join(tmpdir(), "trama-publish-"));
+    writeFileSync(join(empty, "latest.json"), "{}");
+    await expect(run(fakeServer().fetch, empty)).rejects.toThrow(/No installer/);
   });
 });
