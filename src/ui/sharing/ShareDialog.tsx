@@ -10,7 +10,7 @@ import type { DirectoryEntry, GeneralAccess, Identity, ShareDetail } from "../..
 import {
   accessOptions, COPY_LABEL, elsewhereOf, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Elsewhere, type Principal, type Problem, type Screen, type Suggestion,
 } from "../../sharing/dialog";
-import { boardFile, boardPng, exportName, saveExport } from "../../sharing/export";
+import { fileName, saveFile } from "../../export/save";
 import { connectionLine, firstProblem, publishLine, publishPlan, type Problem as PlanProblem, type PublishPlan } from "../../sharing/plan";
 import { boardData } from "../../sharing/snapshot";
 import { runPublish } from "../../sharing/publish";
@@ -33,6 +33,8 @@ interface Props {
   onClose: () => void;
   onToast: (message: string) => void;
   onRename: (title: string) => void;
+  /** Opens the image export of this board. */
+  onExportImage: () => void;
 }
 
 type Tab = "share" | "export";
@@ -107,7 +109,7 @@ function MenuButton({ label, buttonLabel, className, items, menuClass = "", chil
 }
 
 /** The share popover of the open board, anchored to its Compartir button. */
-export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, onClose, onToast, onRename }: Readonly<Props>) {
+export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, onClose, onToast, onRename, onExportImage }: Readonly<Props>) {
   const titleId = useId();
   const tabsId = useId();
   const state = useSyncExternalStore(sharing.subscribe, sharing.get);
@@ -299,10 +301,9 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       onToast("La pizarra ya no está compartida");
     });
 
-  const exportAs = (kind: "trama" | "png") =>
+  const exportFile = () =>
     run("export", async () => {
-      const blob = kind === "trama" ? boardFile(doc) : await boardPng(view!, doc);
-      const saved = await saveExport(blob, exportName(doc.title, kind), kind === "trama" ? { name: "Pizarra de Trama", ext: "trama" } : { name: "Imagen PNG", ext: "png" });
+      const saved = await saveFile(new TextEncoder().encode(JSON.stringify(doc)), fileName(doc.title, "trama"), "trama");
       if (saved) onToast("Pizarra exportada");
     });
 
@@ -351,7 +352,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
       />
     );
 
-  const exportBody = <ExportList busy={busy} view={view} error={tab === "export" ? error : null} onExport={(kind) => void exportAs(kind)} />;
+  const exportBody = <ExportList busy={busy} view={view} error={tab === "export" ? error : null} onFile={() => void exportFile()} onImage={onExportImage} />;
 
   return (
     <FloatingPortal>
@@ -592,11 +593,11 @@ function ShareFoot({ published, busy, changed, blocked, confirmUnpublish, access
   );
 }
 
-function ExportList({ busy, view, error, onExport }: Readonly<{ busy: Busy; view: BoardView | null; error: Problem | null; onExport: (kind: "trama" | "png") => void }>) {
+function ExportList({ busy, view, error, onFile, onImage }: Readonly<{ busy: Busy; view: BoardView | null; error: Problem | null; onFile: () => void; onImage: () => void }>) {
   return (
     <ul className="share-exports">
       <li>
-        <button type="button" className="share-export" disabled={busy === "export"} onClick={() => onExport("trama")}>
+        <button type="button" className="share-export" disabled={busy === "export"} onClick={onFile}>
           <span className="share-export-icon"><FileIcon /></span>
           <span className="share-person">
             <span>Archivo de Trama (.trama)</span>
@@ -605,11 +606,11 @@ function ExportList({ busy, view, error, onExport }: Readonly<{ busy: Busy; view
         </button>
       </li>
       <li>
-        <button type="button" className="share-export" disabled={busy === "export" || !view} onClick={() => onExport("png")}>
+        <button type="button" className="share-export" disabled={busy === "export" || !view} onClick={onImage}>
           <span className="share-export-icon"><ImageIcon /></span>
           <span className="share-person">
-            <span>Imagen (PNG)</span>
-            <span className="share-muted">Un dibujo de la pizarra, sin el fondo de los mapas.</span>
+            <span>Imagen (PNG o SVG)…</span>
+            <span className="share-muted">La pizarra, una selección o un nodo, en alta resolución.</span>
           </span>
         </button>
       </li>

@@ -52,6 +52,7 @@ import { Shortcuts } from "./Shortcuts";
 import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
 import { Sharing } from "../sharing/session";
 import { ShareDialog } from "./sharing/ShareDialog";
+import { ExportDialog, type ExportScope } from "./ExportDialog";
 import { SharedExplorer, SharedSidebar } from "./sharing/SharedExplorer";
 import { SharedView } from "./sharing/SharedView";
 import type { ListScope, Organization, ShareListItem } from "../sharing/contract";
@@ -534,6 +535,7 @@ function Workspace({
   }, [platform, account, activeOrganization, sharing]);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [sharingOpen, setSharingOpen] = useState(false);
+  const [exporting, setExporting] = useState<ExportScope | null>(null);
   const sharingState = useSyncExternalStore(sharing.subscribe, sharing.get);
 
   const [sharedPane, setSharedPane] = useState<{ kind: "list"; scope: ListScope } | { kind: "board"; item: ShareListItem; from: ListScope } | null>(null);
@@ -1279,7 +1281,8 @@ function Workspace({
               }}
               onCreateBoard={(folder) => void createInFolder(folder)}
               onReveal={(folder) => void onRevealProject(folder.id).catch(fail)}
-              onExport={(folder) => void exportProject(folder)} onRemove={removeProject} />
+              onExport={(folder) => void exportProject(folder)} onRemove={removeProject}
+              onExportImages={(folder) => void flushRef.current().then(() => setExporting({ kind: "folder", folder }), fail)} />
             {favoriteBoards.length > 0 && (
               <section className="board-folder favorite-boards" aria-label="Favoritas">
                 <h3 className="sidebar-section-title">Favoritas</h3>
@@ -1332,7 +1335,7 @@ function Workspace({
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} />}
+        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} />}
 
         <div className="title">
           <TramaMark size={22} />
@@ -1611,7 +1614,14 @@ function Workspace({
           onClose={() => setSharingOpen(false)} onToast={setToast} onRename={(name) => {
             setTitle(name);
             store?.edit((d) => { d.title = name; });
+          }} onExportImage={() => {
+            setSharingOpen(false);
+            setExporting({ kind: "board" });
           }} />
+      )}
+      {exporting && (
+        <ExportDialog start={exporting} view={viewRef.current} live={live} onClose={() => setExporting(null)}
+          folderBoards={(folder) => ({ list: () => createStorage(folder.id).list(), load: async (id) => migrate(await createStorage(folder.id).load(id)) })} />
       )}
       {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
       <UpdatePrompt updater={updater} save={() => flushRef.current()}

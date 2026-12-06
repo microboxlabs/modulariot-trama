@@ -24,6 +24,8 @@ import { MapLegend } from "./MapLegend";
 import { MapSearch } from "./MapSearch";
 import { layersFailed, MapLayersButton, MapLayersMenu, mapSpecOf } from "./MapLayers";
 import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
+import { isDataNode } from "../../board/presentation";
+import type { ExportScope } from "../ExportDialog";
 import "./live.css";
 
 interface Props {
@@ -36,6 +38,7 @@ interface Props {
   onToast: (message: string) => void;
   onAttach: (refs: NodeRef[]) => void;
   onOpenConnections: () => void;
+  onExport: (scope: ExportScope) => void;
 }
 
 const FoldIcon = () => (
@@ -101,7 +104,7 @@ const filterSpecHas = (view: BoardView, n: FilterNode) => {
 };
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach, onOpenConnections }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
@@ -221,13 +224,17 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
     needs: "attach",
   };
   const noteItems = (n: { id: string }): Entry[] => [{ label: "Eliminar nota", run: () => removeNode(store, n.id), needs: "delete" }];
+  const shownIds = menuIds.filter((id) => !isDataNode(doc.nodes[id]));
+  const exportItem: Entry = shownIds.length > 1
+    ? { label: `Exportar ${shownIds.length} como imagen…`, run: () => onExport({ kind: "selection", ids: shownIds }) }
+    : { label: "Exportar como imagen…", run: () => menu && onExport({ kind: "node", id: menu.id }) };
 
   let items: MenuEntry[] | null = null;
-  if (menuNode && menuIds.length > 1) items = allowedEntries(mode, [attachItem]);
+  if (menuNode && menuIds.length > 1) items = allowedEntries(mode, shownIds.length ? [attachItem, exportItem] : [attachItem]);
   else if (isQueryNode(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...queryItems(menuNode)]);
-  else if (isLive(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...viewItems(menuNode)]);
+  else if (isLive(menuNode)) items = allowedEntries(mode, [attachItem, exportItem, "sep", ...viewItems(menuNode)]);
   else if (isFilterNode(menuNode)) items = allowedEntries(mode, filterItems(menuNode));
-  else if (menuNode) items = allowedEntries(mode, [attachItem, "sep", ...noteItems(menuNode)]);
+  else if (menuNode) items = allowedEntries(mode, [attachItem, exportItem, "sep", ...noteItems(menuNode)]);
   if (items?.length === 0) items = null;
 
   return (
@@ -262,6 +269,8 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
             items={[
               { label: "Agregar componente…", aside: PALETTE_KEYS, run: () => view.onPalette?.({ at: boardMenu.at }) },
               { label: "Nueva nota", run: () => view.addNoteAt(boardMenu.at) },
+              "sep",
+              { label: "Exportar como imagen…", run: () => onExport({ kind: "board" }) },
             ]}
             onClose={() => setBoardMenu(null)}
           />

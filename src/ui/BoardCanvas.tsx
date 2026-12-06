@@ -11,6 +11,7 @@ import { LiveLayer } from "./live/LiveLayer";
 import { NoteEditing } from "./note/NoteEditing";
 import type { PaletteState } from "./live/ComponentPalette";
 import type { PresenceHub } from "../agent/presence";
+import type { ExportScope } from "./ExportDialog";
 
 interface Props {
   store: BoardStore;
@@ -27,9 +28,10 @@ interface Props {
   onPalette: (request: PaletteState) => void;
   onAttach: (refs: NodeRef[]) => void;
   onOpenConnections: () => void;
+  onExport: (scope: ExportScope) => void;
 }
 
-export function BoardCanvas({ store, live, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections }: Readonly<Props>) {
+export function BoardCanvas({ store, live, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const basemapRef = useRef<HTMLDivElement>(null);
@@ -105,7 +107,7 @@ export function BoardCanvas({ store, live, assets, presence, mode, following, on
       <canvas ref={canvasRef} className="board" />
       <div ref={overlayRef} className="live-overlay" />
       {view && overlayRef.current && (
-        <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} />
+        <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} onExport={onExport} />
       )}
       {view && <NoteEditing view={view} store={store} assets={assets} onToast={onToast} />}
     </>
