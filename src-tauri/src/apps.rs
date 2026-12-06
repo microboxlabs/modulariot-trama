@@ -103,6 +103,15 @@ fn home() -> Option<PathBuf> {
     dirs::home_dir()
 }
 
+/// The executable AI apps and sessions run. An AppImage mounts at a new path on each start, so its own file is used.
+pub fn launcher() -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Ok(path);
+    }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
 /// Apps started from Finder do not get the shell PATH, so the usual install
 /// locations are searched too, including nvm's per-version npm prefixes.
 fn search_dirs() -> Vec<PathBuf> {
