@@ -9,9 +9,9 @@ export type BoardData = Record<string, Reading>;
 /** The last reading of every query a query node holds; queries never read are left out. */
 export async function boardData(doc: BoardDoc, read: (q: BoardQuery) => Promise<QueryState | null>): Promise<BoardData> {
   const ids = new Set(Object.values(doc.nodes).flatMap((n) => (isQueryNode(n) && doc.queries[n.queryId] ? [n.queryId] : [])));
-  const readings = await Promise.all([...ids].map(async (id) => [id, (await read(doc.queries[id]).catch(() => null))?.reading] as const));
+  const states = await Promise.all([...ids].map(async (id) => [id, await read(doc.queries[id]).catch(() => null)] as const));
   const out: BoardData = {};
-  for (const [id, reading] of readings) if (reading) out[id] = reading;
+  for (const [id, state] of states) if (state?.reading) out[id] = { ...state.reading, at: state.readingAt ?? state.reading.at };
   return out;
 }
 

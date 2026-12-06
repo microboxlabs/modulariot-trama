@@ -37,7 +37,7 @@ export async function drawBoard(src: BoardSource, canvas: HTMLCanvasElement, pix
 
 export async function renderThumbnail(src: BoardSource): Promise<NonNullable<PublishRequest["thumbnail"]> | null> {
   const canvas = document.createElement("canvas");
-  await drawBoard(src, canvas);
+  await drawBoard({ ...src, maps: undefined }, canvas);
   const blob = await encode(canvas);
   if (!blob) return null;
   const bytes = new Uint8Array(await blob.arrayBuffer());

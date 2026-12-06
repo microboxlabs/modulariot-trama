@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { BoardDoc, BoardQuery } from "../../board/document";
 import type { LiveClient } from "../../live/client";
+import { elsewhereOf } from "../../sharing/dialog";
 import type { Sharing } from "../../sharing/session";
 import { ShareSync } from "../../sharing/sync";
 
@@ -21,7 +22,7 @@ export function useShareSync(sharing: Sharing, doc: BoardDoc | null, live: LiveC
     void (async () => {
       try {
         const item = await api.shareOf(boardId);
-        if (!alive || !item) return;
+        if (!alive || !item || elsewhereOf(item, sharing.organization(), [])) return;
         const [detail, board] = await Promise.all([api.detail(item.id), api.publishedBoard(item.id)]);
         const published: Record<string, BoardQuery> = Object.fromEntries(detail.desktopQueries.flatMap((id) => (board.queries[id] ? [[id, board.queries[id]]] : [])));
         if (!alive || !Object.keys(published).length) return;
