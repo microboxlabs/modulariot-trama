@@ -80,7 +80,7 @@ The command asks for a password and prints the public key. Then:
 | `TRAMA_RELEASE_TOKEN` | Only for a `server:` update target: the release token of that sharing server (`TRAMA_RELEASE_TOKEN_FILE` there) |
 | `TRAMA_UPDATES_TOKEN` | Only for a `github:` update target: a token with write access to that repository's contents |
 
-Without the Apple and updater secrets the workflow still builds. The artifact name ends in `UNSIGNED-for-testing`, no release is created, and a tag run fails at the end. Windows and Linux need only the updater secrets.
+Without the Apple and updater secrets the workflow still builds. The artifact name ends in `UNSIGNED-for-testing`, no release is created, and a tag run fails at the end. Windows and Linux need only the updater secrets. To release an unsigned build anyway, see [Unsigned release](#unsigned-release).
 
 **Repository variables**
 
@@ -89,6 +89,7 @@ Without the Apple and updater secrets the workflow still builds. The artifact na
 | `TRAMA_DOWNLOAD_BASE_URL` | `https://trama.modulariot.com/downloads/{version}` | Base of the archive URL in `latest.json`. `{version}` becomes the version |
 | `TRAMA_UPDATE_ENDPOINT` | `https://trama.modulariot.com/downloads/latest.json` (in `tauri.conf.json`) | Where the app looks for `latest.json` |
 | `TRAMA_UPDATES_TARGET` | empty | Where the publish workflow copies the files: `server:https://trama.modulariot.com` or `github:<owner>/<repo>`. Empty means nothing is published |
+| `TRAMA_ALLOW_UNSIGNED_RELEASE` | empty | `true` lets a tag without signing secrets create the draft release. See [Unsigned release](#unsigned-release) |
 
 **Build settings**
 
@@ -163,6 +164,19 @@ Open issues are left out. The script lists them, the left-out issues, and merged
 9. Publish the draft release. If `TRAMA_UPDATES_TARGET` is set, **Publish desktop update** copies the files to the update location and installed apps see the version on their next check. Publishing the draft is the only step that reaches users.
 10. Check the run's last line: `ok: …/downloads/latest.json is X.Y.Z`. Open `https://trama.modulariot.com/downloads/Trama-latest.dmg`; it downloads the new DMG.
 
+## Unsigned release
+
+With `TRAMA_ALLOW_UNSIGNED_RELEASE=true`, a tag without the Apple or updater secrets still creates the draft release.
+
+| Part | Content |
+|---|---|
+| Files | The installers of the three systems and `SHA256SUMS.txt` |
+| `latest.json` | Version, notes and date, with no `platforms`: installed apps find nothing to install |
+| Release body | The notes, then a table per system saying whether the installer is signed and how to open it, and that the version does not update itself |
+| Users | Install every later version by hand from the download page. An unsigned app cannot verify an update, so a later signed version does not reach it either |
+
+Set the variable back to empty once the signing secrets exist.
+
 A manual run of **Release desktop (macOS, Windows, Linux)** builds the chosen branch without a release. Use it to test the build and the secrets. The `all-systems-X.Y.Z` artifact holds the merged folder.
 
 ## Update hosting
@@ -180,20 +194,22 @@ The repository is private, so its release files cannot be downloaded by the app.
 `scripts/publish-server.mjs` runs in this order:
 
 1. `PUT /api/admin/downloads/<version>/<file>` for each file, `latest.json` last. Network errors, `429` and `5xx` are retried 5 times with backoff from 2 s.
-2. `POST /api/admin/downloads/<version>/publish` with the SHA-256 of every file. The server checks names and checksums, then switches `latest.json` and `Trama-latest.dmg` in one rename. A failed check changes nothing public.
-3. Reads `/downloads/latest.json` and the first KiB of the DMG without the token.
+2. `POST /api/admin/downloads/<version>/publish` with the SHA-256 of every file. The server checks names and checksums, then switches `latest.json` and the `Trama-latest.*` links in one rename. A failed check changes nothing public.
+3. Reads `/downloads/latest.json` and the first KiB of each installer without the token.
 
 A version that is already published answers `409`; the script then only runs step 3. To run it again, use **Publish desktop update** with the tag (manual run).
 
 | Public URL | Content |
 |---|---|
 | `/downloads/latest.json` | Current manifest, not cached |
-| `/downloads/Trama-latest.dmg` | Redirect to the current DMG; link to it from the website |
+| `/downloads/Trama-latest.dmg`, `Trama-latest-setup.exe`, `Trama-latest.msi`, `Trama-latest.AppImage`, `Trama-latest.deb`, `Trama-latest.rpm` | Redirect to the current version's file of that kind |
 | `/downloads/<version>/<file>` | Files of a published version, cached for a year |
 
 The server keeps the last 5 published versions (`TRAMA_DOWNLOADS_KEEP_VERSIONS`).
 
-**Server limits for Windows and Linux files.** The downloads server accepts only `.dmg`, `.tar.gz`, `.zip`, their `.sig`, `.md`, `latest.json` and `SHA256SUMS.txt`. It refuses `.exe`, `.msi`, `.AppImage`, `.deb`, `.rpm` and their `.sig`. A file may have at most 100 MB (`TRAMA_DOWNLOADS_MAX_FILE_MB`) and a version 300 MB (`TRAMA_DOWNLOADS_MAX_VERSION_MB`). Until the server accepts these files and the version limit covers all of them, `publish-server.mjs` fails at the first refused file and publishes nothing. Use a `github:` target meanwhile.
+**Size limits.** A file may have at most 200 MB (`TRAMA_DOWNLOADS_MAX_FILE_MB`) and a version 600 MB (`TRAMA_DOWNLOADS_MAX_VERSION_MB`). The 0.1.0 AppImage has 94 MB; the unsigned files of the three systems about 182 MB, about 210 MB with the signed updater files. Five kept versions take about 1 GB of the server's disk.
+
+The download page of the site reads `latest.json` and `SHA256SUMS.txt` of the current version and links to its installers.
 
 **Self-hosted sharing servers.** Installed apps check the endpoint built into them. An app built with the default endpoint updates from `trama.modulariot.com` whatever sharing server it uses. For a build that updates from another server, set `TRAMA_UPDATE_ENDPOINT` and `TRAMA_DOWNLOAD_BASE_URL` to that server and `TRAMA_UPDATES_TARGET=server:<its URL>`.
 
