@@ -23,10 +23,14 @@
         <div class="dl-now" data-dl="none">
           <div class="dl-ready">
             <p class="lead">Versión <span data-dl-version></span>, publicada el <span data-dl-date></span>.</p>
-            <p class="actions">
-              <a class="btn" data-dl-primary href="/downloads/Trama-latest.dmg">Descargar para macOS</a>
+            <p class="actions" data-dl-actions>
+              <a class="btn" href="/downloads/Trama-latest.dmg">Descargar para macOS</a>
             </p>
             <p class="dl-detected" data-dl-detected></p>
+            <div class="dl-others" data-dl-others hidden>
+              <p>Otros sistemas:</p>
+              <ul></ul>
+            </div>
           </div>
           <div class="dl-none">
             <p class="lead">Todavía no hay una versión pública. Pide acceso a la beta y te escribimos cuando puedas instalarla.</p>
@@ -45,18 +49,21 @@
               <h3>macOS</h3>
               <p>macOS 14 o posterior. Instalador universal, para Apple Silicon e Intel.</p>
               <p class="platform-state" data-state-macos>Sin versión publicada</p>
+              <p class="platform-links" data-links-macos></p>
             </li>
             <li data-platform="windows">
               <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="5" width="24" height="18" rx="2" /><path d="M4 10h24M11 27h10M16 23v4" /></svg>
               <h3>Windows</h3>
               <p>Para Windows 10 y 11 de 64 bits.</p>
-              <p class="platform-state">En preparación</p>
+              <p class="platform-state" data-state-windows>En preparación</p>
+              <p class="platform-links" data-links-windows></p>
             </li>
             <li data-platform="linux">
               <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="20" rx="2" /><path d="M9 13l4 3-4 3M15 20h7" /></svg>
               <h3>Linux</h3>
-              <p>Puedes compilarla desde el código.</p>
-              <p class="platform-state"><a class="link" href="https://github.com/microboxlabs/modulariot-trama">Código en GitHub</a></p>
+              <p data-about-linux>Puedes compilarla desde el código.</p>
+              <p class="platform-state" data-state-linux><a class="link" href="https://github.com/microboxlabs/modulariot-trama">Código en GitHub</a></p>
+              <p class="platform-links" data-links-linux></p>
             </li>
           </ul>
         </div>
@@ -78,7 +85,7 @@
           <div class="dl-two">
             <div>
               <h3>Comprueba la descarga</h3>
-              <p>En Terminal, compara el resultado con la suma de la tabla:</p>
+              <p>En la terminal, compara el resultado con la suma de la tabla:</p>
               <pre class="code"><code data-dl-check>shasum -a 256 ~/Downloads/Trama.dmg</code></pre>
             </div>
             <div>
@@ -99,17 +106,38 @@
       </section>
 
       <section class="section day canvas dl-section">
-        <div class="wrap dl-two">
-          <div>
-            <h2>Instalación en macOS</h2>
-            <ol class="steps">
-              <li><span class="k">1</span><p>Abre el archivo <b>.dmg</b> que descargaste.</p></li>
-              <li><span class="k">2</span><p>Arrastra <b>Trama</b> a la carpeta Aplicaciones. Hazlo antes de conectar tu agente de IA: el agente guarda la ubicación de la app.</p></li>
-              <li><span class="k">3</span><p>Abre Trama e inicia sesión con Google, Microsoft, GitHub o un código por correo.</p></li>
-              <li><span class="k">4</span><p>Conecta tu agente de IA desde Trama y pídele tu primera pizarra.</p></li>
-            </ol>
+        <div class="wrap">
+          <h2>Instalación</h2>
+          <div class="installs">
+            <div data-install="macos">
+              <h3>macOS</h3>
+              <ol class="steps">
+                <li><span class="k">1</span><p>Abre el archivo <b>.dmg</b> y arrastra <b>Trama</b> a la carpeta Aplicaciones. Hazlo antes de conectar tu agente de IA: el agente guarda la ubicación de la app.</p></li>
+                <li><span class="k">2</span><p>La primera vez, si macOS dice que no puede comprobar el desarrollador, haz clic derecho en Trama y elige <b>Abrir</b>. Si no aparece esa opción, ve a <b>Ajustes del Sistema › Privacidad y seguridad</b> y elige <b>Abrir igualmente</b>.</p></li>
+                <li><span class="k">3</span><p>Inicia sesión con Google, Microsoft, GitHub o un código por correo.</p></li>
+                <li><span class="k">4</span><p>Conecta tu agente de IA desde Trama y pídele tu primera pizarra.</p></li>
+              </ol>
+            </div>
+            <div data-install="windows" hidden>
+              <h3>Windows</h3>
+              <ol class="steps">
+                <li><span class="k">1</span><p>Abre el instalador <b>.exe</b>. Trama se instala para tu usuario y queda en el menú Inicio.</p></li>
+                <li><span class="k">2</span><p>Si aparece <b>Windows protegió su PC</b>, elige <b>Más información</b> y luego <b>Ejecutar de todas formas</b>.</p></li>
+                <li><span class="k">3</span><p>Inicia sesión con Google, Microsoft, GitHub o un código por correo.</p></li>
+                <li><span class="k">4</span><p>Conecta tu agente de IA desde Trama y pídele tu primera pizarra.</p></li>
+              </ol>
+            </div>
+            <div data-install="linux" hidden>
+              <h3>Linux</h3>
+              <ol class="steps">
+                <li><span class="k">1</span><p>Con la <b>AppImage</b>: haz clic derecho, elige <b>Propiedades › Permitir ejecutar como programa</b> y ábrela. En Ubuntu o Debian también puedes instalar el <b>.deb</b>, y en Fedora el <b>.rpm</b>.</p></li>
+                <li><span class="k">2</span><p>Trama guarda tu sesión en el llavero del sistema. Si tu escritorio no tiene uno, instala gnome-keyring o KeePassXC.</p></li>
+                <li><span class="k">3</span><p>Inicia sesión con Google, Microsoft, GitHub o un código por correo.</p></li>
+                <li><span class="k">4</span><p>Conecta tu agente de IA desde Trama y pídele tu primera pizarra.</p></li>
+              </ol>
+            </div>
           </div>
-          <div data-dl-notes-box hidden>
+          <div class="dl-notes" data-dl-notes-box hidden>
             <h2>Qué trae esta versión</h2>
             <div class="notes" data-dl-notes></div>
           </div>

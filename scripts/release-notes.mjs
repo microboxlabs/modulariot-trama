@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Release notes from the issues of a GitHub milestone.
-//   node scripts/release-notes.mjs draft --milestone Trama-0.2.0 [--repo owner/name]... [--date DD/MM/YYYY] [--input issues.json] [--force]
+//   node scripts/release-notes.mjs draft --milestone TRAMA-0.2.0 [--repo owner/name]... [--date DD/MM/YYYY] [--input issues.json] [--force]
 //   node scripts/release-notes.mjs check X.Y.Z
 //   node scripts/release-notes.mjs body X.Y.Z
 import { execFileSync } from "node:child_process";
@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_REPO = "microboxlabs/modulariot-trama";
-export const MILESTONE_PREFIX = process.env.TRAMA_MILESTONE_PREFIX ?? "Trama-";
+export const MILESTONE_PREFIX = process.env.TRAMA_MILESTONE_PREFIX ?? "TRAMA-";
 export const NOTES_DIR = "src/releases";
 export const PENDING = "PENDIENTE";
 

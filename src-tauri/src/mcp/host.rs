@@ -152,6 +152,6 @@ pub struct BridgeCommand {
 /// The command AI apps run to reach this window: this same executable with `mcp`.
 #[tauri::command]
 pub fn mcp_bridge() -> Result<BridgeCommand, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::apps::launcher()?;
     Ok(BridgeCommand { command: exe.to_string_lossy().into_owned(), args: vec!["mcp".into()] })
 }

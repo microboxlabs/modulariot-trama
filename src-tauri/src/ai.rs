@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn bridge() -> Result<Bridge, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = apps::launcher()?;
     Ok(Bridge { command: exe.to_string_lossy().into_owned(), args: vec!["mcp".into()] })
 }
 
@@ -125,11 +125,15 @@ fn send_to_app(id: &str, prompt: &str) -> Result<Sent, String> {
         AppId::ClaudeDesktop => {
             let prompt: String = prompt.chars().take(12_000).collect();
             let url = format!("claude://claude.ai/new?q={}", encode(&prompt));
-            Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
+            tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())?;
             Ok(Sent { prefilled: true })
         }
         AppId::Cursor => {
-            Command::new("/usr/bin/open").args(["-a", "Cursor"]).status().map_err(|e| e.to_string())?;
+            if cfg!(target_os = "macos") {
+                Command::new("/usr/bin/open").args(["-a", "Cursor"]).status().map_err(|e| e.to_string())?;
+            } else if let Some(cursor) = apps::find_bin("cursor") {
+                Command::new(cursor).spawn().map_err(|e| e.to_string())?;
+            }
             Ok(Sent { prefilled: false })
         }
         _ => Err("Esta app se ejecuta dentro de Trama: usa la sesión del proyecto.".into()),
@@ -167,7 +171,7 @@ pub async fn pty_start<R: tauri::Runtime>(
         let name = reg.snapshot().projects.into_iter().find(|p| p.id == project).map(|p| p.name).unwrap_or_default();
         (root, name)
     };
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = apps::launcher()?;
     let dir = crate::sessions::session_dir(&project)?;
     let opts = crate::sessions::Options { model, resume, session_id, images: images.unwrap_or_default(), effort, permission };
     let launch = crate::sessions::launch_with(id, &exe, &dir, &name, prompt.as_deref(), crate::sessions::Mode::parse(&mode), &opts)?;

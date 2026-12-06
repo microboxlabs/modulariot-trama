@@ -2,6 +2,8 @@
 // plays the recordings while they are on screen, turns the manifesto from night to day and
 // switches the plans.
 
+import { checkCommand, installersOf, offerFor, platformOf, SYSTEM_NAME, type Installer, type Platform } from "./downloads";
+
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const all = <T extends Element>(selector: string, root: ParentNode = document) => [...root.querySelectorAll<T>(selector)];
 
@@ -150,22 +152,18 @@ function pricing() {
 }
 
 const PURPOSE: [RegExp, string][] = [
-  [/\.dmg$/, "Instalador"],
-  [/\.tar\.gz$/, "Actualización automática"],
   [/\.sig$/, "Firma de la actualización"],
+  [/\.dmg$/, "Instalador para macOS"],
+  [/-setup\.exe$/, "Instalador para Windows"],
+  [/\.msi$/, "Instalador para Windows administrado"],
+  [/\.AppImage$/, "Linux, cualquier distribución"],
+  [/\.deb$/, "Linux, Ubuntu y Debian"],
+  [/\.rpm$/, "Linux, Fedora y openSUSE"],
+  [/\.tar\.gz$/, "Actualización automática"],
   [/^latest\.json$/, "Índice de la versión"],
 ];
 
-type Platform = "macos" | "windows" | "linux" | "other";
-
-function platformOf(): Platform {
-  const agent = navigator.userAgent;
-  if (/Android|iPhone|iPad/.test(agent)) return "other";
-  if (agent.includes("Mac")) return "macos";
-  if (agent.includes("Win")) return "windows";
-  return /Linux|X11/.test(agent) ? "linux" : "other";
-}
-
+/** Shown before a version is published. */
 const DETECTED: Record<Platform, string> = {
   macos: "Detectamos macOS: este es tu instalador.",
   windows: "Detectamos Windows. La versión para Windows está en preparación; por ahora Trama se instala en macOS.",
@@ -235,24 +233,64 @@ function fileRow(version: string, file: ReleaseFile): HTMLTableRowElement {
   return row;
 }
 
-function linker(version: string, dmg: string) {
+function linker(version: string, installer: Installer) {
   const select = document.querySelector<HTMLSelectElement>("[data-linker-version]");
   const out = document.querySelector<HTMLElement>("[data-linker-url]");
   const button = document.querySelector<HTMLButtonElement>("[data-copy-link]");
   if (!select || !out || !button) return;
   select.append(new Option(`Solo la ${version}`, version));
-  const url = () => new URL(select.value === "latest" ? "/downloads/Trama-latest.dmg" : fileUrl(version, dmg), location.origin).href;
+  const url = () => new URL(select.value === "latest" ? installer.alias : fileUrl(version, installer.name), location.origin).href;
   const show = () => (out.textContent = url());
   select.addEventListener("change", show);
   button.addEventListener("click", () => void copy(button, url()));
   show();
 }
 
-/** The downloads page: the published version, its files with their SHA-256 and a link to share. */
+function link(version: string, installer: Installer, className: string, text = installer.label): HTMLAnchorElement {
+  const a = Object.assign(document.createElement("a"), { className, textContent: text });
+  a.setAttribute("href", fileUrl(version, installer.name));
+  return a;
+}
+
+/** Main button for the visitor's system, its other packages next to it, and the other systems below. */
+function showInstallers(version: string, platform: Platform, installers: Installer[]) {
+  const { mine, others } = offerFor(platform, installers);
+  const actions = document.querySelector<HTMLElement>("[data-dl-actions]");
+  const [main, ...more] = mine.length > 0 ? mine : installers;
+  if (!actions || !main) return;
+  actions.replaceChildren(
+    link(version, main, "btn", `Descargar para ${SYSTEM_NAME[main.system]}`),
+    ...more.map((i) => link(version, i, "btn btn-quiet", i.label)),
+  );
+  const rest = mine.length > 0 ? others : installers.slice(1);
+  const list = document.querySelector<HTMLElement>("[data-dl-others]");
+  if (list && rest.length > 0) {
+    const items = rest.map((i) => {
+      const li = document.createElement("li");
+      li.append(link(version, i, "link"));
+      return li;
+    });
+    list.querySelector("ul")?.replaceChildren(...items);
+    list.hidden = false;
+  }
+  setText("[data-dl-detected]", mine.length > 0 ? `Detectamos ${SYSTEM_NAME[main.system]}: este es tu instalador.` : "Elige el instalador de tu sistema.");
+  if (installers.some((i) => i.system === "linux")) setText("[data-about-linux]", "Para distribuciones de 64 bits desde Ubuntu 22.04, Debian 12 o Fedora 36.");
+  for (const system of ["macos", "windows", "linux"] as const) {
+    const own = installers.filter((i) => i.system === system);
+    if (own.length === 0) continue;
+    setText(`[data-state-${system}]`, `Versión ${version}`);
+    document.querySelector<HTMLElement>(`[data-install="${system}"]`)?.removeAttribute("hidden");
+    document.querySelector<HTMLElement>(`[data-links-${system}]`)?.replaceChildren(...own.map((i) => link(version, i, "link", i.name)));
+  }
+  setText("[data-dl-check]", checkCommand(platform, main.name));
+  linker(version, main);
+}
+
+/** The downloads page: the published version, its installers, their SHA-256 and a link to share. */
 async function downloads() {
   const box = document.querySelector<HTMLElement>("[data-dl]");
   if (!box) return;
-  const platform = platformOf();
+  const platform = platformOf(navigator.userAgent);
   setText("[data-dl-detected]", DETECTED[platform]);
   document.querySelector(`[data-platform="${platform}"]`)?.setAttribute("data-current", "");
 
@@ -261,7 +299,6 @@ async function downloads() {
   const { version, date, notes } = found;
   setText("[data-dl-version]", version);
   setText("[data-dl-date]", date?.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" }) ?? "");
-  setText("[data-state-macos]", `Versión ${version}`);
   box.dataset.dl = "ready";
   if (notes) {
     setText("[data-dl-notes]", notes);
@@ -273,11 +310,7 @@ async function downloads() {
   if (!rows || files.length === 0) return;
   rows.append(...files.map((file) => fileRow(version, file)));
   document.querySelector<HTMLElement>("[data-dl-files]")?.removeAttribute("hidden");
-  const dmg = files.find((f) => f.name.endsWith(".dmg"));
-  if (!dmg) return;
-  document.querySelector<HTMLAnchorElement>("[data-dl-primary]")?.setAttribute("href", fileUrl(version, dmg.name));
-  setText("[data-dl-check]", `shasum -a 256 ~/Downloads/${dmg.name}`);
-  linker(version, dmg.name);
+  showInstallers(version, platform, installersOf(files.map((f) => f.name)));
 }
 
 const BETA_ERRORS: Record<number, string> = {
@@ -315,5 +348,3 @@ mesh();
 pricing();
 beta();
 await downloads();
-
-export {};

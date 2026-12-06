@@ -5,11 +5,21 @@
 
 use std::sync::Mutex;
 
-#[cfg(debug_assertions)]
-use keyring as _; // release-only dependency
-
 const SERVICE: &str = "com.microboxlabs.trama";
 const SESSION: &str = "modulariot-session";
+
+#[cfg_attr(debug_assertions, allow(dead_code))]
+const NO_KEYRING: &str = "Trama guarda tu sesión y tus credenciales en el llavero del sistema, y no encontró uno activo. \
+Abre o instala un llavero, como gnome-keyring o KeePassXC con la integración Secret Service activada, y vuelve a abrir Trama.";
+
+/// The credential store's error as the person reads it. On Linux a missing Secret Service gets its own message.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn describe(e: &keyring::Error, linux: bool) -> String {
+    match e {
+        keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_) if linux => format!("{NO_KEYRING} ({e})"),
+        _ => e.to_string(),
+    }
+}
 
 #[cfg(not(debug_assertions))]
 mod store {
@@ -17,26 +27,30 @@ mod store {
 
     pub const KIND: &str = "keychain";
 
+    fn fail(e: Error) -> String {
+        super::describe(&e, cfg!(target_os = "linux"))
+    }
+
     fn entry(account: &str) -> Result<Entry, String> {
-        Entry::new(super::SERVICE, account).map_err(|e| e.to_string())
+        Entry::new(super::SERVICE, account).map_err(fail)
     }
 
     pub fn read(account: &str) -> Result<Option<String>, String> {
         match entry(account)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(fail(e)),
         }
     }
 
     pub fn write(account: &str, value: &str) -> Result<(), String> {
-        entry(account)?.set_password(value).map_err(|e| e.to_string())
+        entry(account)?.set_password(value).map_err(fail)
     }
 
     pub fn delete(account: &str) -> Result<(), String> {
         match entry(account)?.delete_credential() {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(fail(e)),
         }
     }
 }
@@ -170,6 +184,20 @@ pub fn get_or_create(account: &str, make: impl FnOnce() -> String) -> Result<Str
 #[tauri::command]
 pub fn secret_store_kind() -> &'static str {
     store::KIND
+}
+
+#[cfg(test)]
+mod describe_tests {
+    use super::describe;
+
+    #[test]
+    fn a_missing_keyring_on_linux_names_one_to_install() {
+        let missing = keyring::Error::PlatformFailure("org.freedesktop.secrets was not provided".into());
+        let text = describe(&missing, true);
+        assert!(text.contains("gnome-keyring") && text.contains("KeePassXC") && text.contains("org.freedesktop.secrets"), "{text}");
+        assert_eq!(describe(&missing, false), missing.to_string());
+        assert_eq!(describe(&keyring::Error::NoEntry, true), keyring::Error::NoEntry.to_string());
+    }
 }
 
 #[cfg(all(test, debug_assertions))]

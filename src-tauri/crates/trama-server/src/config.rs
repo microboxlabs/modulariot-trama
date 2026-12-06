@@ -195,10 +195,10 @@ pub struct Config {
     #[arg(long, env = "TRAMA_RELEASE_TOKEN_FILE")]
     pub release_token_file: Option<PathBuf>,
 
-    #[arg(long, env = "TRAMA_DOWNLOADS_MAX_FILE_MB", default_value_t = 100)]
+    #[arg(long, env = "TRAMA_DOWNLOADS_MAX_FILE_MB", default_value_t = 200)]
     pub downloads_max_file_mb: u64,
 
-    #[arg(long, env = "TRAMA_DOWNLOADS_MAX_VERSION_MB", default_value_t = 300)]
+    #[arg(long, env = "TRAMA_DOWNLOADS_MAX_VERSION_MB", default_value_t = 600)]
     pub downloads_max_version_mb: u64,
 
     /// Published versions kept; older ones are deleted at the next publish. The current one is always kept.

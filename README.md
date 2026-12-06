@@ -86,7 +86,7 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_DOWNLOADS_ENABLED` | `false` | Serve desktop installers and updates at `/downloads/`. See SHARING.md, Downloads. |
 | `TRAMA_DOWNLOADS_DIR` | `<TRAMA_DATA_DIR>/downloads` | Folder of the downloads. |
 | `TRAMA_RELEASE_TOKEN_FILE` | none | Bearer token (32+ characters) for the release API. Without it uploads are off. Needs `TRAMA_DOWNLOADS_ENABLED`. |
-| `TRAMA_DOWNLOADS_MAX_FILE_MB`, `TRAMA_DOWNLOADS_MAX_VERSION_MB` | `100`, `300` | Upload size caps. |
+| `TRAMA_DOWNLOADS_MAX_FILE_MB`, `TRAMA_DOWNLOADS_MAX_VERSION_MB` | `200`, `600` | Upload size caps. |
 | `TRAMA_DOWNLOADS_KEEP_VERSIONS` | `5` | Published versions kept. Size the volume for this many versions. |
 | `TRAMA_DOWNLOADS_PER_MINUTE`, `TRAMA_RELEASE_REQUESTS_PER_MINUTE` | `60`, `20` | Rate limits per client address for downloads and for the release API. |
 | `TRAMA_RESEND_API_KEY` | none | Resend API key for beta request mail. Mail is off unless this and `TRAMA_MAIL_FROM` are set; requests are stored either way. See SHARING.md, Beta requests. |
