@@ -84,6 +84,11 @@ const noSubscribe = () => () => {};
 const updater = new Updater(desktopBackend());
 let checkedAtStart = false;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+
+function appClass(desktop: boolean) {
+  if (!desktop) return "app";
+  return MAC ? "app desktop mac" : "app desktop";
+}
 const SHORTCUT_MODE = MAC ? "⇧⌘E" : "Ctrl+Mayús+E";
 const SHORTCUT_FULLSCREEN = MAC ? "⇧⌘F" : "Ctrl+Mayús+F";
 const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
@@ -243,7 +248,7 @@ function EmptyWorkspace({
     return () => { void subscription.then((unlisten) => unlisten?.()); };
   }, [desktop, onImportProject, fail]);
   return (
-    <div className={desktop ? (MAC ? "app desktop mac" : "app desktop") : "app"}>
+    <div className={appClass(desktop)}>
       <header className="window-bar" data-tauri-drag-region />
       <aside className="side">
         <nav className="list">
@@ -1236,7 +1241,7 @@ function Workspace({
   return (
     <RefreshFloor.Provider value={floor}>
     <Activity mode={planPickerOpen ? "hidden" : "visible"}>
-    <div className={desktop ? (MAC ? "app desktop mac" : "app desktop") : "app"} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
+    <div className={appClass(desktop)} data-sidebar-open={expanded} data-sidebar-labels={showLabels} data-sidebar-pinned={sidebarOpen} data-fullscreen={fullscreen} data-mode={mode}>
       <header className="window-bar" data-tauri-drag-region>
         <button
           className="icon sidebar-toggle"

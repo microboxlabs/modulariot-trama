@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-desktop-${{ github.ref }}
@@ -35,6 +35,8 @@ jobs:
     name: Build macOS universal
     runs-on: macos-15
     timeout-minutes: 90
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -523,6 +525,8 @@ jobs:
     name: Join the downloads of the three systems
     needs: [macos, desktop]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 

@@ -47,38 +47,48 @@ function writeSums(out, names) {
   writeFileSync(join(out, "SHA256SUMS.txt"), `${sums}\n`);
 }
 
+/** The bundle file of `item` and its signature, or null when the build has none. */
+function pick(item, bundle, version) {
+  const source = find(join(bundle, item.dir), item.suffix);
+  if (!source) {
+    if (item.required) throw new Error(`No ${item.suffix} under ${bundle}/${item.dir}`);
+    return null;
+  }
+  const signature = item.keys && existsSync(`${source}.sig`) ? `${source}.sig` : null;
+  if (item.signedOnly && !signature) return null;
+  return { name: item.name(version), source, signature, keys: item.keys ?? [] };
+}
+
+const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+
 export function collect({ os = "macos", version, bundle, baseUrl, out, notes, now = new Date() }) {
   const layout = LAYOUT[os];
   if (!layout) throw new Error(`Unknown system: ${os}`);
   if (!(baseUrl ?? "").startsWith("https://")) throw new Error(`Download base URL must be https: ${baseUrl}`);
   const base = baseUrl.replaceAll("{version}", version).replace(/\/$/, "");
+  const picked = layout.map((item) => pick(item, bundle, version)).filter(Boolean);
   const files = {};
   const platforms = {};
-  for (const item of layout) {
-    const source = find(join(bundle, item.dir), item.suffix);
-    if (!source) {
-      if (item.required) throw new Error(`No ${item.suffix} under ${bundle}/${item.dir}`);
-      continue;
-    }
-    const signature = item.keys && existsSync(`${source}.sig`) ? `${source}.sig` : null;
-    if (item.signedOnly && !signature) continue;
-    const name = item.name(version);
+  for (const { name, source, signature, keys } of picked) {
     files[name] = source;
-    if (signature) {
-      files[`${name}.sig`] = signature;
-      const entry = { signature: readFileSync(signature, "utf8").trim(), url: `${base}/${name}` };
-      for (const key of item.keys) platforms[key] = entry;
-    }
+    if (!signature) continue;
+    files[`${name}.sig`] = signature;
+    const entry = { signature: readFileSync(signature, "utf8").trim(), url: `${base}/${name}` };
+    for (const key of keys) platforms[key] = entry;
   }
   mkdirSync(out, { recursive: true });
   for (const [name, source] of Object.entries(files)) copyFileSync(source, join(out, name));
-  const names = Object.keys(files);
-  const updater = Object.keys(platforms).length > 0;
-  const manifest = { version, notes, pub_date: pubDate(now), platforms };
-  writeFileSync(join(out, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  names.push("latest.json");
+  writeJson(join(out, "latest.json"), { version, notes, pub_date: pubDate(now), platforms });
+  const names = [...Object.keys(files), "latest.json"];
   writeSums(out, names);
-  return { files: [...names, "SHA256SUMS.txt"], updater };
+  return { files: [...names, "SHA256SUMS.txt"], updater: Object.keys(platforms).length > 0 };
+}
+
+function joinManifest(manifest, dir) {
+  const part = JSON.parse(readFileSync(join(dir, "latest.json"), "utf8"));
+  if (!manifest) return part;
+  if (part.version !== manifest.version) throw new Error(`${dir}/latest.json is ${part.version}, not ${manifest.version}`);
+  return { ...manifest, platforms: { ...manifest.platforms, ...part.platforms } };
 }
 
 /** Copies the folders of several systems into `out` with one latest.json and one SHA256SUMS.txt. */
@@ -88,21 +98,16 @@ export function merge({ dirs, out }) {
   const names = [];
   let manifest = null;
   for (const dir of dirs) {
-    for (const name of readdirSync(dir).sort()) {
-      if (name === "SHA256SUMS.txt" || name.startsWith(".")) continue;
-      if (name === "latest.json") {
-        const part = JSON.parse(readFileSync(join(dir, name), "utf8"));
-        if (manifest && part.version !== manifest.version) throw new Error(`${dir}/latest.json is ${part.version}, not ${manifest.version}`);
-        manifest = manifest ? { ...manifest, platforms: { ...manifest.platforms, ...part.platforms } } : part;
-        continue;
-      }
+    const own = readdirSync(dir).sort().filter((n) => !n.startsWith(".") && n !== "SHA256SUMS.txt");
+    if (own.includes("latest.json")) manifest = joinManifest(manifest, dir);
+    for (const name of own.filter((n) => n !== "latest.json")) {
       if (names.includes(name)) throw new Error(`${name} is in more than one folder`);
       copyFileSync(join(dir, name), join(out, name));
       names.push(name);
     }
   }
   if (manifest) {
-    writeFileSync(join(out, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    writeJson(join(out, "latest.json"), manifest);
     names.push("latest.json");
   }
   writeSums(out, names);

@@ -67,12 +67,13 @@ export async function verify({ base, version, dir, installers, fetch = globalThi
   if (latest.status !== 200) throw await failure(latest, "GET /downloads/latest.json");
   const current = (await latest.json()).version;
   if (current !== version) throw new Error(`/downloads/latest.json is ${current}, not ${version}`);
-  for (const name of installers) {
-    const part = await withRetry(() => fetch(`${base}/downloads/${version}/${name}`, { headers: { range: "bytes=0-1023" } }), { sleep }); // NOSONAR: checked in order
+  const firstKiB = async (name) => {
+    const part = await withRetry(() => fetch(`${base}/downloads/${version}/${name}`, { headers: { range: "bytes=0-1023" } }), { sleep });
     if (part.status !== 206) throw await failure(part, `range request for ${name}`);
     const got = Buffer.from(await part.arrayBuffer());
     if (!got.equals(readFileSync(join(dir, name)).subarray(0, 1024))) throw new Error(`The first KiB of ${name} differs from the release file`);
-  }
+  };
+  await Promise.all(installers.map(firstKiB));
   return { version, installers };
 }
 
