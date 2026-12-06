@@ -31,6 +31,14 @@ export interface FeedOptions {
 
 export const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000] as const;
 
+/** What a reader sees of an update: a run that failed on the server keeps the last rows and when they were read, never the failure. */
+export function forReader(u: LiveUpdate, prev: LiveUpdate | undefined): LiveUpdate {
+  if (u.status === "vivo" || u.status === "cargando") return u;
+  const { error: _error, ...rest } = u;
+  const reading = u.reading ?? prev?.reading;
+  return { ...rest, status: "vivo", origin: "snapshot", ...(reading ? { reading, readingAt: reading.at } : {}) };
+}
+
 export class ShareFeed implements LiveTransport {
   private readonly states = new Map<string, LiveUpdate>();
   private readonly listeners = new Set<(u: LiveUpdate) => void>();
@@ -134,9 +142,10 @@ export class ShareFeed implements LiveTransport {
       this.set({ kind: "live" });
     });
     source.addEventListener("update", (e) => {
-      const u = data(e) as unknown as LiveUpdate;
-      if (typeof u.key !== "string") return;
-      const prev = this.states.get(u.key);
+      const raw = data(e) as unknown as LiveUpdate;
+      if (typeof raw.key !== "string") return;
+      const prev = this.states.get(raw.key);
+      const u = forReader(raw, prev);
       this.states.set(u.key, { ...u, reading: u.reading ?? prev?.reading });
       for (const fn of this.listeners) fn(u);
     });

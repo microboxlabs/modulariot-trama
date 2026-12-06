@@ -37,7 +37,9 @@ function LiveState({ live, view, feed }: Readonly<{ live: LiveClient | null; vie
     const id = window.setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(id);
   }, []);
-  const status = feedText(feed) ?? boardStatus(Object.entries(view.board.queries).map(([id, q]) => ({ paused: !!q.paused, status: shownStatus(live?.state(id), now) })));
+  const queries = Object.entries(view.board.queries).map(([id, q]) => ({ q, state: live?.state(id) }));
+  const fromDesktop = queries.length > 0 && queries.every(({ state }) => state?.origin === "snapshot");
+  const status = feedText(feed) ?? (fromDesktop ? null : boardStatus(queries.map(({ q, state }) => ({ paused: !!q.paused, status: shownStatus(state, now) }))));
   return status ? <output className={`shared-live ${status.tone}`}>{status.label}</output> : null;
 }
 

@@ -55,7 +55,8 @@ export interface LiveUpdate {
   status: LiveStatus;
   paused: boolean;
   everySeconds: number;
-  origin: "live" | "cache" | "none";
+  /** `snapshot`: rows the author's desktop read, on a shared board. */
+  origin: "live" | "cache" | "none" | "snapshot";
   reading?: Reading;
   readingAt?: string;
   lastRunAt?: string;
@@ -137,7 +138,7 @@ export { queryKey };
 /** A live state turns late once it misses two and a half intervals. */
 export function shownStatus(s: QueryState | undefined, now = Date.now()): LiveStatus {
   if (!s) return "cargando";
-  if (s.status === "vivo" && s.readingAt && now - Date.parse(s.readingAt) > (s.everySeconds * 2.5 + 5) * 1000) return "atrasado";
+  if (s.status === "vivo" && s.origin !== "snapshot" && s.readingAt && now - Date.parse(s.readingAt) > (s.everySeconds * 2.5 + 5) * 1000) return "atrasado";
   return s.status;
 }
 

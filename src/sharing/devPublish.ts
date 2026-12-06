@@ -35,6 +35,7 @@ export async function devPublish(input: PublishInput): Promise<ShareDetail> {
     ...(input.thumbnail ? { thumbnail: input.thumbnail } : {}),
     ...(input.access ? { access: input.access } : {}),
     ...(input.invites ? { invites: input.invites } : {}),
+    data: input.data,
   };
   const path = input.shareId ? `/api/shares/${encodeURIComponent(input.shareId)}/versions` : "/api/shares";
   const res = await fetch(sharingApi(input.server, () => null).base + path, {

@@ -1,5 +1,6 @@
 import { failureLines, isTimeout, runText, shownStatus, STATUS_LABEL, type LiveStatus, type QueryState } from "../live/client";
 import { ago, type Reading } from "../live/data";
+import { readAtText } from "../sharing/snapshot";
 import { THEME } from "../theme";
 import { ORGANIZATION_SCOPED, type LiveNode, type LiveView } from "./document";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
@@ -108,8 +109,17 @@ function colorOf(s: LiveStatus): string {
   return THEME.faint;
 }
 
+const COUNT = new Intl.NumberFormat("es");
+
+/** "Datos del 5 dic, 14:32", and how many rows a cut reading keeps. */
+export function snapshotText(r: Reading): string {
+  const when = readAtText(r.at);
+  return r.truncated ? `${when} · primeras ${COUNT.format(r.rows.length)} filas` : when;
+}
+
 /** What a view without rows says, and a second, smaller line. */
 export function waitingLines(status: LiveStatus, state: QueryState | undefined, now = Date.now()): [string, string?] {
+  if (state?.origin === "snapshot") return ["Sin datos todavía"];
   const run = runText(state, now);
   if (status === "cargando") return [run ?? "Cargando…"];
   if (status === "falta_credencial" && state?.key.startsWith(`["${ORGANIZATION_SCOPED}"`)) return ["Inicia sesión en ModularIoT para ver estos datos", "Cuenta › Iniciar sesión"];
@@ -245,8 +255,9 @@ function drawTiny(ctx: CanvasRenderingContext2D, status: LiveStatus, o: LiveDraw
   return dot(ctx, status, o.w - r * 1.8, r * 1.8, r, o, changedAt);
 }
 
-/** The header label; null when live and nothing is running long. */
+/** The header label; null when live and nothing is running long. Rows a desktop sent to a shared board say when they were read. */
 function statusText(status: LiveStatus, state: QueryState | undefined): string | null {
+  if (state?.origin === "snapshot" && state.reading) return snapshotText(state.reading);
   const run = runText(state);
   if (status === "vivo") return run;
   if (status === "cargando") return run ?? STATUS_LABEL[status];
