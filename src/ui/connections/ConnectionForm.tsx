@@ -113,7 +113,36 @@ interface Props {
 
 const NAME_EXAMPLE: Partial<Record<string, string>> = { POSTGREST: "Flota", MAPBOX: "Mapas" };
 
-export function ConnectionForm({ type, existing, credentials, onDone, onChangeType, focusCredential }: Props) {
+/** The credential the form opens on. */
+function initialPick(type: ConnectionType, existing: Connection | undefined, compatible: Credential[], opensCredential: boolean): CredPick {
+  if (opensCredential) return { mode: "new" };
+  if (existing?.credential) return { mode: "use", ref: existing.credential.ref };
+  if (existing && !existing.credentialRef && !type.credentialRequired) return { mode: "none" };
+  if (compatible[0]) return { mode: "use", ref: compatible[0].ref };
+  return type.credentials.some((k) => k !== "NONE") ? { mode: "new" } : { mode: "none" };
+}
+
+function TestLine({ test, testing }: Readonly<{ test: ConnectionTest | null; testing: boolean }>) {
+  if (testing) {
+    return (
+      <div className="test-line" role="status">
+        <StatusIcon status="testing" flash={null} />
+        <span>Probando…</span>
+        {test?.detail && <code className="test-detail">{test.detail}</code>}
+      </div>
+    );
+  }
+  if (!test) return null;
+  return (
+    <div className={`test-line ${test.success ? "ok" : "bad"}`} role="status">
+      <StatusIcon status={test.success ? "active" : "failing"} flash={test.success ? "ok" : "bad"} />
+      <span>{testLine(test)}</span>
+      {test.detail && <code className="test-detail">{test.detail}</code>}
+    </div>
+  );
+}
+
+export function ConnectionForm({ type, existing, credentials, onDone, onChangeType, focusCredential }: Readonly<Props>) {
   const nameField = useRef<HTMLInputElement>(null);
   const secretFields = useRef<HTMLDivElement>(null);
   const accepted = type.credentials.filter((k) => k !== "NONE");
@@ -125,13 +154,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
   const compatible = credentials.filter((c) => type.credentials.includes(c.kind));
   const [name, setName] = useState(existing?.name ?? "");
   const [values, setValues] = useState<Fields>(() => initialValues(type, existing));
-  const [pick, setPick] = useState<CredPick>(() => {
-    if (opensCredential) return { mode: "new" };
-    if (existing?.credential) return { mode: "use", ref: existing.credential.ref };
-    if (existing && !existing.credentialRef && !type.credentialRequired) return { mode: "none" };
-    if (compatible[0]) return { mode: "use", ref: compatible[0].ref };
-    return accepted.length ? { mode: "new" } : { mode: "none" };
-  });
+  const [pick, setPick] = useState<CredPick>(() => initialPick(type, existing, compatible, opensCredential));
   const [newKind, setNewKind] = useState<CredentialKind>(accepted[0] ?? "NONE");
   const [secret, setSecret] = useState<Fields>({});
   const [busy, setBusy] = useState(false);
@@ -317,13 +340,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
         </div>
       )}
 
-      {(test || testing) && (
-        <div className={`test-line ${testing ? "" : test?.success ? "ok" : "bad"}`} role="status">
-          <StatusIcon status={testing ? "testing" : test?.success ? "active" : "failing"} flash={testing ? null : test?.success ? "ok" : "bad"} />
-          <span>{testing ? "Probando…" : testLine(test!)}</span>
-          {test?.detail && <code className="test-detail">{test.detail}</code>}
-        </div>
-      )}
+      <TestLine test={test} testing={testing} />
       {error && (
         <p className="ai-error" role="alert">
           {error}
