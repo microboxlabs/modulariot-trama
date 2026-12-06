@@ -10,6 +10,9 @@ import { ActivityLog } from "../mcp/activity";
 import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
+import { fetchMapboxToken } from "../board/basemap/token";
+import { lastRows } from "../export/exporter";
+import { saveInProject } from "../export/save";
 import { boardAssets, createAssets } from "../board/assets";
 import { NameDialog } from "./NameDialog";
 import { Modal } from "./Modal";
@@ -900,6 +903,14 @@ function Workspace({
         connection: async (id) => (await localServer().listConnections()).find((c) => c.id === id) ?? null,
         openConnection,
         liveRead: (query) => live.read(query),
+        exportSource: async (doc) => {
+          const view = viewRef.current;
+          if (view && storeRef.current?.get().id === doc.id) return { src: view.exportSource(), problems: [] };
+          const [{ rows, unread }, token] = await Promise.all([lastRows(doc, (q) => live.read(q)), fetchMapboxToken()]);
+          const problems = unread ? ["Some views have no rows on this computer yet: open the board with board_open, wait for its queries, and export again."] : [];
+          return { src: { doc, live: rows, images: assets, maps: { token } }, problems };
+        },
+        saveExport: desktop ? (name, bytes) => saveInProject(project.id, bytes, name) : undefined,
         plan: () => planRef.current,
         planRequired: () => planGate.current.required,
         shareStatus: async (boardId) => {
@@ -922,7 +933,7 @@ function Workspace({
           presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing, openConnection],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing, openConnection, assets, desktop],
   );
 
   const removeProject = async (folder: Project) => {

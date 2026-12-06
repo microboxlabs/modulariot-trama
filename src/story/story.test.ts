@@ -114,5 +114,6 @@ describe("parseStory", () => {
   it("accepts a story and names what is wrong", () => {
     expect("story" in parseStory({ title: "T", sections: [{ kind: "finding", heading: "H", figures: [{ nodes: ["n1"] }] }] })).toBe(true);
     expect(parseStory({ title: "T", sections: [{ kind: "chart", heading: "H" }] })).toEqual({ error: expect.stringContaining("sections.0.kind") });
+    expect(parseStory({ title: "T", sections: [{ kind: "text", heading: "H", figures: [{ nodes: ["n1"], size: 2 }] }] })).toEqual({ error: expect.stringContaining("sections.0.figures.0") });
   });
 });

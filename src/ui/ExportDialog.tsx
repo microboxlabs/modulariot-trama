@@ -7,7 +7,7 @@ import { boardImage, lastRows, nodeLabel, type ImageFormat } from "../export/exp
 import { BASE_DPI, pictureSize, pngScale, type Quality } from "../export/render";
 import { chooseFolder, fileName, numbered, revealFile, saveFile, saveInFolder } from "../export/save";
 import { storyHtml, storyPdf, type StoryFormat } from "../story/export";
-import { boardStory } from "../story/transform";
+import { boardStory, planBoardOf } from "../story/transform";
 import type { LiveClient } from "../live/client";
 import type { Project } from "../projects/projects";
 import { isDesktop } from "../storage/storage";
@@ -59,8 +59,6 @@ const isImage = (f: Format): f is ImageFormat => f === "png" || f === "svg";
 
 type Done = { saved: string[]; folder: string | null; notes: string[]; printed?: boolean };
 
-const PLAN = /^plan:/i;
-
 /** Export of the open board, a selection, one node or every board of a folder, as an image or as a story document. */
 export function ExportDialog({ start, view, folder, live, folderBoards, onClose }: Readonly<Props>) {
   const doc = view?.exportSource().doc ?? null;
@@ -94,12 +92,7 @@ export function ExportDialog({ start, view, folder, live, folderBoards, onClose 
   else if (story) sizeLine = DOCUMENT_FORMATS.find((d) => d.id === format)!.hint;
   if (scope.kind !== "folder" && !size) sizeLine = "No hay nada que exportar: el modo vista no muestra estos nodos.";
 
-  const planOf = async (current: BoardDoc): Promise<BoardDoc | null> => {
-    if (!folder || PLAN.test(current.title)) return null;
-    const boards = folderBoards(folder);
-    const plan = (await boards.list().catch(() => [])).find((b) => isActiveBoard(b) && PLAN.test(b.title) && b.id !== current.id);
-    return plan ? boards.load(plan.id).catch(() => null) : null;
-  };
+  const planOf = (current: BoardDoc) => (folder ? planBoardOf(current, folderBoards(folder)) : Promise.resolve(null));
 
   const exportDocument = async (kind: StoryFormat): Promise<Done | null> => {
     if (!view || !doc) throw new Error("Abre la pizarra para exportarla.");

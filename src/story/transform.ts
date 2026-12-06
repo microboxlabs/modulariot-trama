@@ -1,5 +1,5 @@
 // The default story of a board, without an agent: its notes become text, its views figures, the plan board's notes the frame.
-import { isLive, type BoardDoc, type BoardNode, type Rect } from "../board/document";
+import { isActiveBoard, isLive, type BoardDoc, type BoardNode, type BoardSummary, type Rect } from "../board/document";
 import { presented } from "../board/presentation";
 import { nodeLabel } from "../export/exporter";
 import type { Figure, Section, Story } from "./story";
@@ -239,6 +239,15 @@ function routeOf(steps: BoardNode[]): string {
       return `1. **${name}**${status ? ` — ${status}` : ""}`;
     })
     .join("\n");
+}
+
+const PLAN = /^plan:/i;
+
+/** The plan board of the folder `doc` is in: an active board titled "Plan: …"; null for a plan board itself. */
+export async function planBoardOf(doc: BoardDoc, boards: { list(): Promise<BoardSummary[]>; load(id: string): Promise<BoardDoc> }): Promise<BoardDoc | null> {
+  if (PLAN.test(doc.title)) return null;
+  const plan = (await boards.list().catch(() => [])).find((b) => isActiveBoard(b) && PLAN.test(b.title) && b.id !== doc.id);
+  return plan ? boards.load(plan.id).catch(() => null) : null;
 }
 
 export interface StoryOptions {

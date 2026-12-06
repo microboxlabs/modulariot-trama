@@ -12,6 +12,13 @@ import { snapshot } from "../board/paint";
 import type { BoardStore } from "../board/store";
 import { typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
+import { isDataNode } from "../board/presentation";
+import { boardImage, nodeLabel, type ImageFormat } from "../export/exporter";
+import { pictureSize, type BoardSource, type Quality } from "../export/render";
+import { fileName } from "../export/save";
+import { storyHtml, type StoryFormat } from "../story/export";
+import { parseStory, type Story } from "../story/story";
+import { boardStory, planBoardOf } from "../story/transform";
 import { agentName } from "./activity";
 import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan, type RefreshFloor } from "./patch";
 
@@ -68,6 +75,10 @@ export interface AgentHost {
   liveRead(query: BoardQuery): Promise<QueryState | null>;
   /** The board's share on the sharing server, null when not shared or when sharing is unavailable. Read-only. */
   shareStatus?(boardId: string): Promise<ShareStatus | null>;
+  /** What an export of `doc` reads: the window's session when it is the open board, the rows this computer last read otherwise; `problems` says what is missing. */
+  exportSource?(doc: BoardDoc): Promise<{ src: BoardSource; problems: string[] }>;
+  /** Writes an export into the project's exports folder without replacing a file; returns the absolute path. */
+  saveExport?(name: string, bytes: Uint8Array): Promise<string>;
   /** The active organisation's plan in force; null when unknown, which limits nothing. */
   plan?(): OrgPlan | null;
   planRequired?(): boolean;
@@ -124,6 +135,28 @@ function regionOf(raw: unknown): { x: number; y: number; w: number; h: number } 
     throw new ToolError(fail("invalid_arguments", "region needs finite x, y and positive w, h."));
   }
   return { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
+}
+
+function only(args: Record<string, unknown>, keys: string[]) {
+  const extra = Object.keys(args).filter((k) => !keys.includes(k));
+  if (extra.length) throw new ToolError(fail("invalid_arguments", `Unknown argument(s): ${extra.join(", ")}.`));
+}
+
+const SCALES = [1, 2, 4];
+const DPIS = [150, 300];
+const MAX_EXPORT_NODES = 200;
+
+/** `raw` as node ids of `doc` that exports draw; errors name `field` and the index. */
+function nodeList(doc: BoardDoc, raw: unknown, field: string): string[] {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_EXPORT_NODES) {
+    throw new ToolError(fail("invalid_arguments", `${field} must list 1 to ${MAX_EXPORT_NODES} node ids.`));
+  }
+  raw.forEach((id, i) => {
+    const node = typeof id === "string" ? doc.nodes[id] : undefined;
+    if (!node) throw new ToolError(fail("node_not_found", `${field}.${i}: the board has no node ${JSON.stringify(id)}. Call board_get.`));
+    if (isDataNode(node)) throw new ToolError(fail("invalid_arguments", `${field}.${i}: ${id} is a ${node.kind} node; exports draw notes and views only.`));
+  });
+  return raw as string[];
 }
 
 const missingBoard = (id: string) => new ToolError(fail("board_not_found", `No board with id ${id}. Call board_list.`));
@@ -275,6 +308,16 @@ export class AgentDispatcher {
         return this.focus(args);
       case "connection_open":
         return this.openConnection(args);
+      case "board_export":
+        return this.exportImage(args);
+      case "story_get": {
+        only(args, ["boardId"]);
+        const doc = await this.read(this.boardOrOpen(args));
+        const plan = await planBoardOf(doc, { list: () => this.host.list(), load: (id) => this.host.load(id) });
+        return { boardId: doc.id, story: boardStory(doc, { plan }) };
+      }
+      case "story_export":
+        return this.exportStory(args);
       case "board_share_status": {
         const id = boardId(args);
         await this.read(id);
@@ -293,6 +336,74 @@ export class AgentDispatcher {
     const shown = Object.values(doc.nodes).filter((n) => isLive(n) || isQueryNode(n) || isFilterNode(n));
     const labels = Object.fromEntries(await Promise.all(shown.map(async (n) => [n.id, (await this.describeNode(doc, n)).summary] as const)));
     return snapshot(doc, region, max, labels);
+  }
+
+  private boardOrOpen(args: Record<string, unknown>): string {
+    if (args.boardId !== undefined) return boardId(args);
+    const open = this.host.current()?.get().id;
+    if (!open) throw new ToolError(fail("invalid_arguments", "No board is open in the window: pass boardId."));
+    return open;
+  }
+
+  private async source(doc: BoardDoc) {
+    if (!this.host.exportSource || !this.host.saveExport) throw new ToolError(fail("unavailable", "Exports are written by the desktop app only."));
+    return this.host.exportSource(doc);
+  }
+
+  private async exportImage(args: Record<string, unknown>) {
+    only(args, ["boardId", "format", "scale", "dpi", "nodeIds"]);
+    const doc = await this.read(this.boardOrOpen(args));
+    const format = args.format;
+    if (format !== "png" && format !== "svg") throw new ToolError(fail("invalid_arguments", "format must be \"png\" or \"svg\"."));
+    if (args.scale !== undefined && args.dpi !== undefined) throw new ToolError(fail("invalid_arguments", "Give scale or dpi, not both."));
+    if (format === "svg" && (args.scale !== undefined || args.dpi !== undefined)) throw new ToolError(fail("invalid_arguments", "scale and dpi apply to png only; an SVG has no pixel size."));
+    if (args.scale !== undefined && !SCALES.includes(args.scale as number)) throw new ToolError(fail("invalid_arguments", "scale must be 1, 2 or 4."));
+    if (args.dpi !== undefined && !DPIS.includes(args.dpi as number)) throw new ToolError(fail("invalid_arguments", "dpi must be 150 or 300."));
+    const quality: Quality = args.dpi !== undefined ? { dpi: args.dpi as number } : { scale: (args.scale as number | undefined) ?? 2 };
+    const ids = args.nodeIds === undefined ? undefined : nodeList(doc, args.nodeIds, "nodeIds");
+    if (!pictureSize(doc, ids)) throw new ToolError(fail("nothing_to_export", "Nothing to draw: the board has no notes or views (exports leave out query and filter nodes)."));
+    const { src, problems } = await this.source(doc);
+    const img = await boardImage(src, format as ImageFormat, quality, ids);
+    let title = doc.title;
+    if (ids?.length === 1) title = `${doc.title} - ${nodeLabel(doc, ids[0])}`;
+    else if (ids) title = `${doc.title} - selección`;
+    const path = await this.host.saveExport!(fileName(title, format), img.bytes);
+    return {
+      boardId: doc.id,
+      path,
+      format,
+      width: img.width,
+      height: img.height,
+      ...(format === "png" ? quality : {}),
+      bytes: img.bytes.length,
+      ...(img.reduced ? { reduced: true } : {}),
+      problems: [...problems, ...img.problems],
+    };
+  }
+
+  private async exportStory(args: Record<string, unknown>) {
+    only(args, ["boardId", "format", "story"]);
+    const doc = await this.read(this.boardOrOpen(args));
+    const format = args.format;
+    if (format !== "slides" && format !== "page" && format !== "report") throw new ToolError(fail("invalid_arguments", "format must be \"slides\", \"page\" or \"report\"."));
+    const parsed = parseStory(args.story);
+    if ("error" in parsed) throw new ToolError(fail("invalid_story", `story is not valid: ${parsed.error}.`));
+    const story: Story = parsed.story;
+    story.sections.forEach((s, i) => s.figures?.forEach((f, j) => nodeList(doc, f.nodes, `story.sections.${i}.figures.${j}.nodes`)));
+    const { src, problems } = await this.source(doc);
+    const file = await storyHtml(format as StoryFormat, story, src);
+    const bytes = new TextEncoder().encode(file.html);
+    const suffix = format === "slides" ? " - presentación" : format === "report" ? " - informe" : "";
+    const path = await this.host.saveExport!(fileName(`${story.title}${suffix}`, "html"), bytes);
+    return {
+      boardId: doc.id,
+      path,
+      format,
+      bytes: bytes.length,
+      selfContained: true,
+      ...(format === "report" ? { note: "Print-ready HTML (A4). Trama does not print from here: the person opens the file in a browser and prints it to PDF, or uses Exportar > Informe PDF in Trama." } : {}),
+      problems: [...problems, ...file.problems],
+    };
   }
 
   private async focus(args: Record<string, unknown>) {

@@ -467,6 +467,87 @@ pub fn all() -> Vec<Tool> {
             true,
         ),
         tool(
+            "board_export",
+            "Write an image of a board, one node or some nodes to a file in the project's exportaciones/ folder, as readers see it: query and filter nodes and their edges are left out, views show the rows this computer last read, colours follow the app's theme. Never replaces a file: a taken name gets \" (2)\". Returns path (absolute), format, width and height (pixels for png; CSS pixels for svg), scale or dpi, bytes, reduced (true when a large png came out smaller than asked) and problems.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": "Board id. Default: the board open in the window." },
+                    "format": { "enum": ["png", "svg"], "description": "svg keeps text as text and scales without loss; png is a picture." },
+                    "scale": { "enum": [1, 2, 4], "description": "png only: pixels per CSS pixel (1 = 96 dpi). Default 2. Not with dpi." },
+                    "dpi": { "enum": [150, 300], "description": "png only: print resolution instead of scale." },
+                    "nodeIds": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "type": "string" }, "description": "Only these notes and views, framed together. Default: the whole board." }
+                },
+                "required": ["format"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "story_get",
+            "Return the default story of a board as JSON: the document Trama writes from its notes, views and the folder's plan board. Start from it, rewrite it, then pass it to story_export.",
+            json!({
+                "type": "object",
+                "properties": { "boardId": { "type": "string", "description": "Board id. Default: the board open in the window." } },
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "story_export",
+            "Render a story of a board as one self-contained HTML file (fonts and figures inline, no network request when opened) in the project's exportaciones/ folder. Figures are drawn from the board's views in the day palette. format slides: 16:9 slides; page: an article for phone and desktop; report: the print-ready A4 report as HTML (Trama does not print it from here). Returns path (absolute), format, bytes and problems (what could not be drawn).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": "Board id. Default: the board open in the window." },
+                    "format": { "enum": ["slides", "page", "report"] },
+                    "story": {
+                        "type": "object",
+                        "description": "Same shape as story_get returns. Text fields take note Markdown. board_reference, section Exports and stories, says how to write it.",
+                        "properties": {
+                            "title": { "type": "string", "minLength": 1 },
+                            "subtitle": { "type": "string" },
+                            "date": { "type": "string", "description": "YYYY-MM-DD." },
+                            "author": { "type": "string" },
+                            "question": { "type": "string", "description": "The question the analysis answers, one sentence." },
+                            "sections": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": { "enum": ["question", "finding", "figure", "text", "decisions", "limits", "next", "closing"] },
+                                        "heading": { "type": "string" },
+                                        "body": { "type": "string" },
+                                        "figures": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "nodes": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Ids of notes or views of this board drawn as one picture, usually one view." },
+                                                    "caption": { "type": "string" }
+                                                },
+                                                "required": ["nodes"],
+                                                "additionalProperties": false
+                                            }
+                                        },
+                                        "evidence": { "type": "string", "description": "finding only: what supports it." },
+                                        "limits": { "type": "string", "description": "finding only: what it does not allow to conclude." }
+                                    },
+                                    "required": ["kind", "heading"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "required": ["title", "sections"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["format", "story"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
             "board_share_status",
             "Read whether a board of the open project is shared: shared (false when it is not, or when sharing is not set up or the person has no session), and when shared its shareId, url, access (solo_yo, organizacion or enlace), invites (count), version and updatedAt. Read-only: publishing, changing access and unsharing are done by the person in Trama.",
             json!({

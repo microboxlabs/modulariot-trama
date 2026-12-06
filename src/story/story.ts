@@ -35,7 +35,7 @@ export interface Story {
   sections: Section[];
 }
 
-const figure = z.object({ nodes: z.array(z.string().min(1)).min(1), caption: z.string().optional() });
+const figure = z.object({ nodes: z.array(z.string().min(1)).min(1), caption: z.string().optional() }).strict();
 const section = z.object({
   kind: z.enum(SECTION_KINDS),
   heading: z.string(),
@@ -43,7 +43,7 @@ const section = z.object({
   figures: z.array(figure).optional(),
   evidence: z.string().optional(),
   limits: z.string().optional(),
-});
+}).strict();
 export const storySchema = z.object({
   title: z.string().min(1),
   subtitle: z.string().optional(),
@@ -51,7 +51,7 @@ export const storySchema = z.object({
   author: z.string().optional(),
   question: z.string().optional(),
   sections: z.array(section),
-});
+}).strict();
 
 /** A story from untrusted JSON, or the reason it is not one. */
 export function parseStory(value: unknown): { story: Story } | { error: string } {

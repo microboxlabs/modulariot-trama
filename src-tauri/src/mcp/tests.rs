@@ -42,6 +42,9 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "live_node_read",
             "board_snapshot",
             "board_focus",
+            "board_export",
+            "story_get",
+            "story_export",
             "board_share_status",
             "connection_types",
             "credential_list",
@@ -228,4 +231,38 @@ async fn calls_emit_start_before_and_end_after_the_work() {
     let l3 = log2.clone();
     traced(presence::start(10, &quiet), move |_| *l3.lock().unwrap() += 1, async { json!({ "ok": true }) }).await;
     assert_eq!(*log2.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn exports_go_to_the_window_with_strict_schemas() {
+    let seen = Arc::new(Mutex::new(Vec::<Call>::new()));
+    let s = seen.clone();
+    let client = connect(move |call| {
+        s.lock().unwrap().push(call.clone());
+        json!({ "ok": { "path": "/p/exportaciones/Ventas.png", "format": "png", "width": 1200, "height": 800 } })
+    })
+    .await;
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = |name: &str| serde_json::to_value(&tools.iter().find(|t| t.name == name).unwrap().input_schema).unwrap();
+    let export = schema("board_export");
+    assert_eq!(export["required"], json!(["format"]));
+    assert_eq!(export["properties"]["scale"]["enum"], json!([1, 2, 4]));
+    assert_eq!(export["additionalProperties"], json!(false));
+    let story = schema("story_export");
+    assert_eq!(story["required"], json!(["format", "story"]));
+    assert_eq!(story["properties"]["story"]["additionalProperties"], json!(false));
+    assert_eq!(story["properties"]["story"]["properties"]["sections"]["items"]["properties"]["kind"]["enum"][1], "finding");
+    assert_eq!(schema("story_get").get("required"), None);
+
+    let r = client
+        .call_tool(CallToolRequestParams::new("board_export").with_arguments(args(json!({ "format": "png", "scale": 2 }))))
+        .await
+        .unwrap();
+    assert_eq!(r.structured_content.unwrap()["path"], "/p/exportaciones/Ventas.png");
+    let story_call = CallToolRequestParams::new("story_export").with_arguments(args(json!({ "format": "page", "story": { "title": "T", "sections": [] } })));
+    client.call_tool(story_call).await.unwrap();
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls[0].tool, "board_export");
+    assert_eq!(calls[0].args, json!({ "format": "png", "scale": 2 }));
+    assert_eq!(calls[1].args["story"]["title"], "T");
 }
