@@ -142,8 +142,18 @@ function only(args: Record<string, unknown>, keys: string[]) {
   if (extra.length) throw new ToolError(fail("invalid_arguments", `Unknown argument(s): ${extra.join(", ")}.`));
 }
 
-const SCALES = [1, 2, 4];
-const DPIS = [150, 300];
+const SCALES = new Set([1, 2, 4]);
+const DPIS = new Set([150, 300]);
+const STORY_SUFFIX: Record<StoryFormat, string> = { slides: " - presentación", page: "", report: " - informe" };
+
+/** The PNG quality the arguments ask for; throws on a combination exports do not take. */
+function imageQuality(args: Record<string, unknown>, format: ImageFormat): Quality {
+  if (args.scale !== undefined && args.dpi !== undefined) throw new ToolError(fail("invalid_arguments", "Give scale or dpi, not both."));
+  if (format === "svg" && (args.scale !== undefined || args.dpi !== undefined)) throw new ToolError(fail("invalid_arguments", "scale and dpi apply to png only; an SVG has no pixel size."));
+  if (args.scale !== undefined && !SCALES.has(args.scale as number)) throw new ToolError(fail("invalid_arguments", "scale must be 1, 2 or 4."));
+  if (args.dpi !== undefined && !DPIS.has(args.dpi as number)) throw new ToolError(fail("invalid_arguments", "dpi must be 150 or 300."));
+  return args.dpi === undefined ? { scale: (args.scale as number | undefined) ?? 2 } : { dpi: args.dpi as number };
+}
 const MAX_EXPORT_NODES = 200;
 
 /** `raw` as node ids of `doc` that exports draw; errors name `field` and the index. */
@@ -355,15 +365,11 @@ export class AgentDispatcher {
     const doc = await this.read(this.boardOrOpen(args));
     const format = args.format;
     if (format !== "png" && format !== "svg") throw new ToolError(fail("invalid_arguments", "format must be \"png\" or \"svg\"."));
-    if (args.scale !== undefined && args.dpi !== undefined) throw new ToolError(fail("invalid_arguments", "Give scale or dpi, not both."));
-    if (format === "svg" && (args.scale !== undefined || args.dpi !== undefined)) throw new ToolError(fail("invalid_arguments", "scale and dpi apply to png only; an SVG has no pixel size."));
-    if (args.scale !== undefined && !SCALES.includes(args.scale as number)) throw new ToolError(fail("invalid_arguments", "scale must be 1, 2 or 4."));
-    if (args.dpi !== undefined && !DPIS.includes(args.dpi as number)) throw new ToolError(fail("invalid_arguments", "dpi must be 150 or 300."));
-    const quality: Quality = args.dpi !== undefined ? { dpi: args.dpi as number } : { scale: (args.scale as number | undefined) ?? 2 };
+    const quality = imageQuality(args, format);
     const ids = args.nodeIds === undefined ? undefined : nodeList(doc, args.nodeIds, "nodeIds");
     if (!pictureSize(doc, ids)) throw new ToolError(fail("nothing_to_export", "Nothing to draw: the board has no notes or views (exports leave out query and filter nodes)."));
     const { src, problems } = await this.source(doc);
-    const img = await boardImage(src, format as ImageFormat, quality, ids);
+    const img = await boardImage(src, format, quality, ids);
     let title = doc.title;
     if (ids?.length === 1) title = `${doc.title} - ${nodeLabel(doc, ids[0])}`;
     else if (ids) title = `${doc.title} - selección`;
@@ -394,10 +400,9 @@ export class AgentDispatcher {
     const story: Story = parsed.story;
     story.sections.forEach((s, i) => s.figures?.forEach((f, j) => nodeList(doc, f.nodes, `story.sections.${i}.figures.${j}.nodes`)));
     const { src, problems } = await this.source(doc);
-    const file = await storyHtml(format as StoryFormat, story, src);
+    const file = await storyHtml(format, story, src);
     const bytes = new TextEncoder().encode(file.html);
-    const suffix = format === "slides" ? " - presentación" : format === "report" ? " - informe" : "";
-    const path = await this.host.saveExport!(fileName(`${story.title}${suffix}`, "html"), bytes);
+    const path = await this.host.saveExport!(fileName(`${story.title}${STORY_SUFFIX[format]}`, "html"), bytes);
     return {
       boardId: doc.id,
       path,
