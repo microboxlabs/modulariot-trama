@@ -19,6 +19,24 @@ The person sees your cursor on the board: it moves to each node you read or chan
 
 Use `board_delete` only when the person asks to delete a whole board. Pass its ID and the `revision` from `board_get` as `ifMatch`. Deletion is permanent and updates the sidebar. Use `board_patch` to remove individual notes.
 
+## Exports and stories
+
+Exports draw what readers see: notes and views, never query or filter nodes or their edges. Files go to `exportaciones/` in the project folder; a taken name gets " (2)". Tools return the absolute path.
+
+- `board_export`: an image of a board, one node or some nodes (`nodeIds`). `png` at `scale` 1, 2 or 4 (default 2) or `dpi` 150 or 300; `svg` keeps text as text. Colours follow the app's theme. Views show the rows this computer last read; for a board that is not open, `problems` says when some have none.
+- `story_get`, then `story_export`: a document of what the analysis found, as `slides`, `page` or `report`. Documents are always light. `report` writes the print-ready HTML; the person prints it to PDF from a browser, or uses Exportar > Informe PDF in Trama.
+
+Write the story yourself from the person's question, the findings, their evidence and their limits:
+
+1. Call `story_get` and start from its JSON.
+2. `title`: the main finding as a sentence, not the board's name. `question`: the person's question, one sentence.
+3. One idea per section. A `finding` has a `heading` that states it, a short `body`, `evidence` (what supports it) and `limits` (what it does not show).
+4. Figures: pick the views that prove each finding by node id from `board_get`; one view per figure, with a `caption` that says what to look at.
+5. End with `decisions`, `limits` and `next` when the board has them.
+6. Call `story_export`. Fix any `invalid_story` error at the field it names.
+
+Each file is one self-contained HTML file with no network requests. When you have your own tool to publish a page or an artifact, you may offer to publish the file with it. Ask before you publish: the file leaves the person's computer. Trama itself publishes nothing.
+
 ## Document
 
 A board is a JSON document:
@@ -332,7 +350,9 @@ Tool errors are JSON objects `{ "error": { "code", "message", … } }`. Codes:
 | `board_not_found` | No board has that id. | Call `board_list`. |
 | `revision_conflict` | The board changed since your `revision`. `currentRevision` is included. | `board_get`, re-plan, retry. |
 | `invalid_patch` | One or more operations are invalid; nothing was applied. `problems` lists each by operation index (for example `unknown_connection`, `kind_mismatch`, `multiple_statements`, `missing_parameter`, `invalid_spec`, `query_in_use`, `query_without_node`, `plan_limit` for an `everySeconds` below the plan's minimum). | Fix those operations and resend the whole patch. |
-| `node_not_found` | `live_node_read` got an id that is not a query or live node of that board. | Call `board_get`. |
+| `node_not_found` | `live_node_read` got an id that is not a query or live node of that board, or an export names a node the board does not have. | Call `board_get`. |
+| `nothing_to_export` | The board or the chosen nodes have no notes or views to draw. | Export other nodes, or add views first. |
+| `invalid_story` | The story does not match its schema; `message` names each field. | Fix those fields and call `story_export` again. |
 | `invalid_arguments` | The arguments do not match the tool schema. | Fix the arguments. |
 | `timeout` | The window did not answer in time. | Retry once. |
 | `connection_not_found` | No connection has that id. | Call `connection_list`. |
