@@ -36,10 +36,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir updates
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D updates \
-            -p 'Trama_*' -p latest.json -p SHA256SUMS.txt
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D updates -p SHA256SUMS.txt
+          patterns=()
+          while read -r _ name; do patterns+=(-p "$name"); done < updates/SHA256SUMS.txt
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D updates "${patterns[@]}"
           (cd updates && shasum -a 256 -c SHA256SUMS.txt)
           test -f updates/latest.json
+          ls -l updates
 
       - name: Publish to a public releases repository
         if: startsWith(vars.TRAMA_UPDATES_TARGET, 'github:')

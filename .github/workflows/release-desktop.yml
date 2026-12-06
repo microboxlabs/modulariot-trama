@@ -19,6 +19,8 @@ env:
   DOWNLOAD_BASE_URL: ${{ vars.TRAMA_DOWNLOAD_BASE_URL || 'https://trama.modulariot.com/downloads/{version}' }}
   UPDATE_ENDPOINT: ${{ vars.TRAMA_UPDATE_ENDPOINT }}
   PUBKEY_PLACEHOLDER: TRAMA_UPDATER_PUBLIC_KEY_PLACEHOLDER
+  # When true, a tag without signing secrets still creates the draft release, marked unsigned.
+  ALLOW_UNSIGNED: ${{ vars.TRAMA_ALLOW_UNSIGNED_RELEASE == 'true' }}
   # Public sign-in and platform settings, read by Vite and by the Rust build (option_env!).
   MIOT_OIDC_ISSUER: https://auth0.microboxlabs.com/
   MIOT_OIDC_CLIENT_ID: XtCojMH2hxqLzI7hyNXsRfYueDXJJqCn
@@ -37,6 +39,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       released: ${{ steps.release.outcome }}
+      updater: ${{ steps.creds.outputs.updater }}
     steps:
       - uses: actions/checkout@v4
 
@@ -139,11 +142,14 @@ jobs:
           fi
           complete=false
           [[ "$signed" == true && "$notarized" == true && "$updater" == true ]] && complete=true
+          release="$complete"
+          [[ "$ALLOW_UNSIGNED" == true ]] && release=true
           {
             echo "signed=$signed"
             echo "notarized=$notarized"
             echo "updater=$updater"
             echo "complete=$complete"
+            echo "release=$release"
           } >> "$GITHUB_OUTPUT"
           echo "Signed: $signed · notarized: $notarized · updater key: $updater"
 
@@ -171,9 +177,44 @@ jobs:
             > "$RUNNER_TEMP/build.conf.json"
           cat "$RUNNER_TEMP/build.conf.json"
 
+      - name: Write the release body
+        id: body
+        env:
+          NOTES: ${{ steps.meta.outputs.notes }}
+          NOTARIZED: ${{ steps.creds.outputs.notarized }}
+          UPDATER: ${{ steps.creds.outputs.updater }}
+        run: |
+          if [[ "$NOTARIZED" == true ]]; then
+            macos="Firmada y notarizada por Apple."
+          else
+            macos="Sin firma de Apple. La primera vez, haz clic derecho en Trama y elige **Abrir**, o ve a **Ajustes del Sistema › Privacidad y seguridad** y elige **Abrir igualmente**."
+          fi
+          windows="Sin firma. Si aparece **Windows protegió su PC**, elige **Más información** y luego **Ejecutar de todas formas**."
+          linux="No necesita firma."
+          if [[ "$UPDATER" == true ]]; then
+            updates="Trama busca nuevas versiones al abrirse y se actualiza sola."
+          else
+            updates="Esta versión no se actualiza sola. Para instalar la siguiente, descárgala de nuevo desde https://trama.modulariot.com/download.html."
+          fi
+          delimiter="EOF_$(openssl rand -hex 8)"
+          {
+            echo "body<<$delimiter"
+            printf '%s\n\n' "$NOTES"
+            echo "## Instalación"
+            echo ""
+            echo "| Sistema | Firma del instalador |"
+            echo "|---|---|"
+            echo "| macOS | $macos |"
+            echo "| Windows | $windows |"
+            echo "| Linux | $linux |"
+            echo ""
+            echo "$updates"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and create the draft release
         id: release
-        if: steps.creds.outputs.complete == 'true' && github.ref_type == 'tag'
+        if: steps.creds.outputs.release == 'true' && github.ref_type == 'tag'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -181,7 +222,7 @@ jobs:
           args: --target universal-apple-darwin --config ${{ runner.temp }}/build.conf.json
           tagName: ${{ steps.meta.outputs.tag }}
           releaseName: Trama ${{ steps.meta.outputs.version }}
-          releaseBody: ${{ steps.meta.outputs.notes }}
+          releaseBody: ${{ steps.body.outputs.body }}
           releaseDraft: true
           prerelease: false
           uploadUpdaterJson: false
@@ -251,12 +292,16 @@ jobs:
             echo "| Draft release | $RELEASED |"
             if [[ "$COMPLETE" != "true" ]]; then
               echo ""
-              echo "**UNSIGNED BUILD FOR TESTING.** Gatekeeper blocks it on other Macs and it cannot update itself. No release was created."
+              echo "**UNSIGNED BUILD.** Gatekeeper blocks it on other Macs until the user allows it, and it cannot update itself."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$REF_TYPE" == "tag" && "$COMPLETE" != "true" ]]; then
-            echo "::error::Tag pushed without the signing secrets. The unsigned build is in the workflow artifacts; no release was created."
-            exit 1
+            if [[ "$ALLOW_UNSIGNED" == "true" ]]; then
+              echo "::warning::TRAMA_ALLOW_UNSIGNED_RELEASE is true: the draft release holds an unsigned build."
+            else
+              echo "::error::Tag pushed without the signing secrets. The unsigned build is in the workflow artifacts; no release was created."
+              exit 1
+            fi
           fi
 
   desktop:
@@ -469,7 +514,7 @@ jobs:
             echo "| Updater files signed | $UPDATER |"
             echo "| Code signature | false |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$REF_TYPE" == "tag" && "$UPDATER" != "true" ]]; then
+          if [[ "$REF_TYPE" == "tag" && "$UPDATER" != "true" && "$ALLOW_UNSIGNED" != "true" ]]; then
             echo "::error::Tag pushed without the updater key. The build is in the workflow artifacts."
             exit 1
           fi
