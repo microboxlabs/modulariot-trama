@@ -6,16 +6,16 @@ Apply this method together with the conduct rules of `discovery_guide`. Use the 
 
 The person asks about goods that move between places: how much moves, where it waits, how long each stage takes, whether deliveries keep the promise, where goods are lost, what transport costs, or how stock behaves.
 
-Opening questions, two or three per turn, in this order:
+Opening questions, at most three in a turn, in this order:
 
 | # | Question | What the answer gives |
 | --- | --- | --- |
-| 1 | What moves? A box, a pallet, a container, a product, an order? | The unit that flows. |
-| 2 | Between which places does it move, and through which stages inside each place? | The stages of the plan and the network. |
+| 1 | What unit moves through your operation: a box, a pallet, a container, a product or an order? | The unit that flows. |
+| 2 | Which places and stages does it pass through, from start to end? | The stages of the plan and the network. |
 | 3 | Which systems record each stage? | The sources to connect later. |
 | 4 | What do you promise to your customer: a date, a time window, a lead time, complete orders? | The basis of the promise analyses. |
-| 5 | Who will read the answer, and what will they decide with it? | The decision line of the question note; which analysis comes first. |
-| 6 | Do you or someone on your team already suspect a cause? | The hypotheses on the plan board. |
+| 5 | Which decision will someone make with the answer? | The decision line of the question note; which analysis comes first. |
+| 6 | Does anyone on your team already suspect a cause? | The hypotheses on the plan board. |
 
 Build the plan board after the first answers. A typical route, renamed in the person's words and cut to their question:
 
@@ -48,7 +48,7 @@ Reference models that define these roles, for your own mapping: GS1 EPCIS 2.0 an
 
 ## Probing an unknown source
 
-Get the connection as the Connections section of `discovery_guide` says, at the time its conduct rules allow. Then use `connection_schema`, then `query_run` with read-only, aggregated statements. Keep each answer small: the run limits are 20 seconds by default and 5,000 rows. Write each result that matters on the data confidence board.
+Get the connection as the Connections section of `discovery_guide` says, at the time its conduct rules allow. Then use `connection_schema`, then `query_run` with read-only, aggregated statements. Keep each answer small: the run limits are 20 seconds by default and 5,000 rows. Write each result that matters on the data confidence board, and say no figure in the chat before that board exists.
 
 Order:
 
