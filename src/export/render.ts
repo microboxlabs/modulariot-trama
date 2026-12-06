@@ -356,6 +356,12 @@ function withExportFonts(ctx: CanvasRenderingContext2D): CanvasRenderingContext2
   });
 }
 
+/** Draws `p` on a canvas at `scale` device pixels per board unit, its top left at (`dx`, `dy`) device pixels, with text in the export faces. */
+export function paintPicture(ctx: CanvasRenderingContext2D, p: BoardPicture, scale: number, dx = 0, dy = 0) {
+  ctx.setTransform(scale, 0, 0, scale, dx, dy);
+  p.draw(withExportFonts(ctx), scale);
+}
+
 /** The picture as a PNG at quality `q`, drawn in strips so a large board does not exceed what one canvas holds. */
 export async function picturePng(p: BoardPicture, q: Quality): Promise<PngResult> {
   const { scale, reduced } = pngScale(p, q);
@@ -371,8 +377,7 @@ export async function picturePng(p: BoardPicture, q: Quality): Promise<PngResult
       if (canvas.height !== h) canvas.height = h;
       const raw = canvas.getContext("2d");
       if (!raw) throw new Error("No se pudo crear la imagen.");
-      raw.setTransform(scale, 0, 0, scale, 0, -y);
-      p.draw(withExportFonts(raw), scale);
+      paintPicture(raw, p, scale, 0, -y);
       yield raw.getImageData(0, 0, width, h).data;
       await new Promise((r) => setTimeout(r, 0));
     }

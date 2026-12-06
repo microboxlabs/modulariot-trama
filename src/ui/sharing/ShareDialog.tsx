@@ -62,7 +62,19 @@ function ProblemLine({ problem }: Readonly<{ problem: Problem }>) {
 function Preview({ view, doc }: Readonly<{ view: BoardView | null; doc: BoardDoc }>) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    if (view && ref.current) drawBoard(view, doc, ref.current, 2);
+    if (!view) return;
+    let current = true;
+    const off = document.createElement("canvas");
+    void drawBoard(view.exportSource(), off, 2).then(() => {
+      const target = ref.current;
+      if (!current || !target) return;
+      target.width = off.width;
+      target.height = off.height;
+      target.getContext("2d")!.drawImage(off, 0, 0);
+    });
+    return () => {
+      current = false;
+    };
   }, [view, doc]);
   return (
     <span className="share-thumb-frame" aria-hidden="true">
@@ -237,7 +249,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
         shareId: share?.id ?? null,
         access: first ? access : null,
         invites: first ? invitees(pending) : null,
-        thumbnail: () => (view ? renderThumbnail(view, doc) : Promise.resolve(null)),
+        thumbnail: () => (view ? renderThumbnail(view.exportSource()) : Promise.resolve(null)),
         data: () => boardData(doc, (q) => live.read(q)),
       });
       setShare(next);
