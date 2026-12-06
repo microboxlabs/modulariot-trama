@@ -62,8 +62,10 @@ export const exportFamily = (family: string) => {
 
 /** `font` with its family list replaced by the export face. */
 export function exportFont(font: string): string {
-  const m = /^(.*?\d(?:\.\d+)?px(?:\/\S+)?\s+)(.+)$/.exec(font);
-  return m ? m[1] + exportFamily(m[2]) : font;
+  const size = /\d(?:\.\d+)?px(?:\/\S+)?\s+/.exec(font);
+  if (!size) return font;
+  const end = size.index + size[0].length;
+  return end < font.length ? font.slice(0, end) + exportFamily(font.slice(end)) : font;
 }
 
 let loaded: Promise<void> | null = null;
@@ -92,7 +94,7 @@ export async function woff2DataUrl(url: string): Promise<string> {
   const blob = await (await fetch(url)).blob();
   return new Promise((resolve, reject) => {
     const r = new FileReader();
-    r.onload = () => resolve(String(r.result).replace(/^data:[^;,]*/, "data:font/woff2"));
+    r.onload = () => resolve((r.result as string).replace(/^data:[^;,]*/, "data:font/woff2"));
     r.onerror = () => reject(r.error ?? new Error("No se pudo leer la fuente."));
     r.readAsDataURL(blob);
   });

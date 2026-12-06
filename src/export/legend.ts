@@ -96,15 +96,10 @@ function drawIcon(ctx: CanvasRenderingContext2D, icon: LegendIcon, label: string
   ctx.textAlign = "left";
 }
 
-/** Draws `items` as a key at the top left of `body`, cut to the rows that fit. */
-export function drawLegend(ctx: CanvasRenderingContext2D, items: LegendItem[], body: { x: number; y: number; w: number; h: number }, images: LegendImages) {
-  const maxW = Math.min(240, body.w * 0.5);
-  const maxH = body.h - 40;
-  const lines: ({ head: string } | { label: string; icon: LegendIcon })[] = [];
-  for (const it of items) {
-    lines.push({ head: it.label });
-    for (const o of it.options) lines.push(o);
-  }
+type LegendLine = { head: string } | { label: string; icon: LegendIcon };
+
+/** The first lines that fit in `maxH`, and their height with the padding. */
+function linesThatFit(lines: LegendLine[], maxH: number): { shown: LegendLine[]; h: number } {
   let h = PAD * 2;
   let shown = 0;
   for (const l of lines) {
@@ -113,14 +108,28 @@ export function drawLegend(ctx: CanvasRenderingContext2D, items: LegendItem[], b
     h += step;
     shown++;
   }
-  if (shown < 2) return;
+  return { shown: lines.slice(0, shown), h };
+}
+
+function lineWidth(ctx: CanvasRenderingContext2D, l: LegendLine): number {
+  if ("head" in l) {
+    ctx.font = font(10.5, 650);
+    return ctx.measureText(l.head).width;
+  }
+  ctx.font = font(11, 500);
+  return ctx.measureText(l.label).width + ICON + 6;
+}
+
+/** Draws `items` as a key at the top left of `body`, cut to the rows that fit. */
+export function drawLegend(ctx: CanvasRenderingContext2D, items: LegendItem[], body: { x: number; y: number; w: number; h: number }, images: LegendImages) {
+  const maxW = Math.min(240, body.w * 0.5);
+  const lines: LegendLine[] = items.flatMap((it) => [{ head: it.label }, ...it.options]);
+  const { shown, h } = linesThatFit(lines, body.h - 40);
+  if (shown.length < 2) return;
   ctx.save();
   ctx.font = font(11, 500);
   let w = 0;
-  for (const l of lines.slice(0, shown)) {
-    ctx.font = "head" in l ? font(10.5, 650) : font(11, 500);
-    w = Math.max(w, ctx.measureText("head" in l ? l.head : l.label).width + ("head" in l ? 0 : ICON + 6));
-  }
+  for (const l of shown) w = Math.max(w, lineWidth(ctx, l));
   w = Math.min(maxW, w + PAD * 2);
   const x = body.x + 10;
   let y = body.y + 10;
@@ -136,7 +145,7 @@ export function drawLegend(ctx: CanvasRenderingContext2D, items: LegendItem[], b
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
   y += PAD;
-  for (const l of lines.slice(0, shown)) {
+  for (const l of shown) {
     if ("head" in l) {
       ctx.font = font(10.5, 650);
       ctx.fillStyle = THEME.muted;

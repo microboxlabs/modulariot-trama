@@ -167,19 +167,23 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
   const t = (typeof performance === "undefined" ? Date.now() : performance.now()) / 1000;
   const problems = new Set<string>();
   const parts = new Map<string, LivePart>();
+  const maps: { n: LiveNode; part: LivePart }[] = [];
   for (const n of nodes) {
     if (!isLive(n)) continue;
     const { state, own, fed, dot } = liveInputs(full, n, feeds, src.live, visible);
     const entry = syncEntry(undefined, n, own, t, fed);
     const part: LivePart = { entry, state, dot, unbound: !sourceOf(full, n.id), legend: [] };
     if (isMapNode(n)) {
-      const tiles = await tilesOf(n, entry, src, opts.tileScale ?? 2, !opts.day && night());
-      if (typeof tiles === "string") problems.add(tiles);
-      else if (tiles) part.underlay = tiles;
+      maps.push({ n, part });
       part.legend = legendSelection(full, n, legendOf(full, n.id, entry, feeds, src.live), feeds);
     }
     parts.set(n.id, part);
   }
+  const tiles = await Promise.all(maps.map(({ n, part }) => tilesOf(n, part.entry, src, opts.tileScale ?? 2, !opts.day && night())));
+  tiles.forEach((underlay, i) => {
+    if (typeof underlay === "string") problems.add(underlay);
+    else if (underlay) maps[i].part.underlay = underlay;
+  });
   const icons = await legendIcons([...parts.values()].flatMap((p) => p.legend));
 
   const images = new Map<string, HTMLImageElement>();
@@ -194,6 +198,25 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
   const imageSize = (name: string) => {
     const img = images.get(name);
     return img ? { w: img.naturalWidth || 300, h: img.naturalHeight || 150 } : null;
+  };
+
+  const paintNode = (ctx: CanvasRenderingContext2D, n: BoardNode, px: number, dark: boolean) => {
+    paintCard(ctx, n, px);
+    const part = parts.get(n.id);
+    if (part) {
+      const level = levelOf(n.w, n.h, 1);
+      drawLive(ctx, part.entry, part.state, {
+        w: n.w, h: n.h, px: 1, k: 1, level, t: t + SETTLED_S, dt: 0, reduced: true, hover: null, unbound: part.unbound, edit: false, underlay: level === "tile" ? undefined : part.underlay, dot: part.dot,
+      });
+      if (part.legend.length && level === "near") drawLegend(ctx, part.legend, tileBox(level, n.w, n.h, 1), icons);
+    } else if (n.kind === "note") {
+      const text = typeof n.spec.text === "string" ? n.spec.text : "";
+      const layout = layoutFor(text, n.spec, n.w, n.h, canvasMeasure(ctx), imageSize);
+      ctx.beginPath();
+      ctx.roundRect(0, 0, n.w, n.h, 12);
+      ctx.clip();
+      paintNote(ctx, layout, { night: dark, far: false, image: (name) => images.get(name) ?? null });
+    }
   };
 
   const paint = (ctx: CanvasRenderingContext2D, px: number) => {
@@ -216,22 +239,7 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     for (const n of nodes) {
       ctx.save();
       ctx.translate(n.x, n.y);
-      paintCard(ctx, n, px);
-      const part = parts.get(n.id);
-      if (part) {
-        const level = levelOf(n.w, n.h, 1);
-        drawLive(ctx, part.entry, part.state, {
-          w: n.w, h: n.h, px: 1, k: 1, level, t: t + SETTLED_S, dt: 0, reduced: true, hover: null, unbound: part.unbound, edit: false, underlay: level === "tile" ? undefined : part.underlay, dot: part.dot,
-        });
-        if (part.legend.length && level === "near") drawLegend(ctx, part.legend, tileBox(level, n.w, n.h, 1), icons);
-      } else if (n.kind === "note") {
-        const text = typeof n.spec.text === "string" ? n.spec.text : "";
-        const layout = layoutFor(text, n.spec, n.w, n.h, canvasMeasure(ctx), imageSize);
-        ctx.beginPath();
-        ctx.roundRect(0, 0, n.w, n.h, 12);
-        ctx.clip();
-        paintNote(ctx, layout, { night: dark, far: false, image: (name) => images.get(name) ?? null });
-      }
+      paintNode(ctx, n, px, dark);
       ctx.restore();
     }
     ctx.restore();
@@ -275,7 +283,7 @@ function exportMeasure(): TextMeasure {
 function readAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
+    r.onload = () => resolve(r.result as string);
     r.onerror = () => reject(r.error ?? new Error("No se pudo leer una imagen."));
     r.readAsDataURL(blob);
   });
@@ -378,8 +386,8 @@ export async function picturePng(p: BoardPicture, q: Quality): Promise<PngResult
       const raw = canvas.getContext("2d");
       if (!raw) throw new Error("No se pudo crear la imagen.");
       paintPicture(raw, p, scale, 0, -y);
-      yield raw.getImageData(0, 0, width, h).data;
-      await new Promise((r) => setTimeout(r, 0));
+      const data = raw.getImageData(0, 0, width, h).data;
+      yield new Promise<Uint8ClampedArray>((r) => setTimeout(() => r(data), 0));
     }
   }
   const bytes = await encodePng(width, height, dpi, strips());

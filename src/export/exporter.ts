@@ -19,8 +19,13 @@ export interface BoardImage {
 
 const SVG_TILE_SCALE = 2;
 
+function tileScaleOf(format: ImageFormat, quality: Quality): number {
+  if (format === "svg") return SVG_TILE_SCALE;
+  return "dpi" in quality ? quality.dpi / BASE_DPI : quality.scale;
+}
+
 export async function boardImage(src: BoardSource, format: ImageFormat, quality: Quality, nodes?: string[]): Promise<BoardImage> {
-  const tileScale = format === "svg" ? SVG_TILE_SCALE : "dpi" in quality ? quality.dpi / BASE_DPI : quality.scale;
+  const tileScale = tileScaleOf(format, quality);
   const picture = await renderBoard(src, { nodes, tileScale });
   if (format === "svg") {
     const svg = await pictureSvg(picture);

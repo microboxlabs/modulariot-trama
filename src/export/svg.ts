@@ -27,25 +27,34 @@ interface Rgba {
 
 const hex2 = (v: number) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0");
 
+function hexColor(t: string): Rgba | null {
+  const m = /^#([0-9a-f]{3,8})$/.exec(t);
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3 || h.length === 4) h = [...h].map((c) => c + c).join("");
+  if (h.length === 6) return { color: `#${h}`, alpha: 1 };
+  if (h.length === 8) return { color: `#${h.slice(0, 6)}`, alpha: Number.parseInt(h.slice(6), 16) / 255 };
+  return null;
+}
+
+/** A number or a percentage of `full`. */
+const amount = (p: string, full: number) => (p.endsWith("%") ? (Number.parseFloat(p) * full) / 100 : Number.parseFloat(p));
+
+function rgbColor(t: string): Rgba | null {
+  const m = /^rgba?\(([^)]*)\)$/.exec(t);
+  if (!m) return null;
+  const parts = m[1].split(/[\s,/]+/).filter(Boolean);
+  const ch = parts.slice(0, 3).map((p) => amount(p, 255));
+  const a = parts[3] === undefined ? 1 : amount(parts[3], 1);
+  if (ch.every(Number.isFinite) && Number.isFinite(a)) return { color: `#${ch.map(hex2).join("")}`, alpha: a };
+  return null;
+}
+
 /** A CSS colour as `#rrggbb` and an alpha, for SVG viewers that do not read rgba(). Unknown forms pass through. */
 export function parseColor(s: string): Rgba {
   const t = s.trim().toLowerCase();
   if (t === "transparent") return { color: "#000000", alpha: 0 };
-  let m = /^#([0-9a-f]{3,8})$/.exec(t);
-  if (m) {
-    let h = m[1];
-    if (h.length === 3 || h.length === 4) h = [...h].map((c) => c + c).join("");
-    if (h.length === 6) return { color: `#${h}`, alpha: 1 };
-    if (h.length === 8) return { color: `#${h.slice(0, 6)}`, alpha: Number.parseInt(h.slice(6), 16) / 255 };
-  }
-  m = /^rgba?\(([^)]*)\)$/.exec(t);
-  if (m) {
-    const parts = m[1].split(/[\s,/]+/).filter(Boolean);
-    const ch = parts.slice(0, 3).map((p) => (p.endsWith("%") ? (Number.parseFloat(p) * 255) / 100 : Number.parseFloat(p)));
-    const a = parts[3] === undefined ? 1 : parts[3].endsWith("%") ? Number.parseFloat(parts[3]) / 100 : Number.parseFloat(parts[3]);
-    if (ch.every(Number.isFinite) && Number.isFinite(a)) return { color: `#${ch.map(hex2).join("")}`, alpha: a };
-  }
-  return { color: s, alpha: 1 };
+  return hexColor(t) ?? rgbColor(t) ?? { color: s, alpha: 1 };
 }
 
 interface Stop {
@@ -103,16 +112,43 @@ export interface FontParts {
   style: string;
 }
 
+const FONT_WORD = /^(?:italic|oblique|normal|bold|bolder|lighter|small-caps|\d{1,4})$/i;
+const FONT_SIZE = /^([\d.]+)px(?:\/\S+)?$/i;
+
+/** Style and weight words, then the size, then the family list, as in a canvas font. */
 export function parseFont(font: string): FontParts {
-  const m = /^\s*((?:(?:italic|oblique|normal|bold|bolder|lighter|small-caps|\d{1,4})\s+)*)([\d.]+)px(?:\/\S+)?\s+(.+)$/i.exec(font);
-  if (!m) return { family: "sans-serif", size: 10, weight: "400", style: "normal" };
-  const words = m[1].trim().split(/\s+/).filter(Boolean);
-  const weight = words.find((w) => /^\d+$/.test(w)) ?? (words.includes("bold") ? "700" : "400");
-  const style = words.includes("italic") || words.includes("oblique") ? "italic" : "normal";
-  return { family: m[3].trim(), size: Number.parseFloat(m[2]), weight, style };
+  const t = font.trim();
+  const words: string[] = [];
+  for (const token of t.matchAll(/\S+/g)) {
+    if (FONT_WORD.test(token[0])) {
+      words.push(token[0]);
+      continue;
+    }
+    const size = FONT_SIZE.exec(token[0]);
+    const family = t.slice(token.index + token[0].length).trim();
+    if (!size || !family) break;
+    const weight = words.find((w) => /^\d+$/.test(w)) ?? (words.includes("bold") ? "700" : "400");
+    const style = words.includes("italic") || words.includes("oblique") ? "italic" : "normal";
+    return { family, size: Number.parseFloat(size[1]), weight, style };
+  }
+  return { family: "sans-serif", size: 10, weight: "400", style: "normal" };
 }
 
 type Image = CanvasImageSource;
+
+/** Top-left, top-right, bottom-right and bottom-left radii from the one to four values roundRect takes. */
+function corners(list: number[]): number[] {
+  if (list.length >= 4) return list;
+  if (list.length === 3) return [list[0], list[1], list[2], list[1]];
+  if (list.length === 2) return [list[0], list[1], list[0], list[1]];
+  const r = list[0] ?? 0;
+  return [r, r, r, r];
+}
+
+function textAnchor(align: CanvasTextAlign): string {
+  if (align === "center") return "middle";
+  return align === "right" || align === "end" ? "end" : "start";
+}
 
 export interface SvgImage {
   id: string;
@@ -322,7 +358,8 @@ export class SvgContext {
     this.ellipse(x, y, r, r, 0, a0, a1, ccw);
   }
 
-  ellipse(x: number, y: number, rx: number, ry: number, rot: number, a0: number, a1: number, ccw = false) {
+  ellipse(...args: Parameters<CanvasRenderingContext2D["ellipse"]>) {
+    const [x, y, rx, ry, rot, a0, a1, ccw = false] = args;
     const tau = Math.PI * 2;
     let sweep = a1 - a0;
     if (!ccw && sweep >= tau) sweep = tau;
@@ -361,8 +398,7 @@ export class SvgContext {
 
   roundRect(x: number, y: number, w: number, h: number, radii: number | DOMPointInit | (number | DOMPointInit)[] = 0) {
     const list = (Array.isArray(radii) ? radii : [radii]).map((r) => (typeof r === "number" ? r : (r.x ?? 0)));
-    const [tl, tr, br, bl] =
-      list.length >= 4 ? list : list.length === 3 ? [list[0], list[1], list[2], list[1]] : list.length === 2 ? [list[0], list[1], list[0], list[1]] : [list[0] ?? 0, list[0] ?? 0, list[0] ?? 0, list[0] ?? 0];
+    const [tl, tr, br, bl] = corners(list);
     const aw = Math.abs(w);
     const ah = Math.abs(h);
     const f = Math.min(1, aw / (tl + tr || 1), aw / (bl + br || 1), ah / (tl + bl || 1), ah / (tr + br || 1));
@@ -392,7 +428,8 @@ export class SvgContext {
     const stops = p.stops
       .map((st) => {
         const c = parseColor(st.color);
-        return `<stop offset="${n3(st.offset)}" stop-color="${esc(c.color)}"${c.alpha < 1 ? ` stop-opacity="${n3(c.alpha)}"` : ""}/>`;
+        const opacity = c.alpha < 1 ? ` stop-opacity="${n3(c.alpha)}"` : "";
+        return `<stop offset="${n3(st.offset)}" stop-color="${esc(c.color)}"${opacity}/>`;
       })
       .join("");
     const c = p.coords.map(n3);
@@ -498,7 +535,9 @@ export class SvgContext {
     Object.assign(this, saved);
   }
 
-  clearRect() {}
+  clearRect() {
+    // An SVG has no pixels to clear: what is drawn stays drawn.
+  }
 
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient {
     return new Gradient("linear", [x0, y0, x1, y1]) as unknown as CanvasGradient;
@@ -519,12 +558,10 @@ export class SvgContext {
     const s = this.s;
     const f = parseFont(s.font);
     const family = this.family(f.family);
-    let used = this.fonts.get(s.font);
-    if (!used) this.fonts.set(s.font, (used = new Set()));
-    for (const ch of text) used.add(ch);
+    this.useFont(s.font, text);
     const p = this.paint(mode === "fill" ? s.fillStyle : s.strokeStyle, s.globalAlpha, s.m);
     if (p.opacity <= 0) return;
-    const anchor = s.textAlign === "center" ? "middle" : s.textAlign === "right" || s.textAlign === "end" ? "end" : "start";
+    const anchor = textAnchor(s.textAlign);
     const yb = y + this.text.shift(s.font, s.textBaseline);
     const m = s.m;
     const plain = m[1] === 0 && m[2] === 0 && m[0] > 0 && Math.abs(m[0] - m[3]) < 1e-9;
@@ -535,14 +572,21 @@ export class SvgContext {
     if (f.style !== "normal") attrs.push(`font-style="${f.style}"`);
     if (anchor !== "start") attrs.push(`text-anchor="${anchor}"`);
     if (!plain) attrs.push(`transform="${matrix(m)}"`);
-    if (mode === "fill") {
-      attrs.push(`fill="${esc(p.value)}"`);
-      if (p.opacity < 1) attrs.push(`fill-opacity="${n3(p.opacity)}"`);
-    } else {
-      attrs.push(`fill="none" stroke="${esc(p.value)}" stroke-width="${n3(s.lineWidth * (plain ? m[0] : 1))}" stroke-linejoin="${s.lineJoin}"`);
-      if (p.opacity < 1) attrs.push(`stroke-opacity="${n3(p.opacity)}"`);
-    }
+    attrs.push(...this.textPaint(mode, p, plain ? m[0] : 1));
     this.push(`<text ${attrs.join(" ")} xml:space="preserve"${this.shadow()}>${esc(text)}</text>`);
+  }
+
+  private useFont(font: string, text: string) {
+    const used = this.fonts.get(font) ?? new Set<string>();
+    this.fonts.set(font, used);
+    for (const ch of text) used.add(ch);
+  }
+
+  private textPaint(mode: "fill" | "stroke", p: { value: string; opacity: number }, scale: number): string[] {
+    if (mode === "fill") return [`fill="${esc(p.value)}"`, ...(p.opacity < 1 ? [`fill-opacity="${n3(p.opacity)}"`] : [])];
+    const s = this.s;
+    const stroke = `fill="none" stroke="${esc(p.value)}" stroke-width="${n3(s.lineWidth * scale)}" stroke-linejoin="${s.lineJoin}"`;
+    return [stroke, ...(p.opacity < 1 ? [`stroke-opacity="${n3(p.opacity)}"`] : [])];
   }
 
   fillText(text: string, x: number, y: number) {

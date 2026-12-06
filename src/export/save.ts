@@ -8,7 +8,7 @@ const MAX_NAME = 120;
 
 /** A file name from a title: no path separators or characters Windows and macOS refuse, never empty. */
 export function fileName(title: string, ext: FileKind): string {
-  const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, MAX_NAME).trim();
+  const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").replace(/^[.\s]+|(?<![.\s])[.\s]+$/g, "").slice(0, MAX_NAME).trim();
   return `${base || "Pizarra"}.${ext}`;
 }
 
