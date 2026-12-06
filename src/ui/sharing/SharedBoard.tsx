@@ -85,6 +85,7 @@ export function SharedBoard({ api, view, onView, onFeed, onZoom, onToast, boardR
     v.setOverlay(overlayRef.current);
     v.setLive(client);
     v.setMode("view");
+    v.fit(false);
     v.setAssets(assets);
     boardRef.current = v;
     setBoard(v);

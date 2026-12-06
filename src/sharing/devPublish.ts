@@ -14,7 +14,6 @@ export async function devPublish(input: PublishInput): Promise<ShareDetail> {
   const connections: UploadConnection[] = input.connectionIds.map((id) => {
     const c = all.find((x) => x.id === id);
     if (!c) throw new ShareError(0, "connection_missing", `La conexión ${id} ya no existe en este equipo.`);
-    if (c.type === "MAPBOX") throw new ShareError(0, "connection_type_not_publishable", "Las conexiones de Mapbox no se publican con la pizarra.", { connectionId: id });
     if (c.credentialRef && !refs.has(c.credentialRef)) throw new ShareError(0, "credential_not_listed", `La credencial de «${c.name}» no está en la lista confirmada.`);
     const connection: UploadConnection["connection"] = { name: c.name, type: c.type, isActive: c.isActive, ...(c.description ? { description: c.description } : {}), ...(c.credentialRef ? { credentialRef: c.credentialRef } : {}) };
     if (c.type === "POSTGREST" || c.type === "BIGQUERY") connection.target = c.target;
