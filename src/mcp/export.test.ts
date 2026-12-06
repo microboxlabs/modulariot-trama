@@ -105,7 +105,7 @@ describe("story_get and story_export", () => {
     const { d } = setup();
     const bad = (story: unknown) => call(d, "story_export", { format: "page", story });
     expect(err(await bad({ title: "", sections: [] }))).toMatchObject({ code: "invalid_story", message: expect.stringContaining("title") });
-    expect(err(await bad({ title: "T", sections: [{ kind: "chart", heading: "H" }] })).message).toContain("sections.0.kind");
+    expect(err(await bad({ title: "T", sections: [{ kind: "chart", heading: "H" }] })).message).toContain("story.sections.0.kind");
     expect(err(await bad({ title: "T", sections: [{ kind: "text", heading: "H", figures: [{ nodes: ["v1", "nope"] }] }] })).message).toContain("story.sections.0.figures.0.nodes.1");
     expect(err(await bad({ title: "T", sections: [{ kind: "text", heading: "H", figures: [{ nodes: ["q1"] }] }] })).message).toContain("query node");
     expect(err(await call(d, "story_export", { format: "pdf", story: { title: "T", sections: [] } })).code).toBe("invalid_arguments");

@@ -387,7 +387,10 @@ export class AgentDispatcher {
     const format = args.format;
     if (format !== "slides" && format !== "page" && format !== "report") throw new ToolError(fail("invalid_arguments", "format must be \"slides\", \"page\" or \"report\"."));
     const parsed = parseStory(args.story);
-    if ("error" in parsed) throw new ToolError(fail("invalid_story", `story is not valid: ${parsed.error}.`));
+    if ("error" in parsed) {
+      const fields = parsed.error.split("; ").map((e) => (e.startsWith("story") ? e : `story.${e}`));
+      throw new ToolError(fail("invalid_story", `The story is not valid: ${fields.join("; ")}.`));
+    }
     const story: Story = parsed.story;
     story.sections.forEach((s, i) => s.figures?.forEach((f, j) => nodeList(doc, f.nodes, `story.sections.${i}.figures.${j}.nodes`)));
     const { src, problems } = await this.source(doc);
