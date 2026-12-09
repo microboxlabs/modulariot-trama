@@ -535,7 +535,8 @@ pub fn run_hook(event: &str, log: Option<&str>) -> i32 {
     let _ = std::io::stdin().read_to_string(&mut raw);
     let input: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
     let summary = summarise_hook(event, &input, if event == "Stop" { final_text(&input) } else { None });
-    if let Some(log) = log {
+    // Sessions started by 0.1.0 pass the log in TRAMA_SESSION_LOG and outlive the update.
+    if let Some(log) = log.map(std::ffi::OsString::from).or_else(|| std::env::var_os("TRAMA_SESSION_LOG")) {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
             let _ = writeln!(f, "{summary}");
         }
