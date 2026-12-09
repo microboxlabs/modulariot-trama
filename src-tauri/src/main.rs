@@ -5,7 +5,10 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("mcp") => std::process::exit(trama_lib::mcp::bridge::run()),
         Some("statusline") => std::process::exit(trama_lib::sessions::run_status_line()),
-        Some("hook") => std::process::exit(trama_lib::sessions::run_hook(args.get(2).map(String::as_str).unwrap_or(""))),
+        Some("hook") => std::process::exit(trama_lib::sessions::run_hook(
+            args.get(2).map(String::as_str).unwrap_or(""),
+            args.get(3).map(String::as_str),
+        )),
         _ => {}
     }
     trama_lib::run()

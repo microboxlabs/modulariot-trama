@@ -134,27 +134,36 @@ pub fn session_dir(project_id: &str) -> Result<PathBuf, String> {
 /// Claude Code settings for a Trama session: allow Trama's MCP tools and report events
 /// through hooks. Lives in Trama's app data, never in the project.
 pub fn claude_settings(exe: &Path, log: &Path) -> Value {
-    let cmd = |event: &str| {
-        format!(
-            "TRAMA_SESSION_LOG={} {} hook {event}",
-            shell_quote(&log.to_string_lossy()),
-            shell_quote(&exe.to_string_lossy())
-        )
-    };
+    let exe = exe.to_string_lossy();
     let mut hooks = serde_json::Map::new();
     for event in HOOK_EVENTS {
-        let mut entry = json!({ "hooks": [{ "type": "command", "command": cmd(event), "timeout": 5 }] });
+        // `args` makes Claude Code start the program without a shell, which on Windows is Git Bash or PowerShell.
+        let hook = json!({ "type": "command", "command": exe, "args": ["hook", event, log.to_string_lossy()], "timeout": 5 });
+        let mut entry = json!({ "hooks": [hook] });
         if event == "PreToolUse" || event == "PostToolUse" {
             entry["matcher"] = json!("*");
         }
         hooks.insert(event.into(), json!([entry]));
     }
-    let status = format!("{} statusline", shell_quote(&exe.to_string_lossy()));
-    json!({
+    let mut settings = json!({
         "permissions": { "allow": ["mcp__trama"], "ask": ["mcp__trama__board_delete"] },
         "hooks": hooks,
-        "statusLine": { "type": "command", "command": status },
-    })
+    });
+    if let Some(command) = status_line_command(&exe, cfg!(windows)) {
+        settings["statusLine"] = json!({ "type": "command", "command": command });
+    }
+    settings
+}
+
+/// The status line has no `args` form. On Windows the string must mean the same in Git Bash and in PowerShell:
+/// forward slashes and no quotes. A path that needs quotes gets no status line.
+fn status_line_command(exe: &str, windows: bool) -> Option<String> {
+    if !windows {
+        return Some(format!("{} statusline", shell_quote(exe)));
+    }
+    let path = exe.replace('\\', "/");
+    let plain = path.chars().all(|c| c.is_alphanumeric() || "/:._-".contains(c));
+    plain.then(|| format!("{path} statusline"))
 }
 
 pub fn mcp_config(exe: &Path) -> Value {
@@ -525,13 +534,13 @@ pub fn run_status_line() -> i32 {
     0
 }
 
-/// `trama hook <event>`: never fails and never prints, so it cannot disturb the agent.
-pub fn run_hook(event: &str) -> i32 {
+/// `trama hook <event> <log>`: never fails and never prints, so it cannot disturb the agent.
+pub fn run_hook(event: &str, log: Option<&str>) -> i32 {
     let mut raw = String::new();
     let _ = std::io::stdin().read_to_string(&mut raw);
     let input: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
     let summary = summarise_hook(event, &input, if event == "Stop" { final_text(&input) } else { None });
-    if let Some(log) = std::env::var_os("TRAMA_SESSION_LOG") {
+    if let Some(log) = log {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
             let _ = writeln!(f, "{summary}");
         }
@@ -583,11 +592,20 @@ mod tests {
         assert_eq!(s["permissions"]["allow"], json!(["mcp__trama"]));
         assert_eq!(s["permissions"]["ask"], json!(["mcp__trama__board_delete"]));
         for e in HOOK_EVENTS {
-            let cmd = s["hooks"][e][0]["hooks"][0]["command"].as_str().unwrap();
-            assert!(cmd.ends_with(&format!("'/Apps/Trama/trama' hook {e}")), "{cmd}");
+            let hook = &s["hooks"][e][0]["hooks"][0];
+            assert_eq!(hook["command"], "/Apps/Trama/trama");
+            assert_eq!(hook["args"], json!(["hook", e, "/data/events.jsonl"]));
         }
         assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "*");
-        assert_eq!(s["statusLine"]["command"], "'/Apps/Trama/trama' statusline");
+        assert!(!s.to_string().contains("TRAMA_SESSION_LOG"));
+    }
+
+    #[test]
+    fn status_line_command_is_valid_in_each_platform_shell() {
+        assert_eq!(status_line_command("/Apps/My Trama/trama", false).unwrap(), "'/Apps/My Trama/trama' statusline");
+        let windows = status_line_command(r"C:\Users\ana\AppData\Local\Trama\trama.exe", true).unwrap();
+        assert_eq!(windows, "C:/Users/ana/AppData/Local/Trama/trama.exe statusline");
+        assert_eq!(status_line_command(r"C:\Users\Ana Soto\AppData\Local\Trama\trama.exe", true), None);
     }
 
     #[test]
