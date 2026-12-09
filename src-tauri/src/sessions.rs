@@ -134,27 +134,41 @@ pub fn session_dir(project_id: &str) -> Result<PathBuf, String> {
 /// Claude Code settings for a Trama session: allow Trama's MCP tools and report events
 /// through hooks. Lives in Trama's app data, never in the project.
 pub fn claude_settings(exe: &Path, log: &Path) -> Value {
-    let cmd = |event: &str| {
-        format!(
-            "TRAMA_SESSION_LOG={} {} hook {event}",
-            shell_quote(&log.to_string_lossy()),
-            shell_quote(&exe.to_string_lossy())
-        )
-    };
+    let exe = exe.to_string_lossy();
+    let log = log.to_string_lossy();
     let mut hooks = serde_json::Map::new();
     for event in HOOK_EVENTS {
-        let mut entry = json!({ "hooks": [{ "type": "command", "command": cmd(event), "timeout": 5 }] });
+        let mut entry = json!({ "hooks": [hook_command(&exe, event, &log, cfg!(windows))] });
         if event == "PreToolUse" || event == "PostToolUse" {
             entry["matcher"] = json!("*");
         }
         hooks.insert(event.into(), json!([entry]));
     }
-    let status = format!("{} statusline", shell_quote(&exe.to_string_lossy()));
-    json!({
+    let mut settings = json!({
         "permissions": { "allow": ["mcp__trama"], "ask": ["mcp__trama__board_delete"] },
         "hooks": hooks,
-        "statusLine": { "type": "command", "command": status },
-    })
+    });
+    if let Some(command) = status_line_command(&exe, cfg!(windows)) {
+        settings["statusLine"] = json!({ "type": "command", "command": command });
+    }
+    settings
+}
+
+/// On Windows `args` makes Claude Code (2.1.139 or later) start the program with no shell, which there is Git Bash
+/// or PowerShell. Elsewhere the shell form runs on every Claude Code version.
+fn hook_command(exe: &str, event: &str, log: &str, windows: bool) -> Value {
+    if windows {
+        json!({ "type": "command", "command": exe, "args": ["hook", event, log], "timeout": 5 })
+    } else {
+        let command = format!("{} hook {event} {}", shell_quote(exe), shell_quote(log));
+        json!({ "type": "command", "command": command, "timeout": 5 })
+    }
+}
+
+/// No status line on Windows: it has no `args` form, so without Git Bash Claude Code runs it in PowerShell,
+/// and endpoint protection (Sophos Lockdown) kills Claude Code for starting PowerShell under a WebView app.
+fn status_line_command(exe: &str, windows: bool) -> Option<String> {
+    (!windows).then(|| format!("{} statusline", shell_quote(exe)))
 }
 
 pub fn mcp_config(exe: &Path) -> Value {
@@ -525,13 +539,14 @@ pub fn run_status_line() -> i32 {
     0
 }
 
-/// `trama hook <event>`: never fails and never prints, so it cannot disturb the agent.
-pub fn run_hook(event: &str) -> i32 {
+/// `trama hook <event> <log>`: never fails and never prints, so it cannot disturb the agent.
+pub fn run_hook(event: &str, log: Option<&str>) -> i32 {
     let mut raw = String::new();
     let _ = std::io::stdin().read_to_string(&mut raw);
     let input: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
     let summary = summarise_hook(event, &input, if event == "Stop" { final_text(&input) } else { None });
-    if let Some(log) = std::env::var_os("TRAMA_SESSION_LOG") {
+    // Sessions started by 0.1.0 pass the log in TRAMA_SESSION_LOG and outlive the update.
+    if let Some(log) = log.map(std::ffi::OsString::from).or_else(|| std::env::var_os("TRAMA_SESSION_LOG")) {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
             let _ = writeln!(f, "{summary}");
         }
@@ -583,11 +598,22 @@ mod tests {
         assert_eq!(s["permissions"]["allow"], json!(["mcp__trama"]));
         assert_eq!(s["permissions"]["ask"], json!(["mcp__trama__board_delete"]));
         for e in HOOK_EVENTS {
-            let cmd = s["hooks"][e][0]["hooks"][0]["command"].as_str().unwrap();
-            assert!(cmd.ends_with(&format!("'/Apps/Trama/trama' hook {e}")), "{cmd}");
+            assert_eq!(s["hooks"][e][0]["hooks"][0], hook_command("/Apps/Trama/trama", e, "/data/events.jsonl", cfg!(windows)));
         }
+        let unix = hook_command("/Apps/My Trama/trama", "Stop", "/data/events.jsonl", false);
+        assert_eq!(unix["command"], "'/Apps/My Trama/trama' hook Stop '/data/events.jsonl'");
+        assert!(unix.get("args").is_none());
+        let windows = hook_command(r"C:\Trama\trama.exe", "Stop", r"C:\data\events.jsonl", true);
+        assert_eq!(windows["command"], r"C:\Trama\trama.exe");
+        assert_eq!(windows["args"], json!(["hook", "Stop", r"C:\data\events.jsonl"]));
         assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "*");
-        assert_eq!(s["statusLine"]["command"], "'/Apps/Trama/trama' statusline");
+        assert!(!s.to_string().contains("TRAMA_SESSION_LOG"));
+    }
+
+    #[test]
+    fn windows_sessions_have_no_status_line() {
+        assert_eq!(status_line_command("/Apps/My Trama/trama", false).unwrap(), "'/Apps/My Trama/trama' statusline");
+        assert_eq!(status_line_command(r"C:\Users\ana\AppData\Local\Trama\trama.exe", true), None);
     }
 
     #[test]
