@@ -135,11 +135,10 @@ pub fn session_dir(project_id: &str) -> Result<PathBuf, String> {
 /// through hooks. Lives in Trama's app data, never in the project.
 pub fn claude_settings(exe: &Path, log: &Path) -> Value {
     let exe = exe.to_string_lossy();
+    let log = log.to_string_lossy();
     let mut hooks = serde_json::Map::new();
     for event in HOOK_EVENTS {
-        // `args` makes Claude Code start the program without a shell, which on Windows is Git Bash or PowerShell.
-        let hook = json!({ "type": "command", "command": exe, "args": ["hook", event, log.to_string_lossy()], "timeout": 5 });
-        let mut entry = json!({ "hooks": [hook] });
+        let mut entry = json!({ "hooks": [hook_command(&exe, event, &log, cfg!(windows))] });
         if event == "PreToolUse" || event == "PostToolUse" {
             entry["matcher"] = json!("*");
         }
@@ -153,6 +152,17 @@ pub fn claude_settings(exe: &Path, log: &Path) -> Value {
         settings["statusLine"] = json!({ "type": "command", "command": command });
     }
     settings
+}
+
+/// On Windows `args` makes Claude Code (2.1.139 or later) start the program with no shell, which there is Git Bash
+/// or PowerShell. Elsewhere the shell form runs on every Claude Code version.
+fn hook_command(exe: &str, event: &str, log: &str, windows: bool) -> Value {
+    if windows {
+        json!({ "type": "command", "command": exe, "args": ["hook", event, log], "timeout": 5 })
+    } else {
+        let command = format!("{} hook {event} {}", shell_quote(exe), shell_quote(log));
+        json!({ "type": "command", "command": command, "timeout": 5 })
+    }
 }
 
 /// No status line on Windows: it has no `args` form, so without Git Bash Claude Code runs it in PowerShell,
@@ -588,10 +598,14 @@ mod tests {
         assert_eq!(s["permissions"]["allow"], json!(["mcp__trama"]));
         assert_eq!(s["permissions"]["ask"], json!(["mcp__trama__board_delete"]));
         for e in HOOK_EVENTS {
-            let hook = &s["hooks"][e][0]["hooks"][0];
-            assert_eq!(hook["command"], "/Apps/Trama/trama");
-            assert_eq!(hook["args"], json!(["hook", e, "/data/events.jsonl"]));
+            assert_eq!(s["hooks"][e][0]["hooks"][0], hook_command("/Apps/Trama/trama", e, "/data/events.jsonl", cfg!(windows)));
         }
+        let unix = hook_command("/Apps/My Trama/trama", "Stop", "/data/events.jsonl", false);
+        assert_eq!(unix["command"], "'/Apps/My Trama/trama' hook Stop '/data/events.jsonl'");
+        assert!(unix.get("args").is_none());
+        let windows = hook_command(r"C:\Trama\trama.exe", "Stop", r"C:\data\events.jsonl", true);
+        assert_eq!(windows["command"], r"C:\Trama\trama.exe");
+        assert_eq!(windows["args"], json!(["hook", "Stop", r"C:\data\events.jsonl"]));
         assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "*");
         assert!(!s.to_string().contains("TRAMA_SESSION_LOG"));
     }
