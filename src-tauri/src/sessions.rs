@@ -155,15 +155,10 @@ pub fn claude_settings(exe: &Path, log: &Path) -> Value {
     settings
 }
 
-/// The status line has no `args` form. On Windows the string must mean the same in Git Bash and in PowerShell:
-/// forward slashes and no quotes. A path that needs quotes gets no status line.
+/// No status line on Windows: it has no `args` form, so without Git Bash Claude Code runs it in PowerShell,
+/// and endpoint protection (Sophos Lockdown) kills Claude Code for starting PowerShell under a WebView app.
 fn status_line_command(exe: &str, windows: bool) -> Option<String> {
-    if !windows {
-        return Some(format!("{} statusline", shell_quote(exe)));
-    }
-    let path = exe.replace('\\', "/");
-    let plain = path.chars().all(|c| c.is_alphanumeric() || "/:._-".contains(c));
-    plain.then(|| format!("{path} statusline"))
+    (!windows).then(|| format!("{} statusline", shell_quote(exe)))
 }
 
 pub fn mcp_config(exe: &Path) -> Value {
@@ -601,11 +596,9 @@ mod tests {
     }
 
     #[test]
-    fn status_line_command_is_valid_in_each_platform_shell() {
+    fn windows_sessions_have_no_status_line() {
         assert_eq!(status_line_command("/Apps/My Trama/trama", false).unwrap(), "'/Apps/My Trama/trama' statusline");
-        let windows = status_line_command(r"C:\Users\ana\AppData\Local\Trama\trama.exe", true).unwrap();
-        assert_eq!(windows, "C:/Users/ana/AppData/Local/Trama/trama.exe statusline");
-        assert_eq!(status_line_command(r"C:\Users\Ana Soto\AppData\Local\Trama\trama.exe", true), None);
+        assert_eq!(status_line_command(r"C:\Users\ana\AppData\Local\Trama\trama.exe", true), None);
     }
 
     #[test]
