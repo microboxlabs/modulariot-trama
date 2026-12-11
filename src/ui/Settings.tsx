@@ -10,9 +10,10 @@ import { PlanScreen, type PlanScreenProps } from "./PlanScreen";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
 import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
-import { platformConfigured } from "../platform/config";
 import { setUsageEnabled, usageEnabled } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
+import { usageStatsConfigured } from "../telemetry/telemetry";
+import { openExternal } from "./external";
 
 export type SettingsSection = "cuenta" | "plan" | "ia" | "conexiones" | "apariencia" | "acerca";
 
@@ -66,7 +67,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connec
       <section className="settings-body" aria-label={title}>
         {section !== "conexiones" && <h2>{title}</h2>}
         {section === "cuenta" && <AccountSection auth={auth} />}
-        {section === "cuenta" && platformConfigured() && <UsageSwitch />}
+        {section === "cuenta" && usageStatsConfigured() && <UsageSwitch />}
         {section === "plan" && plan && <PlanScreen {...plan} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
         {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} target={connection} />}
@@ -135,6 +136,8 @@ function AccountSection({ auth }: { auth: Auth }) {
   );
 }
 
+const TELEMETRY_PAGE = "https://trama.modulariot.com/telemetria.html";
+
 function UsageSwitch() {
   const [on, setOn] = useState(() => usageEnabled(browserStorage));
   return (
@@ -145,7 +148,13 @@ function UsageSwitch() {
       }} />
       <span>
         {"Compartir estadísticas de uso"}
-        <span className="usage-switch-hint">Envía solo cantidades, como el número de pizarras y de nodos; nunca su contenido.</span>
+        <span className="usage-switch-hint">
+          Envía cantidades y eventos de uso, como que se probó una conexión o se publicó una pizarra; nunca su contenido.{" "}
+          <a href={TELEMETRY_PAGE} onClick={(e) => {
+            e.preventDefault();
+            openExternal(TELEMETRY_PAGE);
+          }}>Qué se envía</a>
+        </span>
       </span>
     </label>
   );
