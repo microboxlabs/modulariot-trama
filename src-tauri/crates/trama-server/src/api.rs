@@ -61,7 +61,7 @@ async fn verified(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
 }
 
 /// The organisation the request names in `X-Trama-Organization`.
-fn organization(headers: &HeaderMap) -> ApiResult<Option<String>> {
+pub(crate) fn organization(headers: &HeaderMap) -> ApiResult<Option<String>> {
     let Some(v) = headers.get(crate::tenancy::ORGANIZATION_HEADER) else { return Ok(None) };
     let text = v.to_str().map_err(|_| ApiError::invalid("La organización no es válida."))?.trim();
     Ok((!text.is_empty()).then(|| text.to_string()))

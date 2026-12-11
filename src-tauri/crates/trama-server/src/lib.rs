@@ -20,6 +20,7 @@ pub mod mail;
 pub mod platform;
 pub mod publish;
 pub mod readings;
+pub mod telemetry;
 pub mod tenancy;
 pub mod viewer;
 
@@ -70,6 +71,7 @@ pub struct App {
     /// Data requests per share.
     pub pushes: DefaultKeyedRateLimiter<String>,
     pub beta: DefaultKeyedRateLimiter<String>,
+    pub telemetry: DefaultKeyedRateLimiter<String>,
     pub mailer: Option<Mailer>,
     pub shutdown: watch::Receiver<bool>,
 }
@@ -152,6 +154,7 @@ impl App {
         let mailer = Mailer::from_config(&config)?;
         Ok(Arc::new(Self {
             beta: RateLimiter::keyed(Quota::per_hour(NonZeroU32::new(beta::PER_HOUR).unwrap_or(NonZeroU32::MIN))),
+            telemetry: RateLimiter::keyed(Quota::per_hour(NonZeroU32::new(telemetry::PER_HOUR).unwrap_or(NonZeroU32::MIN))),
             mailer,
             writes: RateLimiter::keyed(Quota::per_minute(per_minute)),
             lookups: RateLimiter::keyed(Quota::per_minute(lookups)),
@@ -251,7 +254,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/view/{id}/assets/{name}", get(api::view_asset))
         .route("/api/view/{id}/ticket", post(api::ticket))
         .route("/api/view/{id}/events", get(api::events))
-        .route("/api/view/{id}/lookup", post(api::lookup));
+        .route("/api/view/{id}/lookup", post(api::lookup))
+        .route("/api/telemetry", post(telemetry::receive).layer(DefaultBodyLimit::max(telemetry::MAX_BODY_BYTES)));
     if app.dev.is_some() {
         api = api.route("/dev/token", post(api::dev_token));
     }
