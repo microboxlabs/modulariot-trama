@@ -199,14 +199,16 @@ export class LiveClient {
     private readonly transport: LiveTransport,
     private readonly loadConnections: () => Promise<Connection[]>,
     private readonly remote: boolean,
+    private onRows: ((connectionType: string) => void) | undefined,
   ) {}
 
   /**
    * A client listening to the transport's updates, page visibility, and window focus to reload the connections.
    * `remote`: a shared board whose queries run on the sharing server, keyed by query id, with no statement here.
+   * `onRows`: called once, the first time a run on one of this computer's connections returns rows.
    */
-  static create(transport: LiveTransport, loadConnections: () => Promise<Connection[]>, { remote = false } = {}): LiveClient {
-    const client = new LiveClient(transport, loadConnections, remote);
+  static create(transport: LiveTransport, loadConnections: () => Promise<Connection[]>, { remote = false, onRows }: { remote?: boolean; onRows?: (connectionType: string) => void } = {}): LiveClient {
+    const client = new LiveClient(transport, loadConnections, remote, onRows);
     void transport.listen((u) => client.apply(u)).then((off) => (client.off = off));
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", client.onPage);
     if (typeof window !== "undefined") window.addEventListener("focus", client.onFocus);
@@ -337,8 +339,20 @@ export class LiveClient {
   private apply(u: LiveUpdate) {
     const prev = this.states.get(u.key);
     if (!prev && !this.wanted().has(u.key)) return;
-    this.states.set(u.key, { ...u, reading: u.reading ?? prev?.reading });
+    const reading = u.reading ?? prev?.reading;
+    this.states.set(u.key, { ...u, reading });
+    this.reportRows(u, reading);
     this.changed();
+  }
+
+  private reportRows(u: LiveUpdate, reading = u.reading) {
+    if (!this.onRows || this.remote || u.origin !== "live" || !reading?.rows.length) return;
+    const id = this.wanted().get(u.key)?.connectionId;
+    const type = this.known?.find((c) => c.id === id)?.type;
+    if (!type) return;
+    const report = this.onRows;
+    this.onRows = undefined;
+    report(type);
   }
 
   /** A run's first event can arrive before the answer to watch; that newer state stays and takes the rows. */
@@ -347,6 +361,7 @@ export class LiveClient {
     if (!cur) return this.apply(u);
     if (cur.reading || !u.reading) return;
     this.states.set(u.key, { ...cur, reading: u.reading, readingAt: cur.readingAt ?? u.readingAt, origin: cur.origin === "none" ? u.origin : cur.origin });
+    this.reportRows(u);
     this.changed();
   }
 

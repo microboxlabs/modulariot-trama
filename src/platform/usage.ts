@@ -149,6 +149,7 @@ export async function reportUsage(input: ReportInput): Promise<boolean> {
   sentThisStart = true;
   try {
     const { boards, extras, viewKinds } = await input.collect(since);
+    if (!usageEnabled(input.store)) return false;
     const payload: UsagePayload = {
       installation,
       appVersion: appVersionOf(input.appVersion),

@@ -2,6 +2,7 @@
 import type { Assets } from "../board/assets";
 import type { BoardDoc } from "../board/document";
 import { isDesktop } from "../storage/storage";
+import { track } from "../telemetry/telemetry";
 import { ShareError } from "./api";
 import type { GeneralAccess, Invitees, PublishRequest, ShareDetail } from "./contract";
 import type { PublishPlan } from "./plan";
@@ -66,7 +67,7 @@ export async function runPublish(o: RunOptions): Promise<ShareDetail> {
   await o.plan.images.reduce<Promise<void>>((prev, name) => prev.then(async () => api.putAsset(name, await o.assets.files.read(o.board.id, name))), Promise.resolve());
   const first = !o.shareId;
   const invites = first && o.invites && (o.invites.emails.length || o.invites.teams.length) ? o.invites : null;
-  return send({
+  const detail = await send({
     server: api.base,
     token,
     organization: o.sharing.organization(),
@@ -79,4 +80,6 @@ export async function runPublish(o: RunOptions): Promise<ShareDetail> {
     invites,
     data: fitData(await o.data().catch(() => ({}))),
   });
+  track("board_published");
+  return detail;
 }

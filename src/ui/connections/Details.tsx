@@ -5,6 +5,13 @@ import { ago, eventLine, poolLine, problemLine, problemText, SESSION_LABEL, STAG
 import { Operations } from "../Operations";
 import { message } from "./CredentialForm";
 import { CopyIcon, KindMark, OriginBadge, ServiceMark, StatusIcon, type StatusTone } from "./marks";
+import { connectionKind, track } from "../../telemetry/telemetry";
+
+/** Records a connection test that could run; the result stays here. */
+export function trackTest(type: string, t: ConnectionTest): ConnectionTest {
+  if (t.testable) track("connection_tested", { kind: connectionKind(type), ok: t.success });
+  return t;
+}
 
 /** Runs a test with the status icon's pulse, then a check or a shake. */
 export function useTest(run: () => Promise<ConnectionTest>, onDone: () => void) {
@@ -133,7 +140,7 @@ export function ConnectionDetail({
     setVersion((v) => v + 1);
     onChanged();
   }, [onChanged]);
-  const test = useTest(() => localServer().testConnection(c.id), bump);
+  const test = useTest(() => localServer().testConnection(c.id).then((t) => trackTest(c.type, t)), bump);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const type = typeOf(c.type);

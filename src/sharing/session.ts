@@ -106,7 +106,11 @@ export class Sharing {
   }
 
   /** Makes `slug` the active organisation; lists, the dialog and `me` follow. */
+  /** Runs before the active organisation changes. */
+  beforeSwitch: (() => void) | undefined;
+
   async switchOrganization(slug: string): Promise<void> {
+    if (slug !== this.organizations.get().active) this.beforeSwitch?.();
     if (!this.organizations.select(slug)) return;
     this.touch();
     await this.load();

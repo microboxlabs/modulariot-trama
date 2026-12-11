@@ -7,6 +7,7 @@ import { LiveMark, type LiveMarkHandle } from "./onboarding/LiveMark";
 import { MOTION, motionVars } from "./onboarding/motion";
 import { InstallHint } from "./AiSettings";
 import { promptFor } from "./Composer";
+import { usageStatsConfigured } from "../telemetry/telemetry";
 
 export function useReducedMotion() {
   const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -430,6 +431,7 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
           <button className="link ob-later" onClick={onDismiss}>
             Ahora no
           </button>
+          {usageStatsConfigured() && <p className="ob-note">Trama envía estadísticas de uso sin contenido. Puedes apagarlas en Configuración.</p>}
         </div>
       </div>
     </div>

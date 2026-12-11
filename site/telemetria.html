@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Qué envía Trama</title>
+    <meta name="description" content="Las estadísticas de uso que envía la app Trama, lo que nunca envía y cómo apagarlas." />
+    <meta name="theme-color" content="#0f1d30" />
+    <link rel="canonical" href="https://trama.modulariot.com/telemetria.html" />
+    <link rel="icon" href="/site/icon.svg" type="image/svg+xml" />
+    <meta property="og:title" content="Qué envía Trama" />
+    <meta property="og:image" content="https://trama.modulariot.com/site/og.jpg" />
+    <link rel="stylesheet" href="./site.css" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body class="day">
+    <a class="skip" href="#content">Ir al contenido</a>
+
+    <header class="night canvas dl-head">
+      <!-- part:nav -->
+      <div class="wrap">
+        <h1 class="dl-title">Qué envía Trama</h1>
+        <p class="lead">Durante la beta, la app envía estadísticas de uso para saber qué partes se usan y dónde falla. Están encendidas por omisión y puedes apagarlas.</p>
+      </div>
+    </header>
+
+    <main id="content">
+      <section class="section day canvas dl-section">
+        <div class="wrap policy">
+          <h2>Eventos</h2>
+          <p>Cada evento lleva su nombre, la hora y, en algunos casos, un dato de una lista fija. También lleva un identificador al azar de la instalación, la versión de la app y el sistema operativo. Si iniciaste sesión, lleva tu identificador de cuenta y el de tu organización, no tu correo.</p>
+          <div class="compare-scroll">
+            <table class="files">
+              <thead>
+                <tr><th scope="col">Evento</th><th scope="col">Cuándo</th><th scope="col">Dato</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Primera apertura</td><td>La primera vez que se abre la app en el equipo</td><td>Ninguno</td></tr>
+                <tr><td>App abierta</td><td>Cada vez que se abre la app</td><td>Ninguno</td></tr>
+                <tr><td>Inicio de sesión</td><td>Al iniciar sesión</td><td>El medio: Google, Microsoft, GitHub, código por correo u otro</td></tr>
+                <tr><td>Inicio de sesión fallido</td><td>Cuando el inicio de sesión no se completa</td><td>Ninguno</td></tr>
+                <tr><td>Conexión probada</td><td>Al usar «Probar» en una conexión</td><td>El tipo de conexión, como PostgreSQL o BigQuery, y si la prueba resultó</td></tr>
+                <tr><td>Primeras filas</td><td>La primera vez que una consulta trae filas en el equipo</td><td>El tipo de conexión</td></tr>
+                <tr><td>Pizarra publicada</td><td>Al publicar una pizarra</td><td>Ninguno</td></tr>
+                <tr><td>Pizarra exportada</td><td>Al exportar</td><td>El formato: PNG, SVG, presentación, página web o informe PDF</td></tr>
+                <tr><td>Error de la app</td><td>Cuando la app tiene un error interno</td><td>Solo si fue una excepción o una promesa rechazada; sin mensaje</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2>Cantidades diarias</h2>
+          <p>Si iniciaste sesión, una vez al día la app envía a tu organización en ModularIoT cantidades sobre tus pizarras: número de pizarras, de pizarras con consultas, de nodos de consulta, de vistas por tipo y de notas, de pizarras compartidas, de sesiones con un agente de IA, y el intervalo de actualización más corto.</p>
+
+          <h2>Lo que nunca se envía</h2>
+          <ul>
+            <li>El texto de las consultas y sus resultados: filas, valores, tablas, columnas y esquemas.</li>
+            <li>Títulos de pizarras, notas y conversaciones con el agente.</li>
+            <li>Datos de las conexiones: servidores, bases de datos, usuarios y credenciales.</li>
+            <li>Rutas de archivos, correos, mensajes de error y trazas.</li>
+            <li>Tu dirección IP: el servidor no la guarda.</li>
+          </ul>
+
+          <h2>Cómo apagarlas</h2>
+          <p>En Trama, abre <b>Configuración › Cuenta</b> y apaga <b>Compartir estadísticas de uso</b>. Desde ese momento la app no envía eventos ni cantidades y descarta los que tenía pendientes.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- part:footer -->
+  </body>
+</html>

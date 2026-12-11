@@ -473,6 +473,27 @@ Requests are stored in `sharing.db`, table `beta_requests`, without the client a
 
 A mail that Resend does not accept adds one to `attempts`. Every 5 minutes the server sends again the missing mails of rows with fewer than 5 attempts, including rows stored while mail was off.
 
+## Telemetry
+
+Product events from the desktop app, sent while its usage statistics switch is on. Always routed. Not part of the sharing contract snapshot; `src/telemetry/events.snapshot.json` mirrors the event list.
+
+| Method and path | Auth | Success |
+| --- | --- | --- |
+| `POST /api/telemetry` | optional session | `202 {"status":"received"}`. Body `{"installation","appVersion","platform","events":[{"name","at","props"?}]}`. |
+
+| Rule | Value |
+| --- | --- |
+| `installation` | `^[A-Za-z0-9-]{8,64}$` |
+| `appVersion` | `^[A-Za-z0-9.+-]{1,32}$` |
+| `platform` | `macos`, `windows` or `linux` |
+| `events` | At most 50; body at most 16 KiB |
+| Event | Dropped without an error when its name, a property or a value is not in the list (`telemetry::EVENTS`), a property is missing, `at` is not RFC 3339, or `at` is more than 7 days old or more than 1 day ahead |
+| Token | Valid: the row keeps the subject and the organisation (`X-Trama-Organization` in platform mode). Absent or invalid: anonymous. Never the email. |
+| Errors | `400 invalid_request` for the batch fields or more than 50 events; `413 body_too_large`; `429 rate_limited` |
+| Rate | 60 requests per hour per client address, besides `TRAMA_RATE_PER_IP` |
+
+Events are stored in `sharing.db`, table `telemetry_events`, one row per event, without the client address.
+
 ## Platform changes required
 
 The platform API covers membership, teams and members for a regular member. These changes remove calls or close gaps. None exists today.

@@ -1,0 +1,57 @@
+{
+  "first_open": {},
+  "app_opened": {},
+  "signed_in": {
+    "provider": [
+      "google",
+      "microsoft",
+      "github",
+      "passwordless",
+      "other"
+    ]
+  },
+  "sign_in_failed": {},
+  "connection_tested": {
+    "kind": [
+      "POSTGREST",
+      "POSTGRESQL",
+      "MYSQL",
+      "MARIADB",
+      "SQLITE",
+      "BIGQUERY",
+      "MAPBOX",
+      "MODULARIOT",
+      "other"
+    ],
+    "ok": "boolean"
+  },
+  "first_rows": {
+    "kind": [
+      "POSTGREST",
+      "POSTGRESQL",
+      "MYSQL",
+      "MARIADB",
+      "SQLITE",
+      "BIGQUERY",
+      "MAPBOX",
+      "MODULARIOT",
+      "other"
+    ]
+  },
+  "board_published": {},
+  "board_exported": {
+    "format": [
+      "png",
+      "svg",
+      "slides",
+      "page",
+      "report"
+    ]
+  },
+  "app_error": {
+    "source": [
+      "exception",
+      "rejection"
+    ]
+  }
+}

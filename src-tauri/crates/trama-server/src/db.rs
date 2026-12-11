@@ -154,6 +154,20 @@ CREATE TABLE IF NOT EXISTS beta_requests (
   confirmed_at TEXT,
   attempts     INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS telemetry_events (
+  id           INTEGER PRIMARY KEY,
+  received_at  TEXT NOT NULL,
+  at           TEXT NOT NULL,
+  installation TEXT NOT NULL,
+  subject      TEXT,
+  organization TEXT,
+  app_version  TEXT NOT NULL,
+  platform     TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  props        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS telemetry_by_name ON telemetry_events (name, at);
+CREATE INDEX IF NOT EXISTS telemetry_by_installation ON telemetry_events (installation, at);
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +195,36 @@ fn beta_request(row: &Row) -> rusqlite::Result<BetaRequest> {
         confirmed_at: row.get(6)?,
         attempts: row.get(7)?,
     })
+}
+
+/// One validated event of `POST /api/telemetry`; `props` is its JSON object.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelemetryRow {
+    pub at: String,
+    pub name: String,
+    pub props: String,
+}
+
+/// Who sent a batch of events: the installation, and the person only when the token was valid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelemetrySource<'a> {
+    pub received_at: &'a str,
+    pub installation: &'a str,
+    pub subject: Option<&'a str>,
+    pub organization: Option<&'a str>,
+    pub app_version: &'a str,
+    pub platform: &'a str,
+}
+
+/// A stored event, for tests and reports.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredTelemetry {
+    pub installation: String,
+    pub subject: Option<String>,
+    pub organization: Option<String>,
+    pub app_version: String,
+    pub platform: String,
+    pub row: TelemetryRow,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -692,6 +736,38 @@ impl Db {
             params![email, notified, confirmed, failed, at],
         )?;
         Ok(())
+    }
+
+    pub fn add_telemetry(&self, from: &TelemetrySource, rows: &[TelemetryRow]) -> rusqlite::Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO telemetry_events (received_at, at, installation, subject, organization, app_version, platform, name, props) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?;
+            for r in rows {
+                stmt.execute(params![from.received_at, r.at, from.installation, from.subject, from.organization, from.app_version, from.platform, r.name, r.props])?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn telemetry(&self) -> rusqlite::Result<Vec<StoredTelemetry>> {
+        let db = self.db();
+        let mut stmt = db.prepare("SELECT installation, subject, organization, app_version, platform, at, name, props FROM telemetry_events ORDER BY id")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(StoredTelemetry {
+                    installation: r.get(0)?,
+                    subject: r.get(1)?,
+                    organization: r.get(2)?,
+                    app_version: r.get(3)?,
+                    platform: r.get(4)?,
+                    row: TelemetryRow { at: r.get(5)?, name: r.get(6)?, props: r.get(7)? },
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 }
 

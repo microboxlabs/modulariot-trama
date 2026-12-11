@@ -263,8 +263,8 @@ button:focus-visible, input:focus-visible { outline: 0; box-shadow: 0 0 0 3px va
 .access-wide { height: 36px; }
 .access-pending { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 16px 0 0; font-size: 13px; color: var(--muted); }
 .access-legal { margin: 24px 0 0; font-size: 12px; line-height: 1.5; text-align: center; color: var(--muted); }
-.access-legal a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--lineStrong); }
-.access-legal a:hover { text-decoration-color: currentColor; }
+.access-legal a, .usage-switch-hint a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--lineStrong); }
+.access-legal a:hover, .usage-switch-hint a:hover { text-decoration-color: currentColor; }
 .splash-body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .splash-body .ob-mark { margin-bottom: 8px; border-radius: 22.5%; box-shadow: 0 0 0 1px var(--line), 0 10px 32px color-mix(in srgb, var(--shadow) 80%, transparent); animation: ob-pop 640ms var(--ob-spring, var(--ease-out)) both; }
 .splash-title { margin: 0; font-size: 40px; font-weight: 700; letter-spacing: -0.02em; color: var(--brandInk); animation: rise-up var(--slow) var(--ease-out) 120ms both; }
@@ -555,6 +555,7 @@ kbd {
 .ob-try-buttons { display: flex; align-items: center; gap: 8px; }
 .ob-try-buttons .primary { height: 38px; padding: 0 18px; font-size: 13.5px; }
 .ob-later { color: var(--faint); }
+.ob-note { margin: 4px 0 0; color: var(--faint); font-size: 12px; }
 @media (max-width: 1100px) { .ob-map { grid-template-columns: 1fr; gap: 18px; } .ob-links { display: none; } .ob-trama { justify-self: center; } }
 
 @keyframes rise-up { from { opacity: 0; transform: translateY(10px); } }

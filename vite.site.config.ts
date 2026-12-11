@@ -48,7 +48,7 @@ export default defineConfig({
   clearScreen: false,
   // The platform API the payment and account pages call.
   define: { __PLATFORM_API__: JSON.stringify(platformApi.origin + trimTrailingSlashes(platformApi.pathname)), __OIDC__: JSON.stringify(oidc()) },
-  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/download.html"), at("./site/payment.html"), at("./site/account.html")] } },
+  build: { outDir: at("./dist-site"), emptyOutDir: true, assetsDir: "site/assets", rolldownOptions: { input: [at("./site/index.html"), at("./site/download.html"), at("./site/payment.html"), at("./site/account.html"), at("./site/telemetria.html")] } },
   server: {
     port: 1440,
     strictPort: true,

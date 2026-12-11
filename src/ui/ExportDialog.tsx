@@ -8,6 +8,7 @@ import { BASE_DPI, pictureSize, pngScale, type Quality } from "../export/render"
 import { chooseFolder, fileName, numbered, revealFile, saveFile, saveInFolder } from "../export/save";
 import { inOrder } from "../export/sequence";
 import { storyHtml, storyPdf, type StoryFormat } from "../story/export";
+import { track } from "../telemetry/telemetry";
 import { boardStory, planBoardOf } from "../story/transform";
 import type { LiveClient } from "../live/client";
 import type { Project } from "../projects/projects";
@@ -223,7 +224,10 @@ export function ExportDialog({ start, view, folder, live, folderBoards, onClose 
   const run = async () => {
     if (done) return true;
     const result = scope.kind === "folder" ? await exportFolder(scope.folder) : await exportOne();
-    if (result) setDone(result);
+    if (result) {
+      if (result.saved.length > 0 || result.printed) track("board_exported", { format });
+      setDone(result);
+    }
     return false;
   };
 
