@@ -450,7 +450,10 @@ function Workspace({
     () => Sharing.fromEnv(auth.accessToken, { organizations: platform ? () => listOrganizations(platform) : undefined, renew: auth.refused, unverified: auth.markUnverified }),
     [auth.accessToken, auth.refused, auth.markUnverified, platform],
   );
-  useEffect(() => setTelemetrySession({ organization: () => sharing.organization() }), [sharing]);
+  useEffect(() => {
+    setTelemetrySession({ organization: () => sharing.organization() });
+    sharing.beforeSwitch = () => void telemetry.flush();
+  }, [sharing]);
   const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
   const account = signedIn ? accountOf(auth.baseUrl, signedIn) : null;
   const organizationHint = signedIn?.organization ?? null;

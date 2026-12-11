@@ -195,7 +195,7 @@ export function useAuth() {
           else await refreshStore.clear();
           await accept({ baseUrl: mode.config.issuer, accessToken: tokens.idToken }, true);
         }
-        track("signed_in", { provider: (connection && providerOfConnection(connection, connection)) || "other" });
+        if (token.current) track("signed_in", { provider: (connection && providerOfConnection(connection, connection)) || "other" });
       } catch (e) {
         failSignIn(e);
       } finally {
@@ -236,7 +236,7 @@ export function useAuth() {
       track("sign_in_failed");
       throw e;
     }
-    track("signed_in", { provider: "passwordless" });
+    if (token.current) track("signed_in", { provider: "passwordless" });
   }, [oidcConfigOrThrow, settle]);
 
   /** The platform answered that the e-mail is not confirmed: same screen as an unconfirmed ID token. */

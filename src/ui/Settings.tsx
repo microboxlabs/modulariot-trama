@@ -12,7 +12,7 @@ import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
 import { setUsageEnabled, usageEnabled } from "../platform/usage";
 import { browserStorage } from "../sharing/organizations";
-import { usageStatsConfigured } from "../telemetry/telemetry";
+import { telemetry, usageStatsConfigured } from "../telemetry/telemetry";
 import { openExternal } from "./external";
 
 export type SettingsSection = "cuenta" | "plan" | "ia" | "conexiones" | "apariencia" | "acerca";
@@ -144,6 +144,7 @@ function UsageSwitch() {
     <label className="usage-switch">
       <input type="checkbox" role="switch" checked={on} onChange={(e) => {
         setUsageEnabled(browserStorage, e.target.checked);
+        if (!e.target.checked) telemetry.clear();
         setOn(e.target.checked);
       }} />
       <span>

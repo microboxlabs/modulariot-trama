@@ -104,6 +104,10 @@ export class Telemetry {
     await this.send(batch, keepalive).catch(() => {});
   }
 
+  clear() {
+    this.queue = [];
+  }
+
   pending(): number {
     return this.queue.length;
   }

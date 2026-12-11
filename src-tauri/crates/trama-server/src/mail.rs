@@ -162,6 +162,7 @@ pub fn spawn_retries(app: Arc<App>, mut shutdown: watch::Receiver<bool>) {
                 _ = shutdown.wait_for(|stop| *stop) => return,
             }
             app.beta.retain_recent();
+            app.telemetry.retain_recent();
             retry(&app).await;
         }
     });

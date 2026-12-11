@@ -225,7 +225,7 @@ export function ExportDialog({ start, view, folder, live, folderBoards, onClose 
     if (done) return true;
     const result = scope.kind === "folder" ? await exportFolder(scope.folder) : await exportOne();
     if (result) {
-      track("board_exported", { format });
+      if (result.saved.length > 0 || result.printed) track("board_exported", { format });
       setDone(result);
     }
     return false;

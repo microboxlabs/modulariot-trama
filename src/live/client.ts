@@ -339,13 +339,14 @@ export class LiveClient {
   private apply(u: LiveUpdate) {
     const prev = this.states.get(u.key);
     if (!prev && !this.wanted().has(u.key)) return;
-    this.states.set(u.key, { ...u, reading: u.reading ?? prev?.reading });
-    this.reportRows(u);
+    const reading = u.reading ?? prev?.reading;
+    this.states.set(u.key, { ...u, reading });
+    this.reportRows(u, reading);
     this.changed();
   }
 
-  private reportRows(u: LiveUpdate) {
-    if (!this.onRows || this.remote || u.origin !== "live" || !u.reading?.rows.length) return;
+  private reportRows(u: LiveUpdate, reading = u.reading) {
+    if (!this.onRows || this.remote || u.origin !== "live" || !reading?.rows.length) return;
     const id = this.wanted().get(u.key)?.connectionId;
     const type = this.known?.find((c) => c.id === id)?.type;
     if (!type) return;
