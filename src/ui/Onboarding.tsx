@@ -431,7 +431,7 @@ export function Onboarding({ apps, activity, board, pending, onDismiss, onWithou
           <button className="link ob-later" onClick={onDismiss}>
             Ahora no
           </button>
-          {usageStatsConfigured() && <p className="ob-note">Trama envía estadísticas de uso sin contenido. Puedes apagarlas en Ajustes.</p>}
+          {usageStatsConfigured() && <p className="ob-note">Trama envía estadísticas de uso sin contenido. Puedes apagarlas en Configuración.</p>}
         </div>
       </div>
     </div>
