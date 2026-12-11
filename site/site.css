@@ -1324,6 +1324,28 @@ html:not(.js) .enterprise {
   margin-top: 18px;
 }
 
+/* Telemetry page */
+
+.policy {
+  max-width: 80ch;
+}
+
+.policy h2 + p,
+.policy h2 + ul,
+.policy p + .compare-scroll {
+  margin-top: 14px;
+}
+
+.policy .compare-scroll + h2,
+.policy p + h2,
+.policy ul + h2 {
+  margin-top: clamp(40px, 5vw, 64px);
+}
+
+.policy ul {
+  padding-left: 1.2em;
+}
+
 /* Logos of what Trama connects to */
 
 .fit-lists {
