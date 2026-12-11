@@ -84,6 +84,24 @@ describe("LiveClient", () => {
     expect(live.version).toBe(4);
   });
 
+  it("reports the connection type once, the first time a live run returns rows", async () => {
+    const f = fake();
+    const onRows = vi.fn();
+    const live = LiveClient.create(f.transport, async () => [{ id: "c", type: "MYSQL" }] as Connection[], { onRows });
+    const doc = board();
+    live.setDoc(doc);
+    await vi.advanceTimersByTimeAsync(200);
+    const key = queryKey(doc.queries.q1);
+    const at = new Date().toISOString();
+    const reading = (n: number) => ({ columns: ["v"], rows: Array.from({ length: n }, (_, v) => ({ v })), at, rowCount: n, truncated: false });
+    f.push({ key, status: "vivo", paused: false, everySeconds: 10, origin: "cache", reading: reading(1) });
+    f.push({ key, status: "vivo", paused: false, everySeconds: 10, origin: "live", reading: reading(0) });
+    expect(onRows).not.toHaveBeenCalled();
+    f.push({ key, status: "vivo", paused: false, everySeconds: 10, origin: "live", reading: reading(2) });
+    f.push({ key, status: "vivo", paused: false, everySeconds: 10, origin: "live", reading: reading(3) });
+    expect(onRows.mock.calls).toEqual([["MYSQL"]]);
+  });
+
   it("keeps a run's first event that came before the answer to watch, and takes the cached rows from that answer", async () => {
     const doc = board();
     const key = queryKey(doc.queries.q1);

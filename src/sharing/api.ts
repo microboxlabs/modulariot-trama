@@ -48,11 +48,13 @@ export interface SharingApi {
   /** The detail lookup of map node `node` for its unit `key`. */
   lookup(id: string, node: string, key: string, signal?: AbortSignal): Promise<{ columns: string[]; row: Record<string, unknown> | null; at: string }>;
   devToken(who: { sub: string; email?: string; name?: string; tenant?: string }): Promise<{ accessToken: string; expiresIn: number }>;
+  /** `keepalive`: the request may outlive the page, for a batch sent while the window closes. */
+  telemetry(batch: unknown, keepalive?: boolean): Promise<void>;
 }
 
 export function sharingApi(base: string, token: TokenSource, fetcher: typeof fetch = (...a) => fetch(...a), organization: () => string | null = () => null): SharingApi {
   const root = trimTrailingSlashes(base);
-  const call = async (method: string, path: string, init: { body?: unknown; raw?: Blob; auth?: boolean; signal?: AbortSignal } = {}): Promise<Response> => {
+  const call = async (method: string, path: string, init: { body?: unknown; raw?: Blob; auth?: boolean; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<Response> => {
     const headers: Record<string, string> = {};
     const t = init.auth === false ? null : token();
     if (t) headers.authorization = `Bearer ${t}`;
@@ -66,7 +68,7 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
     }
     let res: Response;
     try {
-      res = await fetcher(root + path, { method, headers, body, credentials: "omit", redirect: "error", signal: init.signal });
+      res = await fetcher(root + path, { method, headers, body, credentials: "omit", redirect: "error", signal: init.signal, keepalive: init.keepalive });
     } catch (e) {
       if (init.signal?.aborted) throw e;
       throw new ShareError(0, "unreachable", UNREACHABLE);
@@ -114,6 +116,9 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
     eventsUrl: (id, ticket) => `${root}/api/view/${serverId(id)}/events?ticket=${serverId(ticket)}`,
     lookup: async (id, node, key, signal) => (await call("POST", `/api/view/${serverId(id)}/lookup`, { body: { node, key }, signal })).json(),
     devToken: async (who) => (await call("POST", "/dev/token", { body: who, auth: false })).json(),
+    telemetry: async (batch, keepalive) => {
+      await call("POST", "/api/telemetry", { body: batch, keepalive });
+    },
   };
 }
 

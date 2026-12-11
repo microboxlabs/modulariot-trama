@@ -79,6 +79,7 @@ import { ReleaseNotes } from "./ReleaseNotes";
 import { UpdatePrompt } from "./Updates";
 import { desktopBackend, Updater } from "../update/updater";
 import { SEEN_VERSION, shouldShowAfterUpdate } from "../releases/notes";
+import { connectionKind, setTelemetrySession, telemetry } from "../telemetry/telemetry";
 
 const noSubscribe = () => () => {};
 const updater = new Updater(desktopBackend());
@@ -123,6 +124,7 @@ const sessionExpired = () => <p className="shared-muted">Tu sesión venció. Ini
 
 export function App() {
   const auth = useAuth();
+  useEffect(() => setTelemetrySession({ token: auth.accessToken }), [auth.accessToken]);
   const [hadSession, setHadSession] = useState(() => readLocal(HAD_SESSION) === "1");
   const [started, setStarted] = useState(false);
   const signedIn = auth.state.status === "signedIn";
@@ -448,6 +450,7 @@ function Workspace({
     () => Sharing.fromEnv(auth.accessToken, { organizations: platform ? () => listOrganizations(platform) : undefined, renew: auth.refused, unverified: auth.markUnverified }),
     [auth.accessToken, auth.refused, auth.markUnverified, platform],
   );
+  useEffect(() => setTelemetrySession({ organization: () => sharing.organization() }), [sharing]);
   const signedIn = auth.state.status === "signedIn" ? auth.state.identity : null;
   const account = signedIn ? accountOf(auth.baseUrl, signedIn) : null;
   const organizationHint = signedIn?.organization ?? null;
@@ -647,7 +650,10 @@ function Workspace({
     viewRef.current?.flyToNodes([id]);
   }, []);
   const visibleBoard = doc?.id;
-  const live = useMemo(() => LiveClient.create(createTransport(desktop), () => localServer().listConnections()), [desktop]);
+  const live = useMemo(
+    () => LiveClient.create(createTransport(desktop), () => localServer().listConnections(), desktop ? { onRows: (type) => telemetry.firstRows(connectionKind(type)) } : {}),
+    [desktop],
+  );
   useEffect(() => () => live.dispose(), [live]);
   const accessToken = auth.accessToken;
   useEffect(() => {

@@ -16,6 +16,8 @@ import {
 import { AuthFailure, codeSignIn, formConfig, needsVerification, startEmailCode, UNREACHABLE } from "./auth0";
 import { oidcConfig, renewAt, type OidcConfig, type Tokens } from "./oidc";
 import { afterRefusal, forgetIdentity, lastIdentity, NOT_ACCEPTED, rememberIdentity, renewWith, retryWhileOffline } from "./renewal";
+import { track } from "../telemetry/telemetry";
+import { providerOf as providerOfConnection } from "../ui/ProviderLogo";
 
 export type AuthMode = { kind: "handoff"; config: AuthConfig } | { kind: "oidc"; config: OidcConfig };
 
@@ -140,6 +142,11 @@ export function useAuth() {
     else setState({ status: "signedOut", note: e instanceof Error ? e.message : String(e) });
   };
 
+  const failSignIn = (e: unknown) => {
+    if (!(e instanceof DOMException && e.name === "AbortError")) track("sign_in_failed");
+    fail(e);
+  };
+
   useEffect(() => {
     const restore = async () => {
       if (mode?.kind === "handoff" && !isDesktop() && location.pathname === BROWSER_CALLBACK_PATH) {
@@ -182,14 +189,15 @@ export function useAuth() {
       try {
         if (mode.kind === "handoff") {
           await accept(await desktopLogin(mode.config, ctl.signal), true);
-          return;
+        } else {
+          const tokens = await desktopOidcLogin(mode.config, ctl.signal, connection);
+          if (tokens.refreshToken) await refreshStore.write(tokens.refreshToken);
+          else await refreshStore.clear();
+          await accept({ baseUrl: mode.config.issuer, accessToken: tokens.idToken }, true);
         }
-        const tokens = await desktopOidcLogin(mode.config, ctl.signal, connection);
-        if (tokens.refreshToken) await refreshStore.write(tokens.refreshToken);
-        else await refreshStore.clear();
-        await accept({ baseUrl: mode.config.issuer, accessToken: tokens.idToken }, true);
+        track("signed_in", { provider: (connection && providerOfConnection(connection, connection)) || "other" });
       } catch (e) {
-        fail(e);
+        failSignIn(e);
       } finally {
         pending.current = null;
       }
@@ -221,8 +229,14 @@ export function useAuth() {
 
   const withCode = useCallback(async (email: string, code: string) => {
     const config = oidcConfigOrThrow();
-    const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure(UNREACHABLE); });
-    await settle(await codeSignIn(as, config, email, code, fetcher));
+    try {
+      const { as, fetcher } = await providerOf(config).catch(() => { throw new AuthFailure(UNREACHABLE); });
+      await settle(await codeSignIn(as, config, email, code, fetcher));
+    } catch (e) {
+      track("sign_in_failed");
+      throw e;
+    }
+    track("signed_in", { provider: "passwordless" });
   }, [oidcConfigOrThrow, settle]);
 
   /** The platform answered that the e-mail is not confirmed: same screen as an unconfirmed ID token. */

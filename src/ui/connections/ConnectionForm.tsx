@@ -17,6 +17,7 @@ import { testLine } from "../../connections/format";
 import { mapboxTokenProblem } from "../../connections/mapbox";
 import { CredentialFields, credentialFrom, message, type Fields } from "./CredentialForm";
 import { Gallery, kindItems } from "./Gallery";
+import { trackTest } from "./Details";
 import { KindMark, ServiceMark, StatusIcon } from "./marks";
 
 type CredPick = { mode: "use"; ref: string } | { mode: "new" } | { mode: "none" };
@@ -218,7 +219,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
     setTest(null);
     localServer()
       .testDraft({ ...built.draft, name: built.draft.name || type.label }, built.credential)
-      .then(setTest, (e) => setError(message(e)))
+      .then((t) => setTest(trackTest(type.id, t)), (e) => setError(message(e)))
       .finally(() => setTesting(false));
   };
 
