@@ -2,7 +2,7 @@ import { bin } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
-import { bucketLabel, dateTime, num, periodLabel, periodOf } from "./format";
+import { bucketLabel, dateTime, num, periodLabel, periodOf, sig } from "./format";
 import { Glide } from "./marks";
 import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
 import { decimalsIn, keyText } from "./rows";
@@ -298,10 +298,11 @@ function dotLayer(c: Ctx, m: MarkOf<"dot" | "tick">): { shapes: Shape[]; phrase:
   const shapes = points.map((p): Shape => {
     if (m.type === "tick") return { kind: "tick", x: p.x, y: p.y, color: p.key, tip: p.tip };
     const v = size ? (toNumber(p.row[size]) ?? 0) : 0;
-    const tip = size ? { ...p.tip, lines: [...p.tip.lines, { label: size, value: num(v, decimalsIn(c.rows, size)) }] } : p.tip;
+    const tip = size && size !== m.y && size !== m.x ? { ...p.tip, lines: [...p.tip.lines, { label: size, value: num(v, decimalsIn(c.rows, size)) }] } : p.tip;
     return { kind: "dot", x: p.x, y: p.y, size: v, color: p.key, tip };
   });
-  return { shapes, phrase: `${num(points.length)} ${m.type === "dot" ? "puntos" : "marcas"} de ${m.y} según ${m.x}` };
+  const [value, along] = c.y.type === "band" ? [m.x, m.y] : [m.y, m.x];
+  return { shapes, phrase: `${num(points.length)} ${m.type === "dot" ? "puntos" : "marcas"} de ${value} según ${along}` };
 }
 
 function byKey(points: Point[]): Map<string | null, Point[]> {
@@ -396,7 +397,7 @@ function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string } {
     case "text":
       return textLayer(c, m);
     case "rule":
-      return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${num((m.x ?? m.y)!, 2)}${m.label ? ` («${m.label}»)` : ""}` };
+      return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${sig((m.x ?? m.y)!)}${m.label ? ` («${m.label}»)` : ""}` };
   }
 }
 

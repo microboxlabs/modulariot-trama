@@ -68,8 +68,8 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
             {m.type === "rule" ? (
               <>
                 <select aria-label="Dirección" value={m.x === null ? "y" : "x"} onChange={(e) => set(i, { ...m, x: e.target.value === "x" ? (m.y ?? 0) : null, y: e.target.value === "y" ? (m.x ?? 0) : null })}>
-                  <option value="y">Horizontal en</option>
-                  <option value="x">Vertical en</option>
+                  <option value="y">Horizontal</option>
+                  <option value="x">Vertical</option>
                 </select>
                 <input aria-label="Valor" inputMode="decimal" defaultValue={m.x ?? m.y ?? 0} onBlur={(e) => {
                   const v = Number(e.target.value);
@@ -82,7 +82,7 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                 <ColumnSelect label="Eje horizontal" value={m.x} columns={columns} onChange={(v) => v && set(i, { ...m, x: v })} />
                 {m.type === "bins" ? (
                   <select aria-label="Tramos" value={m.count} onChange={(e) => set(i, { ...m, count: e.target.value as typeof m.count })}>
-                    <option value="auto">Tramos automáticos</option>
+                    <option value="auto">Automáticos</option>
                     <option value="10">Cerca de 10</option>
                     <option value="20">Cerca de 20</option>
                     <option value="40">Cerca de 40</option>

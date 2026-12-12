@@ -17,6 +17,11 @@ const TIME = timeFormatLocale({
 const fixed = new Map<number, (n: number) => string>();
 
 /** 1.234,5 with `decimals` places. */
+const rounded = NUM.format(",.4~r");
+
+/** A number at four significant digits, without trailing zeros. */
+export const sig = (v: number): string => rounded(v);
+
 export function num(v: number, decimals = 0): string {
   let f = fixed.get(decimals);
   if (!f) {

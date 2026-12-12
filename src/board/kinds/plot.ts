@@ -3,7 +3,7 @@ import { THEME } from "../../theme";
 import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, namesRoom, plotBox, timeAxis, titleRoom, type Box, type Side } from "./axes";
 import { withAlpha } from "./color";
 import { cornerNote, farTitle, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
-import { num } from "./format";
+import { sig } from "./format";
 import { detail } from "./marks";
 import { updatePlot, type PlotAxis, type PlotModel, type Shape, type TipData } from "./plot.data";
 import { MARK_LABEL, spec, type PlotSpec } from "./plot.schema";
@@ -259,7 +259,7 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   return glidingX || glidingY;
 }
 
-const rangeOf = (name: string, a: PlotAxis) => (a.type === "linear" ? `; eje ${name} de ${num(a.glide.tlo, 2)} a ${num(a.glide.thi, 2)}` : "");
+const rangeOf = (name: string, a: PlotAxis) => (a.type === "linear" ? `; eje ${name} de ${sig(a.glide.tlo)} a ${sig(a.glide.thi)}` : "");
 
 export const kind: LiveKind<PlotSpec, PlotModel> = {
   id: "plot",
