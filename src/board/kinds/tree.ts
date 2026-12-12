@@ -5,9 +5,10 @@ import type { Tip, TipLine } from "./draw";
 import { num, pct, withUnit } from "./format";
 import { keyText } from "./rows";
 
-export const SEP = "›";
+/** Joins the names of a path; a control character, so no name holds it. */
+export const SEP = "\u001f";
 
-/** One node of a hierarchy of names: a group or a leaf, keyed by its path of names joined with "›". */
+/** One node of a hierarchy of names: a group or a leaf, keyed by its path of names joined with SEP. */
 export interface Datum {
   name: string;
   path: string;
@@ -46,23 +47,47 @@ export function leavesOf(rows: readonly Row[], columns: readonly (string | null)
   return out;
 }
 
-/** Keeps the largest leaves up to `cap`; the rest of each group becomes one "Otros" leaf. */
+/** The groups a leaf is in, outermost first: "" for the whole tree, then each prefix of its path. */
+const groupsOf = (levels: string[]) => levels.map((_, i) => levels.slice(0, i).join(SEP));
+
+/** How many of `sorted` are kept, and the groups of those that hold more than one leaf: each may get an "Otros" leaf. */
+function keptOf(sorted: Leaf[], cap: number): { keep: number; held: Set<string> } {
+  const size = new Map<string, number>();
+  for (const l of sorted) for (const g of groupsOf(l.levels)) size.set(g, (size.get(g) ?? 0) + 1);
+  const held = new Set<string>();
+  let keep = 0;
+  for (const l of sorted) {
+    const fresh = groupsOf(l.levels).filter((g) => !held.has(g) && (size.get(g) ?? 0) > 1);
+    if (keep > 0 && keep + 1 + held.size + fresh.length > cap) break;
+    keep++;
+    for (const g of fresh) held.add(g);
+  }
+  return { keep, held };
+}
+
+/** The "Otros" leaf a leaf left out adds to: in its innermost group that keeps a leaf. */
+function restOf(levels: string[], held: Set<string>): string[] {
+  let n = levels.length - 1;
+  while (n > 0 && !held.has(levels.slice(0, n).join(SEP))) n--;
+  return [...levels.slice(0, n), ...Array.from({ length: levels.length - n }, () => OTHERS)];
+}
+
+/** At most `cap` leaves: the largest are kept and the rest add up in "Otros" leaves. A leaf already at that path takes the sum. */
 export function capLeaves(leaves: Map<string, Leaf>, cap: number): Leaf[] {
   const all = [...leaves.values()];
   if (all.length <= cap) return all;
-  const groups = new Set(all.map((l) => l.levels.slice(0, -1).join(SEP)));
-  const keep = Math.max(1, cap - groups.size);
-  const sorted = [...all].sort((a, b) => b.value - a.value);
-  const kept = sorted.slice(0, keep);
-  const others = new Map<string, Leaf>();
-  for (const l of sorted.slice(keep)) {
-    const group = l.levels.slice(0, -1);
-    const path = [...group, OTHERS].join(SEP);
-    const o = others.get(path) ?? { levels: [...group, OTHERS], value: 0, state: null };
-    o.value += l.value;
-    others.set(path, o);
-  }
-  return [...kept, ...others.values()];
+  const sorted = all.sort((a, b) => b.value - a.value);
+  const { keep, held } = keptOf(sorted, cap);
+  const out = new Map<string, Leaf>();
+  sorted.forEach((l, i) => {
+    const kept = i < keep;
+    const levels = kept ? l.levels : restOf(l.levels, held);
+    const path = levels.join(SEP);
+    const old = out.get(path);
+    if (old) old.value += l.value;
+    else out.set(path, { levels, value: l.value, state: kept ? l.state : null });
+  });
+  return [...out.values()];
 }
 
 /** The tree of `leaves`; `order` gets every path the first time it appears. */

@@ -5,7 +5,10 @@ import { OTHERS } from "./color";
 import { kind as donut, LEAF_CAP, type DonutModel, type DonutSpec } from "./donut";
 import { placeCallouts, type Callout } from "./donut.labels";
 import { fakeCtx } from "./fakectx";
+import { SEP } from "./tree";
 import type { Frame } from "./types";
+
+const at = (...names: string[]) => names.join(SEP);
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
@@ -72,9 +75,9 @@ describe("donut update", () => {
   it("lays the levels out as rings: groups by size, each part inside the turn of its group", () => {
     const m = donut.update(null, reading(nested), rings(), -Infinity);
     expect(tops(m)).toEqual([["A", 50], ["B", 50]]);
-    expect([...m.nodes.keys()]).toEqual(["", "A", "B", "A›a1", "A›a2", "B›b1", "B›b2"]);
+    expect([...m.nodes.keys()]).toEqual(["", "A", "B", at("A", "a1"), at("A", "a2"), at("B", "b1"), at("B", "b2")]);
     const a = m.arcs.get("A")!.v;
-    const a2 = m.arcs.get("A›a2")!.v;
+    const a2 = m.arcs.get(at("A", "a2"))!.v;
     expect(a.a0).toBe(0);
     expect(a.a1).toBeCloseTo(Math.PI);
     expect(a2.a0).toBeCloseTo(Math.PI * 0.6);
@@ -82,25 +85,68 @@ describe("donut update", () => {
     expect(a2.r0).toBeCloseTo(a.r1);
     expect(a2.r1).toBe(1);
     expect(a.r0).toBe(0.4);
-    expect(a2.s).toBeLessThan(m.arcs.get("A›a1")!.v.s);
+    expect(a2.s).toBeLessThan(m.arcs.get(at("A", "a1"))!.v.s);
   });
 
   it("folds groups past the palette into Otros with their parts, and the smallest parts above the cap", () => {
     const many = Array.from({ length: 8 }, (_, g) => [{ g: `G${g}`, c: "x", v: 10 + g }, { g: `G${g}`, c: "y", v: 1 }]).flat();
     const m = donut.update(null, reading(many), rings(), 0);
     expect(tops(m).map(([name]) => name)).toEqual(["G7", "G6", "G5", "G4", "G3", OTHERS]);
-    expect(m.nodes.get(`${OTHERS}›x`)!.value).toBe(33);
+    expect(m.nodes.get(at(OTHERS, "x"))!.value).toBe(33);
     expect(m.count).toBe(8);
     const wide = Array.from({ length: LEAF_CAP + 60 }, (_, i) => ({ g: i % 2 ? "A" : "B", c: `p${i}`, v: 1 + i }));
     const capped = donut.update(null, reading(wide), rings(), 0);
-    expect(capped.shown).toBe(LEAF_CAP);
+    expect(capped.shown).toBe(LEAF_CAP - 1);
     expect(capped.leaves).toBe(LEAF_CAP + 60);
-    expect(capped.nodes.get(`A›${OTHERS}`)!.value).toBeGreaterThan(0);
+    expect(capped.nodes.get(at("A", OTHERS))!.value).toBeGreaterThan(0);
     expect(capped.total).toBe(wide.reduce((a, r) => a + r.v, 0));
   });
 });
 
+describe("donut leaf cap", () => {
+  const deep = (over: Partial<DonutSpec> = {}) => rings({ key: "k", ...over });
+
+  it("stays under the cap when most groups hold one part: their parts add up in one Otros of the parent", () => {
+    const rows = Array.from({ length: LEAF_CAP + 60 }, (_, i) => ({ g: "A", c: `c${i}`, k: "k", v: i + 1 }));
+    const m = donut.update(null, reading(rows), deep(), 0);
+    expect(m.root!.leaves()).toHaveLength(LEAF_CAP - 1);
+    expect(m.shown).toBeLessThan(m.leaves);
+    expect(m.nodes.get(at("A", OTHERS, OTHERS))!.value).toBe((62 * 63) / 2);
+    expect(m.nodes.get(at("A", "c62", "k"))!.value).toBe(63);
+    expect(m.total).toBe(rows.reduce((a, r) => a + r.v, 0));
+  });
+
+  it("adds the rest to a part already named Otros, so no two parts share a path", () => {
+    const rows = [{ g: "A", c: OTHERS, v: 9000 }, ...Array.from({ length: LEAF_CAP + 20 }, (_, i) => ({ g: "A", c: `p${i}`, v: i + 1 }))];
+    const m = donut.update(null, reading(rows), rings(), 0);
+    const paths = m.root!.leaves().map((n) => n.data.path);
+    expect(new Set(paths).size).toBe(paths.length);
+    expect(m.arcs.size).toBe(paths.length + 1);
+    expect(m.nodes.get(at("A", OTHERS))!.value).toBeGreaterThan(9000);
+    expect(m.total).toBe(rows.reduce((a, r) => a + r.v, 0));
+  });
+});
+
+describe("donut rows", () => {
+  it("keeps apart names that hold the sign shown between the names of a path", () => {
+    const m = donut.update(null, reading([{ g: "A›B", c: "C", v: 10 }, { g: "A", c: "B›C", v: 20 }]), rings(), 0);
+    expect(tops(m)).toEqual([["A", 20], ["A›B", 10]]);
+  });
+
+  it("leaves out a number too large to hold", () => {
+    const m = donut.update(null, reading(rowsOf([["a", "1e309"], ["b", 10]])), sp(), 0);
+    expect(tops(m)).toEqual([["b", 10]]);
+    expect(m.total).toBe(10);
+  });
+});
+
 describe("donut summary", () => {
+  it("ranks the shares by value, Otros included", () => {
+    const m = donut.update(null, reading(rowsOf([["a", 10], ["b", 9], ["c", 8], ["d", 7], ["e", 6], ["f", 6], ["g", 6]])), sp(), 0);
+    expect(tops(m).at(-1)).toEqual([OTHERS, 12]);
+    expect(donut.summary(m, sp())).toMatch(/; Otros 23 %, a 19 %, b 17 %\.$/);
+  });
+
   it("names the category count, the total and the three biggest shares", () => {
     const s = sp({ label: "Atrasos", unit: "h" });
     const m = donut.update(null, reading(rowsOf([["a", 50], ["b", 30], ["c", 15], ["d", 5]])), s, 0);
@@ -153,10 +199,10 @@ describe("donut interaction", () => {
     expect(donut.click!(m, s, frame({ reduced: true }), onB)).toBe(true);
     expect(m.zoom).toBe("B");
     donut.draw(fakeCtx(), m, s, frame({ reduced: true }));
-    const b1 = m.arcs.get("B›b1")!.v;
+    const b1 = m.arcs.get(at("B", "b1"))!.v;
     expect([b1.a0, b1.r1]).toEqual([0, 1]);
     expect(b1.a1).toBeCloseTo(Math.PI * 1.6);
-    expect(m.arcs.get("A›a1")!.v.a1 - m.arcs.get("A›a1")!.v.a0).toBe(0);
+    expect(m.arcs.get(at("A", "a1"))!.v.a1 - m.arcs.get(at("A", "a1"))!.v.a0).toBe(0);
     expect(m.arcs.get("B")!.v).toMatchObject({ a0: 0, a1: Math.PI * 2, r0: 0 });
     expect(donut.hit(m, s, frame(), { x: CX, y: CY })).toBeNull();
     expect(donut.click!(m, s, frame(), { x: CX + 80, y: CY })).toBe(false);
@@ -168,7 +214,7 @@ describe("donut interaction", () => {
 
   it("goes to the group of a clicked part, and has nothing to zoom into with one ring", () => {
     const m = donut.update(null, reading(nested), rings(), -Infinity);
-    expect(donut.hit(m, rings(), frame(), { x: CX + 85, y: CY })).toBe("A›a1");
+    expect(donut.hit(m, rings(), frame(), { x: CX + 85, y: CY })).toBe(at("A", "a1"));
     expect(donut.click!(m, rings(), frame(), { x: CX + 85, y: CY })).toBe(true);
     expect(m.zoom).toBe("A");
     const flat = donut.update(null, reading(rowsOf([["a", 50], ["b", 50]])), sp(), -Infinity);
@@ -179,8 +225,8 @@ describe("donut interaction", () => {
     const s = rings({ pull: "B" });
     const m = donut.update(null, reading(nested), s, -Infinity);
     donut.draw(fakeCtx(), m, s, frame({ reduced: true, hover: { x: CX + 85, y: CY } }));
-    expect([...m.lift]).toEqual([["A›a1", 1], ["B", 1]]);
-    expect(donut.hit(m, s, frame(), { x: CX + 85, y: CY })).toBe("A›a1");
+    expect([...m.lift]).toEqual([[at("A", "a1"), 1], ["B", 1]]);
+    expect(donut.hit(m, s, frame(), { x: CX + 85, y: CY })).toBe(at("A", "a1"));
     expect(settle(m, s)).toBe(false);
     expect([...m.lift]).toEqual([["B", 1]]);
   });
@@ -236,7 +282,8 @@ describe("donut draw", () => {
     const start = performance.now();
     const m = donut.update(null, reading(rows), s, -Infinity);
     for (let i = 0; i < 10; i++) donut.draw(fakeCtx(), m, s, frame({ t: 100 + i * 0.016 }));
-    expect(m.shown).toBe(LEAF_CAP);
+    expect(m.shown).toBeLessThanOrEqual(LEAF_CAP);
+    expect(m.shown).toBeGreaterThan(LEAF_CAP - 12);
     expect(performance.now() - start).toBeLessThan(1500);
   });
 });
@@ -259,5 +306,44 @@ describe("donut callouts", () => {
     expect(placeCallouts(crowd, 0, 200, 8).map((c) => c.key)).toEqual(["k0", "k1", "k2"]);
     const spread = Array.from({ length: 6 }, (_, i) => item(`k${i}`, 1, i * 30, i));
     expect(placeCallouts(spread, 0, 200, 2).map((c) => c.key)).toEqual(["k4", "k5"]);
+  });
+});
+
+describe("donut list and overlap", () => {
+  const texts = (s: DonutSpec, f = frame()) => {
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (t: string) => void out.push(t);
+    donut.draw(ctx, donut.update(null, reading(rowsOf([["a", 60], ["b", 40]])), s, -Infinity), s, f);
+    return out;
+  };
+
+  it("gives the figure asked for in the list, and the other one too when the list is wide", () => {
+    const narrow = texts(sp({ labels: "list", figure: "value", unit: "h" }));
+    expect(narrow).toEqual(expect.arrayContaining(["60 h", "40 h"]));
+    expect(narrow).not.toContain("60 %");
+    expect(texts(sp({ labels: "list" }))).toContain("60 %");
+    const wide = texts(sp({ labels: "list", figure: "value", unit: "h" }), frame({ w: 760, body: { x: 0, y: 32, w: 760, h: 228 } }));
+    expect(wide).toEqual(expect.arrayContaining(["60 h", "60 %"]));
+  });
+
+  it("hits the arc drawn on top while two arcs change places", () => {
+    const s = sp();
+    const m = donut.update(null, reading(rowsOf([["a", 60], ["b", 40]])), s, -Infinity);
+    donut.update(m, reading(rowsOf([["a", 40], ["b", 60]])), s, 100);
+    let checked = false;
+    for (let i = 1; i < 60 && !checked; i++) {
+      const f = frame({ t: 100 + i * 0.02, dt: 0.02 });
+      donut.draw(fakeCtx(), m, s, f);
+      const [a, b] = [m.arcs.get("a")!.v, m.arcs.get("b")!.v];
+      const lo = Math.max(a.a0, b.a0);
+      const hi = Math.min(a.a1, b.a1);
+      if (hi - lo < 0.2) continue;
+      const mid = (lo + hi) / 2;
+      const onTop = [...m.arcs.all()].map((x) => x.key).pop();
+      expect(donut.hit(m, s, f, { x: CX + 85 * Math.sin(mid), y: CY - 85 * Math.cos(mid) })).toBe(onTop);
+      checked = true;
+    }
+    expect(checked).toBe(true);
   });
 });

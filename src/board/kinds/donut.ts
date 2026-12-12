@@ -143,7 +143,11 @@ function ringEdges(rings: number, hole: number): number[] {
   const weights = Array.from({ length: rings }, (_, i) => 1 + 0.6 * (rings - 1 - i));
   const sum = weights.reduce((a, w) => a + w, 0);
   const edges = [hole];
-  for (const w of weights) edges.push(edges[edges.length - 1] + ((1 - hole) * w) / sum);
+  let at = hole;
+  for (const w of weights) {
+    at += ((1 - hole) * w) / sum;
+    edges.push(at);
+  }
   edges[rings] = 1;
   return edges;
 }
@@ -295,16 +299,20 @@ function planeAt(g: Geo, p: { x: number; y: number }): { r: number; a: number } 
   return { r: Math.hypot(x, y), a: (Math.atan2(x, -y) + TAU) % TAU };
 }
 
-/** Path of the part under `p`: a row of the list or an arc where it rests, so a lifted part does not slip from under the pointer. */
+/**
+ * Path of the part under `p`: a row of the list or an arc where it rests, so a lifted part does not slip
+ * from under the pointer. Arcs overlap while they change places: the one drawn last is on top.
+ */
 function pathAt(m: DonutModel, g: Geo, p: { x: number; y: number } | null): string | null {
   if (!p) return null;
   if (g.list && p.x >= g.list.x && p.x <= g.list.x + g.list.w) return g.list.rows[Math.floor((p.y - g.list.y) / ROW)]?.data.path ?? null;
   const q = planeAt(g, p);
+  let top: string | null = null;
   for (const a of m.arcs.all()) {
     if (a.key === m.zoom || a.phase === "exit") continue;
-    if (q.a >= a.v.a0 && q.a < a.v.a1 && q.r >= a.v.r0 * g.R && q.r <= a.v.r1 * g.R) return a.key;
+    if (q.a >= a.v.a0 && q.a < a.v.a1 && q.r >= a.v.r0 * g.R && q.r <= a.v.r1 * g.R) top = a.key;
   }
-  return null;
+  return top;
 }
 
 /** `v` a step closer to `to`, or `to` once it is near. */
@@ -617,15 +625,28 @@ function drawLabels(ctx: CanvasRenderingContext2D, p: Paint, shapes: Shape[]) {
   if (p.g.around) drawCallouts(ctx, p, calloutsOf(p, shapes, inside));
 }
 
+/** The figure asked for in the last column of the list, and the other one before it when the list is wide. */
+function listFigures(ctx: CanvasRenderingContext2D, p: Paint, rows: Node[], w: number) {
+  const whole = p.focus?.value || 1;
+  const texts = rows.map((n) => {
+    const share = pct((n.value ?? 0) / whole);
+    return p.s.figure === "value" ? [figureOf(p, n), share] : [share, withUnit(num(n.value ?? 0, p.m.decimals), p.s.unit)];
+  });
+  const widest = (col: number, weight: number) => {
+    ctx.font = font(11, weight);
+    return texts.reduce((max, t) => Math.max(max, ctx.measureText(t[col]).width), 0);
+  };
+  return { texts, firstW: widest(0, 600) + 10, secondW: w >= 220 ? widest(1, 500) + 12 : 0 };
+}
+
 function drawList(ctx: CanvasRenderingContext2D, p: Paint) {
-  const { m, s, g } = p;
+  const { m, g } = p;
   if (!g.list) return;
   const { x, y, w, rows } = g.list;
-  const whole = p.focus?.value || 1;
+  const { texts, firstW, secondW } = listFigures(ctx, p, rows, w);
   ctx.textBaseline = "middle";
   rows.forEach((n, i) => {
     const at = y + i * ROW + ROW / 2;
-    const v = n.value ?? 0;
     ctx.globalAlpha = p.hover && !related(p.hover, n.data.path) ? 0.45 : 1;
     ctx.fillStyle = blend(THEME.card, m.colors.color(topOf(n.data.path)), m.strength.get(n.data.path) ?? 1);
     ctx.beginPath();
@@ -634,15 +655,12 @@ function drawList(ctx: CanvasRenderingContext2D, p: Paint) {
     ctx.font = font(11, 600);
     ctx.fillStyle = THEME.muted;
     ctx.textAlign = "right";
-    ctx.fillText(pct(v / whole), x + w, at);
-    const shareW = ctx.measureText("100 %").width + 10;
+    ctx.fillText(texts[i][0], x + w, at);
     ctx.font = font(11, 500);
-    const text = withUnit(num(v, m.decimals), s.unit);
-    const valueW = w >= 220 ? ctx.measureText(text).width + 12 : 0;
-    if (valueW) ctx.fillText(text, x + w - shareW, at);
+    if (secondW) ctx.fillText(texts[i][1], x + w - firstW, at);
     ctx.textAlign = "left";
     ctx.fillStyle = THEME.ink;
-    ctx.fillText(fit(ctx, n.data.name, w - 14 - shareW - valueW), x + 14, at);
+    ctx.fillText(fit(ctx, n.data.name, w - 14 - firstW - secondW), x + 14, at);
   });
   ctx.globalAlpha = 1;
 }
@@ -745,7 +763,10 @@ export const kind: LiveKind<DonutSpec, DonutModel> = {
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!m.root) return `${name}: sin datos.`;
     const total = m.total || 1;
-    const top = (m.root.children ?? []).slice(0, 3).map((n) => `${n.data.name} ${pct((n.value ?? 0) / total)}`);
+    const top = [...(m.root.children ?? [])]
+      .sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
+      .slice(0, 3)
+      .map((n) => `${n.data.name} ${pct((n.value ?? 0) / total)}`);
     const whole = `total ${withUnit(num(m.total, m.decimals), s.unit)}`;
     if (m.root.height <= 1) return `${name}: ${m.count} categorías, ${whole}; ${top.join(", ")}.`;
     const leaves = m.root.leaves();
