@@ -2,24 +2,13 @@ import { describe, expect, it } from "vitest";
 import { detectRoles, type Reading } from "../../live/data";
 import { kindOf, mapSpec } from ".";
 import { OTHERS } from "./color";
+import { fakeCtx } from "./fakectx";
 import { kind as scatter, type ScatterSpec } from "./scatter";
 import type { Frame } from "./types";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
 const sp = (over: Partial<ScatterSpec> = {}): ScatterSpec => ({ x: "a", y: "b", key: null, series: null, value: null, label: "", trend: false, ...over });
-
-/** A 2D context that accepts every call; measureText gives 6 units per character. */
-function fakeCtx(): CanvasRenderingContext2D {
-  const target: Record<string, unknown> = { measureText: (t: string) => ({ width: t.length * 6 }) };
-  return new Proxy(target, {
-    get: (o, k) => (k in o ? o[k as string] : () => undefined),
-    set: (o, k, v) => {
-      o[k as string] = v;
-      return true;
-    },
-  }) as unknown as CanvasRenderingContext2D;
-}
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ w: 480, h: 360, body: { x: 0, y: 32, w: 480, h: 328 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: false, hover: null, ...over });
 

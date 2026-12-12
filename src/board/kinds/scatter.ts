@@ -262,6 +262,13 @@ function note(m: ScatterModel): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** The legend, after the vertical axis name, and the note of what was left out. */
+function drawAround(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, f: Frame, top: number) {
+  if (m.keys.length) legend(ctx, m.keys.map((k) => ({ label: k, color: m.colors.color(k) })), f.body.x + 12 + ctx.measureText(`↑ ${s.y}`).width + 16, top + 4, f.body.w - 24);
+  const text = note(m);
+  if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20 } });
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, f: Frame): boolean {
   if (m.missing) {
     missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
@@ -286,11 +293,7 @@ function draw(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, f:
   drawDots(ctx, m, g, f, hover);
   if (s.trend) drawTrend(ctx, m, g, f);
   ctx.restore();
-  if (level !== "far") {
-    if (m.keys.length) legend(ctx, m.keys.map((k) => ({ label: k, color: m.colors.color(k) })), f.body.x + 12 + ctx.measureText(`↑ ${s.y}`).width + 16, top + 4, f.body.w - 24);
-    const text = note(m);
-    if (text && level === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20 } });
-  }
+  if (level !== "far") drawAround(ctx, m, s, f, top);
   const tip = hover && f.hover ? tipOf(m, s, hover) : null;
   if (tip && f.hover) tooltip(ctx, tip, f.hover, f.body);
   return moving || glidingX || glidingY;
