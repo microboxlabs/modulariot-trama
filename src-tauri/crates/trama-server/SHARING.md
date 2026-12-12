@@ -496,7 +496,7 @@ Events are stored in `sharing.db`, table `telemetry_events`, one row per event, 
 
 ## Site statistics
 
-With `TRAMA_SITE_DIR`, the server writes one log line per counted event of the public site, with target `trama_web` and message `web event`. Nothing is stored. With `TRAMA_LOG_FORMAT=json` the fields are under `fields`, which Cloud Logging shows as `jsonPayload.fields.*`.
+The server writes one log line per counted event of the public site, with target `trama_web` and message `web event`. Nothing is stored. Page views and beta requests need `TRAMA_SITE_DIR`; downloads are counted whenever `/downloads` serves files. With `TRAMA_LOG_FORMAT=json` the fields are under `fields`, which Cloud Logging shows as `jsonPayload.fields.*`. A `RUST_LOG` filter must keep target `trama_web` at `info`.
 
 | Event (`web_event`) | Written when | Other fields |
 | --- | --- | --- |

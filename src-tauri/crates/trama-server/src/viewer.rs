@@ -109,8 +109,7 @@ pub async fn file(State(app): S, req: Request) -> Response {
         }
     }
     let Some(path) = found else { return unknown_path() };
-    let site_page = app.config.site_dir.as_ref().filter(|d| path.starts_with(d)).and_then(|_| Page::of(rel));
-    let (method, headers) = (req.method().clone(), req.headers().clone());
+    let site_page = app.config.site_dir.as_ref().filter(|d| path.starts_with(d)).and_then(|_| Page::of(rel)).map(|p| (p, req.method().clone(), req.headers().clone()));
     let mut res = ServeFile::new(path).oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
     if res.status() == StatusCode::NOT_FOUND {
         return unknown_path();
@@ -127,7 +126,9 @@ pub async fn file(State(app): S, req: Request) -> Response {
         }
         res.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin"));
     }
-    if let Some(p) = site_page {
+    if let Some((p, method, headers)) = site_page {
+        // Without it a browser may reuse the page from its cache, and the view is not counted.
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         web_stats::page_view(&app, &method, &headers, p, &mut res);
     }
     res

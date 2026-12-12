@@ -116,7 +116,7 @@ fn from_referer(app: &App, headers: &HeaderMap) -> Option<Origin> {
         return None;
     }
     let host = referer.host_str()?.to_ascii_lowercase();
-    Some(if (referer.scheme() == "android-app" && host.starts_with("com.google.android.")) || google(&host) {
+    Some(if (referer.scheme() == "android-app" && host == "com.google.android.googlequicksearchbox") || google(&host) {
         Origin::Google
     } else if host == "bing.com" || host.ends_with(".bing.com") {
         Origin::Bing

@@ -183,6 +183,8 @@ async fn page_views_name_the_page_and_the_origin() {
         ("https://google.example.org/", "referral"),
         ("https://foo.bing.example.com/", "referral"),
         ("https://news.example.org/post", "referral"),
+        ("android-app://com.google.android.googlequicksearchbox/", "google"),
+        ("android-app://com.google.android.gm/", "referral"),
     ] {
         let res = site.get("/", &[("referer", referer)]).await;
         assert_eq!(cookie(&res), Some(format!("trama_origin={origin}; Max-Age=1800; Path=/; HttpOnly; SameSite=Lax; Secure")), "{referer}");
@@ -191,7 +193,7 @@ async fn page_views_name_the_page_and_the_origin() {
     let res = site.get("/download.html", &[("cookie", "trama_origin=google")]).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(cookie(&res), None, "a visit within the site keeps the cookie as it is");
-    assert_ne!(res.headers().get("cache-control").map(|v| v.to_str().unwrap()), Some("private, no-cache"));
+    assert_eq!(res.headers()["cache-control"], "no-cache");
     site.get("/telemetria.html", &[("referer", own.as_str()), ("cookie", "trama_origin=bing")]).await;
     site.get("/telemetria.html", &[]).await;
     site.get("/download.html", &[("cookie", "trama_origin=1f2e3d")]).await;
@@ -223,6 +225,8 @@ async fn page_views_name_the_page_and_the_origin() {
             view("bing", "home"),
             view("referral", "home"),
             view("referral", "home"),
+            view("referral", "home"),
+            view("google", "home"),
             view("referral", "home"),
             view("google", "download"),
             view("bing", "telemetry"),

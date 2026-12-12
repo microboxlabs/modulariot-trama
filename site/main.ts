@@ -202,10 +202,11 @@ async function copy(button: HTMLButtonElement, text: string) {
   setTimeout(() => (button.textContent = label), 1600);
 }
 
-/** The published version, or null when the server has none. */
-async function release(): Promise<Release | null> {
+/** The published version; null when the server has none, undefined when the request failed. */
+async function release(): Promise<Release | null | undefined> {
   const res = await fetch("/downloads/latest.json", { cache: "no-cache" }).catch(() => null);
-  if (!res?.ok) return null;
+  if (res?.status === 404) return null;
+  if (!res?.ok) return undefined;
   const latest = (await res.json().catch(() => null)) as { version?: unknown; pub_date?: unknown; notes?: unknown } | null;
   const parts = typeof latest?.version === "string" ? VERSION.exec(latest.version) : null;
   if (!parts) return null;
@@ -295,7 +296,8 @@ async function downloads() {
   document.querySelector(`[data-platform="${platform}"]`)?.setAttribute("data-current", "");
 
   const found = await release();
-  if (!found) {
+  if (found === undefined) return;
+  if (found === null) {
     box.dataset.dl = "none";
     for (const system of SYSTEMS) setText(`[data-state-${system}]`, "Sin versión publicada");
     return;

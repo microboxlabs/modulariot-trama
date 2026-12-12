@@ -94,8 +94,9 @@ it("links each system's current installer without JavaScript", () => {
 it("links only aliases the server redirects", () => {
   const server = readFileSync("src-tauri/crates/trama-server/src/downloads.rs", "utf8");
   const block = /const ALIASES: \[\(&str, &str\); \d+\] = \[([\s\S]*?)\];/.exec(server)?.[1] ?? "";
-  const served = [...block.matchAll(/\("([^"]+)", "[^"]+"\)/g)].map((m) => `/downloads/${m[1]}`);
-  served.unshift("/downloads/Trama-latest.dmg");
+  const alias = /pub const ALIAS: &str = "([^"]+)";/.exec(server)?.[1];
+  assert(alias);
+  const served = [alias, ...[...block.matchAll(/\("([^"]+)", "[^"]+"\)/g)].map((m) => m[1])].map((name) => `/downloads/${name}`);
   expect(KINDS.map((kind) => kind.alias).sort()).toEqual([...new Set(served)].sort());
   const linked = [...pages.values()].flatMap((page) => [...page.querySelectorAll('a[href^="/downloads/"]')].map((a) => a.getAttribute("href")));
   expect(linked.length).toBeGreaterThan(0);
