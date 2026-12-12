@@ -76,7 +76,7 @@ function restOf(levels: string[], held: Set<string>): string[] {
 export function capLeaves(leaves: Map<string, Leaf>, cap: number): Leaf[] {
   const all = [...leaves.values()];
   if (all.length <= cap) return all;
-  const sorted = all.sort((a, b) => b.value - a.value);
+  const sorted = [...all].sort((a, b) => b.value - a.value);
   const { keep, held } = keptOf(sorted, cap);
   const out = new Map<string, Leaf>();
   sorted.forEach((l, i) => {
