@@ -47,7 +47,7 @@ describe("axisTitles", () => {
   const titles = (a: Partial<AxesSpec>) => {
     const spec = { ...AXES, ...a };
     const box = plotBox(area, spec, 44);
-    let used = 0;
+    let used = { left: 0, right: 0 };
     const got = texts((ctx) => {
       used = axisTitles(ctx, box, body, { xAxis: spec.xAxis, yAxis: spec.yAxis, x: spec.xTitle, y: spec.yTitle, xNumbers: true });
     });
@@ -61,10 +61,11 @@ describe("axisTitles", () => {
     expect(top.got[0].y).toBeLessThan(top.box.y - 18);
   });
 
-  it("returns the width a title takes at the left of the line above the plot", () => {
-    expect(titles({ xTitle: "km" }).used).toBe(0);
-    expect(titles({ yTitle: "región" }).used).toBeGreaterThan(16);
-    expect(titles({ yTitle: "región", yAxis: "right" }).used).toBe(0);
-    expect(titles({ xTitle: "km", xAxis: "top", yAxis: "right" }).used).toBeGreaterThan(16);
+  it("returns the width the titles take at each end of the line above the plot", () => {
+    expect(titles({ xTitle: "km" }).used).toEqual({ left: 0, right: 0 });
+    expect(titles({ yTitle: "región" }).used).toEqual({ left: 52, right: 0 });
+    expect(titles({ yTitle: "región", yAxis: "right" }).used).toEqual({ left: 0, right: 52 });
+    expect(titles({ xTitle: "km", xAxis: "top", yAxis: "right" }).used.left).toBeGreaterThan(16);
+    expect(titles({ xTitle: "km", xAxis: "top" }).used.right).toBeGreaterThan(16);
   });
 });

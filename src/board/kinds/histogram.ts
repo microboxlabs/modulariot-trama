@@ -215,8 +215,8 @@ function tipOf(m: HistogramModel, key: string): Tip | null {
 /** The legend and the note of what was folded. */
 function drawAround(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec, g: Geometry, f: Frame, top: number) {
   const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: true, yNumbers: true });
-  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used, top + 4, f.body.w - 24 - used);
-  if (m.seriesCount > MAX_SERIES + 1 && detail(f) === "near") cornerNote(ctx, `${m.seriesCount - MAX_SERIES} series en «${OTHERS}»`, { body: { ...f.body, y: top, h: 20 } });
+  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
+  if (m.seriesCount > MAX_SERIES + 1 && detail(f) === "near") cornerNote(ctx, `${m.seriesCount - MAX_SERIES} series en «${OTHERS}»`, { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec, f: Frame): boolean {

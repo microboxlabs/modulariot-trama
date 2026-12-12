@@ -161,41 +161,52 @@ export interface Titles extends Pick<AxesSpec, "xAxis" | "yAxis"> {
   yNumbers?: boolean;
 }
 
+/** Width the titles take at each end of the line above the plot; a legend or a note goes between them. */
+export interface TitleRoom {
+  left: number;
+  right: number;
+}
+
 /**
  * The names of the axes: the vertical one on the line above the plot, at the side of its axis; the horizontal one at the
- * end of its axis, under the ticks or on the line above. Returns the width taken at the left of that line, for a legend to start after.
+ * end of its axis, under the ticks or on the line above.
  */
-export function axisTitles(ctx: CanvasRenderingContext2D, box: Box, body: { x: number; w: number }, t: Titles): number {
+export function axisTitles(ctx: CanvasRenderingContext2D, box: Box, body: { x: number; w: number }, t: Titles): TitleRoom {
   const line = box.y - (t.xAxis === "top" ? TICKS + 3 : 8);
   ctx.font = font(10, 600);
   ctx.fillStyle = THEME.faint;
-  const used = Math.max(yTitle(ctx, body, t, line), xTitle(ctx, box, body, t, line));
+  const y = yTitle(ctx, body, t, line);
+  const x = xTitle(ctx, box, body, t, line);
   ctx.textAlign = "left";
-  return used;
+  return { left: Math.max(y.left, x.left), right: Math.max(y.right, x.right) };
 }
 
-function yTitle(ctx: CanvasRenderingContext2D, body: { x: number; w: number }, t: Titles, line: number): number {
-  if (!t.y) return 0;
+const NONE: TitleRoom = { left: 0, right: 0 };
+
+function yTitle(ctx: CanvasRenderingContext2D, body: { x: number; w: number }, t: Titles, line: number): TitleRoom {
+  if (!t.y) return NONE;
   const text = fit(ctx, t.yNumbers ? `↑ ${t.y}` : t.y, body.w * 0.45);
   const left = t.yAxis === "left";
   ctx.textBaseline = "bottom";
   ctx.textAlign = left ? "left" : "right";
   ctx.fillText(text, left ? body.x + 12 : body.x + body.w - 12, line);
-  return left ? ctx.measureText(text).width + 16 : 0;
+  const room = ctx.measureText(text).width + 16;
+  return left ? { left: room, right: 0 } : { left: 0, right: room };
 }
 
-function xTitle(ctx: CanvasRenderingContext2D, box: Box, body: { x: number; w: number }, t: Titles, line: number): number {
-  if (!t.x) return 0;
+function xTitle(ctx: CanvasRenderingContext2D, box: Box, body: { x: number; w: number }, t: Titles, line: number): TitleRoom {
+  if (!t.x) return NONE;
   const text = fit(ctx, t.xNumbers ? `${t.x} →` : t.x, body.w * 0.45);
   if (t.xAxis === "bottom") {
     ctx.textAlign = "right";
     ctx.textBaseline = "top";
     ctx.fillText(text, box.x + box.w, box.y + box.h + 21);
-    return 0;
+    return NONE;
   }
   const start = t.yAxis === "right";
   ctx.textBaseline = "bottom";
   ctx.textAlign = start ? "left" : "right";
   ctx.fillText(text, start ? body.x + 12 : box.x + box.w, line);
-  return start ? ctx.measureText(text).width + 16 : 0;
+  const width = ctx.measureText(text).width;
+  return start ? { left: width + 16, right: 0 } : { left: 0, right: body.x + body.w - (box.x + box.w) + width + 4 };
 }
