@@ -2,6 +2,7 @@ import { bin } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
+import { Motion } from "./plot.motion";
 import { bucketLabel, dateTime, num, periodLabel, periodOf, sig } from "./format";
 import { Glide } from "./marks";
 import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
@@ -41,6 +42,7 @@ export interface PlotModel {
   y: PlotAxis;
   /** The shapes of each mark of the spec, in its order. */
   layers: Shape[][];
+  motion: Motion;
   colors: KeyColors;
   /** Names the legend lists; empty when one colour says it all. */
   legend: string[];
@@ -63,7 +65,7 @@ const GAP = (1 - BAND) / 2;
 const axis = (): PlotAxis => ({ type: "linear", glide: new Glide(0, 1), labels: [], zero: false });
 
 export function emptyPlot(over: Partial<PlotModel> = {}): PlotModel {
-  return { x: axis(), y: axis(), layers: [], colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
+  return { x: axis(), y: axis(), layers: [], motion: new Motion(), colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
 }
 
 type ColType = "number" | "time" | "text";
@@ -499,6 +501,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   m.legend = [...names];
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
   const reach = reachOf(m.layers);
+  m.motion.set(m.layers, m === prev && m.x.type === x.type && m.y.type === y.type ? t : -Infinity, x.type !== "band" && y.type !== "band");
   for (const [side, scale] of [["x", x], ["y", y]] as const) {
     const a = m[side];
     const snap = !prev || m !== prev || a.type !== scale.type || scale.type === "band" || !Number.isFinite(t);

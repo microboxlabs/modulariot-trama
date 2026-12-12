@@ -251,12 +251,17 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   ctx.beginPath();
   ctx.rect(g.box.x - 2, g.box.y - 2, g.box.w + 4, g.box.h + 4);
   ctx.clip();
-  for (const layer of m.layers) for (const sh of layer) drawShape(ctx, m, sh, g, f);
+  const moving = m.motion.step(f);
+  for (const { shape, alpha } of m.motion.drawn(f)) {
+    ctx.globalAlpha = alpha;
+    drawShape(ctx, m, shape, g, f);
+  }
+  ctx.globalAlpha = 1;
   if (hover) drawHover(ctx, m, hover, g, f);
   ctx.restore();
   if (level !== "far") drawAround(ctx, m, s, g, f, top);
   if (hover && f.hover) tooltip(ctx, tipOf(m, hover), f.hover, f.body);
-  return glidingX || glidingY;
+  return glidingX || glidingY || moving;
 }
 
 const rangeOf = (name: string, a: PlotAxis) => (a.type === "linear" ? `; eje ${name} de ${sig(a.glide.tlo)} a ${sig(a.glide.thi)}` : "");
