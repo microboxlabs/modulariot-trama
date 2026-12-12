@@ -139,11 +139,13 @@ See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
 | Command | Result |
 | --- | --- |
 | `pnpm dev:site` | The page on port 1440. `/api` and `/downloads` go to a `trama-server` on port 8787; without one the beta form and the downloads page show their error and empty states. |
-| `pnpm build:site` | `dist-site/`: `index.html`, `robots.txt`, and every other file under `site/`. |
+| `pnpm build:site` | HTML pages, `robots.txt` and `sitemap.xml` in `dist-site/`. Assets go in `dist-site/site/`. |
 
 | File | Content |
 | --- | --- |
-| `site/index.html` | The page and its text. |
+| `site/index.html` | Homepage content and search metadata. |
+| `site/seo.ts` | Structured data for Trama, ModularIoT and the monthly plans. |
+| `site/public/robots.txt`, `site/public/sitemap.xml` | Allow crawling of each public page and list its canonical URL in the sitemap. |
 | `site/offers.json` | The plans shown: the response of the platform's `GET /api/v1/products/trama/offers`. Save it again when the catalog changes. |
 | `site/figures/` | Drawings written into the page at build time. |
 | `site/public/site/media/` | Recordings of the app. |
