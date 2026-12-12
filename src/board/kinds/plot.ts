@@ -233,8 +233,8 @@ function blank(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Fram
 
 function drawAround(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, g: Geometry, f: Frame, top: number) {
   const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: m.x.type === "linear", yNumbers: m.y.type === "linear" });
-  if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used, top + 4, f.body.w - 24 - used);
-  if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20 } });
+  if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
+  if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
