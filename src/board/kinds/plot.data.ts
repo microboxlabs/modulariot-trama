@@ -137,7 +137,7 @@ function bandScale(rows: readonly Row[], columns: string[], order: Map<string, n
   const times = temporal ? kept.map(ms) : [];
   const unit = periodOf(times);
   const utc = times.every((t) => t % 86_400_000 === 0);
-  const step = times.length > 1 ? (times[times.length - 1] - times[0]) / (times.length - 1) : 60_000;
+  const step = times.length > 1 ? (times.at(-1)! - times[0]) / (times.length - 1) : 60_000;
   const name = (k: string) => {
     if (!temporal) return k;
     return unit ? periodLabel(ms(k), unit, utc) : bucketLabel(ms(k), step);
@@ -227,7 +227,8 @@ function barLayer(c: Ctx, m: MarkOf<"bar">): { shapes: Shape[]; phrase: string }
     keys.forEach((k, j) => {
       const v = byKey.get(k);
       if (v === undefined) return;
-      const from = m.stack ? (v >= 0 ? pos : neg) : 0;
+      const under = v >= 0 ? pos : neg;
+      const from = m.stack ? under : 0;
       if (v >= 0) pos += v;
       else neg += v;
       const a0 = i + GAP + (m.stack ? 0 : (j / keys.length) * BAND);
@@ -398,8 +399,10 @@ function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string } {
       return areaLayer(c, m);
     case "text":
       return textLayer(c, m);
-    case "rule":
-      return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${sig((m.x ?? m.y)!)}${m.label ? ` («${m.label}»)` : ""}` };
+    case "rule": {
+      const name = m.label ? ` («${m.label}»)` : "";
+      return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${sig((m.x ?? m.y)!)}${name}` };
+    }
   }
 }
 
@@ -410,36 +413,44 @@ interface Reach {
   tight: boolean;
 }
 
-function reachOf(layers: Shape[][]): { x: Reach; y: Reach } {
-  const x: Reach = { values: [], zero: false, tight: false };
-  const y: Reach = { values: [], zero: false, tight: false };
-  for (const s of layers.flat()) {
-    if (s.kind === "rect") {
+function reachShape(s: Shape, x: Reach, y: Reach) {
+  switch (s.kind) {
+    case "rect": {
       const [along, across] = s.horizontal ? [y, x] : [x, y];
       along.values.push(s.a0, s.a1);
       along.tight = true;
       across.values.push(s.v0, s.v1);
       across.zero = true;
-    } else if (s.kind === "path") {
+      return;
+    }
+    case "path":
       for (const p of s.points) {
         x.values.push(p[0]);
         y.values.push(p[1]);
       }
-    } else if (s.kind === "area") {
+      return;
+    case "area":
       for (const p of s.points) {
         x.values.push(p[0]);
         y.values.push(p[1], p[2]);
       }
       x.tight = true;
       y.zero = true;
-    } else if (s.kind === "rule") {
+      return;
+    case "rule":
       if (s.x !== null) x.values.push(s.x);
       if (s.y !== null) y.values.push(s.y);
-    } else {
+      return;
+    default:
       x.values.push(s.x);
       y.values.push(s.y);
-    }
   }
+}
+
+function reachOf(layers: Shape[][]): { x: Reach; y: Reach } {
+  const x: Reach = { values: [], zero: false, tight: false };
+  const y: Reach = { values: [], zero: false, tight: false };
+  for (const s of layers.flat()) reachShape(s, x, y);
   return { x, y };
 }
 
@@ -472,6 +483,12 @@ const valueColumn = (m: MarkSpec, yBand: boolean): string => {
 
 const coloured = (m: MarkSpec) => m.type !== "rule" && m.type !== "text";
 
+function colourNames(layers: Shape[][]): string[] {
+  const names = new Set<string>();
+  for (const sh of layers.flat()) if ("color" in sh && sh.color !== null) names.add(sh.color);
+  return [...names];
+}
+
 export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
   const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : [m.x, "y" in m ? m.y : null, "series" in m ? m.series : null, "size" in m ? m.size : null, "text" in m ? m.text : null]));
   const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
@@ -495,10 +512,8 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   m.layers = built.map((b) => b.shapes);
   m.phrases = built.map((b) => b.phrase);
   m.notes = c.notes;
-  const names = new Set<string>();
-  for (const sh of m.layers.flat()) if ("color" in sh && sh.color !== null) names.add(sh.color);
-  for (const k of names) m.colors.slot(k);
-  m.legend = [...names];
+  m.legend = colourNames(m.layers);
+  for (const k of m.legend) m.colors.slot(k);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
   const reach = reachOf(m.layers);
   m.motion.set(m.layers, m === prev && m.x.type === x.type && m.y.type === y.type ? t : -Infinity, x.type !== "band" && y.type !== "band");

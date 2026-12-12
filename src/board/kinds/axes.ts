@@ -51,7 +51,8 @@ export function titleRoom(a: AxesSpec): number {
 /** The plot inside `area`, with room for the tick labels on the side of each axis; `yRoom` is the width of the vertical axis's labels. */
 export function plotBox(area: Box, a: AxesSpec, yRoom: number): Box {
   const top = a.xAxis === "top" ? TICKS : 0;
-  const bottom = a.xAxis === "top" ? 10 : 24 + (a.xTitle ? TITLE : 0);
+  const under = a.xTitle ? TITLE : 0;
+  const bottom = a.xAxis === "top" ? 10 : 24 + under;
   const left = a.yAxis === "left" ? yRoom : 16;
   const right = a.yAxis === "right" ? yRoom : 16;
   return { x: area.x + left, y: area.y + top, w: Math.max(10, area.w - left - right), h: Math.max(10, area.h - top - bottom) };
@@ -83,6 +84,19 @@ export interface LinearAxis {
   zero?: boolean;
 }
 
+function gridLine(ctx: CanvasRenderingContext2D, box: Box, across: boolean, at: number, alpha: number) {
+  ctx.strokeStyle = `rgba(${THEME.strokeRgb},${alpha})`;
+  ctx.beginPath();
+  if (across) {
+    ctx.moveTo(at, box.y);
+    ctx.lineTo(at, box.y + box.h);
+  } else {
+    ctx.moveTo(box.x, at);
+    ctx.lineTo(box.x + box.w, at);
+  }
+  ctx.stroke();
+}
+
 /** Ticks of a number scale on one side of the plot, with their grid lines. */
 export function linearAxis(ctx: CanvasRenderingContext2D, o: LinearAxis) {
   const { box, side, scale } = o;
@@ -92,13 +106,7 @@ export function linearAxis(ctx: CanvasRenderingContext2D, o: LinearAxis) {
   ctx.lineWidth = o.px;
   for (const v of ticks) {
     const at = Math.round(scale(v) / o.px) * o.px;
-    if (o.grid !== false) {
-      ctx.strokeStyle = `rgba(${THEME.strokeRgb},${o.zero && v === 0 ? 0.3 : 0.06})`;
-      ctx.beginPath();
-      ctx.moveTo(across ? at : box.x, across ? box.y : at);
-      ctx.lineTo(across ? at : box.x + box.w, across ? box.y + box.h : at);
-      ctx.stroke();
-    }
+    if (o.grid !== false) gridLine(ctx, box, across, at, o.zero && v === 0 ? 0.3 : 0.06);
     ctx.fillStyle = THEME.faint;
     ctx.fillText((o.text ?? tickText)(v, ticks), ...tickAt(ctx, box, side, at));
   }
@@ -158,32 +166,36 @@ export interface Titles extends Pick<AxesSpec, "xAxis" | "yAxis"> {
  * end of its axis, under the ticks or on the line above. Returns the width taken at the left of that line, for a legend to start after.
  */
 export function axisTitles(ctx: CanvasRenderingContext2D, box: Box, body: { x: number; w: number }, t: Titles): number {
-  const x = t.x && t.xNumbers ? `${t.x} →` : t.x;
-  const y = t.y && t.yNumbers ? `↑ ${t.y}` : t.y;
   const line = box.y - (t.xAxis === "top" ? TICKS + 3 : 8);
-  const left = body.x + 12;
-  const right = body.x + body.w - 12;
-  let used = 0;
   ctx.font = font(10, 600);
   ctx.fillStyle = THEME.faint;
-  ctx.textBaseline = "bottom";
-  if (y) {
-    const text = fit(ctx, y, body.w * 0.45);
-    ctx.textAlign = t.yAxis === "left" ? "left" : "right";
-    ctx.fillText(text, t.yAxis === "left" ? left : right, line);
-    if (t.yAxis === "left") used = ctx.measureText(text).width + 16;
-  }
-  if (x) {
-    const text = fit(ctx, x, body.w * 0.45);
-    const start = t.xAxis === "top" && t.yAxis === "right";
-    ctx.textAlign = start ? "left" : "right";
-    if (t.xAxis === "top") ctx.fillText(text, start ? left : box.x + box.w, line);
-    else {
-      ctx.textBaseline = "top";
-      ctx.fillText(text, box.x + box.w, box.y + box.h + 21);
-    }
-    if (start) used = ctx.measureText(text).width + 16;
-  }
+  const used = Math.max(yTitle(ctx, body, t, line), xTitle(ctx, box, body, t, line));
   ctx.textAlign = "left";
   return used;
+}
+
+function yTitle(ctx: CanvasRenderingContext2D, body: { x: number; w: number }, t: Titles, line: number): number {
+  if (!t.y) return 0;
+  const text = fit(ctx, t.yNumbers ? `↑ ${t.y}` : t.y, body.w * 0.45);
+  const left = t.yAxis === "left";
+  ctx.textBaseline = "bottom";
+  ctx.textAlign = left ? "left" : "right";
+  ctx.fillText(text, left ? body.x + 12 : body.x + body.w - 12, line);
+  return left ? ctx.measureText(text).width + 16 : 0;
+}
+
+function xTitle(ctx: CanvasRenderingContext2D, box: Box, body: { x: number; w: number }, t: Titles, line: number): number {
+  if (!t.x) return 0;
+  const text = fit(ctx, t.xNumbers ? `${t.x} →` : t.x, body.w * 0.45);
+  if (t.xAxis === "bottom") {
+    ctx.textAlign = "right";
+    ctx.textBaseline = "top";
+    ctx.fillText(text, box.x + box.w, box.y + box.h + 21);
+    return 0;
+  }
+  const start = t.yAxis === "right";
+  ctx.textBaseline = "bottom";
+  ctx.textAlign = start ? "left" : "right";
+  ctx.fillText(text, start ? body.x + 12 : box.x + box.w, line);
+  return start ? ctx.measureText(text).width + 16 : 0;
 }
