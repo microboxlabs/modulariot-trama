@@ -209,7 +209,7 @@ async function release(): Promise<Release | null | undefined> {
   if (!res?.ok) return undefined;
   const latest = (await res.json().catch(() => null)) as { version?: unknown; pub_date?: unknown; notes?: unknown } | null;
   const parts = typeof latest?.version === "string" ? VERSION.exec(latest.version) : null;
-  if (!parts) return null;
+  if (!parts) return undefined;
   // Rebuilt from its three numbers: the version goes into the paths this page requests.
   const version = parts.slice(1).map(Number).join(".");
   const date = typeof latest?.pub_date === "string" ? new Date(latest.pub_date) : null;

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { build } from "vite";
-import { afterAll, assert, beforeAll, expect, it } from "vitest";
+import { afterAll, assert, beforeAll, expect, it, vi } from "vitest";
 import catalog from "../site/offers.json";
 import { KINDS, MAIN_ALIASES } from "../site/downloads";
 
@@ -89,6 +89,24 @@ it("links each system's current installer without JavaScript", () => {
   expect(hrefs("[data-dl-actions] a")).toEqual(MAIN_ALIASES);
   expect(["macos", "windows", "linux"].flatMap((system) => hrefs(`[data-state-${system}] a`))).toEqual(MAIN_ALIASES);
   expect([...download.querySelectorAll("[data-install]")].filter((section) => section.hasAttribute("hidden"))).toEqual([]);
+});
+
+it.each(["{", '{"version":"invalid"}'])("keeps the download aliases when latest.json contains %s", async (body) => {
+  const download = pages.get("/download.html")!.cloneNode(true);
+  vi.resetModules();
+  vi.stubGlobal("document", download);
+  vi.stubGlobal("matchMedia", window.matchMedia.bind(window));
+  vi.stubGlobal("IntersectionObserver", window.IntersectionObserver);
+  const fetch = vi.fn(async () => new Response(body));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    await import("../site/main");
+    expect(fetch).toHaveBeenCalledWith("/downloads/latest.json", { cache: "no-cache" });
+    expect(download.querySelector("[data-dl]")?.getAttribute("data-dl")).toBe("unknown");
+    expect([...download.querySelectorAll("[data-dl-actions] a")].map((a) => a.getAttribute("href"))).toEqual(MAIN_ALIASES);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("links only aliases the server redirects", () => {
