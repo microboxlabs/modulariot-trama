@@ -494,6 +494,27 @@ Product events from the desktop app, sent while its usage statistics switch is o
 
 Events are stored in `sharing.db`, table `telemetry_events`, one row per event, without the client address.
 
+## Site statistics
+
+With `TRAMA_SITE_DIR`, the server writes one log line per counted event of the public site, with target `trama_web` and message `web event`. Nothing is stored. With `TRAMA_LOG_FORMAT=json` the fields are under `fields`, which Cloud Logging shows as `jsonPayload.fields.*`.
+
+| Event (`web_event`) | Written when | Other fields |
+| --- | --- | --- |
+| `page_view` | `200` or `304` for `GET /`, `/download.html` or `/telemetria.html` | `origin`, `page`: `home`, `download` or `telemetry` |
+| `download_start` | Full `200` for `GET /downloads/{version}/{file}` of an installer, without `Range` | `origin`, `platform`: `macos`, `windows` or `linux`; `package`: `dmg`, `exe`, `msi`, `appimage`, `deb` or `rpm` |
+| `beta_request` | `POST /api/beta-requests` stores a new address | `origin` |
+
+| Rule | Value |
+| --- | --- |
+| `origin` | `google` (`google.<tld>`, `google.com.<cc>`, `google.co.<cc>` and their subdomains, the Google Android app), `bing` (`bing.com` and subdomains), `referral` (another host) or `direct` |
+| Origin source | The `Referer` host when it is not this server; else the `trama_origin` cookie; else `direct` |
+| Cookie | `trama_origin=<google\|bing\|referral>; Max-Age=1800; Path=/; HttpOnly; SameSite=Lax` (`Secure` with an `https` base URL), set on a page view with an outside `Referer`. That response gets `Cache-Control: private, no-cache`. |
+| Not counted | `HEAD`; user agents that do not start with `Mozilla/` or name a robot, preview, monitor or script (this includes the app's updater); prefetches (`Sec-Purpose`, `Purpose`, `X-Moz`); `DNT: 1` or `Sec-GPC: 1`, which also set no cookie; redirects, `206`, `304` downloads, errors, updater archives, signatures, `latest.json`, `SHA256SUMS.txt`; repeated and honeypot beta requests |
+| Request span | The line also carries the request span of the server log: `method` and `path`, without the query |
+| Never written | Client address, user agent, `Referer` URL, query strings, cookies other than the origin, form fields |
+
+Count the events of a GCP project's logs: `scripts/web-stats.sh <project> [freshness, default 30d]`. It prints `count,event,origin,page,platform`.
+
 ## Platform changes required
 
 The platform API covers membership, teams and members for a regular member. These changes remove calls or close gaps. None exists today.
