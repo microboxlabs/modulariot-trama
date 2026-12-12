@@ -62,8 +62,8 @@ export type Period = "year" | "month" | "week" | "day";
 const PERIOD: Record<Period, [string, string]> = {
   year: ["%Y", "%Y"],
   month: ["%b %y", "%B de %Y"],
-  week: ["%e %b", "semana del %e de %B de %Y"],
-  day: ["%e %b", "%e de %B de %Y"],
+  week: ["%-d %b", "semana del %-d de %B de %Y"],
+  day: ["%-d %b", "%-d de %B de %Y"],
 };
 const periodFormats = new Map<string, (d: Date) => string>();
 
