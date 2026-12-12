@@ -46,13 +46,27 @@ it.each(["/account.html", "/payment.html"])("marks %s as noindex", (path) => {
   expect(pages.get(path)!.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex");
 });
 
-it("publishes the monthly plans in the homepage's structured data", () => {
-  const script = pages.get("/")!.querySelector('script[type="application/ld+json"]')!;
+it("publishes the installer and monthly plans in the homepage's structured data", () => {
+  const home = pages.get("/")!;
+  const script = home.querySelector('script[type="application/ld+json"]')!;
   const graph = JSON.parse(script.textContent)["@graph"];
   const byType = (type: string) => graph.find((item: Record<string, unknown>) => item["@type"] === type);
   expect(byType("WebSite")).toMatchObject({ name: "Trama", url: origin + "/" });
   const app = byType("SoftwareApplication");
   expect(app.publisher["@id"]).toBe(byType("Organization")["@id"]);
-  const plans = catalog.filter((plan) => plan.purchasable);
-  expect(app.offers).toEqual(plans.map((plan) => expect.objectContaining({ price: plan.monthlyPrice, priceCurrency: plan.currency })));
+  expect(app.downloadUrl).toBe(`${origin}/downloads/Trama-latest.dmg`);
+  const plans = [...home.querySelectorAll("article.plan [data-plan-link]")].map((link) => {
+    const plan = catalog.find((offer) => offer.code === link.getAttribute("data-plan-link"));
+    assert(plan);
+    return plan;
+  });
+  expect(app.offers).toEqual(plans.map((plan) => expect.objectContaining({
+    name: `${plan.name} mensual`,
+    priceSpecification: {
+      "@type": "UnitPriceSpecification",
+      price: plan.monthlyPrice,
+      priceCurrency: plan.currency,
+      unitCode: "MON",
+    },
+  })));
 });

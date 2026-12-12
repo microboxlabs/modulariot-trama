@@ -9,8 +9,12 @@ export function structuredData(plans: SiteOffer[]): string {
   const offers = plans.map((plan) => ({
     "@type": "Offer",
     name: `${plan.name} mensual`,
-    price: plan.monthlyPrice,
-    priceCurrency: plan.currency,
+    priceSpecification: {
+      "@type": "UnitPriceSpecification",
+      price: plan.monthlyPrice,
+      priceCurrency: plan.currency,
+      unitCode: "MON",
+    },
     eligibleRegion: "CL",
     url: `${url}#pricing`,
   }));
@@ -27,7 +31,7 @@ export function structuredData(plans: SiteOffer[]): string {
         publisher,
         applicationCategory: "BusinessApplication",
         operatingSystem: "macOS",
-        downloadUrl: `${url}download.html`,
+        downloadUrl: `${url}downloads/Trama-latest.dmg`,
         offers,
       },
     ],
