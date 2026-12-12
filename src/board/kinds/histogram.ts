@@ -5,9 +5,10 @@ import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, OTHERS, withAlpha } from "./color";
-import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { blank, cornerNote, farTitle, font, legend, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { num, pct, tickText, withUnit } from "./format";
 import { detail, Glide, Marks } from "./marks";
+import { choice } from "./options";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
 import type { Frame, LiveKind } from "./types";
@@ -229,15 +230,8 @@ function drawAround(ctx: CanvasRenderingContext2D, m: HistogramModel, s: Histogr
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec, f: Frame): boolean {
-  if (m.missing) {
-    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
-    return false;
-  }
   const moving = m.bars.step(f.t, f.reduced);
-  if (!m.bars.size) {
-    message(ctx, "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
-    return false;
-  }
+  if (blank(ctx, m.missing, m.bars.size, f)) return false;
   const level = detail(f);
   const glidingX = m.x.step(f);
   const glidingY = m.y.step(f);
@@ -278,27 +272,8 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
     { id: "series", label: "Series (color)", type: "text", required: false },
   ],
   options: [
-    {
-      id: "bins",
-      label: "Tramos",
-      type: "choice",
-      choices: [
-        { value: "auto", label: "Automáticos" },
-        { value: "10", label: "Cerca de 10" },
-        { value: "20", label: "Cerca de 20" },
-        { value: "40", label: "Cerca de 40" },
-      ],
-    },
-    {
-      id: "marker",
-      label: "Línea de referencia",
-      type: "choice",
-      choices: [
-        { value: "median", label: "Mediana" },
-        { value: "mean", label: "Media" },
-        { value: "none", label: "Ninguna" },
-      ],
-    },
+    choice("bins", "Tramos", [["auto", "Automáticos"], ["10", "Cerca de 10"], ["20", "Cerca de 20"], ["40", "Cerca de 40"]]),
+    choice("marker", "Línea de referencia", [["median", "Mediana"], ["mean", "Media"], ["none", "Ninguna"]]),
   ],
   schema: spec,
   migrate: (raw) => raw,
