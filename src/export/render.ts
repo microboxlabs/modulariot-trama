@@ -11,8 +11,8 @@ import type { Underlay } from "../board/kinds/types";
 import { drawLive, levelOf, syncEntry, tileBox, type LiveEntry } from "../board/live";
 import { canvasMeasure, layoutFor, paintNote } from "../board/note/paint";
 import { cardFill, noteStyle } from "../board/note/style";
-import { arrowHead, edgeInk, strokeRoute } from "../board/paint";
-import { isShownEdge, presented } from "../board/presentation";
+import { arrowHead, edgeInk, FONT_PX, LINE_H, noteLines, PAD_TOP, PAD_X, strokeRoute } from "../board/paint";
+import { presented } from "../board/presentation";
 import { isMapNode, sourceOf } from "../board/query";
 import { legendOf, liveInputs, savedLayerVisible, type LayerVisible } from "../board/viewinputs";
 import { styleUrl } from "../board/basemap/styles";
@@ -46,7 +46,17 @@ export interface RenderOptions {
   day?: boolean;
   /** Leave the space around the cards unpainted. */
   transparent?: boolean;
+  /** Board rectangle to draw, with the nodes that touch it; the bounds of the nodes plus `margin` when absent. */
+  region?: Box;
+  /** Board zoom the picture stands for: each view draws the level it shows at that zoom. Default 1. */
+  zoom?: number;
+  /** Text of each query and filter node, drawn as a card; without it they are left out, as in view mode. */
+  data?: Record<string, string>;
+  /** Draw the base map of the maps. Default true. */
+  basemap?: boolean;
 }
+
+type Box = { x: number; y: number; w: number; h: number };
 
 /** A board drawing independent of any window: `width` × `height` board units. */
 export interface BoardPicture {
@@ -106,7 +116,7 @@ interface LivePart {
 }
 
 /** Map tiles for map node `n`, or why there are none; null for a schematic map. */
-async function tilesOf(n: LiveNode, entry: LiveEntry, src: BoardSource, scale: number, dark: boolean): Promise<Underlay | string | null> {
+async function tilesOf(n: LiveNode, entry: LiveEntry, src: BoardSource, scale: number, dark: boolean, zoom: number): Promise<Underlay | string | null> {
   const spec = entry.spec as MapSpec | undefined;
   const style = spec ? styleUrl(spec.basemap, dark) : null;
   if (!spec || !style || !entry.reading) return null;
@@ -115,7 +125,7 @@ async function tilesOf(n: LiveNode, entry: LiveEntry, src: BoardSource, scale: n
   const camera = src.maps?.camera?.(n.id) ?? null;
   const fitted = entry.model ? (entry.kind?.camera?.(entry.model) ?? null) : null;
   if (!camera && !fitted) return null;
-  const box = tileBox(levelOf(n.w, n.h, 1), n.w, n.h, 1);
+  const box = tileBox(levelOf(n.w, n.h, zoom), n.w, n.h, zoom);
   try {
     const shot = await captureTiles({ token, style, traffic: spec.traffic, w: box.w, h: box.h, scale, view: camera ?? { bounds: fitted! } });
     return {
@@ -132,12 +142,24 @@ async function tilesOf(n: LiveNode, entry: LiveEntry, src: BoardSource, scale: n
   }
 }
 
-/** The nodes an export draws, back to front: what view mode shows, of `ids` when given. */
-function shownNodes(doc: BoardDoc, ids?: string[]): BoardNode[] {
+/** The nodes of `doc` an export draws, back to front: all of them, or `ids` when given. */
+function shownNodes(doc: Pick<BoardDoc, "nodes">, ids?: string[]): BoardNode[] {
   const chosen = ids ? new Set(ids) : null;
-  return Object.values(presented(doc).nodes)
+  return Object.values(doc.nodes)
     .filter((n) => !chosen || chosen.has(n.id))
     .sort((a, b) => a.z - b.z);
+}
+
+const touches = (n: BoardNode, r: Box) => n.x < r.x + r.w && n.x + n.w > r.x && n.y < r.y + r.h && n.y + n.h > r.y;
+
+function paintLabel(ctx: CanvasRenderingContext2D, n: BoardNode, text: string) {
+  ctx.beginPath();
+  ctx.roundRect(0, 0, n.w, n.h, 12);
+  ctx.clip();
+  const { lines } = noteLines(ctx, text, n.w, n.h);
+  ctx.fillStyle = THEME.noteInk;
+  ctx.textBaseline = "top";
+  lines.forEach((line, i) => ctx.fillText(line, PAD_X, PAD_TOP + i * LINE_H + (LINE_H - FONT_PX) / 2 - 1));
 }
 
 function frameOf(nodes: BoardNode[], margin = MARGIN) {
@@ -147,7 +169,7 @@ function frameOf(nodes: BoardNode[], margin = MARGIN) {
 
 /** The size in board units of the picture `renderBoard` makes of `ids`, or null when nothing would be drawn. */
 export function pictureSize(doc: BoardDoc, ids?: string[]): { width: number; height: number } | null {
-  const f = frameOf(shownNodes(doc, ids));
+  const f = frameOf(shownNodes(presented(doc), ids));
   return f && { width: f.w, height: f.h };
 }
 
@@ -155,12 +177,15 @@ export function pictureSize(doc: BoardDoc, ids?: string[]): { width: number; hei
 export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): Promise<BoardPicture> {
   await Promise.all([loadExportFonts(), loadAllKinds()]);
   const full = src.doc;
-  const shown = presented(full);
-  const nodes = shownNodes(full, opts.nodes);
-  const frame = frameOf(nodes, opts.margin);
+  const shown = opts.data ? full : presented(full);
+  const region = opts.region;
+  const chosen = shownNodes(shown, opts.nodes);
+  const nodes = region ? chosen.filter((n) => touches(n, region)) : chosen;
+  const frame = region ?? frameOf(nodes, opts.margin);
   if (!frame) throw new Error(opts.nodes ? "Los nodos elegidos no se muestran en el modo vista." : "La pizarra no tiene nada que mostrar en el modo vista.");
-  const ids = new Set(nodes.map((n) => n.id));
-  const edges = Object.values(shown.edges).filter((e) => ids.has(e.from) && ids.has(e.to) && isShownEdge(full, e));
+  const zoom = opts.zoom ?? 1;
+  const ids = new Set(chosen.map((n) => n.id));
+  const edges = Object.values(shown.edges).filter((e) => ids.has(e.from) && ids.has(e.to));
 
   const feeds = src.feeds ?? new Feeds();
   const visible = src.layerVisible ?? ((m: string, s: string) => savedLayerVisible(full, m, s));
@@ -179,7 +204,7 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     }
     parts.set(n.id, part);
   }
-  const tiles = await Promise.all(maps.map(({ n, part }) => tilesOf(n, part.entry, src, opts.tileScale ?? 2, !opts.day && night())));
+  const tiles = opts.basemap === false ? [] : await Promise.all(maps.map(({ n, part }) => tilesOf(n, part.entry, src, opts.tileScale ?? 2, !opts.day && night(), zoom)));
   tiles.forEach((underlay, i) => {
     if (typeof underlay === "string") problems.add(underlay);
     else if (underlay) maps[i].part.underlay = underlay;
@@ -204,11 +229,13 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     paintCard(ctx, n, px);
     const part = parts.get(n.id);
     if (part) {
-      const level = levelOf(n.w, n.h, 1);
+      const level = levelOf(n.w, n.h, zoom);
       drawLive(ctx, part.entry, part.state, {
-        w: n.w, h: n.h, px: 1, k: 1, level, t: t + SETTLED_S, dt: 0, reduced: true, hover: null, unbound: part.unbound, edit: false, underlay: level === "tile" ? undefined : part.underlay, dot: part.dot,
+        w: n.w, h: n.h, px: 1 / zoom, k: zoom, level, t: t + SETTLED_S, dt: 0, reduced: true, hover: null, unbound: part.unbound, edit: false, underlay: level === "tile" ? undefined : part.underlay, dot: part.dot,
       });
-      if (part.legend.length && level === "near") drawLegend(ctx, part.legend, tileBox(level, n.w, n.h, 1), icons);
+      if (part.legend.length && level === "near") drawLegend(ctx, part.legend, tileBox(level, n.w, n.h, zoom), icons);
+    } else if (opts.data?.[n.id] !== undefined) {
+      paintLabel(ctx, n, opts.data[n.id]);
     } else if (n.kind === "note") {
       const text = typeof n.spec.text === "string" ? n.spec.text : "";
       const layout = layoutFor(text, n.spec, n.w, n.h, canvasMeasure(ctx), imageSize);

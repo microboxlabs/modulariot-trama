@@ -3,7 +3,8 @@ import { isLive, isQueryNode, type BoardDoc, type BoardQuery } from "../board/do
 import type { StateSource } from "../board/feed";
 import { kindOf, parseSpec } from "../board/kinds";
 import type { QueryState } from "../live/client";
-import { BASE_DPI, pictureSvg, picturePng, renderBoard, type BoardSource, type Quality } from "./render";
+import { bounds } from "../board/geometry";
+import { BASE_DPI, paintPicture, pictureSvg, picturePng, renderBoard, type BoardSource, type Quality } from "./render";
 
 export type ImageFormat = "png" | "svg";
 
@@ -35,6 +36,38 @@ export async function boardImage(src: BoardSource, format: ImageFormat, quality:
   return { bytes: png.bytes, width: png.width, height: png.height, reduced: png.reduced, problems: picture.problems };
 }
 
+export interface Snapshot {
+  /** PNG in base64. */
+  image: string;
+  width: number;
+  height: number;
+  region: { x: number; y: number; w: number; h: number };
+  scale: number;
+  problems: string[];
+}
+
+const SNAPSHOT_PAD = 40;
+
+/** The board rectangle a snapshot shows and its pixels per board unit: `region`, or every node with some space around. */
+export function snapshotArea(doc: BoardDoc, region?: Snapshot["region"], maxSize = 1400): { area: Snapshot["region"]; scale: number } {
+  const fit = bounds(Object.values(doc.nodes));
+  const all = fit ? { x: fit.x - SNAPSHOT_PAD, y: fit.y - SNAPSHOT_PAD, w: fit.w + SNAPSHOT_PAD * 2, h: fit.h + SNAPSHOT_PAD * 2 } : { x: -400, y: -300, w: 800, h: 600 };
+  const area = region ?? all;
+  return { area, scale: Math.min(2, maxSize / Math.max(area.w, area.h)) };
+}
+
+/** A PNG of a board rectangle as the board shows it at that zoom, without base maps; query and filter nodes are cards with their `data` text. */
+export async function boardSnapshot(src: BoardSource, data: Record<string, string>, region?: Snapshot["region"], maxSize?: number): Promise<Snapshot> {
+  const { area, scale } = snapshotArea(src.doc, region, maxSize);
+  const picture = await renderBoard(src, { region: area, zoom: scale, data, basemap: false });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(area.w * scale));
+  canvas.height = Math.max(1, Math.round(area.h * scale));
+  paintPicture(canvas.getContext("2d")!, picture, scale);
+  const image = canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+  return { image, width: canvas.width, height: canvas.height, region: area, scale: Math.round(scale * 1000) / 1000, problems: picture.problems };
+}
+
 /** The rows this computer last read for every query of `doc`, for a board that is not open; `unread` counts queries with none. */
 export async function lastRows(doc: BoardDoc, read: (q: BoardQuery) => Promise<QueryState | null>): Promise<{ rows: StateSource; unread: number }> {
   const states = new Map<string, QueryState>();
@@ -46,6 +79,16 @@ export async function lastRows(doc: BoardDoc, read: (q: BoardQuery) => Promise<Q
     }),
   );
   return { rows: { state: (id) => (id ? states.get(id) : undefined) }, unread: ids.size - states.size };
+}
+
+/** The states of the window showing a board, with `rows` for each query the window holds no rows of: a window in the background reads none. */
+export function withLastRows(session: StateSource | null, rows: StateSource): StateSource {
+  return {
+    state: (id) => {
+      const s = session?.state(id);
+      return s?.reading ? s : (rows.state(id) ?? s);
+    },
+  };
 }
 
 /** A short name for node `id`: a view's title or a note's first line. */

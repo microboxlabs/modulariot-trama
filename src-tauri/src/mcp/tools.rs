@@ -419,7 +419,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "board_snapshot",
-            "Render a board (or a region of it) to a PNG image so you can check your layout. Returns the image and the world rectangle it shows.",
+            "Render a board (or a region of it) to a PNG image so you can check your layout and what each view draws. Views are drawn as the board shows them at the zoom of the image: a large board shows each view small with its title, so pass the region of one or a few views to read their marks and labels. Maps come without their base map. Returns the image, the world rectangle it shows and `problems`, what could not be drawn.",
             json!({
                 "type": "object",
                 "properties": {

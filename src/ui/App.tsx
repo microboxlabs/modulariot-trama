@@ -11,7 +11,7 @@ import { AgentDispatcher, listenForAgents } from "../mcp/agent";
 import { createProjects, listenForProjectFiles, projectAt, type Project, type ProjectsState } from "../projects/projects";
 import { createStorage, isDesktop } from "../storage/storage";
 import { fetchMapboxToken } from "../board/basemap/token";
-import { lastRows } from "../export/exporter";
+import { lastRows, withLastRows } from "../export/exporter";
 import { saveInProject } from "../export/save";
 import { boardAssets, createAssets } from "../board/assets";
 import { NameDialog } from "./NameDialog";
@@ -919,9 +919,10 @@ function Workspace({
         liveRead: (query) => live.read(query),
         exportSource: async (doc) => {
           const view = viewRef.current;
-          if (view && storeRef.current?.get().id === doc.id) return { src: view.exportSource(), problems: [] };
-          const [{ rows, unread }, token] = await Promise.all([lastRows(doc, (q) => live.read(q)), fetchMapboxToken()]);
-          const problems = unread ? ["Some views have no rows on this computer yet: open the board with board_open, wait for its queries, and export again."] : [];
+          const open = view && storeRef.current?.get().id === doc.id ? view.exportSource() : null;
+          const [{ rows, unread }, token] = await Promise.all([lastRows(doc, (q) => live.read(q)), open ? null : fetchMapboxToken()]);
+          if (open) return { src: { ...open, live: withLastRows(open.live, rows) }, problems: [] };
+          const problems = unread ? ["Some views have no rows on this computer yet: open the board with board_open, wait for its queries, and try again."] : [];
           return { src: { doc, live: rows, images: assets, maps: { token } }, problems };
         },
         saveExport: desktop ? (name, bytes) => saveInProject(project.id, bytes, name) : undefined,
