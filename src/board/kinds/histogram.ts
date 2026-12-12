@@ -133,7 +133,8 @@ function geometry(m: HistogramModel, s: HistogramSpec, f: Frame, top: number): G
   const end = f.body.y + f.body.h;
   const far = detail(f) === "far";
   const side = Math.max(10, f.h * 0.06);
-  const y = top + (far ? 4 : Math.max(s.series ? 24 : 12, titleRoom(s)));
+  const legendRoom = s.series ? 24 : 12;
+  const y = top + (far ? 4 : Math.max(legendRoom, titleRoom(s)));
   const box = far
     ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
     : plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, 44);
