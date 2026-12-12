@@ -56,3 +56,31 @@ export function bucketLabel(ms: number, stepMs: number): string {
   if (stepMs >= 60_000 || d.getSeconds() === 0) return hm(d);
   return hms(d);
 }
+
+export type Period = "year" | "month" | "week" | "day";
+
+const PERIOD: Record<Period, [string, string]> = {
+  year: ["%Y", "%Y"],
+  month: ["%b %y", "%B de %Y"],
+  week: ["%-d %b", "semana del %-d de %B de %Y"],
+  day: ["%-d %b", "%-d de %B de %Y"],
+};
+const periodFormats = new Map<string, (d: Date) => string>();
+
+/** Name of a calendar period that starts at `ms`: "ene 26", or "enero de 2026" when `long`; `utc` reads the date in UTC. */
+export function periodLabel(ms: number, period: Period, utc: boolean, long = false): string {
+  const pattern = PERIOD[period][long ? 1 : 0];
+  const id = `${utc}${pattern}`;
+  let f = periodFormats.get(id);
+  if (!f) {
+    f = (utc ? TIME.utcFormat : TIME.format)(pattern);
+    periodFormats.set(id, f);
+  }
+  return f(new Date(ms)).trim();
+}
+
+/** An axis tick: compact, with only the decimals the step between `ticks` needs. */
+export function tickText(v: number, ticks: readonly number[]): string {
+  const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
+  return compact(v, step < 1 ? Math.min(12, Math.ceil(-Math.log10(step))) : 0);
+}

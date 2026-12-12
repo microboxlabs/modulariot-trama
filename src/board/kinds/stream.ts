@@ -49,7 +49,7 @@ export interface StreamModel {
   freshY: boolean;
 }
 
-const MAX_SERIES = 5;
+export const MAX_SERIES = 5;
 const MAX_POINTS = 240;
 const field = (key: string) => `s:${key}`;
 
@@ -92,7 +92,7 @@ function collect(r: Reading, s: StreamSpec): Map<number, Map<string, number>> {
 }
 
 /** The biggest series by total keep their name; the rest add up as "Otros". */
-function fold(byTime: Map<number, Map<string, number>>): { kept: string[]; totals: Map<string, number>; count: number } {
+export function fold(byTime: Map<unknown, Map<string, number>>): { kept: string[]; totals: Map<string, number>; count: number } {
   const totals = new Map<string, number>();
   for (const at of byTime.values()) for (const [k, v] of at) totals.set(k, (totals.get(k) ?? 0) + v);
   const ranked = [...totals].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"));
