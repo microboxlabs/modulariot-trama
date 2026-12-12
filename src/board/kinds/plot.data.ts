@@ -31,7 +31,8 @@ export type Shape =
   | { kind: "dot"; x: number; y: number; size: number; color: string | null; tip: TipData }
   | { kind: "tick"; x: number; y: number; color: string | null; tip: TipData }
   | { kind: "path"; points: [number, number][]; tips: TipData[]; color: string | null }
-  | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: TipData[]; color: string | null }
+  /** `tips` has null at a position the series has no row for. */
+  | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: (TipData | null)[]; color: string | null }
   | { kind: "text"; x: number; y: number; text: string }
   | { kind: "rule"; x: number | null; y: number | null; label: string };
 
@@ -318,19 +319,52 @@ function lineLayer(c: Ctx, m: MarkOf<"line">): { shapes: Shape[]; phrase: string
   return { shapes, phrase: `línea de ${m.y} según ${m.x} (${num(points.length)} puntos${series})` };
 }
 
+/** The value of a series at `x`: its own there, the line between its neighbours, or its first or last one outside its range. */
+function valueAt(list: readonly Point[], x: number): number {
+  let lo = 0;
+  let hi = list.length - 1;
+  if (!list.length) return 0;
+  if (x <= list[0].x) return list[0].y;
+  if (x >= list[hi].x) return list[hi].y;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid].x <= x) lo = mid;
+    else hi = mid;
+  }
+  const [p, q] = [list[lo], list[hi]];
+  if (q.x === p.x || x === p.x) return p.y;
+  return p.y + ((q.y - p.y) * (x - p.x)) / (q.x - p.x);
+}
+
+/** One point per position: rows of a series at the same position add up. */
+function summed(list: readonly Point[]): Point[] {
+  const out: Point[] = [];
+  for (const p of list) {
+    const last = out.at(-1);
+    if (last?.x === p.x) last.y += p.y;
+    else out.push({ ...p });
+  }
+  return out;
+}
+
 function areaLayer(c: Ctx, m: MarkOf<"area">): { shapes: Shape[]; phrase: string } {
   const points = pointsOf(c, m);
-  const groups = byKey(points);
+  const groups = [...byKey(points)].map(([key, list]) => ({ key, list: summed(list) }));
+  // Stacked series share every position, so each one sits on the ones before it even where it has no row.
+  const shared = [...new Set(groups.flatMap((g) => g.list.map((p) => p.x)))].sort((a, b) => a - b);
   const base = new Map<number, number>();
-  const shapes = [...groups].map(([key, list]): Shape => {
-    const stacked = list.map((p): [number, number, number] => {
-      const from = m.stack ? (base.get(p.x) ?? 0) : 0;
-      base.set(p.x, from + p.y);
-      return [p.x, from, from + p.y];
+  const shapes = groups.map(({ key, list }): Shape => {
+    if (!m.stack) return { kind: "area", points: list.map((p) => [p.x, 0, p.y]), tips: list.map((p) => p.tip), color: key };
+    const own = new Map(list.map((p) => [p.x, p.tip]));
+    const stacked = shared.map((x): [number, number, number] => {
+      const from = base.get(x) ?? 0;
+      const to = from + valueAt(list, x);
+      base.set(x, to);
+      return [x, from, to];
     });
-    return { kind: "area", points: stacked, tips: list.map((p) => p.tip), color: key };
+    return { kind: "area", points: stacked, tips: shared.map((x) => own.get(x) ?? null), color: key };
   });
-  const series = m.series ? `, ${groups.size} series` : "";
+  const series = m.series ? `, ${groups.length} series` : "";
   return { shapes, phrase: `área de ${m.y} según ${m.x} (${num(points.length)} puntos${series})` };
 }
 

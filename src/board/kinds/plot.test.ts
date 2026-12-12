@@ -101,6 +101,15 @@ describe("plot update", () => {
     expect(tops).toEqual([[[0, 2], [0, 1]], [[2, 5], [1, 2]]]);
   });
 
+  it("stacks areas whose series have rows at different positions", () => {
+    const rows = [{ x: 0, s: "a", v: 2 }, { x: 2, s: "a", v: 4 }, { x: 1, s: "b", v: 10 }, { x: 3, s: "b", v: 10 }];
+    const m = plot.update(null, reading(rows), sp([{ type: "area", x: "x", y: "v", series: "s" }]), 0);
+    const [a, b] = m.layers[0].map((sh) => (sh.kind === "area" ? sh.points : []));
+    expect(a).toEqual([[0, 0, 2], [1, 0, 3], [2, 0, 4], [3, 0, 4]]);
+    expect(b).toEqual([[0, 2, 12], [1, 3, 13], [2, 4, 14], [3, 4, 14]]);
+    expect(m.layers[0].map((sh) => sh.kind === "area" && sh.tips.filter(Boolean).length)).toEqual([2, 2]);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);

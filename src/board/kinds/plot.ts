@@ -168,7 +168,7 @@ function targets(m: PlotModel, sh: Shape, g: Geometry): { x: number; y: number; 
     return [{ x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.hypot(x1 - x0, y1 - y0) / 2, tip: sh.tip }];
   }
   if (sh.kind === "path") return sh.points.map((p, i) => ({ x: g.sx(p[0]), y: g.sy(p[1]), r: 0, tip: sh.tips[i] }));
-  if (sh.kind === "area") return sh.points.map((p, i) => ({ x: g.sx(p[0]), y: g.sy(p[2]), r: 0, tip: sh.tips[i] }));
+  if (sh.kind === "area") return sh.points.flatMap((p, i) => (sh.tips[i] ? [{ x: g.sx(p[0]), y: g.sy(p[2]), r: 0, tip: sh.tips[i] }] : []));
   return [];
 }
 
