@@ -10,6 +10,7 @@ import { info as timeline } from "./timeline.info";
 import { kind as heatmap } from "./heatmap";
 import { kind as indicator } from "./indicator";
 import { kind as ranking } from "./ranking";
+import { kind as scatter } from "./scatter";
 import { info as sankey } from "./sankey.info";
 import { kind as stream } from "./stream";
 import { kind as table } from "./table";
@@ -41,6 +42,7 @@ const SLOTS: Slot[] = [
   lazy(beeswarm, () => import("./beeswarm")),
   eager(stream),
   eager(bars),
+  eager(scatter),
   lazy(horizon, () => import("./horizon")),
   lazy(treemap, () => import("./treemap")),
   lazy(sankey, () => import("./sankey")),
