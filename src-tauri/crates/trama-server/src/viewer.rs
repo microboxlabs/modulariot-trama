@@ -26,12 +26,13 @@ const ACCOUNT_PAGE: &str = "account.html";
 /// Former site addresses still linked from outside the site, and their current pages.
 pub const MOVED_PAGES: [(&str, &str); 2] = [("/descargar.html", "/download.html"), ("/telemetria.html", "/telemetry.html")];
 
-/// A permanent redirect to `to`, keeping the query.
-pub fn moved(req: &Request, to: &str) -> Redirect {
-    match req.uri().query() {
+/// A permanent redirect that keeps the query and the referring origin for site statistics.
+pub fn moved(req: &Request, to: &str) -> impl IntoResponse {
+    let redirect = match req.uri().query() {
         Some(q) => Redirect::permanent(&format!("{to}?{q}")),
         None => Redirect::permanent(to),
-    }
+    };
+    ([(header::REFERRER_POLICY, "strict-origin")], redirect)
 }
 
 /// Marks a 404 for a path the server does not serve; it is logged at debug level.

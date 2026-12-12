@@ -711,8 +711,8 @@ async fn the_viewer_shell_answers_only_its_own_paths() {
         c.rate_per_ip = 2;
     })
     .await;
-    let c = Client::new(&running);
-    let get = |path: &str| c.http.get(format!("{}{path}", c.base)).send();
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let get = |path: &str| http.get(format!("http://{}{path}", running.addr)).send();
 
     let shell = ["/", "/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out"];
     for path in shell {
@@ -835,6 +835,7 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
         let moved = no_redirects.get(format!("{}{from}", c.base)).send().await.unwrap();
         assert_eq!(moved.status(), StatusCode::PERMANENT_REDIRECT, "{from}");
         assert_eq!(moved.headers()["location"], to, "{from}");
+        assert_eq!(moved.headers()["referrer-policy"], "strict-origin", "{from}");
     }
     assert!(get("/descargar.html").await.unwrap().text().await.unwrap().contains("Descargas"));
     let telemetry = get("/telemetria.html?from=test").await.unwrap();
