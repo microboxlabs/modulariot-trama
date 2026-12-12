@@ -148,7 +148,8 @@ function geometry(m: ScatterModel, s: ScatterSpec, f: Frame, top: number): Geome
   const end = f.body.y + f.body.h;
   const far = detail(f) === "far";
   const side = Math.max(10, f.h * 0.06);
-  const y = top + (far ? 4 : s.series ? 24 : 12);
+  const head = s.series ? 24 : 12;
+  const y = top + (far ? 4 : head);
   const box = far
     ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
     : { x: f.body.x + 48, y, w: Math.max(10, f.body.w - 64), h: Math.max(10, end - 38 - y) };
