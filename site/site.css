@@ -1492,7 +1492,9 @@ select,
 }
 
 .dl-now[data-dl="none"] .dl-ready,
-.dl-now[data-dl="ready"] .dl-none {
+.dl-now[data-dl="ready"] .dl-none,
+.dl-now[data-dl="unknown"] .dl-none,
+.dl-now[data-dl="unknown"] [data-dl-release] {
   display: none;
 }
 

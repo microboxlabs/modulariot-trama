@@ -20,6 +20,9 @@ export const KINDS: Kind[] = [
   { system: "linux", suffix: ".rpm", label: "Linux (.rpm, Fedora y openSUSE)", alias: "/downloads/Trama-latest.rpm" },
 ];
 
+/** The alias of each system's main installer, in the order of KINDS. */
+export const MAIN_ALIASES = KINDS.filter((kind, i) => KINDS.findIndex((k) => k.system === kind.system) === i).map((kind) => kind.alias);
+
 export const SYSTEM_NAME: Record<System, string> = { macos: "macOS", windows: "Windows", linux: "Linux" };
 
 export interface Installer extends Kind {
