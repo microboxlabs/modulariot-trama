@@ -4,7 +4,7 @@ import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
-import { compact, num } from "./format";
+import { num, tickText } from "./format";
 import { detail, Glide, Marks } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
@@ -163,7 +163,7 @@ function geometry(m: ScatterModel, s: ScatterSpec, f: Frame, top: number): Geome
 
 const colorOf = (m: ScatterModel, p: Point | undefined) => (p?.series == null ? THEME.brandInk : m.colors.color(p.series));
 
-function drawAxes(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, g: Geometry, f: Frame) {
+function drawAxes(ctx: CanvasRenderingContext2D, s: ScatterSpec, g: Geometry, f: Frame) {
   const { box } = g;
   ctx.font = font(10.5);
   ctx.lineWidth = f.px;
@@ -171,23 +171,25 @@ function drawAxes(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec
   ctx.fillStyle = THEME.faint;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (const v of g.sy.ticks(4)) {
+  const yTicks = g.sy.ticks(4);
+  for (const v of yTicks) {
     const at = Math.round(g.sy(v) / f.px) * f.px;
     ctx.beginPath();
     ctx.moveTo(box.x, at);
     ctx.lineTo(box.x + box.w, at);
     ctx.stroke();
-    ctx.fillText(compact(v, m.decimals.y), box.x - 6, at);
+    ctx.fillText(tickText(v, yTicks), box.x - 6, at);
   }
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const v of g.sx.ticks(Math.max(2, Math.floor(box.w / 80)))) {
+  const xTicks = g.sx.ticks(Math.max(2, Math.floor(box.w / 80)));
+  for (const v of xTicks) {
     const at = Math.round(g.sx(v) / f.px) * f.px;
     ctx.beginPath();
     ctx.moveTo(at, box.y);
     ctx.lineTo(at, box.y + box.h);
     ctx.stroke();
-    ctx.fillText(compact(v, m.decimals.x), at, box.y + box.h + 6);
+    ctx.fillText(tickText(v, xTicks), at, box.y + box.h + 6);
   }
   ctx.font = font(10, 600);
   ctx.textAlign = "right";
@@ -276,7 +278,7 @@ function draw(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, f:
   const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
   const hover = level === "far" ? null : nearest(m, g, f.hover);
-  if (level !== "far") drawAxes(ctx, m, s, g, f);
+  if (level !== "far") drawAxes(ctx, s, g, f);
   ctx.save();
   ctx.beginPath();
   ctx.rect(g.box.x - 2, g.box.y - 2, g.box.w + 4, g.box.h + 4);
