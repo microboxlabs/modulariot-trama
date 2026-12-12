@@ -347,9 +347,9 @@ function note(m: BarsModel): string | null {
 function drawAround(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry, f: Frame, top: number) {
   drawLabels(ctx, m, s, g);
   const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: !g.vertical, yNumbers: g.vertical });
-  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used, top + 4, f.body.w - 24 - used);
+  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   const text = note(m);
-  if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20 } });
+  if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame): boolean {

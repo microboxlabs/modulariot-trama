@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { approach, clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox as boxIn, tickAt, titleRoom } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox as boxIn, tickAt, titleRoom, type TitleRoom } from "./axes";
 import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
@@ -253,12 +253,13 @@ function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
   ctx.textAlign = "left";
 }
 
-function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scales["box"], f: Frame, used: number) {
-  let lx = Math.max(box.x, f.body.x + 12 + used);
+function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scales["box"], f: Frame, used: TitleRoom) {
+  const end = Math.min(box.x + box.w, f.body.x + f.body.w - used.right) - 30;
+  let lx = Math.max(box.x, f.body.x + 12 + used.left);
   ctx.font = font(10.5, 600);
   ctx.textBaseline = "middle";
   m.series.forEach((sr, i) => {
-    if (lx > box.x + box.w - 30) return;
+    if (lx > end) return;
     ctx.fillStyle = seriesColor(i, m.series.length);
     ctx.fillRect(lx, f.body.y + PAD.top + 4, 8, 3);
     ctx.fillStyle = THEME.muted;
