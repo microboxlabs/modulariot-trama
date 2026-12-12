@@ -6,7 +6,7 @@ import catalog from "../site/offers.json";
 import { KINDS, MAIN_ALIASES } from "../site/downloads";
 
 const origin = "https://trama.modulariot.com";
-const paths = ["/", "/download.html", "/telemetria.html"];
+const paths = ["/", "/download.html", "/telemetry.html"];
 const window = new Window();
 const parser = new window.DOMParser();
 const pages = new Map<string, ReturnType<typeof parser.parseFromString>>();
@@ -29,7 +29,7 @@ it("allows crawling of public pages and lists them in the sitemap", () => {
   const sitemap = parser.parseFromString(readFileSync("site/public/sitemap.xml", "utf8"), "application/xml");
   const urls = [...sitemap.querySelectorAll("url > loc")].map((loc) => loc.textContent);
   expect(urls.sort()).toEqual(paths.map((path) => origin + path));
-  const allowed = [...paths, "/sitemap.xml"].map((path) => `Allow: ${path}$`);
+  const allowed = [...paths, "/telemetria.html", "/sitemap.xml"].map((path) => `Allow: ${path}$`);
   expect(robots).toContain("User-agent: *");
   expect(robots).toContain(`Sitemap: ${origin}/sitemap.xml`);
   expect(robots).toContain("Disallow: /");
@@ -41,6 +41,11 @@ it.each(paths)("links to %s and declares its canonical URL", (path) => {
   expect(page.querySelector('link[rel="canonical"]')?.getAttribute("href")).toBe(origin + path);
   expect(page.querySelector('meta[name="robots"][content*="noindex"]')).toBeNull();
   expect(pages.get("/")!.querySelector(`a[href="${path}"]`)).toBeTruthy();
+});
+
+it("builds the telemetry page only at its new address", () => {
+  expect(pages.has("/telemetria.html")).toBe(false);
+  expect(pages.get("/telemetry.html")!.title).toBe("Qué envía Trama");
 });
 
 it.each(["/account.html", "/payment.html"])("marks %s as noindex", (path) => {

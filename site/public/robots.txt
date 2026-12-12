@@ -3,6 +3,7 @@ Allow: /$
 Allow: /site/
 Allow: /download.html$
 Allow: /telemetria.html$
+Allow: /telemetry.html$
 Allow: /sitemap.xml$
 Disallow: /
 
