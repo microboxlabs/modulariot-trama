@@ -93,6 +93,18 @@ describe("bars update", () => {
     expect(b.bars.get("Este")!.to).toMatchObject({ i: 1, "s:a": 2 });
   });
 
+  it("keeps one Otros when the data has a series of that name", () => {
+    const rows = [[OTHERS, 100], ["a", 90], ["b", 80], ["c", 70], ["d", 60], ["e", 50], ["f", 40]].map(([s, v]) => ({ c: "x", s, v }));
+    const m = bars.update(null, reading(rows), sp(), 0);
+    expect(m.keys.filter((k) => k === OTHERS)).toHaveLength(1);
+    expect([...m.cats[0].values.values()].reduce((a, v) => a + v, 0)).toBe(490);
+  });
+
+  it("names the biggest bar of the whole reading, shown or not", () => {
+    const rows = Array.from({ length: 61 }, (_, i) => ({ c: `k${i}`, s: "a", v: i === 60 ? 1000 : 1 }));
+    expect(bars.summary(bars.update(null, reading(rows), sp(), 0), sp())).toContain("61 barras, 1 series; total 1.060; mayor k60 1.000");
+  });
+
   it("handles empty rows and a missing column", () => {
     expect(bars.summary(bars.update(null, reading([], ["c", "v", "s"]), sp(), 0), sp())).toMatch(/sin datos/);
     expect(bars.update(null, reading([{ c: "x", v: 1 }]), sp(), 0).missing).toBe("s");
@@ -131,6 +143,16 @@ describe("bars draw", () => {
     expect(bars.hit(m, s, frame(), { x: 150, y: 70 })).toBe("Norte|");
     expect(bars.hit(m, s, frame(), { x: 380, y: 250 })).toBe("Sur|a");
     expect(bars.hit(m, s, frame(), { x: 5, y: 5 })).toBeNull();
+  });
+
+  it("says there is no data once the last bar left", () => {
+    const m = bars.update(null, reading(sales), sp(), 1);
+    bars.update(m, reading([], ["c", "v", "s"]), sp(), 5);
+    const texts: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => texts.push(t);
+    expect(bars.draw(ctx, m, sp(), frame({ reduced: true }))).toBe(false);
+    expect(texts).toContain("Sin datos");
   });
 
   it("draws an empty reading and a missing column without throwing", () => {

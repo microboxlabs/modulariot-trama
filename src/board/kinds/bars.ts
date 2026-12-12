@@ -54,6 +54,8 @@ export interface BarsModel {
   /** Series in the reading before folding into "Otros". */
   seriesCount: number;
   total: number;
+  /** The category with the largest total, among all of the reading. */
+  biggest: Cat | null;
   decimals: number;
   missing: string | null;
 }
@@ -82,6 +84,7 @@ function empty(missing: string | null): BarsModel {
     catCount: 0,
     seriesCount: 0,
     total: 0,
+    biggest: null,
     decimals: 0,
     missing,
   };
@@ -160,7 +163,9 @@ function update(prev: BarsModel | null, r: Reading, s: BarsSpec, t: number): Bar
   if (missing) return empty(missing);
   const m = prev && !prev.missing ? prev : empty(null);
   const { cats: all, temporal } = collect(r, s);
-  const { kept, count } = fold(new Map(all.map((c) => [c.key, c.values])));
+  const folded = fold(new Map(all.map((c) => [c.key, c.values])));
+  // A series of the data may itself be named "Otros".
+  const kept = [...new Set(folded.kept)];
   const names = new Set(kept);
   const cats = (temporal ? all.slice(-MAX_CATS) : all.slice(0, MAX_CATS)).map((c) => {
     const values = new Map<string, number>(kept.map((k) => [k, 0]));
@@ -176,8 +181,9 @@ function update(prev: BarsModel | null, r: Reading, s: BarsSpec, t: number): Bar
   m.cats = cats;
   m.temporal = temporal;
   m.catCount = all.length;
-  m.seriesCount = count;
+  m.seriesCount = folded.count;
   m.total = all.reduce((a, c) => a + c.total, 0);
+  m.biggest = all.reduce<Cat | null>((a, c) => (a && a.total >= c.total ? a : c), null);
   m.decimals = s.decimals ?? decimalsIn(r.rows, s.value);
   const [lo, hi] = extent(cats, s.mode);
   m.v.to(lo, hi, !prev || !!prev.missing || !Number.isFinite(t));
@@ -236,7 +242,7 @@ function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
   const sub = scaleBand<string>().domain(fields).range([0, thick]).paddingInner(0.08);
   const stacked = stack<BarV, string>()
     .keys(fields)
-    .value((d, k) => d[k] ?? 0)
+    .value((d, k) => (s.mode === "expand" ? Math.max(0, d[k] ?? 0) : (d[k] ?? 0)))
     .offset(s.mode === "expand" ? stackOffsetExpand : stackOffsetDiverging);
   const layers = s.mode === "grouped" ? fields.map((k) => marks.map((b) => [0, b.v[k] ?? 0])) : stacked(marks.map((b) => b.v));
   const segs: Seg[] = [];
@@ -378,12 +384,12 @@ function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame
     missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
+  const moving = m.bars.step(f.t, f.reduced);
   if (!m.bars.size) {
     message(ctx, "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   const level = detail(f);
-  const moving = m.bars.step(f.t, f.reduced);
   const gliding = m.v.step(f);
   const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
@@ -467,7 +473,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!m.cats.length) return `${name}: sin datos.`;
     const value = (v: number) => withUnit(num(v, m.decimals), s.unit);
-    const biggest = m.cats.reduce((a, c) => (c.total > a.total ? c : a), m.cats[0]);
+    const biggest = m.biggest!;
     const last = m.cats.at(-1)!;
     const series = s.series ? `, ${m.seriesCount} series` : "";
     const latest = m.temporal ? `; último ${last.title} ${value(last.total)}` : "";
