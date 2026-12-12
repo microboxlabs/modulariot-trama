@@ -75,6 +75,14 @@ function OptionField({ option, value, onChange }: Readonly<{ option: OptionDef; 
       </label>
     );
   }
+  if (option.type === "text") {
+    return (
+      <label>
+        <span>{option.label}</span>
+        <input value={typeof value === "string" ? value : ""} maxLength={option.max} onChange={(e) => onChange(e.target.value)} />
+      </label>
+    );
+  }
   return (
     <label>
       <span>{option.label}</span>

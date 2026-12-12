@@ -30,6 +30,12 @@ export function latestByKey(rows: readonly Row[], key: string, value: string, ti
 }
 
 /** Largest number of decimal places among the last rows of a column, at most `max`. */
+/** A value column whose shares from 0 to 1 read as percentages when `percent` is set: the factor, the unit and the decimals to show. */
+export function measureOf(rows: readonly Row[], column: string, s: { percent: boolean; unit: string; decimals: number | null }) {
+  if (!s.percent) return { k: 1, unit: s.unit, decimals: s.decimals ?? decimalsIn(rows, column) };
+  return { k: 100, unit: "%", decimals: s.decimals ?? Math.max(0, decimalsIn(rows, column, 4) - 2) };
+}
+
 export function decimalsIn(rows: readonly Row[], column: string, max = 2): number {
   let d = 0;
   for (const row of rows.slice(-50)) {

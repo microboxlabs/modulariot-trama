@@ -2,9 +2,10 @@ import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
+import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox, titleRoom } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
-import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
-import { num, tickText } from "./format";
+import { cornerNote, farTitle, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { num } from "./format";
 import { detail, Glide, Marks } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
@@ -18,6 +19,7 @@ const spec = z.strictObject({
   value: z.string().min(1).nullable().default(null),
   label: z.string().max(80).default(""),
   trend: z.boolean().default(false),
+  ...axesShape,
 });
 
 export type ScatterSpec = z.output<typeof spec>;
@@ -144,15 +146,18 @@ interface Geometry {
   radius: (size: number) => number;
 }
 
+/** The axes named by their columns unless the spec names them. */
+const titles = (s: ScatterSpec) => ({ xAxis: s.xAxis, yAxis: s.yAxis, xTitle: s.xTitle || s.x, yTitle: s.yTitle || s.y });
+
 function geometry(m: ScatterModel, s: ScatterSpec, f: Frame, top: number): Geometry {
   const end = f.body.y + f.body.h;
   const far = detail(f) === "far";
   const side = Math.max(10, f.h * 0.06);
-  const head = s.series ? 24 : 12;
-  const y = top + (far ? 4 : head);
+  const a = titles(s);
+  const y = top + (far ? 4 : Math.max(s.series ? 24 : 12, titleRoom(a)));
   const box = far
     ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
-    : { x: f.body.x + 48, y, w: Math.max(10, f.body.w - 64), h: Math.max(10, end - 38 - y) };
+    : plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, a, 48);
   const base = Math.max(2, Math.min(4.5, Math.sqrt((box.w * box.h * 0.08) / (Math.max(1, m.dots.size) * Math.PI))));
   return {
     box,
@@ -165,39 +170,8 @@ function geometry(m: ScatterModel, s: ScatterSpec, f: Frame, top: number): Geome
 const colorOf = (m: ScatterModel, p: Point | undefined) => (p?.series == null ? THEME.brandInk : m.colors.color(p.series));
 
 function drawAxes(ctx: CanvasRenderingContext2D, s: ScatterSpec, g: Geometry, f: Frame) {
-  const { box } = g;
-  ctx.font = font(10.5);
-  ctx.lineWidth = f.px;
-  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.06)`;
-  ctx.fillStyle = THEME.faint;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  const yTicks = g.sy.ticks(4);
-  for (const v of yTicks) {
-    const at = Math.round(g.sy(v) / f.px) * f.px;
-    ctx.beginPath();
-    ctx.moveTo(box.x, at);
-    ctx.lineTo(box.x + box.w, at);
-    ctx.stroke();
-    ctx.fillText(tickText(v, yTicks), box.x - 6, at);
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  const xTicks = g.sx.ticks(Math.max(2, Math.floor(box.w / 80)));
-  for (const v of xTicks) {
-    const at = Math.round(g.sx(v) / f.px) * f.px;
-    ctx.beginPath();
-    ctx.moveTo(at, box.y);
-    ctx.lineTo(at, box.y + box.h);
-    ctx.stroke();
-    ctx.fillText(tickText(v, xTicks), at, box.y + box.h + 6);
-  }
-  ctx.font = font(10, 600);
-  ctx.textAlign = "right";
-  ctx.fillText(`${s.x} →`, box.x + box.w, box.y + box.h + 21);
-  ctx.textAlign = "left";
-  ctx.textBaseline = "bottom";
-  ctx.fillText(`↑ ${s.y}`, f.body.x + 12, box.y - 3);
+  linearAxis(ctx, { scale: g.sy, side: s.yAxis, box: g.box, px: f.px });
+  linearAxis(ctx, { scale: g.sx, side: s.xAxis, box: g.box, px: f.px });
 }
 
 function drawTrend(ctx: CanvasRenderingContext2D, m: ScatterModel, g: Geometry, f: Frame) {
@@ -264,8 +238,10 @@ function note(m: ScatterModel): string | null {
 }
 
 /** The legend, after the vertical axis name, and the note of what was left out. */
-function drawAround(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, f: Frame, top: number) {
-  if (m.keys.length) legend(ctx, m.keys.map((k) => ({ label: k, color: m.colors.color(k) })), f.body.x + 12 + ctx.measureText(`↑ ${s.y}`).width + 16, top + 4, f.body.w - 24);
+function drawAround(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, g: Geometry, f: Frame, top: number) {
+  const a = titles(s);
+  const used = axisTitles(ctx, g.box, f.body, { xAxis: a.xAxis, yAxis: a.yAxis, x: a.xTitle, y: a.yTitle, xNumbers: true, yNumbers: true });
+  if (m.keys.length) legend(ctx, m.keys.map((k) => ({ label: k, color: m.colors.color(k) })), f.body.x + 12 + used, top + 4, f.body.w - 24 - used);
   const text = note(m);
   if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20 } });
 }
@@ -294,7 +270,7 @@ function draw(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, f:
   drawDots(ctx, m, g, f, hover);
   if (s.trend) drawTrend(ctx, m, g, f);
   ctx.restore();
-  if (level !== "far") drawAround(ctx, m, s, f, top);
+  if (level !== "far") drawAround(ctx, m, s, g, f, top);
   const tip = hover && f.hover ? tipOf(m, s, hover) : null;
   if (tip && f.hover) tooltip(ctx, tip, f.hover, f.body);
   return moving || glidingX || glidingY;
@@ -315,7 +291,7 @@ export const kind: LiveKind<ScatterSpec, ScatterModel> = {
         return { camion: `C-${100 + i}`, zona: ZONES[i % 3], km: km.toFixed(0), litros: Math.max(2, litros).toFixed(1), carga: Math.round(4 + 20 * Math.abs(noise(i * 11))) };
       }),
     ),
-    spec: { x: "km", y: "litros", key: "camion", series: "zona", value: "carga", label: "Consumo por distancia", trend: true },
+    spec: { x: "km", y: "litros", key: "camion", series: "zona", value: "carga", label: "Consumo por distancia", trend: true, ...AXES },
   }),
   icon: "M2.5 2v11.5H14M5 10.5h.01M7 7.5h.01M9 9h.01M10.5 5h.01M12.5 6.5h.01M6.5 11.5h.01",
   roles: [
@@ -325,7 +301,7 @@ export const kind: LiveKind<ScatterSpec, ScatterModel> = {
     { id: "series", label: "Series (color)", type: "text", required: false },
     { id: "value", label: "Tamaño", type: "number", required: false },
   ],
-  options: [{ id: "trend", label: "Línea de tendencia", type: "boolean" }],
+  options: [{ id: "trend", label: "Línea de tendencia", type: "boolean" }, ...axesOptions],
   schema: spec,
   migrate: (raw) => raw,
   size: { w: 480, h: 360 },

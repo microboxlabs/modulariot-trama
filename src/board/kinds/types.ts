@@ -21,7 +21,8 @@ export type Lod = "far" | "near";
 export type OptionDef =
   | { id: string; label: string; type: "boolean" }
   | { id: string; label: string; type: "choice"; choices: { value: string; label: string; icon?: string }[] }
-  | { id: string; label: string; type: "number"; min: number; max: number };
+  | { id: string; label: string; type: "number"; min: number; max: number }
+  | { id: string; label: string; type: "text"; max: number };
 
 /** What a kind draws into: node-local world units, (0, 0) at the node's top-left. */
 export interface Frame {

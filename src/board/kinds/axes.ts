@@ -1,0 +1,149 @@
+import type { ScaleLinear } from "d3-scale";
+import { z } from "zod";
+import { THEME } from "../../theme";
+import { fit, font } from "./draw";
+import { tickText } from "./format";
+import { choice } from "./options";
+import type { OptionDef } from "./types";
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type Side = "left" | "right" | "top" | "bottom";
+
+/** Spec fields of a kind with a horizontal and a vertical axis. */
+export const axesShape = {
+  xAxis: z.enum(["bottom", "top"]).default("bottom"),
+  yAxis: z.enum(["left", "right"]).default("left"),
+  xTitle: z.string().trim().max(40).default(""),
+  yTitle: z.string().trim().max(40).default(""),
+};
+
+export interface AxesSpec {
+  xAxis: "bottom" | "top";
+  yAxis: "left" | "right";
+  xTitle: string;
+  yTitle: string;
+}
+
+export const AXES: AxesSpec = { xAxis: "bottom", yAxis: "left", xTitle: "", yTitle: "" };
+
+export const axesOptions: OptionDef[] = [
+  choice("xAxis", "Posición del eje horizontal", [["bottom", "Abajo"], ["top", "Arriba"]]),
+  choice("yAxis", "Posición del eje vertical", [["left", "A la izquierda"], ["right", "A la derecha"]]),
+  { id: "xTitle", label: "Título del eje horizontal", type: "text", max: 40 },
+  { id: "yTitle", label: "Título del eje vertical", type: "text", max: 40 },
+];
+
+const TICKS = 18;
+const TITLE = 14;
+
+/** Height a kind leaves above the plot for the titles that go there; 0 without one. A tick label at the top of a vertical axis reaches 5 above the plot. */
+export function titleRoom(a: AxesSpec): number {
+  if (a.xAxis === "top") return a.xTitle || a.yTitle ? TITLE + 2 : 0;
+  return a.yTitle ? TITLE + 8 : 0;
+}
+
+/** The plot inside `area`, with room for the tick labels on the side of each axis; `yRoom` is the width of the vertical axis's labels. */
+export function plotBox(area: Box, a: AxesSpec, yRoom: number): Box {
+  const top = a.xAxis === "top" ? TICKS : 0;
+  const bottom = a.xAxis === "top" ? 10 : 24 + (a.xTitle ? TITLE : 0);
+  const left = a.yAxis === "left" ? yRoom : 16;
+  const right = a.yAxis === "right" ? yRoom : 16;
+  return { x: area.x + left, y: area.y + top, w: Math.max(10, area.w - left - right), h: Math.max(10, area.h - top - bottom) };
+}
+
+/** Where a tick label goes for a position `at` along the axis on `side` of `box`; sets the text alignment. */
+export function tickAt(ctx: CanvasRenderingContext2D, box: Box, side: Side, at: number, gap = 6): [number, number] {
+  if (side === "top" || side === "bottom") {
+    ctx.textAlign = "center";
+    ctx.textBaseline = side === "top" ? "bottom" : "top";
+    return [at, side === "top" ? box.y - gap : box.y + box.h + gap];
+  }
+  ctx.textAlign = side === "left" ? "right" : "left";
+  ctx.textBaseline = "middle";
+  return [side === "left" ? box.x - gap : box.x + box.w + gap, at];
+}
+
+export interface LinearAxis {
+  scale: ScaleLinear<number, number>;
+  side: Side;
+  box: Box;
+  /** One screen pixel in the units of the drawing. */
+  px: number;
+  ticks?: number[];
+  text?: (v: number, ticks: readonly number[]) => string;
+  /** A line across the plot at each tick. Default true. */
+  grid?: boolean;
+  /** Draw the line at zero darker. */
+  zero?: boolean;
+}
+
+/** Ticks of a number scale on one side of the plot, with their grid lines. */
+export function linearAxis(ctx: CanvasRenderingContext2D, o: LinearAxis) {
+  const { box, side, scale } = o;
+  const across = side === "top" || side === "bottom";
+  const ticks = o.ticks ?? scale.ticks(across ? Math.max(2, Math.floor(box.w / 80)) : 4);
+  ctx.font = font(10.5);
+  ctx.lineWidth = o.px;
+  for (const v of ticks) {
+    const at = Math.round(scale(v) / o.px) * o.px;
+    if (o.grid !== false) {
+      ctx.strokeStyle = `rgba(${THEME.strokeRgb},${o.zero && v === 0 ? 0.3 : 0.06})`;
+      ctx.beginPath();
+      ctx.moveTo(across ? at : box.x, across ? box.y : at);
+      ctx.lineTo(across ? at : box.x + box.w, across ? box.y + box.h : at);
+      ctx.stroke();
+    }
+    ctx.fillStyle = THEME.faint;
+    ctx.fillText((o.text ?? tickText)(v, ticks), ...tickAt(ctx, box, side, at));
+  }
+  ctx.textAlign = "left";
+}
+
+export interface Titles extends Pick<AxesSpec, "xAxis" | "yAxis"> {
+  /** Text of each title; empty for none. An axis of numbers gets an arrow in its direction. */
+  x: string;
+  y: string;
+  xNumbers?: boolean;
+  yNumbers?: boolean;
+}
+
+/**
+ * The names of the axes: the vertical one on the line above the plot, at the side of its axis; the horizontal one at the
+ * end of its axis, under the ticks or on the line above. Returns the width taken at the left of that line, for a legend to start after.
+ */
+export function axisTitles(ctx: CanvasRenderingContext2D, box: Box, body: { x: number; w: number }, t: Titles): number {
+  const x = t.x && t.xNumbers ? `${t.x} →` : t.x;
+  const y = t.y && t.yNumbers ? `↑ ${t.y}` : t.y;
+  const line = box.y - (t.xAxis === "top" ? TICKS + 3 : 8);
+  const left = body.x + 12;
+  const right = body.x + body.w - 12;
+  let used = 0;
+  ctx.font = font(10, 600);
+  ctx.fillStyle = THEME.faint;
+  ctx.textBaseline = "bottom";
+  if (y) {
+    const text = fit(ctx, y, body.w * 0.45);
+    ctx.textAlign = t.yAxis === "left" ? "left" : "right";
+    ctx.fillText(text, t.yAxis === "left" ? left : right, line);
+    if (t.yAxis === "left") used = ctx.measureText(text).width + 16;
+  }
+  if (x) {
+    const text = fit(ctx, x, body.w * 0.45);
+    const start = t.xAxis === "top" && t.yAxis === "right";
+    ctx.textAlign = start ? "left" : "right";
+    if (t.xAxis === "top") ctx.fillText(text, start ? left : box.x + box.w, line);
+    else {
+      ctx.textBaseline = "top";
+      ctx.fillText(text, box.x + box.w, box.y + box.h + 21);
+    }
+    if (start) used = ctx.measureText(text).width + 16;
+  }
+  ctx.textAlign = "left";
+  return used;
+}
