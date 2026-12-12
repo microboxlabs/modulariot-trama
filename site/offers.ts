@@ -84,12 +84,10 @@ function card(offer: Offer): string {
     .join("\n");
 }
 
-/** One card per offer sold online, in catalog order. */
+export const soldOnline = (o: Offer) => o.purchasable && o.monthlyPrice !== null && o.annualPrice !== null;
+
 export function planCards(offers: Offer[]): string {
-  return offers
-    .filter((o) => o.purchasable && o.monthlyPrice !== null && o.annualPrice !== null)
-    .map(card)
-    .join("\n");
+  return offers.filter(soldOnline).map(card).join("\n");
 }
 
 /** The offer sold by contact: what it adds and where to ask for it. */
