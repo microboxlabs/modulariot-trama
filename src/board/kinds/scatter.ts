@@ -154,7 +154,8 @@ function geometry(m: ScatterModel, s: ScatterSpec, f: Frame, top: number): Geome
   const far = detail(f) === "far";
   const side = Math.max(10, f.h * 0.06);
   const a = titles(s);
-  const y = top + (far ? 4 : Math.max(s.series ? 24 : 12, titleRoom(a)));
+  const legendRoom = s.series ? 24 : 12;
+  const y = top + (far ? 4 : Math.max(legendRoom, titleRoom(a)));
   const box = far
     ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
     : plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, a, 48);
