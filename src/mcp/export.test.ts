@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { emptyBoard, summarize, type BoardDoc, type BoardNode } from "../board/document";
 import { BoardStore } from "../board/store";
+import { boardSnapshot } from "../export/exporter";
 import { AgentDispatcher, type AgentHost, type Reply } from "./agent";
 
 vi.mock("../export/exporter", async (real) => ({
@@ -8,6 +9,7 @@ vi.mock("../export/exporter", async (real) => ({
   boardImage: vi.fn(async (_src, format: string, quality: { scale?: number }, nodes?: string[]) => ({
     bytes: new Uint8Array(format === "png" ? 10 : 20), width: 100 * (quality.scale ?? 1), height: 50, reduced: false, problems: nodes ? ["uno"] : [],
   })),
+  boardSnapshot: vi.fn(async (_src, _data, region) => ({ image: "AAAA", width: 10, height: 5, region, scale: 1, problems: ["mapa"] })),
 }));
 vi.mock("../story/export", () => ({
   storyHtml: vi.fn(async (format: string, story: { title: string }) => ({ html: `<!doctype html><title>${story.title}</title>${format}`, problems: [] })),
@@ -53,6 +55,15 @@ const ok = (r: Reply) => {
   return r.ok as Record<string, unknown>;
 };
 const err = (r: Reply) => ("error" in r ? r.error : { code: "ok", message: "" });
+
+describe("board_snapshot", () => {
+  it("draws the board from its rows, with a text for each query and filter node only", async () => {
+    const { d, doc } = setup(false);
+    const region = { x: 0, y: 0, w: 100, h: 50 };
+    expect(ok(await call(d, "board_snapshot", { boardId: doc.id, region, maxSize: 5000 }))).toEqual({ image: "AAAA", width: 10, height: 5, region, scale: 1, problems: ["sin filas", "mapa"] });
+    expect(vi.mocked(boardSnapshot)).toHaveBeenLastCalledWith({ doc, live: null }, { q1: expect.stringContaining("Consulta") }, region, 2048);
+  });
+});
 
 describe("board_export", () => {
   it("writes the open board by default, and one node under its own name", async () => {

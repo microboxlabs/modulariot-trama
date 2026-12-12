@@ -8,12 +8,11 @@ import { boardFeed } from "../board/feed";
 import { conditionText, filterSpecOf, isActive, isFilterNode } from "../board/filter";
 import { describeLive } from "../board/live";
 import { shownStatus, type QueryState } from "../live/client";
-import { snapshot } from "../board/paint";
 import type { BoardStore } from "../board/store";
 import { typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
 import { isDataNode } from "../board/presentation";
-import { boardImage, nodeLabel, type ImageFormat } from "../export/exporter";
+import { boardImage, boardSnapshot, nodeLabel, type ImageFormat } from "../export/exporter";
 import { pictureSize, type BoardSource, type Quality } from "../export/render";
 import { fileName } from "../export/save";
 import { storyHtml, type StoryFormat } from "../story/export";
@@ -343,9 +342,12 @@ export class AgentDispatcher {
     const doc = await this.read(boardId(args));
     const region = args.region === undefined ? undefined : regionOf(args.region);
     const max = typeof args.maxSize === "number" ? Math.min(2048, Math.max(256, Math.round(args.maxSize))) : 1400;
-    const shown = Object.values(doc.nodes).filter((n) => isLive(n) || isQueryNode(n) || isFilterNode(n));
-    const labels = Object.fromEntries(await Promise.all(shown.map(async (n) => [n.id, (await this.describeNode(doc, n)).summary] as const)));
-    return snapshot(doc, region, max, labels);
+    if (!this.host.exportSource) throw new ToolError(fail("unavailable", "This window cannot draw boards."));
+    const data = Object.values(doc.nodes).filter(isDataNode);
+    const labels = Object.fromEntries(await Promise.all(data.map(async (n) => [n.id, (await this.describeNode(doc, n)).summary] as const)));
+    const { src, problems } = await this.host.exportSource(doc);
+    const shot = await boardSnapshot(src, labels, region, max);
+    return { ...shot, problems: [...problems, ...shot.problems] };
   }
 
   private boardOrOpen(args: Record<string, unknown>): string {

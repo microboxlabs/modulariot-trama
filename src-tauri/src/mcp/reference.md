@@ -10,7 +10,7 @@ When the person asks a question about their data or their operation, or starts a
 2. `board_open` to show an existing board in the window before you edit it.
 3. `board_get` to read the board and its `revision`.
 4. `board_patch` in small, coherent steps (for example: one column of notes and its edges). Pass the latest `revision` as `ifMatch`. Each call returns the new `revision` and the ids it created.
-5. `board_snapshot` to look at the result and fix overlaps or unreadable notes.
+5. `board_snapshot` to look at the result: fix overlaps and unreadable notes, and check that each view draws what you meant. Pass the `region` of one view (its `x`, `y`, `w`, `h`) to read its marks and labels; the whole of a large board shows each view small.
 6. If `board_patch` fails with `revision_conflict`, the person changed the board: call `board_get` again, re-plan with the current content, and retry. Do not undo their changes.
 
 The person sees your cursor on the board: it moves to each node you read or change, and Trama plays each `board_patch` back as a short sequence. Work in small steps so they can follow. Before a larger change you may call `board_focus` with the nodes (or a region) and a short `note` in their language, for example "Reviso la serie de viajes"; it changes nothing.
@@ -133,7 +133,7 @@ A query never holds a URL with credentials or a secret.
 
 Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`) show its rows: an edge between the query node and a live node, in either direction, feeds that live node. One query node can feed several live nodes; a live node has one source, and a new edge from another query node replaces the old one. Removing a query node removes its query; its live nodes show "sin consulta".
 
-Trama runs a query while its node or one of its live nodes is on screen and the window is open. Equal queries (same connection, text and parameters) run once. A connection runs as many board queries at once as its `poolMaxConnections` (default 2; BigQuery 4), and Trama runs at most six in all; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
+Trama runs a query while its node or one of its live nodes is on screen and the window is open. `live_node_read` and `board_snapshot` run a query of the open board once when it has not run yet. Equal queries (same connection, text and parameters) run once. A connection runs as many board queries at once as its `poolMaxConnections` (default 2; BigQuery 4), and Trama runs at most six in all; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
 
 Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`; most take `unit` and `decimals` (0 to 6 or null).
 
@@ -243,8 +243,9 @@ Steps:
 1. `connection_list`, then `query_run` with the statement or path to see the columns.
 2. One `board_patch`: `add_query` (with a `ref`), `add_node` with `kind: "query"` and that `queryId`, `add_node` with `kind: "live"` and a `view`, and `add_edge` from the query node to the live node.
 3. `live_node_read` on the query node or a live node: the query, a one-line `summary` of what the view shows (top items, totals, states), `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
+4. `board_snapshot` with the view's rectangle as `region` to see what it draws: order, colours, labels.
 
-States: `cargando` (first run), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
+States: `cargando` (the first run has not ended; on the open board `live_node_read` and `board_snapshot` start it and wait up to 15 s, so call again when it is still `cargando`), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value. `paging` (`modulariot` only) reads every page of a paged answer in one run; see the ModularIoT reference.
 

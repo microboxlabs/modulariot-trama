@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyBoard, noteNode } from "../board/document";
-import { nodeLabel } from "./exporter";
+import type { QueryState } from "../live/client";
+import { nodeLabel, snapshotArea, withLastRows } from "./exporter";
 import { exportFont, faceOf } from "./fonts";
 import { encodePng, pixelsPerMetre } from "./png";
 import { BASE_DPI, PNG_LIMITS, pngScale } from "./render";
@@ -145,5 +146,34 @@ describe("nodeLabel", () => {
     doc.nodes[n.id] = n;
     expect(nodeLabel(doc, n.id)).toBe("Hallazgos del mes");
     expect(nodeLabel(doc, "missing")).toBe("Nodo");
+  });
+});
+
+describe("snapshotArea", () => {
+  it("frames every node with space around, or the region asked for, at 2 pixels a unit at most", () => {
+    const doc = emptyBoard();
+    for (const [x, y] of [[0, 0], [2500, 400]]) {
+      const n = noteNode(x, y, 1);
+      doc.nodes[n.id] = { ...n, x, y, w: 300, h: 160 };
+    }
+    expect(snapshotArea(doc)).toEqual({ area: { x: -40, y: -40, w: 2880, h: 640 }, scale: 1400 / 2880 });
+    expect(snapshotArea(doc, { x: 0, y: 0, w: 300, h: 160 }, 2048)).toEqual({ area: { x: 0, y: 0, w: 300, h: 160 }, scale: 2 });
+    expect(snapshotArea(emptyBoard()).area).toEqual({ x: -400, y: -300, w: 800, h: 600 });
+  });
+});
+
+describe("withLastRows", () => {
+  it("takes the last rows for a query the window holds no rows of", () => {
+    const state = (status: QueryState["status"], rows?: number): QueryState => ({
+      key: "k", status, paused: false, everySeconds: 60, timeoutSeconds: 20, origin: "none",
+      ...(rows === undefined ? {} : { reading: { columns: ["a"], rows: Array.from({ length: rows }, () => ({ a: 1 })), at: "2026-01-01T00:00:00Z", rowCount: rows, truncated: false } }),
+    });
+    const window = { a: state("vivo", 3), b: state("cargando"), c: state("falta_conexion") };
+    const last = { a: state("atrasado", 9), b: state("atrasado", 5) };
+    const live = withLastRows({ state: (id) => window[id as keyof typeof window] }, { state: (id) => last[id as keyof typeof last] });
+    expect(live.state("a")).toBe(window.a);
+    expect(live.state("b")).toBe(last.b);
+    expect(live.state("c")).toBe(window.c);
+    expect(withLastRows(null, { state: () => last.a }).state("a")).toBe(last.a);
   });
 });
