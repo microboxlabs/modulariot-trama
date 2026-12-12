@@ -78,3 +78,9 @@ export function periodLabel(ms: number, period: Period, utc: boolean, long = fal
   }
   return f(new Date(ms)).trim();
 }
+
+/** An axis tick: compact, with only the decimals the step between `ticks` needs. */
+export function tickText(v: number, ticks: readonly number[]): string {
+  const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
+  return compact(v, step < 1 ? Math.min(6, Math.ceil(-Math.log10(step))) : 0);
+}
