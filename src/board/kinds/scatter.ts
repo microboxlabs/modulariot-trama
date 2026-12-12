@@ -118,7 +118,7 @@ function update(prev: ScatterModel | null, r: Reading, s: ScatterSpec, t: number
   for (const k of kept) m.colors.slot(k);
   m.dots.set(points.map((p) => [p.key, { x: p.x, y: p.y, size: p.size }] as const), t);
   m.points = new Map(points.map((p) => [p.key, p]));
-  m.keys = kept;
+  m.keys = [...new Set(kept)];
   m.seriesCount = count;
   m.count = all.length;
   m.maxSize = points.reduce((a, p) => Math.max(a, p.size), 0);
@@ -274,12 +274,12 @@ function draw(ctx: CanvasRenderingContext2D, m: ScatterModel, s: ScatterSpec, f:
     missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
+  const moving = m.dots.step(f.t, f.reduced);
   if (!m.dots.size) {
     message(ctx, "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
     return false;
   }
   const level = detail(f);
-  const moving = m.dots.step(f.t, f.reduced);
   const glidingX = m.x.step(f);
   const glidingY = m.y.step(f);
   const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
