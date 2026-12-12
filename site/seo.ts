@@ -32,5 +32,6 @@ export function structuredData(plans: SiteOffer[]): string {
       },
     ],
   };
-  return `<script type="application/ld+json">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script>`;
+  const json = JSON.stringify(data).replaceAll("<", String.raw`\u003c`);
+  return `<script type="application/ld+json">${json}</script>`;
 }
