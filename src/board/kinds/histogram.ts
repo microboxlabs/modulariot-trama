@@ -4,12 +4,13 @@ import { stack } from "d3-shape";
 import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
+import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox, titleRoom } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { blank, cornerNote, farTitle, font, legend, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { num, pct, tickText, withUnit } from "./format";
 import { detail, Glide, Marks } from "./marks";
 import { choice } from "./options";
-import { decimalsIn, keyText, missingColumn } from "./rows";
+import { keyText, measureOf, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
 import type { Frame, LiveKind } from "./types";
 
@@ -21,6 +22,8 @@ const spec = z.strictObject({
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   bins: z.enum(["auto", "10", "20", "40"]).default("auto"),
   marker: z.enum(["none", "mean", "median"]).default("median"),
+  percent: z.boolean().default(false),
+  ...axesShape,
 });
 
 export type HistogramSpec = z.output<typeof spec>;
@@ -41,6 +44,7 @@ export interface HistogramModel {
   /** The bin with the most values. */
   peak: { x0: number; x1: number; count: number } | null;
   decimals: number;
+  unit: string;
   missing: string | null;
 }
 
@@ -60,6 +64,7 @@ function empty(missing: string | null): HistogramModel {
     stats: null,
     peak: null,
     decimals: 0,
+    unit: "",
     missing,
   };
 }
@@ -68,10 +73,11 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   const missing = missingColumn(r, [s.value, s.series]);
   if (missing) return empty(missing);
   const m = prev && !prev.missing ? prev : empty(null);
+  const measure = measureOf(r.rows, s.value, s);
   const rows: { v: number; series: string }[] = [];
   for (const row of r.rows) {
     const v = toNumber(row[s.value]);
-    if (v !== null) rows.push({ v, series: s.series ? keyText(row[s.series]) : SINGLE });
+    if (v !== null) rows.push({ v: v * measure.k, series: s.series ? keyText(row[s.series]) : SINGLE });
   }
   const folded = fold(new Map(rows.map((d, i) => [i, new Map([[d.series, 1]])])));
   const keys = [...new Set(folded.kept)];
@@ -95,7 +101,8 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   m.count = rows.length;
   m.stats = rows.length ? { min: min(values)!, max: max(values)!, mean: mean(values)!, median: median(values)! } : null;
   m.peak = single.reduce<HistogramModel["peak"]>((a, b) => (a && a.count >= b.items.length ? a : { x0: b.x0, x1: b.x1, count: b.items.length }), null);
-  m.decimals = s.decimals ?? decimalsIn(r.rows, s.value);
+  m.decimals = measure.decimals;
+  m.unit = measure.unit;
   const snap = !prev || !!prev.missing || !Number.isFinite(t);
   m.x.to(single[0]?.x0 ?? 0, single.at(-1)?.x1 ?? 1, snap);
   m.y.to(0, (m.peak?.count ?? 1) * 1.08, snap);
@@ -126,11 +133,11 @@ function geometry(m: HistogramModel, s: HistogramSpec, f: Frame, top: number): G
   const end = f.body.y + f.body.h;
   const far = detail(f) === "far";
   const side = Math.max(10, f.h * 0.06);
-  const head = s.series ? 24 : 12;
-  const y = top + (far ? 4 : head);
+  const legendRoom = s.series ? 24 : 12;
+  const y = top + (far ? 4 : Math.max(legendRoom, titleRoom(s)));
   const box = far
     ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
-    : { x: f.body.x + 44, y, w: Math.max(10, f.body.w - 60), h: Math.max(10, end - 24 - y) };
+    : plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, 44);
   const sx = scaleLinear().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]);
   const sy = scaleLinear().domain([m.y.lo, m.y.hi]).range([box.y + box.h, box.y]);
   const marks = m.bars.all();
@@ -159,28 +166,10 @@ function hoverOf(m: HistogramModel, g: Geometry, p: { x: number; y: number } | n
   return m.bars.all().find((b) => b.phase !== "exit" && v >= b.v.x0 && v < b.v.x1)?.key ?? null;
 }
 
-function drawAxes(ctx: CanvasRenderingContext2D, g: Geometry, f: Frame) {
-  const { box } = g;
-  ctx.font = font(10.5);
-  ctx.lineWidth = f.px;
-  ctx.fillStyle = THEME.faint;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  const yTicks = g.sy.ticks(4).filter(Number.isInteger);
-  for (const v of yTicks) {
-    const at = Math.round(g.sy(v) / f.px) * f.px;
-    ctx.strokeStyle = `rgba(${THEME.strokeRgb},${v === 0 ? 0.3 : 0.06})`;
-    ctx.beginPath();
-    ctx.moveTo(box.x, at);
-    ctx.lineTo(box.x + box.w, at);
-    ctx.stroke();
-    ctx.fillText(tickText(v, yTicks), box.x - 6, at);
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  const xTicks = g.sx.ticks(Math.max(2, Math.floor(box.w / 80)));
-  for (const v of xTicks) ctx.fillText(tickText(v, xTicks), g.sx(v), box.y + box.h + 6);
-  ctx.textAlign = "left";
+function drawAxes(ctx: CanvasRenderingContext2D, s: HistogramSpec, g: Geometry, f: Frame) {
+  linearAxis(ctx, { scale: g.sy, side: s.yAxis, box: g.box, px: f.px, ticks: g.sy.ticks(4).filter(Number.isInteger), zero: true });
+  const unit = s.percent ? " %" : "";
+  linearAxis(ctx, { scale: g.sx, side: s.xAxis, box: g.box, px: f.px, grid: false, text: (v, ticks) => tickText(v, ticks) + unit });
 }
 
 function drawMarker(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec, g: Geometry, f: Frame) {
@@ -196,7 +185,7 @@ function drawMarker(ctx: CanvasRenderingContext2D, m: HistogramModel, s: Histogr
   ctx.font = font(10, 600);
   ctx.fillStyle = THEME.accentText;
   ctx.textBaseline = "top";
-  const text = `${s.marker === "mean" ? "Media" : "Mediana"} ${withUnit(num(m.stats[s.marker], Math.max(1, m.decimals)), s.unit)}`;
+  const text = `${s.marker === "mean" ? "Media" : "Mediana"} ${withUnit(num(m.stats[s.marker], Math.max(1, m.decimals)), m.unit)}`;
   const left = x + 5 + ctx.measureText(text).width > g.box.x + g.box.w;
   ctx.textAlign = left ? "right" : "left";
   ctx.fillText(text, x + (left ? -5 : 5), g.box.y + 1);
@@ -213,20 +202,21 @@ function drawSegs(ctx: CanvasRenderingContext2D, m: HistogramModel, g: Geometry,
   ctx.globalAlpha = 1;
 }
 
-function tipOf(m: HistogramModel, s: HistogramSpec, key: string): Tip | null {
+function tipOf(m: HistogramModel, key: string): Tip | null {
   const b = m.bars.get(key);
   if (!b) return null;
   const d = Math.max(1, m.decimals);
   const total = m.keys.reduce((a, k) => a + b.to[field(k)], 0);
   const lines: TipLine[] = m.keys.length > 1 ? m.keys.toReversed().map((k) => ({ label: k, value: num(b.to[field(k)]), color: colorOf(m, k) })) : [];
   lines.push({ label: "Filas", value: `${num(total)} · ${pct(m.count ? total / m.count : 0)}` });
-  return { title: withUnit(`${num(b.to.x0, d)} a ${num(b.to.x1, d)}`, s.unit), lines };
+  return { title: withUnit(`${num(b.to.x0, d)} a ${num(b.to.x1, d)}`, m.unit), lines };
 }
 
 /** The legend and the note of what was folded. */
-function drawAround(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec, f: Frame, top: number) {
-  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12, top + 4, f.body.w - 24);
-  if (m.seriesCount > MAX_SERIES + 1 && detail(f) === "near") cornerNote(ctx, `${m.seriesCount - MAX_SERIES} series en «${OTHERS}»`, { body: { ...f.body, y: top, h: 20 } });
+function drawAround(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec, g: Geometry, f: Frame, top: number) {
+  const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: true, yNumbers: true });
+  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
+  if (m.seriesCount > MAX_SERIES + 1 && detail(f) === "near") cornerNote(ctx, `${m.seriesCount - MAX_SERIES} series en «${OTHERS}»`, { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec, f: Frame): boolean {
@@ -238,7 +228,7 @@ function draw(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec
   const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
   const hover = level === "far" ? null : hoverOf(m, g, f.hover);
-  if (level !== "far") drawAxes(ctx, g, f);
+  if (level !== "far") drawAxes(ctx, s, g, f);
   ctx.save();
   ctx.beginPath();
   ctx.rect(g.box.x, g.box.y - 2, g.box.w, g.box.h + 4);
@@ -246,8 +236,8 @@ function draw(ctx: CanvasRenderingContext2D, m: HistogramModel, s: HistogramSpec
   drawSegs(ctx, m, g, hover);
   drawMarker(ctx, m, s, g, f);
   ctx.restore();
-  if (level !== "far") drawAround(ctx, m, s, f, top);
-  const tip = hover && f.hover ? tipOf(m, s, hover) : null;
+  if (level !== "far") drawAround(ctx, m, s, g, f, top);
+  const tip = hover && f.hover ? tipOf(m, hover) : null;
   if (tip && f.hover) tooltip(ctx, tip, f.hover, f.body);
   return moving || glidingX || glidingY;
 }
@@ -264,7 +254,7 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
         return { entrega: i, minutos: (38 + 9 * bell + (i % 9 === 0 ? 25 * Math.abs(noise(i)) : 0)).toFixed(1) };
       }),
     ),
-    spec: { value: "minutos", series: null, label: "Tiempo de entrega", unit: "min", decimals: null, bins: "auto", marker: "median" },
+    spec: { value: "minutos", series: null, label: "Tiempo de entrega", unit: "min", decimals: null, bins: "auto", marker: "median", percent: false, ...AXES },
   }),
   icon: "M2 13.5h12M3 13.5v-3h2v3M5.5 13.5v-6h2v6M8 13.5v-9.5h2v9.5M10.5 13.5v-5h2v5",
   roles: [
@@ -274,6 +264,8 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
   options: [
     choice("bins", "Tramos", [["auto", "Automáticos"], ["10", "Cerca de 10"], ["20", "Cerca de 20"], ["40", "Cerca de 40"]]),
     choice("marker", "Línea de referencia", [["median", "Mediana"], ["mean", "Media"], ["none", "Ninguna"]]),
+    { id: "percent", label: "Mostrar como porcentaje (valores de 0 a 1)", type: "boolean" },
+    ...axesOptions,
   ],
   schema: spec,
   migrate: (raw) => raw,
@@ -290,7 +282,7 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!m.stats || !m.peak) return `${name}: sin datos.`;
     const d = Math.max(1, m.decimals);
-    const value = (v: number) => withUnit(num(v, d), s.unit);
+    const value = (v: number) => withUnit(num(v, d), m.unit);
     return `${name}: ${num(m.count)} valores de ${value(m.stats.min)} a ${value(m.stats.max)}; mediana ${value(m.stats.median)}, media ${value(m.stats.mean)}; el tramo más frecuente va de ${num(m.peak.x0, d)} a ${num(m.peak.x1, d)} con ${num(m.peak.count)} (${pct(m.peak.count / m.count)}).`;
   },
 };

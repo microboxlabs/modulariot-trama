@@ -5,6 +5,7 @@ import { z } from "zod";
 import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { approach, clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
+import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox as boxIn, tickAt, titleRoom, type TitleRoom } from "./axes";
 import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import type { Frame, LiveKind } from "./types";
 
@@ -24,6 +25,7 @@ const spec = z.strictObject({
   series: z.string().min(1).nullable().default(null),
   label: z.string().max(80).default(""),
   unit: z.string().max(16).default(""),
+  ...axesShape,
 });
 
 export type TimeSeriesSpec = z.output<typeof spec>;
@@ -61,7 +63,7 @@ export interface TimeSeriesModel {
 }
 
 const ENTER_S = 0.5;
-const PAD = { left: 40, right: 12, top: 6, bottom: 20 };
+const PAD = { left: 40, top: 6 };
 const byTime = bisector((p: Point) => p.t).left;
 
 function median(xs: number[]): number {
@@ -185,10 +187,10 @@ function lastValue(m: TimeSeriesModel): { v: number; t: number; key: string } | 
   return null;
 }
 
-function plotBox(f: Frame, legend: boolean) {
+function plotBox(f: Frame, legend: boolean, s: TimeSeriesSpec) {
   const b = f.body;
-  const top = b.y + PAD.top + (legend ? 16 : 0);
-  return { x: b.x + PAD.left, y: top, w: Math.max(10, b.w - PAD.left - PAD.right), h: Math.max(10, b.y + b.h - PAD.bottom - top) };
+  const top = b.y + Math.max(PAD.top + (legend ? 16 : 0), titleRoom(s));
+  return boxIn({ x: b.x, y: top, w: b.w, h: b.y + b.h - top }, s, PAD.left);
 }
 
 function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
@@ -210,9 +212,9 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSerie
   });
 }
 
-function hovered(m: TimeSeriesModel, f: Frame) {
+function hovered(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
   if (!f.hover || f.lod !== "near") return null;
-  const box = plotBox(f, m.series.length > 1);
+  const box = plotBox(f, m.series.length > 1, s);
   const { x: hx, y: hy } = f.hover;
   if (hx < box.x || hx > box.x + box.w || hy < box.y || hy > box.y + box.h) return null;
   const x = scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]);
@@ -232,8 +234,8 @@ function hovered(m: TimeSeriesModel, f: Frame) {
 
 type Scales = { box: { x: number; y: number; w: number; h: number }; x: ScaleTime<number, number>; y: ScaleLinear<number, number> };
 
-function scalesOf(m: TimeSeriesModel, f: Frame): Scales {
-  const box = plotBox(f, m.series.length > 1);
+function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
+  const box = plotBox(f, m.series.length > 1, s);
   return {
     box,
     x: scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]),
@@ -241,37 +243,23 @@ function scalesOf(m: TimeSeriesModel, f: Frame): Scales {
   };
 }
 
-function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, { box, x, y }: Scales, px: number) {
-  ctx.font = font(10.5);
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "right";
-  ctx.lineWidth = px;
-  for (const v of y.ticks(4)) {
-    const yy = Math.round(y(v) / px) * px;
-    ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.06)`;
-    ctx.beginPath();
-    ctx.moveTo(box.x, yy);
-    ctx.lineTo(box.x + box.w, yy);
-    ctx.stroke();
-    ctx.fillStyle = THEME.faint;
-    ctx.fillText(Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2)), box.x - 6, yy);
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
+function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, { box, x, y }: Scales, px: number) {
+  linearAxis(ctx, { scale: y, side: s.yAxis, box, px, text: (v) => (Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2))) });
   for (const tk of x.ticks(Math.max(2, Math.floor(box.w / 90)))) {
     const text = tickLabel(tk);
     const half = ctx.measureText(text).width / 2;
-    ctx.fillText(text, clamp(x(tk), box.x + half, box.x + box.w + PAD.right - 4 - half), box.y + box.h + 6);
+    ctx.fillText(text, ...tickAt(ctx, box, s.xAxis, clamp(x(tk), box.x + half, box.x + box.w + 12 - half)));
   }
   ctx.textAlign = "left";
 }
 
-function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scales["box"], f: Frame) {
-  let lx = box.x;
+function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scales["box"], f: Frame, used: TitleRoom) {
+  const end = Math.min(box.x + box.w, f.body.x + f.body.w - used.right) - 30;
+  let lx = Math.max(box.x, f.body.x + 12 + used.left);
   ctx.font = font(10.5, 600);
   ctx.textBaseline = "middle";
   m.series.forEach((sr, i) => {
-    if (lx > box.x + box.w - 30) return;
+    if (lx > end) return;
     ctx.fillStyle = seriesColor(i, m.series.length);
     ctx.fillRect(lx, f.body.y + PAD.top + 4, 8, 3);
     ctx.fillStyle = THEME.muted;
@@ -319,7 +307,7 @@ function drawSeries(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, sr: Serie
 }
 
 function drawHover(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, { box, y }: Scales, f: Frame) {
-  const h = hovered(m, f);
+  const h = hovered(m, s, f);
   if (!h) return;
   const cx = h.x(h.t);
   ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.3)`;
@@ -342,9 +330,10 @@ function drawHover(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSer
 }
 
 function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
-  const sc = scalesOf(m, f);
-  drawAxes(ctx, m, sc, f.px);
-  if (m.series.length > 1) drawLegend(ctx, m, sc.box, f);
+  const sc = scalesOf(m, s, f);
+  drawAxes(ctx, m, s, sc, f.px);
+  const used = axisTitles(ctx, sc.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, yNumbers: true });
+  if (m.series.length > 1) drawLegend(ctx, m, sc.box, f, used);
   ctx.save();
   ctx.beginPath();
   ctx.rect(sc.box.x, sc.box.y - 4, sc.box.w + 4, sc.box.h + 8);
@@ -379,7 +368,7 @@ export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
   description: "Líneas en el tiempo, una por serie",
   sample: () => ({
     reading: sampleRows(40, (i) => 21 + 2.5 * Math.sin(i / 5) + 0.8 * Math.sin(i * 1.7)),
-    spec: { time: "ts", value: "valor", series: null, label: "Temperatura", unit: "°C" },
+    spec: { time: "ts", value: "valor", series: null, label: "Temperatura", unit: "°C", ...AXES },
   }),
   icon: "M2 12.5 5.5 8l3 2.5L14 3.5M2 14.5h12",
   roles: [
@@ -387,14 +376,15 @@ export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
     { id: "value", label: "Valor", type: "number", required: true },
     { id: "series", label: "Series", type: "text", required: false },
   ],
+  options: axesOptions,
   schema: spec,
   migrate: (raw) => raw,
   size: { w: 420, h: 240 },
   title: (s) => s.label || s.value,
   update,
   draw,
-  hit(m, _s, f, p) {
-    const h = hovered(m, { ...f, hover: p });
+  hit(m, s, f, p) {
+    const h = hovered(m, s, { ...f, hover: p });
     return h ? String(h.t) : null;
   },
   summary(m, s) {

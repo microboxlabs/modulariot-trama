@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
 import { kindOf } from ".";
+import { AXES } from "./axes";
 import { kind as bars, type BarsSpec } from "./bars";
 import { OTHERS } from "./color";
 import { fakeCtx } from "./fakectx";
@@ -8,7 +9,7 @@ import type { Frame } from "./types";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
-const sp = (over: Partial<BarsSpec> = {}): BarsSpec => ({ category: "c", value: "v", series: "s", label: "", unit: "", decimals: null, period: "none", mode: "stacked", orientation: "vertical", sort: "data", ...over });
+const sp = (over: Partial<BarsSpec> = {}): BarsSpec => ({ category: "c", value: "v", series: "s", label: "", unit: "", decimals: null, period: "none", mode: "stacked", orientation: "vertical", sort: "data", percent: false, ...AXES, ...over });
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: false, hover: null, ...over });
 
@@ -163,5 +164,47 @@ describe("bars draw", () => {
     const a = bars.sample(0);
     expect(bars.schema.safeParse(a.spec).success).toBe(true);
     expect(a.reading.rows[0]).not.toEqual(bars.sample(3).reading.rows[0]);
+  });
+});
+
+describe("bars axes", () => {
+  const texts = (s: BarsSpec, rows: Record<string, unknown>[] = [{ c: "a", v: 10 }, { c: "b", v: 20 }]) => {
+    const out: { text: string; x: number; y: number }[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (text: string, x: number, y: number) => void out.push({ text, x, y });
+    const f: Frame = { w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: true, hover: null };
+    bars.draw(ctx, bars.update(null, reading(rows), s, -Infinity), s, f);
+    return out;
+  };
+  const at = (s: BarsSpec, text: string) => texts(s).find((t) => t.text === text)!;
+  const flat = { series: null, orientation: "horizontal" } as const;
+
+  it("writes the value ticks on the side of the axis the bars run along", () => {
+    expect(at(sp(flat), "0").y).toBeGreaterThan(250);
+    expect(at(sp({ ...flat, xAxis: "top" }), "0").y).toBeLessThan(70);
+    expect(at(sp({ series: null }), "0").x).toBeLessThan(50);
+    expect(at(sp({ series: null, yAxis: "right" }), "0").x).toBeGreaterThan(470);
+  });
+
+  it("writes the category names on the side of the other axis", () => {
+    expect(at(sp({ series: null }), "a").y).toBeGreaterThan(250);
+    expect(at(sp({ series: null, xAxis: "top" }), "a").y).toBeLessThan(70);
+    expect(at(sp(flat), "a").x).toBeLessThan(60);
+    expect(at(sp({ ...flat, yAxis: "right" }), "a").x).toBeGreaterThan(460);
+  });
+
+  it("names the axes, with an arrow on the one of the values", () => {
+    const s = sp({ ...flat, xAxis: "top", xTitle: "ventas", yTitle: "región" });
+    expect(at(s, "ventas →").y).toBeLessThan(at(s, "0").y);
+    expect(at(s, "región")).toBeDefined();
+  });
+
+  it("reads shares from 0 to 1 as percentages", () => {
+    const rows = [{ c: "a", v: 0.127 }, { c: "b", v: 0.0906 }];
+    const s = sp({ ...flat, percent: true });
+    const m = bars.update(null, reading(rows), s, 0);
+    expect(m.cats.map((c) => Number(c.total.toFixed(2)))).toEqual([12.7, 9.06]);
+    expect(bars.summary(m, s)).toContain("mayor a 12,70 %");
+    expect(texts(s, rows).some((t) => t.text === "10 %")).toBe(true);
   });
 });

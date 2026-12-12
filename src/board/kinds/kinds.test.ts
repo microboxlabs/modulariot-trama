@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { detectRoles, profile, toNumber, toTime, type Reading } from "../../live/data";
 import { KINDS, kindOf, loadKind, mapSpec, parseSpec } from ".";
+import { AXES } from "./axes";
 import { kind as indicator, type IndicatorSpec } from "./indicator";
 import { kind as timeseries, type TimeSeriesSpec } from "./timeseries";
 
@@ -41,7 +42,7 @@ describe("cell values", () => {
 describe("kind registry", () => {
   it("has unique ids and specs with defaults", () => {
     expect(new Set(KINDS.map((k) => k.id)).size).toBe(KINDS.length);
-    expect(parseSpec("timeseries", { time: "ts", value: "v" })).toEqual({ spec: { time: "ts", value: "v", series: null, label: "", unit: "" } });
+    expect(parseSpec("timeseries", { time: "ts", value: "v" })).toEqual({ spec: { time: "ts", value: "v", series: null, label: "", unit: "", ...AXES } });
     expect(parseSpec("indicator", { value: "v" })).toMatchObject({ spec: { value: "v", time: null, sparkline: true, decimals: null } });
   });
 
@@ -61,7 +62,7 @@ describe("kind registry", () => {
   });
 });
 
-const tsSpec = (over: Partial<TimeSeriesSpec> = {}): TimeSeriesSpec => ({ time: "ts", value: "v", series: null, label: "", unit: "", ...over });
+const tsSpec = (over: Partial<TimeSeriesSpec> = {}): TimeSeriesSpec => ({ time: "ts", value: "v", series: null, label: "", unit: "", ...AXES, ...over });
 
 describe("time series", () => {
   it("handles empty results, a single point and a missing column", () => {

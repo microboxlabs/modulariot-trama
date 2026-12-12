@@ -5,11 +5,12 @@ import { timeDay, timeMonday, timeMonth, timeYear, utcDay, utcMonday, utcMonth, 
 import { z } from "zod";
 import { cellText, toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
+import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox, tickAt, titleRoom } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, fit, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { bucketLabel, compact, full, num, pct, periodLabel, tickText, withUnit, type Period } from "./format";
 import { detail, Glide, Marks } from "./marks";
-import { decimalsIn, keyText, missingColumn } from "./rows";
+import { keyText, measureOf, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
 import type { Frame, LiveKind } from "./types";
 
@@ -24,6 +25,8 @@ const spec = z.strictObject({
   mode: z.enum(["stacked", "grouped", "expand"]).default("stacked"),
   orientation: z.enum(["vertical", "horizontal"]).default("vertical"),
   sort: z.enum(["data", "value"]).default("data"),
+  percent: z.boolean().default(false),
+  ...axesShape,
 });
 
 export type BarsSpec = z.output<typeof spec>;
@@ -57,6 +60,7 @@ export interface BarsModel {
   /** The category with the largest total, among all of the reading. */
   biggest: Cat | null;
   decimals: number;
+  unit: string;
   missing: string | null;
 }
 
@@ -86,6 +90,7 @@ function empty(missing: string | null): BarsModel {
     total: 0,
     biggest: null,
     decimals: 0,
+    unit: "",
     missing,
   };
 }
@@ -111,9 +116,10 @@ function collect(r: Reading, s: BarsSpec): { cats: Cat[]; temporal: boolean } {
   const floor = s.period === "none" ? (t: number) => t : (t: number) => INTERVALS[utc ? "utc" : "local"][s.period as Period].floor(new Date(t)).getTime();
   const byKey = new Map<string | number, Map<string, number>>();
   r.rows.forEach((row, i) => {
-    const v = toNumber(row[s.value]);
+    const raw = toNumber(row[s.value]);
     const t = times[i];
-    if (v === null || (temporal && t === null)) return;
+    if (raw === null || (temporal && t === null)) return;
+    const v = s.percent ? raw * 100 : raw;
     const key = temporal ? floor(t!) : keyText(cells[i]);
     const series = s.series ? keyText(row[s.series]) : SINGLE;
     let at = byKey.get(key);
@@ -184,7 +190,9 @@ function update(prev: BarsModel | null, r: Reading, s: BarsSpec, t: number): Bar
   m.seriesCount = folded.count;
   m.total = all.reduce((a, c) => a + c.total, 0);
   m.biggest = all.reduce<Cat | null>((a, c) => (a && a.total >= c.total ? a : c), null);
-  m.decimals = s.decimals ?? decimalsIn(r.rows, s.value);
+  const measure = measureOf(r.rows, s.value, s);
+  m.decimals = measure.decimals;
+  m.unit = measure.unit;
   const [lo, hi] = extent(cats, s.mode);
   m.v.to(lo, hi, !prev || !!prev.missing || !Number.isFinite(t));
   return m;
@@ -212,6 +220,13 @@ interface Geometry {
   step: number;
   thick: number;
   scale: ScaleLinear<number, number>;
+  /** Width of the band the category names of horizontal bars go in. */
+  names: number;
+}
+
+function namesRoom(m: BarsModel, f: Frame): number {
+  const chars = m.cats.reduce((a, c) => Math.max(a, c.label.length), 0);
+  return Math.min(f.body.w * 0.32, chars * 7 + 12) + 12;
 }
 
 function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
@@ -220,10 +235,8 @@ function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
     const side = Math.max(10, f.h * 0.06);
     return { x: f.body.x + side, y: top + 4, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - top - 4) };
   }
-  const y = top + (s.series ? 24 : 10);
-  const chars = m.cats.reduce((a, c) => Math.max(a, c.label.length), 0);
-  const left = s.orientation === "vertical" ? 44 : Math.min(f.body.w * 0.32, chars * 7 + 8) + 12;
-  return { x: f.body.x + left, y, w: Math.max(10, f.body.w - left - 16), h: Math.max(10, end - 24 - y) };
+  const y = top + Math.max(s.series ? 24 : 10, titleRoom(s));
+  return plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : namesRoom(m, f));
 }
 
 function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
@@ -258,7 +271,7 @@ function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
       segs.push({ ...rect, cat: b.key, series: m.keys[k], alpha: b.alpha });
     });
   });
-  return { box, vertical, segs, at: (i) => band(0)! + i * band.step(), step: band.step(), thick, scale };
+  return { box, vertical, segs, at: (i) => band(0)! + i * band.step(), step: band.step(), thick, scale, names: namesRoom(m, f) };
 }
 
 const colorOf = (m: BarsModel, key: string) => (key === SINGLE ? THEME.brandInk : m.colors.color(key));
@@ -278,46 +291,29 @@ function hoverOf(m: BarsModel, g: Geometry, p: { x: number; y: number } | null):
 }
 
 function drawGrid(ctx: CanvasRenderingContext2D, s: BarsSpec, g: Geometry, f: Frame) {
-  const { box, scale } = g;
-  ctx.font = font(10.5);
-  ctx.lineWidth = f.px;
-  ctx.textAlign = g.vertical ? "right" : "center";
-  ctx.textBaseline = g.vertical ? "middle" : "top";
-  const ticks = scale.ticks(4);
-  for (const v of ticks) {
-    const at = Math.round(scale(v) / f.px) * f.px;
-    ctx.strokeStyle = `rgba(${THEME.strokeRgb},${v === 0 ? 0.3 : 0.06})`;
-    ctx.beginPath();
-    if (g.vertical) {
-      ctx.moveTo(box.x, at);
-      ctx.lineTo(box.x + box.w, at);
-    } else {
-      ctx.moveTo(at, box.y);
-      ctx.lineTo(at, box.y + box.h);
-    }
-    ctx.stroke();
-    ctx.fillStyle = THEME.faint;
-    const text = s.mode === "expand" ? `${num(v * 100)} %` : tickText(v, ticks);
-    if (g.vertical) ctx.fillText(text, box.x - 6, at);
-    else ctx.fillText(text, at, box.y + box.h + 6);
-  }
-  ctx.textAlign = "left";
+  const unit = s.percent ? " %" : "";
+  linearAxis(ctx, {
+    scale: g.scale,
+    side: g.vertical ? s.yAxis : s.xAxis,
+    box: g.box,
+    px: f.px,
+    ticks: g.vertical ? undefined : g.scale.ticks(Math.max(2, Math.floor(g.box.w / 80))),
+    zero: true,
+    text: (v, ticks) => (s.mode === "expand" ? `${num(v * 100)} %` : tickText(v, ticks) + unit),
+  });
 }
 
 /** Category names along the axis; every n-th when they would run into each other. */
-function drawLabels(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
-  const { box } = g;
+function drawLabels(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry) {
   ctx.font = font(10.5);
   ctx.fillStyle = THEME.faint;
   const widest = g.vertical ? m.cats.reduce((a, c) => Math.max(a, ctx.measureText(c.label).width), 0) : 12;
   const every = Math.max(1, Math.ceil((widest + (g.vertical ? 10 : 0)) / g.step));
-  ctx.textAlign = g.vertical ? "center" : "right";
-  ctx.textBaseline = g.vertical ? "top" : "middle";
   m.cats.forEach((c, i) => {
     if ((m.cats.length - 1 - i) % every) return;
     const mid = g.at(i) + (g.step * 0.78) / 2;
-    if (g.vertical) ctx.fillText(c.label, mid, box.y + box.h + 6);
-    else ctx.fillText(fit(ctx, c.label, box.x - 20), box.x - 8, mid);
+    if (g.vertical) ctx.fillText(c.label, ...tickAt(ctx, g.box, s.xAxis, mid));
+    else ctx.fillText(fit(ctx, c.label, g.names - 10), ...tickAt(ctx, g.box, s.yAxis, mid, 8));
   });
   ctx.textAlign = "left";
 }
@@ -356,7 +352,7 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
 function tipOf(m: BarsModel, s: BarsSpec, h: Hover): Tip | null {
   const cat = m.cats.find((c) => c.key === h.cat);
   if (!cat) return null;
-  const value = (v: number) => withUnit(num(v, m.decimals), s.unit);
+  const value = (v: number) => withUnit(num(v, m.decimals), m.unit);
   if (m.keys.length === 1 && m.keys[0] === SINGLE) return { title: cat.title, lines: [{ label: kind.title(s), value: value(cat.total), color: colorOf(m, SINGLE) }] };
   const share = (v: number) => (cat.total ? ` · ${pct(v / cat.total)}` : "");
   const lines: TipLine[] = m.keys.toReversed().map((k) => ({ label: k, value: value(cat.values.get(k) ?? 0) + share(cat.values.get(k) ?? 0), color: colorOf(m, k) }));
@@ -373,10 +369,11 @@ function note(m: BarsModel): string | null {
 
 /** What goes outside the plot: category names, the legend and the note of what was left out. */
 function drawAround(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry, f: Frame, top: number) {
-  drawLabels(ctx, m, g);
-  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12, top + 4, f.body.w - 24);
+  drawLabels(ctx, m, s, g);
+  const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: !g.vertical, yNumbers: g.vertical });
+  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   const text = note(m);
-  if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20 } });
+  if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame): boolean {
@@ -423,7 +420,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
         rows.push({ mes: `2026-${String(i + 1).padStart(2, "0")}-01`, canal, ventas: Math.round(Math.max(1, v)) });
       });
     }
-    return { reading: sampleReading(rows), spec: { category: "mes", value: "ventas", series: "canal", label: "Ventas por mes", unit: "", decimals: null, period: "month", mode: "stacked", orientation: "vertical", sort: "data" } };
+    return { reading: sampleReading(rows), spec: { category: "mes", value: "ventas", series: "canal", label: "Ventas por mes", unit: "", decimals: null, period: "month", mode: "stacked", orientation: "vertical", sort: "data", percent: false, ...AXES } };
   },
   icon: "M2.5 13.5v-6h3v6zM6.5 13.5v-10h3v10zM10.5 13.5v-4.5h3v4.5zM2.5 10.5h3M6.5 8h3M10.5 11.5h3",
   roles: [
@@ -456,6 +453,8 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
     },
     { id: "orientation", label: "Dirección", type: "choice", choices: [{ value: "vertical", label: "Verticales" }, { value: "horizontal", label: "Horizontales" }] },
     { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
+    { id: "percent", label: "Mostrar como porcentaje (valores de 0 a 1)", type: "boolean" },
+    ...axesOptions,
   ],
   schema: spec,
   migrate: (raw) => raw,
@@ -472,7 +471,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
     const name = `Barras «${kind.title(s)}»`;
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!m.cats.length) return `${name}: sin datos.`;
-    const value = (v: number) => withUnit(num(v, m.decimals), s.unit);
+    const value = (v: number) => withUnit(num(v, m.decimals), m.unit);
     const biggest = m.biggest!;
     const last = m.cats.at(-1)!;
     const series = s.series ? `, ${m.seriesCount} series` : "";
