@@ -1,7 +1,8 @@
 import { defineConfig, type Plugin } from "vite";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { enterprisePanel, planCards, type Offer } from "./site/offers.ts";
+import { enterprisePanel, planCards, soldOnline } from "./site/offers.ts";
+import { structuredData, type SiteOffer } from "./site/seo.ts";
 import { trimTrailingSlashes } from "./src/sharing/api.ts";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -21,26 +22,25 @@ function oidc() {
   return { domain, clientId, audience };
 }
 
-/** Fills `<!-- figure:name -->` and `<!-- part:name -->` with files of `site/figures` and `site/parts`, and the two offers markers with the plans of `site/offers.json`. */
 function fill(): Plugin {
   return {
     name: "trama-site-fill",
     transformIndexHtml: {
       order: "pre",
       handler(html) {
-        const offers = JSON.parse(readFileSync(at("./site/offers.json"), "utf8")) as Offer[];
+        const offers = JSON.parse(readFileSync(at("./site/offers.json"), "utf8")) as SiteOffer[];
         return html
           .replaceAll(/<!-- part:([a-z-]+) -->/g, (_, name: string) => readFileSync(at(`./site/parts/${name}.html`), "utf8"))
           .replaceAll(/<!-- figure:([a-z-]+) -->/g, (_, name: string) => readFileSync(at(`./site/figures/${name}.svg`), "utf8"))
           .replace("<!-- offers:cards -->", planCards(offers))
-          .replace("<!-- offers:enterprise -->", enterprisePanel(offers));
+          .replace("<!-- offers:enterprise -->", enterprisePanel(offers))
+          .replace("<!-- structured-data -->", () => structuredData(offers.filter(soldOnline)));
       },
     },
   };
 }
 
-// Trama's public site. Everything but index.html and robots.txt is emitted under /site/, so
-// trama-server can serve it next to the web viewer bundle (TRAMA_SITE_DIR).
+// Assets use /site/ to avoid collisions with the viewer bundle.
 export default defineConfig({
   root: at("./site"),
   appType: "mpa",

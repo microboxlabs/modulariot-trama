@@ -1167,7 +1167,8 @@ html:not(.js) .enterprise {
 
 .foot-links {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 14px 24px;
 }
 
 .foot a:not(.brand) {

@@ -1,4 +1,9 @@
 User-agent: *
 Allow: /$
 Allow: /site/
+Allow: /download.html$
+Allow: /telemetria.html$
+Allow: /sitemap.xml$
 Disallow: /
+
+Sitemap: https://trama.modulariot.com/sitemap.xml
