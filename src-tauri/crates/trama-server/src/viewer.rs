@@ -5,9 +5,10 @@
 use crate::api::{page_shows_mapbox, S};
 use crate::error::ApiError;
 use crate::ids::is_share_id;
+use crate::web_stats::{self, Page};
 use crate::App;
 use axum::extract::{Path, Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -69,10 +70,12 @@ async fn index(app: &App, mapbox: bool) -> Response {
 }
 
 /// `/`: the public site's page when there is one, the viewer's otherwise.
-pub async fn home(State(app): S) -> Response {
+pub async fn home(State(app): S, method: Method, headers: HeaderMap) -> Response {
     if let Some(dir) = &app.config.site_dir {
         if let Ok(html) = tokio::fs::read(dir.join("index.html")).await {
-            return page(&app, html, false);
+            let mut res = page(&app, html, false);
+            web_stats::page_view(&app, &method, &headers, Page::Home, &mut res);
+            return res;
         }
     }
     index(&app, false).await
@@ -106,6 +109,8 @@ pub async fn file(State(app): S, req: Request) -> Response {
         }
     }
     let Some(path) = found else { return unknown_path() };
+    let site_page = app.config.site_dir.as_ref().filter(|d| path.starts_with(d)).and_then(|_| Page::of(rel));
+    let (method, headers) = (req.method().clone(), req.headers().clone());
     let mut res = ServeFile::new(path).oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
     if res.status() == StatusCode::NOT_FOUND {
         return unknown_path();
@@ -121,6 +126,9 @@ pub async fn file(State(app): S, req: Request) -> Response {
             res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, v);
         }
         res.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin"));
+    }
+    if let Some(p) = site_page {
+        web_stats::page_view(&app, &method, &headers, p, &mut res);
     }
     res
 }

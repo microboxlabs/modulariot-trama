@@ -74,9 +74,12 @@ pub async fn request(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, 
     };
     let client = Proxies::new(app.config.trusted_proxies.clone(), app.config.trusted_proxy_hops).client(peer.ip(), &headers);
     app.beta.check_key(&client.to_string()).map_err(|_| ApiError::new("rate_limited", "Demasiadas solicitudes; espera un momento."))?;
-    if app.db.add_beta_request(&row)? && app.mailer.is_some() {
-        let app = app.clone();
-        tokio::spawn(async move { crate::mail::deliver(&app, &row).await });
+    if app.db.add_beta_request(&row)? {
+        crate::web_stats::beta_request(&app, &headers);
+        if app.mailer.is_some() {
+            let app = app.clone();
+            tokio::spawn(async move { crate::mail::deliver(&app, &row).await });
+        }
     }
     Ok(received())
 }

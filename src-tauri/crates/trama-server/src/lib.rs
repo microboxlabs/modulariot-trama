@@ -23,6 +23,7 @@ pub mod readings;
 pub mod telemetry;
 pub mod tenancy;
 pub mod viewer;
+pub mod web_stats;
 
 use crate::auth::{DevIssuer, Tickets, Verifier};
 use crate::blobs::{Blobs, DiskBlobs};
