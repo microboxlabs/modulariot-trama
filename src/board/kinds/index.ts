@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { detectRoles, type Reading } from "../../live/data";
+import { kind as bars } from "./bars";
 import { info as beeswarm } from "./beeswarm.info";
 import { info as graph } from "./graph.info";
 import { info as horizon } from "./horizon.info";
@@ -39,6 +40,7 @@ const SLOTS: Slot[] = [
   eager(ranking),
   lazy(beeswarm, () => import("./beeswarm")),
   eager(stream),
+  eager(bars),
   lazy(horizon, () => import("./horizon")),
   lazy(treemap, () => import("./treemap")),
   lazy(sankey, () => import("./sankey")),

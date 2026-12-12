@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import type { Reading } from "../../live/data";
+import { kindOf } from ".";
+import { kind as bars, type BarsSpec } from "./bars";
+import { OTHERS } from "./color";
+import type { Frame } from "./types";
+
+const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
+
+const sp = (over: Partial<BarsSpec> = {}): BarsSpec => ({ category: "c", value: "v", series: "s", label: "", unit: "", decimals: null, period: "none", mode: "stacked", orientation: "vertical", sort: "data", ...over });
+
+/** A 2D context that accepts every call; measureText gives 6 units per character. */
+function fakeCtx(): CanvasRenderingContext2D {
+  const target: Record<string, unknown> = { measureText: (t: string) => ({ width: t.length * 6 }) };
+  return new Proxy(target, {
+    get: (o, k) => (k in o ? o[k as string] : () => undefined),
+    set: (o, k, v) => {
+      o[k as string] = v;
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+}
+
+const frame = (over: Partial<Frame> = {}): Frame => ({ w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: false, hover: null, ...over });
+
+const sales = [
+  { c: "Norte", s: "a", v: "10.5" },
+  { c: "Norte", s: "b", v: 4 },
+  { c: "Sur", s: "a", v: 30 },
+  { c: "Norte", s: "a", v: 1.5 },
+];
+
+describe("bars spec", () => {
+  it("fills defaults, refuses unknown fields and is registered", () => {
+    expect(bars.schema.safeParse({ category: "c", value: "v" }).data).toEqual(sp({ series: null }));
+    expect(bars.schema.safeParse({ category: "c", value: "v", color: "red" }).success).toBe(false);
+    expect(bars.schema.safeParse({ value: "v" }).success).toBe(false);
+    expect(kindOf("bars")).toBe(bars);
+  });
+});
+
+describe("bars update", () => {
+  it("sums rows per category and series, in the order the categories come", () => {
+    const m = bars.update(null, reading(sales), sp(), 0);
+    expect(m.cats.map((c) => [c.key, c.total])).toEqual([["Norte", 16], ["Sur", 30]]);
+    expect(m.cats[0].values.get("a")).toBe(12);
+    expect(m.keys).toEqual(["a", "b"]);
+    expect(m.temporal).toBe(false);
+    expect(m.decimals).toBe(1);
+  });
+
+  it("orders categories by total when asked and draws one series without a series column", () => {
+    const m = bars.update(null, reading(sales), sp({ series: null, sort: "value" }), 0);
+    expect(m.cats.map((c) => c.key)).toEqual(["Sur", "Norte"]);
+    expect(m.keys).toEqual([""]);
+  });
+
+  it("groups a timestamp column by month in time order", () => {
+    const rows = [
+      { c: "2026-02-10T12:00:00Z", s: "a", v: 5 },
+      { c: "2026-01-05T12:00:00Z", s: "a", v: 1 },
+      { c: "2026-01-20T12:00:00Z", s: "b", v: 2 },
+      { c: "2026-02-11T12:00:00Z", s: "a", v: 7 },
+    ];
+    const m = bars.update(null, reading(rows), sp({ period: "month" }), 0);
+    expect(m.cats.map((c) => [c.label, c.total])).toEqual([["ene 26", 3], ["feb 26", 12]]);
+    expect(m.cats[1].title).toBe("febrero de 2026");
+    expect(m.temporal).toBe(true);
+  });
+
+  it("names months a query truncated in UTC by their UTC date", () => {
+    const rows = [{ c: "2026-01-01T00:00:00Z", v: 1 }, { c: "2026-02-01T00:00:00Z", v: 2 }, { c: "2026-03-01T00:00:00Z", v: 3 }];
+    const m = bars.update(null, reading(rows), sp({ series: null }), 0);
+    expect(m.cats.map((c) => c.label)).toEqual(["ene 26", "feb 26", "mar 26"]);
+  });
+
+  it("targets the value axis by mode", () => {
+    const hi = (mode: BarsSpec["mode"]) => bars.update(null, reading(sales), sp({ mode }), 0).v.thi;
+    expect(hi("stacked")).toBeCloseTo(30 * 1.08);
+    expect(hi("grouped")).toBeCloseTo(30 * 1.08);
+    expect(hi("expand")).toBe(1);
+    const neg = bars.update(null, reading([{ c: "x", s: "a", v: 4 }, { c: "x", s: "b", v: -6 }]), sp(), 0);
+    expect(neg.v.tlo).toBe(-6);
+  });
+
+  it("folds small series into Otros and keeps the latest 60 periods", () => {
+    const rows: Record<string, unknown>[] = [];
+    for (let d = 0; d < 90; d++) for (let k = 0; k < 9; k++) rows.push({ c: new Date(Date.UTC(2026, 0, 1 + d)).toISOString(), s: `s${k}`, v: 10 - k });
+    const m = bars.update(null, reading(rows), sp(), 0);
+    expect(m.keys).toEqual(["s0", "s1", "s2", "s3", "s4", OTHERS]);
+    expect(m.cats).toHaveLength(60);
+    expect(m.catCount).toBe(90);
+    expect(m.cats.at(-1)!.values.get(OTHERS)).toBe(5 + 4 + 3 + 2);
+    expect(m.cats.at(-1)!.label).toBe("31 mar");
+  });
+
+  it("keeps bars by category: known ones update, new ones enter from zero, missing ones leave", () => {
+    const a = bars.update(null, reading(sales), sp(), 1);
+    const b = bars.update(a, reading([{ c: "Sur", s: "a", v: 8 }, { c: "Este", s: "a", v: 2 }]), sp(), 5);
+    expect(b).toBe(a);
+    const phases = new Map(b.bars.all().map((p) => [p.key, p.phase]));
+    expect([phases.get("Norte"), phases.get("Sur"), phases.get("Este")]).toEqual(["exit", "update", "enter"]);
+    expect(b.bars.get("Este")!.v["s:a"]).toBe(0);
+    expect(b.bars.get("Este")!.to).toMatchObject({ i: 1, "s:a": 2 });
+  });
+
+  it("handles empty rows and a missing column", () => {
+    expect(bars.summary(bars.update(null, reading([], ["c", "v", "s"]), sp(), 0), sp())).toMatch(/sin datos/);
+    expect(bars.update(null, reading([{ c: "x", v: 1 }]), sp(), 0).missing).toBe("s");
+  });
+});
+
+describe("bars summary", () => {
+  it("names the bar count, the total, the biggest bar and the latest period", () => {
+    const rows = [{ c: "2026-01-01", s: "a", v: 30 }, { c: "2026-02-01", s: "a", v: 60 }, { c: "2026-03-01", s: "b", v: 40 }];
+    const s = sp({ label: "Ventas", unit: "u" });
+    expect(bars.summary(bars.update(null, reading(rows), s, 0), s)).toBe("Barras «Ventas»: 3 barras, 2 series; total 130 u; mayor febrero de 2026 60 u; último marzo de 2026 40 u.");
+  });
+});
+
+describe("bars draw", () => {
+  it("draws every mode, direction and level, hovers a segment and stops moving once settled", () => {
+    const ctx = fakeCtx();
+    for (const mode of ["stacked", "grouped", "expand"] as const) {
+      for (const orientation of ["vertical", "horizontal"] as const) {
+        const s = sp({ mode, orientation });
+        const m = bars.update(null, reading(sales), s, 0);
+        expect(bars.draw(ctx, m, s, frame({ t: 0.1 }))).toBe(true);
+        for (const f of [frame({ lod: "far", body: { x: 0, y: 0, w: 520, h: 300 } }), frame({ px: 1.5 }), frame({ hover: { x: 260, y: 200 } })]) bars.draw(ctx, m, s, f);
+        let busy = true;
+        for (let i = 0; i < 400 && busy; i++) busy = bars.draw(ctx, m, s, frame({ t: 100 + i * 0.05, dt: 0.05 }));
+        expect(busy).toBe(false);
+      }
+    }
+  });
+
+  it("hits the segment under the pointer, the bar's column above it and nothing outside the plot", () => {
+    const s = sp();
+    const m = bars.update(null, reading(sales), s, 0);
+    bars.draw(fakeCtx(), m, s, frame({ reduced: true }));
+    expect(bars.hit(m, s, frame(), { x: 150, y: 250 })).toBe("Norte|a");
+    expect(bars.hit(m, s, frame(), { x: 150, y: 70 })).toBe("Norte|");
+    expect(bars.hit(m, s, frame(), { x: 380, y: 250 })).toBe("Sur|a");
+    expect(bars.hit(m, s, frame(), { x: 5, y: 5 })).toBeNull();
+  });
+
+  it("draws an empty reading and a missing column without throwing", () => {
+    for (const r of [reading([], ["c", "v", "s"]), reading([{ c: "x" }])]) expect(bars.draw(fakeCtx(), bars.update(null, r, sp(), 0), sp(), frame())).toBe(false);
+  });
+
+  it("has a moving sample its schema accepts", () => {
+    const a = bars.sample(0);
+    expect(bars.schema.safeParse(a.spec).success).toBe(true);
+    expect(a.reading.rows[0]).not.toEqual(bars.sample(3).reading.rows[0]);
+  });
+});
