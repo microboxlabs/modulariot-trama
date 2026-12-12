@@ -1,22 +1,14 @@
 import { hierarchy, treemap, treemapSquarify, type HierarchyNode, type HierarchyRectangularNode } from "d3-hierarchy";
-import { toNumber, type Reading, type Row } from "../../live/data";
+import type { Reading, Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, OTHERS, STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
+import { cornerNote, farTitle, fit, font, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
 import { detail, Glide, Marks, type Detail } from "./marks";
-import { decimalsIn, keyText, missingColumn } from "./rows";
+import { decimalsIn, missingColumn } from "./rows";
+import { capLeaves, leavesOf, nodeTip, pathText, SEP, treeOf, type Datum } from "./tree";
 import type { Frame, LiveKind } from "./types";
 import { info, type TreemapSpec } from "./treemap.info";
-
-/** One tile: a group or a leaf, keyed by its path of names joined with "›". */
-export interface Datum {
-  name: string;
-  path: string;
-  value: number;
-  state: State | null;
-  children?: Datum[];
-}
 
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 type Box = { x: number; y: number; w: number; h: number };
@@ -45,7 +37,6 @@ export interface TreemapModel {
 }
 
 export const LEAF_CAP = 600;
-const SEP = "›";
 const CRUMB_H = 20;
 
 function empty(missing: string | null): TreemapModel {
@@ -74,93 +65,17 @@ function empty(missing: string | null): TreemapModel {
   };
 }
 
-interface Leaf {
-  levels: string[];
-  value: number;
-  state: State | null;
-}
-
 function stateOfRow(row: Row, v: number, s: TreemapSpec): State | null {
   return (s.state ? stateOfText(row[s.state]) : null) ?? stateOfValue(v, s.rules);
-}
-
-/** Leaves by path, with values of repeated paths added up; non-positive values are left out. */
-function leavesOf(rows: readonly Row[], s: TreemapSpec): Map<string, Leaf> {
-  const out = new Map<string, Leaf>();
-  for (const row of rows) {
-    const v = toNumber(row[s.value]);
-    if (v === null || v <= 0) continue;
-    const levels = [s.parent ? keyText(row[s.parent]) : null, keyText(row[s.category]), keyText(row[s.key])].filter((x): x is string => x !== null);
-    const path = levels.join(SEP);
-    const old = out.get(path);
-    const state = stateOfRow(row, v, s);
-    if (old) {
-      old.value += v;
-      old.state = old.state ?? state;
-    } else out.set(path, { levels, value: v, state });
-  }
-  return out;
-}
-
-/** Keeps the largest leaves up to the cap; the rest of each group becomes one "Otros" leaf. */
-function capLeaves(leaves: Map<string, Leaf>): Leaf[] {
-  const all = [...leaves.values()];
-  if (all.length <= LEAF_CAP) return all;
-  const groups = new Set(all.map((l) => l.levels.slice(0, -1).join(SEP)));
-  const keep = Math.max(1, LEAF_CAP - groups.size);
-  const sorted = [...all].sort((a, b) => b.value - a.value);
-  const kept = sorted.slice(0, keep);
-  const others = new Map<string, Leaf>();
-  for (const l of sorted.slice(keep)) {
-    const group = l.levels.slice(0, -1);
-    const path = [...group, OTHERS].join(SEP);
-    const o = others.get(path) ?? { levels: [...group, OTHERS], value: 0, state: null };
-    o.value += l.value;
-    others.set(path, o);
-  }
-  return [...kept, ...others.values()];
-}
-
-function orderOf(m: TreemapModel, path: string): number {
-  let i = m.order.get(path);
-  if (i === undefined) {
-    i = m.order.size;
-    m.order.set(path, i);
-  }
-  return i;
-}
-
-function treeOf(m: TreemapModel, leaves: Leaf[]): Datum {
-  const root: Datum = { name: "Todo", path: "", value: 0, state: null, children: [] };
-  const groups = new Map<string, Datum>([["", root]]);
-  for (const l of leaves) {
-    let parent = root;
-    l.levels.forEach((name, depth) => {
-      const path = l.levels.slice(0, depth + 1).join(SEP);
-      orderOf(m, path);
-      if (depth === l.levels.length - 1) {
-        parent.children!.push({ name, path, value: l.value, state: l.state });
-        return;
-      }
-      let g = groups.get(path);
-      if (!g) {
-        g = { name, path, value: 0, state: null, children: [] };
-        groups.set(path, g);
-        parent.children!.push(g);
-      }
-      parent = g;
-    });
-  }
-  return root;
 }
 
 function update(prev: TreemapModel | null, r: Reading, s: TreemapSpec, t: number): TreemapModel {
   const missing = missingColumn(r, [s.parent, s.category, s.key, s.value, s.state]);
   if (missing) return empty(missing);
   const m = prev && !prev.missing ? prev : empty(null);
-  const leaves = leavesOf(r.rows, s);
-  const capped = capLeaves(leaves);
-  const root = hierarchy(treeOf(m, capped))
+  const leaves = leavesOf(r.rows, [s.parent, s.category, s.key], s.value, (row, v) => stateOfRow(row, v, s));
+  const capped = capLeaves(leaves, LEAF_CAP);
+  const root = hierarchy(treeOf(m.order, capped))
     .sum((d) => (d.children ? 0 : d.value))
     .sort((a, b) => (m.order.get(a.data.path) ?? 0) - (m.order.get(b.data.path) ?? 0));
   m.root = capped.length ? root : null;
@@ -371,13 +286,9 @@ function pathAt(m: TreemapModel, v: View, p: { x: number; y: number }): string |
 }
 
 function tipOf(m: TreemapModel, s: TreemapSpec, n: HierarchyNode<Datum>): Tip {
-  const value = n.value ?? 0;
-  const lines: TipLine[] = [{ label: "Valor", value: withUnit(num(value, m.decimals), s.unit), color: n.data.state ? stateColor(n.data.state) : m.colors.color(topOf(n.data.path)) }];
-  if (n.parent && n.parent.depth > 0) lines.push({ label: `De ${n.parent.data.name}`, value: pct(value / (n.parent.value || 1)) });
-  lines.push({ label: "Del total", value: pct(value / (m.total || 1)) });
-  if (n.data.state) lines.push({ label: "Estado", value: STATE_LABEL[n.data.state] });
-  if (n.children) lines.push({ label: "Elementos", value: num(n.leaves().length) });
-  return { title: n.data.path.split(SEP).join(" › "), lines, foot: n.children && !n.data.path.endsWith(OTHERS) ? "Clic para acercar" : undefined };
+  const tip = nodeTip(n, { total: m.total, unit: s.unit, decimals: m.decimals, color: n.data.state ? stateColor(n.data.state) : m.colors.color(topOf(n.data.path)) });
+  if (n.data.state) tip.lines.push({ label: "Estado", value: STATE_LABEL[n.data.state] });
+  return tip;
 }
 
 function drawTip(ctx: CanvasRenderingContext2D, p: Paint) {
@@ -483,11 +394,11 @@ export const kind: LiveKind<TreemapSpec, TreemapModel> = {
     const groups = (m.root.children ?? []).slice().sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
     const top = groups.slice(0, 3).map((g) => `${g.data.name} ${withUnit(num(g.value ?? 0, m.decimals), s.unit)} (${pct((g.value ?? 0) / total)})`);
     const leaves = m.root.leaves().sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
-    const biggest = leaves[0] ? `; elemento mayor ${leaves[0].data.path.split(SEP).join(" › ")} ${num(leaves[0].value ?? 0, m.decimals)}` : "";
+    const biggest = leaves[0] ? `; elemento mayor ${pathText(leaves[0].data.path)} ${num(leaves[0].value ?? 0, m.decimals)}` : "";
     const states = (["critico", "aviso"] as const).map((st) => [st, leaves.filter((l) => l.data.state === st).length] as const).filter(([, c]) => c > 0);
     const counts = states.map(([st, c]) => `${c} en ${STATE_LABEL[st].toLowerCase()}`).join(", ");
     const stateText = states.length ? `; ${counts}` : "";
-    const zoom = m.zoom ? `; acercada a ${m.zoom.split(SEP).join(" › ")}` : "";
+    const zoom = m.zoom ? `; acercada a ${pathText(m.zoom)}` : "";
     return `${name}: total ${withUnit(num(m.total, m.decimals), s.unit)} en ${groups.length} grupos y ${m.leaves} elementos; mayores ${top.join(", ")}${biggest}${stateText}${zoom}.`;
   },
 };

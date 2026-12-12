@@ -138,6 +138,21 @@ export function stateOfText(v: unknown, map: StateMap = []): State | null {
   return null;
 }
 
+const blends = new Map<string, string>();
+
+/** An opaque mix `k` of the way from `a` to `b`, in steps of 1/50. */
+export function blend(a: string, b: string, k: number): string {
+  const q = Math.round(Math.max(0, Math.min(1, k)) * 50);
+  const key = `${a}|${b}|${q}`;
+  let c = blends.get(key);
+  if (!c) {
+    if (blends.size > 4000) blends.clear();
+    c = interpolateRgb(a, b)(q / 50);
+    blends.set(key, c);
+  }
+  return c;
+}
+
 /** "rgb(…)"/"#rrggbb" with an alpha, for fills over the card. */
 const rgbCache = new Map<string, string>();
 
