@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { enterprisePanel, planCards, soldOnline } from "./site/offers.ts";
+import { MAIN_ALIASES } from "./site/downloads.ts";
 import { structuredData, type SiteOffer } from "./site/seo.ts";
 import { trimTrailingSlashes } from "./src/sharing/api.ts";
 
@@ -34,7 +35,7 @@ function fill(): Plugin {
           .replaceAll(/<!-- figure:([a-z-]+) -->/g, (_, name: string) => readFileSync(at(`./site/figures/${name}.svg`), "utf8"))
           .replace("<!-- offers:cards -->", planCards(offers))
           .replace("<!-- offers:enterprise -->", enterprisePanel(offers))
-          .replace("<!-- structured-data -->", () => structuredData(offers.filter(soldOnline)));
+          .replace("<!-- structured-data -->", () => structuredData(offers.filter(soldOnline), MAIN_ALIASES));
       },
     },
   };

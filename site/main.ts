@@ -163,13 +163,15 @@ const PURPOSE: [RegExp, string][] = [
   [/^latest\.json$/, "Índice de la versión"],
 ];
 
-/** Shown before a version is published. */
+/** Shown while the published version loads. */
 const DETECTED: Record<Platform, string> = {
-  macos: "Detectamos macOS: este es tu instalador.",
-  windows: "Detectamos Windows. La versión para Windows está en preparación; por ahora Trama se instala en macOS.",
-  linux: "Detectamos Linux. No hay instalador para Linux; puedes compilar Trama desde el código.",
-  other: "Trama se instala en un computador con macOS.",
+  macos: "Detectamos macOS.",
+  windows: "Detectamos Windows.",
+  linux: "Detectamos Linux.",
+  other: "Elige el instalador de tu sistema.",
 };
+
+const SYSTEMS = ["macos", "windows", "linux"] as const;
 
 const VERSION = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
 const SUM_LINE = /^([0-9a-f]{64})\s+\*?([0-9A-Za-z][0-9A-Za-z._+-]{0,127})$/;
@@ -200,13 +202,14 @@ async function copy(button: HTMLButtonElement, text: string) {
   setTimeout(() => (button.textContent = label), 1600);
 }
 
-/** The published version, or null when the server has none. */
-async function release(): Promise<Release | null> {
+/** The published version; null when the server has none, undefined when the request failed. */
+async function release(): Promise<Release | null | undefined> {
   const res = await fetch("/downloads/latest.json", { cache: "no-cache" }).catch(() => null);
-  if (!res?.ok) return null;
+  if (res?.status === 404) return null;
+  if (!res?.ok) return undefined;
   const latest = (await res.json().catch(() => null)) as { version?: unknown; pub_date?: unknown; notes?: unknown } | null;
   const parts = typeof latest?.version === "string" ? VERSION.exec(latest.version) : null;
-  if (!parts) return null;
+  if (!parts) return undefined;
   // Rebuilt from its three numbers: the version goes into the paths this page requests.
   const version = parts.slice(1).map(Number).join(".");
   const date = typeof latest?.pub_date === "string" ? new Date(latest.pub_date) : null;
@@ -274,12 +277,10 @@ function showInstallers(version: string, platform: Platform, installers: Install
     list.hidden = false;
   }
   setText("[data-dl-detected]", mine.length > 0 ? `Detectamos ${SYSTEM_NAME[main.system]}: este es tu instalador.` : "Elige el instalador de tu sistema.");
-  if (installers.some((i) => i.system === "linux")) setText("[data-about-linux]", "Para distribuciones de 64 bits desde Ubuntu 22.04, Debian 12 o Fedora 36.");
-  for (const system of ["macos", "windows", "linux"] as const) {
+  for (const system of SYSTEMS) {
     const own = installers.filter((i) => i.system === system);
-    if (own.length === 0) continue;
-    setText(`[data-state-${system}]`, `Versión ${version}`);
-    document.querySelector<HTMLElement>(`[data-install="${system}"]`)?.removeAttribute("hidden");
+    setText(`[data-state-${system}]`, own.length > 0 ? `Versión ${version}` : "Sin instalador en esta versión");
+    document.querySelector<HTMLElement>(`[data-install="${system}"]`)?.toggleAttribute("hidden", own.length === 0);
     document.querySelector<HTMLElement>(`[data-links-${system}]`)?.replaceChildren(...own.map((i) => link(version, i, "link", i.name)));
   }
   setText("[data-dl-check]", checkCommand(platform, main.name));
@@ -295,7 +296,12 @@ async function downloads() {
   document.querySelector(`[data-platform="${platform}"]`)?.setAttribute("data-current", "");
 
   const found = await release();
-  if (!found) return;
+  if (found === undefined) return;
+  if (found === null) {
+    box.dataset.dl = "none";
+    for (const system of SYSTEMS) setText(`[data-state-${system}]`, "Sin versión publicada");
+    return;
+  }
   const { version, date, notes } = found;
   setText("[data-dl-version]", version);
   setText("[data-dl-date]", date?.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" }) ?? "");
