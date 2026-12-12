@@ -9,7 +9,9 @@ import { queryTitle, sourceOf } from "../../board/query";
 import type { BoardStore } from "../../board/store";
 import type { LiveClient } from "../../live/client";
 import { cellText, profile, type ColumnProfile, type Reading } from "../../live/data";
+import type { MarkSpec } from "../../board/kinds/plot.schema";
 import { Modal } from "../Modal";
+import { MarksField } from "./MarksField";
 
 interface Props {
   store: BoardStore;
@@ -373,6 +375,7 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
             {kind.options.map((o) => <OptionField key={o.id} option={o} value={current[o.id]} onChange={(v) => set(o.id, v)} />)}
           </div>
         )}
+        {keys.has("marks") && <MarksField marks={(current.marks as MarkSpec[] | undefined) ?? []} columns={columns} onChange={(m) => set("marks", m)} />}
         {keys.has("rules") && <RulesField rules={(current.rules as Rule[] | undefined) ?? []} onChange={(r) => set("rules", r)} />}
         {keys.has("formats") && <FormatsField formats={(current.formats as ColumnFormat[] | undefined) ?? []} columns={columns} onChange={(f) => set("formats", f)} />}
         {keys.has("states") && <StatesField states={(current.states as StateMap | undefined) ?? []} values={distinctOf(reading, current.state)} onChange={(v) => set("states", v)} />}

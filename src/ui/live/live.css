@@ -134,6 +134,7 @@
 .live-form .rule-add:hover { background: var(--hover); }
 .live-form .column-format { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
 .live-form .column-format .rules { padding-left: 12px; }
+.live-form .rule.plot-mark { grid-template-columns: 0.9fr 1fr 1fr 1fr 28px; }
 .live-form .rule.row-action { grid-template-columns: 1fr 1fr 2fr 28px; }
 
 .agent-flash { animation: agent-flash 520ms var(--ease-out); }

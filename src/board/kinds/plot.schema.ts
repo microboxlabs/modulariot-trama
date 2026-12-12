@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { axesShape } from "./axes";
+
+const column = z.string().min(1);
+const series = column.nullable().default(null);
+
+const bar = z.strictObject({
+  type: z.literal("bar"),
+  x: column,
+  y: column,
+  series,
+  stack: z.boolean().default(true),
+  orientation: z.enum(["vertical", "horizontal"]).default("vertical"),
+});
+const bins = z.strictObject({ type: z.literal("bins"), x: column, series, count: z.enum(["auto", "10", "20", "40"]).default("auto") });
+const dot = z.strictObject({ type: z.literal("dot"), x: column, y: column, series, size: column.nullable().default(null) });
+const line = z.strictObject({ type: z.literal("line"), x: column, y: column, series });
+const area = z.strictObject({ type: z.literal("area"), x: column, y: column, series, stack: z.boolean().default(true) });
+const tick = z.strictObject({ type: z.literal("tick"), x: column, y: column, series });
+const text = z.strictObject({ type: z.literal("text"), x: column, y: column, text: column });
+const rule = z.strictObject({
+  type: z.literal("rule"),
+  x: z.number().nullable().default(null),
+  y: z.number().nullable().default(null),
+  label: z.string().trim().max(40).default(""),
+});
+
+const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, rule]);
+
+export const MAX_MARKS = 8;
+
+export const spec = z.strictObject({
+  marks: z
+    .array(mark)
+    .max(MAX_MARKS)
+    .default([])
+    .superRefine((marks, ctx) => {
+      marks.forEach((m, i) => {
+        if (m.type === "rule" && (m.x === null) === (m.y === null)) ctx.addIssue({ code: "custom", path: [i], message: "a rule takes x or y, one of them" });
+      });
+    }),
+  label: z.string().max(80).default(""),
+  sort: z.enum(["data", "value"]).default("data"),
+  ...axesShape,
+});
+
+export type PlotSpec = z.output<typeof spec>;
+export type MarkSpec = PlotSpec["marks"][number];
+export type MarkOf<T extends MarkSpec["type"]> = Extract<MarkSpec, { type: T }>;
+
+export const MARK_LABEL: Record<MarkSpec["type"], string> = {
+  bar: "Barras",
+  bins: "Tramos",
+  dot: "Puntos",
+  line: "Línea",
+  area: "Área",
+  tick: "Marcas",
+  text: "Texto",
+  rule: "Regla",
+};

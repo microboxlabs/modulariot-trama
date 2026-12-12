@@ -149,6 +149,7 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `scatter` | how two numbers relate across many entities: clusters, outliers, a trend | `x`*, `y`* (numbers), `key` (name of each point; latest row per key), `series` (colour), `value` (dot size) | `trend` (least-squares line, default false), axes (see below; the titles default to the column names) | 480 × 360 |
 | `histogram` | how the values of one number column spread: where most fall, the tails, outliers | `value`* (one row per observation), `series` (colour, stacked) | `bins` (`auto`, `10`, `20`, `40`: about that many ranges), `marker` (`median` default, `mean`, `none`: a reference line), `percent` (default false), axes (see below) | 480 × 300 |
 | `donut` | what share of a total each category is, in one to three rings; click a group to zoom in (use `bars` to compare many parts or over time) | `category`*, `value`* (summed; rows at or below zero are left out), `parent` (ring inside `category`), `key` (ring outside it) | `shape` (`donut` with the total in the hole, `pie`), `labels` (`around` with a line to each part, `list`, `none`), `figure` (`share`, `value`), `perspective` (`flat`, `tilted`; tilted is for display, its near parts look bigger), `pull` (name of a first-ring part to draw apart) | 420 × 260 |
+| `plot` | a chart no other kind draws: several marks on the same two axes (bars with a target line, a band behind points, a reference rule) | none; the columns go in `marks` | `marks` (see Composed plots), `sort` (`data`, `value` biggest first by the first bar mark), axes (see below) | 560 × 340 |
 | `treemap` | parts of a whole in two or three levels; click a group to zoom in | `category`* (group), `key`* (item), `value`*, `parent` (outer level), `state` | `rules` | 480 × 360 |
 | `sankey` | volumes moving between stages (rows are source → target links) | `source`*, `target`*, `value`* | `particles` (default true), `align` (`justify`, `left`) | 560 × 340 |
 | `graph` | entities and their relations (rows are links) | `source`*, `target`*, `value` (link weight), `category` (group of the source node) | `labels` (`auto`, `none`) | 520 × 400 |
@@ -158,7 +159,7 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `horizon` | many series over time (10 to 60 sensors) in little height; spot which one rose and when | `time`*, `value`*, `series`* (one row each) | `bands` (2 to 4, default 3; each band is one more fold of the shared scale), `sort` (`name`, `value` = latest value first) | 520 × 340 |
 | `timeline` | what happened to each unit over the last hours: state intervals per lane (rows are state changes) | `key`* (one lane per unit), `time`* (start of the state), `end` (end time; without it a state lasts until the unit's next row, the last one until the reading), `state` (text such as "en ruta", "detenido", "crítico"), `value` (with `rules`) | `window` (`auto` all rows, `1h`, `6h`, `24h`), `sort` (`name`, `state` = critical first), `rules` | 560 × 320 |
 
-Axes (`bars`, `histogram`, `scatter`, `timeseries`): `xAxis` (`bottom` default, `top`) and `yAxis` (`left` default, `right`) set the side of the plot each axis's ticks and names go on; `xTitle` and `yTitle` (up to 40 characters, default none) name them, with an arrow on an axis of numbers. x is the horizontal axis as drawn: in horizontal `bars` it holds the values and y the categories.
+Axes (`bars`, `histogram`, `scatter`, `timeseries`, `plot`): `xAxis` (`bottom` default, `top`) and `yAxis` (`left` default, `right`) set the side of the plot each axis's ticks and names go on; `xTitle` and `yTitle` (up to 40 characters, default none) name them, with an arrow on an axis of numbers. x is the horizontal axis as drawn: in horizontal `bars` it holds the values and y the categories.
 
 `percent` (`bars`, `histogram`): the `value` column holds shares from 0 to 1; the view shows them times 100 with `%` in place of `unit`.
 
@@ -198,6 +199,30 @@ A click on a `map` unit selects it, centres the map on it and opens its card: th
 | `detail.lookup` | `{"query": "<query id>", "parameter": "<name>"}` or `null`. On click the card runs that board query once with the parameter bound to the unit's key and shows its first row, formatted by `detail.fields`. The query keeps its stored value; give it its own query node. On a shared board the server runs it only for keys the map shows, with a per-viewer limit. |
 
 Example: `"detail": {"columns": ["velocidad", "limite", "proveedor", "registrado"], "lookup": {"query": "q_fichas", "parameter": "unidad"}}, "states": [{"value": "sin señal", "state": "inactivo"}], "actions": [{"label": "Abrir viaje", "kind": "open_url", "url": "https://example.com/viajes/{viaje}"}]`.
+
+### Composed plots
+
+Use `plot` when the question needs marks the other kinds do not combine. For one kind of mark, prefer its kind (`bars`, `scatter`, `histogram`, `timeseries`): it animates changes and has more options. `marks` is a list of up to 8, drawn in order, the last one on top:
+
+| Mark `type` | Draws | Fields |
+| --- | --- | --- |
+| `bar` | one bar per category, its rows summed | `x`*, `y`* (the category and the number; `orientation` `vertical` default: categories on x; `horizontal`: categories on y), `series` (colour), `stack` (default true; false sets the series side by side) |
+| `bins` | how a number column spreads: rows counted per range | `x`* (number), `series`, `count` (`auto`, `10`, `20`, `40`) |
+| `line` | a line through the rows in x order, one per series | `x`*, `y`*, `series` |
+| `area` | a filled band from zero | `x`*, `y`*, `series`, `stack` (default true) |
+| `dot` | one point per row | `x`*, `y`*, `series`, `size` (number column) |
+| `tick` | a short line per row, across its category | `x`*, `y`*, `series` |
+| `text` | the text of a column at a position | `x`*, `y`*, `text`* |
+| `rule` | a reference line across the plot at a constant | `x` or `y` (a number, one of them), `label` |
+
+The marks share the two axes. An axis is of categories when a bar has its categories there or a column on it holds text; of time when its columns hold dates or timestamps; of numbers otherwise. Dates under bars become categories named by their period. Marks that put dates and numbers on the same axis are refused in the view. Aggregate, filter and window in the query; the plot only sums the rows of a bar and counts the rows of a range. A mark without `series` takes one colour and, with several marks, the legend names it by its value column.
+
+```json
+{ "kind": "plot", "spec": { "label": "Ventas y meta", "marks": [
+  { "type": "bar", "x": "mes", "y": "ventas" },
+  { "type": "line", "x": "mes", "y": "meta" },
+  { "type": "rule", "y": 100, "label": "Récord" } ] } }
+```
 
 ### Map layers
 
