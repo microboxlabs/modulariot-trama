@@ -234,13 +234,11 @@ function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
   const marks = m.bars.all();
   const fields = m.keys.map(field);
   const sub = scaleBand<string>().domain(fields).range([0, thick]).paddingInner(0.08);
-  const layers =
-    s.mode === "grouped"
-      ? fields.map((k) => marks.map((b) => [0, b.v[k] ?? 0]))
-      : stack<BarV, string>()
-          .keys(fields)
-          .value((d, k) => d[k] ?? 0)
-          .offset(s.mode === "expand" ? stackOffsetExpand : stackOffsetDiverging)(marks.map((b) => b.v));
+  const stacked = stack<BarV, string>()
+    .keys(fields)
+    .value((d, k) => d[k] ?? 0)
+    .offset(s.mode === "expand" ? stackOffsetExpand : stackOffsetDiverging);
+  const layers = s.mode === "grouped" ? fields.map((k) => marks.map((b) => [0, b.v[k] ?? 0])) : stacked(marks.map((b) => b.v));
   const segs: Seg[] = [];
   layers.forEach((layer, k) => {
     const off = s.mode === "grouped" ? sub(fields[k])! : 0;
@@ -367,6 +365,14 @@ function note(m: BarsModel): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** What goes outside the plot: category names, the legend and the note of what was left out. */
+function drawAround(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry, f: Frame, top: number) {
+  drawLabels(ctx, m, g);
+  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12, top + 4, f.body.w - 24);
+  const text = note(m);
+  if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20 } });
+}
+
 function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame): boolean {
   if (m.missing) {
     missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
@@ -390,12 +396,7 @@ function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame
   drawSegs(ctx, m, g, f, h);
   if (level === "near" && s.mode === "stacked") drawTotals(ctx, m, g);
   ctx.restore();
-  if (level !== "far") {
-    drawLabels(ctx, m, g);
-    if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12, top + 4, f.body.w - 24);
-    const text = note(m);
-    if (text && level === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20 } });
-  }
+  if (level !== "far") drawAround(ctx, m, s, g, f, top);
   const tip = h && f.hover ? tipOf(m, s, h) : null;
   if (tip && f.hover) tooltip(ctx, tip, f.hover, f.body);
   return moving || gliding;
@@ -466,7 +467,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!m.cats.length) return `${name}: sin datos.`;
     const value = (v: number) => withUnit(num(v, m.decimals), s.unit);
-    const biggest = m.cats.reduce((a, c) => (c.total > a.total ? c : a));
+    const biggest = m.cats.reduce((a, c) => (c.total > a.total ? c : a), m.cats[0]);
     const last = m.cats.at(-1)!;
     const series = s.series ? `, ${m.seriesCount} series` : "";
     const latest = m.temporal ? `; último ${last.title} ${value(last.total)}` : "";
