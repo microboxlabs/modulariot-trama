@@ -1,0 +1,476 @@
+import { bin } from "d3-array";
+import { scaleLinear } from "d3-scale";
+import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
+import { KeyColors, OTHERS } from "./color";
+import { bucketLabel, dateTime, num, periodLabel, periodOf } from "./format";
+import { Glide } from "./marks";
+import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
+import { decimalsIn, keyText } from "./rows";
+import { fold } from "./stream";
+
+export type AxisType = "band" | "time" | "linear";
+
+export interface PlotAxis {
+  type: AxisType;
+  /** Domain: category indexes from 0 for a band axis, epoch ms for time, values for numbers. */
+  glide: Glide;
+  /** Names of the categories of a band axis, in order. */
+  labels: string[];
+  /** A mark measures from zero on this axis, so it draws the zero line. */
+  zero: boolean;
+}
+
+export interface TipData {
+  title: string;
+  lines: { label: string; value: string }[];
+}
+
+/** What a mark draws, in axis units; `color` is a series or mark name, null for the single colour. */
+export type Shape =
+  | { kind: "rect"; horizontal: boolean; a0: number; a1: number; v0: number; v1: number; color: string | null; tip: TipData }
+  | { kind: "dot"; x: number; y: number; size: number; color: string | null; tip: TipData }
+  | { kind: "tick"; x: number; y: number; color: string | null; tip: TipData }
+  | { kind: "path"; points: [number, number][]; tips: TipData[]; color: string | null }
+  | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: TipData[]; color: string | null }
+  | { kind: "text"; x: number; y: number; text: string }
+  | { kind: "rule"; x: number | null; y: number | null; label: string };
+
+export interface PlotModel {
+  x: PlotAxis;
+  y: PlotAxis;
+  /** The shapes of each mark of the spec, in its order. */
+  layers: Shape[][];
+  colors: KeyColors;
+  /** Names the legend lists; empty when one colour says it all. */
+  legend: string[];
+  maxSize: number;
+  notes: string[];
+  /** One phrase per mark, for the summary. */
+  phrases: string[];
+  /** Why the marks cannot share the axes; nothing is drawn. */
+  problem: string | null;
+  missing: string | null;
+}
+
+const MAX_CATS = 60;
+const MAX_POINTS = 2000;
+const MAX_TEXTS = 500;
+/** Share of a category's slot its bars take, and the gap before them. */
+const BAND = 0.78;
+const GAP = (1 - BAND) / 2;
+
+const axis = (): PlotAxis => ({ type: "linear", glide: new Glide(0, 1), labels: [], zero: false });
+
+export function emptyPlot(over: Partial<PlotModel> = {}): PlotModel {
+  return { x: axis(), y: axis(), layers: [], colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
+}
+
+type ColType = "number" | "time" | "text";
+
+function typeOf(rows: readonly Row[], column: string): ColType {
+  let number = true;
+  let time = true;
+  for (const row of rows) {
+    const v = row[column];
+    if (cellText(v).trim() === "") continue;
+    if (toNumber(v) === null) number = false;
+    if (toTime(v) === null) time = false;
+    if (!number && !time) return "text";
+  }
+  if (number) return "number";
+  return time ? "time" : "text";
+}
+
+/** The column a mark reads on an axis, and whether the mark needs categories there. */
+interface Use {
+  column: string;
+  band: boolean;
+}
+
+function usesOf(m: MarkSpec): { x?: Use; y?: Use } {
+  if (m.type === "rule") return {};
+  if (m.type === "bins") return { x: { column: m.x, band: false } };
+  if (m.type === "bar") {
+    const flat = m.orientation === "horizontal";
+    return { x: { column: m.x, band: !flat }, y: { column: m.y, band: flat } };
+  }
+  return { x: { column: m.x, band: false }, y: { column: m.y, band: false } };
+}
+
+function axisType(rows: readonly Row[], uses: Use[]): AxisType | null {
+  if (uses.some((u) => u.band)) return "band";
+  const types = new Set(uses.map((u) => typeOf(rows, u.column)));
+  if (types.has("text")) return "band";
+  if (types.has("time")) return types.has("number") ? null : "time";
+  return "linear";
+}
+
+/** Key of a cell on a band axis: the epoch ms of a date, so dates sort and get short names; else its text. */
+const bandKey = (v: unknown) => {
+  const t = toTime(v);
+  return t === null ? keyText(v) : `@${t}`;
+};
+
+interface Scale {
+  type: AxisType;
+  /** Position of a cell on the axis; null when it has none. */
+  pos: (v: unknown) => number | null;
+  /** Text of a cell for tooltips. */
+  text: (v: unknown) => string;
+  labels: string[];
+  /** Categories before the cap. */
+  count: number;
+}
+
+function bandScale(rows: readonly Row[], columns: string[], order: Map<string, number> | null): Scale {
+  const keys = new Set<string>();
+  for (const row of rows) for (const c of columns) if (cellText(row[c]).trim() !== "") keys.add(bandKey(row[c]));
+  let all = [...keys];
+  const temporal = all.length > 0 && all.every((k) => k.startsWith("@"));
+  const ms = (k: string) => Number(k.slice(1));
+  if (temporal) all.sort((a, b) => ms(a) - ms(b));
+  else if (order) all = all.map((k, i) => ({ k, i })).sort((a, b) => (order.get(b.k) ?? 0) - (order.get(a.k) ?? 0) || a.i - b.i).map((x) => x.k);
+  const kept = temporal ? all.slice(-MAX_CATS) : all.slice(0, MAX_CATS);
+  const times = temporal ? kept.map(ms) : [];
+  const unit = periodOf(times);
+  const utc = times.every((t) => t % 86_400_000 === 0);
+  const step = times.length > 1 ? (times[times.length - 1] - times[0]) / (times.length - 1) : 60_000;
+  const name = (k: string) => {
+    if (!temporal) return k;
+    return unit ? periodLabel(ms(k), unit, utc) : bucketLabel(ms(k), step);
+  };
+  const index = new Map(kept.map((k, i) => [k, i]));
+  const at = (v: unknown) => index.get(bandKey(v));
+  return {
+    type: "band",
+    pos: (v) => {
+      const i = at(v);
+      return i === undefined ? null : i + 0.5;
+    },
+    text: (v) => {
+      const i = at(v);
+      return i === undefined ? keyText(v) : name(kept[i]);
+    },
+    labels: kept.map(name),
+    count: all.length,
+  };
+}
+
+function scaleOf(type: AxisType, rows: readonly Row[], columns: string[], order: Map<string, number> | null): Scale {
+  if (type === "band") return bandScale(rows, columns, order);
+  if (type === "time") return { type, pos: toTime, text: (v) => dateTime(new Date(toTime(v) ?? 0)), labels: [], count: 0 };
+  const decimals = columns.reduce((a, c) => Math.max(a, decimalsIn(rows, c)), 0);
+  return { type, pos: toNumber, text: (v) => num(toNumber(v) ?? 0, decimals), labels: [], count: 0 };
+}
+
+/** Totals of the first bar mark per category of its band axis, to order the categories by. */
+function totalsOf(rows: readonly Row[], marks: readonly MarkSpec[], side: "x" | "y"): Map<string, number> | null {
+  const bar = marks.find((m): m is MarkOf<"bar"> => m.type === "bar" && (m.orientation === "horizontal") === (side === "y"));
+  if (!bar) return null;
+  const [cat, value] = side === "x" ? [bar.x, bar.y] : [bar.y, bar.x];
+  const out = new Map<string, number>();
+  for (const row of rows) {
+    const k = bandKey(row[cat]);
+    out.set(k, (out.get(k) ?? 0) + (toNumber(row[value]) ?? 0));
+  }
+  return out;
+}
+
+interface Ctx {
+  rows: readonly Row[];
+  x: Scale;
+  y: Scale;
+  /** Name for the colour of a mark without a series column; null when the plot has one such mark. */
+  solo: (m: MarkSpec) => string | null;
+  notes: string[];
+}
+
+/** The series name of each row of a mark, with the small ones folded into "Otros", biggest first. */
+function seriesOf(c: Ctx, m: Exclude<MarkSpec, { type: "rule" | "text" }>, weight: (row: Row) => number) {
+  if (!m.series) {
+    const name = c.solo(m);
+    return { keys: [name], nameOf: () => name };
+  }
+  const column = m.series;
+  const folded = fold(new Map(c.rows.map((row, i) => [i, new Map([[keyText(row[column]), Math.abs(weight(row))]])])));
+  const kept = new Set(folded.kept);
+  return { keys: [...kept] as (string | null)[], nameOf: (row: Row): string | null => (kept.has(keyText(row[column])) ? keyText(row[column]) : OTHERS) };
+}
+
+const lineOf = (label: string | null, fallback: string, value: string) => ({ label: label ?? fallback, value });
+
+function barLayer(c: Ctx, m: MarkOf<"bar">): { shapes: Shape[]; phrase: string } {
+  const flat = m.orientation === "horizontal";
+  const [catCol, valueCol, base] = flat ? [m.y, m.x, c.y] : [m.x, m.y, c.x];
+  const decimals = decimalsIn(c.rows, valueCol);
+  const { keys, nameOf } = seriesOf(c, m, (row) => toNumber(row[valueCol]) ?? 0);
+  const sums = new Map<number, Map<string | null, number>>();
+  const names = new Map<number, string>();
+  for (const row of c.rows) {
+    const at = base.pos(row[catCol]);
+    const v = toNumber(row[valueCol]);
+    if (at === null || v === null) continue;
+    const i = Math.floor(at);
+    const byKey = sums.get(i) ?? new Map<string | null, number>();
+    sums.set(i, byKey);
+    names.set(i, base.text(row[catCol]));
+    byKey.set(nameOf(row), (byKey.get(nameOf(row)) ?? 0) + v);
+  }
+  const shapes: Shape[] = [];
+  let biggest: { name: string; total: number } | null = null;
+  for (const [i, byKey] of sums) {
+    let pos = 0;
+    let neg = 0;
+    keys.forEach((k, j) => {
+      const v = byKey.get(k);
+      if (v === undefined) return;
+      const from = m.stack ? (v >= 0 ? pos : neg) : 0;
+      if (v >= 0) pos += v;
+      else neg += v;
+      const a0 = i + GAP + (m.stack ? 0 : (j / keys.length) * BAND);
+      const a1 = m.stack ? i + GAP + BAND : a0 + (BAND / keys.length) * 0.92;
+      shapes.push({ kind: "rect", horizontal: flat, a0, a1, v0: from, v1: from + v, color: k, tip: { title: names.get(i)!, lines: [lineOf(k, valueCol, num(v, decimals))] } });
+    });
+    const total = pos + neg;
+    if (!biggest || total > biggest.total) biggest = { name: names.get(i)!, total };
+  }
+  const series = m.series ? `, ${keys.length} series` : "";
+  const top = biggest ? `, mayor ${biggest.name} ${num(biggest.total, decimals)}` : "";
+  return { shapes, phrase: `barras de ${valueCol} por ${catCol} (${sums.size} categorías${series}${top})` };
+}
+
+function binsLayer(c: Ctx, m: MarkOf<"bins">): { shapes: Shape[]; phrase: string } {
+  const { keys, nameOf } = seriesOf(c, m, () => 1);
+  const items: { v: number; key: string | null }[] = [];
+  for (const row of c.rows) {
+    const v = toNumber(row[m.x]);
+    if (v !== null) items.push({ v, key: nameOf(row) });
+  }
+  const binner = bin<{ v: number; key: string | null }, number>().value((d) => d.v);
+  if (m.count !== "auto") binner.thresholds(Number(m.count));
+  const ranges = binner(items).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
+  const decimals = Math.max(1, decimalsIn(c.rows, m.x));
+  const shapes: Shape[] = [];
+  for (const b of ranges) {
+    let from = 0;
+    for (const k of keys) {
+      const n = b.filter((d) => d.key === k).length;
+      if (!n) continue;
+      shapes.push({ kind: "rect", horizontal: false, a0: b.x0!, a1: b.x1!, v0: from, v1: from + n, color: k, tip: { title: `${num(b.x0!, decimals)} a ${num(b.x1!, decimals)}`, lines: [lineOf(k, "Filas", num(n))] } });
+      from += n;
+    }
+  }
+  return { shapes, phrase: `tramos de ${m.x} (${num(items.length)} filas en ${ranges.length} tramos)` };
+}
+
+interface Point {
+  x: number;
+  y: number;
+  key: string | null;
+  tip: TipData;
+  row: Row;
+}
+
+function pointsOf(c: Ctx, m: MarkOf<"dot" | "line" | "area" | "tick">): Point[] {
+  const { nameOf } = seriesOf(c, m, () => 1);
+  const out: Point[] = [];
+  for (const row of c.rows) {
+    const x = c.x.pos(row[m.x]);
+    const y = c.y.pos(row[m.y]);
+    if (x === null || y === null) continue;
+    const key = nameOf(row);
+    const lines = [lineOf(null, m.y, c.y.text(row[m.y]))];
+    if (m.series) lines.push({ label: m.series, value: key ?? "" });
+    out.push({ x, y, key, tip: { title: c.x.text(row[m.x]), lines }, row });
+  }
+  return out;
+}
+
+function capped<T>(c: Ctx, items: T[], max: number, what: string): T[] {
+  if (items.length > max) c.notes.push(`${num(max)} de ${num(items.length)} ${what}`);
+  return items.slice(0, max);
+}
+
+function dotLayer(c: Ctx, m: MarkOf<"dot" | "tick">): { shapes: Shape[]; phrase: string } {
+  const points = capped(c, pointsOf(c, m), MAX_POINTS, m.type === "dot" ? "puntos" : "marcas");
+  const size = m.type === "dot" ? m.size : null;
+  const shapes = points.map((p): Shape => {
+    if (m.type === "tick") return { kind: "tick", x: p.x, y: p.y, color: p.key, tip: p.tip };
+    const v = size ? (toNumber(p.row[size]) ?? 0) : 0;
+    const tip = size ? { ...p.tip, lines: [...p.tip.lines, { label: size, value: num(v, decimalsIn(c.rows, size)) }] } : p.tip;
+    return { kind: "dot", x: p.x, y: p.y, size: v, color: p.key, tip };
+  });
+  return { shapes, phrase: `${num(points.length)} ${m.type === "dot" ? "puntos" : "marcas"} de ${m.y} según ${m.x}` };
+}
+
+function byKey(points: Point[]): Map<string | null, Point[]> {
+  const out = new Map<string | null, Point[]>();
+  for (const p of points) out.set(p.key, [...(out.get(p.key) ?? []), p]);
+  for (const list of out.values()) list.sort((a, b) => a.x - b.x);
+  return out;
+}
+
+function lineLayer(c: Ctx, m: MarkOf<"line">): { shapes: Shape[]; phrase: string } {
+  const points = pointsOf(c, m);
+  const groups = byKey(points);
+  const shapes = [...groups].map(([key, list]): Shape => ({ kind: "path", points: list.map((p) => [p.x, p.y]), tips: list.map((p) => p.tip), color: key }));
+  const series = m.series ? `, ${groups.size} series` : "";
+  return { shapes, phrase: `línea de ${m.y} según ${m.x} (${num(points.length)} puntos${series})` };
+}
+
+function areaLayer(c: Ctx, m: MarkOf<"area">): { shapes: Shape[]; phrase: string } {
+  const points = pointsOf(c, m);
+  const groups = byKey(points);
+  const base = new Map<number, number>();
+  const shapes = [...groups].map(([key, list]): Shape => {
+    const stacked = list.map((p): [number, number, number] => {
+      const from = m.stack ? (base.get(p.x) ?? 0) : 0;
+      base.set(p.x, from + p.y);
+      return [p.x, from, from + p.y];
+    });
+    return { kind: "area", points: stacked, tips: list.map((p) => p.tip), color: key };
+  });
+  const series = m.series ? `, ${groups.size} series` : "";
+  return { shapes, phrase: `área de ${m.y} según ${m.x} (${num(points.length)} puntos${series})` };
+}
+
+function textLayer(c: Ctx, m: MarkOf<"text">): { shapes: Shape[]; phrase: string } {
+  const all: Shape[] = [];
+  for (const row of c.rows) {
+    const x = c.x.pos(row[m.x]);
+    const y = c.y.pos(row[m.y]);
+    const text = cellText(row[m.text]).trim();
+    if (x !== null && y !== null && text) all.push({ kind: "text", x, y, text });
+  }
+  const shapes = capped(c, all, MAX_TEXTS, "textos");
+  return { shapes, phrase: `${num(shapes.length)} textos de ${m.text}` };
+}
+
+function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string } {
+  switch (m.type) {
+    case "bar":
+      return barLayer(c, m);
+    case "bins":
+      return binsLayer(c, m);
+    case "dot":
+    case "tick":
+      return dotLayer(c, m);
+    case "line":
+      return lineLayer(c, m);
+    case "area":
+      return areaLayer(c, m);
+    case "text":
+      return textLayer(c, m);
+    case "rule":
+      return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${num((m.x ?? m.y)!, 2)}${m.label ? ` («${m.label}»)` : ""}` };
+  }
+}
+
+/** Values a shape reaches on each axis; `zero` when it measures from zero there, `tight` when the axis ends at its edges. */
+interface Reach {
+  values: number[];
+  zero: boolean;
+  tight: boolean;
+}
+
+function reachOf(layers: Shape[][]): { x: Reach; y: Reach } {
+  const x: Reach = { values: [], zero: false, tight: false };
+  const y: Reach = { values: [], zero: false, tight: false };
+  for (const s of layers.flat()) {
+    if (s.kind === "rect") {
+      const [along, across] = s.horizontal ? [y, x] : [x, y];
+      along.values.push(s.a0, s.a1);
+      along.tight = true;
+      across.values.push(s.v0, s.v1);
+      across.zero = true;
+    } else if (s.kind === "path") {
+      for (const p of s.points) {
+        x.values.push(p[0]);
+        y.values.push(p[1]);
+      }
+    } else if (s.kind === "area") {
+      for (const p of s.points) {
+        x.values.push(p[0]);
+        y.values.push(p[1], p[2]);
+      }
+      x.tight = true;
+      y.zero = true;
+    } else if (s.kind === "rule") {
+      if (s.x !== null) x.values.push(s.x);
+      if (s.y !== null) y.values.push(s.y);
+    } else {
+      x.values.push(s.x);
+      y.values.push(s.y);
+    }
+  }
+  return { x, y };
+}
+
+function domainOf(scale: Scale, reach: Reach): [number, number] {
+  if (scale.type === "band") return [0, Math.max(1, scale.labels.length)];
+  if (!reach.values.length) return [0, 1];
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of reach.values) {
+    lo = Math.min(lo, v);
+    hi = Math.max(hi, v);
+  }
+  if (scale.type === "time") return hi > lo ? [lo, hi] : [lo - 60_000, hi + 60_000];
+  if (reach.zero) {
+    const span = Math.max(hi, 0) - Math.min(lo, 0) || 1;
+    return [lo < 0 ? lo - span * 0.08 : 0, hi > 0 ? hi + span * 0.08 : 0];
+  }
+  if (reach.tight && hi > lo) return [lo, hi];
+  const pad = (hi - lo || Math.abs(hi) || 1) * 0.06;
+  const [a, b] = scaleLinear().domain([lo - pad, hi + pad]).nice().domain();
+  return [a, b];
+}
+
+/** The column a mark's colour is named after when it has no series column: the one with its values, on x when y holds categories. */
+const valueColumn = (m: MarkSpec, yBand: boolean): string => {
+  if (m.type === "rule" || m.type === "text") return MARK_LABEL[m.type];
+  if (m.type === "bins") return m.x;
+  return yBand ? m.x : m.y;
+};
+
+const coloured = (m: MarkSpec) => m.type !== "rule" && m.type !== "text";
+
+export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
+  const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : [m.x, "y" in m ? m.y : null, "series" in m ? m.series : null, "size" in m ? m.size : null, "text" in m ? m.text : null]));
+  const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
+  if (missing) return emptyPlot({ missing });
+  const uses = s.marks.map(usesOf);
+  const xUses = uses.flatMap((u) => (u.x ? [u.x] : []));
+  const yUses = uses.flatMap((u) => (u.y ? [u.y] : []));
+  const xType = axisType(r.rows, xUses);
+  const yType = axisType(r.rows, yUses);
+  if (!xType || !yType) return emptyPlot({ problem: `Las marcas mezclan fechas y números en el eje ${xType ? "vertical" : "horizontal"}.` });
+  const order = s.sort === "value";
+  const x = scaleOf(xType, r.rows, xUses.map((u) => u.column), order ? totalsOf(r.rows, s.marks, "x") : null);
+  const y = scaleOf(yType, r.rows, yUses.map((u) => u.column), order ? totalsOf(r.rows, s.marks, "y") : null);
+  const several = s.marks.filter(coloured).length > 1;
+  const c: Ctx = { rows: r.rows, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
+  for (const [side, scale] of [["horizontal", x], ["vertical", y]] as const) {
+    if (scale.count > MAX_CATS) c.notes.push(`${MAX_CATS} de ${num(scale.count)} categorías en el eje ${side}`);
+  }
+  const built = s.marks.map((m) => layerOf(c, m));
+  const m = prev && !prev.missing && !prev.problem ? prev : emptyPlot();
+  m.layers = built.map((b) => b.shapes);
+  m.phrases = built.map((b) => b.phrase);
+  m.notes = c.notes;
+  const names = new Set<string>();
+  for (const sh of m.layers.flat()) if ("color" in sh && sh.color !== null) names.add(sh.color);
+  for (const k of names) m.colors.slot(k);
+  m.legend = [...names];
+  m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
+  const reach = reachOf(m.layers);
+  for (const [side, scale] of [["x", x], ["y", y]] as const) {
+    const a = m[side];
+    const snap = !prev || m !== prev || a.type !== scale.type || scale.type === "band" || !Number.isFinite(t);
+    a.type = scale.type;
+    a.labels = scale.labels;
+    a.zero = reach[side].zero;
+    a.glide.to(...domainOf(scale, reach[side]), snap);
+  }
+  return m;
+}

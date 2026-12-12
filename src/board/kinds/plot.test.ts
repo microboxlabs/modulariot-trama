@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import type { Reading } from "../../live/data";
+import { kindOf } from ".";
+import { AXES } from "./axes";
+import { fakeCtx } from "./fakectx";
+import { kind as plot } from "./plot";
+import type { Shape } from "./plot.data";
+import type { PlotSpec } from "./plot.schema";
+import type { Frame } from "./types";
+
+const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-12-12T10:00:00Z", rowCount: rows.length, truncated: false });
+const parse = (raw: unknown) => plot.schema.parse(raw);
+const sp = (marks: unknown[], over: Partial<PlotSpec> = {}): PlotSpec => parse({ marks, ...over });
+const frame: Frame = { w: 560, h: 340, body: { x: 0, y: 32, w: 560, h: 308 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: true, hover: null };
+const rects = (layer: Shape[]) => layer.filter((s) => s.kind === "rect");
+
+const sales = [
+  { mes: "ene", canal: "web", ventas: 10, meta: 12 },
+  { mes: "ene", canal: "tienda", ventas: 30, meta: 12 },
+  { mes: "feb", canal: "web", ventas: 20, meta: 45 },
+  { mes: "feb", canal: "tienda", ventas: 5, meta: 45 },
+];
+
+describe("plot spec", () => {
+  it("fills defaults, refuses unknown fields and is registered", () => {
+    expect(parse({})).toEqual({ marks: [], label: "", sort: "data", ...AXES });
+    expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical" });
+    expect(plot.schema.safeParse({ marks: [{ type: "bar", x: "a", y: "b", color: "red" }] }).success).toBe(false);
+    expect(plot.schema.safeParse({ marks: [{ type: "pie", x: "a", y: "b" }] }).success).toBe(false);
+    expect(kindOf("plot")).toBe(plot);
+  });
+
+  it("takes a rule with x or y, one of them", () => {
+    expect(plot.schema.safeParse({ marks: [{ type: "rule", y: 3 }] }).success).toBe(true);
+    expect(plot.schema.safeParse({ marks: [{ type: "rule" }] }).success).toBe(false);
+    expect(plot.schema.safeParse({ marks: [{ type: "rule", x: 1, y: 3 }] }).success).toBe(false);
+  });
+});
+
+describe("plot update", () => {
+  it("puts bars and a line on the same categories and one value axis", () => {
+    const s = sp([{ type: "bar", x: "mes", y: "ventas" }, { type: "line", x: "mes", y: "meta" }]);
+    const m = plot.update(null, reading(sales), s, 0);
+    expect(m.x.type).toBe("band");
+    expect(m.x.labels).toEqual(["ene", "feb"]);
+    expect(rects(m.layers[0]).map((r) => [r.v0, r.v1])).toEqual([[0, 40], [0, 25]]);
+    const line = m.layers[1][0];
+    expect(line.kind === "path" && line.points).toEqual([[0.5, 12], [0.5, 12], [1.5, 45], [1.5, 45]]);
+    expect(m.y.glide.thi).toBeGreaterThanOrEqual(45);
+    expect(m.y.zero).toBe(true);
+    expect(m.legend).toEqual(["ventas", "meta"]);
+  });
+
+  it("stacks the series of a bar, or sets them side by side", () => {
+    const stacked = plot.update(null, reading(sales), sp([{ type: "bar", x: "mes", y: "ventas", series: "canal" }]), 0);
+    expect(rects(stacked.layers[0]).map((r) => [r.color, r.v0, r.v1])).toEqual([["tienda", 0, 30], ["web", 30, 40], ["tienda", 0, 5], ["web", 5, 25]]);
+    const grouped = plot.update(null, reading(sales), sp([{ type: "bar", x: "mes", y: "ventas", series: "canal", stack: false }]), 0);
+    const [a, b] = rects(grouped.layers[0]);
+    expect([a.v0, b.v0]).toEqual([0, 0]);
+    expect(b.a0).toBeGreaterThan(a.a1);
+    expect(grouped.legend).toEqual(["tienda", "web"]);
+  });
+
+  it("orders the categories by the bars' totals when asked", () => {
+    const m = plot.update(null, reading(sales), sp([{ type: "bar", x: "ventas", y: "mes", orientation: "horizontal" }], { sort: "value" }), 0);
+    expect(m.y.type).toBe("band");
+    expect(m.y.labels).toEqual(["ene", "feb"]);
+    const flipped = plot.update(null, reading([...sales, { mes: "feb", canal: "web", ventas: 90, meta: 0 }]), sp([{ type: "bar", x: "ventas", y: "mes", orientation: "horizontal" }], { sort: "value" }), 0);
+    expect(flipped.y.labels).toEqual(["feb", "ene"]);
+    expect(rects(flipped.layers[0])[0].horizontal).toBe(true);
+    const withTicks = plot.update(null, reading(sales), sp([{ type: "bar", x: "ventas", y: "mes", orientation: "horizontal" }, { type: "tick", x: "meta", y: "mes" }]), 0);
+    expect(withTicks.legend).toEqual(["ventas", "meta"]);
+  });
+
+  it("names date categories by their period and keeps them in time order", () => {
+    const rows = [{ d: "2026-03-01", v: 3 }, { d: "2026-01-01", v: 1 }, { d: "2026-02-01", v: 2 }];
+    const m = plot.update(null, reading(rows), sp([{ type: "bar", x: "d", y: "v" }], { sort: "value" }), 0);
+    expect(m.x.labels).toEqual(["ene 26", "feb 26", "mar 26"]);
+  });
+
+  it("counts rows per range for a bins mark", () => {
+    const rows = [1, 2, 2, 3, 3, 3, 9].map((v) => ({ v }));
+    const m = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", count: "10" }]), 0);
+    expect(m.x.type).toBe("linear");
+    expect(rects(m.layers[0]).reduce((a, r) => a + r.v1 - r.v0, 0)).toBe(7);
+    expect(plot.summary(m, sp([{ type: "bins", x: "v" }]))).toContain("7 filas");
+  });
+
+  it("uses a time axis for lines over dates and a number axis for dots", () => {
+    const rows = [{ t: "2026-12-01T10:00:00Z", v: 1, w: 2 }, { t: "2026-12-01T11:00:00Z", v: 3, w: 4 }];
+    expect(plot.update(null, reading(rows), sp([{ type: "line", x: "t", y: "v" }]), 0).x.type).toBe("time");
+    const dots = plot.update(null, reading(rows), sp([{ type: "dot", x: "v", y: "w", size: "w" }]), 0);
+    expect([dots.x.type, dots.y.type, dots.maxSize]).toEqual(["linear", "linear", 4]);
+    expect(dots.legend).toEqual([]);
+  });
+
+  it("stacks areas at each position", () => {
+    const rows = [{ x: 1, s: "a", v: 2 }, { x: 1, s: "b", v: 3 }, { x: 2, s: "a", v: 1 }, { x: 2, s: "b", v: 1 }];
+    const m = plot.update(null, reading(rows), sp([{ type: "area", x: "x", y: "v", series: "s" }]), 0);
+    const tops = m.layers[0].map((sh) => sh.kind === "area" && sh.points.map((p) => [p[1], p[2]]));
+    expect(tops).toEqual([[[0, 2], [0, 1]], [[2, 5], [1, 2]]]);
+  });
+
+  it("says which column is missing and when the marks cannot share an axis", () => {
+    const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
+    const missing = sp([{ type: "line", x: "t", y: "nope" }]);
+    expect(plot.summary(plot.update(null, reading(rows), missing, 0), missing)).toContain("falta la columna «nope»");
+    const mixed = sp([{ type: "line", x: "t", y: "v" }, { type: "dot", x: "v", y: "v" }]);
+    expect(plot.update(null, reading(rows), mixed, 0).problem).toContain("eje horizontal");
+  });
+
+  it("keeps a rule inside the value axis", () => {
+    const m = plot.update(null, reading(sales), sp([{ type: "bar", x: "mes", y: "ventas" }, { type: "rule", y: 100, label: "Meta" }]), 0);
+    expect(m.y.glide.thi).toBeGreaterThanOrEqual(100);
+    expect(m.legend).toEqual([]);
+  });
+});
+
+describe("plot draw", () => {
+  const s = sp([{ type: "bar", x: "mes", y: "ventas" }, { type: "line", x: "mes", y: "meta" }, { type: "text", x: "mes", y: "meta", text: "mes" }], { xTitle: "mes", yTitle: "ventas" });
+  const m = plot.update(null, reading(sales), s, -Infinity);
+
+  it("draws axes, titles and marks without animating", () => {
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (text: string) => void out.push(text);
+    expect(plot.draw(ctx, m, s, frame)).toBe(false);
+    expect(out).toEqual(expect.arrayContaining(["ene", "feb", "0", "↑ ventas", "mes"]));
+  });
+
+  it("finds the bar under the pointer and the vertex of a line near it", () => {
+    expect(plot.hit(m, s, frame, { x: 170, y: 290 })).toBe("0:0:0");
+    expect(plot.hit(m, s, frame, { x: 5, y: 5 })).toBeNull();
+    const hits = new Set<string | null>();
+    for (let y = 60; y < 300; y += 4) hits.add(plot.hit(m, s, frame, { x: 428, y }));
+    expect([...hits].some((h) => h?.startsWith("1:0:"))).toBe(true);
+  });
+
+  it("asks for marks when it has none", () => {
+    const empty = sp([]);
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (text: string) => void out.push(text);
+    plot.draw(ctx, plot.update(null, reading(sales), empty, 0), empty, frame);
+    expect(out).toEqual(["Agrega marcas en el menú del nodo"]);
+    expect(plot.summary(plot.update(null, reading(sales), empty, 0), empty)).toContain("sin marcas");
+  });
+});

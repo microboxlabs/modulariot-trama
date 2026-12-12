@@ -5,10 +5,10 @@ import { timeDay, timeMonday, timeMonth, timeYear, utcDay, utcMonday, utcMonth, 
 import { z } from "zod";
 import { cellText, toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox, tickAt, titleRoom } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, bandAxis, linearAxis, namesRoom, plotBox, titleRoom } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
-import { bucketLabel, compact, full, num, pct, periodLabel, tickText, withUnit, type Period } from "./format";
+import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
+import { bucketLabel, compact, full, num, pct, periodLabel, periodOf, tickText, withUnit, type Period } from "./format";
 import { detail, Glide, Marks } from "./marks";
 import { keyText, measureOf, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
@@ -95,16 +95,6 @@ function empty(missing: string | null): BarsModel {
   };
 }
 
-/** The calendar unit that names times a typical `step` apart, or null to name them by clock time. */
-function unitOf(times: number[]): Period | null {
-  const sorted = [...new Set(times)].sort((a, b) => a - b);
-  const steps = sorted.slice(1).map((t, i) => t - sorted[i]).sort((a, b) => a - b);
-  const step = steps.length ? steps[steps.length >> 1] : DAY;
-  if (step >= 300 * DAY) return "year";
-  if (step >= 27 * DAY) return "month";
-  return step >= DAY ? "day" : null;
-}
-
 /** Sums of value per category and series; categories in time order when they are dates, else as they come or biggest first. */
 function collect(r: Reading, s: BarsSpec): { cats: Cat[]; temporal: boolean } {
   const cells = r.rows.map((row) => row[s.category]);
@@ -129,7 +119,7 @@ function collect(r: Reading, s: BarsSpec): { cats: Cat[]; temporal: boolean } {
     }
     at.set(series, (at.get(series) ?? 0) + v);
   });
-  const unit = s.period === "none" ? unitOf(known) : s.period;
+  const unit = s.period === "none" ? periodOf(known) : s.period;
   const step = known.length > 1 ? (Math.max(...known) - Math.min(...known)) / (byKey.size - 1 || 1) : 60_000;
   const cats = [...byKey].map(([key, values]): Cat => {
     const total = [...values.values()].reduce((a, v) => a + v, 0);
@@ -224,10 +214,7 @@ interface Geometry {
   names: number;
 }
 
-function namesRoom(m: BarsModel, f: Frame): number {
-  const chars = m.cats.reduce((a, c) => Math.max(a, c.label.length), 0);
-  return Math.min(f.body.w * 0.32, chars * 7 + 12) + 12;
-}
+const names = (m: BarsModel, f: Frame) => namesRoom(m.cats.map((c) => c.label), f.body.w);
 
 function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
   const end = f.body.y + f.body.h;
@@ -236,7 +223,7 @@ function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
     return { x: f.body.x + side, y: top + 4, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - top - 4) };
   }
   const y = top + Math.max(s.series ? 24 : 10, titleRoom(s));
-  return plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : namesRoom(m, f));
+  return plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : names(m, f));
 }
 
 function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
@@ -271,7 +258,7 @@ function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
       segs.push({ ...rect, cat: b.key, series: m.keys[k], alpha: b.alpha });
     });
   });
-  return { box, vertical, segs, at: (i) => band(0)! + i * band.step(), step: band.step(), thick, scale, names: namesRoom(m, f) };
+  return { box, vertical, segs, at: (i) => band(0)! + i * band.step(), step: band.step(), thick, scale, names: names(m, f) };
 }
 
 const colorOf = (m: BarsModel, key: string) => (key === SINGLE ? THEME.brandInk : m.colors.color(key));
@@ -303,19 +290,8 @@ function drawGrid(ctx: CanvasRenderingContext2D, s: BarsSpec, g: Geometry, f: Fr
   });
 }
 
-/** Category names along the axis; every n-th when they would run into each other. */
 function drawLabels(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry) {
-  ctx.font = font(10.5);
-  ctx.fillStyle = THEME.faint;
-  const widest = g.vertical ? m.cats.reduce((a, c) => Math.max(a, ctx.measureText(c.label).width), 0) : 12;
-  const every = Math.max(1, Math.ceil((widest + (g.vertical ? 10 : 0)) / g.step));
-  m.cats.forEach((c, i) => {
-    if ((m.cats.length - 1 - i) % every) return;
-    const mid = g.at(i) + (g.step * 0.78) / 2;
-    if (g.vertical) ctx.fillText(c.label, ...tickAt(ctx, g.box, s.xAxis, mid));
-    else ctx.fillText(fit(ctx, c.label, g.names - 10), ...tickAt(ctx, g.box, s.yAxis, mid, 8));
-  });
-  ctx.textAlign = "left";
+  bandAxis(ctx, { labels: m.cats.map((c) => c.label), at: (i) => g.at(i) + (g.step * 0.78) / 2, step: g.step, side: g.vertical ? s.xAxis : s.yAxis, box: g.box, room: g.names });
 }
 
 function drawSegs(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry, f: Frame, h: Hover | null) {

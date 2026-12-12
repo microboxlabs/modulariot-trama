@@ -1,8 +1,8 @@
-import type { ScaleLinear } from "d3-scale";
+import { scaleTime, type ScaleLinear } from "d3-scale";
 import { z } from "zod";
 import { THEME } from "../../theme";
 import { fit, font } from "./draw";
-import { tickText } from "./format";
+import { bucketLabel, tickText } from "./format";
 import { choice } from "./options";
 import type { OptionDef } from "./types";
 
@@ -102,6 +102,46 @@ export function linearAxis(ctx: CanvasRenderingContext2D, o: LinearAxis) {
     ctx.fillStyle = THEME.faint;
     ctx.fillText((o.text ?? tickText)(v, ticks), ...tickAt(ctx, box, side, at));
   }
+  ctx.textAlign = "left";
+}
+
+/** Ticks of a scale over epoch ms on one side of the plot: a number scale with time ticks and their labels. */
+export function timeAxis(ctx: CanvasRenderingContext2D, o: Omit<LinearAxis, "ticks" | "text">) {
+  const [lo, hi] = o.scale.domain();
+  const ticks = scaleTime().domain([lo, hi]).ticks(Math.max(2, Math.floor(o.box.w / 90))).map((d) => d.getTime());
+  const span = ticks.length > 1 ? ticks[1] - ticks[0] : 60_000;
+  linearAxis(ctx, { ...o, ticks, text: (v) => bucketLabel(v, span) });
+}
+
+/** Width of the band the names of a vertical category axis go in, inside a body `width` wide. */
+export function namesRoom(labels: readonly string[], width: number): number {
+  const chars = labels.reduce((a, l) => Math.max(a, l.length), 0);
+  return Math.min(width * 0.32, chars * 7 + 12) + 12;
+}
+
+export interface BandAxis {
+  labels: readonly string[];
+  /** Centre of category `i` along the axis. */
+  at: (i: number) => number;
+  /** Length of one category along the axis. */
+  step: number;
+  side: Side;
+  box: Box;
+  /** Width for the names on a vertical axis. */
+  room: number;
+}
+
+/** Category names on one side of the plot; on a horizontal axis every n-th when they would run into each other, the last one always. */
+export function bandAxis(ctx: CanvasRenderingContext2D, o: BandAxis) {
+  const across = o.side === "top" || o.side === "bottom";
+  ctx.font = font(10.5);
+  ctx.fillStyle = THEME.faint;
+  const widest = across ? o.labels.reduce((a, l) => Math.max(a, ctx.measureText(l).width), 0) : 12;
+  const every = Math.max(1, Math.ceil((widest + (across ? 10 : 0)) / o.step));
+  o.labels.forEach((label, i) => {
+    if ((o.labels.length - 1 - i) % every) return;
+    ctx.fillText(across ? label : fit(ctx, label, o.room - 10), ...tickAt(ctx, o.box, o.side, o.at(i), across ? 6 : 8));
+  });
   ctx.textAlign = "left";
 }
 

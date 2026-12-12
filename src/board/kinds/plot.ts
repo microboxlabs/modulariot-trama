@@ -1,0 +1,306 @@
+import { scaleLinear, type ScaleLinear } from "d3-scale";
+import { THEME } from "../../theme";
+import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, namesRoom, plotBox, timeAxis, titleRoom, type Box, type Side } from "./axes";
+import { withAlpha } from "./color";
+import { cornerNote, farTitle, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { num } from "./format";
+import { detail } from "./marks";
+import { updatePlot, type PlotAxis, type PlotModel, type Shape, type TipData } from "./plot.data";
+import { MARK_LABEL, spec, type PlotSpec } from "./plot.schema";
+import type { Frame, LiveKind } from "./types";
+
+interface Geometry {
+  box: Box;
+  sx: ScaleLinear<number, number>;
+  sy: ScaleLinear<number, number>;
+  radius: (size: number) => number;
+}
+
+function geometry(m: PlotModel, s: PlotSpec, f: Frame, top: number): Geometry {
+  const end = f.body.y + f.body.h;
+  const far = detail(f) === "far";
+  const side = Math.max(10, f.h * 0.06);
+  const y = top + (far ? 4 : Math.max(m.legend.length ? 24 : 12, titleRoom(s)));
+  const box = far
+    ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
+    : plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, m.y.type === "band" ? namesRoom(m.y.labels, f.body.w) : 48);
+  const dots = m.layers.flat().filter((sh) => sh.kind === "dot").length;
+  const base = Math.max(2, Math.min(4.5, Math.sqrt((box.w * box.h * 0.08) / (Math.max(1, dots) * Math.PI))));
+  return {
+    box,
+    sx: scaleLinear().domain([m.x.glide.lo, m.x.glide.hi]).range([box.x, box.x + box.w]),
+    // Categories read from the top down; numbers and times grow upward.
+    sy: scaleLinear().domain([m.y.glide.lo, m.y.glide.hi]).range(m.y.type === "band" ? [box.y, box.y + box.h] : [box.y + box.h, box.y]),
+    radius: (size) => (m.maxSize > 0 ? 2.5 + 13.5 * Math.sqrt(Math.max(0, size) / m.maxSize) : base),
+  };
+}
+
+const colorOf = (m: PlotModel, key: string | null) => (key === null ? THEME.brandInk : m.colors.color(key));
+
+function drawAxis(ctx: CanvasRenderingContext2D, a: PlotAxis, scale: ScaleLinear<number, number>, side: Side, g: Geometry, f: Frame) {
+  if (a.type === "linear") linearAxis(ctx, { scale, side, box: g.box, px: f.px, zero: a.zero });
+  else if (a.type === "time") timeAxis(ctx, { scale, side, box: g.box, px: f.px, grid: false });
+  else bandAxis(ctx, { labels: a.labels, at: (i) => scale(i + 0.5), step: Math.abs(scale(1) - scale(0)), side, box: g.box, room: namesRoom(a.labels, f.body.w) });
+}
+
+function rectOf(sh: Extract<Shape, { kind: "rect" }>, g: Geometry): Box {
+  const [ax, vx] = sh.horizontal ? [g.sy, g.sx] : [g.sx, g.sy];
+  const a = [ax(sh.a0), ax(sh.a1)];
+  const v = [vx(sh.v0), vx(sh.v1)];
+  const along = { from: Math.min(...a), size: Math.abs(a[1] - a[0]) };
+  const across = { from: Math.min(...v), size: Math.abs(v[1] - v[0]) };
+  return sh.horizontal ? { x: across.from, y: along.from, w: across.size, h: along.size } : { x: along.from, y: across.from, w: along.size, h: across.size };
+}
+
+/** Half the length of a tick in axis units of its band, or in pixels without one. */
+const TICK = 0.39;
+
+function tickEnds(m: PlotModel, sh: Extract<Shape, { kind: "tick" }>, g: Geometry): [number, number, number, number] {
+  const x = g.sx(sh.x);
+  const y = g.sy(sh.y);
+  if (m.x.type === "band") return [g.sx(sh.x - TICK), y, g.sx(sh.x + TICK), y];
+  if (m.y.type === "band") return [x, g.sy(sh.y - TICK), x, g.sy(sh.y + TICK)];
+  return [x, y - 6, x, y + 6];
+}
+
+function drawRule(ctx: CanvasRenderingContext2D, sh: Extract<Shape, { kind: "rule" }>, g: Geometry, f: Frame) {
+  const { box } = g;
+  ctx.strokeStyle = THEME.accent;
+  ctx.lineWidth = 1.5 * f.px;
+  ctx.beginPath();
+  if (sh.x === null) {
+    ctx.moveTo(box.x, g.sy(sh.y!));
+    ctx.lineTo(box.x + box.w, g.sy(sh.y!));
+  } else {
+    ctx.moveTo(g.sx(sh.x), box.y);
+    ctx.lineTo(g.sx(sh.x), box.y + box.h);
+  }
+  ctx.stroke();
+  if (!sh.label || detail(f) === "far") return;
+  ctx.font = font(10, 600);
+  ctx.fillStyle = THEME.accentText;
+  if (sh.x === null) {
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    haloText(ctx, sh.label, box.x + box.w - 4, g.sy(sh.y!) - 3);
+  } else {
+    const left = g.sx(sh.x) + 5 + ctx.measureText(sh.label).width > box.x + box.w;
+    ctx.textAlign = left ? "right" : "left";
+    ctx.textBaseline = "top";
+    haloText(ctx, sh.label, g.sx(sh.x) + (left ? -5 : 5), box.y + 1);
+  }
+  ctx.textAlign = "left";
+}
+
+function drawPath(ctx: CanvasRenderingContext2D, points: readonly (readonly [number, number])[], g: Geometry) {
+  ctx.beginPath();
+  points.forEach(([x, y], i) => (i ? ctx.lineTo(g.sx(x), g.sy(y)) : ctx.moveTo(g.sx(x), g.sy(y))));
+}
+
+function drawShape(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Shape, g: Geometry, f: Frame) {
+  if (sh.kind === "rule") return drawRule(ctx, sh, g, f);
+  if (sh.kind === "text") {
+    ctx.font = font(10.5, 550);
+    ctx.fillStyle = THEME.muted;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    haloText(ctx, sh.text, g.sx(sh.x), g.sy(sh.y));
+    ctx.textAlign = "left";
+    return;
+  }
+  const color = colorOf(m, sh.color);
+  ctx.strokeStyle = color;
+  ctx.lineJoin = "round";
+  if (sh.kind === "rect") {
+    const r = rectOf(sh, g);
+    ctx.fillStyle = withAlpha(color, sh.color === null ? 0.78 : 0.9);
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = THEME.card;
+    ctx.lineWidth = Math.max(0.75, f.px);
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+  } else if (sh.kind === "dot") {
+    ctx.fillStyle = withAlpha(color, 0.62);
+    ctx.lineWidth = 0.75 * f.px;
+    ctx.beginPath();
+    ctx.arc(g.sx(sh.x), g.sy(sh.y), g.radius(sh.size), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (sh.kind === "tick") {
+    const [x0, y0, x1, y1] = tickEnds(m, sh, g);
+    ctx.lineWidth = 2 * Math.max(1, f.px);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  } else if (sh.kind === "path") {
+    ctx.lineWidth = 1.75 * Math.min(1.5, Math.max(0.75, f.px));
+    drawPath(ctx, sh.points, g);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = withAlpha(color, 0.3);
+    drawPath(ctx, [...sh.points.map((p) => [p[0], p[2]] as const), ...sh.points.toReversed().map((p) => [p[0], p[1]] as const)], g);
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineWidth = 1.5 * Math.min(1.5, Math.max(0.75, f.px));
+    drawPath(ctx, sh.points.map((p) => [p[0], p[2]] as const), g);
+    ctx.stroke();
+  }
+}
+
+interface Hover {
+  layer: number;
+  shape: number;
+  /** Vertex of a line or an area. */
+  point: number;
+  x: number;
+  y: number;
+  tip: TipData;
+  color: string | null;
+}
+
+const REACH = 9;
+
+/** The points of a shape a pointer can land on, in pixels, with the tooltip of each. */
+function targets(m: PlotModel, sh: Shape, g: Geometry): { x: number; y: number; r: number; tip: TipData }[] {
+  if (sh.kind === "dot") return [{ x: g.sx(sh.x), y: g.sy(sh.y), r: g.radius(sh.size), tip: sh.tip }];
+  if (sh.kind === "tick") {
+    const [x0, y0, x1, y1] = tickEnds(m, sh, g);
+    return [{ x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.hypot(x1 - x0, y1 - y0) / 2, tip: sh.tip }];
+  }
+  if (sh.kind === "path") return sh.points.map((p, i) => ({ x: g.sx(p[0]), y: g.sy(p[1]), r: 0, tip: sh.tips[i] }));
+  if (sh.kind === "area") return sh.points.map((p, i) => ({ x: g.sx(p[0]), y: g.sy(p[2]), r: 0, tip: sh.tips[i] }));
+  return [];
+}
+
+/** What the pointer is on: the last mark drawn first; inside a mark, the nearest point. */
+function hoverOf(m: PlotModel, g: Geometry, p: { x: number; y: number } | null): Hover | null {
+  const { box } = g;
+  if (!p || p.x < box.x - 4 || p.x > box.x + box.w + 4 || p.y < box.y - 4 || p.y > box.y + box.h + 4) return null;
+  for (let layer = m.layers.length - 1; layer >= 0; layer--) {
+    let best: Hover | null = null;
+    let bestD = Infinity;
+    m.layers[layer].forEach((sh, shape) => {
+      if (sh.kind === "rect") {
+        const r = rectOf(sh, g);
+        if (bestD > 0 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
+          best = { layer, shape, point: 0, x: p.x, y: p.y, tip: sh.tip, color: sh.color };
+          bestD = 0;
+        }
+        return;
+      }
+      targets(m, sh, g).forEach((t, point) => {
+        const d = Math.max(0, Math.hypot(t.x - p.x, t.y - p.y) - t.r);
+        if (d < REACH && d < bestD) {
+          best = { layer, shape, point, x: t.x, y: t.y, tip: t.tip, color: "color" in sh ? sh.color : null };
+          bestD = d;
+        }
+      });
+    });
+    if (best) return best;
+  }
+  return null;
+}
+
+function drawHover(ctx: CanvasRenderingContext2D, m: PlotModel, h: Hover, g: Geometry, f: Frame) {
+  const sh = m.layers[h.layer][h.shape];
+  ctx.strokeStyle = THEME.ink;
+  ctx.lineWidth = 1.5 * f.px;
+  if (sh.kind === "rect") {
+    const r = rectOf(sh, g);
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+  } else {
+    ctx.beginPath();
+    ctx.arc(h.x, h.y, sh.kind === "dot" ? g.radius(sh.size) : 3.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function tipOf(m: PlotModel, h: Hover): Tip {
+  return { title: h.tip.title, lines: h.tip.lines.map((l, i) => ({ ...l, color: i === 0 && h.color !== null ? colorOf(m, h.color) : undefined })) };
+}
+
+function blank(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
+  const { x, y, w, h } = f.body;
+  if (m.missing) missingMessage(ctx, m.missing, x, y, w, h);
+  else if (!s.marks.length) message(ctx, "Agrega marcas en el menú del nodo", x, y, w, h);
+  else if (m.problem) message(ctx, m.problem, x, y, w, h);
+  else if (!m.layers.some((l) => l.some((sh) => sh.kind !== "rule"))) message(ctx, "Sin datos", x, y, w, h);
+  else return false;
+  return true;
+}
+
+function drawAround(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, g: Geometry, f: Frame, top: number) {
+  const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: m.x.type === "linear", yNumbers: m.y.type === "linear" });
+  if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used, top + 4, f.body.w - 24 - used);
+  if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20 } });
+}
+
+function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
+  if (blank(ctx, m, s, f)) return false;
+  const level = detail(f);
+  const glidingX = m.x.glide.step(f);
+  const glidingY = m.y.glide.step(f);
+  const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
+  const g = geometry(m, s, f, top);
+  const hover = level === "far" ? null : hoverOf(m, g, f.hover);
+  if (level !== "far") {
+    drawAxis(ctx, m.y, g.sy, s.yAxis, g, f);
+    drawAxis(ctx, m.x, g.sx, s.xAxis, g, f);
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(g.box.x - 2, g.box.y - 2, g.box.w + 4, g.box.h + 4);
+  ctx.clip();
+  for (const layer of m.layers) for (const sh of layer) drawShape(ctx, m, sh, g, f);
+  if (hover) drawHover(ctx, m, hover, g, f);
+  ctx.restore();
+  if (level !== "far") drawAround(ctx, m, s, g, f, top);
+  if (hover && f.hover) tooltip(ctx, tipOf(m, hover), f.hover, f.body);
+  return glidingX || glidingY;
+}
+
+const rangeOf = (name: string, a: PlotAxis) => (a.type === "linear" ? `; eje ${name} de ${num(a.glide.tlo, 2)} a ${num(a.glide.thi, 2)}` : "");
+
+export const kind: LiveKind<PlotSpec, PlotModel> = {
+  id: "plot",
+  label: "Gráfico compuesto",
+  category: "Composición",
+  description: "Varias marcas sobre los mismos ejes: barras, líneas, áreas, puntos, tramos, reglas y textos",
+  sample: (step = 0) => {
+    const rows = Array.from({ length: 12 }, (_, i) => {
+      const ventas = 80 * (1 + 0.3 * Math.sin((i + step) / 2.5)) + 6 * noise(i * 3 + step);
+      return { mes: `2026-${String(i + 1).padStart(2, "0")}-01`, ventas: Math.round(ventas), meta: Math.round(70 + i * 2.5) };
+    });
+    const marks: PlotSpec["marks"] = [
+      { type: "bar", x: "mes", y: "ventas", series: null, stack: true, orientation: "vertical" },
+      { type: "line", x: "mes", y: "meta", series: null },
+      { type: "rule", x: null, y: 100, label: "Récord" },
+    ];
+    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", sort: "data", ...AXES } };
+  },
+  icon: "M2 13.5h12M3.5 13.5v-4h2v4M7 13.5v-6.5h2v6.5M10.5 13.5v-3h2v3M2.5 6.5l3.5-2.5 3 1.5 4.5-3",
+  roles: [],
+  options: [
+    { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
+    ...axesOptions,
+  ],
+  schema: spec,
+  migrate: (raw) => raw,
+  size: { w: 560, h: 340 },
+  title: (s) => s.label || s.marks.map((m) => MARK_LABEL[m.type]).join(" + ") || "Gráfico compuesto",
+  update: updatePlot,
+  draw,
+  hit(m, s, f, p) {
+    if (m.missing || m.problem || !m.layers.length) return null;
+    const h = hoverOf(m, geometry(m, s, f, f.body.y), p);
+    return h ? `${h.layer}:${h.shape}:${h.point}` : null;
+  },
+  summary(m, s) {
+    const name = `Gráfico «${kind.title(s)}»`;
+    if (m.missing) return `${name}: falta la columna «${m.missing}».`;
+    if (!s.marks.length) return `${name}: sin marcas.`;
+    if (m.problem) return `${name}: ${m.problem}`;
+    return `${name}: ${m.phrases.join("; ")}${rangeOf("horizontal", m.x)}${rangeOf("vertical", m.y)}.`;
+  },
+};
+

@@ -1,0 +1,125 @@
+import { useState } from "react";
+import { MARK_LABEL, MAX_MARKS, type MarkSpec } from "../../board/kinds/plot.schema";
+import type { ColumnProfile } from "../../live/data";
+
+type Type = MarkSpec["type"];
+const TYPES = Object.keys(MARK_LABEL) as Type[];
+
+function fresh(type: Type, x: string, y: string, series: string | null): MarkSpec {
+  switch (type) {
+    case "bar":
+      return { type, x, y, series, stack: true, orientation: "vertical" };
+    case "bins":
+      return { type, x: y, series, count: "auto" };
+    case "dot":
+      return { type, x, y, series, size: null };
+    case "line":
+    case "tick":
+      return { type, x, y, series };
+    case "area":
+      return { type, x, y, series, stack: true };
+    case "text":
+      return { type, x, y, text: x };
+    case "rule":
+      return { type, x: null, y: 0, label: "" };
+  }
+}
+
+function ColumnSelect({ label, value, columns, none, onChange }: Readonly<{ label: string; value: string | null; columns: ColumnProfile[]; none?: string; onChange: (v: string | null) => void }>) {
+  const names = columns.map((c) => c.name);
+  return (
+    <select aria-label={label} title={label} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+      {none !== undefined && <option value="">{none}</option>}
+      {[...names, ...(value && !names.includes(value) ? [value] : [])].map((n) => <option key={n} value={n}>{n}</option>)}
+    </select>
+  );
+}
+
+let markIds = 0;
+
+/** The marks of a composed plot: the type of each and the columns it reads. */
+export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkSpec[]; columns: ColumnProfile[]; onChange: (m: MarkSpec[]) => void }>) {
+  const [ids, setIds] = useState(() => marks.map(() => ++markIds));
+  const set = (i: number, next: MarkSpec) => onChange(marks.map((m, j) => (j === i ? next : m)));
+  const firstX = columns.find((c) => c.type !== "number")?.name ?? columns[0]?.name ?? "";
+  const firstY = columns.find((c) => c.type === "number")?.name ?? columns[0]?.name ?? "";
+  const add = () => {
+    setIds((x) => [...x, ++markIds]);
+    onChange([...marks, fresh(marks.length ? "line" : "bar", firstX, firstY, null)]);
+  };
+  const remove = (i: number) => {
+    setIds((x) => x.filter((_, j) => j !== i));
+    onChange(marks.filter((_, j) => j !== i));
+  };
+  const retype = (m: MarkSpec, type: Type) => {
+    if (m.type === "rule") return fresh(type, firstX, firstY, null);
+    return fresh(type, m.type === "bins" ? firstX : m.x, "y" in m ? m.y : m.x, "series" in m ? m.series : null);
+  };
+  return (
+    <fieldset className="rules">
+      <legend>Marcas</legend>
+      {marks.length === 0 && <p className="live-probe">Cada marca dibuja las filas de una forma sobre los mismos ejes: barras, una línea, puntos.</p>}
+      {marks.map((m, i) => (
+        <div className="column-format" key={ids[i]}>
+          <div className="rule plot-mark">
+            <select aria-label="Marca" value={m.type} onChange={(e) => set(i, retype(m, e.target.value as Type))}>
+              {TYPES.map((t) => <option key={t} value={t}>{MARK_LABEL[t]}</option>)}
+            </select>
+            {m.type === "rule" ? (
+              <>
+                <select aria-label="Dirección" value={m.x === null ? "y" : "x"} onChange={(e) => set(i, { ...m, x: e.target.value === "x" ? (m.y ?? 0) : null, y: e.target.value === "y" ? (m.x ?? 0) : null })}>
+                  <option value="y">Horizontal en</option>
+                  <option value="x">Vertical en</option>
+                </select>
+                <input aria-label="Valor" inputMode="decimal" defaultValue={m.x ?? m.y ?? 0} onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (e.target.value.trim() !== "" && Number.isFinite(v)) set(i, m.x === null ? { ...m, y: v } : { ...m, x: v });
+                }} />
+                <input aria-label="Nombre" placeholder="nombre" maxLength={40} value={m.label} onChange={(e) => set(i, { ...m, label: e.target.value })} />
+              </>
+            ) : (
+              <>
+                <ColumnSelect label="Eje horizontal" value={m.x} columns={columns} onChange={(v) => v && set(i, { ...m, x: v })} />
+                {m.type === "bins" ? (
+                  <select aria-label="Tramos" value={m.count} onChange={(e) => set(i, { ...m, count: e.target.value as typeof m.count })}>
+                    <option value="auto">Tramos automáticos</option>
+                    <option value="10">Cerca de 10</option>
+                    <option value="20">Cerca de 20</option>
+                    <option value="40">Cerca de 40</option>
+                  </select>
+                ) : (
+                  <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
+                )}
+                {m.type === "text" ? (
+                  <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />
+                ) : (
+                  <ColumnSelect label="Series (color)" value={m.series} columns={columns} none="Sin series" onChange={(v) => set(i, { ...m, series: v })} />
+                )}
+              </>
+            )}
+            <button type="button" className="rule-remove" aria-label={`Quitar ${MARK_LABEL[m.type].toLowerCase()}`} onClick={() => remove(i)}>×</button>
+          </div>
+          {(m.type === "bar" || m.type === "area" || m.type === "dot") && (
+            <div className="rule plot-mark">
+              {m.type === "bar" && (
+                <select aria-label="Dirección" value={m.orientation} onChange={(e) => set(i, { ...m, orientation: e.target.value as typeof m.orientation })}>
+                  <option value="vertical">Verticales</option>
+                  <option value="horizontal">Horizontales</option>
+                </select>
+              )}
+              {m.type === "dot" ? (
+                <ColumnSelect label="Tamaño" value={m.size} columns={columns.filter((c) => c.type === "number")} none="Tamaño fijo" onChange={(v) => set(i, { ...m, size: v })} />
+              ) : (
+                <label className="check">
+                  <input type="checkbox" checked={m.stack} onChange={(e) => set(i, { ...m, stack: e.target.checked })} />
+                  <span>Apilar las series</span>
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+      {marks.length < MAX_MARKS && <button type="button" className="rule-add" disabled={!columns.length} onClick={add}>Agregar marca</button>}
+    </fieldset>
+  );
+}

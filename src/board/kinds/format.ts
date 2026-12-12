@@ -79,6 +79,18 @@ export function periodLabel(ms: number, period: Period, utc: boolean, long = fal
   return f(new Date(ms)).trim();
 }
 
+const DAY = 86_400_000;
+
+/** The calendar unit that names times a typical step apart, or null to name them by clock time. */
+export function periodOf(times: readonly number[]): Period | null {
+  const sorted = [...new Set(times)].sort((a, b) => a - b);
+  const steps = sorted.slice(1).map((t, i) => t - sorted[i]).sort((a, b) => a - b);
+  const step = steps.length ? steps[steps.length >> 1] : DAY;
+  if (step >= 300 * DAY) return "year";
+  if (step >= 27 * DAY) return "month";
+  return step >= DAY ? "day" : null;
+}
+
 /** An axis tick: compact, with only the decimals the step between `ticks` needs. */
 export function tickText(v: number, ticks: readonly number[]): string {
   const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
