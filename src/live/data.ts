@@ -28,7 +28,9 @@ export function toNumber(v: unknown): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v !== "string") return null;
   const s = v.trim();
-  return NUMBER_TEXT.test(s) ? Number(s) : null;
+  if (!NUMBER_TEXT.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
 }
 
 /** Epoch ms of an ISO date or timestamp text; WebKit needs the "T" and a full offset. */

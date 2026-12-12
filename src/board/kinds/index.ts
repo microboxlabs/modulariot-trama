@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { detectRoles, type Reading } from "../../live/data";
 import { kind as bars } from "./bars";
 import { info as beeswarm } from "./beeswarm.info";
+import { kind as donut } from "./donut";
 import { info as graph } from "./graph.info";
 import { info as horizon } from "./horizon.info";
 import { info as map } from "./map.info";
@@ -45,6 +46,7 @@ const SLOTS: Slot[] = [
   eager(bars),
   eager(scatter),
   eager(histogram),
+  eager(donut),
   lazy(horizon, () => import("./horizon")),
   lazy(treemap, () => import("./treemap")),
   lazy(sankey, () => import("./sankey")),

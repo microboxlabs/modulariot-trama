@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
 import { kind as treemap, LEAF_CAP, type TreemapModel, type TreemapSpec } from "./treemap";
+import { SEP } from "./tree";
 import type { Frame } from "./types";
+
+const at = (...names: string[]) => names.join(SEP);
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
@@ -52,11 +55,11 @@ describe("treemap update", () => {
     expect(b).toBe(a);
     expect(b.root!.children!.map((g) => g.data.name)).toEqual(["A", "B"]);
     treemap.draw(fakeCtx(), b, s, frame({ t: 1 }));
-    expect(b.tiles.get("A›a3")?.phase).toBe("enter");
-    expect(b.tiles.get("A›a1")?.phase).toBe("exit");
+    expect(b.tiles.get(at("A", "a3"))?.phase).toBe("enter");
+    expect(b.tiles.get(at("A", "a1"))?.phase).toBe("exit");
     expect(b.zoom).toBe("A");
     treemap.draw(fakeCtx(), b, s, frame({ t: 5 }));
-    expect(b.tiles.get("A›a1")).toBeUndefined();
+    expect(b.tiles.get(at("A", "a1"))).toBeUndefined();
   });
 
   it("handles a missing column, no rows, one row and a parent level", () => {
@@ -67,7 +70,7 @@ describe("treemap update", () => {
     const one = treemap.update(null, reading([{ cat: "A", item: "x", v: 3 }]), spec(), 0);
     expect(one.root!.leaves()).toHaveLength(1);
     const deep = treemap.update(null, reading([{ p: "N", cat: "A", item: "x", v: 3 }]), spec({ parent: "p" }), 0);
-    expect(deep.root!.leaves()[0].data.path).toBe("N›A›x");
+    expect(deep.root!.leaves()[0].data.path).toBe(at("N", "A", "x"));
   });
 
   it("colours by state from rules and a state column", () => {
@@ -97,9 +100,9 @@ describe("treemap interaction", () => {
 
   it("hits leaves, zooms into a group on click and out from the breadcrumb", () => {
     const m = ready();
-    const tile = m.tiles.get("B›b1")!.to;
+    const tile = m.tiles.get(at("B", "b1"))!.to;
     const p = { x: 10 + (tile.x0 + tile.x1) / 2, y: 32 + 6 + 20 + (tile.y0 + tile.y1) / 2 };
-    expect(treemap.hit(m, s, frame(), p)).toBe("B›b1");
+    expect(treemap.hit(m, s, frame(), p)).toBe(at("B", "b1"));
     expect(treemap.click!(m, s, frame(), p)).toBe(true);
     expect(m.zoom).toBe("B");
     expect(treemap.summary(m, s)).toContain("acercada a B");
