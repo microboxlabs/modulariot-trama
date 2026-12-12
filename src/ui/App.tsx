@@ -916,11 +916,11 @@ function Workspace({
         connections: async () => (await localServer().listConnections()).map((c) => ({ id: c.id, kind: kindOfConnection(c) })),
         connection: async (id) => (await localServer().listConnections()).find((c) => c.id === id) ?? null,
         openConnection,
-        liveRead: (query) => live.read(query),
+        liveRead: (query) => live.readOrRun(query),
         exportSource: async (doc) => {
           const view = viewRef.current;
           const open = view && storeRef.current?.get().id === doc.id ? view.exportSource() : null;
-          const [{ rows, unread }, token] = await Promise.all([lastRows(doc, (q) => live.read(q)), open ? null : fetchMapboxToken()]);
+          const [{ rows, unread }, token] = await Promise.all([lastRows(doc, (q) => live.readOrRun(q)), open ? null : fetchMapboxToken()]);
           if (open) return { src: { ...open, live: withLastRows(open.live, rows) }, problems: [] };
           const problems = unread ? ["Some views have no rows on this computer yet: open the board with board_open, wait for its queries, and try again."] : [];
           return { src: { doc, live: rows, images: assets, maps: { token } }, problems };

@@ -125,6 +125,43 @@ describe("LiveClient", () => {
     expect(s.runningSince).toBeDefined();
   });
 
+  it("runs a query that never ran when a reader asks for its rows, and waits for them", async () => {
+    const f = fake();
+    const refreshed: string[] = [];
+    f.transport.refresh = async (key) => void refreshed.push(key);
+    const live = LiveClient.create(f.transport, async () => CONNECTIONS);
+    const doc = board();
+    live.setDoc(doc);
+    await vi.advanceTimersByTimeAsync(200);
+    const key = queryKey(doc.queries.q1);
+    const reading = { columns: ["v"], rows: [{ v: 1 }], at: "2026-11-29T08:00:00.000Z", rowCount: 1, truncated: false };
+    const answers = Promise.all([live.readOrRun(doc.queries.q1), live.readOrRun(doc.queries.q2)]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(refreshed).toEqual([key]);
+    f.push({ key, status: "cargando", paused: false, everySeconds: 10, origin: "none", runningSince: reading.at });
+    f.push({ key, status: "vivo", paused: false, everySeconds: 10, origin: "live", reading, readingAt: reading.at });
+    expect((await answers).map((s) => s?.reading)).toEqual([reading, reading]);
+    await live.readOrRun(doc.queries.q1);
+    expect(await live.readOrRun({ ...doc.queries.q1, statement: "select 2" })).toBeNull();
+    expect(refreshed).toHaveLength(1);
+  });
+
+  it("does not run a paused query, and stops waiting for a first run after the limit", async () => {
+    const f = fake();
+    const refreshed: string[] = [];
+    f.transport.refresh = async (key) => void refreshed.push(key);
+    const live = LiveClient.create(f.transport, async () => CONNECTIONS);
+    const doc = board();
+    live.setDoc(doc);
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await live.readOrRun({ ...doc.queries.q1, paused: true }))?.status).toBe("cargando");
+    expect(refreshed).toEqual([]);
+    const answer = live.readOrRun(doc.queries.q1, 5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await answer)?.status).toBe("cargando");
+    expect(refreshed).toHaveLength(1);
+  });
+
   it("says how long a run takes once it passes 3 s, and how to raise a time limit", () => {
     const at = Date.parse("2026-11-29T10:00:00Z");
     const s: LiveUpdate = { key: "k", status: "cargando", paused: false, everySeconds: 10, origin: "none", runningSince: new Date(at).toISOString() };

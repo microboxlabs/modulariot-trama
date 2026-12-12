@@ -71,6 +71,12 @@ export interface LiveUpdate {
 
 export type QueryState = LiveUpdate;
 
+/** How long a read waits for the first run of a query. */
+export const FIRST_RUN_WAIT_MS = 15_000;
+
+/** The query has rows, or its last run ended without them. */
+const ran = (s: QueryState | null | undefined): boolean => !!s && (!!s.reading || (s.status !== "cargando" && !s.runningSince && !s.queued));
+
 /** A run shows its elapsed time once it passes this many seconds. */
 const SHOW_RUN_S = 3;
 
@@ -177,6 +183,7 @@ function lookupQuery(q: BoardQuery): NonNullable<LookupRequest["query"]> {
 
 export class LiveClient {
   private readonly states = new Map<string, QueryState>();
+  private readonly firstRuns = new Map<string, Promise<void>>();
   private readonly listeners = new Set<() => void>();
   private doc: BoardDoc | null = null;
   private visible = new Set<string>();
@@ -297,6 +304,42 @@ export class LiveClient {
     const mine = this.states.get(key);
     if (mine?.reading) return mine;
     return (await this.transport.read(key)) ?? mine ?? null;
+  }
+
+  /**
+   * `read` for a reader that cannot bring a node into view: a query of this board that never ran runs
+   * once, as Refresh does, and the answer waits for that run up to `waitMs`. A paused query does not run.
+   */
+  async readOrRun(q: BoardQuery, waitMs = FIRST_RUN_WAIT_MS): Promise<QueryState | null> {
+    const first = await this.read(q);
+    const key = this.keyOf(q);
+    if (this.remote || q.paused || ran(first) || !this.wanted().has(key)) return first;
+    let run = this.firstRuns.get(key);
+    if (!run) {
+      run = this.firstRun(key, waitMs).finally(() => this.firstRuns.delete(key));
+      this.firstRuns.set(key, run);
+    }
+    await run;
+    return this.read(q);
+  }
+
+  private async firstRun(key: string, waitMs: number): Promise<void> {
+    clearTimeout(this.timer);
+    await this.sync();
+    const now = this.states.get(key);
+    if (ran(now)) return;
+    if (!now?.runningSince && !now?.queued) await this.transport.refresh(key);
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        off();
+        clearTimeout(timer);
+        resolve();
+      };
+      const off = this.subscribe(() => {
+        if (ran(this.states.get(key))) finish();
+      });
+      const timer = setTimeout(finish, waitMs);
+    });
   }
 
   /**

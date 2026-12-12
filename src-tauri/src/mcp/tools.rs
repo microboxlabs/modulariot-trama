@@ -247,7 +247,7 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Add a query with its own text on a connection of this computer. Add a query node for it in the same patch. Trama runs it while its node or one of its views is on screen.",
+                "description": "Add a query with its own text on a connection of this computer. Add a query node for it in the same patch. Trama runs it while its node or one of its views is on screen; live_node_read and board_snapshot run it once when it has not run yet.",
                 "properties": {
                     "op": { "const": "add_query" },
                     "ref": { "type": "string", "description": "Optional name, usable as queryId by later operations in this patch." },
@@ -404,7 +404,7 @@ pub fn all() -> Vec<Tool> {
         ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
         tool(
             "live_node_read",
-            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open.",
+            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open. On the open board, a query that has not run yet runs once and the call waits up to 15 s for its rows.",
             json!({
                 "type": "object",
                 "properties": {
