@@ -25,6 +25,13 @@ export function missingMessage(ctx: CanvasRenderingContext2D, column: string, x:
   message(ctx, "Elige otra en el menú del nodo › Columnas y etiqueta…", x, y + 9, w, h, 11);
 }
 
+/** Draws the message of a view that has a missing column or no marks; false when the view has something to draw. */
+export function blank(ctx: CanvasRenderingContext2D, missing: string | null, marks: number, f: { body: { x: number; y: number; w: number; h: number } }): boolean {
+  if (missing) missingMessage(ctx, missing, f.body.x, f.body.y, f.body.w, f.body.h);
+  else if (!marks) message(ctx, "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
+  return !!missing || !marks;
+}
+
 /** Text cut with an ellipsis to `max` width. */
 export function fit(ctx: CanvasRenderingContext2D, text: string, max: number): string {
   if (ctx.measureText(text).width <= max) return text;

@@ -8,6 +8,7 @@ import { info as map } from "./map.info";
 import { info as matrix } from "./matrix.info";
 import { info as timeline } from "./timeline.info";
 import { kind as heatmap } from "./heatmap";
+import { kind as histogram } from "./histogram";
 import { kind as indicator } from "./indicator";
 import { kind as ranking } from "./ranking";
 import { kind as scatter } from "./scatter";
@@ -43,6 +44,7 @@ const SLOTS: Slot[] = [
   eager(stream),
   eager(bars),
   eager(scatter),
+  eager(histogram),
   lazy(horizon, () => import("./horizon")),
   lazy(treemap, () => import("./treemap")),
   lazy(sankey, () => import("./sankey")),
