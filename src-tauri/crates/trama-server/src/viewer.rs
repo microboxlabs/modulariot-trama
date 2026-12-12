@@ -23,14 +23,14 @@ const CHECKOUT_POLICY: &str = "default-src 'self'; script-src 'self' https://sdk
 /// The site's account page: sign-in, plan and checkout session.
 const ACCOUNT_PAGE: &str = "account.html";
 
-/// The downloads page's former address, linked from outside the site.
-pub const OLD_DOWNLOAD_PAGE: &str = "/descargar.html";
+/// Former site addresses still linked from outside the site, and their current pages.
+pub const MOVED_PAGES: [(&str, &str); 2] = [("/descargar.html", "/download.html"), ("/telemetria.html", "/telemetry.html")];
 
-/// `/descargar.html`: a permanent redirect to `/download.html`, keeping the query.
-pub async fn download_moved(req: Request) -> Redirect {
+/// A permanent redirect to `to`, keeping the query.
+pub fn moved(req: &Request, to: &str) -> Redirect {
     match req.uri().query() {
-        Some(q) => Redirect::permanent(&format!("/download.html?{q}")),
-        None => Redirect::permanent("/download.html"),
+        Some(q) => Redirect::permanent(&format!("{to}?{q}")),
+        None => Redirect::permanent(to),
     }
 }
 

@@ -500,7 +500,7 @@ The server writes one log line per counted event of the public site, with target
 
 | Event (`web_event`) | Written when | Other fields |
 | --- | --- | --- |
-| `page_view` | `200` or `304` for `GET /`, `/download.html` or `/telemetria.html` | `origin`, `page`: `home`, `download` or `telemetry` |
+| `page_view` | `200` or `304` for `GET /`, `/download.html` or `/telemetry.html` | `origin`, `page`: `home`, `download` or `telemetry` |
 | `download_start` | Full `200` for `GET /downloads/{version}/{file}` of an installer, without `Range` | `origin`, `platform`: `macos`, `windows` or `linux`; `package`: `dmg`, `exe`, `msi`, `appimage`, `deb` or `rpm` |
 | `beta_request` | `POST /api/beta-requests` stores a new address | `origin` |
 

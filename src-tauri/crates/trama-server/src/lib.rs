@@ -274,7 +274,10 @@ pub fn router(app: Arc<App>) -> Router {
                 .iter()
                 .fold(api.route("/", get(viewer::home)), |r, path| r.route(path, get(viewer::app_page)))
                 .route("/{id}", get(viewer::share_page));
-            let pages = if config.site_dir.is_some() { pages.route(viewer::OLD_DOWNLOAD_PAGE, get(viewer::download_moved)) } else { pages };
+            let pages = match config.site_dir {
+                Some(_) => viewer::MOVED_PAGES.iter().fold(pages, |r, &(from, to)| r.route(from, get(move |req: axum::extract::Request| async move { viewer::moved(&req, to) }))),
+                None => pages,
+            };
             pages.fallback(viewer::file)
         }
         None => api.fallback(|| async { error::ApiError::not_found() }),

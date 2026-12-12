@@ -78,7 +78,7 @@ fn config(dir: &Path) -> Config {
     std::fs::create_dir_all(&viewer).unwrap();
     std::fs::create_dir_all(&site).unwrap();
     std::fs::write(viewer.join("index.html"), "<!doctype html><div id=\"root\"></div>").unwrap();
-    for page in ["index.html", "download.html", "telemetria.html", "payment.html"] {
+    for page in ["index.html", "download.html", "telemetry.html", "payment.html"] {
         std::fs::write(site.join(page), format!("<!doctype html><title>{page}</title>")).unwrap();
     }
     let token = dir.join("release-token");
@@ -194,8 +194,8 @@ async fn page_views_name_the_page_and_the_origin() {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(cookie(&res), None, "a visit within the site keeps the cookie as it is");
     assert_eq!(res.headers()["cache-control"], "no-cache");
-    site.get("/telemetria.html", &[("referer", own.as_str()), ("cookie", "trama_origin=bing")]).await;
-    site.get("/telemetria.html", &[]).await;
+    site.get("/telemetry.html", &[("referer", own.as_str()), ("cookie", "trama_origin=bing")]).await;
+    site.get("/telemetry.html", &[]).await;
     site.get("/download.html", &[("cookie", "trama_origin=1f2e3d")]).await;
 
     for (path, headers) in [
@@ -207,6 +207,7 @@ async fn page_views_name_the_page_and_the_origin() {
         ("/payment.html", vec![]),
         ("/missing.html", vec![]),
         ("/descargar.html", vec![]),
+        ("/telemetria.html", vec![]),
         ("/AAAAAAAAAAAAAAAAAAAAAA", vec![]),
     ] {
         let res = site.get(path, &headers).await;

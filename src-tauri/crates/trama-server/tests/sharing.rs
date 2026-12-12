@@ -733,7 +733,7 @@ async fn the_viewer_shell_answers_only_its_own_paths() {
         assert!(!res.text().await.unwrap().contains("Visor"), "{path}");
     }
 
-    let unknown = ["/.env", "/wp-login.php", "/admin", "/.git/config", "/abc", "/0123456789abcdefABCDEF/x", "/0123456789abcdefABCDE", "/assets/missing.js", "/assets/", "/assets/..%2f.env", "/%2e%2e/%2e%2e/etc/passwd", "/auth/other", "/auth/callback/x", "/dev/token"];
+    let unknown = ["/.env", "/wp-login.php", "/admin", "/.git/config", "/abc", "/0123456789abcdefABCDEF/x", "/0123456789abcdefABCDE", "/assets/missing.js", "/assets/", "/assets/..%2f.env", "/%2e%2e/%2e%2e/etc/passwd", "/auth/other", "/auth/callback/x", "/dev/token", "/telemetria.html", "/descargar.html"];
     for chunk in unknown.chunks(3) {
         tokio::time::sleep(Duration::from_secs(2)).await;
         for path in chunk {
@@ -785,6 +785,7 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
     std::fs::write(site_dir.join("payment.html"), "<!doctype html><title>Pago</title>").unwrap();
     std::fs::write(site_dir.join("download.html"), "<!doctype html><title>Descargas</title>").unwrap();
     std::fs::write(site_dir.join("account.html"), "<!doctype html><title>Cuenta</title>").unwrap();
+    std::fs::write(site_dir.join("telemetry.html"), "<!doctype html><title>Datos de uso</title>").unwrap();
     let site = site_dir.clone();
     let running = server_with(&dir, true, |c| {
         c.static_dir = Some(viewer_dir);
@@ -825,12 +826,20 @@ async fn the_public_site_answers_the_root_next_to_the_viewer() {
     assert!(account.text().await.unwrap().contains("Cuenta"));
 
     let no_redirects = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
-    for (from, to) in [("/descargar.html", "/download.html"), ("/descargar.html?utm_source=correo", "/download.html?utm_source=correo")] {
+    for (from, to) in [
+        ("/descargar.html", "/download.html"),
+        ("/descargar.html?utm_source=correo", "/download.html?utm_source=correo"),
+        ("/telemetria.html", "/telemetry.html"),
+        ("/telemetria.html?from=app&v=0.1.2", "/telemetry.html?from=app&v=0.1.2"),
+    ] {
         let moved = no_redirects.get(format!("{}{from}", c.base)).send().await.unwrap();
         assert_eq!(moved.status(), StatusCode::PERMANENT_REDIRECT, "{from}");
         assert_eq!(moved.headers()["location"], to, "{from}");
     }
     assert!(get("/descargar.html").await.unwrap().text().await.unwrap().contains("Descargas"));
+    let telemetry = get("/telemetria.html?from=test").await.unwrap();
+    assert_eq!((telemetry.status(), telemetry.url().path(), telemetry.url().query()), (StatusCode::OK, "/telemetry.html", Some("from=test")));
+    assert!(telemetry.text().await.unwrap().contains("Datos de uso"));
     assert_eq!(get("/pagar.html").await.unwrap().status(), StatusCode::NOT_FOUND);
 
     for path in ["/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out"] {
