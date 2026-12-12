@@ -100,6 +100,8 @@ export interface Roles {
   heading?: string;
   end?: string;
   name?: string;
+  x?: string;
+  y?: string;
 }
 
 const NAMES = {
@@ -141,7 +143,8 @@ export function detectRoles(r: Pick<Reading, "columns" | "rows">): Roles {
     const stamps = new Set(r.rows.map((row) => cellText(row[time])));
     if (stamps.size < r.rows.length) series = cols.find((c) => c.type === "text" && c.distinct > 1 && c.distinct <= 12)?.name;
   }
-  return { time, value, series, ...textRoles(cols), ...(geo.lat && geo.lon ? geo : {}) };
+  const plain = numbers.filter((c) => !taken.has(c.name));
+  return { time, value, series, x: plain[0]?.name, y: plain[1]?.name, ...textRoles(cols), ...(geo.lat && geo.lon ? geo : {}) };
 }
 
 const numberFormats = new Map<number, Intl.NumberFormat>();
