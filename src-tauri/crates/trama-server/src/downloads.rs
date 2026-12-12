@@ -382,7 +382,10 @@ pub async fn download(State(app): State<Arc<App>>, Path(path): Path<String>, req
         }
         [version, name] if valid_version(version) && kind(name).is_some() => {
             let Some(entry) = d.published(version).and_then(|p| p.files.get(*name).cloned()) else { return not_found() };
-            serve(d.root.join("versions").join(version).join(name), name, &entry.sha256, IMMUTABLE, req).await
+            let (method, headers) = (req.method().clone(), req.headers().clone());
+            let res = serve(d.root.join("versions").join(version).join(name), name, &entry.sha256, IMMUTABLE, req).await;
+            crate::web_stats::download_start(&app, &method, &headers, name, res.status());
+            res
         }
         _ => not_found(),
     }
