@@ -3,12 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Descargar Trama</title>
-    <meta name="description" content="Instaladores de Trama, sus sumas SHA-256 y los pasos para instalarla." />
+    <title>Descargar Trama para macOS, Windows y Linux</title>
+    <meta name="description" content="Instaladores de Trama para macOS, Windows y Linux, sus sumas SHA-256 y los pasos para instalarla." />
     <meta name="theme-color" content="#0f1d30" />
     <link rel="canonical" href="https://trama.modulariot.com/download.html" />
     <link rel="icon" href="/site/icon.svg" type="image/svg+xml" />
-    <meta property="og:title" content="Descargar Trama" />
+    <meta property="og:title" content="Descargar Trama para macOS, Windows y Linux" />
     <meta property="og:image" content="https://trama.modulariot.com/site/og.jpg" />
     <link rel="stylesheet" href="./site.css" />
     <script type="module" src="./main.ts"></script>
@@ -20,13 +20,15 @@
       <!-- part:nav -->
       <div class="wrap">
         <h1 class="dl-title">Descarga Trama</h1>
-        <div class="dl-now" data-dl="none">
+        <div class="dl-now" data-dl="unknown">
           <div class="dl-ready">
-            <p class="lead">Versión <span data-dl-version></span>, publicada el <span data-dl-date></span>.</p>
+            <p class="lead" data-dl-release>Versión <span data-dl-version></span>, publicada el <span data-dl-date></span>.</p>
             <p class="actions" data-dl-actions>
               <a class="btn" href="/downloads/Trama-latest.dmg">Descargar para macOS</a>
+              <a class="btn" href="/downloads/Trama-latest-setup.exe">Descargar para Windows</a>
+              <a class="btn" href="/downloads/Trama-latest.AppImage">Descargar para Linux</a>
             </p>
-            <p class="dl-detected" data-dl-detected></p>
+            <p class="dl-detected" data-dl-detected>Elige el instalador de tu sistema. Los enlaces descargan la última versión publicada.</p>
             <div class="dl-others" data-dl-others hidden>
               <p>Otros sistemas:</p>
               <ul></ul>
@@ -48,21 +50,21 @@
               <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="6" width="22" height="15" rx="2" /><path d="M2.500 25.500h27M13 25.500l.800-4.500M19 25.500l-.800-4.500" /></svg>
               <h3>macOS</h3>
               <p>macOS 14 o posterior. Instalador universal, para Apple Silicon e Intel.</p>
-              <p class="platform-state" data-state-macos>Sin versión publicada</p>
+              <p class="platform-state" data-state-macos><a class="link" href="/downloads/Trama-latest.dmg">Última versión (.dmg)</a></p>
               <p class="platform-links" data-links-macos></p>
             </li>
             <li data-platform="windows">
               <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="5" width="24" height="18" rx="2" /><path d="M4 10h24M11 27h10M16 23v4" /></svg>
               <h3>Windows</h3>
               <p>Para Windows 10 y 11 de 64 bits.</p>
-              <p class="platform-state" data-state-windows>En preparación</p>
+              <p class="platform-state" data-state-windows><a class="link" href="/downloads/Trama-latest-setup.exe">Última versión (.exe)</a></p>
               <p class="platform-links" data-links-windows></p>
             </li>
             <li data-platform="linux">
               <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="20" rx="2" /><path d="M9 13l4 3-4 3M15 20h7" /></svg>
               <h3>Linux</h3>
-              <p data-about-linux>Puedes compilarla desde el código.</p>
-              <p class="platform-state" data-state-linux><a class="link" href="https://github.com/microboxlabs/modulariot-trama">Código en GitHub</a></p>
+              <p>Para distribuciones de 64 bits desde Ubuntu 22.04, Debian 12 o Fedora 36.</p>
+              <p class="platform-state" data-state-linux><a class="link" href="/downloads/Trama-latest.AppImage">Última versión (AppImage)</a></p>
               <p class="platform-links" data-links-linux></p>
             </li>
           </ul>
@@ -118,7 +120,7 @@
                 <li><span class="k">4</span><p>Conecta tu agente de IA desde Trama y pídele tu primera pizarra.</p></li>
               </ol>
             </div>
-            <div data-install="windows" hidden>
+            <div data-install="windows">
               <h3>Windows</h3>
               <ol class="steps">
                 <li><span class="k">1</span><p>Abre el instalador <b>.exe</b>. Trama se instala para tu usuario y queda en el menú Inicio.</p></li>
@@ -127,7 +129,7 @@
                 <li><span class="k">4</span><p>Conecta tu agente de IA desde Trama y pídele tu primera pizarra.</p></li>
               </ol>
             </div>
-            <div data-install="linux" hidden>
+            <div data-install="linux">
               <h3>Linux</h3>
               <ol class="steps">
                 <li><span class="k">1</span><p>Con la <b>AppImage</b>: haz clic derecho, elige <b>Propiedades › Permitir ejecutar como programa</b> y ábrela. En Ubuntu o Debian también puedes instalar el <b>.deb</b>, y en Fedora el <b>.rpm</b>.</p></li>

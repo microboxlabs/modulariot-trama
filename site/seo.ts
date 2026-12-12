@@ -2,7 +2,8 @@ import type { Offer } from "./offers.ts";
 
 export type SiteOffer = Offer & { currency: string };
 
-export function structuredData(plans: SiteOffer[]): string {
+/** `downloads` are server paths of the installers, such as `/downloads/Trama-latest.dmg`. */
+export function structuredData(plans: SiteOffer[], downloads: string[]): string {
   const url = "https://trama.modulariot.com/";
   const publisher = { "@id": "https://modulariot.com/#organization" };
   const app = { "@id": `${url}#app` };
@@ -30,8 +31,8 @@ export function structuredData(plans: SiteOffer[]): string {
         url,
         publisher,
         applicationCategory: "BusinessApplication",
-        operatingSystem: "macOS",
-        downloadUrl: `${url}downloads/Trama-latest.dmg`,
+        operatingSystem: "macOS, Windows, Linux",
+        downloadUrl: downloads.map((path) => `${url}${path.slice(1)}`),
         offers,
       },
     ],
