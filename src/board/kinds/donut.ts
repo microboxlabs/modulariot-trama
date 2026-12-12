@@ -3,9 +3,10 @@ import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, OTHERS, withAlpha } from "./color";
-import { cornerNote, farTitle, fit, font, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { blank, cornerNote, farTitle, fit, font, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { compact, num, pct, withUnit } from "./format";
 import { detail, Marks, type Mark } from "./marks";
+import { choice } from "./options";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
 import type { Frame, LiveKind } from "./types";
@@ -184,15 +185,8 @@ function tipOf(m: DonutModel, s: DonutSpec, key: string): Tip {
 }
 
 function draw(ctx: CanvasRenderingContext2D, m: DonutModel, s: DonutSpec, f: Frame): boolean {
-  if (m.missing) {
-    missingMessage(ctx, m.missing, f.body.x, f.body.y, f.body.w, f.body.h);
-    return false;
-  }
   const moving = m.slices.step(f.t, f.reduced);
-  if (!m.slices.size) {
-    message(ctx, "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h);
-    return false;
-  }
+  if (blank(ctx, m.missing, m.slices.size, f)) return false;
   const level = detail(f);
   const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
@@ -221,7 +215,7 @@ export const kind: LiveKind<DonutSpec, DonutModel> = {
     { id: "category", label: "Categoría", type: "text", required: true },
     { id: "value", label: "Valor", type: "number", required: true },
   ],
-  options: [{ id: "shape", label: "Forma", type: "choice", choices: [{ value: "donut", label: "Dona" }, { value: "pie", label: "Torta" }] }],
+  options: [choice("shape", "Forma", [["donut", "Dona"], ["pie", "Torta"]])],
   schema: spec,
   migrate: (raw) => raw,
   size: { w: 420, h: 260 },
