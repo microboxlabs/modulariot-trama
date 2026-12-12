@@ -8,7 +8,7 @@ import type { Frame } from "./types";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
-const sp = (over: Partial<BarsSpec> = {}): BarsSpec => ({ category: "c", value: "v", series: "s", label: "", unit: "", decimals: null, period: "none", mode: "stacked", orientation: "vertical", sort: "data", ...over });
+const sp = (over: Partial<BarsSpec> = {}): BarsSpec => ({ category: "c", value: "v", series: "s", label: "", unit: "", decimals: null, period: "none", mode: "stacked", orientation: "vertical", sort: "data", axis: "start", ...over });
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: false, hover: null, ...over });
 
@@ -163,5 +163,23 @@ describe("bars draw", () => {
     const a = bars.sample(0);
     expect(bars.schema.safeParse(a.spec).success).toBe(true);
     expect(a.reading.rows[0]).not.toEqual(bars.sample(3).reading.rows[0]);
+  });
+});
+
+describe("bars value axis", () => {
+  it("writes the ticks above horizontal bars and right of vertical ones when the axis is at the end", () => {
+    const ticks = (s: BarsSpec) => {
+      const out: { text: string; x: number; y: number }[] = [];
+      const ctx = fakeCtx();
+      ctx.fillText = (text: string, x: number, y: number) => void out.push({ text, x, y });
+      const f: Frame = { w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: true, hover: null };
+      bars.draw(ctx, bars.update(null, reading([{ c: "a", v: 10 }, { c: "b", v: 20 }]), s, -Infinity), s, f);
+      return out.find((t) => t.text === "0")!;
+    };
+    const flat = { series: null, orientation: "horizontal" } as const;
+    expect(ticks(sp(flat)).y).toBeGreaterThan(250);
+    expect(ticks(sp({ ...flat, axis: "end" })).y).toBeLessThan(70);
+    expect(ticks(sp({ series: null })).x).toBeLessThan(50);
+    expect(ticks(sp({ series: null, axis: "end" })).x).toBeGreaterThan(470);
   });
 });

@@ -24,6 +24,7 @@ const spec = z.strictObject({
   mode: z.enum(["stacked", "grouped", "expand"]).default("stacked"),
   orientation: z.enum(["vertical", "horizontal"]).default("vertical"),
   sort: z.enum(["data", "value"]).default("data"),
+  axis: z.enum(["start", "end"]).default("start"),
 });
 
 export type BarsSpec = z.output<typeof spec>;
@@ -220,10 +221,16 @@ function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
     const side = Math.max(10, f.h * 0.06);
     return { x: f.body.x + side, y: top + 4, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - top - 4) };
   }
-  const y = top + (s.series ? 24 : 10);
+  const vertical = s.orientation === "vertical";
+  const far = s.axis === "end";
+  // The value axis takes 44 beside vertical bars and 24 above or below horizontal ones.
+  const y = top + (s.series ? 24 : 10) + (far && !vertical ? 16 : 0);
   const chars = m.cats.reduce((a, c) => Math.max(a, c.label.length), 0);
-  const left = s.orientation === "vertical" ? 44 : Math.min(f.body.w * 0.32, chars * 7 + 8) + 12;
-  return { x: f.body.x + left, y, w: Math.max(10, f.body.w - left - 16), h: Math.max(10, end - 24 - y) };
+  const names = Math.min(f.body.w * 0.32, chars * 7 + 8) + 12;
+  const left = vertical ? (far ? 16 : 44) : names;
+  const right = vertical && far ? 44 : 16;
+  const bottom = far && !vertical ? 10 : 24;
+  return { x: f.body.x + left, y, w: Math.max(10, f.body.w - left - right), h: Math.max(10, end - bottom - y) };
 }
 
 function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
@@ -281,8 +288,9 @@ function drawGrid(ctx: CanvasRenderingContext2D, s: BarsSpec, g: Geometry, f: Fr
   const { box, scale } = g;
   ctx.font = font(10.5);
   ctx.lineWidth = f.px;
-  ctx.textAlign = g.vertical ? "right" : "center";
-  ctx.textBaseline = g.vertical ? "middle" : "top";
+  const far = s.axis === "end";
+  ctx.textAlign = g.vertical ? (far ? "left" : "right") : "center";
+  ctx.textBaseline = g.vertical ? "middle" : far ? "bottom" : "top";
   const ticks = scale.ticks(4);
   for (const v of ticks) {
     const at = Math.round(scale(v) / f.px) * f.px;
@@ -298,8 +306,8 @@ function drawGrid(ctx: CanvasRenderingContext2D, s: BarsSpec, g: Geometry, f: Fr
     ctx.stroke();
     ctx.fillStyle = THEME.faint;
     const text = s.mode === "expand" ? `${num(v * 100)} %` : tickText(v, ticks);
-    if (g.vertical) ctx.fillText(text, box.x - 6, at);
-    else ctx.fillText(text, at, box.y + box.h + 6);
+    if (g.vertical) ctx.fillText(text, far ? box.x + box.w + 6 : box.x - 6, at);
+    else ctx.fillText(text, at, far ? box.y - 6 : box.y + box.h + 6);
   }
   ctx.textAlign = "left";
 }
@@ -423,7 +431,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
         rows.push({ mes: `2026-${String(i + 1).padStart(2, "0")}-01`, canal, ventas: Math.round(Math.max(1, v)) });
       });
     }
-    return { reading: sampleReading(rows), spec: { category: "mes", value: "ventas", series: "canal", label: "Ventas por mes", unit: "", decimals: null, period: "month", mode: "stacked", orientation: "vertical", sort: "data" } };
+    return { reading: sampleReading(rows), spec: { category: "mes", value: "ventas", series: "canal", label: "Ventas por mes", unit: "", decimals: null, period: "month", mode: "stacked", orientation: "vertical", sort: "data", axis: "start" } };
   },
   icon: "M2.5 13.5v-6h3v6zM6.5 13.5v-10h3v10zM10.5 13.5v-4.5h3v4.5zM2.5 10.5h3M6.5 8h3M10.5 11.5h3",
   roles: [
@@ -456,6 +464,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
     },
     { id: "orientation", label: "Dirección", type: "choice", choices: [{ value: "vertical", label: "Verticales" }, { value: "horizontal", label: "Horizontales" }] },
     { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
+    { id: "axis", label: "Eje de valores", type: "choice", choices: [{ value: "start", label: "Abajo o a la izquierda" }, { value: "end", label: "Arriba o a la derecha" }] },
   ],
   schema: spec,
   migrate: (raw) => raw,
