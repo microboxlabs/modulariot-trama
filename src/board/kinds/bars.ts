@@ -7,7 +7,7 @@ import { cellText, toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, fit, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
-import { bucketLabel, compact, full, num, pct, periodLabel, withUnit, type Period } from "./format";
+import { bucketLabel, compact, full, num, pct, periodLabel, tickText, withUnit, type Period } from "./format";
 import { detail, Glide, Marks } from "./marks";
 import { decimalsIn, keyText, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
@@ -273,13 +273,14 @@ function hoverOf(m: BarsModel, g: Geometry, p: { x: number; y: number } | null):
   return cat ? { cat: cat.key, series: null } : null;
 }
 
-function drawGrid(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry, f: Frame) {
+function drawGrid(ctx: CanvasRenderingContext2D, s: BarsSpec, g: Geometry, f: Frame) {
   const { box, scale } = g;
   ctx.font = font(10.5);
   ctx.lineWidth = f.px;
   ctx.textAlign = g.vertical ? "right" : "center";
   ctx.textBaseline = g.vertical ? "middle" : "top";
-  for (const v of scale.ticks(4)) {
+  const ticks = scale.ticks(4);
+  for (const v of ticks) {
     const at = Math.round(scale(v) / f.px) * f.px;
     ctx.strokeStyle = `rgba(${THEME.strokeRgb},${v === 0 ? 0.3 : 0.06})`;
     ctx.beginPath();
@@ -292,7 +293,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: G
     }
     ctx.stroke();
     ctx.fillStyle = THEME.faint;
-    const text = s.mode === "expand" ? `${num(v * 100)} %` : compact(v, m.decimals);
+    const text = s.mode === "expand" ? `${num(v * 100)} %` : tickText(v, ticks);
     if (g.vertical) ctx.fillText(text, box.x - 6, at);
     else ctx.fillText(text, at, box.y + box.h + 6);
   }
@@ -381,7 +382,7 @@ function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame
   const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
   const h = level === "far" ? null : hoverOf(m, g, f.hover);
-  if (level !== "far") drawGrid(ctx, m, s, g, f);
+  if (level !== "far") drawGrid(ctx, s, g, f);
   ctx.save();
   ctx.beginPath();
   ctx.rect(g.box.x, g.box.y - 2, g.box.w, g.box.h + 4);
