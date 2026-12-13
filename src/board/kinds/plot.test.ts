@@ -5,6 +5,7 @@ import { AXES, SCALES } from "./axes";
 import { fakeCtx } from "./fakectx";
 import { kind as plot } from "./plot";
 import type { Shape } from "./plot.data";
+import { arrow, box, candle } from "./plot.presets";
 import type { PlotSpec } from "./plot.schema";
 import type { Frame } from "./types";
 
@@ -346,6 +347,22 @@ describe("plot update", () => {
     plot.draw(fakeCtx(), m, spec, { ...frame, hover: { x: 100, y: 200 } });
     expect(plot.update(m, reading(rows), sp([{ type: "bar", x: "mes", y: "v" }]), 20).panels).toEqual([]);
     expect(plot.update(null, reading(rows), sp([{ type: "bar", x: "mes", y: "v" }], { facet: "pais" }), 0).missing).toBe("pais");
+  });
+
+  it("offers boxes, candles and arrows as kinds that draw a plot with that mark", () => {
+    for (const k of [box, candle, arrow]) {
+      expect(kindOf(k.id)).toBe(k);
+      const { reading: r, spec } = k.sample();
+      const m = k.update(null, r, k.schema.parse(spec) as never, 0);
+      expect(m.layers[0][0].kind).toBe(k.id === "arrow" ? "arrow" : "box");
+      k.draw(fakeCtx(), m, spec as never, frame);
+      expect(k.summary(m, spec as never)).toContain(`Gráfico «${spec.label}»`);
+    }
+    const flat = box.schema.parse({ category: "zona", value: "minutos", orientation: "horizontal" });
+    const m = box.update(null, reading([{ zona: "a", minutos: 3 }]), flat, 0);
+    expect([m.x.type, m.y.type]).toEqual(["linear", "band"]);
+    expect(box.title(flat)).toBe("Cajas");
+    expect(arrow.update(null, arrow.sample().reading, arrow.schema.parse(arrow.sample().spec), 0).layers[1][0].kind).toBe("text");
   });
 
   it("says which column is missing and when the marks cannot share an axis", () => {
