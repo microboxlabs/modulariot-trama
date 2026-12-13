@@ -609,6 +609,16 @@ function aim(a: PlotAxis, scale: Scale, reach: Reach, kept: boolean, since: numb
   a.glide.to(lo, hi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
 }
 
+function capNotes(x: Scale, y: Scale): string[] {
+  const sides = [["horizontal", x], ["vertical", y]] as const;
+  return sides.filter(([, scale]) => scale.count > MAX_CATS).map(([side, scale]) => `${MAX_CATS} de ${num(scale.count)} categorías en el eje ${side}`);
+}
+
+function logAxes(layers: Shape[][], x: Scale, y: Scale) {
+  if (x.type === "log") toLog(layers, "x");
+  if (y.type === "log") toLog(layers, "y");
+}
+
 const scrolls = (m: PlotModel, x: Scale, y: Scale, t: number) => x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t);
 
 export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
@@ -626,9 +636,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   const y = scaleOf(yType, r.rows, yUses.map((u) => u.column), order ? totalsOf(r.rows, s.marks, "y") : null);
   const several = s.marks.filter(coloured).length > 1;
   const c: Ctx = { rows: r.rows, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
-  for (const [side, scale] of [["horizontal", x], ["vertical", y]] as const) {
-    if (scale.count > MAX_CATS) c.notes.push(`${MAX_CATS} de ${num(scale.count)} categorías en el eje ${side}`);
-  }
+  c.notes.push(...capNotes(x, y));
   const built = s.marks.map((m) => layerOf(c, m));
   const m = prev && !prev.missing && !prev.problem ? prev : emptyPlot();
   const before = m.layers;
@@ -639,8 +647,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   m.legend = colourNames(m.layers);
   m.colors.keep(m.legend);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
-  if (x.type === "log") toLog(m.layers, "x");
-  if (y.type === "log") toLog(m.layers, "y");
+  logAxes(m.layers, x, y);
   const reach = reachOf(m.layers);
   if (m === prev && scrolls(m, x, y, t)) keepTails(m.layers, before, m.x.glide.lo);
   move(m, m === prev, x, y, t);
