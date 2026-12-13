@@ -1,4 +1,5 @@
 import { isQueryNode, newId, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery } from "./document";
+import { isPrepNode, prepName, uniqueName } from "./prep";
 
 export interface Clip {
   nodes: BoardNode[];
@@ -19,8 +20,9 @@ export function copySelection(doc: BoardDoc, ids: Iterable<string>): Clip {
 /**
  * Fresh copies of the clip moved by (dx, dy), stacked above `zBase`, with edges remapped to the new ids.
  * Each pasted query node holds its own copy of its query, under a new id when the target already uses the id.
+ * A pasted prep node takes a name no prep node of the target has.
  */
-export function instantiate(clip: Clip, dx: number, dy: number, zBase: number, target?: Pick<BoardDoc, "queries">): Clip {
+export function instantiate(clip: Clip, dx: number, dy: number, zBase: number, target?: Pick<BoardDoc, "queries"> & Partial<Pick<BoardDoc, "nodes">>): Clip {
   const queryIds = new Map<string, string>();
   const queries: Record<string, BoardQuery> = {};
   for (const [id, q] of Object.entries(clip.queries ?? {})) {
@@ -28,6 +30,7 @@ export function instantiate(clip: Clip, dx: number, dy: number, zBase: number, t
     queryIds.set(id, nextId);
     queries[nextId] = structuredClone(q);
   }
+  const names = new Set(Object.values(target?.nodes ?? {}).filter(isPrepNode).map(prepName));
   const ids = new Map<string, string>();
   const nodes = [...clip.nodes]
     .sort((a, b) => a.z - b.z)
@@ -37,6 +40,10 @@ export function instantiate(clip: Clip, dx: number, dy: number, zBase: number, t
       ids.set(n.id, id);
       const copy = { ...structuredClone(n), id, x: n.x + dx, y: n.y + dy, z: zBase + 1 + i };
       if (n.queryId) copy.queryId = queryIds.get(n.queryId);
+      if (isPrepNode(copy) && prepName(copy)) {
+        copy.spec.name = uniqueName(prepName(copy), names);
+        names.add(copy.spec.name as string);
+      }
       return [copy];
     });
   const edges = clip.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => ({ id: newId("e"), from: ids.get(e.from)!, to: ids.get(e.to)! }));

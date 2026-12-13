@@ -10,11 +10,16 @@ const doc = {
     f: node("f", "filter"),
     v: node("v", "live", { view: { kind: "table", spec: {} } }),
     n: node("n", "note"),
+    s: node("s", "source"),
+    p: node("p", "step"),
+    t: node("t", "table"),
   },
   edges: {
     qf: { id: "qf", from: "q", to: "f" },
     fv: { id: "fv", from: "f", to: "v" },
     nv: { id: "nv", from: "n", to: "v" },
+    sp: { id: "sp", from: "s", to: "p" },
+    pt: { id: "pt", from: "p", to: "t" },
     gone: { id: "gone", from: "n", to: "x" },
   },
 } as unknown as Pick<BoardDoc, "nodes" | "edges">;
@@ -26,8 +31,9 @@ describe("presented", () => {
     expect(Object.keys(p.edges)).toEqual(["nv"]);
   });
 
-  it("names query and filter nodes as data nodes", () => {
-    expect(Object.values(doc.nodes).map(isDataNode)).toEqual([true, true, false, false]);
+  it("names query, filter and prep nodes as data nodes", () => {
+    expect(Object.values(doc.nodes).map(isDataNode)).toEqual([true, true, false, false, true, true, true]);
+    expect(isShownEdge(doc, doc.edges.pt)).toBe(false);
     expect(isShownEdge(doc, doc.edges.fv)).toBe(false);
     expect(isShownEdge(doc, doc.edges.gone)).toBe(false);
   });

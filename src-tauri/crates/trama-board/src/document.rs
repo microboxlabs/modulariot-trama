@@ -244,6 +244,22 @@ fn filter(spec: &Map<String, Value>, field: &str) -> Result<(), Invalid> {
     Ok(())
 }
 
+/// A prep node's name (`src/board/prep.ts`): a lower case letter, then up to 62 lower case letters, digits or `_`.
+fn prep_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    (1..=63).contains(&b.len()) && b[0].is_ascii_lowercase() && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+}
+
+/// A source, step or table node: a data node the viewer does not draw and the server does not run. Only its
+/// name is checked, unique among the board's prep nodes.
+fn prep(spec: &Map<String, Value>, field: &str, names: &mut BTreeSet<String>) -> Result<(), Invalid> {
+    let name = spec.get("name").and_then(Value::as_str).filter(|n| prep_name(n)).ok_or_else(|| invalid(format!("{field}.spec.name"), "Debe ser un nombre de minúsculas, dígitos y _"))?;
+    if !names.insert(name.to_string()) {
+        return Err(invalid(format!("{field}.spec.name"), "Otro nodo de preparación tiene este nombre"));
+    }
+    Ok(())
+}
+
 /// Upper bound of a map's data layers (`src/board/kinds/map.info.ts`).
 pub const MAX_LAYERS: usize = 12;
 
@@ -311,6 +327,7 @@ pub fn check(doc: &Value) -> Result<Board, Invalid> {
     let mut used = BTreeSet::new();
     let mut found = BTreeSet::new();
     let mut has_map = false;
+    let mut prep_names = BTreeSet::new();
     for (key, raw) in nodes {
         let field = format!("nodes.{key}");
         let n = raw.as_object().ok_or_else(|| invalid(&field, "Debe ser un objeto"))?;
@@ -341,6 +358,7 @@ pub fn check(doc: &Value) -> Result<Board, Invalid> {
                 }
             }
             "filter" => filter(spec, &field)?,
+            "source" | "step" | "table" => prep(spec, &field, &mut prep_names)?,
             "note" => {
                 if let Some(text) = spec.get("text").and_then(Value::as_str) {
                     note_assets(text, &mut found);
@@ -486,6 +504,29 @@ mod tests {
         assert_eq!(refused(json!({ "conditions": vec![json!({}); 13] })), Some("nodes.n_f.spec.conditions".into()));
         assert_eq!(refused(json!({ "text": 3 })), Some("nodes.n_f.spec.text".into()));
         assert_eq!(refused(json!({ "query": "select 1" })), Some("nodes.n_f.spec.query".into()));
+    }
+
+    #[test]
+    fn keeps_prep_nodes_with_unique_names_out_of_what_the_server_runs() {
+        let mut doc = board();
+        let node = |id: &str, kind: &str, name: &str| json!({ "id": id, "kind": kind, "x": 0, "y": 600, "w": 300, "h": 104, "z": 9, "spec": { "name": name, "title": "T", "expanded": false } });
+        doc["nodes"]["n_s"] = node("n_s", "source", "viajes_tms");
+        doc["nodes"]["n_p"] = node("n_p", "step", "viajes_limpios");
+        doc["nodes"]["n_b"] = node("n_b", "table", "viajes");
+        doc["edges"]["e_2"] = json!({ "id": "e_2", "from": "n_q", "to": "n_s" });
+        doc["edges"]["e_3"] = json!({ "id": "e_3", "from": "n_s", "to": "n_p" });
+        let b = check(&doc).unwrap();
+        assert_eq!(b.queries.keys().collect::<Vec<_>>(), ["q_1"]);
+        assert!(b.lookups.is_empty());
+        let refused = |id: &str, name: Value| {
+            let mut d = doc.clone();
+            d["nodes"][id]["spec"]["name"] = name;
+            check(&d).err().map(|e| e.field)
+        };
+        assert_eq!(refused("n_p", json!("Viajes")).as_deref(), Some("nodes.n_p.spec.name"));
+        assert_eq!(refused("n_p", json!(3)).as_deref(), Some("nodes.n_p.spec.name"));
+        assert_eq!(refused("n_b", json!("a".repeat(64))).as_deref(), Some("nodes.n_b.spec.name"));
+        assert!(refused("n_b", json!("viajes_tms")).is_some_and(|f| f.ends_with(".spec.name")), "names are unique among prep nodes");
     }
 
     #[test]

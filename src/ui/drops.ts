@@ -6,6 +6,21 @@ export interface DroppedFile {
   image: boolean;
 }
 
+/** Payload of `attachments-dropped`: the files and the drop point in CSS pixels of the webview. */
+export interface DropEvent {
+  x: number;
+  y: number;
+  files: DroppedFile[];
+}
+
+/** Payload of `file-drag`; `data` is true when any dragged file is a data file a source can load. */
+export interface FileDrag {
+  phase: "enter" | "over" | "leave";
+  x: number;
+  y: number;
+  data: boolean;
+}
+
 type Claim = (files: DroppedFile[]) => void;
 let claim: Claim | null = null;
 
@@ -18,3 +33,16 @@ export function claimDrops(fn: Claim): () => void {
 }
 
 export const dropClaim = () => claim;
+
+type CanvasClaim = (e: DropEvent) => DroppedFile[];
+let canvasClaim: CanvasClaim | null = null;
+
+/** The board takes the data files dropped on it; `fn` returns the files it leaves to the composer. */
+export function claimCanvasDrops(fn: CanvasClaim): () => void {
+  canvasClaim = fn;
+  return () => {
+    if (canvasClaim === fn) canvasClaim = null;
+  };
+}
+
+export const canvasDropClaim = () => canvasClaim;

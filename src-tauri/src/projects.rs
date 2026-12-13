@@ -203,6 +203,18 @@ impl Projects {
         )))
     }
 
+    /// The folder of the project open in Trama.
+    pub fn current_root(&self) -> Option<PathBuf> {
+        let registry = self.state.lock().unwrap();
+        registry.current_project().map(|p| p.path.clone())
+    }
+
+    /// The folder of the registered project `cwd` is in, the innermost when projects nest.
+    pub fn root_containing(&self, cwd: &Path) -> Option<PathBuf> {
+        let registry = self.state.lock().unwrap();
+        registry.projects.iter().filter(|p| cwd.starts_with(&p.path)).max_by_key(|p| p.path.components().count()).map(|p| p.path.clone())
+    }
+
     pub fn root(&self, id: &str) -> Result<PathBuf, String> {
         self.state
             .lock()

@@ -15,6 +15,10 @@ pub const MAX_FILES: usize = 10;
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
 const IMAGE_EXT: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+/// Files a source of a board can load.
+const DATA_EXT: [&str; 10] = ["csv", "tsv", "txt", "json", "ndjson", "parquet", "xlsx", "xls", "xlsb", "ods"];
+pub const DROPPED_EVENT: &str = "attachments-dropped";
+pub const DRAG_EVENT: &str = "file-drag";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -25,9 +29,28 @@ pub struct Picked {
     pub image: bool,
 }
 
+/// Files dropped on the window, at a point in CSS pixels of the webview.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Dropped {
+    pub x: f64,
+    pub y: f64,
+    pub files: Vec<Picked>,
+}
+
+/// Files dragged over the window; `data` when any of them is a data file.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Drag {
+    pub phase: &'static str,
+    pub x: f64,
+    pub y: f64,
+    pub data: bool,
+}
+
 #[derive(Default)]
 pub struct Attachments {
     picked: Mutex<HashMap<String, PathBuf>>,
+    /// The drag in progress: whether it carries a data file, and its last point.
+    drag: Mutex<(bool, f64, f64)>,
 }
 
 fn token() -> String {
@@ -38,6 +61,10 @@ fn token() -> String {
 
 pub fn is_image(name: &str) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+pub fn is_data(path: &Path) -> bool {
+    path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| DATA_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// A file name safe to create inside the attachments folder: no separators or control characters,
@@ -118,13 +145,30 @@ impl Attachments {
     }
 }
 
-/// Emits files dropped on the window, registered so they can be attached.
-pub fn on_drop<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf]) {
+/// Emits files dragged over and dropped on the window; dropped files are registered so
+/// they can be attached or loaded. `scale` turns the window's physical pixels into CSS pixels.
+pub fn on_drag_drop<R: Runtime>(app: &AppHandle<R>, event: &tauri::DragDropEvent, scale: f64) {
     let reg = app.state::<Attachments>();
-    let picked: Vec<Picked> = paths.iter().filter_map(|p| reg.register(p.clone())).collect();
-    if !picked.is_empty() {
-        let _ = app.emit_to("main", "attachments-dropped", picked);
-    }
+    let point = |p: &tauri::PhysicalPosition<f64>| (p.x / scale, p.y / scale);
+    let mut drag = reg.drag.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phase, data, (x, y)) = match event {
+        tauri::DragDropEvent::Enter { paths, position } => ("enter", paths.iter().any(|p| is_data(p)), point(position)),
+        tauri::DragDropEvent::Over { position } => ("over", drag.0, point(position)),
+        tauri::DragDropEvent::Leave => ("leave", drag.0, (drag.1, drag.2)),
+        tauri::DragDropEvent::Drop { paths, position } => {
+            *drag = (false, 0.0, 0.0);
+            drop(drag);
+            let (x, y) = point(position);
+            let files: Vec<Picked> = paths.iter().filter_map(|p| reg.register(p.clone())).collect();
+            if !files.is_empty() {
+                let _ = app.emit_to("main", DROPPED_EVENT, Dropped { x, y, files });
+            }
+            return;
+        }
+        _ => return,
+    };
+    *drag = (data, x, y);
+    let _ = app.emit_to("main", DRAG_EVENT, Drag { phase, x, y, data });
 }
 
 #[tauri::command]
@@ -229,6 +273,7 @@ mod tests {
         let heavy: Vec<_> = (0..5).map(|i| (format!("f{i}"), 24 * 1024 * 1024)).collect();
         assert!(check_limits(&heavy).unwrap_err().contains("100 MB"));
         assert!(is_image("x.JPG") && !is_image("x.csv"));
+        assert!(is_data(Path::new("viajes.CSV")) && is_data(Path::new("a/b.xlsb")) && !is_data(Path::new("x.png")) && !is_data(Path::new("csv")));
         assert_eq!(today().len(), 10);
     }
 }

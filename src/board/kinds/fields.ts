@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { cellText, toNumber, toTime, type Row } from "../../live/data";
+import { cellText, isDateOnly, toNumber, toTime, type Row } from "../../live/data";
 import { stateColor, STATES } from "./color";
 import { cellRow, ago, type CellCol } from "./cells";
-import { dateTime, full, num, withUnit } from "./format";
+import { dateOnly, dateTime, full, num, withUnit } from "./format";
 import type { DetailRow } from "./types";
 
 const column = z.string().min(1);
@@ -82,6 +82,16 @@ const valueOf = (f: DetailField, v: unknown) => {
 
 const mapped = (f: DetailField, v: unknown) => valueOf(f, v)?.text ?? cellText(v);
 
+function timeRow(label: string, format: "datetime" | "relative", v: unknown, now: number): DetailRow | null {
+  const t = toTime(v);
+  if (t === null) return null;
+  const day = isDateOnly(v);
+  let value: string;
+  if (format === "datetime") value = (day ? dateOnly : dateTime)(new Date(t));
+  else value = t <= now ? sinceText(t, now) : ago(t, now);
+  return { label, value, title: (day ? dateOnly : full)(new Date(t)) };
+}
+
 function plain(f: DetailField, v: unknown, col: CellCol | undefined, now: number): DetailRow | null {
   const label = f.label ?? f.column;
   const n = toNumber(v);
@@ -90,10 +100,9 @@ function plain(f: DetailField, v: unknown, col: CellCol | undefined, now: number
       return { label, value: cellText(v).replace(/[_-]+/g, " ").trim() };
     case "datetime":
     case "relative": {
-      const t = toTime(v);
-      if (t === null) break;
-      const relative = t <= now ? sinceText(t, now) : ago(t, now);
-      return { label, value: f.format === "datetime" ? dateTime(new Date(t)) : relative, title: full(new Date(t)) };
+      const row = timeRow(label, f.format, v, now);
+      if (row) return row;
+      break;
     }
     case "duration":
       if (n !== null) return { label, value: durationText(n) };

@@ -2,7 +2,7 @@ import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient, type QueryState } from "../live/client";
-import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
+import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type QueryNode, type Rect } from "./document";
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, viewPalette, type LiveEntry } from "./live";
 import { paletteOf, withPalette } from "./kinds/color";
 import { missingOf, type DataLayer, type LayerFeed } from "./kinds/geo/layer";
@@ -10,17 +10,22 @@ import { kindOf, loadAllKinds, onKindLoaded, parseSpec } from "./kinds";
 import { defaultLayer } from "./kinds/map.info";
 import { fitView } from "./kinds/fit";
 import type { DetailCard, NodeAction, SearchHit } from "./kinds/types";
-import { adoptLayer, edgeFlow, isExpanded, isMapNode, keepOneSource, nextViewSpot, outputsOf, queryIdsOf, queryNode, renameLayerSource, setExpanded, sourceOf, viewNode } from "./query";
+import { adoptLayer, edgeFlow, inputOf, isExpanded, isFoldable, isMapNode, keepOneSource, nextViewSpot, outputsOf, queryIdsOf, queryNode, renameLayerSource, setExpanded, sourceOf, viewNode } from "./query";
 import { Feeds } from "./feed";
 import { EMPTY_FILTER, FILTER_SIZE, isFilterNode, type Condition, type FilterSpec } from "./filter";
 import { drawFilterNode } from "./filternode";
 import { isDataNode, isShownEdge } from "./presentation";
 import { layerFeedsOf, legendOf, liveInputs, localConditions, savedLayerVisible, savedLegend } from "./viewinputs";
-import { drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
+import { connectionLogo, drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
+import { defaultPrepSpec, isPrepNode, isStepNode, prepInputs, prepName, prepNode, prepSpecOf, type PrepKind, type PrepNode, type PrepSpec } from "./prep";
+import { drawPrepNode, prepCard, prepHit, prepLevel, takesFile, type PrepLook } from "./prepnode";
+import { bandLabel, bandOf, drawStub, EasedWidths, hitStub, LABEL_K, maxRows, stackBands, strokeBand, stubAt, stubOf, type Band, type BandEnd, type Stub } from "./bands";
+import type { PrepClient } from "../prep/client";
+import { CARD, type Miniatures } from "../prep/miniatures";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
 import { RestGuard } from "./rest";
-import { drawDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, PULSE_S, pulseDot, type FlowMode, type FlowNeed } from "./flow";
+import { drawDots, drawRunDots, FlowClock, flowMode, highlight, IdleFlow, moreUrgent, phaseOf, PULSE_S, pulseDot, type FlowMode, type FlowNeed } from "./flow";
 import { legendTarget, withSelection, writes, type LegendRow, type LegendTarget } from "./legend";
 import {
   CORNERS,
@@ -118,6 +123,15 @@ interface Feed {
   /** The edge points from the view to the query node, so dots travel against it. */
   reversed: boolean;
   phase: number;
+}
+
+/** A band as drawn this frame: its route after stacking, its eased width, and the node it runs into. */
+interface BandGeo {
+  r: Route;
+  band: Band;
+  w: number;
+  to: string;
+  moving: boolean;
 }
 
 interface CachedRoute {
@@ -283,6 +297,20 @@ export class BoardView {
   private flows = { doc: null as BoardDoc | null, version: -1, second: -1, byQuery: new Map<string, FlowMode>() };
   private flowFrame = { t: 0, pass: -1, px: 1, reduced: false, night: false };
   private routes = new Map<string, CachedRoute>();
+  private prep: PrepClient | null = null;
+  private offPrep: () => void = () => {};
+  private miniatures: Miniatures | null = null;
+  private offMiniatures: () => void = () => {};
+  private askedCapabilities = false;
+  private bandGeo = new Map<string, BandGeo>();
+  private stubGeo = new Map<string, { stub: Stub; rows: number }>();
+  private widths = new EasedWidths();
+  /** A click on a step's stub asked for its sheet on the rows left out. */
+  onPrepSheet: ((id: string, tab: "out") => void) | null = null;
+  /** A click on a table's miniature asked to open that board. */
+  onOpenBoard: ((id: string) => void) | null = null;
+  /** A data file is dragged over the window: sources that wait for a file or hold example rows get the accent ring. */
+  private fileDrag = false;
   private mode: BoardMode = "edit";
   private basemaps: BasemapLayer | null = null;
   private ticking = false;
@@ -440,6 +468,27 @@ export class BoardView {
     this.invalidate();
   }
 
+  /** The prep client whose state the source, step and table nodes and their bands show. */
+  setPrep(prep: PrepClient | null) {
+    this.offPrep();
+    this.prep = prep;
+    this.askedCapabilities = false;
+    this.offPrep = prep ? prep.subscribe(() => this.invalidate()) : () => {};
+    this.invalidate();
+  }
+
+  prepClient(): PrepClient | null {
+    return this.prep;
+  }
+
+  /** The boards that read each table, with their pictures, for the table cards. */
+  setMiniatures(m: Miniatures | null) {
+    this.offMiniatures();
+    this.miniatures = m;
+    this.offMiniatures = m ? m.subscribe(() => this.invalidate()) : () => {};
+    this.invalidate();
+  }
+
   /** The tiled maps drawn under map nodes; the view places them each frame. */
   setBasemaps(layer: BasemapLayer | null) {
     this.basemaps?.destroy();
@@ -478,6 +527,8 @@ export class BoardView {
     this.basemaps?.destroy();
     this.commitEdit();
     this.offLive();
+    this.offPrep();
+    this.offMiniatures();
     this.unsubscribe();
     this.resizeObserver.disconnect();
     this.abort.abort();
@@ -858,9 +909,10 @@ export class BoardView {
   }
 
   /** Opens or folds a query node; opening it at a small zoom flies to a readable one. */
+  /** Opens or folds a query or prep node. */
   toggleQuery(id: string, open?: boolean) {
     const n = this.store.get().nodes[id];
-    if (!isQueryNode(n)) return;
+    if (!isFoldable(n)) return;
     const next = open ?? !isExpanded(n);
     this.store.edit((d) => {
       setExpanded(d.nodes[id], next);
@@ -896,6 +948,7 @@ export class BoardView {
       layerVisible: (m, src) => session.get(`${m}\u0000${src}`) ?? savedLayerVisible(doc, m, src),
       images: this.assets ?? undefined,
       maps: maps ? { token: maps.tokenNow(), camera: (id) => maps.cameraOf(id) } : undefined,
+      prep: this.prep ? { nodeState: (b, id) => this.prep!.nodeState(b, id), readers: (name) => this.miniatures?.looks(name, CARD) ?? [] } : undefined,
     };
   }
 
@@ -933,6 +986,36 @@ export class BoardView {
   select(id: string) {
     if (!this.store.get().nodes[id]) return;
     this.selectOnly([id]);
+    this.invalidate();
+  }
+
+  /** Selects a node and moves the camera to it. */
+  showNode(id: string) {
+    if (!this.store.get().nodes[id]) return;
+    this.selectOnly([id]);
+    this.flyToNodes([id]);
+    this.invalidate();
+  }
+
+  /** The board point under a point in client coordinates. */
+  worldAt(client: { x: number; y: number }): Point {
+    const p = this.local({ clientX: client.x, clientY: client.y });
+    return this.toWorld(p.x, p.y);
+  }
+
+  /** The topmost source node shown at board point `p`. */
+  sourceAt(p: Point): string | null {
+    const hit = this.sorted().reverse().find((n) => {
+      const a = this.anim.get(n.id);
+      return a && p.x >= a.x.p && p.x <= a.x.p + a.w.p && p.y >= a.y.p && p.y <= a.y.p + a.h.p;
+    });
+    return hit?.kind === "source" ? hit.id : null;
+  }
+
+  /** While a data file is dragged over the window. */
+  setFileDrag(on: boolean) {
+    if (this.fileDrag === on) return;
+    this.fileDrag = on;
     this.invalidate();
   }
 
@@ -1067,7 +1150,7 @@ export class BoardView {
   private resizable(): BoardNode | null {
     if (!this.can("resize")) return null;
     const one = this.single();
-    return one && !(one.kind === "query" && !isExpanded(one)) ? one : null;
+    return one && !(isFoldable(one) && !isExpanded(one)) ? one : null;
   }
 
   /** The note whose connection ports are live: the hovered one, else the only selected one. */
@@ -1086,7 +1169,8 @@ export class BoardView {
       const a = nodes[e.from];
       const b = nodes[e.to];
       if (!a || !b || this.edgeHidden(e)) continue;
-      const d = distanceToRoute(route(a, b), p);
+      const g = this.bandGeo.get(e.id);
+      const d = g ? distanceToRoute(g.r, p) - Math.max(0, g.w / 2 - tol) : distanceToRoute(route(a, b), p);
       if (d <= bestD) {
         bestD = d;
         best = e.id;
@@ -1132,12 +1216,12 @@ export class BoardView {
     const n = topHit(this.sorted(), p);
     const edge = n ? null : this.hitEdge(p);
     this.setHover(n?.id ?? null, edge, null);
-    c.style.cursor = this.restCursor(n, edge, p);
+    c.style.cursor = !n && !edge && this.stubHit(p) ? "pointer" : this.restCursor(n, edge, p);
   }
 
   private restCursor(n: BoardNode | null | undefined, edge: string | null, p: Point): string {
     if (!n) return edge ? "pointer" : "default";
-    if (this.noteHit(n.id, p)) return "pointer";
+    if (this.noteHit(n.id, p) || this.prepHitAt(n.id, p)) return "pointer";
     return this.can("move") ? "grab" : "default";
   }
 
@@ -1166,7 +1250,7 @@ export class BoardView {
         const p = this.local(e);
         const w = this.toWorld(p.x, p.y);
         const hit = topHit(this.sorted(), w);
-        if (hit && isQueryNode(hit)) {
+        if (hit && isFoldable(hit)) {
           this.toggleQuery(hit.id);
           return;
         }
@@ -1360,6 +1444,16 @@ export class BoardView {
       return;
     }
 
+    const stub = this.stubHit(w);
+    if (stub) {
+      this.selectOnly([stub]);
+      this.toggleQuery(stub, true);
+      this.onPrepSheet?.(stub, "out");
+      this.gesture = { kind: "none" };
+      this.invalidate();
+      return;
+    }
+
     const edge = this.hitEdge(w);
     if (edge) {
       if (e.shiftKey) {
@@ -1471,8 +1565,31 @@ export class BoardView {
       if (this.selected.size > 1) this.selectOnly([g.clickId]);
       const took = this.clickLive(g.clickId);
       this.clickNote(g.clickId, g.origin);
+      this.clickPrep(g.clickId, g.origin);
       if (!took) this.activateMap(g.clickId, g.origin);
     }
+  }
+
+  /** The step whose stub or "N fuera" pill is under world point `p`. */
+  private stubHit(p: Point): string | null {
+    const tol = EDGE_TOL / this.cam.k;
+    for (const [id, s] of this.stubGeo) if (hitStub(s.stub, s.rows, p, tol)) return id;
+    return null;
+  }
+
+  /** What a click at world point `p` on prep node `id` asks for. */
+  private prepHitAt(id: string, p: Point): ReturnType<typeof prepHit> {
+    const n = this.store.get().nodes[id];
+    const a = this.anim.get(id);
+    if (!isPrepNode(n) || !a || !this.prep || !this.can("interact")) return null;
+    return prepHit(this.prepLook(n, a.w.p, a.h.p, 1 / this.cam.k), { x: p.x - a.x.p, y: p.y - a.y.p });
+  }
+
+  /** A click on a source's "Descargar" downloads the data engine; one on a table's miniature opens that board. */
+  private clickPrep(id: string, at: Point) {
+    const hit = this.prepHitAt(id, at);
+    if (hit === "download") void this.prep?.installCapability("engine").catch((e: unknown) => console.error("engine", e));
+    else if (hit) this.onOpenBoard?.(hit.board);
   }
 
   /** A click on the body of a node that shows tiles hands the pointer to its map. */
@@ -1565,7 +1682,7 @@ export class BoardView {
     } else if (key === "enter" && !(e.target instanceof HTMLButtonElement) && this.single()) {
       e.preventDefault();
       const one = this.single()!;
-      if (isQueryNode(one)) this.toggleQuery(one.id);
+      if (isFoldable(one)) this.toggleQuery(one.id);
       else if (isLive(one)) {
         if (this.can("editView")) this.onNodeOpen?.(one.id);
       } else if (this.can("editText")) this.startEdit(one.id);
@@ -2215,12 +2332,12 @@ export class BoardView {
   }
 
   /** The card under a node: shadow by lift, border, and the ring while selected. */
-  private drawCard(w: number, h: number, px: number, lift: number, sel: number, fill = THEME.card) {
+  private drawCard(w: number, h: number, px: number, lift: number, sel: number, fill = THEME.card, look: ReturnType<typeof prepCard> | null = null) {
     const { ctx, cam, dpr } = this;
     const z = dpr * Math.min(1.2, cam.k);
 
     ctx.save();
-    if (cam.k > 0.3) {
+    if (cam.k > 0.3 && look?.shadow !== false) {
       ctx.shadowColor = `rgba(${THEME.shadowRgb},${Math.min(0.6, (0.06 + 0.08 * lift) * Number(THEME.shadowK))})`;
       ctx.shadowBlur = (10 + 22 * lift) * z;
       ctx.shadowOffsetY = (2 + 10 * lift) * z;
@@ -2231,9 +2348,18 @@ export class BoardView {
     ctx.fill();
     ctx.restore();
 
-    ctx.lineWidth = px;
-    ctx.strokeStyle = `rgba(${THEME.strokeRgb},${0.08 + 0.06 * Math.max(lift, sel)})`;
-    ctx.stroke();
+    if (look?.border) {
+      ctx.save();
+      ctx.lineWidth = Math.max(look.border.w, px);
+      ctx.strokeStyle = look.border.color;
+      ctx.setLineDash(look.border.dash);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.lineWidth = px;
+      ctx.strokeStyle = `rgba(${THEME.strokeRgb},${0.08 + 0.06 * Math.max(lift, sel)})`;
+      ctx.stroke();
+    }
 
     if (sel > 0.01) {
       const gap = 4 * px;
@@ -2246,6 +2372,19 @@ export class BoardView {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  /** The accent ring of a source a dragged file can land on. */
+  private drawDropRing(w: number, h: number, px: number) {
+    const { ctx } = this;
+    const gap = 4 * px;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-gap, -gap, w + gap * 2, h + gap * 2, 12 + gap);
+    ctx.strokeStyle = THEME.accent;
+    ctx.lineWidth = 2 * px;
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** The ring of the filter node a hovered legend option writes to. */
@@ -2262,20 +2401,15 @@ export class BoardView {
   }
 
   private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
-    const { ctx, cam } = this;
+    if (isPrepNode(n)) {
+      this.drawPrep(n, w, h, px, lift, sel);
+      return;
+    }
     const note = n.kind === "note";
     this.drawCard(w, h, px, lift, sel, note ? cardFill(noteStyle(n.spec).background, document.documentElement.dataset.theme === "night", THEME.card) : THEME.card);
 
     if (isQueryNode(n)) {
-      const doc = this.store.get();
-      const q = doc.queries[n.queryId];
-      const state = this.live?.state(n.queryId);
-      const look = {
-        w, h, px, k: cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
-        connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(), stale: this.queryStale(n.id),
-      };
-      if (drawQueryNode(ctx, look)) this.markBusy(n.id);
-      if (state?.runningSince || state?.queued) this.clockWanted = true;
+      this.drawQuery(n, w, h, px);
       return;
     }
     if (isLive(n)) {
@@ -2288,6 +2422,82 @@ export class BoardView {
       return;
     }
     if (n.id !== this.editingId) this.drawNote(n, w, h);
+  }
+
+  private drawPrep(n: PrepNode, w: number, h: number, px: number, lift: number, sel: number) {
+    const look = this.prepLook(n, w, h, px);
+    const card = prepCard(n, look.state);
+    this.drawCard(w, h, px, lift, sel, card.fill, card);
+    if (drawPrepNode(this.ctx, look)) this.markBusy(n.id);
+    if (this.fileDrag && takesFile(look)) this.drawDropRing(w, h, px);
+    if (look.state?.status === "running" || (look.engine && look.engine.progress !== null)) this.clockWanted = true;
+  }
+
+  private drawQuery(n: QueryNode, w: number, h: number, px: number) {
+    const doc = this.store.get();
+    const q = doc.queries[n.queryId];
+    const state = this.live?.state(n.queryId);
+    const look = {
+      w, h, px, k: this.cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
+      connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(), stale: this.queryStale(n.id),
+    };
+    if (drawQueryNode(this.ctx, look)) this.markBusy(n.id);
+    if (state?.runningSince || state?.queued) this.clockWanted = true;
+  }
+
+  /** What the painter of prep node `n` needs: its state, inputs, connection and the data engine. */
+  private prepLook(n: PrepNode, w: number, h: number, px: number): PrepLook {
+    const doc = this.store.get();
+    const prep = this.prep;
+    const state = prep?.nodeState(doc.id, n.id);
+    const connection = n.kind === "source" && prepSpecOf(n)?.origin.type === "query" ? this.sourceConnection(doc, n.id) : undefined;
+    return {
+      w, h, px, k: this.cam.k, t: now(), now: Date.now(), reduced: this.reduced, expanded: isExpanded(n), node: n, state,
+      changedAt: prep?.changedAt(doc.id, n.id) ?? -Infinity, inputs: prepInputs(doc).get(n.id)?.length ?? 0, connection, engine: this.engineLook(doc.id),
+      readers: n.kind === "table" ? (this.miniatures?.looks(prepName(n), CARD) ?? []) : [],
+    };
+  }
+
+  private sourceConnection(doc: BoardDoc, id: string): PrepLook["connection"] {
+    const up = inputOf(doc, id);
+    const q = isQueryNode(up) ? doc.queries[up.queryId] : undefined;
+    const c = q ? this.connectionOf(q.connectionId) : null;
+    if (c) return { name: c.name, logo: connectionLogo(c.type) };
+    return c === undefined ? undefined : null;
+  }
+
+  /** The data engine when it is missing on this computer, with its download while it runs. */
+  private engineLook(board: string): PrepLook["engine"] {
+    const prep = this.prep;
+    if (!prep) return undefined;
+    const progress = prep.installing("engine");
+    if (prep.state(board)?.engine !== "missing" && !progress) return undefined;
+    const known = prep.capability("engine");
+    if (!known && !this.askedCapabilities) {
+      this.askedCapabilities = true;
+      prep.capabilities().catch(() => (this.askedCapabilities = false));
+    }
+    const total = progress?.total || known?.bytes || 0;
+    let fraction: number | null = null;
+    if (progress) fraction = total ? progress.received / total : 0;
+    return { bytes: total, progress: fraction };
+  }
+
+  /** Adds a source, step or table at `c`, with `spec` or a default one. */
+  addPrep(kind: PrepKind, c = this.center(), spec?: (taken: ReadonlySet<string>) => PrepSpec): string {
+    let id = "";
+    this.store.edit((d) => {
+      const taken = new Set(Object.values(d.nodes).filter(isPrepNode).map(prepName));
+      const n = prepNode(kind, spec ? spec(taken) : defaultPrepSpec(kind, taken), c.x, c.y, topZ(d) + 1);
+      const spot = this.freeSpot({ x: c.x - n.w / 2, y: c.y - n.h / 2, w: n.w, h: n.h }, d);
+      n.x = Math.round(spot.x);
+      n.y = Math.round(spot.y);
+      id = n.id;
+      d.nodes[id] = n;
+    });
+    this.selectOnly([id]);
+    this.invalidate();
+    return id;
   }
 
   private markBusy(id: string) {
@@ -2596,10 +2806,15 @@ export class BoardView {
     frame.reduced = this.reduced;
     frame.night = document.documentElement.dataset.theme === "night";
     const dots = this.cam.k >= FLOW_MIN_K;
-    let need: FlowNeed = "none";
+    let need: FlowNeed = this.layoutBands(edges, t);
     ctx.lineCap = "round";
-    for (const e of edges) if (!this.edgeHidden(e)) need = moreUrgent(need, this.drawEdge(e, t, px, dots));
+    for (const e of edges) {
+      if (this.edgeHidden(e)) continue;
+      const band = this.bandGeo.get(e.id);
+      need = moreUrgent(need, band ? this.drawBand(e, band, t, px) : this.drawEdge(e, t, px, dots));
+    }
     ctx.globalAlpha = 1;
+    need = moreUrgent(need, this.drawStubs(t, px));
     if (this.legendPulse) {
       if (t - this.legendPulse.at < PULSE_S) need = "burst";
       else this.legendPulse = null;
@@ -2636,6 +2851,93 @@ export class BoardView {
     let need: FlowNeed = glow > 0 ? "burst" : "none";
     if (feed && dots && enter >= 1) need = moreUrgent(need, drawDots(this.ctx, r, feed.reversed, mode, bursts, feed.phase, this.flowFrame));
     return need;
+  }
+
+  /**
+   * Where this frame's bands go: every edge between two prep nodes, with its width from the rows of the
+   * node it leaves on one scale for the board, eased when it changes, side by side where several meet.
+   */
+  private layoutBands(edges: BoardEdge[], t: number): FlowNeed {
+    const doc = this.store.get();
+    const prep = this.prep;
+    this.bandGeo.clear();
+    this.stubGeo.clear();
+    const nodes = Object.values(doc.nodes).filter(isPrepNode);
+    if (!nodes.length) return "none";
+    const stateOf = (id: string) => prep?.nodeState(doc.id, id);
+    const max = maxRows(nodes.map((n) => stateOf(n.id)));
+    const ends: (BandEnd & { band: Band; moving: boolean })[] = [];
+    const keep = new Set<string>();
+    let need: FlowNeed = "none";
+    for (const e of edges) {
+      const a = this.anim.get(e.from), b = this.anim.get(e.to);
+      if (!a || !b || this.edgeHidden(e) || !isPrepNode(doc.nodes[e.from]) || !isPrepNode(doc.nodes[e.to])) continue;
+      const band = bandOf(stateOf(e.from), max);
+      const { w, moving } = this.widths.at(e.id, band.w, t, this.reduced);
+      keep.add(e.id);
+      if (moving) need = "burst";
+      ends.push({ id: e.id, from: e.from, to: e.to, r: this.routeOf(e.id, a, b), w, band, moving });
+    }
+    const stacked = stackBands(ends, (id) => {
+      const a = this.anim.get(id);
+      return a && animRect(a);
+    });
+    for (const b of ends) this.bandGeo.set(b.id, { r: stacked.get(b.id)!, band: b.band, w: b.w, to: b.to, moving: b.moving });
+    const level = prepLevel(this.cam.k);
+    for (const n of nodes) {
+      const a = this.anim.get(n.id);
+      if (!a || level === "tiny" || !isStepNode(n) || isExpanded(n) || this.hidden(n)) continue;
+      const stub = stubOf(stateOf(n.id), !!prepSpecOf(n)?.key?.length, max);
+      if (!stub) continue;
+      const id = `stub:${n.id}`;
+      const { w, moving } = this.widths.at(id, stub.w, t, this.reduced);
+      keep.add(id);
+      if (moving) need = "burst";
+      this.stubGeo.set(n.id, { stub: stubAt(animRect(a), w, level === "far"), rows: stub.rows });
+    }
+    this.widths.prune(keep);
+    return need;
+  }
+
+  /** One band with its count and, while the node it runs into works, the flow dots. */
+  private drawBand(e: BoardEdge, g: BandGeo, t: number, px: number): FlowNeed {
+    const a = this.anim.get(e.from);
+    const b = this.anim.get(e.to);
+    if (!a || !b) return "none";
+    const enter = this.edgeEnter(e, a, b, t);
+    if (enter <= 0 || !this.onScreen(g.r)) return "none";
+    const { ctx } = this;
+    ctx.globalAlpha = easeOutCubic(enter);
+    const shown = this.agents.edge(e.id, t);
+    if (shown < 1) {
+      if (shown > 0) {
+        ctx.strokeStyle = THEME.accent;
+        ctx.fillStyle = THEME.accent;
+        ctx.lineWidth = 1.5 * px;
+        strokePartial(ctx, g.r, shown, 7 * px);
+      }
+      return "burst";
+    }
+    const look = { px, night: this.flowFrame.night, selected: this.selectedEdges.has(e.id), hovered: this.hoveredEdge === e.id || !!this.linkHot?.edges.has(e.id) };
+    strokeBand(ctx, g.r, g.band, g.w, look);
+    let need: FlowNeed = g.moving ? "burst" : "none";
+    const running = this.prep?.nodeState(this.store.get().id, g.to)?.status === "running";
+    if (running && enter >= 1 && prepLevel(this.cam.k) !== "tiny" && g.band.rows !== null) need = moreUrgent(need, drawRunDots(ctx, g.r, g.w, phaseOf(e.id), this.flowFrame));
+    if (g.band.rows !== null && this.cam.k >= LABEL_K) bandLabel(ctx, g.r, g.band.rows, px);
+    ctx.globalAlpha = 1;
+    return need;
+  }
+
+  /** The stubs of the rows steps left out, with their pills except when zoomed out. */
+  private drawStubs(t: number, px: number): FlowNeed {
+    for (const [id, s] of this.stubGeo) {
+      const a = this.anim.get(id);
+      if (!a) continue;
+      this.ctx.globalAlpha = easeOutCubic(clamp((t - a.born) / ENTER_S, 0, 1));
+      drawStub(this.ctx, s.stub, s.rows, px, false);
+    }
+    this.ctx.globalAlpha = 1;
+    return "none";
   }
 
   /** The legend pulse on edge `id`: the edges from the map up share PULSE_S, one after another. */

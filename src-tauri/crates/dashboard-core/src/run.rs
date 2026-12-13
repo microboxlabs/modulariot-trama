@@ -56,6 +56,15 @@ pub struct QueryResult {
     pub rows: Vec<Map<String, Value>>,
 }
 
+/// Rows another engine read, held to the row, byte and column limits of a SQL run.
+pub fn rows_within(rows: Vec<Map<String, Value>>, limits: &RunLimits) -> Result<QueryResult> {
+    let (mut out, mut bytes) = (Vec::new(), 0usize);
+    for row in rows {
+        crate::sql::push_row(&mut out, &mut bytes, row, limits)?;
+    }
+    validate_rows_from(Value::Array(out), limits, "The statement")
+}
+
 fn upstream(message: &str, status: Option<u16>) -> Error {
     let e = Error::new(ErrorKind::Upstream, message).at(Stage::Http);
     match status {

@@ -342,6 +342,17 @@
       "operation": "HTTP_GET"
     },
     {
+      "id": "PROJECT",
+      "label": "Datos del proyecto",
+      "available": true,
+      "builtin": true,
+      "fields": [],
+      "credentials": [],
+      "credentialRequired": false,
+      "test": "none",
+      "operation": "SQL"
+    },
+    {
       "id": "SQLSERVER",
       "label": "Microsoft SQL Server",
       "available": false,

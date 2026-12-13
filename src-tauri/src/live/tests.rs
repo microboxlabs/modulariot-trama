@@ -20,7 +20,7 @@ struct Direct(Arc<Dashboard>);
 impl Source for Direct {
     fn run(&self, query: &Query, board: &BoardRef, limits: dashboard_core::RunLimits) -> RunFuture {
         let (d, q, b) = (self.0.clone(), query.clone(), board.clone());
-        Box::pin(async move { run_on(&d, &q, &b, limits).await })
+        Box::pin(async move { run_on(&d, &q, &b, limits, None).await })
     }
 
     fn concurrency(&self, connection_id: &str) -> usize {
@@ -57,7 +57,7 @@ impl Collect {
     }
 }
 
-fn temp(name: &str) -> PathBuf {
+pub(crate) fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("trama-live-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -82,12 +82,12 @@ fn rows(u: &Update) -> usize {
     u.reading.as_ref().map_or(0, |r| r.rows.len())
 }
 
-fn store(dir: &Path) -> Arc<Dashboard> {
+pub(crate) fn store(dir: &Path) -> Arc<Dashboard> {
     std::fs::create_dir_all(dir.join("store")).unwrap();
     Arc::new(Dashboard { local: Local::for_test(dir.join("store"), "k".repeat(44)), ..Default::default() })
 }
 
-fn connection(state: &Dashboard, kind: &str, settings: Value, credential: CredentialChange) -> String {
+pub(crate) fn connection(state: &Dashboard, kind: &str, settings: Value, credential: CredentialChange) -> String {
     let client = state.client("local").unwrap();
     let input = SaveInput {
         id: None,
@@ -228,7 +228,7 @@ async fn sqlite_query_streams_caches_and_keeps_data_when_it_fails() {
 fn cache_stays_within_its_limits() {
     let dir = temp("cache");
     let cache = Cache::new(dir.clone(), 1 << 20, 3);
-    let reading = |n: usize| trama_board::live::Reading { columns: vec!["v".into()], rows: (0..n).map(|i| json!({ "v": i }).as_object().unwrap().clone()).collect(), at: trama_board::live::now(), row_count: n, truncated: false };
+    let reading = |n: usize| trama_board::live::Reading { columns: vec!["v".into()], rows: (0..n).map(|i| json!({ "v": i }).as_object().unwrap().clone()).collect(), at: trama_board::live::now(), row_count: n, truncated: false, quality: None };
     for i in 0..5 {
         cache.write(&format!("key-{i}"), &reading(i + 1)).unwrap();
         std::thread::sleep(Duration::from_millis(20));
@@ -240,17 +240,17 @@ fn cache_stays_within_its_limits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn tool(name: &str) -> Option<PathBuf> {
+pub(crate) fn tool(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
 }
 
-struct Cluster {
+pub(crate) struct Cluster {
     dir: PathBuf,
-    port: u16,
+    pub port: u16,
 }
 
 impl Cluster {
-    fn start(dir: &Path) -> Self {
+    pub fn start(dir: &Path) -> Self {
         let data = dir.join("pg");
         let ok = std::process::Command::new(tool("initdb").unwrap())
             .args(["-D", data.to_str().unwrap(), "-U", "trama_test", "--auth=trust", "-E", "UTF8", "--no-instructions"])
@@ -271,7 +271,7 @@ impl Cluster {
         assert!(std::process::Command::new(tool("pg_ctl").unwrap()).args(all).stdout(std::process::Stdio::null()).status().unwrap().success());
     }
 
-    fn sql(&self, statement: &str) {
+    pub fn sql(&self, statement: &str) {
         self.sql_on("postgres", statement);
     }
 
@@ -283,7 +283,7 @@ impl Cluster {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
-    fn value(&self, statement: &str) -> String {
+    pub fn value(&self, statement: &str) -> String {
         let out = std::process::Command::new(tool("psql").unwrap())
             .args(["-h", "127.0.0.1", "-p", &self.port.to_string(), "-U", "trama_test", "-d", "postgres", "-tAq", "-c", statement])
             .output()
@@ -312,7 +312,7 @@ fn number(v: &Value) -> f64 {
     v.as_str().and_then(|s| s.parse().ok()).unwrap_or(f64::NAN)
 }
 
-fn live_pg() -> bool {
+pub(crate) fn live_pg() -> bool {
     let on = std::env::var("TRAMA_TEST_LIVE_PG").as_deref() == Ok("1") && ["initdb", "pg_ctl", "psql"].iter().all(|t| tool(t).is_some());
     if !on {
         eprintln!("skipped: set TRAMA_TEST_LIVE_PG=1 with initdb, pg_ctl and psql on PATH");
@@ -441,7 +441,7 @@ impl Source for ScriptedSource {
                 e.stage = Some(dashboard_core::Stage::Timeout);
                 return Err(e);
             }
-            Ok(trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": text }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false })
+            Ok(trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": text }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false, quality: None })
         })
     }
 
@@ -499,7 +499,7 @@ async fn a_busy_store_queues_the_run_without_counting_a_failure() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_or_failed_run_keeps_the_cached_rows() {
     let dir = temp("slowcache");
-    let reading = trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "antes" }).as_object().unwrap().clone()], at: "2026-11-29T08:00:00.000Z".into(), row_count: 1, truncated: false };
+    let reading = trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "antes" }).as_object().unwrap().clone()], at: "2026-11-29T08:00:00.000Z".into(), row_count: 1, truncated: false, quality: None };
     Cache::new(dir.join("cache"), 1 << 20, 10).write("k1", &reading).unwrap();
     let (_, sink, poller) = scripted(&dir);
     let first = poller.watch(watch_query("k1", &sql("c", "timeout 600"), true, false)).unwrap();
@@ -618,7 +618,7 @@ async fn a_query_runs_with_its_own_time_limit_and_takes_a_reading_from_the_edito
     assert!(limits.contains(&Duration::from_secs(120)), "a run after the edit uses the clamped limit: {limits:?}");
     assert!(limits.iter().all(|l| *l <= Duration::from_secs(120)));
 
-    let reading = trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "editor" }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false };
+    let reading = trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": "editor" }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false, quality: None };
     let mark = sink.len();
     poller.seed("k1", reading.clone());
     let seeded = sink.until(mark, "the editor's rows", |u| u.reading.as_ref().is_some_and(|r| r.rows[0]["v"] == "editor")).await;
@@ -776,7 +776,7 @@ impl Source for OrgSource {
     fn run(&self, query: &Query, _: &BoardRef, _: dashboard_core::RunLimits) -> RunFuture {
         let scope = query.scope.clone();
         Box::pin(async move {
-            Ok(trama_board::live::Reading { columns: vec!["org".into()], rows: vec![json!({ "org": scope }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false })
+            Ok(trama_board::live::Reading { columns: vec!["org".into()], rows: vec![json!({ "org": scope }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false, quality: None })
         })
     }
 
@@ -809,7 +809,7 @@ async fn organisation_queries_run_read_and_cache_only_under_the_active_organisat
 
     *source.0.lock().unwrap() = Some("sur".into());
     assert!(poller.read(&key("norte")).is_none(), "norte's rows are not read while sur is active");
-    poller.seed(&key("norte"), trama_board::live::Reading { columns: vec![], rows: vec![], at: trama_board::live::now(), row_count: 0, truncated: false });
+    poller.seed(&key("norte"), trama_board::live::Reading { columns: vec![], rows: vec![], at: trama_board::live::now(), row_count: 0, truncated: false, quality: None });
     let other = Poller::new(tokio::runtime::Handle::current(), source.clone(), sink.clone(), cache(), 1);
     assert!(other.read(&key("norte")).is_none());
     *source.0.lock().unwrap() = Some("norte".into());

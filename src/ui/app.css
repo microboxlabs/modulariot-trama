@@ -951,7 +951,7 @@ kbd {
 .app[data-fullscreen="true"] { grid-template-columns: 0 minmax(0, 1fr); grid-template-rows: 0 minmax(0, 1fr); }
 .app[data-fullscreen="true"] .side { width: 0; visibility: hidden; overflow: hidden; box-shadow: none; }
 .app[data-fullscreen="true"] .window-bar { visibility: hidden; overflow: hidden; padding: 0; }
-.app[data-fullscreen="true"] .stage > :is(.title, .zoom) { display: none; }
+.app[data-fullscreen="true"] .stage > :is(.title, .title-bar, .zoom) { display: none; }
 
 .fullscreen-control {
   position: absolute; top: 12px; right: 12px; z-index: 30;

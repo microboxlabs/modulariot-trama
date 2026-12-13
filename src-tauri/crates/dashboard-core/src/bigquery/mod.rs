@@ -11,6 +11,7 @@ pub(crate) use auth::{grant, key_version, ServiceAccount};
 
 use crate::audit::redact;
 use crate::error::{Error, ErrorKind, Result, Stage};
+use crate::export::{self, ColumnKind, Ndjson};
 use crate::operations::ParameterType;
 use crate::run::{limit, timed_out, transport_stage, validate_rows_from, QueryResult, RunLimits};
 use crate::sql::{push_row, Catalog, CatalogRow};
@@ -32,6 +33,9 @@ const MAX_POLL: Duration = Duration::from_secs(10);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_DATASETS: usize = 50;
 const CATALOG_BYTES: usize = 32 * 1024 * 1024;
+/// Rows of one page of an export, and the bytes its rows may take (its answer may take `ANSWER_FACTOR` times that).
+const EXPORT_PAGE: usize = 10_000;
+const EXPORT_PAGE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Where the API and the token service are. Fixed in production; tests point them at a fake server.
 #[derive(Clone, Debug)]
@@ -237,6 +241,32 @@ impl Collected {
     }
 }
 
+/// A job an export started; dropped while armed, it asks BigQuery to cancel the job.
+struct Pending {
+    http: Client,
+    url: Url,
+    location: Option<String>,
+    token: String,
+    armed: bool,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let mut url = self.url.clone();
+        if let Some(l) = &self.location {
+            url.query_pairs_mut().append_pair("location", l);
+        }
+        let request = self.http.post(url).bearer_auth(&self.token).timeout(CANCEL_TIMEOUT);
+        runtime.spawn(async move {
+            let _ = request.send().await;
+        });
+    }
+}
+
 fn complete(page: &Value) -> bool {
     page.get("jobComplete").and_then(Value::as_bool) == Some(true)
 }
@@ -313,8 +343,8 @@ impl BigQuery {
         Ok(out.rows)
     }
 
-    /// jobs.query with `config`, then its rows; the job is cancelled when the deadline passes.
-    async fn query(&self, cx: &Ctx<'_>, t: &Target, mut config: serde_json::Map<String, Value>) -> Result<Vec<Value>> {
+    /// jobs.query with `config`: its first answer and its job.
+    async fn start(&self, cx: &Ctx<'_>, t: &Target, mut config: serde_json::Map<String, Value>) -> Result<(Value, Option<Job>)> {
         let wait = u64::try_from(cx.remaining().min(MAX_POLL).as_millis()).unwrap_or(0);
         config.insert("timeoutMs".into(), wait.into());
         config.insert("maxResults".into(), (cx.max_rows + 1).into());
@@ -322,6 +352,12 @@ impl BigQuery {
         config.insert("formatOptions".into(), json!({ "useInt64Timestamp": true }));
         let first = call(cx, Method::POST, self.url(&[&t.project, "queries"])?, Some(&Value::Object(config))).await?;
         let job = Job::of(&first);
+        Ok((first, job))
+    }
+
+    /// jobs.query with `config`, then its rows; the job is cancelled when the deadline passes.
+    async fn query(&self, cx: &Ctx<'_>, t: &Target, config: serde_json::Map<String, Value>) -> Result<Vec<Value>> {
+        let (first, job) = self.start(cx, t, config).await?;
         let result = self.finish(cx, t, job.as_ref(), first).await;
         if let (Some(job), Err(e)) = (&job, &result) {
             if e.stage == Some(Stage::Timeout) {
@@ -337,6 +373,43 @@ impl BigQuery {
         self.admit(&cx, t, st).await?;
         let rows = self.query(&cx, t, query_config(t, &st.text, &st.params)).await?;
         validate_rows_from(Value::Array(rows), limits, "The statement")
+    }
+
+    /// Exports `st` page by page to `out` until it is full, after the dry run admitted it. The job
+    /// is cancelled when the deadline passes or the export is dropped before it ends.
+    pub(crate) async fn export(&self, http: &Client, t: &Target, st: &Named, out: &mut Ndjson, timeout: Duration) -> Result<(Vec<(String, ColumnKind)>, bool)> {
+        let cx = Ctx { max_rows: EXPORT_PAGE - 1, max_bytes: EXPORT_PAGE_BYTES, statement: Some(&st.text), ..Ctx::new(http, t, timeout) };
+        self.admit(&cx, t, st).await?;
+        let (mut page, job) = self.start(&cx, t, query_config(t, &st.text, &st.params)).await?;
+        let mut pending = job.as_ref().and_then(|j| self.url(&[&t.project, "jobs", &j.id, "cancel"]).ok()).map(|url| Pending { http: http.clone(), url, location: job.as_ref().and_then(|j| j.location.clone()), token: t.token.clone(), armed: true });
+        let result: Result<(Vec<(String, ColumnKind)>, bool)> = async {
+            while !complete(&page) {
+                let job = job.as_ref().ok_or_else(|| upstream("BigQuery answered without a job to wait for"))?;
+                page = self.results(&cx, t, job, None).await?;
+            }
+            let fields = page.pointer("/schema/fields").and_then(Value::as_array).cloned().unwrap_or_default();
+            let columns = values::columns(&fields);
+            export::unique(&columns)?;
+            loop {
+                for raw in page.get("rows").and_then(Value::as_array).into_iter().flatten() {
+                    if out.full() {
+                        return Ok((columns, true));
+                    }
+                    let mut row = values::row(&fields, raw)?;
+                    let typed = columns.iter().map(|(n, k)| (n.clone(), export::cell(*k, row.remove(n).unwrap_or(Value::Null)))).collect();
+                    out.write(&typed)?;
+                }
+                let Some(token) = page.get("pageToken").and_then(Value::as_str).map(str::to_string) else { return Ok((columns, false)) };
+                let job = job.as_ref().ok_or_else(|| upstream("BigQuery answered without a job to read"))?;
+                page = self.results(&cx, t, job, Some(&token)).await?;
+            }
+        }
+        .await;
+        let timed_out = matches!(&result, Err(e) if e.stage == Some(Stage::Timeout));
+        if let Some(p) = pending.as_mut().filter(|_| !timed_out) {
+            p.armed = false;
+        }
+        result
     }
 
     /// The dataset exists and is readable, and a dry run of `SELECT 1` passes.

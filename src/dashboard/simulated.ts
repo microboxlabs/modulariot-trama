@@ -19,8 +19,9 @@ import type {
 } from "./server";
 import { platformApiBase, PLATFORM_CONNECTION_ID } from "../platform/config";
 import { platformAnswer, resolvePath, shape } from "./simulatedPlatform";
-import { DEFAULT_TIMEOUT_S, MAX_PAGES } from "../board/document";
+import { DEFAULT_TIMEOUT_S, MAX_PAGES, PROJECT_SCOPED } from "../board/document";
 import { seed } from "../live/seed";
+import { simulatedProjectQuery } from "../prep/simulated";
 import { VIEW_GENERATORS, VIEW_OPERATIONS, VIEW_SCHEMA, VIEW_TABLES } from "./simulatedViews";
 
 const SECRET_KEYS = ["password", "token", "value", "clientSecret", "privateKey", "passphrase"];
@@ -179,6 +180,26 @@ function simSession(): string | null {
   }
 }
 
+function firstRows<T extends Parameters<typeof seed>[1]>(all: T, limit: number | undefined, liveKey: string | undefined) {
+  if (liveKey) seed(liveKey, all);
+  const max = limit ?? 50;
+  return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+}
+
+/** Waits as long as the statement's `pg_sleep(n)`, up to `timeout` seconds, and fails like a timeout past it. */
+async function sleepLike(query: QueryInput, timeout: number) {
+  const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(executableSql(query.statement ?? ""))?.[1] ?? 0);
+  if (sleep) await new Promise((r) => setTimeout(r, Math.min(sleep, timeout) * 1000));
+  if (sleep > timeout) {
+    throw Object.assign(new Error(`The statement did not finish within ${timeout} seconds`), { kind: "limit", stage: "timeout", engineCode: "57014" });
+  }
+}
+
+function checkDeclared(query: QueryInput, parameters: Record<string, unknown>) {
+  const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
+  if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
+}
+
 /** `platform`: the ModularIoT API base, or null for a build without a platform. */
 export function simulatedServer({ fixtures = false, platform = platformApiBase() }: { fixtures?: boolean; platform?: string | null } = {}): SimulatedServer {
   const rows = new Map<string, Connection>();
@@ -197,6 +218,10 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
     const target = s.organization ? `${platform}/api/v1/orgs/${s.organization}` : platform;
     return { id: PLATFORM_CONNECTION_ID, name: "ModularIoT", type: "MODULARIOT", isActive: true, target, updatedAt: new Date().toISOString(), credential: null, status: s.state === "signed_in" ? platformHealth.state : "missing_credential", health: { ...platformHealth }, origin: "local", session: s };
   };
+  /** The browser build has no data engine: the project connection answers with invented rows from the tables the simulated runs published. */
+  const projectConnection = (): Connection => ({ id: PROJECT_SCOPED, name: "Datos del proyecto", type: "PROJECT", isActive: true, target: "", updatedAt: new Date().toISOString(), credential: null, status: "untested", health: { state: "untested", useCount: 0 }, origin: "local" });
+  const ENGINE_MISSING = "Falta el motor de datos. Instálalo desde una fuente de la pizarra para leer las tablas del proyecto.";
+  const engineMissing = () => Object.assign(new Error(ENGINE_MISSING), { kind: "unsupported", stage: "config", code: "engine_missing" });
   const runPlatform = (query: Parameters<SimulatedServer["runQuery"]>[1], parameters: Record<string, unknown>) => {
     if (!platform) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
     if (query.kind !== "HTTP_GET") throw Object.assign(new Error("A ModularIoT connection runs HTTP_GET queries"), { kind: "unsupported" });
@@ -431,13 +456,14 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
     },
     async listConnections() {
       const mine = platformConnection();
-      return [...rows.values()].map(refresh).concat(mine ? [mine] : []).sort((a, b) => a.name.localeCompare(b.name));
+      return [projectConnection(), ...[...rows.values()].map(refresh).concat(mine ? [mine] : []).sort((a, b) => a.name.localeCompare(b.name))];
     },
     async setPlatformSession(next) {
       session = next;
     },
     async saveConnection(d) {
       if (d.type === "MODULARIOT" || d.id === PLATFORM_CONNECTION_ID) throw new Error("The ModularIoT connection is part of Trama and is not created");
+      if (d.type === "PROJECT" || d.id === PROJECT_SCOPED) throw new Error("The project connection is part of Trama and is not created");
       if (d.type === "POSTGREST" && !/^https:\/\//.test(d.target ?? "")) throw new Error("A PostgREST datasource target must use https");
       const old = d.id ? rows.get(d.id) : undefined;
       const id = old?.id ?? `sim-${++n}`;
@@ -469,10 +495,12 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
       return row;
     },
     async deleteConnection(id) {
+      if (id === PROJECT_SCOPED) throw new Error("The project connection is part of Trama and is not deleted");
       rows.delete(id);
       for (const [k, o] of ops) if (o.connectionId === id) ops.delete(k);
     },
     async testConnection(id) {
+      if (id === PROJECT_SCOPED) return { testable: true, success: false, stage: "config", code: "engine_missing", message: ENGINE_MISSING, testedAt: new Date().toISOString() };
       const row = rows.get(id);
       if (!row) throw new Error("Datasource not found");
       await new Promise((r) => setTimeout(r, 600));
@@ -544,37 +572,31 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
       return run(connectionId, op, parameters, limit);
     },
     async connectionSchema(connectionId) {
+      if (connectionId === PROJECT_SCOPED) throw engineMissing();
       const conn = rows.get(connectionId);
       if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
       if (typeOf(conn.type).operation !== "SQL") throw Object.assign(new Error("Only SQL connections have a schema"), { kind: "unsupported" });
       return SIM_SCHEMA;
     },
     async runQuery(connectionId, query, parameters, limit, options) {
+      if (connectionId === PROJECT_SCOPED) {
+        const all = simulatedProjectQuery(query.statement ?? "", 5000);
+        return firstRows(all, limit, options?.liveKey);
+      }
       if (connectionId === PLATFORM_CONNECTION_ID) {
-        const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
-        if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
+        checkDeclared(query, parameters);
         const all = runPlatform(query, parameters);
-        if (options?.liveKey) seed(options.liveKey, all);
-        const max = limit ?? 50;
-        return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+        return firstRows(all, limit, options?.liveKey);
       }
       const conn = rows.get(connectionId);
       if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
       if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);
       if (!(query.kind === "SQL" ? query.statement : query.path)?.trim()) throw new Error("The query has no text");
-      const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
-      if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
-      const timeout = options?.timeoutSeconds ?? DEFAULT_TIMEOUT_S;
-      const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(executableSql(query.statement ?? ""))?.[1] ?? 0);
-      if (sleep) await new Promise((r) => setTimeout(r, Math.min(sleep, timeout) * 1000));
-      if (sleep > timeout) {
-        throw Object.assign(new Error(`The statement did not finish within ${timeout} seconds`), { kind: "limit", stage: "timeout", engineCode: "57014" });
-      }
+      checkDeclared(query, parameters);
+      await sleepLike(query, options?.timeoutSeconds ?? DEFAULT_TIMEOUT_S);
       const op = { name: query.title ?? "Consulta de pizarra", ...query };
       const all = run(connectionId, op, parameters, 5000);
-      if (options?.liveKey) seed(options.liveKey, all);
-      const max = limit ?? 50;
-      return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+      return firstRows(all, limit, options?.liveKey);
     },
   };
 }

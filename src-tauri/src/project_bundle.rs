@@ -19,7 +19,9 @@ const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 8192;
 const MAX_ENTRIES: usize = 50_000;
 const MAX_DEPTH: usize = 64;
-const ROOTS: [&str; 5] = [BOARDS, WORK, attachments::DIR, "AGENTS.md", "CLAUDE.md"];
+/// Prepared data of the project; its engine scratch folder `.tmp` stays behind.
+const DATA: &str = trama_prep::layout::DATOS;
+const ROOTS: [&str; 6] = [BOARDS, WORK, attachments::DIR, DATA, "AGENTS.md", "CLAUDE.md"];
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -256,6 +258,11 @@ fn allowed_entry(path: &Path, directory: bool) -> bool {
             _ => false,
         },
         Some(WORK | attachments::DIR) => directory || parts.next().is_some(),
+        Some(DATA) => match parts.next().and_then(OsStr::to_str) {
+            None => directory,
+            Some(".tmp") => false,
+            Some(_) => true,
+        },
         Some("AGENTS.md" | "CLAUDE.md") => !directory && parts.next().is_none(),
         _ => false,
     }
@@ -391,6 +398,8 @@ mod tests {
             "trabajo/informes",
             "adjuntos/noviembre",
             "trabajo/vacía",
+            "datos/tablas/viajes",
+            "datos/.tmp/e1-0",
         ] {
             fs::create_dir_all(source.join(dir)).unwrap();
         }
@@ -409,6 +418,7 @@ mod tests {
             ),
             ("trabajo/informes/avance.txt", b"avance".to_vec()),
             ("adjuntos/noviembre/imagen.bin", vec![0, 128, 255]),
+            ("datos/tablas/viajes/datos.parquet", b"PAR1datos".to_vec()),
             ("AGENTS.md", b"# Notas del proyecto".to_vec()),
             ("CLAUDE.md", b"# Material del proyecto".to_vec()),
         ];
@@ -416,6 +426,7 @@ mod tests {
             fs::write(source.join(name), bytes).unwrap();
         }
         fs::write(source.join(".env"), b"user-local").unwrap();
+        fs::write(source.join("datos/.tmp/e1-0/scratch.bin"), b"scratch").unwrap();
         fs::write(source.join("pizarras/b_1/notas.txt"), b"fuera del formato").unwrap();
 
         let bundle = test.path().join("Copia.tramaz");
@@ -436,6 +447,7 @@ mod tests {
         }
         assert!(first.path.join("trabajo/vacía").is_dir());
         assert!(!first.path.join(".env").exists());
+        assert!(!first.path.join("datos/.tmp").exists());
         assert!(!first.path.join("pizarras/b_1/notas.txt").exists());
     }
 

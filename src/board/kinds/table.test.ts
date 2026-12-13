@@ -57,6 +57,16 @@ describe("table update", () => {
     expect(m.cols.find((c) => c.name === "temp")).toMatchObject({ type: "number", decimals: 2 });
   });
 
+  it("shows a date as a date and a datetime with its time", () => {
+    const r = reading([{ equipo: "MOV0001", desde: "2026-06-15", hasta: "2026-12-14T08:30:00" }]);
+    const m = table.update(null, r, spec({ key: "desde", value: null }), 0);
+    expect(m.cols.map((c) => [c.name, c.type, c.dates])).toEqual([["equipo", "text", false], ["desde", "time", true], ["hasta", "time", false]]);
+    expect(table.summary(m, spec({ key: "desde", value: null }))).toContain("15/06/2026");
+    expect(table.summary(table.update(null, r, spec({ key: "hasta", value: null }), 0), spec({ key: "hasta", value: null }))).toContain("08:30");
+    const days = reading([{ dia: "2026-06-15" }, { dia: "2026-06-16" }]);
+    expect(table.summary(table.update(null, days, spec({ key: "dia", value: null }), 0), spec({ key: "dia", value: null }))).toContain("16/06/2026");
+  });
+
   it("keeps rows by key: new rows enter, missing rows leave, changed cells are marked", () => {
     const a = table.update(null, units({ a: "1", b: "2" }), spec(), 1);
     const b = table.update(a, units({ b: "5", c: "3" }), spec(), 2);

@@ -6,7 +6,8 @@ import { desktopSessions } from "../session/session";
 import { parseIndex } from "../session/sessionIndex";
 import type { Sharing } from "../sharing/session";
 import { createStorage } from "../storage/storage";
-import { DAY_MS, type UsageExtras } from "./usage";
+import type { PrepUsage } from "../prep/types";
+import { DAY_MS, NO_PREP_USAGE, type UsageExtras } from "./usage";
 
 const MAX_PAGES = 10;
 
@@ -24,8 +25,8 @@ async function sharedCount(sharing: Sharing, boardIds: Set<string>): Promise<num
   return n;
 }
 
-/** `sessionsWithAgent`: conversations started since the last report, or in the last day. */
-export async function collectUsage(projects: readonly Project[], sharing: Sharing, since: number | null, now = Date.now()) {
+/** `sessionsWithAgent`: conversations started since the last report, or in the last day. `prepUsage`: the day's data-preparation runs. */
+export async function collectUsage(projects: readonly Project[], sharing: Sharing, prepUsage: () => Promise<PrepUsage>, since: number | null, now = Date.now()) {
   const from = since ?? now - DAY_MS;
   const perProject = await Promise.all(
     projects.map(async (p) => {
@@ -36,6 +37,7 @@ export async function collectUsage(projects: readonly Project[], sharing: Sharin
   const boards = perProject.flatMap((r) => r.docs);
   const sessions = perProject.reduce((n, r) => n + r.sessions, 0);
   const ids = new Set(boards.filter((b) => !b.archivedAt).map((b) => b.id));
-  const extras: UsageExtras = { sharedBoards: await sharedCount(sharing, ids).catch(() => 0), sessionsWithAgent: sessions };
+  const [shared, prep] = await Promise.all([sharedCount(sharing, ids).catch(() => 0), prepUsage().catch(() => NO_PREP_USAGE)]);
+  const extras: UsageExtras = { sharedBoards: shared, sessionsWithAgent: sessions, prep };
   return { boards, extras, viewKinds: KINDS.map((k) => k.id) };
 }

@@ -158,7 +158,13 @@ fn string_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, Re
 }
 
 /// `client` is the AI app's name, recorded as the user of a run.
+#[cfg(test)]
 pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str) -> Reply {
+    call_in(state, tool, args, client_name, None).await
+}
+
+/// `call`, with the folder of the project the project connection reads.
+pub async fn call_in(state: &Dashboard, tool: &str, args: &Value, client_name: &str, project: Option<std::path::PathBuf>) -> Reply {
     let empty = Map::new();
     let args = args.as_object().unwrap_or(&empty);
     let allowed: &[&str] = match tool {
@@ -179,13 +185,17 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
         return json!({ "ok": super::registry(state.platform.configured()) });
     }
     let client = match state.client(LOCAL) {
-        Ok(c) => c,
+        Ok(c) => c.in_project(project),
         Err(e) => return error("connections_unavailable", &e),
     };
     let actor = Actor::agent(client_name, None);
     let on_platform = ["connectionId", "id"].iter().any(|k| args.get(*k).and_then(Value::as_str) == Some(dashboard_core::platform::CONNECTION_ID));
     if on_platform && matches!(tool, "connection_test" | "operation_list" | "operation_save" | "operation_run" | "connection_schema") {
         return error("not_supported", "The ModularIoT connection keeps no operations and has no schema or test: use query_run with a path and add_query.");
+    }
+    let on_project = args.get("connectionId").and_then(Value::as_str) == Some(dashboard_core::project::CONNECTION_ID);
+    if on_project && matches!(tool, "operation_list" | "operation_save" | "operation_run") {
+        return error("not_supported", "The project connection keeps no operations: use query_run with a SQL statement on the project's tables and add_query.");
     }
     match tool {
         "credential_list" => match connections::credentials(&client) {
@@ -212,60 +222,8 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
             Ok(list) => json!({ "ok": { "connections": list.iter().map(view).collect::<Vec<_>>() } }),
             Err(e) => server_error(e),
         },
-        "connection_create" => {
-            let (name, kind, target, description, reference) = match (
-                string_arg(args, "name"),
-                string_arg(args, "type"),
-                string_arg(args, "target"),
-                string_arg(args, "description"),
-                string_arg(args, "credentialRef"),
-            ) {
-                (Ok(Some(n)), Ok(Some(k)), Ok(t), Ok(d), Ok(r)) => (n, k, t, d, r),
-                _ => return invalid("name and type are required strings; target, description and credentialRef are strings"),
-            };
-            if kind == "SQLITE" {
-                return invalid("SQLite connections read a file on this computer; the person adds them in Trama › Conexiones.");
-            }
-            let settings = match args.get("settings") {
-                None | Some(Value::Null) => None,
-                Some(Value::Object(m)) => Some(m.clone()),
-                Some(_) => return invalid("settings must be an object"),
-            };
-            let needs = match args.get("needsCredential") {
-                None => true,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => return invalid("needsCredential must be a boolean"),
-            };
-            let credential = match (reference, needs) {
-                (Some(r), _) => CredentialChange::Use { reference: r },
-                (None, true) => CredentialChange::Pending,
-                (None, false) => CredentialChange::None,
-            };
-            let input = SaveInput { id: None, name, kind, description, is_active: true, target, settings, credential };
-            match connections::save(&client, &state.local.guard(), input, &actor) {
-                Ok(c) => {
-                    let mut ok = json!({ "connection": view(&c) });
-                    if c.status == "missing_credential" {
-                        ok["next"] = ADD_SECRET.into();
-                    }
-                    json!({ "ok": ok })
-                }
-                Err(e) => server_error(e),
-            }
-        }
-        "connection_test" => {
-            let Ok(Some(id)) = string_arg(args, "id") else { return invalid("id is required") };
-            match connections::test(&client, &id, &actor).await {
-                Ok(t) => {
-                    let mut out = serde_json::to_value(&t).unwrap_or_default();
-                    if let Some(o) = out.as_object_mut() {
-                        o.remove("testable");
-                    }
-                    json!({ "ok": out })
-                }
-                Err(e) => server_error(e),
-            }
-        }
+        "connection_create" => create_connection(state, &client, args, &actor),
+        "connection_test" => test_connection(&client, args, &actor).await,
         "operation_list" => {
             let Ok(Some(connection)) = string_arg(args, "connectionId") else { return invalid("connectionId is required") };
             match client.operations(&connection) {
@@ -273,55 +231,117 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
                 Err(e) => operation_error(e),
             }
         }
-        "operation_save" => {
-            let (Ok(Some(connection)), Ok(id)) = (string_arg(args, "connectionId"), string_arg(args, "id")) else {
-                return invalid("connectionId is required; id must be a string");
-            };
-            let default_kind = match client.datasource(&connection) {
-                Ok(Some(ds)) => ds.kind.spec().operation.unwrap_or("HTTP_GET"),
-                Ok(None) => return operation_error(Error::not_found("Datasource not found")),
-                Err(e) => return operation_error(e),
-            };
-            let mut body = args.clone();
-            body.remove("connectionId");
-            body.remove("id");
-            body.entry("kind").or_insert(default_kind.into());
-            match client.save_operation(&connection, id.as_deref(), &Value::Object(body)) {
-                Ok(op) => json!({ "ok": { "operation": op } }),
-                Err(e) => operation_error(e),
-            }
-        }
-        "operation_run" => {
-            let (Ok(Some(connection)), Ok(Some(id)), Ok(board)) = (string_arg(args, "connectionId"), string_arg(args, "operationId"), string_arg(args, "boardId")) else {
-                return invalid("connectionId and operationId are required strings; boardId is a string");
-            };
-            let limit = match limit_arg(args) {
-                Ok(l) => l,
-                Err(r) => return r,
-            };
-            let parameters = args.get("parameters").cloned().unwrap_or(Value::Null);
-            let actor = Actor::agent(client_name, board);
-            match client.run_operation(&connection, &id, &parameters, &actor).await {
-                Ok(result) => json!({ "ok": super::preview(result, limit) }),
-                Err(e) => operation_error(e),
-            }
-        }
+        "operation_save" => save_operation(&client, args),
+        "operation_run" => run_operation(&client, args, client_name).await,
         "query_run" => run_query(&client, args, client_name).await,
-        "connection_schema" => {
-            let (Ok(Some(connection)), Ok(schema), Ok(table)) = (string_arg(args, "connectionId"), string_arg(args, "schema"), string_arg(args, "table")) else {
-                return invalid("connectionId is a required string; schema and table are strings");
-            };
-            let refresh = match args.get("refresh") {
-                None | Some(Value::Null) => false,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => return invalid("refresh must be a boolean"),
-            };
-            match client.schema(&connection, refresh, &actor).await {
-                Ok(s) => json!({ "ok": schema_view(&s, schema.as_deref(), table.as_deref()) }),
-                Err(e) => operation_error(e),
-            }
-        }
+        "connection_schema" => connection_schema(&client, args, &actor).await,
         _ => error("unknown_tool", tool),
+    }
+}
+
+fn create_connection(state: &Dashboard, client: &super::client::DashboardClient, args: &Map<String, Value>, actor: &Actor) -> Reply {
+    let (name, kind, target, description, reference) = match (
+        string_arg(args, "name"),
+        string_arg(args, "type"),
+        string_arg(args, "target"),
+        string_arg(args, "description"),
+        string_arg(args, "credentialRef"),
+    ) {
+        (Ok(Some(n)), Ok(Some(k)), Ok(t), Ok(d), Ok(r)) => (n, k, t, d, r),
+        _ => return invalid("name and type are required strings; target, description and credentialRef are strings"),
+    };
+    if kind == "SQLITE" {
+        return invalid("SQLite connections read a file on this computer; the person adds them in Trama › Conexiones.");
+    }
+    let settings = match args.get("settings") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(m)) => Some(m.clone()),
+        Some(_) => return invalid("settings must be an object"),
+    };
+    let needs = match args.get("needsCredential") {
+        None => true,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return invalid("needsCredential must be a boolean"),
+    };
+    let credential = match (reference, needs) {
+        (Some(r), _) => CredentialChange::Use { reference: r },
+        (None, true) => CredentialChange::Pending,
+        (None, false) => CredentialChange::None,
+    };
+    let input = SaveInput { id: None, name, kind, description, is_active: true, target, settings, credential };
+    match connections::save(client, &state.local.guard(), input, actor) {
+        Ok(c) => {
+            let mut ok = json!({ "connection": view(&c) });
+            if c.status == "missing_credential" {
+                ok["next"] = ADD_SECRET.into();
+            }
+            json!({ "ok": ok })
+        }
+        Err(e) => server_error(e),
+    }
+}
+
+async fn test_connection(client: &super::client::DashboardClient, args: &Map<String, Value>, actor: &Actor) -> Reply {
+    let Ok(Some(id)) = string_arg(args, "id") else { return invalid("id is required") };
+    match connections::test(client, &id, actor).await {
+        Ok(t) => {
+            let mut out = serde_json::to_value(&t).unwrap_or_default();
+            if let Some(o) = out.as_object_mut() {
+                o.remove("testable");
+            }
+            json!({ "ok": out })
+        }
+        Err(e) => server_error(e),
+    }
+}
+
+fn save_operation(client: &super::client::DashboardClient, args: &Map<String, Value>) -> Reply {
+    let (Ok(Some(connection)), Ok(id)) = (string_arg(args, "connectionId"), string_arg(args, "id")) else {
+        return invalid("connectionId is required; id must be a string");
+    };
+    let default_kind = match client.datasource(&connection) {
+        Ok(Some(ds)) => ds.kind.spec().operation.unwrap_or("HTTP_GET"),
+        Ok(None) => return operation_error(Error::not_found("Datasource not found")),
+        Err(e) => return operation_error(e),
+    };
+    let mut body = args.clone();
+    body.remove("connectionId");
+    body.remove("id");
+    body.entry("kind").or_insert(default_kind.into());
+    match client.save_operation(&connection, id.as_deref(), &Value::Object(body)) {
+        Ok(op) => json!({ "ok": { "operation": op } }),
+        Err(e) => operation_error(e),
+    }
+}
+
+async fn run_operation(client: &super::client::DashboardClient, args: &Map<String, Value>, client_name: &str) -> Reply {
+    let (Ok(Some(connection)), Ok(Some(id)), Ok(board)) = (string_arg(args, "connectionId"), string_arg(args, "operationId"), string_arg(args, "boardId")) else {
+        return invalid("connectionId and operationId are required strings; boardId is a string");
+    };
+    let limit = match limit_arg(args) {
+        Ok(l) => l,
+        Err(r) => return r,
+    };
+    let parameters = args.get("parameters").cloned().unwrap_or(Value::Null);
+    let actor = Actor::agent(client_name, board);
+    match client.run_operation(&connection, &id, &parameters, &actor).await {
+        Ok(result) => json!({ "ok": super::preview(result, limit) }),
+        Err(e) => operation_error(e),
+    }
+}
+
+async fn connection_schema(client: &super::client::DashboardClient, args: &Map<String, Value>, actor: &Actor) -> Reply {
+    let (Ok(Some(connection)), Ok(schema), Ok(table)) = (string_arg(args, "connectionId"), string_arg(args, "schema"), string_arg(args, "table")) else {
+        return invalid("connectionId is a required string; schema and table are strings");
+    };
+    let refresh = match args.get("refresh") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return invalid("refresh must be a boolean"),
+    };
+    match client.schema(&connection, refresh, actor).await {
+        Ok(s) => json!({ "ok": schema_view(&s, schema.as_deref(), table.as_deref()) }),
+        Err(e) => operation_error(e),
     }
 }
 
@@ -344,7 +364,11 @@ pub fn schema_view(s: &dashboard_core::Schema, schema: Option<&str>, table: Opti
             }
             tables += 1;
             columns += t.columns.len();
-            shown.push(json!({ "name": t.name, "kind": t.kind, "columns": t.columns }));
+            let mut v = json!({ "name": t.name, "kind": t.kind, "columns": t.columns });
+            if let Some(d) = &t.description {
+                v["description"] = d.clone().into();
+            }
+            shown.push(v);
         }
         if !shown.is_empty() {
             out.push(json!({ "name": ns.name, "tables": shown }));
@@ -433,7 +457,20 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
     }
     body.insert("parameters".into(), declared.into());
     let actor = Actor::agent(client_name, board);
-    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), trama_board::live::limits(timeout), &actor).await {
+    let limits = trama_board::live::limits(timeout);
+    if connection == dashboard_core::project::CONNECTION_ID {
+        return match client.run_project_query(&Value::Object(body), limits).await {
+            Ok(r) => {
+                let mut ok = serde_json::to_value(super::preview(r.result, limit)).unwrap_or_default();
+                if let Some(q) = r.quality {
+                    ok["quality"] = json!(q);
+                }
+                json!({ "ok": ok })
+            }
+            Err(e) => operation_error(e),
+        };
+    }
+    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), limits, &actor).await {
         Ok(result) => json!({ "ok": super::preview(result, limit) }),
         Err(e) => operation_error(e),
     }
@@ -449,7 +486,8 @@ mod tests {
         let table = |name: &str, n: usize| Table {
             name: name.into(),
             kind: "table".into(),
-            columns: (0..n).map(|i| Column { name: format!("c{i}"), ty: "integer".into() }).collect(),
+            columns: (0..n).map(|i| Column { name: format!("c{i}"), ty: "integer".into(), description: None }).collect(),
+            description: None,
         };
         let s = Schema {
             read_at: "2026-01-01T00:00:00Z".into(),

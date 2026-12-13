@@ -16,7 +16,7 @@ Follow this guide when the person asks a question about their data or their oper
 10. **Connection timing.** Do not mention connecting to data until the plan board is complete and the person has seen it. Ask for a connection in a later turn, after the person has answered at least one decision. Before you query an existing connection, confirm in one question that it is the system that holds the data the step needs. See Connections.
 11. **Data confidence first.** Build the data confidence board (coverage, freshness, the match rate of every join used) before you say any figure in the chat. A figure said earlier breaks this rule.
 12. **Figures.** Give every figure its method, or the industry standard that defines it when one exists, its assumptions, and what it does not allow to conclude. When no standard exists, say that the definition is the person's.
-13. **Evidence on boards.** Keep evidence and working queries on boards. Do not write working files in the person's project folder, and do not point the person to files.
+13. **Evidence on boards.** Keep evidence and working queries on boards. Do not write working files in the person's project folder, except a data file you load into a source (method `data-preparation`), and do not point the person to files.
 14. **Long queries.** When a query will take long, say so in one sentence before you run it, and reply to the person when it ends or fails.
 15. **Gaps and surprises.** When the data lacks something the method expects, keep the step, mark it as without data, and write what would be needed. When something appears that the method does not list, record it as a finding.
 16. **Session close.** Close each session with four parts, at most 60 words: one sentence with the finding in the person's words, the board that holds the evidence, one limit, and the next step. Write the same finding in the Findings note. When a finding is ready, offer to turn the board into a presentation, a web page or a report (board_reference, Exports and stories).
@@ -40,7 +40,7 @@ Follow this guide when the person asks a question about their data or their oper
 5. A `SQLITE` file is added by the person in Trama; `connection_create` refuses it. Call `connection_open` on it once it exists.
 6. Never ask for a password, token or key in the chat. If you need the user name, ask the person for it.
 7. Never read, open or point the person to files that may hold credentials (for example `.env` files, configuration files or shell history) to find a user name or password.
-8. If the source is not a Trama connection type (for example SQL Server, Oracle or a spreadsheet), say so plainly. Ask whether they have a copy or an export in a supported type (a PostgreSQL replica, a BigQuery dataset, a SQLite file) and use it if they do. Otherwise mark the steps that need it as without data, with what would be needed.
+8. If the source is not a Trama connection type (for example SQL Server or Oracle), say so plainly. Ask whether they have a copy or an export in a supported type (a PostgreSQL replica, a BigQuery dataset, a SQLite file) or a file (CSV, Excel, JSON, Parquet) and use it if they do. A file is read through a source (method `data-preparation`). Otherwise mark the steps that need it as without data, with what would be needed.
 9. While you wait for the person to type a credential, set the step's status to waiting for connection.
 
 ## Plan board
@@ -111,8 +111,10 @@ Positions, in world units:
 
 ## Methods
 
-Call `discovery_guide` with `method` set to one of these names.
+Call `discovery_guide` with `method` set to one of these names. Call `data-preparation` too, next to the method of the question, when a step of the plan needs data from files or from more than one system.
 
 | Method | Applies when |
 | --- | --- |
 | `material-flow` | The question is about goods that move between places: stock, warehouse stages, shipments, transport, delivery promise, losses, lead times or logistics cost. |
+| `financial-flow` | The question is about the money that follows goods or services: time to bill and to collect, what is delivered and not billed, amounts against the agreed tariff, margin by lane, client or service, what is owed to carriers and suppliers, or money held in stock. |
+| `data-preparation` | Never alone. A step of the plan needs data from files, from systems one query cannot join, with codes that differ between systems, or a series that must be rebuilt. |

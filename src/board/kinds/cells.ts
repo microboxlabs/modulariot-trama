@@ -1,5 +1,5 @@
-import { cellText, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
-import { dayMonth, full, hm, num, withUnit } from "./format";
+import { cellText, isDateOnly, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
+import { dateOnly, dayMonth, full, hm, num, withUnit } from "./format";
 import { decimalsIn } from "./rows";
 import type { DetailRow } from "./types";
 
@@ -41,6 +41,7 @@ function timeRow(label: string, v: unknown, o: { relative?: boolean; now: number
   const t = toTime(v);
   if (t === null) return null;
   const d = new Date(t);
+  if (isDateOnly(v)) return { label, value: o.relative ? ago(t, o.now) : dateOnly(d), title: dateOnly(d) };
   if (o.relative) return { label, value: ago(t, o.now), title: full(d) };
   const sameDay = Math.abs(o.now - t) < 86_400_000;
   return { label, value: sameDay ? hm(d) : `${dayMonth(d)} ${hm(d)}`, title: full(d) };

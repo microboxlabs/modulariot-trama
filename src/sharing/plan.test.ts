@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardDoc } from "../board/document";
 import type { Connection } from "../dashboard/server";
-import { connectionLine, firstProblem, privateHost, publishLine, publishPlan } from "./plan";
+import { connectionLine, firstProblem, privateHost, publishLine, publishPlan, withoutPrep } from "./plan";
 
 const conn = (id: string, type: Connection["type"], extra: Partial<Connection> = {}): Connection => ({
   id, name: `Conexión ${id}`, type, isActive: true, target: "", updatedAt: "", status: "active", origin: "local",
@@ -64,6 +64,25 @@ describe("publishPlan", () => {
     expect(plan.connectionIds).toEqual(["bq"]);
     expect(plan.credentialRefs).toEqual(["cred-bq"]);
     expect(connectionLine(plan.connections.find((c) => c.id === "lite")!)).toBe("Datos leídos en este equipo; se actualizan mientras Trama está abierta");
+  });
+
+  it("sends the rows of a query on the project data, like a file on this computer", () => {
+    const local = [conn("proyecto", "PROJECT", { credential: null, name: "Datos del proyecto" }), conn("bq", "BIGQUERY", { target: "acme.sales" })];
+    const plan = publishPlan(board({ q1: { connectionId: "proyecto", statement: "select * from viajes" }, q2: { connectionId: "bq" } }), local);
+    expect(plan.connectionIds).toEqual(["bq"]);
+    expect(plan.connections.find((c) => c.id === "proyecto")?.server).toBe(false);
+    expect(publishLine(plan)).toBe("Se publica con la conexión «Conexión bq» y los datos que leyó este equipo");
+  });
+
+  it("leaves the data preparation and its edges out of the published board", () => {
+    const doc = board({ q1: { connectionId: "proyecto" } });
+    doc.nodes.n_src = { id: "n_src", kind: "source", x: 0, y: 0, w: 280, h: 120, z: 4, spec: { name: "viajes_tms", title: "Viajes", origin: { type: "file" } } };
+    doc.nodes.n_tab = { id: "n_tab", kind: "table", x: 0, y: 0, w: 280, h: 120, z: 5, spec: { name: "viajes", description: "" } };
+    doc.edges = { e1: { id: "e1", from: "n_src", to: "n_tab" }, e2: { id: "e2", from: "n_tab", to: "n_q1" }, e3: { id: "e3", from: "n_q1", to: "n_q1" } };
+    const out = withoutPrep(doc);
+    expect(Object.keys(out.nodes)).toEqual(["n_q1"]);
+    expect(Object.keys(out.edges)).toEqual(["e3"]);
+    expect(Object.keys(doc.nodes)).toHaveLength(3);
   });
 
   it("follows the networks the server allows", () => {

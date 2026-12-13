@@ -20,7 +20,8 @@ export function onLogoLoad(fn: () => void): () => void {
   return () => waiting.delete(fn);
 }
 
-function logo(type: string): HTMLImageElement | null {
+/** The logo of a connection type, once it has loaded; `onLogoLoad` tells when. */
+export function connectionLogo(type: string): HTMLImageElement | null {
   const l = LOGOS[type as TypeId];
   if (!l) return null;
   const night = document.documentElement.dataset.theme === "night";
@@ -107,7 +108,7 @@ function dot(ctx: CanvasRenderingContext2D, d: QueryLook, x: number, y: number, 
 }
 
 function mark(ctx: CanvasRenderingContext2D, d: QueryLook, x: number, y: number, size: number) {
-  const img = d.connection ? logo(d.connection.type) : null;
+  const img = d.connection ? connectionLogo(d.connection.type) : null;
   if (img) {
     const s = size * (LOGOS[d.connection!.type as TypeId]?.scale ?? 1);
     ctx.drawImage(img, x + (size - s) / 2, y + (size - s) / 2, s, s);

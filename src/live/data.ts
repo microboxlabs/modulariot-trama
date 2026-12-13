@@ -8,6 +8,8 @@ export interface Reading {
   at: string;
   rowCount: number;
   truncated: boolean;
+  /** Project data only: example or sample when a table the query reads is not complete. */
+  quality?: "example" | "sample";
 }
 
 export type ColumnType = "time" | "number" | "text";
@@ -43,6 +45,21 @@ export function toTime(v: unknown): number | null {
   else return null;
   const ms = Date.parse(iso);
   return Number.isNaN(ms) ? null : ms;
+}
+
+/** A date without a time of day, as connections send a DATE column: "2026-06-15". */
+export const isDateOnly = (v: unknown): boolean => typeof v === "string" && DATE_ONLY.test(v.trim());
+
+/** True when `column` has a value and every value is a date without a time of day. */
+export function datesOnly(rows: readonly Row[], column: string): boolean {
+  let seen = false;
+  for (const row of rows) {
+    const v = row[column];
+    if (v === null || v === undefined || v === "") continue;
+    if (!isDateOnly(v)) return false;
+    seen = true;
+  }
+  return seen;
 }
 
 /** Decimal places written in a value, so "12.50" keeps two. */

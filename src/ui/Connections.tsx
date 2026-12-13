@@ -5,7 +5,7 @@ import { ago, connectionMatches, credentialMatches, SESSION_LABEL, STATUS_LABEL 
 import { motionVars } from "./onboarding/motion";
 import { ConnectionForm } from "./connections/ConnectionForm";
 import { CredentialForm, message } from "./connections/CredentialForm";
-import { ConnectionDetail, CredentialDetail, PlatformDetail } from "./connections/Details";
+import { ConnectionDetail, CredentialDetail, PlatformDetail, ProjectDetail } from "./connections/Details";
 import { Gallery, kindItems, shownItems, TYPE_ITEMS, type GalleryItem } from "./connections/Gallery";
 import { KindMark, OriginBadge, PlugIcon, SearchIcon, ServiceMark, StatusIcon } from "./connections/marks";
 import "./connections.css";
@@ -359,6 +359,7 @@ function ConnectionBody({ view, connection, credentials, nav, onSignIn }: Readon
     );
   }
   if (connection.session) return <PlatformDetail key={connection.id} connection={connection} onSignIn={onSignIn} />;
+  if (connection.type === "PROJECT") return <ProjectDetail key={connection.id} connection={connection} onChanged={reload} />;
   return (
     <ConnectionDetail
       key={connection.id}

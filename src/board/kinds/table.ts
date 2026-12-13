@@ -1,10 +1,10 @@
 import { scaleLinear } from "d3-scale";
 import { z } from "zod";
-import { cellText, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
+import { cellText, datesOnly, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { categorical, KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
 import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
-import { dayMonth, hm, num, withUnit } from "./format";
+import { dateOnly, dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
 import { actionItems, actionsSchema, formatsSchema, type ActionItem, type ColumnFormat } from "./actions";
 import { decimalsIn, keyText, missingColumn } from "./rows";
@@ -36,6 +36,8 @@ interface Col {
   name: string;
   type: ColumnType;
   decimals: number;
+  /** A time column whose values are dates without a time of day. */
+  dates: boolean;
 }
 
 interface TRow {
@@ -116,7 +118,7 @@ function columnsOf(r: Reading, s: TableSpec): Col[] {
   return names.map((name) => {
     const type = types.get(name) ?? "text";
     const decimals = name === s.value && s.decimals !== null ? s.decimals : decimalsIn(r.rows, name, 3);
-    return { name, type, decimals: type === "number" ? decimals : 0 };
+    return { name, type, decimals: type === "number" ? decimals : 0, dates: type === "time" && datesOnly(r.rows, name) };
   });
 }
 
@@ -279,6 +281,7 @@ function cellLabel(m: TableModel, s: TableSpec, row: TRow, i: number): string {
   if (c.type === "number" && typeof v === "number") return withUnit(num(v, c.decimals), c.name === s.value ? s.unit : "");
   if (c.type === "time" && typeof v === "number") {
     const d = new Date(v);
+    if (c.dates) return dateOnly(d);
     return m.longTimes.has(c.name) ? `${dayMonth(d)} ${hm(d)}` : hm(d);
   }
   return row.raw[i];

@@ -5,7 +5,10 @@ import { platformClient, type Fetcher } from "./client";
 import { createErrorMessage, createOrganization, listOrganizations, nameProblem, slugFromName, slugProblem, SLUG } from "./organization";
 import { appVersionOf, MAX_BODY_BYTES } from "./usage";
 import { hasFeature, limitOf, parsePlan, planName, readPlan } from "./plan";
-import { DAY_MS, installationId, platformOf, reportUsage, resetStart, setUsageEnabled, usageCounters, usageEnabled, type UsagePayload } from "./usage";
+import { DAY_MS, installationId, NO_PREP_USAGE, platformOf, reportUsage, resetStart, setUsageEnabled, usageCounters, usageEnabled, type UsagePayload } from "./usage";
+import { collectUsage } from "./collect";
+import { prepNode } from "../board/prep";
+import type { Sharing } from "../sharing/session";
 
 const API = "https://api.example.com";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -193,7 +196,7 @@ describe("plan", () => {
 describe("usage", () => {
   const SECRET = ["Ventas Confidenciales", "SELECT secreto FROM clientes", "conexion-privada", "db.interna.example.com", "Nota con texto privado", "Fila de datos privada"];
 
-  function board(opts: { archived?: boolean } = {}): BoardDoc {
+  function board(opts: { archived?: boolean; prep?: boolean } = {}): BoardDoc {
     const b = emptyBoard(SECRET[0]);
     b.queries.q1 = { connectionId: SECRET[2], kind: "SQL", statement: SECRET[1], parameters: [{ name: "host", type: "string", value: SECRET[3] }], refresh: { everySeconds: 45 }, title: SECRET[0] };
     b.queries.q2 = { connectionId: SECRET[2], kind: "HTTP_GET", path: "/rows", parameters: [], refresh: { everySeconds: 15 } };
@@ -202,12 +205,24 @@ describe("usage", () => {
     b.nodes.v1 = { id: "v1", kind: "live", view: { kind: "table", spec: { title: SECRET[5] } }, x: 0, y: 0, w: 1, h: 1, z: 0, spec: {} };
     b.nodes.v2 = { id: "v2", kind: "live", view: { kind: SECRET[2], spec: {} }, x: 0, y: 0, w: 1, h: 1, z: 0, spec: {} };
     b.nodes.t1 = { id: "t1", kind: "note", x: 0, y: 0, w: 1, h: 1, z: 0, spec: { text: SECRET[4] } };
+    if (opts.prep) {
+      b.queries.q3 = { connectionId: "proyecto", kind: "SQL", statement: "select * from viajes", parameters: [], refresh: { everySeconds: 60 } };
+      b.nodes.n3 = { id: "n3", kind: "query", queryId: "q3", x: 0, y: 0, w: 1, h: 1, z: 0, spec: {} };
+      b.nodes.s1 = prepNode("source", { name: "viajes_tms", title: SECRET[0], origin: { type: "file" } }, 0, 0, 1);
+      b.nodes.s1.id = "s1";
+      b.nodes.p1 = prepNode("step", { name: "viajes_limpios", title: "Limpiar", technique: "clean", says: SECRET[4], language: "sql", code: SECRET[1] }, 0, 0, 2);
+      b.nodes.p1.id = "p1";
+      b.nodes.p2 = prepNode("step", { name: "viajes_unidos", title: "Unir", technique: "join", says: "", language: "sql", code: "select 1" }, 0, 0, 3);
+      b.nodes.p2.id = "p2";
+      b.nodes.t2 = prepNode("table", { name: "viajes", description: SECRET[5] }, 0, 0, 4);
+      b.nodes.t2.id = "t2";
+    }
     if (opts.archived) b.archivedAt = "2026-01-01T00:00:00Z";
     return b;
   }
 
   const kinds = ["table", "map"];
-  const extras = { sharedBoards: 2, sessionsWithAgent: 3 };
+  const extras = { sharedBoards: 2, sessionsWithAgent: 3, prep: NO_PREP_USAGE };
 
   it("counts the boards with exactly the agreed keys", () => {
     const empty = emptyBoard("Vacía");
@@ -222,10 +237,37 @@ describe("usage", () => {
       sharedBoards: 2,
       minRefreshSeconds: 15,
       sessionsWithAgent: 3,
+      prepSources: 0,
+      prepSteps: 0,
+      prepTables: 0,
+      boardsReadingProject: 0,
+      prepRuns: 0,
+      prepRunSeconds: 0,
+      prepRowsRead: 0,
+      prepReadMb: 0,
+      prepStoredMb: 0,
       "views.table": 1,
       "views.map": 0,
     });
     expect(Object.values(counters).every((n) => Number.isInteger(n))).toBe(true);
+  });
+
+  it("counts prep nodes and boards reading the project on boards that are not archived, and the day's runs", () => {
+    const runs = { runs: 3, seconds: 41.7, rowsRead: 18_486, bytesRead: 824_690, bytesStored: 5e12 };
+    const c = usageCounters([board({ prep: true }), board({ prep: true, archived: true }), board()], { ...extras, prep: runs }, kinds);
+    expect(c).toMatchObject({ prepSources: 1, prepSteps: 2, prepTables: 1, boardsReadingProject: 1, prepRuns: 3, prepRunSeconds: 41, prepRowsRead: 18_486, prepReadMb: 1, prepStoredMb: 5_000_000 });
+    expect(usageCounters([], { ...extras, prep: { ...runs, bytesRead: 1_000_000, bytesStored: 1_000_001 } }, kinds)).toMatchObject({ prepReadMb: 1, prepStoredMb: 2 });
+    expect(c.boardsWithQueries).toBe(2);
+    expect(Object.values(c).every((n) => Number.isInteger(n) && n >= 0)).toBe(true);
+  });
+
+  it("reports without the day's runs when the command fails", async () => {
+    const sharing = { api: null, get: () => ({ status: "idle" }) } as unknown as Sharing;
+    const ok = await collectUsage([], sharing, async () => ({ runs: 2, seconds: 5, rowsRead: 10, bytesRead: 20, bytesStored: 30 }), null);
+    expect(ok.extras.prep).toEqual({ runs: 2, seconds: 5, rowsRead: 10, bytesRead: 20, bytesStored: 30 });
+    const failed = await collectUsage([], sharing, () => Promise.reject(new Error("unknown command prep_usage")), null);
+    expect(failed.extras.prep).toEqual(NO_PREP_USAGE);
+    expect(usageCounters(failed.boards, failed.extras, kinds).prepRuns).toBe(0);
   });
 
   it("sends nothing but counts: no title, query, connection, host or row text", async () => {
@@ -290,7 +332,7 @@ describe("usage", () => {
     const { client, calls } = fakeApi(() => new Response(null, { status: 204 }));
     const many = Array.from({ length: 40 }, (_, i) => `kind${i}`);
     const kinds = ["table", "9bad", "con espacio", "x".repeat(33), ...many];
-    const huge = { sharedBoards: 5e12, sessionsWithAgent: -3 };
+    const huge = { sharedBoards: 5e12, sessionsWithAgent: -3, prep: { ...NO_PREP_USAGE, seconds: Number.NaN } };
     expect(await reportUsage({ store, client, organization: "norte", user: "u", appVersion: "0.2.0-beta.1+build.7 (dev)", platform: "windows", collect: async () => ({ boards: [board()], extras: huge, viewKinds: kinds }) })).toBe(true);
     const sent = String(calls[0].init.body);
     expect(new TextEncoder().encode(sent).length).toBeLessThanOrEqual(MAX_BODY_BYTES);

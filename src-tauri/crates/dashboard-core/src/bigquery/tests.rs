@@ -503,6 +503,53 @@ async fn live_bigquery_answers_what_the_fake_answers() {
     assert_eq!(e.stage, Some(Stage::Query));
 }
 
+fn ndjson(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exports_every_page_typed_and_stops_at_the_row_limit() {
+    use crate::export::{ColumnKind as K, ExportLimits};
+    let (s, log, _) = store().await;
+    let id = connection(&s, bearer(), "acme-project.sales");
+    let dir = std::env::temp_dir().join(format!("trama-bq-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("out.ndjson");
+    let export = |statement: &str, max_rows: u64| {
+        let q = json!({ "kind": "SQL", "statement": statement });
+        let (target, s, id) = (target.clone(), &s, &id);
+        async move { s.export_query(T, id, &q, &json!({}), &target, ExportLimits { max_rows, ..Default::default() }, &me()).await }
+    };
+
+    let typed = export("SELECT values", 100).await.unwrap();
+    let kinds: Vec<(&str, K)> = typed.columns.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+    assert_eq!(
+        kinds,
+        [("n", K::Integer), ("big", K::Integer), ("f", K::Number), ("b", K::Boolean), ("d", K::Number), ("day", K::Date), ("at", K::Datetime), ("s", K::Text), ("missing", K::Text), ("tags", K::Text), ("unit.id", K::Text), ("unit.speed", K::Number), ("unit.pos", K::Text), ("stops", K::Text)]
+    );
+    assert_eq!((typed.rows, typed.cut), (1, false));
+    assert_eq!(
+        ndjson(&target)[0],
+        json!({ "n": 42, "big": 9_007_199_254_740_993_i64, "f": 1.5, "b": true, "d": 12.3, "day": "2026-01-02", "at": "2026-01-02 03:04:05.123456", "s": "hola", "missing": null, "tags": "[\"a\",\"b\"]", "unit.id": "U-1", "unit.speed": 61.5, "unit.pos": "{\"lat\":-33.4}", "stops": "[{\"n\":1}]" })
+    );
+
+    let all = export("SELECT paged", 100).await.unwrap();
+    assert_eq!((all.rows, all.cut), (3, false));
+    assert_eq!(ndjson(&target), [json!({ "v": 1 }), json!({ "v": 2 }), json!({ "v": 3 })]);
+    let first = log.lock().unwrap().iter().find(|r| r.sql() == "SELECT paged" && r.path.ends_with("/queries")).unwrap().json();
+    assert_eq!(first["maxResults"], json!(10_000));
+    let cut = export("SELECT paged", 2).await.unwrap();
+    assert_eq!((cut.rows, cut.cut), (2, true));
+    assert_eq!(ndjson(&target).len(), 2);
+    assert_eq!(count(&log, |r| r.path.ends_with("/cancel")), 0);
+
+    let dropped = tokio::time::timeout(Duration::from_millis(300), export("SELECT slow", 100)).await;
+    assert!(dropped.is_err());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(count(&log, |r| r.path.ends_with("/jobs/slow/cancel")), 1, "a dropped export cancels its job");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_token_is_cached_for_the_key_that_got_it() {
     let version = super::key_version(EMAIL, "key-a");

@@ -29,6 +29,7 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
 | `BIGQUERY` | `target`, `maxBytesBilledGb` | `SERVICE_ACCOUNT`, `BEARER` (required) | token, read the dataset, dry run of `SELECT 1` | `SQL`. See BigQuery request. |
 | `MODULARIOT` | none | none | none | `HTTP_GET`. `builtin`: part of the app, never created or stored. See ModularIoT. |
+| `PROJECT` | none | none | none | `SQL`. `builtin`, id `proyecto`: the tables the open project published, run by the app's data engine with the same row, byte and time limits. |
 | `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
 
 A type may set `minRefreshSeconds`, the shortest refresh interval of a board query on it: `BIGQUERY` 300. The poller raises a shorter interval to it.

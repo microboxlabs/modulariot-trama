@@ -10,6 +10,7 @@ mod live;
 mod menu;
 mod platform_http;
 pub mod mcp;
+mod prep;
 mod prefs;
 mod project_bundle;
 mod projects;
@@ -52,7 +53,13 @@ pub fn run() {
             }
             app.manage(sessions::Sessions::default());
             app.manage(attachments::Attachments::default());
-            app.manage(dashboard::Dashboard::default());
+            let handle = app.handle().clone();
+            let queries = prep::queries::Queries::new(move || handle.try_state::<dashboard::Dashboard>().ok_or("Trama is starting")?.client(dashboard::LOCAL));
+            let prep = prep::PrepApp::new(data.join(prep::CAPABILITIES_DIR), data.join(prep::APPROVALS_FILE), std::sync::Arc::new(queries));
+            let dashboard = dashboard::Dashboard::default();
+            let _ = dashboard.prep.set(prep.prep.clone());
+            app.manage(dashboard);
+            app.manage(prep);
             app.manage(live::Live::start(app.handle())?);
             app.manage(live::Lookups::default());
             if let Err(e) = mcp::host::start(app.handle()) {
@@ -61,8 +68,8 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                attachments::on_drop(window.app_handle(), paths);
+            if let tauri::WindowEvent::DragDrop(drag) = event {
+                attachments::on_drag_drop(window.app_handle(), drag, window.scale_factor().unwrap_or(1.0));
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -142,7 +149,19 @@ pub fn run() {
             live::live_refresh,
             live::live_read,
             live::live_lookup,
-            live::live_lookup_cancel
+            live::live_lookup_cancel,
+            prep::prep_state,
+            prep::prep_run,
+            prep::prep_cancel,
+            prep::prep_load_file,
+            prep::prep_file_profile,
+            prep::prep_rows,
+            prep::prep_profile,
+            prep::prep_tables,
+            prep::prep_approve,
+            prep::prep_usage,
+            prep::capability_status,
+            prep::capability_install
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");
@@ -150,6 +169,9 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             app.state::<sessions::Sessions>().stop_all();
             mcp::host::stop();
+            if let Some(prep) = app.try_state::<prep::PrepApp>() {
+                tauri::async_runtime::block_on(prep.stop_all(std::time::Duration::from_secs(2)));
+            }
             if let Ok(client) = app.state::<dashboard::Dashboard>().local.opened() {
                 tauri::async_runtime::block_on(async { tokio::time::timeout(std::time::Duration::from_secs(2), client.close_pools()).await.ok() });
             }

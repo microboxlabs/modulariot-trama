@@ -25,8 +25,9 @@ import {
 import { MIN_H, MIN_W } from "../board/geometry";
 import { PALETTES } from "../board/kinds/color";
 import { keysOf, KINDS, kindOf, mapSpec, parseSpec } from "../board/kinds";
-import { isExpanded, keepOneSource, queryNodeOf, setExpanded } from "../board/query";
+import { isExpanded, isFoldable, keepOneSource, queryNodeOf, setExpanded } from "../board/query";
 import { FILTER_SIZE, filterSpecOf, filterSpecSchema, type FilterSpec } from "../board/filter";
+import { boardFields, isPrepKind, isPrepNode, isSourceNode, isTableNode, NAME, parsePrepSpec, PREP_SIZE, prepName, SHEET, specFields, type PrepKind, type PrepSpec, type SourceNode } from "../board/prep";
 
 export const MAX_OPS = 200;
 export const MAX_SIZE = 4000;
@@ -45,7 +46,8 @@ export interface Problem {
   message: string;
 }
 
-type NodeFields = Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "view">> & { filter?: FilterSpec; palette?: string | null };
+type NewNode = Omit<BoardNode, "id" | "x" | "y" | "z">;
+type NodeFields = Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "view">> & { filter?: FilterSpec; palette?: string | null; prep?: PrepSpec };
 
 type Resolved =
   | { op: "add_node"; node: Omit<BoardNode, "z"> }
@@ -77,8 +79,8 @@ export interface RefreshFloor {
 const QUERY_FIELDS = ["connectionId", "statement", "path", "rows", "paging", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
 
 const FIELDS: Record<string, string[]> = {
-  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "palette", "expanded", "filter", ...STYLE_FIELDS],
-  update_node: ["op", "id", "x", "y", "w", "h", "text", "view", "palette", "expanded", "filter", ...STYLE_FIELDS],
+  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "palette", "expanded", "filter", "spec", ...STYLE_FIELDS],
+  update_node: ["op", "id", "x", "y", "w", "h", "text", "view", "palette", "expanded", "filter", "spec", ...STYLE_FIELDS],
   add_query: ["op", "ref", "kind", ...QUERY_FIELDS],
   update_query: ["op", "id", ...QUERY_FIELDS],
   remove_query: ["op", "id"],
@@ -89,7 +91,7 @@ const FIELDS: Record<string, string[]> = {
   set_palette: ["op", "palette"],
 };
 
-const NODE_KINDS = new Set(["note", "query", "live", "filter"]);
+const NODE_KINDS = new Set(["note", "query", "live", "filter", "source", "step", "table"]);
 const PARAM_TYPES = new Set(["string", "number", "boolean"]);
 const PARAM_NAME = /^[A-Za-z_]\w{0,127}$/;
 const PATH_SEGMENT = /^[\w.~-]+$/;
@@ -477,7 +479,7 @@ class Planner {
   private addNode(before: number) {
     const kind = this.raw.kind ?? "note";
     if (typeof kind !== "string" || !NODE_KINDS.has(kind)) {
-      this.fail("invalid_kind", 'kind must be "note", "query", "live" or "filter".');
+      this.fail("invalid_kind", 'kind must be "note", "query", "live", "filter", "source", "step" or "table".');
       return;
     }
     const name = this.ref();
@@ -514,26 +516,44 @@ class Planner {
     return r.data;
   }
 
-  private nodeOfKind(kind: string): Omit<BoardNode, "id" | "x" | "y" | "z"> | undefined {
+  /** Names of the planned board's prep nodes, but `except`'s. */
+  private prepNames(except?: string): Set<string> {
+    return new Set([...this.nodes.values()].filter((n) => isPrepNode(n) && n.id !== except).map(prepName));
+  }
+
+  /** The operation's `spec` over `base`: each field given replaces the current one, null removes it. */
+  private prepSpec(kind: PrepKind, base: Record<string, unknown>, self?: string): PrepSpec | undefined {
+    const given = this.raw.spec;
+    if (!isObj(given)) {
+      this.fail("invalid_spec", `spec must be an object: the ${kind} spec (see board_reference).`);
+      return undefined;
+    }
+    const next: Record<string, unknown> = { ...base, ...given };
+    for (const [k, v] of Object.entries(next)) if (v === null) delete next[k];
+    const name = next.name;
+    if (typeof name !== "string" || !NAME.test(name)) {
+      this.fail("bad_name", `spec.name must match ^[a-z][a-z0-9_]{0,62}$, such as viajes_limpios; got ${JSON.stringify(name ?? null)}.`);
+      return undefined;
+    }
+    if (this.prepNames(self).has(name)) {
+      this.fail("duplicate_name", `Another prep node of this board is named "${name}".`);
+      return undefined;
+    }
+    const r = parsePrepSpec(kind, next);
+    if ("problem" in r) {
+      this.fail("invalid_spec", `spec for ${kind}: ${r.problem}`);
+      return undefined;
+    }
+    return r.spec;
+  }
+
+  private nodeOfKind(kind: string): NewNode | undefined {
     if (kind !== "live") this.refuse(["palette"], "only live nodes have a palette.");
-    if (kind === "filter") {
-      this.refuse(["text", "queryId", "view", "expanded", ...STYLE_FIELDS], "a filter node takes rows through an edge from a query or filter node.");
-      const spec = this.filter({ conditions: [], text: "" });
-      return spec && { kind, w: this.size("w") ?? FILTER_SIZE.w, h: this.size("h") ?? FILTER_SIZE.h, spec };
-    }
-    if (kind === "note") {
-      this.refuse(["queryId", "view", "expanded", "filter"], "only for query, live and filter nodes.");
-      const t = this.text(true);
-      const style = Object.fromEntries(Object.entries(this.style()).filter(([k, v]) => DEFAULT_STYLE[k as keyof NoteStyle] !== v));
-      return { kind, w: this.size("w") ?? NOTE_W, h: this.size("h") ?? NOTE_H, spec: { text: t ?? "", ...style } };
-    }
-    if (kind === "live") {
-      this.refuse(["text", "queryId", "expanded", "filter", ...STYLE_FIELDS], "a live node shows the query node an edge connects it to.");
-      const view = this.view(undefined);
-      const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };
-      const palette = this.palette();
-      return view && { kind, w: this.size("w") ?? def.w, h: this.size("h") ?? def.h, spec: palette ? { palette } : {}, view };
-    }
+    if (isPrepKind(kind)) return this.newPrepNode(kind);
+    this.refuse(["spec"], "only source, step and table nodes take a spec.");
+    if (kind === "filter") return this.newFilterNode();
+    if (kind === "note") return this.newNoteNode();
+    if (kind === "live") return this.newLiveNode();
     this.refuse(["text", "view", "filter", ...STYLE_FIELDS], "a query node shows its query.");
     const queryId = this.query("queryId");
     if (queryId && [...this.nodes.values()].some((n) => n.kind === "query" && n.queryId === queryId)) {
@@ -546,23 +566,57 @@ class Planner {
     return queryId ? { kind, ...size, spec: { expanded }, queryId } : undefined;
   }
 
+  private newPrepNode(kind: PrepKind): NewNode | undefined {
+    this.refuse(["text", "queryId", "view", "filter", ...STYLE_FIELDS], `a ${kind} node takes its spec.`);
+    if (this.raw.spec === undefined) {
+      this.fail("missing_field", `spec is required for a ${kind} node.`);
+      return undefined;
+    }
+    const spec = this.prepSpec(kind, {});
+    const expanded = this.bool("expanded") ?? false;
+    if (!expanded) this.refuse(["w", "h"], `a folded ${kind} node has a fixed size.`);
+    const size = expanded ? { w: this.size("w") ?? SHEET.w, h: this.size("h") ?? SHEET.h } : PREP_SIZE[kind];
+    return spec && { kind, ...size, spec: { ...spec, expanded } };
+  }
+
+  private newFilterNode(): NewNode | undefined {
+    this.refuse(["text", "queryId", "view", "expanded", ...STYLE_FIELDS], "a filter node takes rows through an edge from a query or filter node.");
+    const spec = this.filter({ conditions: [], text: "" });
+    return spec && { kind: "filter", w: this.size("w") ?? FILTER_SIZE.w, h: this.size("h") ?? FILTER_SIZE.h, spec };
+  }
+
+  private newNoteNode(): NewNode {
+    this.refuse(["queryId", "view", "expanded", "filter"], "only for query, live and filter nodes.");
+    const t = this.text(true);
+    const style = Object.fromEntries(Object.entries(this.style()).filter(([k, v]) => DEFAULT_STYLE[k as keyof NoteStyle] !== v));
+    return { kind: "note", w: this.size("w") ?? NOTE_W, h: this.size("h") ?? NOTE_H, spec: { text: t ?? "", ...style } };
+  }
+
+  private newLiveNode(): NewNode | undefined {
+    this.refuse(["text", "queryId", "expanded", "filter", ...STYLE_FIELDS], "a live node shows the query node an edge connects it to.");
+    const view = this.view(undefined);
+    const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };
+    const palette = this.palette();
+    return view && { kind: "live", w: this.size("w") ?? def.w, h: this.size("h") ?? def.h, spec: palette ? { palette } : {}, view };
+  }
+
   private updateNode(before: number) {
     const id = this.node("id");
     const n = id ? this.nodes.get(id) : undefined;
     const fields = this.placement();
     if (n) this.refuseFieldsOf(n, fields);
     const expanded = this.bool("expanded");
-    if (n?.kind === "query" && !(expanded ?? isExpanded(n))) this.refuse(["w", "h"], "a folded query node has a fixed size.");
+    if (n && isFoldable(n) && !(expanded ?? isExpanded(n))) this.refuse(["w", "h"], `a folded ${n.kind} node has a fixed size.`);
     const t = this.text(false);
     const style = this.style();
     if (this.problems.length > before || !n) return;
     const styled = Object.keys(style).length > 0;
     if (!Object.keys(fields).length && t === undefined && expanded === undefined && !styled) {
-      this.fail("nothing_to_update", "Give at least one of x, y, w, h, text, view, palette, filter, expanded, background, font, size, align.");
+      this.fail("nothing_to_update", "Give at least one of x, y, w, h, text, view, palette, filter, spec, expanded, background, font, size, align.");
       return;
     }
-    const { filter, palette: _, ...rect } = fields;
-    this.nodes.set(n.id, { ...n, ...rect, ...(filter ? { spec: filter } : {}) });
+    const { filter, prep, palette: _, ...rect } = fields;
+    this.nodes.set(n.id, { ...n, ...rect, ...(filter ? { spec: filter } : {}), ...(prep ? { spec: { ...boardFields(n.spec), ...prep } } : {}) });
     this.steps.push({ op: "update_node", id: n.id, fields, text: t, expanded, ...(styled ? { style } : {}) });
   }
 
@@ -589,7 +643,9 @@ class Planner {
     }
     if (n.kind !== "filter") this.refuse(["filter"], "only filter nodes have conditions.");
     else if (this.raw.filter !== undefined) fields.filter = this.filter(filterSpecOf(n));
-    if (n.kind !== "query") this.refuse(["expanded"], "only query nodes fold.");
+    if (!isFoldable(n)) this.refuse(["expanded"], "only query, source, step and table nodes fold.");
+    if (!isPrepNode(n)) this.refuse(["spec"], "only source, step and table nodes take a spec.");
+    else if (this.raw.spec !== undefined) fields.prep = this.prepSpec(n.kind, specFields(n.spec), n.id);
     if (n.kind !== "note") this.refuse(["text", ...STYLE_FIELDS], "only notes have text and a style.");
   }
 
@@ -693,11 +749,56 @@ class Planner {
         return;
       }
     }
+    if (!this.prepEdge(this.nodes.get(from!)!, this.nodes.get(to!)!)) return;
     const edge = { id: this.newId("e"), from: from!, to: to! };
     this.edges.set(edge.id, edge);
     this.dropOtherSources(edge);
     if (name) this.refs.set(name, edge.id);
     this.steps.push({ op: "add_edge", edge });
+  }
+
+  /** The structural rules of prep nodes for a new edge `a` -> `b`; false after a problem. */
+  private prepEdge(a: BoardNode, b: BoardNode): boolean {
+    if (!isPrepNode(a) && !isPrepNode(b)) return true;
+    const fail = (code: string, message: string) => {
+      this.fail(code, message);
+      return false;
+    };
+    if (isTableNode(a) && isPrepNode(b)) return fail("table_has_output", `Table "${prepName(a)}" is the end of a preparation; boards read it through a query on the project connection.`);
+    if (isSourceNode(b) && !this.sourceTakes(a, b)) return false;
+    if (isTableNode(b) && isPrepNode(a)) {
+      const other = [...this.edges.values()].find((e) => e.to === b.id && isPrepNode(this.nodes.get(e.from)));
+      if (other) return fail("table_one_input", `Table "${prepName(b)}" already takes node ${other.from}; a table has exactly one input.`);
+    }
+    if (isPrepNode(a) && isPrepNode(b) && this.reaches(b.id, a.id)) return fail("cycle", `An edge from "${prepName(a)}" to "${prepName(b)}" would close a cycle.`);
+    return true;
+  }
+
+  private sourceTakes(a: BoardNode, b: SourceNode): boolean {
+    if (isPrepNode(a)) {
+      this.fail("source_has_input", `Source "${prepName(b)}" takes no input from prep nodes; its rows come from a file or a query node.`);
+      return false;
+    }
+    const origin = (b.spec.origin as { type?: unknown } | undefined)?.type;
+    if (a.kind === "query" && origin !== "query") {
+      this.fail("source_has_input", `Source "${prepName(b)}" reads a file; give it origin {"type": "query"} to read a query node.`);
+      return false;
+    }
+    return true;
+  }
+
+  /** True when prep edges lead from `from` to `to`. */
+  private reaches(from: string, to: string): boolean {
+    const seen = new Set<string>();
+    const stack = [from];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (id === to) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const e of this.edges.values()) if (e.from === id && isPrepNode(this.nodes.get(e.to))) stack.push(e.to);
+    }
+    return false;
   }
 
   /** Runs `keepOneSource` on the planned board: a view or filter keeps only the input of its newest edge. */
@@ -769,8 +870,9 @@ export function planPatch(
 function updateNode(draft: BoardDoc, s: Extract<Resolved, { op: "update_node" }>) {
   const n = draft.nodes[s.id];
   if (s.expanded !== undefined) setExpanded(n, s.expanded);
-  const { filter, palette, ...rect } = s.fields;
+  const { filter, prep, palette, ...rect } = s.fields;
   Object.assign(n, rect);
+  if (prep) n.spec = { ...boardFields(n.spec), ...structuredClone(prep) };
   if (palette) n.spec.palette = palette;
   else if (palette === null) delete n.spec.palette;
   if (filter) n.spec = structuredClone(filter) as unknown as Record<string, unknown>;

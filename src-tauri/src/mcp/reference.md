@@ -10,7 +10,7 @@ When the person asks a question about their data or their operation, or starts a
 2. `board_open` to show an existing board in the window before you edit it.
 3. `board_get` to read the board and its `revision`.
 4. `board_patch` in small, coherent steps (for example: one column of notes and its edges). Pass the latest `revision` as `ifMatch`. Each call returns the new `revision` and the ids it created.
-5. `board_snapshot` to look at the result: fix overlaps and unreadable notes, and check that each view draws what you meant. Pass the `region` of one view (its `x`, `y`, `w`, `h`) to read its marks and labels; the whole of a large board shows each view small.
+5. `board_snapshot` to look at the result: fix overlaps and unreadable notes, and check that each view draws what you meant. A snapshot of a whole board draws views in a compact form: a title and a summary, at most two columns of a table, or grey bars. To read a table or a chart, pass the `region` of one or a few views (their `x`, `y`, `w`, `h`).
 6. If `board_patch` fails with `revision_conflict`, the person changed the board: call `board_get` again, re-plan with the current content, and retry. Do not undo their changes.
 
 The person sees your cursor on the board: it moves to each node you read or change, and Trama plays each `board_patch` back as a short sequence. Work in small steps so they can follow. Before a larger change you may call `board_focus` with the nodes (or a region) and a short `note` in their language, for example "Reviso la serie de viajes"; it changes nothing.
@@ -21,7 +21,7 @@ Use `board_delete` only when the person asks to delete a whole board. Pass its I
 
 ## Exports and stories
 
-Exports draw what readers see: notes and views, never query or filter nodes or their edges. Files go to `exportaciones/` in the project folder; a taken name gets " (2)". Tools return the absolute path.
+Exports draw what readers see: notes and views, never query, filter, source, step or table nodes or their edges. Files go to `exportaciones/` in the project folder; a taken name gets " (2)". Tools return the absolute path.
 
 - `board_export`: an image of a board, one node or some nodes (`nodeIds`). `png` at `scale` 1, 2 or 4 (default 2) or `dpi` 150 or 300; `svg` keeps text as text. Colours follow the app's theme. Views show the rows this computer last read; for a board that is not open, `problems` says when some have none.
 - `story_get`, then `story_export`: a document of what the analysis found, as `slides`, `page` or `report`. Documents are always light. `report` writes the print-ready HTML; the person prints it to PDF from a browser, or uses Exportar > Informe PDF in Trama.
@@ -77,6 +77,7 @@ State colours (normal, aviso, critico) and the amber of the selection are the sa
 | `query` | `queryId`, `spec: { "expanded": boolean }` | Holds one query of the board. Folded 280 × 56, open 480 × 540 by default. See Live nodes. |
 | `live` | `view: { kind, spec }` | Shows the rows of the query node an edge connects it to. See Live nodes. |
 | `filter` | `spec: { "conditions": [...], "text": string }` | Lets through only the rows that pass its conditions, to the views and filters it feeds. Default 380 × 96. See Filter nodes. |
+| `source`, `step`, `table` | `spec: { "name", "title", … }` | Data preparation: files and query results, the steps that transform them, and the tables boards read. See Data preparation. |
 
 ## Notes
 
@@ -147,7 +148,12 @@ Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`)
 
 Trama runs a query while its node or one of its live nodes is on screen and the window is open. `live_node_read` and `board_snapshot` run a query of the open board once when it has not run yet. Equal queries (same connection, text and parameters) run once. A connection runs as many board queries at once as its `poolMaxConnections` (default 2; BigQuery 4), and Trama runs at most six in all; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
 
-Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`; most take `unit` and `decimals` (0 to 6 or null).
+Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`. Every kind takes `unit` and `decimals` (0 to 6 or null), except:
+
+| Kinds | Take |
+| --- | --- |
+| `timeseries` | `unit`, not `decimals` |
+| `scatter`, `plot`, `box`, `candle`, `arrow`, `hexbin`, `density`, `cells` | neither |
 
 | view.kind | Use it when | Roles | Options | Default size |
 |---|---|---|---|---|
@@ -328,6 +334,215 @@ Each condition takes an optional `label` (up to 40 characters) that its chip sho
 Example: `{"op": "add_node", "ref": "f", "kind": "filter", "x": 360, "y": 0, "filter": {"conditions": [{"op": "contains", "column": "asset_id", "value": "", "label": "Patente"}, {"op": "state", "states": ["critico"]}]}}`, then `add_edge` from the query node to `f` and from `f` to each view. `update_node` with `filter` replaces `conditions` and `text` when given and keeps the other. `live_node_read` on a filter returns the rows it lets through.
 
 People can change a filter's conditions on the board; in view mode and on a shared board the change lasts for their session only and is not saved.
+
+## Data preparation
+
+Sources, steps and tables prepare data on the person's computer. A source holds the rows of a file, of a query, or example rows. A step transforms the rows of its inputs with one SQL statement or a Python program. A table publishes the rows of its input for every board of the project, which reads it through the connection `proyecto`. Trama runs them with a data engine (DuckDB) inside the app. View mode, exports, stories and shared boards leave these nodes out. `discovery_guide` with method `data-preparation` says how to plan the work.
+
+| kind | Folded size | Open |
+| --- | --- | --- |
+| `source` | 300 × 104 | A sheet, default 860 × 520, with tabs Resultado, Comprobaciones and Cómo |
+| `step` | 320 × 132 | Also Entran (main input) and Fuera (rows left out) |
+| `table` | 300 × 150 | Like a source |
+
+### Specs
+
+Every spec has `name`: `^[a-z][a-z0-9_]{0,62}$`. Sources, steps and tables of a board share one name space: a second node with a name already used fails with `duplicate_name`. Name a source after its system and the file's content (`viajes_tms`), and keep the person's word for the table (`viajes`). A step reads each input as a view of this name, and a table is published under it. Renaming a node breaks the steps and board queries that use the old name. `title` (at most 200 characters) is the name on the card. Unknown spec fields are refused.
+
+| Source field | Value |
+| --- | --- |
+| `origin` | `{"type": "file", "sheet"?, "headerRow"?, "delimiter"?, "encoding"?}` or `{"type": "query"}` (fed by a query on a SQL connection). `headerRow` is the row of the column names counted from 1 (1 to 1000); `delimiter` 1 to 4 characters; `encoding` `utf-8`, `utf-16` or `latin-1`. Without them Trama detects the encoding and delimiter and reads names from the first row (Excel: the first used row). |
+| `expects` | `{"columns": [{"name", "type"}], "note"?}`: up to 500 columns the source should have. Types: `text`, `number`, `integer`, `date`, `datetime`, `boolean`. |
+| `example` | `{"rows": [[…]]}`: up to 50 rows, one value per `expects` column, in that order. Dates `YYYY-MM-DD`, datetimes `YYYY-MM-DD HH:MM[:SS]`, `null` for empty. A file source uses them until a file is loaded. |
+
+| Step field | Value |
+| --- | --- |
+| `technique` | `clean`, `join`, `stack`, `group`, `compute`, `filter`, `reshape`, `map` or `program`. It sets the card's icon and label. |
+| `says` | One sentence of what the step does, at most 200 characters. |
+| `language`, `code` | `sql`: one SELECT (DuckDB SQL, at most 100,000 characters; `with` allowed). `python`: a program; see Python steps below. |
+| `main` | The input whose rows are counted in and left out. Default: the only input. Required with `key` when the step has several inputs. |
+| `key` | Columns that identify a row of `main` in the result, with the same names in both. With it the step counts and lists the rows of `main` that are not in the result, and `duplicates` (result rows minus distinct keys). |
+| `checks` | Up to 50; see below. |
+
+| Table field | Value |
+| --- | --- |
+| `description` | What one row is, at most 2,000 characters. Required. |
+| `columns` | `{"<column>": "<description>"}`, at most 1,000 characters each. |
+| `checks` | Up to 50; see below. |
+
+Checks run on the result; a failed check does not stop the run. `{"type": "unique", "columns": [...]}` fails on rows whose columns repeat. `{"type": "complete", "columns": [...]}` fails on rows with an empty one. `{"type": "condition", "sql": "toneladas between 0 and 40", "says": "…"}` fails on rows where the expression is false or empty; in a step it may read the step's inputs by name.
+
+### Edges
+
+| From | To | Rule |
+| --- | --- | --- |
+| query node | `source` with origin `query` | Feeds the source with the query's rows. One query per source. The query's connection is PostgreSQL, MySQL, MariaDB, BigQuery or SQLite. |
+| `source` or `step` | `step` | One input of the step; a step takes several. |
+| `source` or `step` | `table` | The table's one input. |
+
+A source takes no input from a source, step or table. A table feeds no source, step or table. Prep edges form no cycle.
+
+### Patch operations
+
+Add a source with example rows:
+
+```json
+{ "op": "add_node", "ref": "src", "kind": "source", "x": 0, "y": 0, "spec": { "name": "viajes_tms", "title": "Viajes del TMS", "origin": { "type": "file", "headerRow": 3 }, "expects": { "columns": [{ "name": "viaje_id", "type": "text" }, { "name": "llegada", "type": "text" }, { "name": "toneladas", "type": "number" }] }, "example": { "rows": [["V001", "13-01-2026 08:30", 24.3], ["V002", "13-01-2026 14:10", 22.1]] } } }
+```
+
+In `add_node`, `queryId` may be the `ref` of an `add_query` earlier in the same patch.
+
+Add a step, a table and their edges:
+
+```json
+{ "op": "add_node", "ref": "clean", "kind": "step", "x": 420, "y": 0, "spec": { "name": "viajes_limpios", "title": "Fechas y toneladas", "technique": "clean", "says": "Da formato de fecha a la llegada.", "language": "sql", "code": "select viaje_id, try_strptime(llegada, '%d-%m-%Y %H:%M') as llegada, toneladas from viajes_tms", "key": ["viaje_id"], "checks": [{ "type": "complete", "columns": ["llegada"] }] } }
+{ "op": "add_node", "ref": "tab", "kind": "table", "x": 840, "y": 0, "spec": { "name": "viajes", "title": "Viajes", "description": "Una fila por viaje.", "columns": { "toneladas": "Toneladas declaradas en el TMS." }, "checks": [{ "type": "unique", "columns": ["viaje_id"] }] } }
+{ "op": "add_edge", "from": "src", "to": "clean" }
+{ "op": "add_edge", "from": "clean", "to": "tab" }
+```
+
+A query source: `add_query` and a query node as in Live nodes, a source with `"origin": {"type": "query"}`, and `add_edge` from the query node to the source. The query reads up to 5,000,000 rows; past that it stops, and the source is `sample`. It runs on the source's first run and again only with `reload` in `prep_run`. Columns keep their types. A timestamp with time zone arrives in UTC without zone; a timestamp without zone arrives as stored. JSON and arrays arrive as text.
+
+A Python step, with its program as `code`:
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyarrow==26.0.1"]
+# ///
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+viajes = pq.read_table("entrada/viajes.parquet")
+toneladas = pc.divide(viajes["kilos"], 1000.0)
+pq.write_table(viajes.append_column("toneladas", toneladas), "salida.parquet")
+```
+
+| Program rule | Value |
+| --- | --- |
+| Header | `# /// script` … `# ///` before any code; `dependencies` each pinned with `==` |
+| Packages | Wheels only; nothing is built from source |
+| Inputs | `entrada/<input name>.parquet`, one per input |
+| Result | `salida.parquet` in the working folder |
+| While it runs | No network, empty environment, no files outside its folder |
+| Limits | 30 minutes, 5,000,000 result rows |
+
+Change a spec: `{ "op": "update_node", "id": "n_…", "spec": { "main": "viajes_tms", "key": ["viaje_id"] } }`. Each field given replaces the current one; `null` removes an optional one: `"spec": { "key": null }`. The result must still be a valid spec.
+
+Open as a sheet: `"expanded": true` in `add_node` or `update_node`, with optional `w` and `h`; `"expanded": false` folds it. A folded node takes no `w` or `h`.
+
+### Runs
+
+`prep_run` executes the nodes that are stale: never run, failed, or changed in a way that changes the result (code, `main`, `key`, checks, inputs, a new load, any field of a table). A change of a step's `title` or `says` keeps it done. A node whose input has no data stays `stale`. A Python step waits as `needs_review` until the person approves its program in Trama; the nodes after it stay `stale`. A changed program waits for approval again. You cannot approve a program. A board runs one run at a time.
+
+| Status | Meaning |
+| --- | --- |
+| `waiting_file` | A file source with no file and no example rows. |
+| `stale`, `queued`, `running`, `done`, `error` | As named; `error` carries `{code, message}`. |
+| `needs_review` | A Python step waiting for the person's approval. |
+
+Quality of a node: `example` when a source behind it holds example rows, else `sample` when the run used part of the rows, else `complete`. When the sources of a run hold more than 200,000 rows, the run first executes with the first 20,000 rows of each source and publishes the tables as `sample`, then runs on all rows. `sample: false` in `prep_run` skips that pass; `true` forces it.
+
+### Tools
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `prep_file_profile` | `path` (relative to the project folder), `options` (`sheet`, `headerRow`, `delimiter`, `encoding`) | `format`, `sheets`, `headerRow`, `encoding`, `delimiter`, `rows`, `columns` [`name`, `type`, `complete` 0 to 1, `samples`: the first 5 distinct non-empty values in file order], `preview` (5 rows). A workbook answers for one sheet: the first, or `options.sheet`. Loads nothing. |
+| `prep_load_file` | `boardId`, `nodeId` (a file source), `path` | The `prep_status` answer. Descendants become stale; call `prep_run`. |
+| `prep_run` | `boardId`, `nodes`, `reload` (sources to load again), `sample` | `{boardId, runId}` at once. |
+| `prep_status` | `boardId` | `engine` (`ready`, `missing`); `nodes` [`id`, `name`, `title`, `kind`, `status`, `quality`, `rowsIn`, `rowsOut`, `leftOut`, `duplicates`, `failedChecks` [`index`, `failing`], `error`]; `run`; `problems` [`node`, `code`, `message`] when the board breaks a rule. |
+| `prep_rows` | `boardId`, `nodeId`, `tab` (`result`, `in`, `out`, `check:<i>` from 0), `offset`, `limit` (default 50, max 200) | `columns` [`name`, `type`], `rows` (objects), `offset`, `total`. |
+| `prep_profile` | `boardId`, `nodeId` | `columns` [`name`, `type`, `rows`, `complete`, `distinct` (exact count of non-empty values), `min`, `max`, `top` (10 values with counts), `bins` (7, numbers and dates)]. |
+| `prep_tables` | none | `tables` [`name`, `title`, `description`, `board`, `node`, `columns` (`type`, `description`, `complete`, `distinct`), `rows`, `quality`, `publishedAt`, `checks` with `ok` and `failing`]. |
+
+Rows come as in `live_node_read`: dates `YYYY-MM-DD`, datetimes ISO-8601, decimals and 128-bit integers as text.
+
+In `prep_status`:
+
+| Field | Value |
+| --- | --- |
+| `leftOut`, `duplicates` | On a step with `key`: numbers, 0 when none. Absent on other nodes. |
+| `run` | The running run, or the board's last run since Trama started, which stays until the next run starts. `null` before the first run. |
+| `run.status` | `running`, `done`, `error` (a node failed) or `cancelled`. |
+| `run.pass` | `sample` or `complete`. |
+| `run.current` | The node running now. |
+| `run.seconds` | Duration of a finished run. |
+
+To wait for a run, call `prep_status` every few seconds until `run.id` is the `runId` that `prep_run` returned and `run.status` is not `running`.
+
+### Errors
+
+`board_patch` refuses a prep operation with `missing_field` (no `spec`), `bad_name`, `duplicate_name`, `invalid_spec`, `unknown_field` (`w`/`h` on a folded node, `text`, `view`), and on `add_edge` with `source_has_input`, `table_one_input`, `table_has_output` or `cycle`. `prep_run` refuses a board that breaks a rule with that rule's code; `prep_status` lists all of them in `problems`. Node errors appear in `prep_status`.
+
+| code | Meaning | What to do |
+| --- | --- | --- |
+| `step_needs_input`, `table_one_input`, `source_needs_query`, `source_has_input` | An edge is missing or wrong. | Add or remove the edge. |
+| `unknown_main` | `main` is not an input, or a step with several inputs has `key` without `main`. | Set `main` to an input's name. |
+| `table_name_taken` | Another board of the project publishes that table name. | Rename the table, or edit the other board's table. |
+| `bad_spec` | Example rows without `expects`, a row with the wrong number of values, or an empty key or check. | Fix the field the message names. |
+| `unknown_input` | The SQL reads a name that is not an input of the step, or a program reads `entrada/<name>.parquet` for a name that is not an input. | Add the edge, or use an input's name. |
+| `unknown_column` | The SQL, `key` or a check names a column that does not exist; the message may list candidates. | Use the column the input has; `prep_profile` lists them. |
+| `type_mismatch` | Values of two types meet, or an example value does not match its column type. | Cast or convert in a `clean` step. |
+| `syntax`, `not_one_select` | The code does not parse, or holds two statements. | Write one SELECT. |
+| `not_allowed` | The code reads a file outside the project data, or a tool `path` leaves the project folder. | Read only the inputs; pass paths inside the project folder. |
+| `engine` | Another engine error; the message is the engine's. | Fix the statement. |
+| `wrong_format`, `unsupported_format`, `empty_file`, `unknown_sheet`, `bad_header_row`, `bad_option` | The file cannot be read with its extension or options. | Profile it, fix `origin`, and load the file again. |
+| `not_a_source`, `not_a_file_source`, `not_found` | The node is not a (file) source, or has no result yet. | Check the node id, or run first. |
+| `engine_missing` | The data engine is not installed. | Ask the person to press Descargar on a file source card, then run again. |
+| `busy` | The board is running. | Wait for the run, then retry. |
+| `timeout`, `cancelled` | A statement, query or program ran 30 minutes, or the run was cancelled. | Narrow the work, or ask the person. |
+| `no_prep` | The board has no sources, steps or tables. | Use the board that holds them. |
+| `unsupported` | Data preparation needs the desktop app. | Tell the person. |
+| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL connection, or ask the person for an export file. |
+| `project_source` | A query on `proyecto` feeds a source. | Build on the source or step behind that table, on the board that publishes it. |
+| `query` | The database refused the statement, or a column type cannot be exported. | Fix the statement; cast binary columns. |
+| `connection` | The database cannot be reached, or its settings are wrong. | `connection_test`, then tell the person. |
+| `credential` | The connection's credential is missing or refused. | Ask the person to fix the credential in Trama. |
+| `inactive` | The connection is turned off. | Ask the person to turn it on. |
+| `python_missing` | Python is not installed. | Ask the person to install Python in Trama, then run again. |
+| `no_header` | The program does not start with a valid `# /// script` header. | Add the header before any code. |
+| `unpinned_dependency` | A dependency is not pinned with `==`; the message names it. | Pin it to one version. |
+| `no_wheel` | A pinned package has no wheel for this computer; the message names it. | Pin a version that publishes wheels, or use another package. |
+| `python_env` | The dependencies cannot be installed; the message is the installer's. | Fix the version or the package name the message names. |
+| `python_error` | The program stopped with an error; the message is the end of its traceback. | Fix the program. |
+| `no_output` | The program ended without writing `salida.parquet`. | Write the result to `salida.parquet`. |
+| `too_many_rows` | The program wrote more than 5,000,000 rows. | Group or filter inside the program. |
+
+### Project connection
+
+The connection `proyecto` is built in and listed first. It reads the published tables of the open project, with no credential.
+
+- `connection_schema` lists the tables in schema `main` with their columns, types and descriptions; `prep_tables` adds rows and quality.
+- Queries are DuckDB SQL, one SELECT, table names as published: `select semana, count(*) as viajes from viajes group by all`. The `data-preparation` method lists the dialect differences that matter.
+- Query parameters are refused (`not_supported`); write values into the statement.
+- The usual limits of a run apply (20 seconds by default, 5,000 rows, 2 MiB, 100 columns): aggregate in SQL.
+- Engine errors come as `upstream_failed` with `engineCode`, for example `unknown_table`, `unknown_column`, `type_mismatch`, `syntax`; a missing engine as `not_supported` with `engineCode` `engine_missing`.
+- A reading has `quality` `example` or `sample` when a table it names is not complete (`query_run`, `live_node_read`); without `quality` it is complete. Say so with any figure, and state no figure in the chat from such a reading.
+- After a run, Trama reads again the queries on `proyecto` of the board that ran, when it is open. Other boards read the new rows at their next refresh (`everySeconds`).
+- On a shared board, these queries show the rows this computer last read; they change only while Trama is open here.
+
+### What the person sees
+
+| Element | Shows |
+| --- | --- |
+| Card | Fuente, Paso or Tabla, its title, a chip "Ejemplo" or "Muestra" when the data is not complete, and its state: "Falta este archivo. Arrástralo aquí.", "Leyendo…", "Espera tu revisión", the error message, or rows and columns. |
+| Band | Each edge between prep nodes is a band whose width grows with the rows it carries (3 to 28, by the square root of rows over the board's largest count). The count shows from zoom 0.6. Example and sample rows are hatched; a band before its rows are counted is a thin dashed line. |
+| Stub | Under a step with `key` and rows left out, a short hatched stub with "N fuera"; a click opens the step on its Fuera tab. |
+| Engine | When the engine is missing, a source card offers "Descargar" (one download). |
+
+Refer to them by these words, for example "la banda rayada son datos de ejemplo".
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Example rows | 50 per source |
+| Query source | 5,000,000 rows, 30 minutes; a cut source is `sample` |
+| Python step | 30 minutes, 5,000,000 rows |
+| Engine statement | 30 minutes |
+| `prep_rows` | 200 rows per call |
+| Step results | Not readable on `proyecto`. To count or aggregate a step's rows, publish a table from it. |
+| Loads kept | The two most recent per source |
 
 ## Attached nodes
 

@@ -8,6 +8,7 @@
 //! other types are refused with a hint to cast them in the statement.
 
 use crate::datasources::{Endpoint, Tls};
+use crate::export::{self, ColumnKind, Ndjson};
 use crate::error::{Error, ErrorKind, Result, Stage};
 use crate::run::{limit, timed_out, validate_rows_from, QueryResult, RunLimits, MAX_COLUMNS};
 use futures_util::TryStreamExt;
@@ -16,7 +17,7 @@ use crate::pool::{Pool, Waiting};
 use sqlx::mysql::{MySql, MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode, PgTypeKind, Postgres};
-use sqlx::{Column, ConnectOptions, Connection, Row, Transaction, TypeInfo, ValueRef};
+use sqlx::{Column, ConnectOptions, Connection, Executor, Row, Statement as _, Transaction, TypeInfo, ValueRef};
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 use std::time::Duration;
@@ -427,6 +428,167 @@ pub(crate) async fn run_pooled(pool: &Pool, waiting: &Arc<AtomicU32>, ep: &Endpo
     }
 }
 
+// ---- export
+
+/// The columns of `st` from its prepared form, so a result with no rows still has types; then every row to `out` until it is full.
+macro_rules! export_rows {
+    ($tx:expr, $st:expr, $out:expr, $secrets:expr, $kind:expr, $value:path) => {{
+        let prepared = (&mut **$tx).prepare(sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe($st.text.clone()))).await.map_err(|e| classify(e, $secrets, false))?;
+        let columns = prepared.columns().iter().map(|c| Ok((c.name().to_string(), $kind(c.name(), c.type_info())?))).collect::<Result<Vec<(String, ColumnKind)>>>()?;
+        export::unique(&columns)?;
+        let q = bind_all!(sqlx::query(sqlx::AssertSqlSafe($st.text.clone())), &$st.values);
+        let mut stream = q.fetch(&mut **$tx);
+        let mut cut = false;
+        while let Some(row) = stream.try_next().await.map_err(|e| classify(e, $secrets, false))? {
+            if $out.full() {
+                cut = true;
+                break;
+            }
+            let mut out = Map::new();
+            for (i, (name, kind)) in columns.iter().enumerate() {
+                out.insert(name.clone(), export::cell(*kind, $value(&row, i, name)?));
+            }
+            $out.write(&out)?;
+        }
+        Ok::<_, Error>((columns, cut))
+    }};
+}
+
+fn pg_export_kind(name: &str, info: &sqlx::postgres::PgTypeInfo) -> Result<ColumnKind> {
+    let mut info = info.clone();
+    while let PgTypeKind::Domain(base) = info.kind() {
+        info = base.clone();
+    }
+    if matches!(info.kind(), PgTypeKind::Enum(_)) {
+        return Ok(ColumnKind::Text);
+    }
+    export::pg_kind(info.name()).ok_or_else(|| unsupported_column(name, info.name()))
+}
+
+fn mysql_export_kind(name: &str, info: &sqlx::mysql::MySqlTypeInfo) -> Result<ColumnKind> {
+    export::mysql_kind(info.name()).ok_or_else(|| unsupported_column(name, info.name()))
+}
+
+/// Exports `st` on a connection of `pool` within `limits.timeout`. The connection is closed
+/// afterwards, so a cancelled export also ends the statement on the server.
+pub(crate) async fn export_pooled(pool: &Pool, waiting: &Arc<AtomicU32>, ep: &Endpoint, password: &str, st: &Statement, out: &mut Ndjson, timeout: Duration) -> Result<(Vec<(String, ColumnKind)>, bool)> {
+    crate::test_connection::lookup(&ep.host, ep.port, timeout).await?;
+    let secrets = [password];
+    let budget = timeout + CONNECT_GRACE;
+    let outcome = match pool {
+        Pool::Pg(p) => {
+            let mut conn = acquire(p, waiting, &secrets).await?;
+            conn.close_on_drop();
+            let work = async {
+                let mut tx = pg_begin(&mut conn, timeout, &secrets).await?;
+                if tx.server_version_num().is_some_and(|v| v >= 140_000) {
+                    sqlx::raw_sql("SET LOCAL client_connection_check_interval = 1000").execute(&mut *tx).await.map_err(|e| classify(e, &secrets, false))?;
+                }
+                let result = export_rows!(&mut tx, st, out, &secrets, pg_export_kind, pg_value);
+                let _ = tx.rollback().await;
+                result
+            };
+            tokio::time::timeout(budget, work).await
+        }
+        Pool::My(engine, p) => {
+            let mut conn = acquire(p, waiting, &secrets).await?;
+            conn.close_on_drop();
+            let work = async {
+                let mut tx = mysql_begin(*engine, &mut conn, timeout, &secrets).await?;
+                let result = export_rows!(&mut tx, st, out, &secrets, mysql_export_kind, mysql_value);
+                let _ = tx.rollback().await;
+                result
+            };
+            tokio::time::timeout(budget, work).await
+        }
+    };
+    match outcome {
+        Ok(r) => r.map_err(|e| server_timeout(e, timeout)),
+        Err(_) => Err(timed_out("The database", timeout)),
+    }
+}
+
+fn sqlite_export_rows(conn: &rusqlite::Connection, st: &Statement, out: &mut Ndjson) -> Result<(Vec<(String, ColumnKind)>, bool)> {
+    use rusqlite::types::ValueRef as V;
+    let mut stmt = conn.prepare(&st.text).map_err(|e| sqlite_error(e, false))?;
+    if !stmt.readonly() {
+        return Err(query_error("SQLite reports that this statement writes; only reads run here").with_code(Some("SQLITE_READONLY".into())));
+    }
+    let declared: Vec<(String, Option<String>)> = stmt.columns().map(|c| (c.name().to_string(), c.decl_type().map(str::to_string))).collect();
+    let names: Vec<(String, ColumnKind)> = declared.iter().map(|(n, _)| (n.clone(), ColumnKind::Text)).collect();
+    export::unique(&names)?;
+    for (i, v) in st.values.iter().enumerate() {
+        let r = match v {
+            None | Some(Value::Null) => stmt.raw_bind_parameter(i + 1, rusqlite::types::Null),
+            Some(Value::Bool(b)) => stmt.raw_bind_parameter(i + 1, b),
+            Some(Value::Number(n)) => match n.as_i64() {
+                Some(x) => stmt.raw_bind_parameter(i + 1, x),
+                None => stmt.raw_bind_parameter(i + 1, n.as_f64().unwrap_or_default()),
+            },
+            Some(Value::String(s)) => stmt.raw_bind_parameter(i + 1, s),
+            Some(_) => return Err(Error::invalid("Parameters are text, numbers or true/false")),
+        };
+        r.map_err(|e| sqlite_error(e, false))?;
+    }
+    let mut seen = vec![export::Seen::default(); declared.len()];
+    let mut cursor = stmt.raw_query();
+    let mut cut = false;
+    while let Some(row) = cursor.next().map_err(|e| sqlite_error(e, false))? {
+        if out.full() {
+            cut = true;
+            break;
+        }
+        let mut map = Map::new();
+        for (i, (name, _)) in declared.iter().enumerate() {
+            let value = match row.get_ref(i).map_err(|e| sqlite_error(e, false))? {
+                V::Null => Value::Null,
+                V::Integer(x) => {
+                    seen[i].integers = true;
+                    Value::from(x)
+                }
+                V::Real(f) => {
+                    seen[i].reals = true;
+                    serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number)
+                }
+                V::Text(t) => {
+                    let s = String::from_utf8_lossy(t).into_owned();
+                    seen[i].text(&s);
+                    Value::String(s)
+                }
+                V::Blob(_) => return Err(unsupported_column(name, "BLOB")),
+            };
+            map.insert(name.clone(), value);
+        }
+        out.write(&map)?;
+    }
+    let columns = declared.iter().zip(&seen).map(|((n, d), s)| (n.clone(), export::sqlite_kind(d.as_deref(), s))).collect();
+    Ok((columns, cut))
+}
+
+/// Exports `st` from the file opened read-only, within `timeout`. A dropped export interrupts the statement.
+pub(crate) async fn export_sqlite(path: &str, st: Statement, mut out: Ndjson, timeout: Duration) -> Result<(Ndjson, Vec<(String, ColumnKind)>, bool)> {
+    let conn = sqlite_open(path)?;
+    let interrupt = Interrupt(conn.get_interrupt_handle());
+    let job = tokio::task::spawn_blocking(move || sqlite_export_rows(&conn, &st, &mut out).map(|(c, cut)| (out, c, cut)));
+    tokio::pin!(job);
+    match tokio::time::timeout(timeout, &mut job).await {
+        Ok(joined) => joined.map_err(|_| Error::new(ErrorKind::Upstream, "SQLite stopped unexpectedly").at(Stage::Query))?,
+        Err(_) => {
+            interrupt.0.interrupt();
+            let _ = job.await;
+            Err(timed_out("The statement", timeout))
+        }
+    }
+}
+
+struct Interrupt(rusqlite::InterruptHandle);
+
+impl Drop for Interrupt {
+    fn drop(&mut self) {
+        self.0.interrupt();
+    }
+}
+
 // ---- catalog
 
 /// One column of a table or view; `column` is None for a table without columns.
@@ -709,6 +871,33 @@ mod tests {
         let slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c";
         let e = run_sqlite(path.to_str().unwrap(), st(slow, vec![]), &l).await.unwrap_err();
         assert_eq!((e.kind, e.stage), (ErrorKind::Limit, Some(Stage::Timeout)));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sqlite_exports_stream_typed_rows_and_stop_at_the_row_limit() {
+        use crate::export::ColumnKind as K;
+        let path = temp_db("export");
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE v (code TEXT, day DATE, at TIMESTAMP, n INTEGER, amount NUMERIC(10,2), note);
+             INSERT INTO v VALUES ('00123', '2026-03-01', '2026-03-01 10:00:00', 1, 10, 'a'), (NULL, '2026-03-02', '2026-03-02T11:30:00.5', 2, 12.5, 3), ('7', NULL, NULL, NULL, NULL, NULL);",
+        )
+        .unwrap();
+        let target = path.with_file_name("v.ndjson");
+        let st = |text: &str| Statement { text: text.into(), values: vec![] };
+        let (out, columns, cut) = export_sqlite(path.to_str().unwrap(), st("SELECT * FROM v ORDER BY rowid"), Ndjson::create(&target, 10).unwrap(), Duration::from_secs(5)).await.unwrap();
+        let done = out.finish(columns, cut).unwrap();
+        let kinds: Vec<K> = done.columns.iter().map(|(_, k)| *k).collect();
+        assert_eq!(kinds, [K::Text, K::Date, K::Datetime, K::Integer, K::Number, K::Text]);
+        assert_eq!((done.rows, done.cut), (3, false));
+        let first: Value = serde_json::from_str(std::fs::read_to_string(&target).unwrap().lines().next().unwrap()).unwrap();
+        assert_eq!(first, serde_json::json!({ "code": "00123", "day": "2026-03-01", "at": "2026-03-01 10:00:00", "n": 1, "amount": 10, "note": "a" }));
+        let (out, columns, cut) = export_sqlite(path.to_str().unwrap(), st("SELECT id FROM t"), Ndjson::create(&target, 1).unwrap(), Duration::from_secs(5)).await.unwrap();
+        let cut = out.finish(columns, cut).unwrap();
+        assert_eq!((cut.rows, cut.cut), (1, true));
+        let e = export_sqlite(path.to_str().unwrap(), st("DELETE FROM v"), Ndjson::create(&target, 10).unwrap(), Duration::from_secs(5)).await.err().unwrap();
+        assert_eq!(e.stage, Some(Stage::Query));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

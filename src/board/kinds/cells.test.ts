@@ -16,5 +16,7 @@ describe("card cells", () => {
     expect(cellRow("t", "2026-11-29T10:00:00Z", cols[1], { now, relative: true }).value).toBe("hace 30 min");
     expect(rowLines(r.rows[0], cols, now).map((l) => l.value)[2]).toBe("—");
     expect(cellRow("anio", 2021, { name: "anio", type: "number", decimals: 0 }, { now }).value).toBe("2021");
+    expect(cellRow("desde", "2026-06-15", { name: "desde", type: "time", decimals: 0 }, { now })).toEqual({ label: "desde", value: "15/06/2026", title: "15/06/2026" });
+    expect(cellRow("hasta", "2026-06-15T08:30:00", { name: "hasta", type: "time", decimals: 0 }, { now }).value).toMatch(/08:30$/);
   });
 });

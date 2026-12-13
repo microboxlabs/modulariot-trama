@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { dropClaim } from "./drops";
+import { canvasDropClaim, dropClaim, type DropEvent } from "./drops";
 import { appInfo, type AiApps, type AppId } from "../ai/apps";
 import type { ActivityLog } from "../mcp/activity";
 import type { Project } from "../projects/projects";
@@ -128,13 +128,15 @@ export function Composer(props: Props) {
     let off = () => {};
     let gone = false;
     import("@tauri-apps/api/event").then(({ listen }) =>
-      listen<Picked[]>("attachments-dropped", (e) => {
+      listen<DropEvent>("attachments-dropped", (e) => {
         const claim = dropClaim();
         if (claim) {
-          claim(e.payload);
+          claim(e.payload.files);
           return;
         }
-        addFiles(e.payload.map(fromPicked));
+        const rest = canvasDropClaim()?.(e.payload) ?? e.payload.files;
+        if (!rest.length) return;
+        addFiles(rest.map(fromPicked));
         field.current?.focus();
       }).then((u) => (gone ? u() : (off = u))),
     ).catch(() => { if (!gone) onToast("No se pudo activar la recepción de archivos arrastrados."); });

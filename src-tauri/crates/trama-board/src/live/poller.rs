@@ -4,7 +4,7 @@
 //! holds connections, and the poller `MAX_RUNNING`; the others wait in line.
 
 use super::cache::Cache;
-use super::{classify, key_allowed, Scope, iso, limits, now, BoardRef, Failure, Origin, Query, Reading, Sink, Source, Status, Transport, Update, WatchRequest, DEFAULT_TIMEOUT_S, MAX_INTERVAL_S, MAX_TIMEOUT_S, MIN_TIMEOUT_S};
+use super::{classify, key_allowed, iso, limits, now, BoardRef, Failure, Origin, Query, Reading, Sink, Source, Status, Transport, Update, WatchRequest, DEFAULT_TIMEOUT_S, MAX_INTERVAL_S, MAX_TIMEOUT_S, MIN_TIMEOUT_S};
 use dashboard_core::ErrorKind;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -130,7 +130,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn digest(r: &Reading) -> Vec<u8> {
-    Sha256::digest(serde_json::to_vec(&(&r.columns, &r.rows)).unwrap_or_default()).to_vec()
+    Sha256::digest(serde_json::to_vec(&(&r.columns, &r.rows, &r.quality)).unwrap_or_default()).to_vec()
 }
 
 fn backoff(every: u64, failures: u32) -> Duration {
@@ -297,8 +297,8 @@ impl Inner {
     }
 
     async fn lookup(&self, mut query: Query, board: BoardRef, timeout: Option<u64>) -> Result<Reading, dashboard_core::Error> {
-        if let Scope::Organization(org) = self.source.scope(&query.connection_id) {
-            query.scope = org;
+        if let Some(scope) = self.source.scope(&query.connection_id).value() {
+            query.scope = scope;
         }
         let id = Sha256::digest(serde_json::to_vec(&(&query, &query.scope)).unwrap_or_default()).to_vec();
         if let Some((at, r)) = lock(&self.lookups).get(&id) {
@@ -391,8 +391,8 @@ impl Transport for Poller {
             if !key_allowed(self.inner.source.as_ref(), &q.key, Some(&q.query.connection_id)) {
                 continue;
             }
-            if let Scope::Organization(org) = self.inner.source.scope(&q.query.connection_id) {
-                q.query.scope = org;
+            if let Some(scope) = self.inner.source.scope(&q.query.connection_id).value() {
+                q.query.scope = scope;
             }
             let floor = self.inner.min_s.max(self.inner.source.min_interval(&q.query.connection_id)).min(MAX_INTERVAL_S);
             let every = q.every_seconds.clamp(floor, MAX_INTERVAL_S);

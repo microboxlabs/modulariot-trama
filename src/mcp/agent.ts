@@ -12,6 +12,10 @@ import type { BoardStore } from "../board/store";
 import { typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
 import { isDataNode } from "../board/presentation";
+import { isPrepNode, PREP_LABEL, prepName, type PrepNode } from "../board/prep";
+import type { PrepClient } from "../prep/client";
+import { prepError } from "../prep/transport";
+import type { FileOptions, PrepState, Recipe, RowsTab } from "../prep/types";
 import { boardImage, boardSnapshot, nodeLabel, type ImageFormat } from "../export/exporter";
 import { pictureSize, type BoardSource, type Quality } from "../export/render";
 import { fileName } from "../export/save";
@@ -81,6 +85,8 @@ export interface AgentHost {
   /** The active organisation's plan in force; null when unknown, which limits nothing. */
   plan?(): OrgPlan | null;
   planRequired?(): boolean;
+  /** The data preparation of the open project. */
+  prep?(): PrepClient | null;
 }
 
 export type ConnectionFocus = "credential" | "details";
@@ -96,6 +102,9 @@ export interface ShareStatus {
 
 export const SAMPLE_ROWS = 50;
 export const MAX_SAMPLE_ROWS = 500;
+export const MAX_PREP_ROWS = 200;
+const PREVIEW_ROWS = 5;
+const TAB = /^(result|in|out|check:\d+)$/;
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -134,6 +143,72 @@ function regionOf(raw: unknown): { x: number; y: number; w: number; h: number } 
     throw new ToolError(fail("invalid_arguments", "region needs finite x, y and positive w, h."));
   }
   return { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number };
+}
+
+function nodeId(args: Record<string, unknown>): string {
+  const id = args.nodeId;
+  if (typeof id !== "string" || !ID.test(id)) throw new ToolError(fail("invalid_arguments", "nodeId must be a node id from board_get."));
+  return id;
+}
+
+/** A path relative to the project folder; the app refuses one that leaves it. */
+function projectPath(args: Record<string, unknown>): string {
+  const p = args.path;
+  if (typeof p !== "string" || !p.trim()) throw new ToolError(fail("invalid_arguments", "path must be a file path relative to the project folder."));
+  return p;
+}
+
+function fileOptions(raw: unknown): FileOptions | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ToolError(fail("invalid_arguments", "options must be an object."));
+  const o = raw as Record<string, unknown>;
+  only(o, ["sheet", "headerRow", "delimiter", "encoding"]);
+  if (o.headerRow !== undefined && (typeof o.headerRow !== "number" || !Number.isInteger(o.headerRow) || o.headerRow < 1)) {
+    throw new ToolError(fail("invalid_arguments", "headerRow counts from 1."));
+  }
+  for (const k of ["sheet", "delimiter", "encoding"]) {
+    if (o[k] !== undefined && typeof o[k] !== "string") throw new ToolError(fail("invalid_arguments", `${k} must be text.`));
+  }
+  return o as FileOptions;
+}
+
+/** Per prep node its state in a few fields, and the board's run. */
+function prepStatus(doc: BoardDoc, recipe: Recipe, state: PrepState) {
+  const nodes = recipe.nodes.map((n) => {
+    const s = state.nodes[n.id];
+    const failed = (s?.checks ?? []).flatMap((c, index) => (c.ok ? [] : [{ index, failing: c.failing }]));
+    const title = doc.nodes[n.id]?.spec.title;
+    return {
+      id: n.id,
+      name: n.name,
+      ...(typeof title === "string" && title ? { title } : {}),
+      kind: n.kind,
+      status: s?.status ?? "stale",
+      ...(s?.quality ? { quality: s.quality } : {}),
+      ...(s?.rowsIn === undefined ? {} : { rowsIn: s.rowsIn }),
+      ...(s?.rowsOut === undefined ? {} : { rowsOut: s.rowsOut }),
+      ...(s?.rowsLeftOut === undefined ? {} : { leftOut: s.rowsLeftOut }),
+      ...(s?.duplicates === undefined ? {} : { duplicates: s.duplicates }),
+      ...(failed.length ? { failedChecks: failed } : {}),
+      ...(s?.error ? { error: s.error } : {}),
+    };
+  });
+  const r = state.run;
+  const seconds = r?.finishedAt ? Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 100) / 10 : undefined;
+  const run = r ? { id: r.id, status: r.status, pass: r.pass, ...(r.current ? { current: r.current } : {}), ...(seconds === undefined ? {} : { seconds }) } : null;
+  return { boardId: recipe.board, engine: state.engine, nodes, run };
+}
+
+function prepSummary(node: PrepNode): string {
+  const title = typeof node.spec.title === "string" && node.spec.title.trim() ? ` «${node.spec.title.trim()}»` : "";
+  return `${PREP_LABEL[node.kind]}${title} (${prepName(node)}).`;
+}
+
+function filterSummary(node: BoardNode, hasSource: boolean, passing: number | undefined): string {
+  const conditions = filterSpecOf(node).conditions.filter(isActive).map((c) => conditionText(c));
+  const passed = passing === undefined ? "" : `, ${passing} filas pasan`;
+  const list = conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones";
+  return `Filtro${list}${hasSource ? "" : ", sin consulta"}${passed}.`;
 }
 
 function only(args: Record<string, unknown>, keys: string[]) {
@@ -327,6 +402,18 @@ export class AgentDispatcher {
       }
       case "story_export":
         return this.exportStory(args);
+      case "prep_file_profile":
+      case "prep_load_file":
+      case "prep_run":
+      case "prep_status":
+      case "prep_rows":
+      case "prep_profile":
+      case "prep_tables":
+        return this.prepTool(name, args).catch((e: unknown) => {
+          if (e instanceof ToolError) throw e;
+          const { code, message } = prepError(e);
+          throw new ToolError(fail(code, message));
+        });
       case "board_share_status": {
         const id = boardId(args);
         await this.read(id);
@@ -458,23 +545,88 @@ export class AgentDispatcher {
 
   /** The query a query or live node shows, its latest state and a one-line summary. */
   private async describeNode(doc: BoardDoc, node: BoardNode) {
+    if (isPrepNode(node)) return { source: undefined, query: undefined, state: null, summary: prepSummary(node) };
     const source = isQueryNode(node) ? node : sourceOf(doc, node.id);
     const query = source ? doc.queries[source.queryId] : undefined;
     const read = query ? await this.host.liveRead(query) : null;
     const state = isQueryNode(node) ? read : (boardFeed(doc, node.id, read ?? undefined) ?? null);
     let summary: string;
     if (isLive(node)) summary = describeLive(node, state ?? undefined, undefined, !source);
-    else if (isFilterNode(node)) {
-      const conditions = filterSpecOf(node).conditions.filter(isActive).map((c) => conditionText(c));
-      const passed = state?.reading ? `, ${state.reading.rows.length} filas pasan` : "";
-      const list = conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones";
-      summary = `Filtro${list}${source ? "" : ", sin consulta"}${passed}.`;
-    } else {
+    else if (isFilterNode(node)) summary = filterSummary(node, !!source, state?.reading?.rows.length);
+    else {
       const n = state?.reading?.rowCount;
       const rows = n === undefined ? "" : `, ${n} filas`;
       summary = `Consulta «${queryTitle(query)}»: ${shownStatus(state ?? undefined)}${rows}.`;
     }
     return { source, query, state, summary };
+  }
+
+  private async prepTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const prep = this.host.prep?.();
+    if (!prep) throw new ToolError(fail("unsupported", "Data preparation needs the Trama desktop app."));
+    const int = (key: string, min: number, max: number, fallback: number): number => {
+      const v = args[key] ?? fallback;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new ToolError(fail("invalid_arguments", `${key} must be an integer from ${min} to ${max}.`));
+      return v;
+    };
+    const ids = (key: string): string[] | undefined => {
+      const v = args[key];
+      if (v === undefined) return undefined;
+      if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new ToolError(fail("invalid_arguments", `${key} must be a list of node ids.`));
+      return v as string[];
+    };
+    switch (name) {
+      case "prep_file_profile": {
+        only(args, ["path", "options"]);
+        const profile = await prep.fileProfile({ path: projectPath(args) }, fileOptions(args.options));
+        return { ...profile, preview: profile.preview.slice(0, PREVIEW_ROWS) };
+      }
+      case "prep_load_file": {
+        only(args, ["boardId", "nodeId", "path"]);
+        const { doc, recipe } = await this.prepBoard(prep, args);
+        const state = await prep.loadInto(recipe, nodeId(args), { path: projectPath(args) });
+        return prepStatus(doc, recipe, state);
+      }
+      case "prep_run": {
+        only(args, ["boardId", "nodes", "reload", "sample"]);
+        if (args.sample !== undefined && typeof args.sample !== "boolean") throw new ToolError(fail("invalid_arguments", "sample must be true or false."));
+        const { recipe } = await this.prepBoard(prep, args);
+        const nodes = ids("nodes");
+        const reload = ids("reload");
+        const options = { ...(nodes ? { nodes } : {}), ...(reload ? { reload } : {}), ...(typeof args.sample === "boolean" ? { sample: args.sample } : {}) };
+        const { runId } = await prep.runRecipe(recipe, options);
+        return { boardId: recipe.board, runId };
+      }
+      case "prep_status": {
+        only(args, ["boardId"]);
+        const { doc, recipe, problems } = await this.prepBoard(prep, args);
+        return { ...prepStatus(doc, recipe, await prep.stateOf(recipe)), ...(problems.length ? { problems } : {}) };
+      }
+      case "prep_rows": {
+        only(args, ["boardId", "nodeId", "tab", "offset", "limit"]);
+        const tab = args.tab ?? "result";
+        if (typeof tab !== "string" || !TAB.test(tab)) throw new ToolError(fail("invalid_arguments", "tab must be result, in, out or check:<i>."));
+        const offset = int("offset", 0, Number.MAX_SAFE_INTEGER, 0);
+        const limit = int("limit", 1, MAX_PREP_ROWS, SAMPLE_ROWS);
+        const page = await prep.rows(boardId(args), nodeId(args), tab as RowsTab, offset, limit);
+        return { columns: page.columns.map((c) => ({ name: c.name, type: c.type })), rows: page.rows.slice(0, limit), offset, total: page.total };
+      }
+      case "prep_profile":
+        only(args, ["boardId", "nodeId"]);
+        return { columns: await prep.profile(boardId(args), nodeId(args)) };
+      default: {
+        only(args, []);
+        const tables = await prep.tables();
+        return { tables: tables.map(({ recipe: _recipe, bytes: _bytes, ...t }) => t) };
+      }
+    }
+  }
+
+  private async prepBoard(prep: PrepClient, args: Record<string, unknown>) {
+    const doc = await this.read(boardId(args));
+    const { recipe, problems } = prep.recipeOf(doc);
+    if (!recipe.nodes.length) throw new ToolError(fail("no_prep", `Board ${doc.id} has no sources, steps or tables.`));
+    return { doc, recipe, problems };
   }
 
   private async liveNode(args: Record<string, unknown>) {
@@ -506,6 +658,7 @@ export class AgentDispatcher {
       error: state?.error ?? null,
       runningSince: state?.runningSince ?? null,
       columns: state?.reading?.columns ?? [],
+      ...(state?.reading?.quality ? { quality: state.reading.quality } : {}),
       rows: sample,
       rowCount: state?.reading?.rowCount ?? 0,
       truncated: sample.length < (state?.reading?.rowCount ?? 0),

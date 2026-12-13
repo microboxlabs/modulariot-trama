@@ -11,6 +11,9 @@ import { geoTemplate, GEO_TEMPLATE_ID } from "../../platform/template";
 import { platformAnswer, shape } from "../../dashboard/simulatedPlatform";
 import type { Reading } from "../../live/data";
 import { isLive } from "../../board/document";
+import { PREP_SIZE, prepNode, type PrepKind, type PrepSpec } from "../../board/prep";
+import { drawPrepNode } from "../../board/prepnode";
+import type { NodeState } from "../../prep/types";
 
 /** One thing the palette can add: a view kind, a note or a query node alone. */
 export interface PaletteEntry {
@@ -29,6 +32,8 @@ export interface PaletteEntry {
   fill?(ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }): boolean;
   /** Moves the preview to its next sample reading; only views have it. */
   advance?(t: number): void;
+  /** The prep node kind it adds. */
+  prep?: PrepKind;
 }
 
 export const NOTE_ID = "note";
@@ -52,6 +57,39 @@ function drawQuery(ctx: CanvasRenderingContext2D, scale: number) {
     state: { key: "", status: "vivo", paused: false, everySeconds: 30, origin: "live" },
   });
 }
+
+const PREP_SAMPLES: Record<PrepKind, { spec: PrepSpec; state: NodeState; inputs: number }> = {
+  source: {
+    spec: { name: "viajes", title: "Viajes del mes", origin: { type: "file", sheet: "Viajes" } },
+    state: { status: "done", quality: "complete", rowsOut: 9243, load: { id: "l", file: "viajes.xlsx" }, columns: [1, 0.97, 1, 1, 0.99, 1, 0.96, 1, 0.88, 1, 0.41, 1].map((complete, i) => ({ name: `c${i}`, type: "text" as const, complete })) },
+    inputs: 0,
+  },
+  step: {
+    spec: { name: "viajes_unidos", title: "Unir viajes con recepciones", technique: "join", says: "A cada viaje le agrega la recepción del mismo camión en las 12 horas siguientes.", language: "sql", code: "" },
+    state: { status: "done", rowsOut: 8931, checks: [{ ok: true, failing: 0 }, { ok: true, failing: 0 }] },
+    inputs: 2,
+  },
+  table: {
+    spec: { name: "viajes_con_retorno", description: "Un viaje por fila, con su recepción y las horas que pasaron hasta ella." },
+    state: { status: "done", quality: "complete", rowsOut: 8931, columns: Array.from({ length: 14 }, (_, i) => ({ name: `c${i}`, type: "text" as const, complete: 1 })) },
+    inputs: 1,
+  },
+};
+
+/** A prep node of `kind` with sample rows, as the board draws it. */
+function drawPrep(kind: PrepKind, ctx: CanvasRenderingContext2D, scale: number) {
+  const { spec, state, inputs } = PREP_SAMPLES[kind];
+  const size = PREP_SIZE[kind];
+  const now = Date.now();
+  drawPrepNode(ctx, {
+    ...size, px: 1 / scale, k: Math.max(scale, READABLE_K), t: 0, now, reduced: true, expanded: false, node: prepNode(kind, spec, 0, 0, 0),
+    state: { ...state, at: new Date(now).toISOString() }, changedAt: -Infinity, inputs,
+  });
+}
+
+const prepEntry = (kind: PrepKind, label: string, description: string, keywords: string): PaletteEntry => ({
+  id: `prep-${kind}`, label, description, category: "Preparación de datos", keywords, view: false, size: PREP_SIZE[kind], prep: kind, draw: (ctx, scale) => drawPrep(kind, ctx, scale),
+});
 
 const FILTER_SAMPLE: FilterSpec = { conditions: [{ op: "contains", column: "unidad", value: "C-2", label: "Unidad" }, { op: "state", states: ["critico", "aviso"] }], text: "" };
 let filterStep = 0;
@@ -161,6 +199,9 @@ export const PALETTE: PaletteEntry[] = [
   { id: QUERY_ID, label: "Consulta", description: "Una consulta sola, sin vista", category: "Consulta", keywords: "sql query consulta datos", view: false, size: { w: 280, h: 56 }, draw: drawQuery },
   { id: FILTER_ID, label: "Filtro", description: "Deja pasar a las vistas solo las filas que cumplen sus condiciones", category: "Consulta", keywords: "filtro filtrar buscar patente condición", view: false, size: FILTER_SIZE, fill: drawFilter, advance: () => filterStep++ },
   ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, fill: (ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }) => drawKind(k, ctx, area, t), advance: (t: number) => advanceKind(k, t) })),
+  prepEntry("source", "Fuente", "Un archivo o una consulta que entra a la preparación", "fuente archivo excel csv hoja preparación datos"),
+  prepEntry("step", "Paso", "Limpia, une, agrupa o calcula las filas que recibe", "paso limpiar unir agrupar calcular preparación"),
+  prepEntry("table", "Tabla", "El resultado de la preparación, que las pizarras leen", "tabla resultado publicar preparación"),
   { id: NOTE_ID, label: "Nota", description: "Texto libre en una tarjeta", category: "Texto", keywords: "nota texto note", view: false, size: { w: 220, h: 140 }, draw: drawNote },
 ];
 

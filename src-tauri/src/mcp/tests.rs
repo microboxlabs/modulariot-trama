@@ -56,7 +56,14 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "operation_save",
             "operation_run",
             "query_run",
-            "connection_schema"
+            "connection_schema",
+            "prep_file_profile",
+            "prep_load_file",
+            "prep_run",
+            "prep_status",
+            "prep_rows",
+            "prep_profile",
+            "prep_tables"
         ]
     );
     let delete = tools.iter().find(|tool| tool.name == "board_delete").unwrap();
@@ -66,7 +73,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
         .await
         .unwrap();
     let text = serde_json::to_string(&res).unwrap();
-    assert!(text.contains("Coordinates and sizing") && text.contains("Live nodes"));
+    assert!(text.contains("Coordinates and sizing") && text.contains("Live nodes") && text.contains("## Data preparation"));
 }
 
 #[tokio::test]
@@ -107,7 +114,20 @@ async fn answers_the_discovery_guide_without_the_app() {
     let error = &unknown.structured_content.unwrap()["error"];
     assert_eq!(error["code"], "invalid_arguments");
     assert!(error["message"].as_str().unwrap().contains("material-flow"));
-    assert_eq!(error["methods"], json!(["material-flow"]));
+    assert_eq!(error["methods"], json!(["material-flow", "financial-flow", "data-preparation"]));
+
+    let financial = guide(&client, json!({ "method": "financial-flow" })).await;
+    assert!(text_of(&financial).starts_with("# Method: financial flow"));
+
+    let prep = guide(&client, json!({ "method": "data-preparation" })).await;
+    assert!(text_of(&prep).starts_with("# Method: data preparation"));
+    let res = client
+        .read_resource(ReadResourceRequestParams::new("trama://discovery/data-preparation"))
+        .await
+        .unwrap();
+    assert!(serde_json::to_string(&res).unwrap().contains("Method: data preparation"));
+    let listed = client.list_all_resources().await.unwrap();
+    assert!(listed.iter().any(|r| r.uri == "trama://discovery/data-preparation"));
 
     let res = client
         .read_resource(ReadResourceRequestParams::new("trama://discovery/material-flow"))
@@ -265,4 +285,54 @@ async fn exports_go_to_the_window_with_strict_schemas() {
     assert_eq!(calls[0].tool, "board_export");
     assert_eq!(calls[0].args, json!({ "format": "png", "scale": 2 }));
     assert_eq!(calls[1].args["story"]["title"], "T");
+}
+
+#[tokio::test]
+async fn board_patch_adds_source_step_and_table_nodes_with_their_specs() {
+    let client = connect(|_| panic!("must not forward")).await;
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = serde_json::to_value(&tools.iter().find(|t| t.name == "board_patch").unwrap().input_schema).unwrap();
+    let ops = schema["properties"]["ops"]["items"]["oneOf"].as_array().unwrap();
+    let add = |kind: &str| ops.iter().find(|o| o["properties"]["kind"]["const"] == kind).unwrap_or_else(|| panic!("no add_node for {kind}"));
+    for kind in ["source", "step", "table"] {
+        let op = add(kind);
+        assert_eq!(op["required"], json!(["op", "kind", "x", "y", "spec"]), "{kind}");
+        assert_eq!(op["properties"]["spec"]["properties"]["name"]["pattern"], "^[a-z][a-z0-9_]{0,62}$", "{kind}");
+        assert_eq!(op["properties"]["spec"]["additionalProperties"], json!(false), "{kind}");
+    }
+    assert_eq!(add("source")["properties"]["spec"]["required"], json!(["name", "title", "origin"]));
+    assert_eq!(add("step")["properties"]["spec"]["properties"]["language"]["enum"], json!(["sql", "python"]));
+    assert_eq!(add("table")["properties"]["spec"]["required"], json!(["name", "description"]));
+    let update = ops.iter().find(|o| o["properties"]["op"]["const"] == "update_node").unwrap();
+    assert_eq!(update["properties"]["spec"]["type"], "object");
+}
+
+#[tokio::test]
+async fn prep_tools_go_to_the_window_with_strict_schemas() {
+    let seen = Arc::new(Mutex::new(None));
+    let s = seen.clone();
+    let client = connect(move |call| {
+        *s.lock().unwrap() = Some(call);
+        json!({ "ok": { "runId": "r1" } })
+    })
+    .await;
+    let tools = client.list_all_tools().await.unwrap();
+    for name in ["prep_file_profile", "prep_load_file", "prep_run", "prep_status", "prep_rows", "prep_profile", "prep_tables"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        assert_eq!(schema["additionalProperties"], json!(false), "{name}");
+        assert_eq!(tool.annotations.as_ref().unwrap().read_only_hint, Some(!matches!(name, "prep_load_file" | "prep_run")), "{name}");
+    }
+    assert!(tools.iter().all(|t| t.name != "prep_approve"));
+    let rows = serde_json::to_value(&tools.iter().find(|t| t.name == "prep_rows").unwrap().input_schema).unwrap();
+    assert_eq!(rows["properties"]["limit"]["maximum"], 200);
+    let profile = serde_json::to_value(&tools.iter().find(|t| t.name == "prep_file_profile").unwrap().input_schema).unwrap();
+    assert_eq!(profile["properties"]["options"]["properties"]["headerRow"]["minimum"], 1);
+    let r = client
+        .call_tool(CallToolRequestParams::new("prep_run").with_arguments(args(json!({ "boardId": "b_1", "nodes": ["n_2"] }))))
+        .await
+        .unwrap();
+    assert_eq!(r.structured_content, Some(json!({ "runId": "r1" })));
+    let call = seen.lock().unwrap().clone().unwrap();
+    assert_eq!((call.tool.as_str(), call.args.clone()), ("prep_run", json!({ "boardId": "b_1", "nodes": ["n_2"] })));
 }

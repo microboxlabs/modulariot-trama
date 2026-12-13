@@ -1,0 +1,23 @@
+[package]
+name = "trama-prep"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+calamine = { version = "0.40", features = ["dates"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+flate2 = "1.1"
+futures-util = { version = "0.3", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+sha2 = "0.11"
+tar = "0.4"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+toml = "0.8"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+rust_xlsxwriter = { version = "0.106", default-features = false, features = ["chrono"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }

@@ -3,10 +3,13 @@
 //! sends updates to the webview.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::dashboard::{Dashboard, LOCAL};
+use crate::projects::Projects;
 use dashboard_core::platform::CONNECTION_ID;
+use dashboard_core::project::CONNECTION_ID as PROJECT_ID;
+use std::path::PathBuf;
 use dashboard_core::{Actor, Error, ErrorKind, RunLimits};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -18,13 +21,18 @@ use trama_board::live::{cache, now, poller, reading_of, with_value, BoardRef, Fa
 pub const EVENT: &str = "live-update";
 const ACTOR: &str = "Nodo vivo";
 
-pub async fn run_on(dashboard: &Dashboard, query: &Query, board: &BoardRef, limits: RunLimits) -> Result<Reading, Error> {
+/// `project` is the folder of the project a query on the project connection reads.
+pub async fn run_on(dashboard: &Dashboard, query: &Query, board: &BoardRef, limits: RunLimits, project: Option<PathBuf>) -> Result<Reading, Error> {
     let client = dashboard.client(LOCAL).map_err(|e| Error::new(ErrorKind::Storage, e))?;
     let actor = Actor::agent(ACTOR, Some(board.title.clone()).filter(|t| !t.is_empty()));
     let (body, values) = query.body();
     if query.connection_id == CONNECTION_ID {
         let result = client.run_platform_query(&body, &values, limits, &actor, Some(query.scope.as_deref())).await?;
         return Ok(reading_of(result));
+    }
+    if query.connection_id == PROJECT_ID {
+        let r = client.in_project(project).run_project_query(&body, limits).await?;
+        return Ok(Reading { quality: r.quality, ..reading_of(r.result) });
     }
     Ok(reading_of(client.run_query(&query.connection_id, &body, &values, limits, &actor).await?))
 }
@@ -36,7 +44,11 @@ impl<R: Runtime> Source for AppSource<R> {
         let (app, query, board) = (self.0.clone(), query.clone(), board.clone());
         Box::pin(async move {
             let Some(state) = app.try_state::<Dashboard>() else { return Err(Error::new(ErrorKind::Storage, "Trama is starting")) };
-            run_on(&state, &query, &board, limits).await
+            let project = match (query.connection_id == PROJECT_ID, query.scope.as_deref()) {
+                (true, Some(id)) => app.try_state::<Projects>().and_then(|p| p.root(id).ok()),
+                _ => None,
+            };
+            run_on(&state, &query, &board, limits, project).await
         })
     }
 
@@ -49,10 +61,11 @@ impl<R: Runtime> Source for AppSource<R> {
     }
 
     fn scope(&self, connection_id: &str) -> Scope {
-        if connection_id != CONNECTION_ID {
-            return Scope::Shared;
+        match connection_id {
+            CONNECTION_ID => Scope::Organization(self.0.try_state::<Dashboard>().and_then(|d| d.platform.organization())),
+            PROJECT_ID => Scope::Project(self.0.try_state::<Projects>().and_then(|p| p.snapshot().current)),
+            _ => Scope::Shared,
         }
-        Scope::Organization(self.0.try_state::<Dashboard>().and_then(|d| d.platform.organization()))
     }
 
     fn window_visible(&self) -> bool {

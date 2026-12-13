@@ -1,6 +1,7 @@
 //! BigQuery rows to flat JSON by the answer's schema, and parameters to `queryParameters`.
 
 use crate::error::{Error, ErrorKind, Result, Stage};
+use crate::export::{self, ColumnKind};
 use crate::operations::ParameterType;
 use crate::parse::text_fits;
 use crate::sql::{add_column, number, CatalogRow};
@@ -120,6 +121,21 @@ pub(super) fn row(fields: &[Value], raw: &Value) -> Result<Map<String, Value>> {
         }
     }
     Ok(out)
+}
+
+/// The columns `row` makes of `fields`, with the type of each in an export.
+pub(super) fn columns(fields: &[Value]) -> Vec<(String, ColumnKind)> {
+    let mut out = Vec::new();
+    for field in fields {
+        if !record(field) || repeated(field) {
+            out.push((name(field).to_string(), export::bigquery_kind(kind(field), repeated(field) || record(field))));
+            continue;
+        }
+        for sub in subfields(field) {
+            out.push((format!("{}.{}", name(field), name(sub)), export::bigquery_kind(kind(sub), repeated(sub) || record(sub))));
+        }
+    }
+    out
 }
 
 /// A row of the catalog query: table, kind, column, type.
