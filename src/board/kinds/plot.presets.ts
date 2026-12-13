@@ -119,3 +119,58 @@ export const arrow = preset(
     ...(s.name ? [{ type: "text" as const, x: s.x2, y: s.y2, text: s.name }] : []),
   ],
 );
+
+/** Rows around two centres, for the previews of the kinds that show where rows concentrate. */
+function clusters(step: number, n: number) {
+  return Array.from({ length: n }, (_, i) => {
+    const [cx, cy] = i % 3 === 0 ? [62, 30] : [38, 55];
+    const spread = (k: number) => 9 * (noise(i * k + step) + noise(i * (k + 4) + 2 * step));
+    return { carga: +(cx + spread(3)).toFixed(1), minutos: +(cy + spread(7)).toFixed(1), turno: i % 3 === 0 ? "noche" : "día" };
+  });
+}
+
+const COUNT = z.enum(["auto", "10", "20", "40"]).default("auto");
+const hexSpec = z.strictObject({ x: column, y: column, count: COUNT, ...common });
+
+export const hexbin = preset(
+  {
+    id: "hexbin",
+    label: "Hexágonos",
+    category: "Flujos y relaciones",
+    description: "Cuántas filas caen en cada zona de dos medidas, cuando son demasiadas para verlas como puntos",
+    icon: "M5 2.6l2.6 1.5v3L5 8.6 2.4 7.1v-3zM11 2.6l2.6 1.5v3L11 8.6 8.4 7.1v-3zM8 7.9l2.6 1.5v3L8 13.9l-2.6-1.5v-3z",
+    roles: [need("x", "Eje horizontal"), need("y", "Eje vertical"), FACET],
+    options: [
+      { id: "count", label: "Hexágonos a lo ancho", type: "choice", choices: [{ value: "auto", label: "Automáticos" }, { value: "10", label: "Cerca de 10" }, { value: "20", label: "Cerca de 20" }, { value: "40", label: "Cerca de 40" }] },
+      ...axesOptions,
+      ...scalesOptions,
+    ],
+    schema: hexSpec,
+    migrate: (raw) => raw,
+    size: { w: 520, h: 340 },
+    sample: (step = 0) => ({ reading: sampleReading(clusters(step, 600)), spec: { x: "carga", y: "minutos", count: "auto" as const, ...COMMON, label: "Carga y minutos" } }),
+  },
+  (s) => [{ type: "hex", x: s.x, y: s.y, count: s.count }],
+);
+
+const densitySpec = z.strictObject({ x: column, y: column, series: optional, points: z.boolean().default(true), ...common });
+
+export const density = preset(
+  {
+    id: "density",
+    label: "Densidad",
+    category: "Flujos y relaciones",
+    description: "Dónde se concentran las filas en dos medidas: curvas de nivel, una familia por serie",
+    icon: "M8 2.5c3.2 0 5.5 2 5.5 5s-2.6 6-5.8 6S2.5 11 2.5 8 4.8 2.5 8 2.5zM8 5c1.7 0 3 1 3 2.7S9.6 11 7.9 11 5 9.7 5 8s1.3-3 3-3zM8 7.3a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z",
+    roles: [need("x", "Eje horizontal"), need("y", "Eje vertical"), may("series", "Series (color)"), FACET],
+    options: [{ id: "points", label: "Dibujar cada fila como un punto", type: "boolean" }, ...axesOptions, ...scalesOptions],
+    schema: densitySpec,
+    migrate: (raw) => raw,
+    size: { w: 520, h: 340 },
+    sample: (step = 0) => ({ reading: sampleReading(clusters(step, 240)), spec: { x: "carga", y: "minutos", series: "turno", points: true, ...COMMON, label: "Carga y minutos por turno" } }),
+  },
+  (s) => [
+    { type: "density", x: s.x, y: s.y, series: s.series },
+    ...(s.points ? [{ type: "dot" as const, x: s.x, y: s.y, series: s.series, size: null }] : []),
+  ],
+);

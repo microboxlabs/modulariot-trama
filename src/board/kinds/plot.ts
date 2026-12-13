@@ -51,6 +51,7 @@ function drawAxis(ctx: CanvasRenderingContext2D, a: PlotAxis, scale: ScaleLinear
 type Span = Pick<Extract<Shape, { kind: "rect" }>, "horizontal" | "a0" | "a1" | "v0" | "v1">;
 type BoxShape = Extract<Shape, { kind: "box" }>;
 type Arrow = Extract<Shape, { kind: "arrow" }>;
+type Poly = Extract<Shape, { kind: "poly" }>;
 
 /** The rectangle of a bar, or of a box from end to end of its whiskers. */
 const spanOf = (sh: Extract<Shape, { kind: "rect" }> | BoxShape): Span => (sh.kind === "rect" ? sh : { ...sh, v0: sh.lo, v1: sh.hi });
@@ -157,10 +158,38 @@ function drawArrow(ctx: CanvasRenderingContext2D, color: string, sh: Arrow, g: G
 function drawShape(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Shape, g: Geometry, f: Frame) {
   if (sh.kind === "box") return drawBox(ctx, boxColor(m, sh), sh, g, f);
   if (sh.kind === "arrow") return drawArrow(ctx, colorOf(m, sh.color), sh, g, f);
+  if (sh.kind === "poly") return drawPoly(ctx, colorOf(m, sh.color), sh, g, f);
   drawBasic(ctx, m, sh, g, f);
 }
 
-function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow>, g: Geometry, f: Frame) {
+function outline(ctx: CanvasRenderingContext2D, sh: Poly, g: Geometry) {
+  ctx.beginPath();
+  for (const ring of sh.rings) {
+    ring.forEach(([x, y], i) => (i ? ctx.lineTo(g.sx(x), g.sy(y)) : ctx.moveTo(g.sx(x), g.sy(y))));
+    ctx.closePath();
+  }
+}
+
+/** A cell is set apart from its neighbours by a line of the card's colour; a level shows its edge. */
+function drawPoly(ctx: CanvasRenderingContext2D, color: string, sh: Poly, g: Geometry, f: Frame) {
+  outline(ctx, sh, g);
+  ctx.fillStyle = withAlpha(color, sh.fill);
+  ctx.fill("evenodd");
+  ctx.strokeStyle = sh.line ? withAlpha(color, 0.6) : THEME.card;
+  ctx.lineWidth = Math.max(0.75, f.px);
+  ctx.lineJoin = "round";
+  ctx.stroke();
+}
+
+/** The middle of a cell and how far its edge is from it, in frame units. */
+function middleOf(sh: Poly, g: Geometry): { x: number; y: number; r: number } {
+  const points = sh.rings[0].map(([x, y]) => [g.sx(x), g.sy(y)]);
+  const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
+  const [w, h] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  return { x: Math.min(...xs) + w / 2, y: Math.min(...ys) + h / 2, r: Math.min(w, h) * 0.43 };
+}
+
+function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow | Poly>, g: Geometry, f: Frame) {
   if (sh.kind === "rule") return drawRule(ctx, sh, g, f);
   if (sh.kind === "text") {
     ctx.font = font(10.5, 550);
@@ -237,6 +266,7 @@ function targets(m: PlotModel, sh: Shape, g: Geometry): { x: number; y: number; 
     return [{ x: x2, y: y2, r: 0, tip: sh.tip }, { x: (x + x2) / 2, y: (y + y2) / 2, r: 0, tip: sh.tip }];
   }
   if (sh.kind === "area") return sh.points.flatMap((p, i) => (sh.tips[i] ? [{ x: g.sx(p[0]), y: g.sy(p[2]), r: 0, tip: sh.tips[i] }] : []));
+  if (sh.kind === "poly" && sh.tip) return [{ ...middleOf(sh, g), tip: sh.tip }];
   return [];
 }
 
@@ -283,6 +313,9 @@ function drawHover(ctx: CanvasRenderingContext2D, sh: Shape, h: Hover, g: Geomet
   if (sh.kind === "rect" || sh.kind === "box") {
     const r = rectOf(sh.kind === "rect" ? sh : { ...sh, v0: sh.q1, v1: sh.q3 }, g);
     ctx.strokeRect(r.x, r.y, r.w, r.h);
+  } else if (sh.kind === "poly") {
+    outline(ctx, sh, g);
+    ctx.stroke();
   } else {
     ctx.beginPath();
     ctx.arc(h.x, h.y, sh.kind === "dot" ? g.radius(sh.size) : 3.5, 0, Math.PI * 2);

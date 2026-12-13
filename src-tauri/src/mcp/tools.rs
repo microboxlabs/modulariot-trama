@@ -66,7 +66,7 @@ fn view_schema() -> Value {
         "type": "object",
         "description": "How the node shows its query. Each kind takes its own spec: column roles (column names) plus options; board_reference lists the fields and when to use each kind. Unknown spec fields are refused.",
         "properties": {
-            "kind": { "enum": ["timeseries", "heatmap", "indicator", "ranking", "beeswarm", "stream", "bars", "scatter", "histogram", "donut", "plot", "box", "candle", "arrow", "horizon", "treemap", "sankey", "graph", "table", "matrix", "map", "timeline"] },
+            "kind": { "enum": ["timeseries", "heatmap", "indicator", "ranking", "beeswarm", "stream", "bars", "scatter", "histogram", "donut", "plot", "box", "candle", "arrow", "hexbin", "density", "horizon", "treemap", "sankey", "graph", "table", "matrix", "map", "timeline"] },
             "spec": { "type": "object" }
         },
         "additionalProperties": false

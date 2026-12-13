@@ -5,7 +5,7 @@ import { AXES, SCALES } from "./axes";
 import { fakeCtx } from "./fakectx";
 import { kind as plot } from "./plot";
 import type { Shape } from "./plot.data";
-import { arrow, box, candle } from "./plot.presets";
+import { arrow, box, candle, density, hexbin } from "./plot.presets";
 import type { PlotSpec } from "./plot.schema";
 import type { Frame } from "./types";
 
@@ -389,12 +389,42 @@ describe("plot update", () => {
     expect(seen.filter((t) => t.includes("Ventas netas"))).toHaveLength(1);
   });
 
+  it("counts rows per hexagon and outlines where they concentrate", () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ x: 10 + (i % 10), y: 50 + ((i * 7) % 10), g: "a" }));
+    rows.push({ x: 90, y: 5, g: "b" });
+    const hex = sp([{ type: "hex", x: "x", y: "y", count: "10" }]);
+    const m = plot.update(null, reading(rows), hex, 0);
+    const cells = m.layers[0] as Extract<Shape, { kind: "poly" }>[];
+    expect(cells.every((c) => c.kind === "poly" && c.rings[0].length === 6)).toBe(true);
+    const count = (c: (typeof cells)[number]) => Number(c.tip!.title.split(" ")[0]);
+    expect(cells.reduce((a, c) => a + count(c), 0)).toBe(201);
+    const [fullest, alone] = [cells.reduce((a, c) => (c.fill > a.fill ? c : a)), cells.find((c) => c.tip!.title === "1 fila")!];
+    expect(fullest.fill).toBeCloseTo(0.94);
+    expect(alone.tip!.lines).toEqual([{ label: "x", value: "90" }, { label: "y", value: "5" }]);
+    expect(m.legend).toEqual([]);
+    expect(plot.summary(m, hex)).toContain("201 filas de y según x");
+    const again = plot.update(m, reading(rows), hex, 5);
+    expect(again.layers[0].map((c) => (c as (typeof cells)[number]).id)).toEqual(cells.map((c) => c.id));
+    plot.draw(fakeCtx(), m, hex, { ...frame, hover: { x: 200, y: 150 } });
+
+    const log = plot.update(null, reading(rows), sp([{ type: "hex", x: "x", y: "y" }], { xScale: "log" }), 0);
+    expect((log.layers[0] as typeof cells).every((c) => c.rings[0].every(([x]) => x > 0.5 && x < 2.5))).toBe(true);
+
+    const levels = sp([{ type: "density", x: "x", y: "y", series: "g" }, { type: "dot", x: "x", y: "y", series: "g" }]);
+    const d = plot.update(null, reading(rows), levels, 0);
+    const outlines = d.layers[0] as typeof cells;
+    expect(outlines.length).toBeGreaterThan(2);
+    expect(outlines.every((o) => o.color === "a" && o.line && o.tip === null)).toBe(true);
+    expect(d.legend).toEqual(["a", "b"]);
+    plot.draw(fakeCtx(), d, levels, frame);
+  });
+
   it("offers boxes, candles and arrows as kinds that draw a plot with that mark", () => {
-    for (const k of [box, candle, arrow]) {
+    for (const k of [box, candle, arrow, hexbin, density]) {
       expect(kindOf(k.id)).toBe(k);
       const { reading: r, spec } = k.sample();
       const m = k.update(null, r, k.schema.parse(spec) as never, 0);
-      expect(m.layers[0][0].kind).toBe(k.id === "arrow" ? "arrow" : "box");
+      expect(m.layers[0][0].kind).toBe({ box: "box", candle: "box", arrow: "arrow" }[k.id] ?? "poly");
       k.draw(fakeCtx(), m, spec as never, frame);
       expect(k.summary(m, spec as never)).toContain(`Gráfico «${spec.label}»`);
     }

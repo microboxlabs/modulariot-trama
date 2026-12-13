@@ -28,6 +28,10 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
       return { type, x, y, x2: x, y2: y, series };
     case "candle":
       return { type, x, open: y, close: y, high: y, low: y };
+    case "hex":
+      return { type, x, y, count: "auto" };
+    case "density":
+      return { type, x, y, series };
     case "rule":
       return { type, x: null, y: 0, label: "" };
   }
@@ -91,8 +95,8 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                 {m.type === "candle" && (["open", "close"] as const).map((k) => (
                   <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
                 ))}
-                {m.type === "bins" && (
-                  <select aria-label="Tramos" value={m.count} onChange={(e) => set(i, { ...m, count: e.target.value as typeof m.count })}>
+                {(m.type === "bins" || m.type === "hex") && (
+                  <select aria-label={m.type === "hex" ? "Hexágonos a lo ancho" : "Tramos"} value={m.count} onChange={(e) => set(i, { ...m, count: e.target.value as typeof m.count })}>
                     <option value="auto">Automáticos</option>
                     <option value="10">Cerca de 10</option>
                     <option value="20">Cerca de 20</option>
@@ -103,7 +107,7 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                   <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
                 )}
                 {m.type === "text" && <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />}
-                {m.type !== "text" && m.type !== "candle" && (
+                {m.type !== "text" && m.type !== "candle" && m.type !== "hex" && (
                   <ColumnSelect label="Series (color)" value={m.series} columns={columns} none="Sin series" onChange={(v) => set(i, { ...m, series: v })} />
                 )}
               </>
