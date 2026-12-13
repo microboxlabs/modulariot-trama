@@ -361,6 +361,28 @@ async fn a_file_load_reports_the_file_while_it_runs() {
 }
 
 #[tokio::test]
+async fn a_reload_reads_the_stored_file_with_the_changed_options() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("reload_file");
+    let csv = write(&p, "trabajo/informe.csv", "Informe de viajes\nid,toneladas\n1,20\n2,30\n");
+    let first = recipe(vec![file_source_with("n1", "src", json!({ "type": "file" }))]);
+    let loaded = prep.load_file(&p, &first, "n1", &csv, quiet()).await.unwrap();
+    assert_eq!(loaded.nodes["n1"].rows_out, Some(3));
+    std::fs::remove_file(&csv).unwrap();
+
+    let second = recipe(vec![file_source_with("n1", "src", json!({ "type": "file", "headerRow": 2 }))]);
+    let state = run(&prep, &p, &second, RunOptions { reload: Some(vec!["n1".into()]), ..Default::default() }).await;
+    let node = &state.nodes["n1"];
+    assert_eq!((node.status, node.rows_out, node.error.as_ref().map(|e| e.code.as_str())), (NodeStatus::Done, Some(2), None));
+    assert_eq!(node.load.as_ref().unwrap().file.as_deref(), Some("informe.csv"));
+    let page = prep.rows(&p, "b_test", "n1", &Tab::Result, 0, 10).await.unwrap();
+    assert_eq!(page.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "toneladas"]);
+}
+
+#[tokio::test]
 async fn csv_profile_reports_columns_samples_and_preview() {
     if !live() {
         return;

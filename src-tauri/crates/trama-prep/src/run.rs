@@ -430,13 +430,13 @@ impl Runner {
             (Origin::File { sheet, header_row, delimiter, encoding }, Some(load)) if reload => {
                 let original = self.layout.load(&board, id, &load.id).join(format!("original.{}", load.file.as_deref().map(Path::new).map(crate::files::extension).unwrap_or_default()));
                 let options = crate::types::FileOptions { sheet: sheet.clone(), header_row: *header_row, delimiter: delimiter.clone(), encoding: encoding.clone() };
-                let tmp = layout::temp_name(&self.layout.tmp().join(load.file.clone().unwrap_or_else(|| "original".into())));
+                let work = Scratch::new(&self.layout.tmp(), "r")?;
+                let tmp = work.path().join(original.file_name().unwrap_or_default());
                 let copied = std::fs::copy(&original, &tmp).map_err(|e| Error::io("The current file of the source cannot be read", e));
                 let loaded = match copied {
                     Ok(_) => source::load_file(&self.engine, &self.layout, &board, id, &tmp, &options, &self.cancel).await,
                     Err(e) => Err(e),
                 };
-                let _ = std::fs::remove_file(&tmp);
                 loaded.map(|mut l| {
                     l.load.file = load.file.clone();
                     l.load.bytes = load.bytes;
