@@ -325,6 +325,7 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
   ctx.textBaseline = g.vertical ? "bottom" : "middle";
   m.cats.forEach((c, i) => {
     const text = compact(c.total, m.decimals);
+    if (!c.values.size) return;
     if (g.vertical ? ctx.measureText(text).width > g.step - 2 : g.step < 11) return;
     const top = [...c.values.values()].reduce((a, v) => (v > 0 ? a + v : a), 0);
     const mid = g.at(i) + (g.step * 0.78) / 2;

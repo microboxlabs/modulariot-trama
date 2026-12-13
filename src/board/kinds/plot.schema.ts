@@ -16,7 +16,15 @@ const bar = z.strictObject({
   label: z.enum(["none", "value", "series"]).default("none"),
   order: z.enum(["value", "data"]).default("value"),
 });
-const bins = z.strictObject({ type: z.literal("bins"), x: column, series, count: z.enum(["auto", "10", "20", "40"]).default("auto") });
+const bins = z.strictObject({
+  type: z.literal("bins"),
+  x: column,
+  series,
+  count: z.enum(["auto", "10", "20", "40"]).default("auto"),
+  stack: z.boolean().default(true),
+  cumulative: z.boolean().default(false),
+  highlight: z.number().nullable().default(null),
+});
 const dot = z.strictObject({ type: z.literal("dot"), x: column, y: column, series, size: column.nullable().default(null) });
 const line = z.strictObject({ type: z.literal("line"), x: column, y: column, series });
 const area = z.strictObject({ type: z.literal("area"), x: column, y: column, series, stack: z.boolean().default(true) });

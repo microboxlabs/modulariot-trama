@@ -12,7 +12,7 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
     case "bar":
       return { type, x, y, series, stack: true, orientation: "vertical", base: null, width: 1, label: "none", order: "value" };
     case "bins":
-      return { type, x: y, series, count: "auto" };
+      return { type, x: y, series, count: "auto", stack: true, cumulative: false, highlight: null };
     case "dot":
       return { type, x, y, series, size: null };
     case "line":
@@ -136,6 +136,18 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                 <option value="vertical">Verticales</option>
                 <option value="horizontal">Horizontales</option>
               </select>
+            </div>
+          )}
+          {m.type === "bins" && (
+            <div className="rule plot-mark">
+              <label className="check">
+                <input type="checkbox" checked={m.stack} onChange={(e) => set(i, { ...m, stack: e.target.checked })} />
+                <span>Apilar las series</span>
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={m.cumulative} onChange={(e) => set(i, { ...m, cumulative: e.target.checked })} />
+                <span>Acumular los tramos</span>
+              </label>
             </div>
           )}
           {(m.type === "bar" || m.type === "area" || m.type === "dot") && (

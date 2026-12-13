@@ -235,7 +235,7 @@ function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shap
   ctx.lineJoin = "round";
   if (sh.kind === "rect") {
     const r = rectOf(sh, g);
-    ctx.fillStyle = withAlpha(color, sh.color === null ? 0.78 : 0.9);
+    ctx.fillStyle = sh.accent ? THEME.accent : withAlpha(color, sh.fill ?? (sh.color === null ? 0.78 : 0.9));
     ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.strokeStyle = THEME.card;
     ctx.lineWidth = Math.max(0.75, f.px);

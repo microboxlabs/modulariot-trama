@@ -22,6 +22,7 @@ const spec = z.strictObject({
   decimals: z.number().int().min(0).max(6).nullable().default(null),
   bins: z.enum(["auto", "10", "20", "40"]).default("auto"),
   marker: z.enum(["none", "mean", "median"]).default("median"),
+  cumulative: z.boolean().default(false),
   percent: z.boolean().default(false),
   ...axesShape,
   xMin: scalesShape.xMin,
@@ -97,9 +98,10 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   if ((s.xMin !== null || s.xMax !== null) && ends[1]! > ends[0]!) binner.domain(ends as [number, number]);
   const bins = binner(inside).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
   const single = inside.length && !bins.length ? [{ x0: inside[0].v - 0.5, x1: inside[0].v + 0.5, items: inside }] : bins.map((b) => ({ x0: b.x0!, x1: b.x1!, items: [...b] }));
+  const running = Object.fromEntries(keys.map((k) => [field(k), 0]));
   m.bars.set(
     single.map((b, i) => {
-      const counts = Object.fromEntries(keys.map((k) => [field(k), 0]));
+      const counts = s.cumulative ? running : Object.fromEntries(keys.map((k) => [field(k), 0]));
       for (const d of b.items) counts[field(names.has(d.series) ? d.series : OTHERS)]++;
       return [String(i), { x0: b.x0, x1: b.x1, ...counts }] as const;
     }),
@@ -115,7 +117,7 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   m.unit = measure.unit;
   const snap = !prev || !!prev.missing || !Number.isFinite(t);
   m.x.to(single[0]?.x0 ?? 0, single.at(-1)?.x1 ?? 1, snap);
-  const peak = m.peak?.count ?? 1;
+  const peak = s.cumulative ? Math.max(1, inside.length) : (m.peak?.count ?? 1);
   m.y.to(...numberDomain(declaredY(s), [0, peak * 1.08], [0, 1, peak]), snap);
   return m;
 }
@@ -266,7 +268,7 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
         return { entrega: i, minutos: (38 + 9 * bell + (i % 9 === 0 ? 25 * Math.abs(noise(i)) : 0)).toFixed(1) };
       }),
     ),
-    spec: { value: "minutos", series: null, label: "Tiempo de entrega", unit: "min", decimals: null, bins: "auto", marker: "median", percent: false, ...AXES, xMin: null, xMax: null, yScale: "linear" as const, yMin: null, yMax: null },
+    spec: { value: "minutos", series: null, label: "Tiempo de entrega", unit: "min", decimals: null, bins: "auto", marker: "median", cumulative: false, percent: false, ...AXES, xMin: null, xMax: null, yScale: "linear" as const, yMin: null, yMax: null },
   }),
   icon: "M2 13.5h12M3 13.5v-3h2v3M5.5 13.5v-6h2v6M8 13.5v-9.5h2v9.5M10.5 13.5v-5h2v5",
   roles: [
@@ -276,6 +278,7 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
   options: [
     choice("bins", "Tramos", [["auto", "Automáticos"], ["10", "Cerca de 10"], ["20", "Cerca de 20"], ["40", "Cerca de 40"]]),
     choice("marker", "Línea de referencia", [["median", "Mediana"], ["mean", "Media"], ["none", "Ninguna"]]),
+    { id: "cumulative", label: "Acumular los tramos", type: "boolean" },
     { id: "percent", label: "Mostrar como porcentaje (valores de 0 a 1)", type: "boolean" },
     ...axesOptions,
     ...scaleOptions("xMin", "xMax", "yScale", "yMin", "yMax"),

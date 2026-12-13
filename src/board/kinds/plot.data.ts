@@ -32,7 +32,7 @@ export interface TipData {
 
 /** What a mark draws, in axis units; `color` is a series or mark name, null for the single colour. */
 export type Shape =
-  | { kind: "rect"; horizontal: boolean; a0: number; a1: number; v0: number; v1: number; color: string | null; tip: TipData; label?: { text: string; at: "end" | "middle" }; free?: boolean }
+  | { kind: "rect"; horizontal: boolean; a0: number; a1: number; v0: number; v1: number; color: string | null; tip: TipData; label?: { text: string; at: "end" | "middle" }; free?: boolean; fill?: number; accent?: boolean }
   | { kind: "dot"; x: number; y: number; size: number; color: string | null; tip: TipData }
   | { kind: "tick"; x: number; y: number; color: string | null; tip: TipData }
   | { kind: "path"; points: [number, number][]; tips: TipData[]; color: string | null }
@@ -378,13 +378,20 @@ function binsLayer(c: Ctx, m: MarkOf<"bins">): { shapes: Shape[]; phrase: string
   const ranges = binner(items).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
   const decimals = Math.max(1, decimalsIn(c.rows, m.x));
   const shapes: Shape[] = [];
+  const running = new Map<string | null, number>();
+  const last = ranges.at(-1);
   for (const b of ranges) {
     let from = 0;
+    const marked = m.highlight !== null && m.highlight >= b.x0! && (m.highlight < b.x1! || (b === last && m.highlight === b.x1));
     for (const k of keys) {
-      const n = b.filter((d) => d.key === k).length;
+      const own = b.filter((d) => d.key === k).length;
+      const n = m.cumulative ? (running.get(k) ?? 0) + own : own;
+      running.set(k, n);
       if (!n) continue;
-      shapes.push({ kind: "rect", horizontal: false, a0: b.x0!, a1: b.x1!, v0: from, v1: from + n, color: k, tip: { title: `${num(b.x0!, decimals)} a ${num(b.x1!, decimals)}`, lines: [lineOf(k, "Filas", num(n))] } });
-      from += n;
+      const look = { ...(m.stack ? {} : { fill: 0.5 }), ...(marked ? { accent: true } : {}) };
+      const title = m.cumulative ? `hasta ${num(b.x1!, decimals)}` : `${num(b.x0!, decimals)} a ${num(b.x1!, decimals)}`;
+      shapes.push({ kind: "rect", horizontal: false, a0: b.x0!, a1: b.x1!, v0: from, v1: from + n, color: k, tip: { title, lines: [lineOf(k, "Filas", num(n))] }, ...look });
+      if (m.stack) from += n;
     }
   }
   return { shapes, phrase: `tramos de ${m.x} (${num(items.length)} filas en ${ranges.length} tramos)` };

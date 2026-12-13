@@ -448,6 +448,20 @@ describe("plot update", () => {
     expect((across.layers[0] as Rect[]).map((r) => [r.v0, r.v1])).toEqual([[-3, -5], [0, -3], [0, 4]]);
   });
 
+  it("bins overlap, accumulate and mark the bin of a value", () => {
+    type Rect = Extract<Shape, { kind: "rect" }>;
+    const rows = Array.from({ length: 40 }, (_, i) => ({ v: i % 20, g: i < 20 ? "a" : "b" }));
+    const stacked = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", series: "g", count: "10" }]), 0).layers[0] as Rect[];
+    const over = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", series: "g", count: "10", stack: false }]), 0).layers[0] as Rect[];
+    expect(stacked.some((r) => r.v0 > 0)).toBe(true);
+    expect(over.every((r) => r.v0 === 0 && r.fill === 0.5)).toBe(true);
+    const sum = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", count: "10", cumulative: true }]), 0).layers[0] as Rect[];
+    expect(sum.map((r) => r.v1)).toEqual([...sum.map((r) => r.v1)].sort((a, b) => a - b));
+    expect(sum.at(-1)!.v1).toBe(40);
+    const marked = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", count: "10", highlight: 7 }]), 0).layers[0] as Rect[];
+    expect(marked.filter((r) => r.accent).map((r) => [r.a0, r.a1])).toEqual([[6, 8]]);
+  });
+
   it("leaves a gap for a period without rows and names quarters", () => {
     const years = [2019, 2020, 2022, 2023].map((y) => ({ anio: `${y}-01-01`, n: y - 2000 }));
     const gaps = plot.update(null, reading(years), sp([{ type: "bar", x: "anio", y: "n" }]), 0);
