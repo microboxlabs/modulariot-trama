@@ -728,6 +728,10 @@ function Workspace({
       view.addNoteAt(request.at ?? view.center());
       return;
     }
+    if (entry.prep) {
+      view.addPrep(entry.prep, request.at ?? view.center());
+      return;
+    }
     if (entry.id === GEO_TEMPLATE_ID) {
       const template = (x: number, y: number, z: number) => withRefreshFloor(geoTemplate(x, y, z), refreshFloor(planRef.current));
       view.addTemplate(template, request.at);
@@ -1376,7 +1380,7 @@ function Workspace({
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} />}
+        {store && <BoardCanvas store={store} live={live} prep={prep} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} />}
 
         <div className="title">
           <TramaMark size={22} />

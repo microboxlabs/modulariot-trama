@@ -21,6 +21,10 @@ import { captureTiles } from "../board/basemap/capture";
 import { drawLegend, legendIcons, legendSelection } from "./legend";
 import { exportFamily, exportFont, embeddedFontCss, loadExportFonts } from "./fonts";
 import { encodePng } from "./png";
+import { isPrepNode, isStepNode, prepInputs, prepSpecOf } from "../board/prep";
+import { drawPrepNode, prepCard, prepLevel } from "../board/prepnode";
+import { bandLabel, bandOf, drawStub, LABEL_K, maxRows, stackBands, strokeBand, stubAt, stubOf } from "../board/bands";
+import type { NodeState } from "../prep/types";
 import { parseFont, SvgContext, type TextMeasure } from "./svg";
 
 /** Everything a board export reads besides the document; the open board passes its session, other boards their saved state. */
@@ -34,6 +38,8 @@ export interface BoardSource {
   layerVisible?: LayerVisible;
   images?: { decoded(board: string, name: string): Promise<HTMLImageElement | null> };
   maps?: { token: string | null; camera?(id: string): { center: [number, number]; zoom: number } | null };
+  /** The state of the prep nodes. */
+  prep?: { nodeState(board: string, node: string): NodeState | undefined };
 }
 
 export interface RenderOptions {
@@ -91,10 +97,11 @@ function asDay<T>(fn: () => T): T {
   }
 }
 
-function paintCard(ctx: CanvasRenderingContext2D, n: BoardNode, px: number) {
-  const fill = n.kind === "note" ? cardFill(noteStyle(n.spec).background, night(), THEME.card) : THEME.card;
+function paintCard(ctx: CanvasRenderingContext2D, n: BoardNode, px: number, look: ReturnType<typeof prepCard> | null = null) {
+  const fill = look?.fill ?? (n.kind === "note" ? cardFill(noteStyle(n.spec).background, night(), THEME.card) : THEME.card);
   ctx.save();
-  ctx.shadowColor = `rgba(${THEME.shadowRgb},${Math.min(0.6, 0.06 * Number(THEME.shadowK))})`;
+  if (look?.shadow === false) ctx.shadowColor = "transparent";
+  else ctx.shadowColor = `rgba(${THEME.shadowRgb},${Math.min(0.6, 0.06 * Number(THEME.shadowK))})`;
   ctx.shadowBlur = 10 * px;
   ctx.shadowOffsetY = 2 * px;
   ctx.beginPath();
@@ -102,9 +109,12 @@ function paintCard(ctx: CanvasRenderingContext2D, n: BoardNode, px: number) {
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.restore();
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = `rgba(${THEME.strokeRgb},0.08)`;
+  ctx.save();
+  ctx.lineWidth = look?.border?.w ?? 1;
+  ctx.strokeStyle = look?.border?.color ?? `rgba(${THEME.strokeRgb},0.08)`;
+  ctx.setLineDash(look?.border?.dash ?? []);
   ctx.stroke();
+  ctx.restore();
 }
 
 interface LivePart {
@@ -226,7 +236,17 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     return img ? { w: img.naturalWidth || 300, h: img.naturalHeight || 150 } : null;
   };
 
+  const prepState = (id: string) => src.prep?.nodeState(full.id, id);
+  const prepMax = maxRows(nodes.filter(isPrepNode).map((n) => prepState(n.id)));
+  const now = Date.now();
+
   const paintNode = (ctx: CanvasRenderingContext2D, n: BoardNode, px: number, dark: boolean) => {
+    if (isPrepNode(n)) {
+      const state = prepState(n.id);
+      paintCard(ctx, n, px, prepCard(n, state));
+      drawPrepNode(ctx, { w: n.w, h: n.h, px: 1 / zoom, k: zoom, t, now, reduced: true, expanded: n.spec.expanded === true, node: n, state, changedAt: -Infinity, inputs: prepInputs(full).get(n.id)?.length ?? 0, readers: [] });
+      return;
+    }
     paintCard(ctx, n, px);
     const part = parts.get(n.id);
     if (part) {
@@ -257,7 +277,27 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     ctx.translate(-frame.x, -frame.y);
     ctx.lineCap = "round";
     ctx.lineWidth = 1.5;
+    const prepEdges = edges.filter((e) => isPrepNode(shown.nodes[e.from]) && isPrepNode(shown.nodes[e.to]));
+    const bands = prepEdges.map((e) => {
+      const band = bandOf(prepState(e.from), prepMax);
+      return { id: e.id, from: e.from, to: e.to, r: route(shown.nodes[e.from], shown.nodes[e.to]), w: band.w, band };
+    });
+    const stacked = stackBands(bands, (id) => shown.nodes[id]);
+    for (const b of bands) {
+      const r = stacked.get(b.id)!;
+      strokeBand(ctx, r, b.band, b.w, { px: 1 / zoom, night: dark, selected: false, hovered: false });
+      if (b.band.rows !== null && zoom >= LABEL_K) bandLabel(ctx, r, b.band.rows, 1 / zoom);
+    }
+    const level = prepLevel(zoom);
+    for (const n of nodes) {
+      if (level === "tiny" || !isStepNode(n) || n.spec.expanded === true) continue;
+      const stub = stubOf(prepState(n.id), !!prepSpecOf(n)?.key?.length, prepMax);
+      if (stub) drawStub(ctx, stubAt(n, stub.w, level === "far"), stub.rows, 1 / zoom, false);
+    }
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1.5;
     for (const e of edges) {
+      if (prepEdges.includes(e)) continue;
       const r = route(shown.nodes[e.from], shown.nodes[e.to]);
       ctx.strokeStyle = edgeInk();
       ctx.fillStyle = edgeInk();

@@ -103,7 +103,8 @@ export function simulatedPrepTransport(): PrepTransport {
     for (const n of b.recipe.nodes) {
       const done = b.done.get(n.id);
       const queued = b.run?.status === "running" && b.run.order.includes(n.id);
-      if (b.run?.current === n.id) nodes[n.id] = { status: "running" };
+      const load = b.loads.get(n.id);
+      if (b.run?.current === n.id) nodes[n.id] = { status: "running", ...(load ? { load } : {}) };
       else if (done && done.fingerprint === fp.get(n.id)) nodes[n.id] = done.state;
       else if (queued) nodes[n.id] = { status: "queued" };
       else if (n.kind === "source" && !b.loads.has(n.id) && !(n.spec as SourceSpec).example && (n.spec as SourceSpec).origin.type === "file") nodes[n.id] = { status: "waiting_file" };

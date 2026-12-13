@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { newId, type BoardNode } from "./document";
+import { newId, type BoardDoc, type BoardNode } from "./document";
 
 export const PREP_KINDS = ["source", "step", "table"] as const;
 export type PrepKind = (typeof PREP_KINDS)[number];
@@ -159,4 +159,28 @@ export function uniqueName(base: string, taken: ReadonlySet<string>): string {
 export function prepNode(kind: PrepKind, spec: PrepSpec, x: number, y: number, z: number): PrepNode {
   const size = PREP_SIZE[kind];
   return { id: newId("n"), kind, x: Math.round(x), y: Math.round(y), w: size.w, h: size.h, z, spec: { ...structuredClone(spec), expanded: false } } as PrepNode;
+}
+
+/** The spec of a prep node added by hand, with a name no node in `taken` has. */
+export function defaultPrepSpec(kind: PrepKind, taken: ReadonlySet<string>): PrepSpec {
+  if (kind === "source") return { name: uniqueName("fuente", taken), title: "Nueva fuente", origin: { type: "file" } };
+  if (kind === "step") return { name: uniqueName("paso", taken), title: "Nuevo paso", technique: "clean", says: "", language: "sql", code: "" };
+  return { name: uniqueName("tabla", taken), description: "" };
+}
+
+const inputs = new WeakMap<BoardDoc, Map<string, string[]>>();
+
+/** Prep node id -> ids of the prep nodes with an edge into it. */
+export function prepInputs(doc: BoardDoc): Map<string, string[]> {
+  let m = inputs.get(doc);
+  if (m) return m;
+  m = new Map();
+  for (const e of Object.values(doc.edges)) {
+    if (!isPrepNode(doc.nodes[e.from]) || !isPrepNode(doc.nodes[e.to])) continue;
+    const list = m.get(e.to);
+    if (list) list.push(e.from);
+    else m.set(e.to, [e.from]);
+  }
+  inputs.set(doc, m);
+  return m;
 }

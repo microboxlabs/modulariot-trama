@@ -81,20 +81,43 @@ function pointAt(r: Route, t: number, out: { x: number; y: number }) {
 const at = { x: 0, y: 0 };
 
 function dot(ctx: CanvasRenderingContext2D, r: Route, t: number, reversed: boolean, alpha: number, px: number, night: boolean) {
+  sized(ctx, r, t, reversed, alpha, DOT_R * px, GLOW_R * px, night);
+}
+
+function sized(ctx: CanvasRenderingContext2D, r: Route, t: number, reversed: boolean, alpha: number, radius: number, glow: number, night: boolean) {
   if (alpha <= 0.01) return;
   pointAt(r, reversed ? 1 - t : t, at);
   const base = ctx.globalAlpha;
   ctx.globalAlpha = base * alpha * (night ? 0.2 : 0.16);
   ctx.fillStyle = night ? THEME.accent : THEME.accentText;
   ctx.beginPath();
-  ctx.arc(at.x, at.y, GLOW_R * px, 0, Math.PI * 2);
+  ctx.arc(at.x, at.y, glow, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = base * alpha;
   ctx.fillStyle = THEME.accent;
   ctx.beginPath();
-  ctx.arc(at.x, at.y, DOT_R * px, 0, Math.PI * 2);
+  ctx.arc(at.x, at.y, radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = base;
+}
+
+export const RUN_DOTS = 4;
+const RUN_GAP_S = 0.26;
+const RUN_TRAVEL_S = 0.9;
+const RUN_CYCLE_S = RUN_TRAVEL_S + RUN_GAP_S * RUN_DOTS;
+
+/** Dot radius on a band `w` units wide: it grows with the band up to 3.5, and never gets smaller than the edge dots on screen. */
+export const runDotRadius = (w: number, px: number) => Math.max(DOT_R * px, Math.min(3.5, 1.6 + w * 0.09));
+
+/** Dots that keep travelling a band while the node at its end runs; none with reduced motion. */
+export function drawRunDots(ctx: CanvasRenderingContext2D, r: Route, w: number, phase: number, f: FlowFrame): FlowNeed {
+  if (f.reduced) return "none";
+  const radius = runDotRadius(w, f.px);
+  for (let i = 0; i < RUN_DOTS; i++) {
+    const k = ((((f.t + phase * RUN_CYCLE_S - i * RUN_GAP_S) % RUN_CYCLE_S) + RUN_CYCLE_S) % RUN_CYCLE_S) / RUN_TRAVEL_S;
+    if (k < 1) sized(ctx, r, k, false, Math.sin(k * Math.PI) * 0.6 + 0.4, radius, radius * 2.6, f.night);
+  }
+  return "burst";
 }
 
 /** Seconds the amber pulse of a legend change takes from the map to the filter it wrote to. */

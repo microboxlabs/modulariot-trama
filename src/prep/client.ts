@@ -1,7 +1,7 @@
 import type { BoardDoc } from "../board/document";
 import { deriveRecipe, type PublishedTable, type RecipeProblem } from "./recipe";
 import { prepError, type PrepTransport } from "./transport";
-import type { Capability, CapabilityName, ColumnProfile, FileRef, Manifest, NodeState, PrepError, PrepState, PrepUpdate, Recipe, RowsPage, RowsTab, RunOptions } from "./types";
+import type { Capability, CapabilityName, CapabilityProgress, ColumnProfile, FileRef, Manifest, NodeState, NodeStatus, PrepError, PrepState, PrepUpdate, Recipe, RowsPage, RowsTab, RunOptions } from "./types";
 
 export const STATE_DEBOUNCE_MS = 300;
 
@@ -10,12 +10,17 @@ export class PrepClient {
   private readonly states = new Map<string, PrepState>();
   private readonly errors = new Map<string, PrepError>();
   private readonly listeners = new Set<() => void>();
+  /** Per board and node: the status last seen and when it changed to it, -Infinity when it was the first seen. */
+  private readonly seen = new Map<string, { status: NodeStatus; at: number }>();
+  private readonly progress = new Map<CapabilityName, CapabilityProgress>();
+  private known: Capability[] = [];
   private doc: BoardDoc | null = null;
   private derived: { recipe: Recipe; problems: RecipeProblem[] } | null = null;
   private published: PublishedTable[] = [];
   private asked = "";
   private timer: ReturnType<typeof setTimeout> | undefined;
   private off: () => void = () => {};
+  private offProgress: () => void = () => {};
   /** Bumped on every change, so a renderer can tell when to rebuild. */
   version = 0;
 
@@ -27,11 +32,13 @@ export class PrepClient {
   static create(transport: PrepTransport, project: string): PrepClient {
     const client = new PrepClient(transport, project);
     void transport.listen((u) => client.apply(u)).then((off) => (client.off = off));
+    void transport.listenProgress((p) => client.progressed(p)).then((off) => (client.offProgress = off));
     return client;
   }
 
   dispose() {
     this.off();
+    this.offProgress();
     clearTimeout(this.timer);
   }
 
@@ -68,7 +75,7 @@ export class PrepClient {
       const state = await this.transport.state(this.project, recipe);
       if (text !== this.asked) return;
       this.errors.delete(recipe.board);
-      this.states.set(recipe.board, state);
+      this.keep(recipe.board, state);
     } catch (e) {
       if (text !== this.asked) return;
       this.errors.set(recipe.board, prepError(e));
@@ -78,8 +85,40 @@ export class PrepClient {
 
   private apply(u: PrepUpdate) {
     if (u.project !== this.project) return;
-    this.states.set(u.board, u.state);
+    this.keep(u.board, u.state);
     this.changed();
+  }
+
+  private keep(board: string, state: PrepState) {
+    this.states.set(board, state);
+    for (const [id, n] of Object.entries(state.nodes)) {
+      const k = `${board}\n${id}`;
+      const before = this.seen.get(k);
+      if (!before) this.seen.set(k, { status: n.status, at: -Infinity });
+      else if (before.status !== n.status) this.seen.set(k, { status: n.status, at: Date.now() });
+    }
+  }
+
+  /** When the node's status last changed, in ms; -Infinity when it has not changed since it was first seen. */
+  changedAt(board: string, node: string): number {
+    return this.seen.get(`${board}\n${node}`)?.at ?? -Infinity;
+  }
+
+  private progressed(p: CapabilityProgress) {
+    this.progress.set(p.name, p);
+    if (p.phase === "done") this.known = this.known.map((c) => (c.name === p.name ? { ...c, status: "ready" } : c));
+    this.changed();
+  }
+
+  /** The download of a capability while it runs; undefined before it starts and after it ends. */
+  installing(name: CapabilityName): CapabilityProgress | undefined {
+    const p = this.progress.get(name);
+    return p && p.phase !== "done" && p.phase !== "error" ? p : undefined;
+  }
+
+  /** The capability as the last `capabilities()` call returned it. */
+  capability(name: CapabilityName): Capability | undefined {
+    return this.known.find((c) => c.name === name);
   }
 
   /** The open board's recipe; null without a board or prep nodes. */
@@ -145,11 +184,15 @@ export class PrepClient {
     return list;
   }
 
-  capabilities(): Promise<Capability[]> {
-    return this.transport.capabilities();
+  async capabilities(): Promise<Capability[]> {
+    this.known = await this.transport.capabilities();
+    this.changed();
+    return this.known;
   }
 
   installCapability(name: CapabilityName): Promise<void> {
+    const total = this.capability(name)?.bytes ?? 0;
+    this.progressed({ name, received: 0, total, phase: "download" });
     return this.transport.installCapability(name);
   }
 }

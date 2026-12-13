@@ -7,6 +7,7 @@ import { BoardView } from "../board/view";
 import { BasemapLayer } from "../board/basemap/layer";
 import { fetchMapboxToken, tokenKey } from "../board/basemap/token";
 import type { LiveClient } from "../live/client";
+import type { PrepClient } from "../prep/client";
 import { LiveLayer } from "./live/LiveLayer";
 import { NoteEditing } from "./note/NoteEditing";
 import type { PaletteState } from "./live/ComponentPalette";
@@ -16,6 +17,7 @@ import type { ExportScope } from "./ExportDialog";
 interface Props {
   store: BoardStore;
   live: LiveClient;
+  prep: PrepClient;
   assets: Assets;
   presence: PresenceHub;
   mode: BoardMode;
@@ -31,7 +33,7 @@ interface Props {
   onExport: (scope: ExportScope) => void;
 }
 
-export function BoardCanvas({ store, live, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
+export function BoardCanvas({ store, live, prep, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const basemapRef = useRef<HTMLDivElement>(null);
@@ -80,6 +82,8 @@ export function BoardCanvas({ store, live, assets, presence, mode, following, on
   }, [view, live]);
 
   useEffect(() => view?.setAssets(assets), [view, assets]);
+
+  useEffect(() => view?.setPrep(prep), [view, prep]);
 
   useEffect(() => {
     if (!view) return;

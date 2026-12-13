@@ -26,6 +26,7 @@ function fake() {
       emit = fn;
       return () => {};
     }),
+    listenProgress: vi.fn(async () => () => {}),
     run: vi.fn(async () => ({ runId: "r1" })),
   } as unknown as PrepTransport;
   return { transport, asked, emit: (u: PrepUpdate) => emit(u) };
