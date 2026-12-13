@@ -236,6 +236,21 @@ describe("plot update", () => {
     expect(m.colors.slot("c")).toBe(0);
   });
 
+  it("draws a text that sits on a dot above it", () => {
+    const rows = [{ x: 1, y: 2, n: "a" }, { x: 3, y: 4, n: "b" }];
+    const spec = sp([{ type: "dot", x: "x", y: "y" }, { type: "text", x: "x", y: "y", text: "n" }, { type: "text", x: "y", y: "x", text: "n" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    expect(m.layers[1].map((sh) => sh.kind === "text" && sh.dot)).toEqual([0, 0]);
+    expect(m.layers[2].map((sh) => sh.kind === "text" && sh.dot)).toEqual([null, null]);
+    const dots: number[] = [];
+    const texts = new Map<string, number>();
+    const ctx = fakeCtx();
+    ctx.arc = (_x: number, y: number) => void dots.push(y);
+    ctx.fillText = (text: string, _x: number, y: number) => void (texts.has(text) || texts.set(text, y));
+    plot.draw(ctx, m, spec, frame);
+    expect(texts.get("a")).toBeLessThan(dots[0] - 2);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);

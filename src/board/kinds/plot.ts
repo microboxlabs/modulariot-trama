@@ -105,8 +105,9 @@ function drawShape(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Shape, g: Ge
     ctx.font = font(10.5, 550);
     ctx.fillStyle = THEME.muted;
     ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    haloText(ctx, sh.text, g.sx(sh.x), g.sy(sh.y));
+    ctx.textBaseline = sh.dot === null ? "middle" : "bottom";
+    const lift = sh.dot === null ? 0 : g.radius(sh.dot) + 3;
+    haloText(ctx, sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
     ctx.textAlign = "left";
     return;
   }
