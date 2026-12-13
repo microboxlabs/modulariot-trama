@@ -1,4 +1,4 @@
-import { bin } from "d3-array";
+import { bin, min } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
@@ -491,6 +491,35 @@ function colourNames(layers: Shape[][]): string[] {
   return [...names];
 }
 
+type Curve = Extract<Shape, { kind: "path" | "area" }>;
+const isCurve = (sh: Shape | undefined): sh is Curve => sh?.kind === "path" || sh?.kind === "area";
+
+/**
+ * While a time axis scrolls to a newer range it still shows the start of the older one: each line and area
+ * keeps the points of the last reading that come before its own first one, back to one past the axis start `lo`.
+ */
+function keepTails(layers: Shape[][], before: Shape[][], lo: number) {
+  layers.forEach((layer, i) => {
+    for (const sh of layer) {
+      const old = before[i]?.find((o) => o.kind === sh.kind && "color" in o && "color" in sh && o.color === sh.color);
+      if (isCurve(sh) && isCurve(old)) keepTail(sh, old, lo);
+    }
+  });
+}
+
+function keepTail(sh: Curve, old: Curve, lo: number) {
+  const pairs = (c: Curve) => (c.points as number[][]).map((p, n) => [p, c.tips[n]] as const);
+  const own = pairs(sh);
+  const first = min(own, ([p]) => p[0]);
+  if (first === undefined) return;
+  const older = pairs(old).filter(([p]) => p[0] < first).sort((a, b) => b[0][0] - a[0][0]);
+  const past = older.findIndex(([p]) => p[0] < lo);
+  const tail = past < 0 ? older : older.slice(0, past + 1);
+  if (!tail.length) return;
+  const all = [...tail, ...own].sort((a, b) => a[0][0] - b[0][0]);
+  Object.assign(sh, { points: all.map(([p]) => p), tips: all.map(([, tip]) => tip) });
+}
+
 /** A time axis that advanced scrolls to its new range in the time between the two readings, up to this many seconds. */
 const FLOW_MAX_S = 30;
 
@@ -523,6 +552,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   }
   const built = s.marks.map((m) => layerOf(c, m));
   const m = prev && !prev.missing && !prev.problem ? prev : emptyPlot();
+  const before = m.layers;
   m.layers = built.map((b) => b.shapes);
   m.phrases = built.map((b) => b.phrase);
   m.notes = c.notes;
@@ -530,6 +560,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   for (const k of m.legend) m.colors.slot(k);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
   const reach = reachOf(m.layers);
+  if (m === prev && x.type === "time" && m.x.type === "time" && Number.isFinite(t)) keepTails(m.layers, before, m.x.glide.lo);
   move(m, m === prev, x, y, t);
   for (const [side, scale] of [["x", x], ["y", y]] as const) {
     const a = m[side];

@@ -199,6 +199,21 @@ describe("plot update", () => {
     expect(m.x.glide.lo - start).toBeCloseTo(10000);
   });
 
+  it("keeps the older points of a line while its time axis scrolls past them", () => {
+    const spec = sp([{ type: "line", x: "ts", y: "v" }]);
+    const at = (s: number) => reading([0, 10, 20].map((d) => ({ ts: new Date(Date.UTC(2026, 0, 1, 0, 0, s + d)).toISOString(), v: s + d })));
+    const m = plot.update(null, at(0), spec, 0);
+    const ys = () => (m.layers[0][0].kind === "path" ? m.layers[0][0].points.map((p) => p[1]) : []);
+    plot.update(m, at(10), spec, 10);
+    expect(ys()).toEqual([0, 10, 20, 30]);
+    for (let i = 0; i < 10; i++) m.x.glide.step({ dt: 1, reduced: false });
+    plot.update(m, at(20), spec, 20);
+    expect(ys()).toEqual([0, 10, 20, 30, 40]);
+    for (let i = 0; i < 10; i++) m.x.glide.step({ dt: 1, reduced: false });
+    plot.update(m, at(30), spec, 30);
+    expect(ys()).toEqual([10, 20, 30, 40, 50]);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);
