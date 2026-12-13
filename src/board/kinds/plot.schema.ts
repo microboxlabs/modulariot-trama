@@ -18,6 +18,10 @@ const line = z.strictObject({ type: z.literal("line"), x: column, y: column, ser
 const area = z.strictObject({ type: z.literal("area"), x: column, y: column, series, stack: z.boolean().default(true) });
 const tick = z.strictObject({ type: z.literal("tick"), x: column, y: column, series });
 const text = z.strictObject({ type: z.literal("text"), x: column, y: column, text: column });
+const orientation = z.enum(["vertical", "horizontal"]).default("vertical");
+const box = z.strictObject({ type: z.literal("box"), x: column, y: column, series, orientation });
+const arrow = z.strictObject({ type: z.literal("arrow"), x: column, y: column, x2: column, y2: column, series });
+const candle = z.strictObject({ type: z.literal("candle"), x: column, open: column, close: column, high: column, low: column });
 const rule = z.strictObject({
   type: z.literal("rule"),
   x: z.number().nullable().default(null),
@@ -25,7 +29,7 @@ const rule = z.strictObject({
   label: z.string().trim().max(40).default(""),
 });
 
-const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, rule]);
+const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, box, arrow, candle, rule]);
 
 export const MAX_MARKS = 8;
 
@@ -40,6 +44,8 @@ export const spec = z.strictObject({
       });
     }),
   label: z.string().max(80).default(""),
+  /** One panel per value of this column, all on the same axes. */
+  facet: column.nullable().default(null),
   sort: z.enum(["data", "value"]).default("data"),
   ...axesShape,
   ...scalesShape,
@@ -57,5 +63,8 @@ export const MARK_LABEL: Record<MarkSpec["type"], string> = {
   area: "Área",
   tick: "Marcas",
   text: "Texto",
+  box: "Cajas",
+  arrow: "Flechas",
+  candle: "Velas",
   rule: "Regla",
 };

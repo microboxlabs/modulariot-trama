@@ -5,6 +5,8 @@ import type { ColumnProfile } from "../../live/data";
 type Type = MarkSpec["type"];
 const TYPES = Object.keys(MARK_LABEL) as Type[];
 
+const CANDLE = { open: "Apertura", close: "Cierre", high: "Máximo", low: "Mínimo" };
+
 function fresh(type: Type, x: string, y: string, series: string | null): MarkSpec {
   switch (type) {
     case "bar":
@@ -20,6 +22,12 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
       return { type, x, y, series, stack: true };
     case "text":
       return { type, x, y, text: x };
+    case "box":
+      return { type, x, y, series, orientation: "vertical" };
+    case "arrow":
+      return { type, x, y, x2: x, y2: y, series };
+    case "candle":
+      return { type, x, open: y, close: y, high: y, low: y };
     case "rule":
       return { type, x: null, y: 0, label: "" };
   }
@@ -80,25 +88,49 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
             ) : (
               <>
                 <ColumnSelect label="Eje horizontal" value={m.x} columns={columns} onChange={(v) => v && set(i, { ...m, x: v })} />
-                {m.type === "bins" ? (
+                {m.type === "candle" && (["open", "close"] as const).map((k) => (
+                  <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
+                ))}
+                {m.type === "bins" && (
                   <select aria-label="Tramos" value={m.count} onChange={(e) => set(i, { ...m, count: e.target.value as typeof m.count })}>
                     <option value="auto">Automáticos</option>
                     <option value="10">Cerca de 10</option>
                     <option value="20">Cerca de 20</option>
                     <option value="40">Cerca de 40</option>
                   </select>
-                ) : (
+                )}
+                {m.type !== "bins" && m.type !== "candle" && (
                   <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
                 )}
-                {m.type === "text" ? (
-                  <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />
-                ) : (
+                {m.type === "text" && <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />}
+                {m.type !== "text" && m.type !== "candle" && (
                   <ColumnSelect label="Series (color)" value={m.series} columns={columns} none="Sin series" onChange={(v) => set(i, { ...m, series: v })} />
                 )}
               </>
             )}
             <button type="button" className="rule-remove" aria-label={`Quitar ${MARK_LABEL[m.type].toLowerCase()}`} onClick={() => remove(i)}>×</button>
           </div>
+          {m.type === "candle" && (
+            <div className="rule plot-mark">
+              {(["high", "low"] as const).map((k) => (
+                <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
+              ))}
+            </div>
+          )}
+          {m.type === "arrow" && (
+            <div className="rule plot-mark">
+              <ColumnSelect label="Hasta, eje horizontal" value={m.x2} columns={columns} onChange={(v) => v && set(i, { ...m, x2: v })} />
+              <ColumnSelect label="Hasta, eje vertical" value={m.y2} columns={columns} onChange={(v) => v && set(i, { ...m, y2: v })} />
+            </div>
+          )}
+          {m.type === "box" && (
+            <div className="rule plot-mark">
+              <select aria-label="Dirección" value={m.orientation} onChange={(e) => set(i, { ...m, orientation: e.target.value as typeof m.orientation })}>
+                <option value="vertical">Verticales</option>
+                <option value="horizontal">Horizontales</option>
+              </select>
+            </div>
+          )}
           {(m.type === "bar" || m.type === "area" || m.type === "dot") && (
             <div className="rule plot-mark">
               {m.type === "bar" && (

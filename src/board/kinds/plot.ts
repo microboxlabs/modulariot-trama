@@ -2,7 +2,7 @@ import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
 import { withAlpha } from "./color";
-import { cornerNote, farTitle, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { sig } from "./format";
 import { detail } from "./marks";
 import { updatePlot, type PlotAxis, type PlotModel, type Shape, type TipData } from "./plot.data";
@@ -48,7 +48,14 @@ function drawAxis(ctx: CanvasRenderingContext2D, a: PlotAxis, scale: ScaleLinear
   else bandAxis(ctx, { labels: a.labels, at: (i) => scale(i + 0.5), step: Math.abs(scale(1) - scale(0)), side, box: g.box, room: namesRoom(a.labels, f.body.w) });
 }
 
-function rectOf(sh: Extract<Shape, { kind: "rect" }>, g: Geometry): Box {
+type Span = Pick<Extract<Shape, { kind: "rect" }>, "horizontal" | "a0" | "a1" | "v0" | "v1">;
+type BoxShape = Extract<Shape, { kind: "box" }>;
+type Arrow = Extract<Shape, { kind: "arrow" }>;
+
+/** The rectangle of a bar, or of a box from end to end of its whiskers. */
+const spanOf = (sh: Extract<Shape, { kind: "rect" }> | BoxShape): Span => (sh.kind === "rect" ? sh : { ...sh, v0: sh.lo, v1: sh.hi });
+
+function rectOf(sh: Span, g: Geometry): Box {
   const [ax, vx] = sh.horizontal ? [g.sy, g.sx] : [g.sx, g.sy];
   const a = [ax(sh.a0), ax(sh.a1)];
   const v = [vx(sh.v0), vx(sh.v1)];
@@ -102,7 +109,58 @@ function drawPath(ctx: CanvasRenderingContext2D, points: readonly (readonly [num
   points.forEach(([x, y], i) => (i ? ctx.lineTo(g.sx(x), g.sy(y)) : ctx.moveTo(g.sx(x), g.sy(y))));
 }
 
+function drawBox(ctx: CanvasRenderingContext2D, color: string, sh: BoxShape, g: Geometry, f: Frame) {
+  const centre = (sh.a0 + sh.a1) / 2;
+  const at = (a: number, v: number): [number, number] => (sh.horizontal ? [g.sx(v), g.sy(a)] : [g.sx(a), g.sy(v)]);
+  const line = (from: [number, number], to: [number, number]) => {
+    ctx.beginPath();
+    ctx.moveTo(...from);
+    ctx.lineTo(...to);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.25 * Math.max(1, f.px);
+  line(at(centre, sh.lo), at(centre, sh.q1));
+  line(at(centre, sh.q3), at(centre, sh.hi));
+  const r = rectOf({ ...sh, v0: sh.q1, v1: sh.q3 }, g);
+  ctx.fillStyle = withAlpha(color, sh.tone ? 0.85 : 0.3);
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  if (sh.tone) return;
+  ctx.lineWidth = 2.5 * Math.max(1, f.px);
+  line(at(sh.a0, sh.mid), at(sh.a1, sh.mid));
+}
+
+const TONE = { up: () => THEME.ok, down: () => THEME.danger };
+const boxColor = (m: PlotModel, sh: BoxShape) => (sh.tone ? TONE[sh.tone]() : colorOf(m, sh.color));
+
+const HEAD = 7;
+
+function drawArrow(ctx: CanvasRenderingContext2D, color: string, sh: Arrow, g: Geometry, f: Frame) {
+  const [x, y, x2, y2] = [g.sx(sh.x), g.sy(sh.y), g.sx(sh.x2), g.sy(sh.y2)];
+  const turn = Math.atan2(y2 - y, x2 - x);
+  const size = Math.min(HEAD * Math.max(1, f.px), Math.hypot(x2 - x, y2 - y));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5 * Math.max(1, f.px);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x2, y2);
+  for (const side of [-0.45, 0.45]) {
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - size * Math.cos(turn + side), y2 - size * Math.sin(turn + side));
+  }
+  ctx.stroke();
+  ctx.lineCap = "butt";
+}
+
 function drawShape(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Shape, g: Geometry, f: Frame) {
+  if (sh.kind === "box") return drawBox(ctx, boxColor(m, sh), sh, g, f);
+  if (sh.kind === "arrow") return drawArrow(ctx, colorOf(m, sh.color), sh, g, f);
+  drawBasic(ctx, m, sh, g, f);
+}
+
+function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow>, g: Geometry, f: Frame) {
   if (sh.kind === "rule") return drawRule(ctx, sh, g, f);
   if (sh.kind === "text") {
     ctx.font = font(10.5, 550);
@@ -174,8 +232,20 @@ function targets(m: PlotModel, sh: Shape, g: Geometry): { x: number; y: number; 
     return [{ x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.hypot(x1 - x0, y1 - y0) / 2, tip: sh.tip }];
   }
   if (sh.kind === "path") return sh.points.map((p, i) => ({ x: g.sx(p[0]), y: g.sy(p[1]), r: 0, tip: sh.tips[i] }));
+  if (sh.kind === "arrow") {
+    const [x, y, x2, y2] = [g.sx(sh.x), g.sy(sh.y), g.sx(sh.x2), g.sy(sh.y2)];
+    return [{ x: x2, y: y2, r: 0, tip: sh.tip }, { x: (x + x2) / 2, y: (y + y2) / 2, r: 0, tip: sh.tip }];
+  }
   if (sh.kind === "area") return sh.points.flatMap((p, i) => (sh.tips[i] ? [{ x: g.sx(p[0]), y: g.sy(p[2]), r: 0, tip: sh.tips[i] }] : []));
   return [];
+}
+
+const HIT = 6;
+
+/** `r` with at least `HIT` on each side, so a box of equal values can be pointed at. */
+function thick(r: Box): Box {
+  const [w, h] = [Math.max(r.w, HIT), Math.max(r.h, HIT)];
+  return { x: r.x - (w - r.w) / 2, y: r.y - (h - r.h) / 2, w, h };
 }
 
 /** What the pointer is on: the last mark drawn first; inside a mark, the nearest point. */
@@ -186,8 +256,8 @@ function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y
     let best: Hover | null = null;
     let bestD = Infinity;
     layers[layer].forEach((sh, shape) => {
-      if (sh.kind === "rect") {
-        const r = rectOf(sh, g);
+      if (sh.kind === "rect" || sh.kind === "box") {
+        const r = sh.kind === "box" ? thick(rectOf(spanOf(sh), g)) : rectOf(spanOf(sh), g);
         if (bestD > 0 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
           best = { layer, shape, point: 0, x: p.x, y: p.y, tip: sh.tip, color: sh.color };
           bestD = 0;
@@ -210,8 +280,8 @@ function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y
 function drawHover(ctx: CanvasRenderingContext2D, sh: Shape, h: Hover, g: Geometry, f: Frame) {
   ctx.strokeStyle = THEME.ink;
   ctx.lineWidth = 1.5 * f.px;
-  if (sh.kind === "rect") {
-    const r = rectOf(sh, g);
+  if (sh.kind === "rect" || sh.kind === "box") {
+    const r = rectOf(sh.kind === "rect" ? sh : { ...sh, v0: sh.q1, v1: sh.q3 }, g);
     ctx.strokeRect(r.x, r.y, r.w, r.h);
   } else {
     ctx.beginPath();
@@ -224,12 +294,14 @@ function tipOf(m: PlotModel, h: Hover): Tip {
   return { title: h.tip.title, lines: h.tip.lines.map((l, i) => ({ ...l, color: i === 0 && h.color !== null ? colorOf(m, h.color) : undefined })) };
 }
 
+const shapesOf = (m: PlotModel) => (m.panels.length ? m.panels.flatMap((p) => p.model.layers) : m.layers);
+
 function blank(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
   const { x, y, w, h } = f.body;
   if (m.missing) missingMessage(ctx, m.missing, x, y, w, h);
   else if (!s.marks.length) message(ctx, "Agrega marcas en el menú del nodo", x, y, w, h);
   else if (m.problem) message(ctx, m.problem, x, y, w, h);
-  else if (!m.layers.some((l) => l.some((sh) => sh.kind !== "rule"))) message(ctx, "Sin datos", x, y, w, h);
+  else if (!shapesOf(m).some((l) => l.some((sh) => sh.kind !== "rule"))) message(ctx, "Sin datos", x, y, w, h);
   else return false;
   return true;
 }
@@ -240,12 +312,11 @@ function drawAround(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, g:
   if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
 
-function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
-  if (blank(ctx, m, s, f)) return false;
+/** One plot inside the body of `f`, from `top` down; true while it is still moving. */
+function drawPanel(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number): boolean {
   const level = detail(f);
   const glidingX = m.x.glide.step(f);
   const glidingY = m.y.glide.step(f);
-  const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
   const moving = m.motion.step(f);
   const layers = m.motion.layersAt(f);
@@ -271,6 +342,77 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   return glidingX || glidingY || moving;
 }
 
+const NAME = 15;
+
+/** Where the grid of panels goes under `top`: below the legend, the note and the titles drawn above, over the title drawn below. */
+function gridOf(m: PlotModel, s: PlotSpec, f: Frame, top: number): Box {
+  const near = detail(f) !== "far";
+  const above = m.legend.length || m.notes.length || s.yTitle || (s.xTitle && s.xAxis === "top");
+  const y = top + (near && above ? 22 : 0);
+  const foot = near && s.xTitle && s.xAxis === "bottom" ? 16 : 0;
+  return { x: f.body.x, y, w: f.body.w, h: f.body.y + f.body.h - foot - y };
+}
+
+/** The frame of each panel in the grid `area`, with the pointer only in the one it is over. */
+function cells(m: PlotModel, f: Frame, area: Box): Frame[] {
+  const n = m.panels.length;
+  const rows = Math.ceil(n / Math.max(1, Math.min(n, Math.ceil(Math.sqrt((n * area.w) / (area.h * 1.3))))));
+  const cols = Math.ceil(n / rows);
+  const [w, h] = [area.w / cols, area.h / rows];
+  return m.panels.map((_, i) => {
+    const body = { x: area.x + (i % cols) * w, y: area.y + Math.floor(i / cols) * h, w, h };
+    const over = f.hover && f.hover.x >= body.x && f.hover.x < body.x + w && f.hover.y >= body.y && f.hover.y < body.y + h;
+    return { ...f, body, hover: over ? f.hover : null };
+  });
+}
+
+const panelSpec = (s: PlotSpec): PlotSpec => ({ ...s, xTitle: "", yTitle: "" });
+
+/** The legend, the note and the axis titles of a plot with panels, once around the grid `area`. */
+function drawAroundGrid(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number, area: Box) {
+  const [first] = m.panels;
+  // axisTitles writes above `box.y` and under `box.y + box.h` at the distances of a plot's ticks.
+  const box = { x: f.body.x + 12, y: top + 26 + (s.xAxis === "top" ? 13 : 0), w: f.body.w - 24, h: 0 };
+  box.h = area.y + area.h - 19 - box.y;
+  const used = axisTitles(ctx, box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: numbers(first.model.x), yNumbers: numbers(first.model.y) });
+  if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
+  if (m.notes.length) cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
+}
+
+function drawFacets(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number): boolean {
+  const near = detail(f) !== "far";
+  const area = gridOf(m, s, f, top);
+  if (near) drawAroundGrid(ctx, m, s, f, top, area);
+  let busy = false;
+  cells(m, f, area).forEach((cell, i) => {
+    if (near) {
+      ctx.font = font(10.5, 600);
+      ctx.fillStyle = THEME.muted;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(fit(ctx, m.panels[i].name, cell.body.w - 20), cell.body.x + 12, cell.body.y + 2);
+    }
+    busy = drawPanel(ctx, m.panels[i].model, panelSpec(s), cell, cell.body.y + (near ? NAME : 0)) || busy;
+  });
+  return busy;
+}
+
+function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
+  if (blank(ctx, m, s, f)) return false;
+  const top = detail(f) === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
+  return m.panels.length ? drawFacets(ctx, m, s, f, top) : drawPanel(ctx, m, s, f, top);
+}
+
+/** What the pointer is on in a plot with panels: the panel's index before the mark's. */
+function hitFacets(m: PlotModel, s: PlotSpec, f: Frame, p: { x: number; y: number }): string | null {
+  const frames = cells(m, { ...f, hover: p }, gridOf(m, s, f, f.body.y));
+  const i = frames.findIndex((c) => c.hover);
+  if (i < 0) return null;
+  const sub = m.panels[i].model;
+  const h = hoverOf(sub, sub.motion.layersAt(f), geometry(sub, panelSpec(s), frames[i], frames[i].body.y + NAME), p);
+  return h ? `${i}/${h.layer}:${h.shape}:${h.point}` : null;
+}
+
 const rangeOf = (name: string, a: PlotAxis) => {
   if (!numbers(a)) return "";
   const value = (v: number) => sig(a.type === "log" ? 10 ** v : v);
@@ -292,10 +434,10 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
       { type: "line", x: "mes", y: "meta", series: null },
       { type: "rule", x: null, y: 100, label: "Récord" },
     ];
-    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", sort: "data", ...AXES, ...SCALES } };
+    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", facet: null, sort: "data", ...AXES, ...SCALES } };
   },
   icon: "M2 13.5h12M3.5 13.5v-4h2v4M7 13.5v-6.5h2v6.5M10.5 13.5v-3h2v3M2.5 6.5l3.5-2.5 3 1.5 4.5-3",
-  roles: [],
+  roles: [{ id: "facet", label: "Un panel por cada valor de", type: "text", required: false }],
   options: [
     { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
     ...axesOptions,
@@ -308,7 +450,9 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
   update: updatePlot,
   draw,
   hit(m, s, f, p) {
-    if (m.missing || m.problem || !m.layers.length) return null;
+    if (m.missing || m.problem) return null;
+    if (m.panels.length) return hitFacets(m, s, f, p);
+    if (!m.layers.length) return null;
     const h = hoverOf(m, m.motion.layersAt(f), geometry(m, s, f, f.body.y), p);
     return h ? `${h.layer}:${h.shape}:${h.point}` : null;
   },
@@ -317,6 +461,11 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!s.marks.length) return `${name}: sin marcas.`;
     if (m.problem) return `${name}: ${m.problem}`;
+    if (m.panels.length) {
+      const [first] = m.panels;
+      const names = m.panels.map((p) => p.name).join(", ");
+      return `${name}: ${m.panels.length} paneles por ${s.facet} (${names}) con los mismos ejes; en «${first.name}»: ${first.model.phrases.join("; ")}${rangeOf("horizontal", first.model.x)}${rangeOf("vertical", first.model.y)}.`;
+    }
     return `${name}: ${m.phrases.join("; ")}${rangeOf("horizontal", m.x)}${rangeOf("vertical", m.y)}.`;
   },
 };

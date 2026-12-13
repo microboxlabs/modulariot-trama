@@ -12,6 +12,7 @@ import { kind as heatmap } from "./heatmap";
 import { kind as histogram } from "./histogram";
 import { kind as indicator } from "./indicator";
 import { kind as plot } from "./plot";
+import { arrow, box, candle } from "./plot.presets";
 import { kind as ranking } from "./ranking";
 import { kind as scatter } from "./scatter";
 import { info as sankey } from "./sankey.info";
@@ -49,6 +50,9 @@ const SLOTS: Slot[] = [
   eager(histogram),
   eager(donut),
   eager(plot),
+  eager(box),
+  eager(candle),
+  eager(arrow),
   lazy(horizon, () => import("./horizon")),
   lazy(treemap, () => import("./treemap")),
   lazy(sankey, () => import("./sankey")),
@@ -136,7 +140,7 @@ export function mapSpec(from: Record<string, unknown>, toKind: string, reading?:
   if (!to) return parseSpec(toKind, from);
   const keys = new Set(keysOf(to));
   const kept = Object.fromEntries(Object.entries(from).filter(([k, v]) => keys.has(k) && v !== null));
-  const roles = reading ? detectRoles(reading) : {};
+  const roles: Record<string, string | undefined> = reading ? { ...detectRoles(reading) } : {};
   for (const role of to.roles) {
     if (kept[role.id] === undefined && (role.required || role.auto) && roles[role.id]) kept[role.id] = roles[role.id];
   }

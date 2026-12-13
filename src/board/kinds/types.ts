@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { Reading } from "../../live/data";
 import type { LayerFeed } from "./geo/layer";
 
-export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "end" | "lat" | "lon" | "heading" | "name" | "x" | "y";
+export type RoleId = "time" | "value" | "series" | "key" | "category" | "source" | "target" | "parent" | "state" | "end" | "lat" | "lon" | "heading" | "name" | "x" | "y" | "facet" | "x2" | "y2" | "open" | "close" | "high" | "low";
 
 export interface RoleDef {
   id: RoleId;

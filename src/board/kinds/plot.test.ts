@@ -5,6 +5,7 @@ import { AXES, SCALES } from "./axes";
 import { fakeCtx } from "./fakectx";
 import { kind as plot } from "./plot";
 import type { Shape } from "./plot.data";
+import { arrow, box, candle } from "./plot.presets";
 import type { PlotSpec } from "./plot.schema";
 import type { Frame } from "./types";
 
@@ -23,7 +24,7 @@ const sales = [
 
 describe("plot spec", () => {
   it("fills defaults, refuses unknown fields and is registered", () => {
-    expect(parse({})).toEqual({ marks: [], label: "", sort: "data", ...AXES, ...SCALES });
+    expect(parse({})).toEqual({ marks: [], label: "", facet: null, sort: "data", ...AXES, ...SCALES });
     expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical" });
     expect(plot.schema.safeParse({ marks: [{ type: "bar", x: "a", y: "b", color: "red" }] }).success).toBe(false);
     expect(plot.schema.safeParse({ marks: [{ type: "pie", x: "a", y: "b" }] }).success).toBe(false);
@@ -278,6 +279,130 @@ describe("plot update", () => {
     ctx.fillText = (text: string, _x: number, y: number) => void (texts.has(text) || texts.set(text, y));
     plot.draw(ctx, m, spec, frame);
     expect(texts.get("a")).toBeLessThan(dots[0] - 2);
+  });
+
+  it("draws a box per category from its quartiles, with a dot for a row far from the box", () => {
+    const rows = [1, 2, 3, 4, 5, 6, 7, 8, 30].map((v) => ({ c: "a", v }));
+    const spec = sp([{ type: "box", x: "c", y: "v" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    const [box, far] = m.layers[0];
+    expect(box).toMatchObject({ kind: "box", horizontal: false, lo: 1, q1: 3, mid: 5, q3: 7, hi: 8 });
+    expect(far).toMatchObject({ kind: "dot", y: 30 });
+    expect([m.x.type, m.y.type]).toEqual(["band", "linear"]);
+    expect(m.y.glide.thi).toBeGreaterThanOrEqual(30);
+    expect(plot.summary(m, spec)).toContain("cajas de v por c (1 categorías)");
+    const flat = plot.update(null, reading(rows), sp([{ type: "box", x: "v", y: "c", orientation: "horizontal" }]), 0);
+    expect([flat.x.type, flat.y.type]).toEqual(["linear", "band"]);
+    plot.draw(fakeCtx(), m, spec, { ...frame, hover: { x: 280, y: 200 } });
+  });
+
+  it("draws an arrow per row between two points and moves it with the reading", () => {
+    const spec = sp([{ type: "arrow", x: "x1", y: "y1", x2: "x2", y2: "y2" }]);
+    const m = plot.update(null, reading([{ x1: 0, y1: 0, x2: 10, y2: 5 }]), spec, 0);
+    expect(m.layers[0][0]).toMatchObject({ kind: "arrow", x: 0, y: 0, x2: 10, y2: 5 });
+    expect(m.x.glide.thi).toBeGreaterThanOrEqual(10);
+    plot.update(m, reading([{ x1: 0, y1: 0, x2: 20, y2: 5 }]), spec, 10);
+    m.motion.step({ t: 10.375, reduced: false });
+    const [mid] = m.motion.layersAt({ t: 10.375, reduced: false })[0];
+    expect(mid).toMatchObject({ kind: "arrow", x2: 15 });
+    plot.draw(fakeCtx(), m, spec, frame);
+    expect(plot.schema.safeParse({ marks: [{ type: "arrow", x: "a", y: "b" }] }).success).toBe(false);
+  });
+
+  it("draws a candle per period from its open, close, high and low", () => {
+    const day = (d: number) => `2026-12-0${d}`;
+    const rows = [{ d: day(1), o: 10, c: 14, h: 15, l: 9 }, { d: day(2), o: 14, c: 11, h: 16, l: 10 }];
+    const spec = sp([{ type: "candle", x: "d", open: "o", close: "c", high: "h", low: "l" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    expect(m.x.type).toBe("time");
+    expect(m.layers[0]).toMatchObject([{ kind: "box", tone: "up", lo: 9, q1: 10, q3: 14, hi: 15 }, { kind: "box", tone: "down", lo: 10, q1: 11, q3: 14, hi: 16 }]);
+    const [first] = m.layers[0];
+    expect(first.kind === "box" && first.a1 - first.a0).toBeCloseTo(86_400_000 * 0.64);
+    expect(m.legend).toEqual([]);
+    expect(plot.summary(m, spec)).toContain("velas de c según d (2 períodos, 1 cierran al alza)");
+    expect(plot.update(null, reading(rows, ["d", "o", "c", "h"]), spec, 0).missing).toBe("l");
+    plot.draw(fakeCtx(), m, spec, frame);
+  });
+
+  it("draws one panel per value of the facet column on the same axes and colours", () => {
+    const rows = [
+      { zona: "norte", mes: "ene", canal: "web", v: 10 },
+      { zona: "norte", mes: "feb", canal: "tienda", v: 20 },
+      { zona: "sur", mes: "feb", canal: "web", v: 80 },
+    ];
+    const spec = sp([{ type: "bar", x: "mes", y: "v", series: "canal" }], { facet: "zona" });
+    const m = plot.update(null, reading(rows), spec, 0);
+    expect(m.panels.map((p) => p.name)).toEqual(["norte", "sur"]);
+    const [norte, sur] = m.panels.map((p) => p.model);
+    expect(norte.x.labels).toEqual(["ene", "feb"]);
+    expect(sur.x.labels).toEqual(["ene", "feb"]);
+    expect(norte.y.glide.thi).toBe(sur.y.glide.thi);
+    expect(norte.y.glide.thi).toBeGreaterThanOrEqual(80);
+    expect(m.legend).toEqual(["web", "tienda"]);
+    expect(norte.legend).toEqual([]);
+    expect(norte.colors).toBe(m.colors);
+    expect(plot.summary(m, spec)).toContain("2 paneles por zona (norte, sur) con los mismos ejes");
+    const again = plot.update(m, reading(rows), spec, 10);
+    expect(again.panels[0].model).toBe(norte);
+    plot.draw(fakeCtx(), m, spec, { ...frame, hover: { x: 100, y: 200 } });
+    expect(plot.update(m, reading(rows), sp([{ type: "bar", x: "mes", y: "v" }]), 20).panels).toEqual([]);
+    expect(plot.update(null, reading(rows), sp([{ type: "bar", x: "mes", y: "v" }], { facet: "pais" }), 0).missing).toBe("pais");
+  });
+
+  it("shares the log floor and the candle width between panels, and leaves out values a log axis cannot place", () => {
+    const bars = [{ zona: "a", mes: "ene", v: 10 }, { zona: "b", mes: "ene", v: 1000 }];
+    const m = plot.update(null, reading(bars), sp([{ type: "bar", x: "mes", y: "v" }], { facet: "zona", yScale: "log" }), 0);
+    const [a, b] = m.panels.map((p) => p.model.layers[0][0]);
+    expect(a).toMatchObject({ v0: 0, v1: 1 });
+    expect(b).toMatchObject({ v0: 0, v1: 3 });
+
+    const days = [
+      { zona: "a", dia: "2026-01-01", o: 1, c: 2, h: 3, l: 1 },
+      { zona: "b", dia: "2026-01-01", o: 1, c: 2, h: 3, l: 1 },
+      { zona: "b", dia: "2026-01-02", o: 2, c: 1, h: 3, l: 0 },
+    ];
+    const candles = { type: "candle", x: "dia", open: "o", close: "c", high: "h", low: "l" };
+    const width = (sh: unknown) => (sh as { a0: number; a1: number }).a1 - (sh as { a0: number }).a0;
+    const faceted = plot.update(null, reading(days), sp([candles], { facet: "zona" }), 0);
+    expect(width(faceted.panels[0].model.layers[0][0])).toBe(width(faceted.panels[1].model.layers[0][0]));
+    expect(width(plot.update(null, reading(days.slice(0, 1)), sp([candles]), 0).layers[0][0])).toBeCloseTo(86_400_000 * 0.64);
+    expect(plot.update(null, reading(days), sp([candles], { yScale: "log" }), 0).layers[0]).toHaveLength(2);
+
+    const spread = [{ g: "a", v: -1 }, { g: "a", v: 10 }, { g: "a", v: 100 }];
+    const box = plot.update(null, reading(spread), sp([{ type: "box", x: "g", y: "v" }], { yScale: "log" }), 0).layers[0][0];
+    expect(box).toMatchObject({ lo: 1, hi: 2 });
+  });
+
+  it("points at a box of equal values and draws the axis titles once around the panels", () => {
+    const m = plot.update(null, reading([{ g: "a", v: 5 }, { g: "a", v: 5 }]), sp([{ type: "box", x: "g", y: "v" }]), 0);
+    const spec = sp([{ type: "box", x: "g", y: "v" }]);
+    const ys = Array.from({ length: 300 }, (_, i) => 40 + i).filter((y) => plot.hit(m, spec, frame, { x: frame.body.x + frame.body.w / 2 + 10, y }));
+    expect(ys.length).toBeGreaterThanOrEqual(5);
+
+    const rows = [{ zona: "norte", mes: "ene", v: 10 }, { zona: "sur", mes: "ene", v: 20 }];
+    const titled = sp([{ type: "bar", x: "mes", y: "v" }], { facet: "zona", xTitle: "Mes del año", yTitle: "Ventas netas" });
+    const ctx = fakeCtx();
+    const seen: string[] = [];
+    ctx.fillText = (text: string) => void seen.push(text);
+    plot.draw(ctx, plot.update(null, reading(rows), titled, 0), titled, frame);
+    expect(seen.filter((t) => t.includes("Mes del año"))).toHaveLength(1);
+    expect(seen.filter((t) => t.includes("Ventas netas"))).toHaveLength(1);
+  });
+
+  it("offers boxes, candles and arrows as kinds that draw a plot with that mark", () => {
+    for (const k of [box, candle, arrow]) {
+      expect(kindOf(k.id)).toBe(k);
+      const { reading: r, spec } = k.sample();
+      const m = k.update(null, r, k.schema.parse(spec) as never, 0);
+      expect(m.layers[0][0].kind).toBe(k.id === "arrow" ? "arrow" : "box");
+      k.draw(fakeCtx(), m, spec as never, frame);
+      expect(k.summary(m, spec as never)).toContain(`Gráfico «${spec.label}»`);
+    }
+    const flat = box.schema.parse({ category: "zona", value: "minutos", orientation: "horizontal" });
+    const m = box.update(null, reading([{ zona: "a", minutos: 3 }]), flat, 0);
+    expect([m.x.type, m.y.type]).toEqual(["linear", "band"]);
+    expect(box.title(flat)).toBe("Cajas");
+    expect(arrow.update(null, arrow.sample().reading, arrow.schema.parse(arrow.sample().spec), 0).layers[1][0].kind).toBe("text");
   });
 
   it("says which column is missing and when the marks cannot share an axis", () => {
