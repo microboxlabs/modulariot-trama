@@ -72,6 +72,99 @@ describe("filter nodes", () => {
   });
 });
 
+describe("prep nodes", () => {
+  const source = { name: "viajes_tms", title: "Viajes del TMS", origin: { type: "file" } };
+  const step = { name: "viajes_limpios", title: "Limpiar fechas", technique: "clean", says: "Deja una fecha por viaje.", language: "sql", code: "select * from viajes_tms" };
+  const table = { name: "viajes", description: "Un viaje por fila." };
+
+  function prepared(): BoardDoc {
+    const doc = emptyBoard("Retornos");
+    const p = plan(doc, [
+      { op: "add_node", ref: "s", kind: "source", x: 0, y: 0, spec: source },
+      { op: "add_node", ref: "p", kind: "step", x: 400, y: 0, spec: step },
+      { op: "add_node", ref: "t", kind: "table", x: 800, y: 0, spec: table },
+      { op: "add_edge", from: "s", to: "p" },
+      { op: "add_edge", from: "p", to: "t" },
+    ]);
+    return produce(doc, (d) => applyPlan(d, p));
+  }
+
+  it("adds a source, a step and a table, folded at their sizes, and chains them", () => {
+    const doc = prepared();
+    expect(doc.nodes.n_1).toMatchObject({ kind: "source", w: 300, h: 104, spec: { ...source, expanded: false } });
+    expect(doc.nodes.n_2).toMatchObject({ kind: "step", w: 320, h: 132, spec: { ...step, expanded: false } });
+    expect(doc.nodes.n_3).toMatchObject({ kind: "table", w: 300, h: 150, spec: { ...table, expanded: false } });
+    expect(Object.values(doc.edges).map((e) => [e.from, e.to])).toEqual([["n_1", "n_2"], ["n_2", "n_3"]]);
+    const open = plan(emptyBoard(), [{ op: "add_node", kind: "step", x: 0, y: 0, spec: step, expanded: true, w: 900 }]);
+    expect(open.steps[0]).toMatchObject({ node: { w: 900, h: 520, spec: { expanded: true } } });
+  });
+
+  it("changes a spec field by field, removes optional fields with null, and opens the node", () => {
+    const doc = prepared();
+    const p = plan(doc, [
+      { op: "update_node", id: "n_2", spec: { main: "viajes_tms", key: ["viaje_id"] }, expanded: true },
+      { op: "update_node", id: "n_1", spec: { expects: { columns: [{ name: "viaje_id", type: "text" }] }, example: { rows: [["V-1"], ["V-2"]] } } },
+    ]);
+    const next = produce(doc, (d) => applyPlan(d, p));
+    expect(next.nodes.n_2.spec).toMatchObject({ ...step, main: "viajes_tms", key: ["viaje_id"], expanded: true });
+    expect([next.nodes.n_2.w, next.nodes.n_2.h]).toEqual([860, 520]);
+    const q = plan(next, [{ op: "update_node", id: "n_2", spec: { key: null, main: null }, expanded: false }]);
+    const after = produce(next, (d) => applyPlan(d, q));
+    expect(after.nodes.n_2.spec).toEqual({ ...step, expanded: false, openSize: { w: 860, h: 520 } });
+    expect([after.nodes.n_2.w, after.nodes.n_2.h]).toEqual([320, 132]);
+  });
+
+  it("refuses bad names, duplicate names and specs of another shape", () => {
+    const doc = prepared();
+    expect(problems(doc, [{ op: "add_node", kind: "source", x: 0, y: 0, spec: { ...source, name: "Viajes TMS" } }])).toEqual([[0, "bad_name"]]);
+    expect(problems(doc, [{ op: "add_node", kind: "table", x: 0, y: 0, spec: { ...table, name: "viajes_tms" } }])).toEqual([[0, "duplicate_name"]]);
+    expect(problems(doc, [{ op: "update_node", id: "n_3", spec: { name: "viajes_limpios" } }])).toEqual([[0, "duplicate_name"]]);
+    expect(problems(doc, [{ op: "update_node", id: "n_3", spec: { name: "viajes" } }])).toEqual([]);
+    expect(problems(doc, [{ op: "add_node", kind: "step", x: 0, y: 0, spec: { ...step, name: "otro", language: "r" } }])).toEqual([[0, "invalid_spec"]]);
+    expect(problems(doc, [{ op: "add_node", kind: "step", x: 0, y: 0 }])).toEqual([[0, "missing_field"]]);
+    expect(problems(doc, [{ op: "add_node", kind: "table", x: 0, y: 0, w: 400, spec: { ...table, name: "otra" } }])).toEqual([[0, "unknown_field"]]);
+    expect(problems(doc, [{ op: "update_node", id: "n_1", text: "x" }])).toEqual([[0, "unknown_field"]]);
+    expect(problems(board(), [{ op: "update_node", id: "n_a", spec: { name: "x" } }])).toEqual([[0, "unknown_field"]]);
+  });
+
+  it("refuses edges that break the structure of a preparation", () => {
+    const doc = prepared();
+    let i = 3;
+    const more = planPatch(doc, [
+      { op: "add_node", kind: "source", x: 0, y: 200, spec: { ...source, name: "recepciones" } },
+      { op: "add_node", kind: "step", x: 400, y: 200, spec: { ...step, name: "otro_paso" } },
+      { op: "add_node", kind: "step", x: 800, y: 200, spec: { ...step, name: "tercer_paso" } },
+    ], (prefix) => `${prefix}_${++i}`);
+    if (!("plan" in more)) throw new Error("plan");
+    const d = produce(doc, (x) => applyPlan(x, more.plan));
+    expect(problems(d, [{ op: "add_edge", from: "n_1", to: "n_4" }])).toEqual([[0, "source_has_input"]]);
+    expect(problems(d, [{ op: "add_edge", from: "n_4", to: "n_3" }])).toEqual([[0, "table_one_input"]]);
+    expect(problems(d, [{ op: "add_edge", from: "n_3", to: "n_5" }])).toEqual([[0, "table_has_output"]]);
+    const loop = [{ op: "add_edge", from: "n_2", to: "n_5" }, { op: "add_edge", from: "n_5", to: "n_6" }, { op: "add_edge", from: "n_6", to: "n_2" }];
+    expect(problems(d, loop)).toEqual([[2, "cycle"]]);
+    expect(problems(d, [{ op: "add_edge", from: "n_4", to: "n_2" }])).toEqual([]);
+  });
+
+  it("feeds a query source from a query node, and refuses one for a file source", () => {
+    const doc = emptyBoard("Recepciones");
+    const catalog = new Map([["erp", "SQL" as const]]);
+    const ops = (origin: string) => [
+      { op: "add_query", ref: "q", connectionId: "erp", statement: "select * from recepciones" },
+      { op: "add_node", ref: "nq", kind: "query", x: 0, y: 0, queryId: "q" },
+      { op: "add_node", ref: "s", kind: "source", x: 400, y: 0, spec: { ...source, name: "recepciones", origin: { type: origin } } },
+      { op: "add_edge", from: "nq", to: "s" },
+    ];
+    const ok = planPatch(doc, ops("query"), seq(), catalog);
+    expect("plan" in ok).toBe(true);
+    const r = planPatch(doc, ops("file"), seq(), catalog);
+    expect("problems" in r && r.problems.map((p) => [p.index, p.code])).toEqual([[3, "source_has_input"]]);
+  });
+
+  it("lists the prep kinds in the tool schema", () => {
+    for (const kind of ["source", "step", "table"]) expect(rust).toContain(`prep_node_schema("${kind}"`);
+  });
+});
+
 describe("planPatch", () => {
   it("adds notes with refs and connects them in one patch", () => {
     const doc = board();

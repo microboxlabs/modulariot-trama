@@ -269,3 +269,23 @@ async fn exports_go_to_the_window_with_strict_schemas() {
     assert_eq!(calls[0].args, json!({ "format": "png", "scale": 2 }));
     assert_eq!(calls[1].args["story"]["title"], "T");
 }
+
+#[tokio::test]
+async fn board_patch_adds_source_step_and_table_nodes_with_their_specs() {
+    let client = connect(|_| panic!("must not forward")).await;
+    let tools = client.list_all_tools().await.unwrap();
+    let schema = serde_json::to_value(&tools.iter().find(|t| t.name == "board_patch").unwrap().input_schema).unwrap();
+    let ops = schema["properties"]["ops"]["items"]["oneOf"].as_array().unwrap();
+    let add = |kind: &str| ops.iter().find(|o| o["properties"]["kind"]["const"] == kind).unwrap_or_else(|| panic!("no add_node for {kind}"));
+    for kind in ["source", "step", "table"] {
+        let op = add(kind);
+        assert_eq!(op["required"], json!(["op", "kind", "x", "y", "spec"]), "{kind}");
+        assert_eq!(op["properties"]["spec"]["properties"]["name"]["pattern"], "^[a-z][a-z0-9_]{0,62}$", "{kind}");
+        assert_eq!(op["properties"]["spec"]["additionalProperties"], json!(false), "{kind}");
+    }
+    assert_eq!(add("source")["properties"]["spec"]["required"], json!(["name", "title", "origin"]));
+    assert_eq!(add("step")["properties"]["spec"]["properties"]["language"]["enum"], json!(["sql", "python"]));
+    assert_eq!(add("table")["properties"]["spec"]["required"], json!(["name", "description"]));
+    let update = ops.iter().find(|o| o["properties"]["op"]["const"] == "update_node").unwrap();
+    assert_eq!(update["properties"]["spec"]["type"], "object");
+}

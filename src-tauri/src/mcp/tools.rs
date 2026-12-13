@@ -88,6 +88,108 @@ fn filter_schema() -> Value {
     })
 }
 
+const PREP_NAME: &str = "^[a-z][a-z0-9_]{0,62}$";
+
+fn check_schema() -> Value {
+    let columns = json!({ "type": "array", "minItems": 1, "items": { "type": "string" } });
+    json!({
+        "type": "array",
+        "maxItems": 50,
+        "description": "Checks on the result; a failed check does not stop the run.",
+        "items": {
+            "oneOf": [
+                { "type": "object", "properties": { "type": { "const": "unique" }, "columns": columns }, "required": ["type", "columns"], "additionalProperties": false },
+                { "type": "object", "properties": { "type": { "const": "complete" }, "columns": columns }, "required": ["type", "columns"], "additionalProperties": false },
+                { "type": "object", "description": "A SQL condition every row must hold.", "properties": { "type": { "const": "condition" }, "sql": { "type": "string" }, "says": { "type": "string", "maxLength": 200 } }, "required": ["type", "sql", "says"], "additionalProperties": false }
+            ]
+        }
+    })
+}
+
+/// The spec of a source, step or table node; names are unique among the board's prep nodes.
+fn prep_spec_schema(kind: &str) -> Value {
+    let name = json!({ "type": "string", "pattern": PREP_NAME, "description": "Unique among the prep nodes of the board. A step's SQL reads each input as a view of this name; a table is published under it." });
+    let title = json!({ "type": "string", "maxLength": 200, "description": "Name shown on the node." });
+    let column_type = json!({ "enum": ["text", "number", "integer", "date", "datetime", "boolean"] });
+    match kind {
+        "source" => json!({
+            "type": "object",
+            "properties": {
+                "name": name,
+                "title": title,
+                "origin": {
+                    "oneOf": [
+                        { "type": "object", "description": "A file loaded with prep_load_file or dropped on the node.", "properties": { "type": { "const": "file" }, "sheet": { "type": "string" }, "headerRow": { "type": "integer", "minimum": 0 }, "delimiter": { "type": "string" }, "encoding": { "type": "string" } }, "required": ["type"], "additionalProperties": false },
+                        { "type": "object", "description": "The rows of the query node an edge connects to this source (add_edge from the query node).", "properties": { "type": { "const": "query" } }, "required": ["type"], "additionalProperties": false }
+                    ]
+                },
+                "expects": {
+                    "type": "object",
+                    "description": "The columns the source should have, before the data exists.",
+                    "properties": {
+                        "columns": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": column_type }, "required": ["name", "type"], "additionalProperties": false } },
+                        "note": { "type": "string" }
+                    },
+                    "required": ["columns"],
+                    "additionalProperties": false
+                },
+                "example": { "type": "object", "description": "Example rows used until a file or query loads, one value per expected column.", "properties": { "rows": { "type": "array", "maxItems": 50, "items": { "type": "array" } } }, "required": ["rows"], "additionalProperties": false }
+            },
+            "required": ["name", "title", "origin"],
+            "additionalProperties": false
+        }),
+        "step" => json!({
+            "type": "object",
+            "properties": {
+                "name": name,
+                "title": title,
+                "technique": { "enum": ["clean", "join", "stack", "group", "compute", "filter", "reshape", "map", "program"] },
+                "says": { "type": "string", "maxLength": 200, "description": "One sentence: what the step does." },
+                "language": { "enum": ["sql", "python"] },
+                "code": { "type": "string", "description": "One SELECT over the inputs, each a view named by the input node's name; or a Python program." },
+                "main": { "type": "string", "pattern": PREP_NAME, "description": "The input whose rows are counted in and left out. Default: the only input." },
+                "key": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Columns that identify a row of main in the result; with it the step lists the rows it left out." },
+                "checks": check_schema()
+            },
+            "required": ["name", "title", "technique", "says", "language", "code"],
+            "additionalProperties": false
+        }),
+        _ => json!({
+            "type": "object",
+            "properties": {
+                "name": name,
+                "title": title,
+                "description": { "type": "string", "maxLength": 2000, "description": "What a row is, for the boards that read the table." },
+                "columns": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Column descriptions by column name." },
+                "checks": check_schema()
+            },
+            "required": ["name", "description"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+fn prep_node_schema(kind: &str, description: &str) -> Value {
+    let num = |d: &str| json!({ "type": "number", "description": d });
+    json!({
+        "type": "object",
+        "description": description,
+        "properties": {
+            "op": { "const": "add_node" },
+            "ref": { "type": "string", "description": "Optional name for this new node." },
+            "kind": { "const": kind },
+            "x": num("Left edge in world units."),
+            "y": num("Top edge in world units."),
+            "spec": prep_spec_schema(kind),
+            "expanded": { "type": "boolean", "description": "Open as a sheet (default 860 x 520). Default false." },
+            "w": num("Open nodes only: width, 96 to 4000."),
+            "h": num("Open nodes only: height, 64 to 4000.")
+        },
+        "required": ["op", "kind", "x", "y", "spec"],
+        "additionalProperties": false
+    })
+}
+
 fn params_schema() -> Value {
     json!({
         "type": "array",
@@ -199,9 +301,12 @@ fn op_schema() -> Value {
                 "required": ["op", "kind", "x", "y"],
                 "additionalProperties": false
             },
+            prep_node_schema("source", "Add a source node: the rows of a file or of the query node an edge connects to it, or example rows until they exist. Folded 300 x 104."),
+            prep_node_schema("step", "Add a step node: it transforms the rows of the sources and steps with an edge into it. Folded 320 x 132."),
+            prep_node_schema("table", "Add a table node: it publishes the rows of the one source or step with an edge into it for every board of the project. Folded 300 x 150."),
             with_style(json!({
                 "type": "object",
-                "description": "Change an existing node: position and size; text and style (background, font, size, align) for notes; view for live nodes; filter for filter nodes; expanded for query nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
+                "description": "Change an existing node: position and size; text and style (background, font, size, align) for notes; view for live nodes; filter for filter nodes; spec for source, step and table nodes; expanded for query, source, step and table nodes. Only the given fields change. A view with another kind keeps the fields both kinds share.",
                 "properties": {
                     "op": { "const": "update_node" },
                     "id": { "type": "string", "description": "Node id or a ref added earlier in this patch." },
@@ -213,7 +318,8 @@ fn op_schema() -> Value {
                     "view": view_schema(),
                     "palette": { "type": ["string", "null"], "description": "Live nodes: colour palette of this view (trama, mar, tierra, bosque, atardecer, viva); null takes the board's." },
                     "filter": filter_schema(),
-                    "expanded": { "type": "boolean", "description": "Query nodes: open or fold." }
+                    "spec": { "type": "object", "description": "Source, step and table nodes: spec fields to change; each one given replaces the current one, null removes an optional one. The result must still be a valid spec of the node's kind." },
+                    "expanded": { "type": "boolean", "description": "Query, source, step and table nodes: open or fold." }
                 },
                 "required": ["op", "id"],
                 "additionalProperties": false
@@ -230,7 +336,7 @@ fn op_schema() -> Value {
             },
             {
                 "type": "object",
-                "description": "Draw a directed arrow from one node to another. An edge from a query or filter node into a live or filter node makes it that node's only input.",
+                "description": "Draw a directed arrow from one node to another. An edge from a query or filter node into a live or filter node makes it that node's only input. Prep edges go from a query node to a source, and from a source or step to a step or table; a table takes one input and feeds nothing, and prep edges form no cycle.",
                 "properties": {
                     "op": { "const": "add_edge" },
                     "ref": { "type": "string", "description": "Optional name for the new edge; its id is returned under this name." },

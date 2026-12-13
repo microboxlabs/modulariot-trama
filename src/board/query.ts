@@ -1,5 +1,6 @@
 import { isFilterNode, type FilterNode } from "./filter";
 import { MAX_LAYERS } from "./kinds/map.info";
+import { isPrepNode, isSourceNode, isStepNode, isTableNode, PREP_SIZE, SHEET } from "./prep";
 import {
   DEFAULT_REFRESH_S,
   isLive,
@@ -51,13 +52,23 @@ const takesInput = (n: BoardNode | undefined) => isLive(n) || isFilterNode(n);
 /** A map view: the one kind that takes several inputs, each after the first a layer. */
 export const isMapNode = (n: BoardNode | undefined): n is LiveNode => isLive(n) && n.view.kind === "map";
 
+/** Nodes whose every input carries rows: a map (first input and layers) and a step. */
+const takesMany = (n: BoardNode | undefined) => isMapNode(n) || isStepNode(n);
+
+/** Prep flows, in the edge's direction only: query node -> source, source or step -> step or table. */
+function prepFlow(a: BoardNode, b: BoardNode): boolean {
+  if (isQueryNode(a)) return isSourceNode(b);
+  return (isSourceNode(a) || isStepNode(a)) && (isStepNode(b) || isTableNode(b));
+}
+
 /**
  * For an edge between `a` (from) and `b` (to): [upstream, downstream] when it carries rows. A query
  * node feeds a filter or a view in either direction; a filter feeds a view in either direction and
- * another filter in the edge's direction.
+ * another filter in the edge's direction; prep nodes as `prepFlow` says.
  */
 function flowOf(a: BoardNode | undefined, b: BoardNode | undefined): [BoardNode, BoardNode] | null {
   if (!a || !b) return null;
+  if (isPrepNode(b)) return prepFlow(a, b) ? [a, b] : null;
   if (isQueryNode(a) && takesInput(b)) return [a, b];
   if (isQueryNode(b) && takesInput(a)) return [b, a];
   if (isFilterNode(a) && takesInput(b)) return [a, b];
@@ -102,7 +113,7 @@ export function edgeFlow(doc: BoardDoc, edgeId: string): { from: BoardNode; to: 
   const f = e ? flowOf(doc.nodes[e.from], doc.nodes[e.to]) : null;
   if (!f) return null;
   const ups = upstreamOf(doc).get(f[1].id) ?? [];
-  const live = isMapNode(f[1]) ? ups.includes(f[0].id) : primaryOf(doc, f[1].id, ups) === f[0].id;
+  const live = takesMany(f[1]) ? ups.includes(f[0].id) : primaryOf(doc, f[1].id, ups) === f[0].id;
   return live ? { from: f[0], to: f[1] } : null;
 }
 
@@ -171,7 +182,7 @@ export function outputsOf(doc: BoardDoc, id: string): BoardNode[] {
   for (const [down, ups] of upstreamOf(doc)) {
     const node = doc.nodes[down];
     if (!node || !ups.includes(id)) continue;
-    if (isMapNode(node) || primaryOf(doc, down, ups) === id) out.push(node);
+    if (takesMany(node) || primaryOf(doc, down, ups) === id) out.push(node);
   }
   return out;
 }
@@ -197,15 +208,16 @@ export function queryNodeOf(doc: BoardDoc, queryId: string): QueryNode | undefin
 }
 
 /**
- * After an edge was added: when it carries rows into a view or a filter, that node keeps it as its
- * only input. A map keeps its other inputs; the new one becomes a layer when the map has a first input.
+ * After an edge was added: when it carries rows into a view, a filter or a source, that node keeps it as
+ * its only input. A map keeps its other inputs; the new one becomes a layer when the map has a first input.
+ * Steps keep all their inputs; a table with two inputs is left for validation to report.
  */
 export function keepOneSource(draft: BoardDoc, edgeId: string) {
   const e = draft.edges[edgeId];
   const f = e ? flowOf(draft.nodes[e.from], draft.nodes[e.to]) : null;
   if (!f) return;
   const down = f[1].id;
-  if (isMapNode(f[1])) return;
+  if (takesMany(f[1]) || isTableNode(f[1])) return;
   for (const [id, other] of Object.entries(draft.edges)) {
     if (id === edgeId || (other.from !== down && other.to !== down)) continue;
     const g = flowOf(draft.nodes[other.from], draft.nodes[other.to]);
@@ -272,19 +284,28 @@ export function renameLayerSource(draft: BoardDoc, mapId: string, from: string, 
   n.view = { ...n.view, spec: { ...n.view.spec, layers: layers.map((l) => (l?.source === from ? { ...l, source: to } : l)) } };
 }
 
-export const isExpanded = (n: BoardNode) => n.kind === "query" && n.spec.expanded === true;
+/** Query and prep nodes open and fold; folded they keep a fixed size. */
+export const isFoldable = (n: BoardNode | undefined): boolean => n?.kind === "query" || isPrepNode(n);
 
-/** Opens or folds a query node, keeping the size it had open. */
+export const isExpanded = (n: BoardNode) => isFoldable(n) && n.spec.expanded === true;
+
+/** The fixed size of a folded node and the default size of an open one. */
+export function foldSizes(n: BoardNode): { folded: { w: number; h: number }; open: { w: number; h: number } } {
+  return isPrepNode(n) ? { folded: PREP_SIZE[n.kind], open: SHEET } : { folded: PILL, open: OPEN };
+}
+
+/** Opens or folds a query or prep node, keeping the size it had open. */
 export function setExpanded(n: BoardNode, open: boolean) {
   if (isExpanded(n) === open) return;
+  const sizes = foldSizes(n);
   if (open) {
     const size = n.spec.openSize as { w?: number; h?: number } | undefined;
-    n.w = typeof size?.w === "number" ? size.w : OPEN.w;
-    n.h = typeof size?.h === "number" ? size.h : OPEN.h;
+    n.w = typeof size?.w === "number" ? size.w : sizes.open.w;
+    n.h = typeof size?.h === "number" ? size.h : sizes.open.h;
   } else {
     n.spec.openSize = { w: n.w, h: n.h };
-    n.w = PILL.w;
-    n.h = PILL.h;
+    n.w = sizes.folded.w;
+    n.h = sizes.folded.h;
   }
   n.spec.expanded = open;
 }

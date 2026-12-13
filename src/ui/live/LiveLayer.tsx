@@ -25,6 +25,7 @@ import { MapSearch } from "./MapSearch";
 import { layersFailed, MapLayersButton, MapLayersMenu, mapSpecOf } from "./MapLayers";
 import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
 import { isDataNode } from "../../board/presentation";
+import { isPrepNode, PREP_LABEL } from "../../board/prep";
 import type { ExportScope } from "../ExportDialog";
 import "./live.css";
 
@@ -94,6 +95,7 @@ function menuLabel(count: number, node: BoardNode | undefined): string {
   if (count > 1) return "Selección";
   if (isQueryNode(node)) return "Consulta";
   if (isFilterNode(node)) return "Filtro";
+  if (isPrepNode(node)) return PREP_LABEL[node.kind];
   if (isLive(node)) return "Vista";
   return "Nota";
 }
@@ -239,6 +241,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   else if (isQueryNode(menuNode)) items = allowedEntries(mode, [attachItem, "sep", ...queryItems(menuNode)]);
   else if (isLive(menuNode)) items = allowedEntries(mode, [attachItem, exportItem, "sep", ...viewItems(menuNode)]);
   else if (isFilterNode(menuNode)) items = allowedEntries(mode, filterItems(menuNode));
+  else if (isPrepNode(menuNode)) items = allowedEntries(mode, [attachItem, "sep", { label: `Eliminar ${menuLabel(1, menuNode).toLowerCase()}`, run: () => removeNode(store, menuNode.id), needs: "delete" }]);
   else if (menuNode) items = allowedEntries(mode, [attachItem, exportItem, "sep", ...noteItems(menuNode)]);
   if (items?.length === 0) items = null;
 

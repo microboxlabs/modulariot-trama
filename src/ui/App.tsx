@@ -64,6 +64,8 @@ import type { ListScope, Organization, ShareListItem } from "../sharing/contract
 import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { LiveClient } from "../live/client";
 import { createTransport } from "../live/transport";
+import { PrepClient } from "../prep/client";
+import { createPrepTransport } from "../prep/transport";
 import { localServer } from "../dashboard/server";
 import { emptyQuery, resolveLegacy } from "../board/query";
 import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
@@ -676,6 +678,9 @@ function Workspace({
     localServer().setPlatformSession(session).then(() => live.reloadConnections(), (e: unknown) => console.error("platform session", e));
   }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
+  const prep = useMemo(() => PrepClient.create(createPrepTransport(desktop), project.id), [desktop, project.id]);
+  useEffect(() => () => prep.dispose(), [prep]);
+  useEffect(() => prep.setDoc(doc), [prep, doc]);
   const planUsage = useCallback(async () => {
     const { boards, extras, viewKinds } = await collectUsage(projectsRef.current, sharing, null);
     return usageCounters(boards, extras, viewKinds);

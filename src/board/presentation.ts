@@ -1,9 +1,10 @@
 // What a reader sees of a board: view mode, read-only shares and exports draw no data nodes and none of their edges.
 import { isQueryNode, type BoardDoc, type BoardEdge, type BoardNode } from "./document";
 import { isFilterNode } from "./filter";
+import { isPrepNode } from "./prep";
 
-/** Query and filter nodes: they feed the views and are not part of what the board shows. */
-export const isDataNode = (n: BoardNode | undefined): boolean => isQueryNode(n) || isFilterNode(n);
+/** Query, filter and prep nodes: they feed the views and are not part of what the board shows. */
+export const isDataNode = (n: BoardNode | undefined): boolean => isQueryNode(n) || isFilterNode(n) || isPrepNode(n);
 
 /** An edge drawn for readers: both ends exist and neither is a data node. */
 export const isShownEdge = (doc: Pick<BoardDoc, "nodes">, e: BoardEdge): boolean => {

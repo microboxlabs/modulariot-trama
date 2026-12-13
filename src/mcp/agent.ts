@@ -12,6 +12,7 @@ import type { BoardStore } from "../board/store";
 import { typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
 import { isDataNode } from "../board/presentation";
+import { isPrepNode, PREP_LABEL, prepName } from "../board/prep";
 import { boardImage, boardSnapshot, nodeLabel, type ImageFormat } from "../export/exporter";
 import { pictureSize, type BoardSource, type Quality } from "../export/render";
 import { fileName } from "../export/save";
@@ -458,6 +459,10 @@ export class AgentDispatcher {
 
   /** The query a query or live node shows, its latest state and a one-line summary. */
   private async describeNode(doc: BoardDoc, node: BoardNode) {
+    if (isPrepNode(node)) {
+      const title = typeof node.spec.title === "string" && node.spec.title.trim() ? ` «${node.spec.title.trim()}»` : "";
+      return { source: undefined, query: undefined, state: null, summary: `${PREP_LABEL[node.kind]}${title} (${prepName(node)}).` };
+    }
     const source = isQueryNode(node) ? node : sourceOf(doc, node.id);
     const query = source ? doc.queries[source.queryId] : undefined;
     const read = query ? await this.host.liveRead(query) : null;
