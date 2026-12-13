@@ -23,7 +23,7 @@ function preset<S extends Common>(info: Omit<KindInfo<S>, "title"> & Pick<LiveKi
   const toPlot = (s: S): PlotSpec => {
     const { facet, xAxis, yAxis, xTitle, yTitle, xScale, yScale, xMin, xMax, yMin, yMax } = s;
     const sort = "sort" in s ? (s.sort as PlotSpec["sort"]) : "data";
-    return { marks: marks(s), label: title(s), facet, sort, xAxis, yAxis, xTitle, yTitle, xScale, yScale, xMin, xMax, yMin, yMax };
+    return { marks: marks(s), label: title(s), facet, sort, colors: "series", xAxis, yAxis, xTitle, yTitle, xScale, yScale, xMin, xMax, yMin, yMax };
   };
   return {
     ...info,

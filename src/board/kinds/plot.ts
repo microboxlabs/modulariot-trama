@@ -1,7 +1,7 @@
 import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, slantBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
-import { categorical, withAlpha } from "./color";
+import { sideColor, withAlpha } from "./color";
 import { cornerNote, farTitle, fit, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { num, sig } from "./format";
 import { detail } from "./marks";
@@ -172,8 +172,8 @@ function outline(ctx: CanvasRenderingContext2D, sh: Poly, g: Geometry) {
 }
 
 /** A cell is set apart from its neighbours by a line of the card's colour; a level shows its edge. */
-const SIDE = { down: 0, up: 1 };
-const toneColor = (sh: Poly, color: string) => (sh.cell?.tone ? categorical(SIDE[sh.cell.tone]) : color);
+const SIDE = { down: "lo", up: "hi" } as const;
+const toneColor = (sh: Poly, color: string) => (sh.cell?.tone ? sideColor(SIDE[sh.cell.tone]) : color);
 
 function drawPoly(ctx: CanvasRenderingContext2D, base: string, sh: Poly, g: Geometry, f: Frame) {
   const color = toneColor(sh, base);
@@ -398,7 +398,7 @@ function drawRamp(ctx: CanvasRenderingContext2D, ramp: Ramp, f: Frame, top: numb
   const x0 = x1 - 72;
   const strip = ctx.createLinearGradient(x0, 0, x1, 0);
   const stops: [number, string][] = ramp.diverging
-    ? [[0, withAlpha(categorical(0), 0.94)], [0.5, withAlpha(categorical(0), 0.06)], [0.5, withAlpha(categorical(1), 0.06)], [1, withAlpha(categorical(1), 0.94)]]
+    ? [[0, withAlpha(sideColor("lo"), 0.94)], [0.5, withAlpha(sideColor("lo"), 0.06)], [0.5, withAlpha(sideColor("hi"), 0.06)], [1, withAlpha(sideColor("hi"), 0.94)]]
     : [[0, withAlpha(THEME.brandInk, 0.06)], [1, withAlpha(THEME.brandInk, 0.94)]];
   for (const [at, color] of stops) strip.addColorStop(at, color);
   ctx.fillStyle = strip;
@@ -544,12 +544,13 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
       { type: "line", x: "mes", y: "meta", series: null },
       { type: "rule", x: null, y: 100, label: "Récord" },
     ];
-    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", facet: null, sort: "data", ...AXES, ...SCALES } };
+    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", facet: null, sort: "data", colors: "series", ...AXES, ...SCALES } };
   },
   icon: "M2 13.5h12M3.5 13.5v-4h2v4M7 13.5v-6.5h2v6.5M10.5 13.5v-3h2v3M2.5 6.5l3.5-2.5 3 1.5 4.5-3",
   roles: [{ id: "facet", label: "Un panel por cada valor de", type: "text", required: false }],
   options: [
     { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }, { value: "name", label: "Por nombre" }] },
+    { id: "colors", label: "Colores de las series", type: "choice", choices: [{ value: "series", label: "Uno por serie" }, { value: "ordinal", label: "Escala de frío a cálido" }] },
     ...axesOptions,
     ...scalesOptions,
   ],

@@ -122,6 +122,8 @@ export interface BoardDoc {
   edges: Record<string, BoardEdge>;
   frames: Record<string, BoardFrame>;
   queries: Record<string, BoardQuery>;
+  /** The colour palette of its views; absent for the project's. A live node's own goes in its `spec.palette`. */
+  palette?: string;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;

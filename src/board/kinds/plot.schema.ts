@@ -79,6 +79,8 @@ export const spec = z.strictObject({
   /** One panel per value of this column, all on the same axes. */
   facet: column.nullable().default(null),
   sort: z.enum(["data", "value", "name"]).default("data"),
+  /** `ordinal`: the series are steps of one scale, coloured from the cool end to the warm one in the order they come. */
+  colors: z.enum(["series", "ordinal"]).default("series"),
   ...axesShape,
   ...scalesShape,
 });

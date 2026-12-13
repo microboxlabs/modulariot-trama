@@ -173,6 +173,27 @@ describe("planPatch", () => {
   });
 });
 
+describe("palettes in a patch", () => {
+  const live = { op: "add_node", ref: "v", kind: "live", x: 0, y: 0, view: { kind: "indicator", spec: { value: "v" } } };
+
+  it("sets the board's palette, a view's own, and clears both with null", () => {
+    const doc = board();
+    const first = plan(doc, [{ op: "set_palette", palette: "mar" }, { ...live, palette: "viva" }]);
+    const next = produce(doc, (d) => applyPlan(d, first));
+    const id = first.created.v;
+    expect([next.palette, next.nodes[id].spec.palette]).toEqual(["mar", "viva"]);
+    expect(revision(next)).not.toBe(revision(doc));
+    const cleared = produce(next, (d) => applyPlan(d, plan(next, [{ op: "set_palette", palette: null }, { op: "update_node", id, palette: null }])));
+    expect("palette" in cleared).toBe(false);
+    expect(cleared.nodes[id].spec).toEqual({});
+  });
+
+  it("refuses unknown palettes and palettes on notes", () => {
+    expect(problems(board(), [{ op: "set_palette", palette: "arcoiris" }, { op: "set_palette" }, { op: "update_node", id: "n_a", palette: "mar" }, { ...live, palette: 3 }]))
+      .toEqual([[0, "invalid_palette"], [1, "invalid_palette"], [2, "unknown_field"], [3, "invalid_palette"]]);
+  });
+});
+
 describe("revision", () => {
   it("changes with content and ignores key order and save time", () => {
     const doc = board();

@@ -8,7 +8,8 @@ import { bounds } from "../board/geometry";
 import { loadAllKinds } from "../board/kinds";
 import type { MapSpec } from "../board/kinds/map.info";
 import type { Underlay } from "../board/kinds/types";
-import { drawLive, levelOf, syncEntry, tileBox, type LiveEntry } from "../board/live";
+import { drawLive, levelOf, syncEntry, tileBox, viewPalette, type LiveEntry } from "../board/live";
+import { withPalette } from "../board/kinds/color";
 import { canvasMeasure, layoutFor, paintNote } from "../board/note/paint";
 import { cardFill, noteStyle } from "../board/note/style";
 import { arrowHead, edgeInk, FONT_PX, LINE_H, noteLines, PAD_TOP, PAD_X, strokeRoute } from "../board/paint";
@@ -196,11 +197,11 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
   for (const n of nodes) {
     if (!isLive(n)) continue;
     const { state, own, fed, dot } = liveInputs(full, n, feeds, src.live, visible);
-    const entry = syncEntry(undefined, n, own, t, fed);
+    const entry = syncEntry(undefined, n, own, t, fed, viewPalette(full, n));
     const part: LivePart = { entry, state, dot, unbound: !sourceOf(full, n.id), legend: [] };
     if (isMapNode(n)) {
       maps.push({ n, part });
-      part.legend = legendSelection(full, n, legendOf(full, n.id, entry, feeds, src.live), feeds);
+      part.legend = legendSelection(full, n, withPalette(viewPalette(full, n), () => legendOf(full, n.id, entry, feeds, src.live)), feeds);
     }
     parts.set(n.id, part);
   }

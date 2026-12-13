@@ -94,6 +94,7 @@ pub fn run() {
             projects::project_add_folder,
             projects::project_open,
             projects::project_remove,
+            projects::project_set_palette,
             projects::project_reveal,
             projects::project_export,
             projects::board_export_write,

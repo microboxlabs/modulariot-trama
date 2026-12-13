@@ -4,36 +4,87 @@ import { THEME } from "../../theme";
 
 const night = () => typeof document !== "undefined" && document.documentElement.dataset.theme === "night";
 
-// Slate blue, terracotta, teal, ochre, plum at one lightness per theme (OKLCH L 0.57 day, 0.68 night,
-// C ≈ 0.105). Checked with the dataviz palette checks on the card surfaces (#ffffff, #1f2937):
-// lightness band, chroma, adjacent CVD ΔE ≥ 10.0 and normal-vision ΔE ≥ 16.4 in both themes.
-// Amber stays the accent for new, now and selected; it is not a series colour.
-const CATEGORICAL_DAY = ["#4b79b4", "#ab6048", "#008c80", "#996f22", "#9d5e90"];
-const CATEGORICAL_NIGHT = ["#6b9bd8", "#d08168", "#30ada9", "#bc9047", "#c07fb2"];
+/** Series colours for the day and the night theme, and the slots two-colour scales run between (cool, warm). */
+export interface Palette {
+  id: string;
+  label: string;
+  day: readonly string[];
+  night: readonly string[];
+  ends: readonly [number, number];
+}
+
+// Each palette passed the dataviz palette checks on the card surfaces (#ffffff, #1f2937) in both themes: lightness
+// band, chroma, adjacent CVD ΔE ≥ 8.7 and normal-vision ΔE ≥ 15. Its colours are OKLCH hues at one chroma, with a
+// lightness step where two hues are close. Amber stays the accent for new, now and selected; it is not a series colour.
+export const PALETTES: readonly Palette[] = [
+  { id: "trama", label: "Trama", day: ["#4b79b4", "#ab6048", "#008c80", "#996f22", "#9d5e90"], night: ["#6b9bd8", "#d08168", "#30ada9", "#bc9047", "#c07fb2"], ends: [0, 1] },
+  { id: "mar", label: "Mar", day: ["#4683c5", "#a97416", "#564a96", "#28c2be", "#8e3a25"], night: ["#4683c5", "#a97416", "#6156a3", "#02b5b2", "#9b4630"], ends: [0, 4] },
+  { id: "tierra", label: "Tierra", day: ["#b25a44", "#2d7db9", "#987004", "#af5674", "#767f19"], night: ["#d77b64", "#519fdd", "#bc9133", "#d47795", "#96a142"], ends: [1, 0] },
+  { id: "bosque", label: "Bosque", day: ["#18692e", "#03a9b6", "#a1790c", "#7b3c79", "#b76935"], night: ["#277539", "#08a2af", "#a1790c", "#874785", "#b76935"], ends: [1, 4] },
+  { id: "atardecer", label: "Atardecer", day: ["#b55651", "#7d66b9", "#a06b04", "#af557b", "#0081b4"], night: ["#db7771", "#9e88dd", "#c58c30", "#d4769c", "#36a4da"], ends: [4, 0] },
+  { id: "viva", label: "Viva", day: ["#3077cd", "#bd5223", "#a552a3", "#835a01", "#0da197"], night: ["#438ae1", "#d26538", "#b864b6", "#996a03", "#02b6ab"], ends: [0, 1] },
+];
+
+const BY_ID = new Map(PALETTES.map((p) => [p.id, p]));
+
+/** The id of a palette, or null for the one the level above gives. */
+export const paletteSchema = z.string().refine((id) => BY_ID.has(id)).nullable();
+
+/** The first of `ids` that names a palette, from the most specific level (view, board, project); else the app's. */
+export const paletteOf = (...ids: (string | null | undefined)[]): Palette => [...ids, project].flatMap((id) => BY_ID.get(id ?? "") ?? [])[0] ?? PALETTES[0];
+
+let project: string | null = null;
+
+/** The palette of the open project, for the boards and views that name none. */
+export function setProjectPalette(id: string | null) {
+  project = id;
+}
+
+let current = PALETTES[0];
+
+/** Runs `fn` with the colours of `palette`: a kind's update, draw and tooltip read them. */
+export function withPalette<T>(palette: Palette, fn: () => T): T {
+  const before = current;
+  current = palette;
+  try {
+    return fn();
+  } finally {
+    current = before;
+  }
+}
+
 const OTHER_DAY = "#98a2ad";
 const OTHER_NIGHT = "#6b7280";
 
-export const CATEGORY_SLOTS = CATEGORICAL_DAY.length;
+export const CATEGORY_SLOTS = 5;
 export const OTHERS = "Otros";
+
+const series = (p: Palette) => (night() ? p.night : p.day);
 
 /** Categorical colour of slot `i`; slots past the palette are grey ("Otros"). */
 export function categorical(i: number): string {
   if (i < 0 || i >= CATEGORY_SLOTS) return night() ? OTHER_NIGHT : OTHER_DAY;
-  return (night() ? CATEGORICAL_NIGHT : CATEGORICAL_DAY)[i];
+  return series(current)[i];
 }
+
+/** The colour of the low (cool) or the high (warm) side of a two-colour scale. */
+export const sideColor = (side: "lo" | "hi") => series(current)[current.ends[side === "lo" ? 0 : 1]];
 
 /** Slots given to keys in the order they first appear, so a colour follows its entity across readings and re-sorts. */
 export class KeyColors {
   private readonly slots = new Map<string, number>();
   /** Keys of the latest reading; null until `keep` is called, and then every slot stays taken. */
   private live: Set<string> | null = null;
+  /** The keys in order when their colours run from the cool end to the warm one. */
+  private order: string[] | null = null;
 
   /**
    * The keys of a reading: new ones get a slot, the others give theirs up to later keys.
    * A key that left keeps its colour until a new key takes its slot.
    */
-  keep(keys: Iterable<string>): void {
+  keep(keys: Iterable<string>, ordinal = false): void {
     this.live = new Set(keys);
+    this.order = ordinal ? [...this.live] : null;
     for (const k of this.live) this.slot(k);
   }
 
@@ -57,29 +108,43 @@ export class KeyColors {
   }
 
   color(key: string): string {
-    return categorical(this.slot(key));
+    const i = this.order?.indexOf(key) ?? -1;
+    if (i < 0 || !this.order || this.order.length < 2) return categorical(this.slot(key));
+    const t = (2 * i) / (this.order.length - 1) - 1;
+    return diverging(Math.sign(t) * (0.3 + 0.7 * Math.abs(t)));
   }
 }
 
-const SEQ_DAY = ["#edf1f5", "#a7b9cf", "#4b79b4", "#13273d"];
-const SEQ_NIGHT = ["#283244", "#3f5f8a", "#8fb2dc", "#f3f4f6"];
-const seqDay = interpolateRgbBasis(SEQ_DAY);
-const seqNight = interpolateRgbBasis(SEQ_NIGHT);
+type Ramp = (t: number) => string;
+const ramps = new Map<string, Ramp>();
 
-/** One-hue ramp in the brand blue: 0 recedes toward the card, 1 is the strongest. */
-export function sequential(t: number): string {
-  const k = t < 0 ? 0 : Math.min(1, t);
-  return night() ? seqNight(k) : seqDay(k);
+/** A scale built once for the current palette and theme. */
+function ramp(name: string, build: (base: string, dark: boolean) => Ramp): Ramp {
+  const id = `${name}|${current.id}|${night()}`;
+  let r = ramps.get(id);
+  if (!r) {
+    r = build(sideColor(name === "hi" ? "hi" : "lo"), night());
+    ramps.set(id, r);
+  }
+  return r;
 }
 
-const divDay = { lo: interpolateRgb("#e7e9ec", "#4b79b4"), hi: interpolateRgb("#e7e9ec", "#ab6048") };
-const divNight = { lo: interpolateRgb("#374151", "#6b9bd8"), hi: interpolateRgb("#374151", "#d08168") };
+const oneHue = (base: string, dark: boolean): Ramp =>
+  dark
+    ? interpolateRgbBasis(["#283244", interpolateRgb("#283244", base)(0.5), interpolateRgb(base, "#f3f4f6")(0.35), "#f3f4f6"])
+    : interpolateRgbBasis(["#edf1f5", interpolateRgb("#edf1f5", base)(0.5), base, interpolateRgb(base, "#0b1524")(0.72)]);
 
-/** Blue below the midpoint, brick above it, grey at it; `t` in [-1, 1]. */
+const fromGrey = (base: string, dark: boolean): Ramp => interpolateRgb(dark ? "#374151" : "#e7e9ec", base);
+
+/** One-hue ramp in the palette's cool colour: 0 recedes toward the card, 1 is the strongest. */
+export function sequential(t: number): string {
+  return ramp("seq", oneHue)(t < 0 ? 0 : Math.min(1, t));
+}
+
+/** The palette's cool colour below the midpoint, its warm one above, grey at it; `t` in [-1, 1]. */
 export function diverging(t: number): string {
-  const d = night() ? divNight : divDay;
   const k = Math.max(-1, Math.min(1, t));
-  return k < 0 ? d.lo(-k) : d.hi(k);
+  return k < 0 ? ramp("lo", fromGrey)(-k) : ramp("hi", fromGrey)(k);
 }
 
 export const STATES = ["ok", "aviso", "critico", "inactivo"] as const;
