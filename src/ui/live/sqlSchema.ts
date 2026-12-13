@@ -2,17 +2,19 @@ import type { Completion } from "@codemirror/autocomplete";
 import type { SQLNamespace } from "@codemirror/lang-sql";
 import { localServer, type DataSourceKind, type DbSchema } from "../../dashboard/server";
 
-export type SqlDialectId = "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE";
+/** PROJECT: the project's data engine, whose SQL follows PostgreSQL. */
+export type SqlDialectId = "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "PROJECT";
 
-export const isSqlDialect = (t: string | undefined): t is SqlDialectId => t === "POSTGRESQL" || t === "MYSQL" || t === "MARIADB" || t === "SQLITE";
+export const isSqlDialect = (t: string | undefined): t is SqlDialectId => t === "POSTGRESQL" || t === "MYSQL" || t === "MARIADB" || t === "SQLITE" || t === "PROJECT";
 
 const quoteOf = (d: SqlDialectId) => (d === "MYSQL" || d === "MARIADB" ? "`" : '"');
 
 /** A completion that inserts the name quoted when the engine would fold or reject it bare. */
-function named(label: string, type: string, detail: string, d: SqlDialectId): Completion {
+function named(label: string, type: string, detail: string, d: SqlDialectId, info?: string): Completion {
   const plain = d === "MYSQL" || d === "MARIADB" ? /^[a-z_][a-z_\d$]*$/i : /^[a-z_][a-z_\d]*$/;
   const q = quoteOf(d);
-  return plain.test(label) ? { label, type, detail } : { label, type, detail, apply: `${q}${label}${q}` };
+  const c: Completion = plain.test(label) ? { label, type, detail } : { label, type, detail, apply: `${q}${label}${q}` };
+  return info ? { ...c, info } : c;
 }
 
 /** The schema as lang-sql's completion namespace: schema → table → columns, with types as details. */
@@ -22,8 +24,8 @@ export function namespaceOf(s: DbSchema, d: SqlDialectId): SQLNamespace {
     const tables: Record<string, SQLNamespace> = {};
     for (const t of ns.tables) {
       tables[t.name] = {
-        self: named(t.name, "type", t.kind === "view" ? "vista" : "tabla", d),
-        children: t.columns.map((c) => named(c.name, "property", c.type, d)),
+        self: named(t.name, "type", t.kind === "view" ? "vista" : "tabla", d, t.description),
+        children: t.columns.map((c) => named(c.name, "property", c.type, d, c.description)),
       };
     }
     out[ns.name] = { self: named(ns.name, "namespace", "esquema", d), children: tables };

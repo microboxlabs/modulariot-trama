@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { QueryState } from "../live/client";
-import { frameOf, layoutScale, levelOf, tileBox, waitingLines, type Level } from "./live";
+import { drawLive, frameOf, layoutScale, levelOf, qualityMark, tileBox, waitingLines, type Level, type LiveEntry } from "./live";
+import { fakeCtx } from "./kinds/fakectx";
 
 const zooms = (w: number, h: number, ks: number[]) => {
   let prev: Level | undefined;
@@ -68,5 +69,40 @@ describe("waitingLines", () => {
     const failed = { ...base, status: "error" as const, error: timeout };
     expect(waitingLines("error", failed, at)).toEqual(["La consulta no terminó en 20 s", "Sube el límite de tiempo en el nodo de consulta, hasta 120 s"]);
     expect(waitingLines("error", { ...failed, runningSince: new Date(at - 8_000).toISOString() }, at)).toEqual(["La consulta no terminó en 20 s", "Consultando… 8 s"]);
+  });
+});
+
+describe("quality mark", () => {
+  const reading = (quality?: "example" | "sample") => ({ columns: ["n"], rows: [{ n: 1 }], at: "2026-12-13T12:00:00Z", rowCount: 1, truncated: false, ...(quality ? { quality } : {}) });
+  const state = (quality?: "example" | "sample") => ({ status: "vivo", origin: "live", reading: reading(quality), readingAt: new Date().toISOString(), everySeconds: 60 }) as unknown as QueryState;
+  const entry = (quality?: "example" | "sample"): LiveEntry =>
+    ({ view: { kind: "kpi", spec: {} }, info: { label: "Indicador", title: () => "Kilos" }, kind: { draw: () => false }, spec: {}, reading: reading(quality), model: null, changedAt: 0 }) as unknown as LiveEntry;
+
+  function paint(level: Level, quality?: "example" | "sample") {
+    const texts: string[] = [];
+    const rects: [number, number, number, number][] = [];
+    const ctx = fakeCtx();
+    const base = ctx as unknown as Record<string, unknown>;
+    base.fillText = (t: string) => texts.push(t);
+    base.fillRect = (x: number, y: number, w: number, h: number) => rects.push([x, y, w, h]);
+    const k = level === "near" ? 1 : 0.4;
+    drawLive(ctx, entry(quality), state(quality), { w: 320, h: 200, px: 1 / k, k, level, t: 0, dt: 0, reduced: true, hover: null });
+    return { texts, rule: rects.some(([x, y, w, h]) => x === 0 && y === 0 && w === 320 && h === 3) };
+  }
+
+  it("names example and sample rows", () => {
+    expect(qualityMark(state("example"))).toBe("Ejemplo");
+    expect(qualityMark(state("sample"))).toBe("Muestra");
+    expect(qualityMark(state())).toBeNull();
+  });
+
+  it("puts the word where the state label goes and a hatched rule on top, near and far", () => {
+    const near = paint("near", "example");
+    expect(near.texts).toContain("Ejemplo");
+    expect(near.rule).toBe(true);
+    expect(paint("far", "sample").rule).toBe(true);
+    const plain = paint("near");
+    expect(plain.texts).not.toContain("Ejemplo");
+    expect(plain.rule).toBe(false);
   });
 });

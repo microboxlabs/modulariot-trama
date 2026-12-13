@@ -8,6 +8,8 @@ export interface Reading {
   at: string;
   rowCount: number;
   truncated: boolean;
+  /** Project data only: example or sample when a table the query reads is not complete. */
+  quality?: "example" | "sample";
 }
 
 export type ColumnType = "time" | "number" | "text";

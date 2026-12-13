@@ -8,6 +8,7 @@ import { prepName, prepSpecOf, type PrepNode, type SourceSpec, type StepSpec, ty
 import { FUNNEL_ICON } from "./filternode";
 import { hatch, hatchSwatch } from "./hatch";
 import { READABLE_K } from "./querynode";
+import { errorText } from "../prep/errors";
 import { svgPath } from "./svgpath";
 
 export const PREP_HEAD_H = 56;
@@ -135,6 +136,15 @@ export function prepHit(l: Pick<PrepLook, "node" | "state" | "engine" | "k" | "e
   const b = DOWNLOAD_BUTTON;
   return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h ? "download" : null;
 }
+
+/** A source a dropped file loads into, ringed while a data file is dragged: one waiting for a file or holding example rows. */
+export function takesFile(l: Pick<PrepLook, "node" | "state">): boolean {
+  if (l.node.kind !== "source" || prepSpecOf(l.node)?.origin.type !== "file") return false;
+  return l.state?.status === "waiting_file" || l.state?.quality === "example";
+}
+
+/** Room an open node keeps at the right of its header for the fold button. */
+export const OPEN_RIGHT = 40;
 
 /** How the card under a prep node looks: a waiting source is dashed and flat; a table has an ink border. */
 export function prepCard(n: PrepNode, s: NodeState | undefined): { fill: string; shadow: boolean; border: { w: number; color: string; dash: number[] } | null } {
@@ -315,7 +325,7 @@ export function sourceBody(l: PrepLook, spec: SourceSpec | null): { kind: "waiti
     if (e.progress != null) return { kind: "download", text: `Descargando… ${num(Math.round(e.progress * 100))} %` };
     return { kind: "engine", text: `Trama descarga una vez su motor de datos (${mb(e.bytes)}).` };
   }
-  if (s?.status === "error") return { kind: "error", text: s.error?.message ?? "No se pudo leer." };
+  if (s?.status === "error") return { kind: "error", text: s.error ? errorText(s.error) : "No se pudo leer." };
   if (s?.rowsOut !== undefined && s.quality === "example") {
     const n = s.rowsOut;
     return { kind: "example", text: `${plural(n, "fila", "filas")} de ejemplo. ${n === 1 ? "Reemplázala" : "Reemplázalas"} arrastrando el archivo real.` };
@@ -342,15 +352,30 @@ function columnStrip(ctx: CanvasRenderingContext2D, l: PrepLook, columns: NonNul
   });
 }
 
+/** The open node's header line: title on the left, meta and checks on the right before the dot and the fold button. */
+function openHead(ctx: CanvasRenderingContext2D, l: PrepLook, text: string, chip: string | null, parts: { text: string; color: string }[]) {
+  let right = l.w - OPEN_RIGHT - 30;
+  ctx.font = font(11, 500);
+  ctx.textBaseline = "middle";
+  for (const p of [...parts].reverse()) {
+    if (!p.text) continue;
+    const w = ctx.measureText(p.text).width;
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.text, right - w, 22);
+    right -= w + 12;
+  }
+  title(ctx, text, chip, 44, 22, right, 12.5, 10.5, l.px);
+}
+
 function drawSource(ctx: CanvasRenderingContext2D, l: PrepLook) {
   const spec = prepSpecOf(l.node as PrepNode & { kind: "source" });
   const body = sourceBody(l, spec);
-  const right = l.w - 30;
-  title(ctx, spec?.title || prepName(l.node), body.kind === "example" || l.state?.quality === "sample" ? qualityWord(l.state) : null, 44, 22, right, 12.5, 10.5, l.px);
+  const chip = body.kind === "example" || l.state?.quality === "sample" ? qualityWord(l.state) : null;
+  if (l.expanded) return openHead(ctx, l, spec?.title || prepName(l.node), chip, [{ text: sourceMeta(l, spec), color: spec ? THEME.muted : THEME.danger }]);
+  title(ctx, spec?.title || prepName(l.node), chip, 44, 22, l.w - 30, 12.5, 10.5, l.px);
   ctx.font = font(11, 500);
   ctx.fillStyle = spec ? THEME.muted : THEME.danger;
   ctx.fillText(fit(ctx, sourceMeta(l, spec), l.w - 58), 44, 40);
-  if (l.expanded) return;
   const x = 14, width = l.w - 28;
   switch (body.kind) {
     case "rows": {
@@ -421,7 +446,7 @@ export function stepCount(l: PrepLook): { text: string; color: string; extra?: s
   const s = l.state;
   if (s?.status === "running") return { text: `Procesando…${seconds(l)}`, color: THEME.muted };
   if (s?.status === "needs_review") return { text: "Espera tu revisión", color: THEME.accentText };
-  if (s?.status === "error") return { text: s.error?.message ?? "Falló este paso.", color: THEME.danger };
+  if (s?.status === "error") return { text: s.error ? errorText(s.error) : "Falló este paso.", color: THEME.danger };
   if (s?.status === "queued") return { text: "En cola…", color: THEME.muted };
   if (s?.rowsOut !== undefined) {
     const extra = s.duplicates ? `${plural(s.duplicates, "fila repetida", "filas repetidas")}` : undefined;
@@ -432,20 +457,25 @@ export function stepCount(l: PrepLook): { text: string; color: string; extra?: s
 
 function drawStep(ctx: CanvasRenderingContext2D, l: PrepLook) {
   const spec = prepSpecOf(l.node as PrepNode & { kind: "step" });
-  title(ctx, spec?.title || prepName(l.node), null, 44, 22, l.w - 30, 12.5, 10.5, l.px);
   const checks = checksText(l.state);
-  let metaRight = l.w - 14;
+  if (l.expanded) {
+    const parts = [{ text: stepMeta(spec, l.inputs), color: spec ? THEME.muted : THEME.danger }];
+    if (checks) parts.push({ text: checks.text, color: checks.ok ? THEME.okText : THEME.accentText });
+    return openHead(ctx, l, spec?.title || prepName(l.node), null, parts);
+  }
+  const edge = l.w;
+  title(ctx, spec?.title || prepName(l.node), null, 44, 22, edge - 30, 12.5, 10.5, l.px);
+  let metaRight = edge - 14;
   if (checks) {
     ctx.font = font(11, 500);
     const cw = ctx.measureText(checks.text).width;
     ctx.fillStyle = checks.ok ? THEME.okText : THEME.accentText;
-    ctx.fillText(checks.text, l.w - 14 - cw, 40);
+    ctx.fillText(checks.text, edge - 14 - cw, 40);
     metaRight -= cw + 8;
   }
   ctx.font = font(11, 500);
   ctx.fillStyle = spec ? THEME.muted : THEME.danger;
   ctx.fillText(fit(ctx, stepMeta(spec, l.inputs), metaRight - 44), 44, 40);
-  if (l.expanded) return;
   if (spec?.says) paragraph(ctx, spec.says, 14, 56, l.w - 28, 2, THEME.ink);
   const c = stepCount(l);
   const parts = [{ text: c.text, color: c.color }];
@@ -461,7 +491,7 @@ export function tableMeta(l: PrepLook, spec: TableSpec | null): { text: string; 
   const cols = s?.columns?.length ?? Object.keys(spec?.columns ?? {}).length;
   const colText = cols ? plural(cols, "columna", "columnas") : null;
   if (s?.status === "running") return { text: `Procesando…${seconds(l)}`, color: THEME.muted };
-  if (s?.status === "error") return { text: s.error?.message ?? "No se pudo publicar.", color: THEME.danger };
+  if (s?.status === "error") return { text: s.error ? errorText(s.error) : "No se pudo publicar.", color: THEME.danger };
   if (s?.rowsOut !== undefined) return { text: [rowsText(s.rowsOut), colText, whenText(s.at, l.now)].filter(Boolean).join(" · "), color: s.status === "done" ? THEME.muted : THEME.faint };
   return { text: ["Sin datos todavía", colText].filter(Boolean).join(" · "), color: THEME.muted };
 }
@@ -485,12 +515,13 @@ function miniature(ctx: CanvasRenderingContext2D, x: number, y: number, px: numb
 
 function drawTable(ctx: CanvasRenderingContext2D, l: PrepLook) {
   const spec = prepSpecOf(l.node as PrepNode & { kind: "table" });
-  title(ctx, prepName(l.node), qualityWord(l.state), 44, 22, l.w - 30, 12.5, 10.5, l.px);
   const meta = tableMeta(l, spec);
+  const metaText = spec ? meta.text : "Definición con errores";
+  if (l.expanded) return openHead(ctx, l, prepName(l.node), qualityWord(l.state), [{ text: metaText, color: spec ? meta.color : THEME.danger }]);
+  title(ctx, prepName(l.node), qualityWord(l.state), 44, 22, l.w - 30, 12.5, 10.5, l.px);
   ctx.font = font(11, 500);
   ctx.fillStyle = spec ? meta.color : THEME.danger;
-  ctx.fillText(fit(ctx, spec ? meta.text : "Definición con errores", l.w - 58), 44, 40);
-  if (l.expanded) return;
+  ctx.fillText(fit(ctx, metaText, l.w - 58), 44, 40);
   if (spec?.description) paragraph(ctx, spec.description, 14, 56, l.w - 28, 2, THEME.ink);
   const readers = l.readers ?? [];
   ctx.font = font(11, 500);
@@ -562,12 +593,6 @@ function farSheet(ctx: CanvasRenderingContext2D, l: PrepLook, top: number) {
   ctx.restore();
 }
 
-/** The empty frame the sheet's body is mounted in. */
-function sheetFrame(ctx: CanvasRenderingContext2D, l: PrepLook) {
-  ctx.fillStyle = `rgba(${THEME.strokeRgb},0.08)`;
-  ctx.fillRect(0, PREP_HEAD_H - 0.5, l.w, Math.max(l.px, 0.5));
-}
-
 /**
  * Draws a prep node's content over its card at the level its zoom gives: near, everything; far, glyph,
  * title and one line; tiny, blocks and the state dot. Returns true while it animates.
@@ -584,7 +609,6 @@ export function drawPrepNode(ctx: CanvasRenderingContext2D, l: PrepLook): boolea
   if (l.node.kind === "source") drawSource(ctx, l);
   else if (l.node.kind === "step") drawStep(ctx, l);
   else drawTable(ctx, l);
-  const busy = drawDot(ctx, l, l.w - 18, 22, 4);
-  if (l.expanded) sheetFrame(ctx, l);
+  const busy = drawDot(ctx, l, l.w - 18 - (l.expanded ? OPEN_RIGHT : 0), 22, 4);
   return busy;
 }

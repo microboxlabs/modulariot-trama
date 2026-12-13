@@ -3,7 +3,8 @@ import { ago, type Reading } from "../live/data";
 import { readAtText } from "../sharing/snapshot";
 import { THEME } from "../theme";
 import { ORGANIZATION_SCOPED, type BoardDoc, type BoardNode, type LiveNode, type LiveView } from "./document";
-import { paletteOf, withPalette, type Palette } from "./kinds/color";
+import { paletteOf, withAlpha, withPalette, type Palette } from "./kinds/color";
+import { hatch } from "./hatch";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
 import { farTitleH, fit, font, message } from "./kinds/draw";
 import type { Frame, Lod, Underlay } from "./kinds/types";
@@ -276,13 +277,36 @@ function statusText(status: LiveStatus, state: QueryState | undefined): string |
   return run ? `${base} · ${run}` : base;
 }
 
+/** "Ejemplo" or "Muestra" when the rows are not the complete data. */
+export function qualityMark(state: QueryState | undefined): string | null {
+  const q = state?.reading?.quality;
+  return q === "example" ? "Ejemplo" : q === "sample" ? "Muestra" : null;
+}
+
+const MARK_RULE = 3;
+
 /** Title, state label and dot in near view. */
 function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatus, state: QueryState | undefined, o: LiveDraw): boolean {
   const title = e.info && e.spec ? e.info.title(e.spec) : (e.info?.label ?? "Vista");
   let right = o.w - 26;
   ctx.textBaseline = "middle";
-  const label = statusText(status, state);
-  if (label) {
+  const mark = status === "error" || status === "falta_credencial" ? null : qualityMark(state);
+  const label = mark ?? statusText(status, state);
+  if (mark) {
+    ctx.font = font(10.5, 500);
+    const lw = ctx.measureText(mark).width;
+    ctx.fillStyle = THEME.accentText;
+    ctx.fillText(mark, right - lw, HEADER_H / 2 + 1);
+    const sx = right - lw - 16;
+    ctx.beginPath();
+    ctx.roundRect(sx, HEADER_H / 2 - 4, 10, 10, 2);
+    ctx.fillStyle = hatch(ctx);
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(THEME.accent, 0.5);
+    ctx.lineWidth = Math.max(o.px, 0.75);
+    ctx.stroke();
+    right = sx - 10;
+  } else if (label) {
     ctx.font = font(10.5, 500);
     const lw = ctx.measureText(label).width;
     ctx.fillStyle = status === "error" || status === "falta_credencial" ? THEME.danger : THEME.muted;
@@ -324,7 +348,17 @@ function drawScaled(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
     busy = dot(ctx, o.dot ?? status, o.w - r * 2.4, r * 2.4, r, o, e.changedAt);
   }
 
-  return drawBody(ctx, e, status, state, o, f) || busy;
+  const drawn = drawBody(ctx, e, status, state, o, f);
+  if (e.reading && qualityMark(state)) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(0, 0, o.w, o.h, 12);
+    ctx.clip();
+    ctx.fillStyle = hatch(ctx);
+    ctx.fillRect(0, 0, o.w, MARK_RULE);
+    ctx.restore();
+  }
+  return drawn || busy;
 }
 
 /** The view itself, or why it cannot show yet; returns true while it animates. */

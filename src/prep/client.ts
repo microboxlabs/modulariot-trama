@@ -1,9 +1,16 @@
 import type { BoardDoc } from "../board/document";
 import { deriveRecipe, type PublishedTable, type RecipeProblem } from "./recipe";
 import { prepError, type PrepTransport } from "./transport";
-import type { Capability, CapabilityName, CapabilityProgress, ColumnProfile, FileRef, Manifest, NodeState, NodeStatus, PrepError, PrepState, PrepUpdate, Recipe, RowsPage, RowsTab, RunOptions } from "./types";
+import type { Capability, CapabilityName, CapabilityProgress, ColumnProfile, FileOptions, FileProfile, FileRef, Manifest, NodeState, NodeStatus, PrepError, PrepState, PrepUpdate, Recipe, RowsPage, RowsTab, RunOptions } from "./types";
 
 export const STATE_DEBOUNCE_MS = 300;
+
+/** Two run requests as one: every node either asks for, or all stale nodes when either does. */
+function merged(a: RunOptions, b: RunOptions): RunOptions {
+  const nodes = a.nodes && b.nodes ? [...new Set([...a.nodes, ...b.nodes])] : undefined;
+  const reload = [...new Set([...(a.reload ?? []), ...(b.reload ?? [])])];
+  return { ...(nodes ? { nodes } : {}), ...(reload.length ? { reload } : {}), ...(a.sample || b.sample ? { sample: true } : {}) };
+}
 
 /** Holds the prep state of a project's boards and asks it again when the open board's recipe changes. */
 export class PrepClient {
@@ -14,6 +21,10 @@ export class PrepClient {
   private readonly seen = new Map<string, { status: NodeStatus; at: number }>();
   private readonly progress = new Map<CapabilityName, CapabilityProgress>();
   private known: Capability[] = [];
+  /** Loads and a run asked for while the data engine is missing; they go on once it is installed. */
+  private pending: { loads: Map<string, { file: FileRef; name?: string }>; run: RunOptions | null } = { loads: new Map(), run: null };
+  private readonly finished = new Set<(board: string) => void>();
+  private readonly waiting = new Map<CapabilityName, { resolve: () => void; reject: (e: PrepError) => void }[]>();
   private doc: BoardDoc | null = null;
   private derived: { recipe: Recipe; problems: RecipeProblem[] } | null = null;
   private published: PublishedTable[] = [];
@@ -90,7 +101,9 @@ export class PrepClient {
   }
 
   private keep(board: string, state: PrepState) {
+    const before = this.states.get(board)?.run;
     this.states.set(board, state);
+    if (before?.status === "running" && state.run?.id === before.id && state.run.status === "done") this.finished.forEach((fn) => fn(board));
     for (const [id, n] of Object.entries(state.nodes)) {
       const k = `${board}\n${id}`;
       const before = this.seen.get(k);
@@ -104,10 +117,49 @@ export class PrepClient {
     return this.seen.get(`${board}\n${node}`)?.at ?? -Infinity;
   }
 
+  /** Called with the board when one of its runs ends without error. */
+  onRunDone(fn: (board: string) => void): () => void {
+    this.finished.add(fn);
+    return () => this.finished.delete(fn);
+  }
+
   private progressed(p: CapabilityProgress) {
     this.progress.set(p.name, p);
-    if (p.phase === "done") this.known = this.known.map((c) => (c.name === p.name ? { ...c, status: "ready" } : c));
+    if (p.phase === "done" || p.phase === "error") {
+      const list = this.waiting.get(p.name) ?? [];
+      this.waiting.delete(p.name);
+      for (const w of list) {
+        if (p.phase === "done") w.resolve();
+        else w.reject({ code: "download", message: p.message ?? `The ${p.name} download failed` });
+      }
+    }
+    if (p.phase === "done") {
+      this.known = this.known.map((c) => (c.name === p.name ? { ...c, status: "ready" } : c));
+      if (p.name === "engine") {
+        for (const [board, s] of this.states) if (s.engine === "missing") this.states.set(board, { ...s, engine: "ready" });
+        void this.resume();
+      }
+    }
     this.changed();
+  }
+
+  /** True when the open board's engine is missing and not yet installed. */
+  engineMissing(): boolean {
+    const board = this.doc?.id;
+    return !!board && this.states.get(board)?.engine === "missing";
+  }
+
+  private async resume() {
+    const { loads, run } = this.pending;
+    this.pending = { loads: new Map(), run: null };
+    try {
+      for (const [node, l] of loads) await this.loadFile(node, l.file, l.name);
+      if (run) await this.run(run);
+    } catch (e) {
+      const board = this.doc?.id;
+      if (board) this.errors.set(board, prepError(e));
+      this.changed();
+    }
   }
 
   /** The download of a capability while it runs; undefined before it starts and after it ends. */
@@ -136,8 +188,12 @@ export class PrepClient {
     return this.states.get(board);
   }
 
+  /** A node's state; a source whose load waits for the engine shows as not read yet, with its file. */
   nodeState(board: string, node: string): NodeState | undefined {
-    return this.states.get(board)?.nodes[node];
+    const s = this.states.get(board)?.nodes[node];
+    const wait = board === this.doc?.id ? this.pending.loads.get(node) : undefined;
+    if (!wait) return s;
+    return { ...s, status: "stale", load: { id: "", ...(wait.name ? { file: wait.name } : {}) } };
   }
 
   /** Why the last state request of `board` failed. */
@@ -151,20 +207,71 @@ export class PrepClient {
     return recipe;
   }
 
-  /** Runs the open board: its stale nodes, or `options.nodes`. */
-  async run(options: RunOptions = {}): Promise<{ runId: string }> {
-    return this.transport.run(this.project, this.open(), options);
+  /** Runs the open board: its stale nodes, or `options.nodes`. Without the data engine the run waits for it: no run id. */
+  async run(options: RunOptions = {}): Promise<{ runId: string | null }> {
+    const recipe = this.open();
+    if (this.engineMissing()) {
+      this.pending.run = this.pending.run ? merged(this.pending.run, options) : options;
+      this.changed();
+      return { runId: null };
+    }
+    return this.transport.run(this.project, recipe, options);
+  }
+
+  /** Whether a run of the open board waits for the data engine. */
+  runWaiting(): boolean {
+    return !!this.pending.run;
   }
 
   cancel(board = this.doc?.id): Promise<void> {
     return board ? this.transport.cancel(this.project, board) : Promise.resolve();
   }
 
-  async loadFile(node: string, file: FileRef): Promise<PrepState> {
+  /** Loads `file` into source `node`; `name` is the file's name, shown while the load waits for the data engine. */
+  async loadFile(node: string, file: FileRef, name?: string): Promise<PrepState | null> {
     const recipe = this.open();
-    const state = await this.transport.loadFile(this.project, recipe, node, file);
-    this.apply({ project: this.project, board: recipe.board, state });
-    return state;
+    if (this.engineMissing()) {
+      this.pending.loads.set(node, { file, ...(name ? { name } : {}) });
+      this.changed();
+      return null;
+    }
+    try {
+      const state = await this.transport.loadFile(this.project, recipe, node, file);
+      this.apply({ project: this.project, board: recipe.board, state });
+      return state;
+    } catch (e) {
+      if (prepError(e).code !== "engine_missing") throw e;
+      const s = this.states.get(recipe.board);
+      if (s) this.states.set(recipe.board, { ...s, engine: "missing" });
+      return this.loadFile(node, file, name);
+    }
+  }
+
+  /** The recipe of any board of the project, checked against the published tables. */
+  recipeOf(doc: BoardDoc): { recipe: Recipe; problems: RecipeProblem[] } {
+    return deriveRecipe(doc, this.published);
+  }
+
+  /** For agents, on any board of the project: its state, a run, a load. Their updates come as events. */
+  stateOf(recipe: Recipe): Promise<PrepState> {
+    return this.transport.state(this.project, recipe);
+  }
+
+  runRecipe(recipe: Recipe, options: RunOptions): Promise<{ runId: string | null }> {
+    return this.transport.run(this.project, recipe, options);
+  }
+
+  loadInto(recipe: Recipe, node: string, file: FileRef): Promise<PrepState> {
+    return this.transport.loadFile(this.project, recipe, node, file);
+  }
+
+  fileProfile(file: FileRef, options?: FileOptions): Promise<FileProfile> {
+    return this.transport.fileProfile(this.project, file, options);
+  }
+
+  /** Approves the code with SHA-256 `codeHash` of a Python step that waits for review. */
+  approve(board: string, node: string, codeHash: string): Promise<void> {
+    return this.transport.approve(this.project, board, node, codeHash);
   }
 
   rows(board: string, node: string, tab: RowsTab, offset: number, limit: number): Promise<RowsPage> {
@@ -188,6 +295,15 @@ export class PrepClient {
     this.known = await this.transport.capabilities();
     this.changed();
     return this.known;
+  }
+
+  /** Resolves once `name` is installed: at once when it is, else after the download it starts or joins. */
+  async ensureCapability(name: CapabilityName): Promise<void> {
+    if (!this.capability(name)) await this.capabilities();
+    if (this.capability(name)?.status === "ready") return;
+    const done = new Promise<void>((resolve, reject) => this.waiting.set(name, [...(this.waiting.get(name) ?? []), { resolve, reject }]));
+    if (!this.installing(name)) await this.installCapability(name);
+    return done;
   }
 
   installCapability(name: CapabilityName): Promise<void> {

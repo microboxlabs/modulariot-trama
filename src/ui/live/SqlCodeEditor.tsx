@@ -8,13 +8,14 @@ import { tags } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 import type { SqlDialectId } from "./sqlSchema";
 
-const DIALECTS: Record<SqlDialectId, SQLDialect> = { POSTGRESQL: PostgreSQL, MYSQL: MySQL, MARIADB: MariaSQL, SQLITE: SQLite };
+const DIALECTS: Record<SqlDialectId, SQLDialect> = { POSTGRESQL: PostgreSQL, MYSQL: MySQL, MARIADB: MariaSQL, SQLITE: SQLite, PROJECT: PostgreSQL };
 
 const FUNCTIONS: Record<SqlDialectId, string[]> = {
   POSTGRESQL: ["date_trunc", "date_part", "extract", "now", "current_date", "to_char", "to_timestamp", "generate_series", "string_agg", "array_agg", "percentile_cont", "nullif"],
   MYSQL: ["date_format", "from_unixtime", "unix_timestamp", "now", "curdate", "timestampdiff", "group_concat", "ifnull", "nullif"],
   MARIADB: ["date_format", "from_unixtime", "unix_timestamp", "now", "curdate", "timestampdiff", "group_concat", "ifnull", "nullif"],
   SQLITE: ["strftime", "datetime", "date", "julianday", "ifnull", "nullif", "group_concat", "printf"],
+  PROJECT: ["date_trunc", "date_part", "strftime", "strptime", "make_date", "epoch", "string_agg", "list", "median", "quantile_cont", "regexp_matches", "nullif", "try_cast"],
 };
 const COMMON = ["count", "sum", "avg", "min", "max", "coalesce", "round", "abs", "lower", "upper", "length", "substring", "cast", "replace", "trim"];
 
@@ -89,7 +90,8 @@ function errorRange(doc: string, at: number): { from: number; to: number } {
   return { from, to: Math.min(doc.length, from + Math.max(1, word?.[0].length ?? 1)) };
 }
 
-function language(dialect: SqlDialectId, schema: SQLNamespace | undefined, defaultSchema: string | undefined): Extension {
+function language(dialect: SqlDialectId | null, schema: SQLNamespace | undefined, defaultSchema: string | undefined): Extension {
+  if (!dialect) return [];
   const support = sql({ dialect: DIALECTS[dialect], schema, defaultSchema });
   return [support, support.language.data.of({ autocomplete: functionSource(dialect) })];
 }
@@ -98,7 +100,8 @@ export interface SqlEditorProps {
   value: string;
   onChange: (text: string) => void;
   onRun: () => void;
-  dialect: SqlDialectId;
+  /** Null: plain code, as a Python program. */
+  dialect: SqlDialectId | null;
   schema?: SQLNamespace;
   defaultSchema?: string;
   /** UTF-16 offset the database pointed at; a new object marks it again. */

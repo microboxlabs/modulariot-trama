@@ -66,6 +66,8 @@ import { LiveClient } from "../live/client";
 import { createTransport } from "../live/transport";
 import { PrepClient } from "../prep/client";
 import { createPrepTransport } from "../prep/transport";
+import { RunPill } from "./prep/RunPill";
+import { openSheet } from "./prep/sheetState";
 import { localServer } from "../dashboard/server";
 import { emptyQuery, resolveLegacy } from "../board/query";
 import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
@@ -660,8 +662,8 @@ function Workspace({
   }, []);
   const visibleBoard = doc?.id;
   const live = useMemo(
-    () => LiveClient.create(createTransport(desktop), () => localServer().listConnections(), desktop ? { onRows: (type) => telemetry.firstRows(connectionKind(type)) } : {}),
-    [desktop],
+    () => LiveClient.create(createTransport(desktop), () => localServer().listConnections(), { project: project.id, ...(desktop ? { onRows: (type: string) => telemetry.firstRows(connectionKind(type)) } : {}) }),
+    [desktop, project.id],
   );
   useEffect(() => () => live.dispose(), [live]);
   const accessToken = auth.accessToken;
@@ -941,6 +943,7 @@ function Workspace({
         saveExport: desktop ? (name, bytes) => saveInProject(project.id, bytes, name) : undefined,
         plan: () => planRef.current,
         planRequired: () => planGate.current.required,
+        prep: () => prep,
         shareStatus: async (boardId) => {
           if (sharing.get().status !== "ready" || !sharing.api) return null;
           const s = await sharing.api.shareOf(boardId);
@@ -961,7 +964,7 @@ function Workspace({
           presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, migrate, presence, sharing, openConnection, assets, desktop],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, prep, migrate, presence, sharing, openConnection, assets, desktop],
   );
 
   const removeProject = async (folder: Project) => {
@@ -1382,39 +1385,46 @@ function Workspace({
       <main className="stage">
         {store && <BoardCanvas store={store} live={live} prep={prep} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} />}
 
-        <div className="title">
-          <TramaMark size={22} />
-          <input
-            aria-label="Título de la pizarra"
-            value={title}
-            size={Math.max(8, title.length)}
-            readOnly={viewing}
-            onChange={(e) => setTitle(e.target.value)}
-            onBlur={() => !viewing && commitTitle()}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          />
-          <span className={saved ? "state" : "state busy"}>{saved ? "Guardado" : "Guardando"}</span>
-          {doc?.archivedAt && <span className="state">Archivada</span>}
-          {viewing && <span className="state">Modo vista</span>}
-          <span className="title-actions">
-            <button ref={shareButton} className="icon" onClick={() => setSharingOpen((o) => !o)} aria-haspopup="dialog" aria-expanded={sharingOpen}
-              aria-label="Compartir" title="Compartir">
-              <ShareIcon />
-            </button>
-            {!viewing && (
-              <button className="icon" onClick={() => setColorsOpen(true)} aria-haspopup="dialog" aria-label="Colores" title="Colores">
-                <PaletteIcon />
+        <div className="title-bar">
+          <div className="title">
+            <TramaMark size={22} />
+            <input
+              aria-label="Título de la pizarra"
+              value={title}
+              size={Math.max(8, title.length)}
+              readOnly={viewing}
+              onChange={(e) => setTitle(e.target.value)}
+              onBlur={() => !viewing && commitTitle()}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            />
+            <span className={saved ? "state" : "state busy"}>{saved ? "Guardado" : "Guardando"}</span>
+            {doc?.archivedAt && <span className="state">Archivada</span>}
+            {viewing && <span className="state">Modo vista</span>}
+            <span className="title-actions">
+              <button ref={shareButton} className="icon" onClick={() => setSharingOpen((o) => !o)} aria-haspopup="dialog" aria-expanded={sharingOpen}
+                aria-label="Compartir" title="Compartir">
+                <ShareIcon />
               </button>
-            )}
-            <button className="icon" onClick={toggleMode} aria-pressed={viewing} aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
-              aria-label={viewing ? "Editar" : "Modo vista"} title={viewing ? `Editar (${SHORTCUT_MODE})` : `Modo vista (${SHORTCUT_MODE})`}>
-              {viewing ? <PencilIcon /> : <EyeIcon />}
-            </button>
-            <button className="icon" onClick={() => setFullscreen(true)} aria-keyshortcuts="Meta+Shift+F Control+Shift+F"
-              aria-label="Pantalla completa" title={`Pantalla completa (${SHORTCUT_FULLSCREEN})`}>
-              <ExpandIcon />
-            </button>
-          </span>
+              {!viewing && (
+                <button className="icon" onClick={() => setColorsOpen(true)} aria-haspopup="dialog" aria-label="Colores" title="Colores">
+                  <PaletteIcon />
+                </button>
+              )}
+              <button className="icon" onClick={toggleMode} aria-pressed={viewing} aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
+                aria-label={viewing ? "Editar" : "Modo vista"} title={viewing ? `Editar (${SHORTCUT_MODE})` : `Modo vista (${SHORTCUT_MODE})`}>
+                {viewing ? <PencilIcon /> : <EyeIcon />}
+              </button>
+              <button className="icon" onClick={() => setFullscreen(true)} aria-keyshortcuts="Meta+Shift+F Control+Shift+F"
+                aria-label="Pantalla completa" title={`Pantalla completa (${SHORTCUT_FULLSCREEN})`}>
+                <ExpandIcon />
+              </button>
+            </span>
+          </div>
+          {doc && viewRef.current && (
+            <RunPill doc={doc} prep={prep} onToast={setToast}
+              onShow={(id) => viewRef.current?.showNode(id)}
+              onFailed={(id) => viewRef.current && openSheet(viewRef.current, id, "how")} />
+          )}
         </div>
 
         {fullscreen && (
@@ -1422,7 +1432,10 @@ function Workspace({
         )}
 
         {doc && nodeCount === 0 && !showOnboarding && !viewing && (
-          <div className="hint">Doble clic para crear una nota, o pídeselo a tu IA abajo</div>
+          <div className="hint">
+            Doble clic para crear una nota, o pídeselo a tu IA abajo
+            <span className="hint-sub">Arrastra aquí un Excel o un CSV para preparar tus datos.</span>
+          </div>
         )}
 
         <div className="zoom">

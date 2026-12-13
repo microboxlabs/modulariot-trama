@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExte
 import { createPortal } from "react-dom";
 import { allowedEntries, type BoardAction, type BoardMode } from "../../board/access";
 import type { NodeRef } from "../../board/attach";
-import { dropUnusedQueries, isLive, isQueryNode, type BoardDoc, type BoardNode, type LiveNode, type QueryNode } from "../../board/document";
+import { dropUnusedQueries, isLive, isQueryNode, PROJECT_SCOPED, type BoardDoc, type BoardNode, type LiveNode, type QueryNode } from "../../board/document";
 import { kindOf, KINDS, mapSpec } from "../../board/kinds";
 import { describeLive } from "../../board/live";
 import { isExpanded, layerInputsOf, queryTitle, sourceOf } from "../../board/query";
@@ -25,14 +25,19 @@ import { MapSearch } from "./MapSearch";
 import { layersFailed, MapLayersButton, MapLayersMenu, mapSpecOf } from "./MapLayers";
 import { EMPTY_FILTER, isFilterNode, type FilterNode } from "../../board/filter";
 import { isDataNode } from "../../board/presentation";
-import { isPrepNode, PREP_LABEL } from "../../board/prep";
+import { isPrepNode, PREP_LABEL, type PrepNode } from "../../board/prep";
 import type { ExportScope } from "../ExportDialog";
+import type { PrepClient } from "../../prep/client";
+import { Sheet } from "../prep/Sheet";
+import { openSheet } from "../prep/sheetState";
 import "./live.css";
+import "../prep/prep.css";
 
 interface Props {
   view: BoardView;
   store: BoardStore;
   live: LiveClient;
+  prep: PrepClient;
   overlay: HTMLElement;
   mode: BoardMode;
   onEdit: (nodeId: string) => void;
@@ -112,7 +117,7 @@ function exportEntry(shownIds: string[], onExport: (scope: ExportScope) => void)
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, prep, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
@@ -171,8 +176,22 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
   }, [view, live, store, onEdit, runAction]);
   useLayoutEffect(() => view.refreshOverlays());
 
+  useEffect(() => {
+    view.onPrepSheet = (id) => openSheet(view, id, "out");
+    const off = prep.onRunDone((board) => {
+      const d = store.get();
+      if (d.id !== board) return;
+      for (const [id, q] of Object.entries(d.queries)) if (q.connectionId === PROJECT_SCOPED) live.refresh(id);
+    });
+    return () => {
+      view.onPrepSheet = null;
+      off();
+    };
+  }, [view, prep, store, live]);
+
   const queryNodes = Object.values(doc.nodes).filter(isQueryNode);
   const filters = Object.values(doc.nodes).filter(isFilterNode);
+  const sheets = Object.values(doc.nodes).filter((n) => isPrepNode(n) && n.spec.expanded === true) as PrepNode[];
   const views = Object.values(doc.nodes).filter(isLive);
   const allMaps = views.filter((n) => n.view.kind === "map");
   const maps = mode === "edit" ? allMaps : allMaps.filter((n) => layerInputsOf(doc, n.id).length > 0);
@@ -250,6 +269,7 @@ export function LiveLayer({ view, store, live, overlay, mode, onEdit, onToast, o
       {createPortal(
         <>
           {queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />)}
+          {sheets.map((n) => <Sheet key={n.id} node={n} doc={doc} view={view} store={store} prep={prep} onToast={onToast} />)}
           {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={mode === "edit"} />)}
           {allMaps.map((n) => <MapLegend key={`legend-${n.id}`} view={view} id={n.id} onToast={onToast} />)}
           {allMaps.map((n) => (

@@ -49,11 +49,28 @@ describe("simulated prep transport", () => {
     const r = recipe();
     await t.run("p1", r, {});
     await vi.advanceTimersByTimeAsync(NODE_MS * 3);
-    expect(await t.rows("p1", "b_1", "t", "result", 1, 10)).toEqual({ columns: ["sku", "kilos"], rows: [["B", 2], ["C", 3]], total: 3 });
+    expect(await t.rows("p1", "b_1", "t", "result", 1, 10)).toEqual({
+      columns: [{ name: "sku", type: "text", engineType: "VARCHAR" }, { name: "kilos", type: "number", engineType: "DOUBLE" }],
+      rows: [{ sku: "B", kilos: 2 }, { sku: "C", kilos: 3 }],
+      total: 3,
+    });
     const profile = await t.profile("p1", "b_1", "t");
     expect(profile.map((c) => [c.name, c.type, c.bins?.length])).toEqual([["sku", "text", undefined], ["kilos", "number", 7]]);
     expect((await t.tables("p1")).map((m) => [m.name, m.rows, m.quality])).toEqual([["consumo", 3, "example"]]);
     expect(await t.tables("p2")).toEqual([]);
+  });
+
+  it("fails a SQL step that reads a name that is not one of its inputs, and stops the run there", async () => {
+    const t = simulatedPrepTransport();
+    const r = recipe();
+    const p = r.nodes.find((n) => n.id === "p")!;
+    p.spec = { ...p.spec, code: "select * from viajes" } as typeof p.spec;
+    await t.loadFile("p1", r, "f", { path: "viajes.csv" });
+    await t.run("p1", r, {});
+    await vi.advanceTimersByTimeAsync(NODE_MS * 3);
+    const s = await t.state("p1", r);
+    expect(s.nodes.p).toMatchObject({ status: "error", error: { code: "unknown_input" } });
+    expect(s.run?.status).toBe("error");
   });
 
   it("refuses a second run and cancels the running one", async () => {

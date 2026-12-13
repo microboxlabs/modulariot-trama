@@ -2,7 +2,7 @@
 // takes a few seconds, generated rows and profiles. It lets the interface be built and photographed.
 import type { ColumnType, SourceSpec, StepSpec } from "../board/prep";
 import type { PrepTransport } from "./transport";
-import type { Capability, CapabilityProgress, ColumnProfile, Manifest, NodeState, PrepState, PrepUpdate, Quality, Recipe, RecipeNode, RowsPage } from "./types";
+import type { Capability, CapabilityProgress, ColumnProfile, Manifest, NodeState, PrepError, PrepState, PrepUpdate, Quality, Recipe, RecipeNode, RowsPage } from "./types";
 
 export const FILE_ROWS = 8_931;
 export const QUERY_ROWS = 2_480;
@@ -29,6 +29,17 @@ interface Board {
 
 const nowIso = () => new Date().toISOString();
 
+const ENGINE_TYPE: Record<ColumnType, string> = { text: "VARCHAR", number: "DOUBLE", integer: "BIGINT", date: "DATE", datetime: "TIMESTAMP", boolean: "BOOLEAN" };
+
+/** The column a join adds: named after its second input. */
+const JOINED = (input: string): NonNullable<NodeState["columns"]>[number] => ({ name: `${input}_id`, type: "text", complete: 0.91 });
+
+/** The first name the SQL reads with `from` or `join` that is not one of `inputs`, as the engine reports it. */
+function unknownInput(code: string, inputs: string[]): string | null {
+  for (const m of code.matchAll(/\b(?:from|join)\s+([a-z][a-z0-9_]*)/gi)) if (!inputs.includes(m[1])) return m[1];
+  return null;
+}
+
 /** A value of `type` for row `i`, the same every time. */
 function cell(type: ColumnType, name: string, i: number): unknown {
   const n = (i * 7919 + name.length * 104_729) % 1000;
@@ -39,6 +50,9 @@ function cell(type: ColumnType, name: string, i: number): unknown {
   if (type === "datetime") return `2026-12-${String((n % 28) + 1).padStart(2, "0")}T${String(n % 24).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}:00Z`;
   return `${name}_${(n % 97) + 1}`;
 }
+
+/** Columns the simulation marks incomplete leave about one row in ten empty. */
+const blank = (name: string, i: number) => name.endsWith("_id") && name !== "id" && (i * 31 + name.length) % 11 === 0;
 
 export function simulatedPrepTransport(): PrepTransport {
   const boards = new Map<string, Board>();
@@ -73,7 +87,9 @@ export function simulatedPrepTransport(): PrepTransport {
     }
     const main = n.kind === "step" ? (n.spec as StepSpec).main : undefined;
     const input = b.recipe.nodes.find((x) => n.inputs.includes(x.id) && (!main || x.name === main)) ?? nodeOf(b, n.inputs[0]);
-    return columnsOf(b, input, seen);
+    const columns = columnsOf(b, input, seen);
+    const other = nodeOf(b, n.inputs.find((i) => i !== input?.id) ?? "");
+    return n.kind === "step" && (n.spec as StepSpec).technique === "join" && other ? [...columns, JOINED(other.name)] : columns;
   };
 
   /** Rows and quality of a node as a run would find them, from its inputs' results. */
@@ -85,6 +101,11 @@ export function simulatedPrepTransport(): PrepTransport {
       const example = !load && spec.example;
       const rows = example ? spec.example!.rows.length : spec.origin.type === "query" ? QUERY_ROWS : FILE_ROWS;
       return { status: "done", quality: example ? "example" : "complete", rowsOut: rows, columns, ...(load ? { load } : {}) };
+    }
+    if (n.kind === "step" && (n.spec as StepSpec).language === "sql") {
+      const names = n.inputs.map((i) => nodeOf(b, i)?.name ?? "");
+      const unknown = unknownInput((n.spec as StepSpec).code, names);
+      if (unknown) return { status: "error", error: { code: "unknown_input", message: `Step ${n.name} reads ${unknown}, which is not one of its inputs (${names.join(", ")})` } satisfies PrepError };
     }
     const main = n.kind === "step" ? b.recipe.nodes.find((x) => n.inputs.includes(x.id) && x.name === (n.spec as StepSpec).main)?.id ?? n.inputs[0] : n.inputs[0];
     const rowsIn = states[main]?.rowsOut ?? 0;
@@ -129,20 +150,26 @@ export function simulatedPrepTransport(): PrepTransport {
     emit(project, b);
     b.timer = setTimeout(() => {
       const n = nodeOf(b, id);
-      if (n) b.done.set(id, { fingerprint: fingerprints(b).get(id)!, state: { ...result(b, n, snapshot({ ...b, run: undefined }).nodes), at: nowIso(), seconds: NODE_MS / 1000 } });
+      const state = n ? { ...result(b, n, snapshot({ ...b, run: undefined }).nodes), at: nowIso(), seconds: NODE_MS / 1000 } : undefined;
+      if (state) b.done.set(id, { fingerprint: fingerprints(b).get(id)!, state });
+      if (state?.status === "error") {
+        b.run = { ...b.run!, status: "error", current: undefined, finishedAt: nowIso() };
+        return emit(project, b);
+      }
       step(project, b, at + 1);
     }, NODE_MS);
   };
 
-  const rowsOf = (b: Board, node: string, tab: string): RowsPage & { types: ColumnType[] } => {
+  const rowsOf = (b: Board, node: string, tab: string): Omit<RowsPage, "rows"> => {
     const n = nodeOf(b, node);
     const s = b.done.get(node)?.state;
-    const cols = columnsOf(b, n);
+    const main = n?.kind === "step" ? (b.recipe.nodes.find((x) => n.inputs.includes(x.id) && x.name === (n.spec as StepSpec).main) ?? nodeOf(b, n.inputs[0])) : undefined;
+    const cols = tab === "in" || tab === "out" ? columnsOf(b, main) : columnsOf(b, n);
     let total = s?.rowsOut ?? 0;
     if (tab === "in") total = s?.rowsIn ?? 0;
     else if (tab === "out") total = s?.rowsLeftOut ?? 0;
     else if (tab.startsWith("check:")) total = s?.checks?.[Number(tab.slice(6))]?.failing ?? 0;
-    return { columns: cols.map((c) => c.name), types: cols.map((c) => c.type), rows: [], total };
+    return { columns: cols.map((c) => ({ name: c.name, type: c.type, engineType: ENGINE_TYPE[c.type] })), total };
   };
 
   /** The example rows a node shows: a source's own, through the tables that copy it. */
@@ -181,7 +208,7 @@ export function simulatedPrepTransport(): PrepTransport {
     },
     async loadFile(project, recipe, node, file) {
       const b = boardOf(project, recipe);
-      const name = "path" in file ? (file.path.split(/[\\/]/).pop() ?? file.path) : "archivo.xlsx";
+      const name = ("path" in file ? file.path : file.token).split(/[\\/]/).pop() || "archivo.xlsx";
       b.loads.set(node, { id: nowIso().replace(/[-:]|\.\d+/g, ""), file: name, bytes: 412_345 });
       emit(project, b);
       return snapshot(b);
@@ -190,31 +217,32 @@ export function simulatedPrepTransport(): PrepTransport {
       const name = "path" in file ? file.path : "archivo.xlsx";
       const format = name.split(".").pop()?.toLowerCase() ?? "csv";
       const columns = FILE_COLUMNS.map((c) => ({ ...c, samples: [0, 1, 2].map((i) => String(cell(c.type, c.name, i))) }));
-      return { format, ...(format.startsWith("xls") ? { sheets: ["Hoja1", "Resumen"] } : {}), headerRow: 0, columns, rows: FILE_ROWS, preview: [0, 1, 2, 3, 4].map((i) => columns.map((c) => cell(c.type, c.name, i))) };
+      return { format, ...(format.startsWith("xls") ? { sheets: ["Hoja1", "Resumen"] } : {}), headerRow: 1, ...(format === "csv" ? { encoding: "utf-8", delimiter: "," } : {}), columns, rows: FILE_ROWS, preview: [0, 1, 2, 3, 4].map((i) => columns.map((c) => cell(c.type, c.name, i))) };
     },
     async rows(project, board, node, tab, offset, limit) {
       const b = boards.get(key(project, board));
       if (!b) return { columns: [], rows: [], total: 0 };
-      const { columns, types, total } = rowsOf(b, node, tab);
+      const { columns, total } = rowsOf(b, node, tab);
       const n = Math.max(0, Math.min(limit, 500, total - offset));
       const example = tab === "result" ? exampleOf(b, nodeOf(b, node)) : undefined;
-      const rows = Array.from({ length: n }, (_, k) => example?.[offset + k] ?? types.map((t, c) => cell(t, columns[c], offset + k)));
+      const rows = Array.from({ length: n }, (_, k) => Object.fromEntries(columns.map((c, i) => [c.name, example ? (example[offset + k]?.[i] ?? null) : blank(c.name, offset + k) ? null : cell(c.type, c.name, offset + k)])));
       return { columns, rows, total };
     },
     async profile(project, board, node) {
       const b = boards.get(key(project, board));
       if (!b) return [];
-      const { columns, types, total } = rowsOf(b, node, "result");
-      return columns.map((name, c): ColumnProfile => {
-        const type = types[c];
+      const { columns, total } = rowsOf(b, node, "result");
+      const states = b.done.get(node)?.state.columns ?? [];
+      return columns.map(({ name, type }): ColumnProfile => {
+        const complete = states.find((c) => c.name === name)?.complete ?? 1;
         const values = Array.from({ length: 40 }, (_, i) => cell(type, name, i));
         const sorted = values.toSorted((x, y) => String(x).localeCompare(String(y), "es", { numeric: true }));
-        const numeric = type === "number" || type === "integer";
+        const numeric = type === "number" || type === "integer" || type === "date" || type === "datetime";
         return {
-          name, type, rows: total, complete: 0.97, distinct: Math.min(total, 40),
+          name, type, rows: total, complete, distinct: Math.min(total, 40),
           min: sorted[0] as ColumnProfile["min"], max: sorted.at(-1) as ColumnProfile["max"],
           top: sorted.slice(0, 10).map((v, i) => ({ value: String(v), count: Math.max(1, Math.round(total / (i + 4))) })),
-          ...(numeric ? { bins: Array.from({ length: 7 }, (_, i) => ({ from: i * 200, to: (i + 1) * 200, count: Math.round(total / (2 + Math.abs(3 - i))) })) } : {}),
+          ...(numeric ? { bins: Array.from({ length: 7 }, (_, i) => ({ from: sorted[i * 5] as string | number, to: sorted[i * 5 + 5] as string | number, count: Math.round(total / (2 + Math.abs(3 - i) + (name.length % 3) * (i % 2))) })) } : {}),
         };
       });
     },

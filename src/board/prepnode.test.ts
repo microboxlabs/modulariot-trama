@@ -53,7 +53,7 @@ describe("prep node painter", () => {
     const rows = drawn(look(file, done({ rowsOut: 9243, columns: read, at: "2026-12-10T14:02:00Z", load: { id: "1", file: "viajes.xlsx" } })));
     expect(rows).toContain("9.243 filas");
     expect(rows).toContain("viajes.xlsx · hoja Viajes");
-    expect(drawn(look(file, { status: "error", error: { code: "read", message: "La hoja Viajes no existe." } }))).toContain("La hoja Viajes no existe.");
+    expect(drawn(look(file, { status: "error", error: { code: "unknown_sheet", message: "Sheet Viajes not found" } }))).toContain("Esa hoja no existe en el archivo.");
   });
 
   it("asks for the data engine on a file source and shows its download", () => {
@@ -71,7 +71,7 @@ describe("prep node painter", () => {
     expect(at({ status: "queued" })).toBe("En cola…");
     expect(at({ status: "running" }, { changedAt: NOW - 2000 })).toBe("Procesando… 2 s");
     expect(at({ status: "needs_review" })).toBe("Espera tu revisión");
-    expect(at({ status: "error", error: { code: "read", message: "Falta la columna camion." } })).toBe("Falta la columna camion.");
+    expect(at({ status: "error", error: { code: "unknown_column", message: "Column camion not found" } })).toBe("El código nombra una columna que no existe.");
     expect(at(done({ rowsOut: 8931 }))).toBe("8.931 filas");
     const twice = drawn(look(step, done({ rowsOut: 9000, duplicates: 69, checks: [{ ok: true, failing: 0 }, { ok: false, failing: 3 }] })));
     expect(twice).toContain("69 filas repetidas");

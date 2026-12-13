@@ -340,6 +340,55 @@ export function PlatformDetail({ connection: c, onSignIn }: Readonly<{ connectio
   );
 }
 
+/** The project data: tables that the boards of this project publish; nothing to fill in, edit or delete. */
+export function ProjectDetail({ connection: c, onChanged }: Readonly<{ connection: Connection; onChanged: () => void }>) {
+  const test = useTest(() => localServer().testConnection(c.id).then((t) => trackTest(c.type, t)), onChanged);
+  const status: StatusTone = test.testing ? "testing" : c.status;
+  const label = stateLabel(status);
+  const h = c.health;
+  return (
+    <div className="detail" aria-label={c.name}>
+      <header className="detail-head">
+        <ServiceMark type="PROJECT" size={40} />
+        <div className="detail-title">
+          <h3>{c.name}</h3>
+          <div className="app-sub">{typeOf(c.type).blurb}</div>
+        </div>
+        <div className="detail-state">
+          <StatusIcon status={status} label={label} flash={test.flash} />
+          <span className={`state-label s-${status}`}>{label}</span>
+        </div>
+      </header>
+      <div className="conn-buttons">
+        <button className="primary small" onClick={test.start} aria-busy={test.testing}>
+          {test.testing ? "Probando…" : "Probar"}
+        </button>
+      </div>
+      {test.result && (
+        <p className={`test-line ${test.result.success ? "ok" : "bad"}`} role="status">
+          {testLine(test.result)}
+        </p>
+      )}
+      {test.error && (
+        <p className="ai-error" role="alert">
+          {test.error}
+        </p>
+      )}
+      <p className="conn-hint">Las consultas leen con SQL las tablas que publican las pizarras de este proyecto, por ejemplo select * from viajes. No necesita credencial.</p>
+      <section aria-label="Uso">
+        <h4>Uso</h4>
+        <dl className="fields">
+          <div className="field-pair">
+            <dt>Último uso</dt>
+            <dd>{lastUseText(h)}</dd>
+          </div>
+        </dl>
+      </section>
+      {h.lastError && <ErrorBox problem={h.lastError} where={c.name} />}
+    </div>
+  );
+}
+
 export function CredentialDetail({
   credential: c,
   onEdit,

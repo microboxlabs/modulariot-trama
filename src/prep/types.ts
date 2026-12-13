@@ -85,6 +85,7 @@ export type FileRef = { token: string } | { path: string };
 
 export interface FileOptions {
   sheet?: string;
+  /** 1-based. */
   headerRow?: number;
   delimiter?: string;
   encoding?: string;
@@ -93,7 +94,10 @@ export interface FileOptions {
 export interface FileProfile {
   format: string;
   sheets?: string[];
+  /** 1-based, as a spreadsheet shows it. */
   headerRow: number;
+  encoding?: string;
+  delimiter?: string;
   columns: { name: string; type: ColumnType; complete: number; samples: string[] }[];
   rows: number;
   preview: unknown[][];
@@ -102,9 +106,17 @@ export interface FileProfile {
 /** `check:<i>`: the rows failing check i of the node. */
 export type RowsTab = "result" | "in" | "out" | `check:${number}`;
 
+export interface RowsColumn {
+  name: string;
+  type: ColumnType;
+  /** The engine's own type name. */
+  engineType: string;
+}
+
+/** Rows in the shape of the query path: one object per row. */
 export interface RowsPage {
-  columns: string[];
-  rows: unknown[][];
+  columns: RowsColumn[];
+  rows: Record<string, unknown>[];
   total: number;
 }
 

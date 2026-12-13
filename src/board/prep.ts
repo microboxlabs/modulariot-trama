@@ -34,7 +34,7 @@ export const sourceSpecSchema = z
       z.strictObject({
         type: z.literal("file"),
         sheet: z.string().max(200).optional(),
-        headerRow: z.int().min(0).max(1000).optional(),
+        headerRow: z.int().min(1).max(1000).optional(),
         delimiter: z.string().min(1).max(4).optional(),
         encoding: z.string().min(1).max(40).optional(),
       }),

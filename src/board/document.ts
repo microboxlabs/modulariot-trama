@@ -79,17 +79,20 @@ export const queryText = (q: Pick<BoardQuery, "kind" | "statement" | "path">): s
 
 /** The connection whose queries read the active ModularIoT organisation; their keys name it. */
 export const ORGANIZATION_SCOPED = "modulariot";
+/** The connection whose queries read the tables of the open project; their keys name it. */
+export const PROJECT_SCOPED = "proyecto";
 
 /**
  * Same connection, text and parameters (in binding order), same key: one run serves every node and board that has it.
- * A query on the ModularIoT connection also names `organization`, so two organisations never share rows.
+ * A query on the ModularIoT connection also names `organization`, and one on the project data names `project`.
  */
-export function queryKey(q: Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters"> & Partial<BoardQuery>, organization: string | null = null): string {
+export function queryKey(q: Pick<BoardQuery, "connectionId" | "kind" | "statement" | "path" | "parameters"> & Partial<BoardQuery>, organization: string | null = null, project: string | null = null): string {
   const params = q.parameters.map((p) => [p.name, p.type, !!p.required, p.value ?? null]);
   const key: unknown[] = [q.connectionId, q.kind, queryText(q).trim(), params];
   if (q.rows) key.push({ rows: q.rows });
   if (q.paging) key.push({ paging: q.paging });
   if (q.connectionId === ORGANIZATION_SCOPED) key.push({ org: organization });
+  if (q.connectionId === PROJECT_SCOPED) key.push({ project });
   return JSON.stringify(key);
 }
 

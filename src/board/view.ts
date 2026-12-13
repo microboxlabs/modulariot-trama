@@ -17,8 +17,8 @@ import { drawFilterNode } from "./filternode";
 import { isDataNode, isShownEdge } from "./presentation";
 import { layerFeedsOf, legendOf, liveInputs, localConditions, savedLayerVisible, savedLegend } from "./viewinputs";
 import { connectionLogo, drawQueryNode, onLogoLoad, READABLE_K } from "./querynode";
-import { defaultPrepSpec, isPrepNode, isStepNode, prepInputs, prepName, prepNode, prepSpecOf, type PrepKind, type PrepNode } from "./prep";
-import { drawPrepNode, prepCard, prepHit, prepLevel, type PrepLook } from "./prepnode";
+import { defaultPrepSpec, isPrepNode, isStepNode, prepInputs, prepName, prepNode, prepSpecOf, type PrepKind, type PrepNode, type PrepSpec } from "./prep";
+import { drawPrepNode, prepCard, prepHit, prepLevel, takesFile, type PrepLook } from "./prepnode";
 import { bandLabel, bandOf, drawStub, EasedWidths, hitStub, LABEL_K, maxRows, stackBands, strokeBand, stubAt, stubOf, type Band, type BandEnd, type Stub } from "./bands";
 import type { PrepClient } from "../prep/client";
 import { bounds, intersects } from "./geometry";
@@ -304,6 +304,8 @@ export class BoardView {
   private widths = new EasedWidths();
   /** A click on a step's stub asked for its sheet on the rows left out. */
   onPrepSheet: ((id: string, tab: "out") => void) | null = null;
+  /** A data file is dragged over the window: sources that wait for a file or hold example rows get the accent ring. */
+  private fileDrag = false;
   private mode: BoardMode = "edit";
   private basemaps: BasemapLayer | null = null;
   private ticking = false;
@@ -969,6 +971,36 @@ export class BoardView {
   select(id: string) {
     if (!this.store.get().nodes[id]) return;
     this.selectOnly([id]);
+    this.invalidate();
+  }
+
+  /** Selects a node and moves the camera to it. */
+  showNode(id: string) {
+    if (!this.store.get().nodes[id]) return;
+    this.selectOnly([id]);
+    this.flyToNodes([id]);
+    this.invalidate();
+  }
+
+  /** The board point under a point in client coordinates. */
+  worldAt(client: { x: number; y: number }): Point {
+    const p = this.local({ clientX: client.x, clientY: client.y });
+    return this.toWorld(p.x, p.y);
+  }
+
+  /** The topmost source node shown at board point `p`. */
+  sourceAt(p: Point): string | null {
+    const hit = this.sorted().reverse().find((n) => {
+      const a = this.anim.get(n.id);
+      return a && p.x >= a.x.p && p.x <= a.x.p + a.w.p && p.y >= a.y.p && p.y <= a.y.p + a.h.p;
+    });
+    return hit?.kind === "source" ? hit.id : null;
+  }
+
+  /** While a data file is dragged over the window. */
+  setFileDrag(on: boolean) {
+    if (this.fileDrag === on) return;
+    this.fileDrag = on;
     this.invalidate();
   }
 
@@ -2321,6 +2353,19 @@ export class BoardView {
     }
   }
 
+  /** The accent ring of a source a dragged file can land on. */
+  private drawDropRing(w: number, h: number, px: number) {
+    const { ctx } = this;
+    const gap = 4 * px;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-gap, -gap, w + gap * 2, h + gap * 2, 12 + gap);
+    ctx.strokeStyle = THEME.accent;
+    ctx.lineWidth = 2 * px;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   /** The ring of the filter node a hovered legend option writes to. */
   private drawLinkRing(w: number, h: number, px: number) {
     const { ctx } = this;
@@ -2341,6 +2386,7 @@ export class BoardView {
       const card = prepCard(n, look.state);
       this.drawCard(w, h, px, lift, sel, card.fill, card);
       if (drawPrepNode(ctx, look)) this.markBusy(n.id);
+      if (this.fileDrag && takesFile(look)) this.drawDropRing(w, h, px);
       if (look.state?.status === "running" || (look.engine && look.engine.progress !== null)) this.clockWanted = true;
       return;
     }
@@ -2404,12 +2450,12 @@ export class BoardView {
     return { bytes: total, progress: progress ? (total ? progress.received / total : 0) : null };
   }
 
-  /** Adds a source, step or table with a default spec at `c`. */
-  addPrep(kind: PrepKind, c = this.center()): string {
+  /** Adds a source, step or table at `c`, with `spec` or a default one. */
+  addPrep(kind: PrepKind, c = this.center(), spec?: (taken: ReadonlySet<string>) => PrepSpec): string {
     let id = "";
     this.store.edit((d) => {
       const taken = new Set(Object.values(d.nodes).filter(isPrepNode).map(prepName));
-      const n = prepNode(kind, defaultPrepSpec(kind, taken), c.x, c.y, topZ(d) + 1);
+      const n = prepNode(kind, spec ? spec(taken) : defaultPrepSpec(kind, taken), c.x, c.y, topZ(d) + 1);
       const spot = this.freeSpot({ x: c.x - n.w / 2, y: c.y - n.h / 2, w: n.w, h: n.h }, d);
       n.x = Math.round(spot.x);
       n.y = Math.round(spot.y);

@@ -10,6 +10,7 @@ import type { LiveClient } from "../live/client";
 import type { PrepClient } from "../prep/client";
 import { LiveLayer } from "./live/LiveLayer";
 import { NoteEditing } from "./note/NoteEditing";
+import { FileDrop } from "./prep/FileDrop";
 import type { PaletteState } from "./live/ComponentPalette";
 import type { PresenceHub } from "../agent/presence";
 import type { ExportScope } from "./ExportDialog";
@@ -111,9 +112,10 @@ export function BoardCanvas({ store, live, prep, assets, presence, mode, followi
       <canvas ref={canvasRef} className="board" />
       <div ref={overlayRef} className="live-overlay" />
       {view && overlayRef.current && (
-        <LiveLayer view={view} store={store} live={live} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} onExport={onExport} />
+        <LiveLayer view={view} store={store} live={live} prep={prep} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} onExport={onExport} />
       )}
       {view && <NoteEditing view={view} store={store} assets={assets} onToast={onToast} />}
+      {view && <FileDrop view={view} store={store} prep={prep} mode={mode} onToast={onToast} />}
     </>
   );
 }
