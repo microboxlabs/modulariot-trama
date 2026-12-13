@@ -1,4 +1,4 @@
-import { bin, greatest, min } from "d3-array";
+import { bin, extent, greatest, min } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
@@ -524,20 +524,17 @@ function limited(type: AxisType, [lo, hi]: [number, number], l: Limits): [number
   return to > from ? [from, to] : [from, Math.max(hi, from + 1)];
 }
 
+function logDomain(lo: number, hi: number, zero: boolean): [number, number] {
+  const pad = (hi - lo || 1) * 0.06;
+  return [zero ? lo : lo - pad, hi + pad];
+}
+
 function domainOf(scale: Scale, reach: Reach): [number, number] {
   if (scale.type === "band") return [0, Math.max(1, scale.labels.length)];
-  if (!reach.values.length) return [0, 1];
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const v of reach.values) {
-    lo = Math.min(lo, v);
-    hi = Math.max(hi, v);
-  }
+  const [lo, hi] = extent(reach.values);
+  if (lo === undefined) return [0, 1];
   if (scale.type === "time") return hi > lo ? [lo, hi] : [lo - 60_000, hi + 60_000];
-  if (scale.type === "log") {
-    const pad = (hi - lo || 1) * 0.06;
-    return [reach.zero ? lo : lo - pad, hi + pad];
-  }
+  if (scale.type === "log") return logDomain(lo, hi, reach.zero);
   if (reach.zero) {
     const span = Math.max(hi, 0) - Math.min(lo, 0) || 1;
     return [lo < 0 ? lo - span * 0.08 : 0, hi > 0 ? hi + span * 0.08 : 0];
@@ -612,6 +609,8 @@ function aim(a: PlotAxis, scale: Scale, reach: Reach, kept: boolean, since: numb
   a.glide.to(lo, hi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
 }
 
+const scrolls = (m: PlotModel, x: Scale, y: Scale, t: number) => x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t);
+
 export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
   const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : [m.x, "y" in m ? m.y : null, "series" in m ? m.series : null, "size" in m ? m.size : null, "text" in m ? m.text : null]));
   const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
@@ -643,7 +642,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   if (x.type === "log") toLog(m.layers, "x");
   if (y.type === "log") toLog(m.layers, "y");
   const reach = reachOf(m.layers);
-  if (m === prev && x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t)) keepTails(m.layers, before, m.x.glide.lo);
+  if (m === prev && scrolls(m, x, y, t)) keepTails(m.layers, before, m.x.glide.lo);
   move(m, m === prev, x, y, t);
   const since = Number.isFinite(t) ? t - m.readAt : null;
   aim(m.x, x, reach.x, m === prev, since, { min: s.xMin, max: s.xMax });
