@@ -5,13 +5,15 @@ import { noise, sampleReading } from "./draw";
 import { kind as plot } from "./plot";
 import type { PlotModel } from "./plot.data";
 import type { PlotSpec } from "./plot.schema";
-import type { KindInfo, LiveKind } from "./types";
+import type { KindInfo, LiveKind, RoleDef, RoleId } from "./types";
 
 const column = z.string().min(1);
 const optional = column.nullable().default(null);
 const common = { label: z.string().max(80).default(""), facet: optional, ...axesShape, ...scalesShape };
 const COMMON = { label: "", facet: null, ...AXES, ...SCALES };
-const FACET = { id: "facet", label: "Un panel por cada valor de", type: "text", required: false } as const;
+const need = (id: RoleId, label: string, type: RoleDef["type"] = "number"): RoleDef => ({ id, label, type, required: true });
+const may = (id: RoleId, label: string): RoleDef => ({ id, label, type: "text", required: false });
+const FACET = may("facet", "Un panel por cada valor de");
 
 type Common = z.output<z.ZodObject<typeof common>>;
 
@@ -41,12 +43,7 @@ export const box = preset(
     category: "Estado",
     description: "Cómo se reparten las filas de cada categoría: mediana, mitad central, extremos y valores atípicos",
     icon: "M4 2.5v2M4 11.5v2M2.5 4.5h3v7h-3zM2.5 8h3M11.5 4v2.5M11.5 12v1.5M10 6.5h3V12h-3zM10 9.5h3",
-    roles: [
-      { id: "category", label: "Categoría", type: "text", required: true },
-      { id: "value", label: "Valor", type: "number", required: true },
-      { id: "series", label: "Series (color)", type: "text", required: false },
-      FACET,
-    ],
+    roles: [need("category", "Categoría", "text"), need("value", "Valor"), may("series", "Series (color)"), FACET],
     options: [
       { id: "orientation", label: "Dirección", type: "choice", choices: [{ value: "vertical", label: "Verticales" }, { value: "horizontal", label: "Horizontales" }] },
       ...axesOptions,
@@ -76,14 +73,7 @@ export const candle = preset(
     category: "Tiempo",
     description: "Apertura, cierre, máximo y mínimo de cada período de un precio o un saldo",
     icon: "M4 2v2.5M4 10v3M2.5 4.5h3V10h-3zM11.5 3.5V6M11.5 11.5V14M10 6h3v5.5h-3z",
-    roles: [
-      { id: "time", label: "Período", type: "text", required: true },
-      { id: "open", label: "Apertura", type: "number", required: true },
-      { id: "close", label: "Cierre", type: "number", required: true },
-      { id: "high", label: "Máximo", type: "number", required: true },
-      { id: "low", label: "Mínimo", type: "number", required: true },
-      FACET,
-    ],
+    roles: [need("time", "Período", "text"), need("open", "Apertura"), need("close", "Cierre"), need("high", "Máximo"), need("low", "Mínimo"), FACET],
     options: [...axesOptions, ...scalesOptions],
     schema: candleSpec,
     migrate: (raw) => raw,
@@ -110,15 +100,7 @@ export const arrow = preset(
     category: "Flujos y relaciones",
     description: "El cambio de cada fila entre dos momentos, en dos medidas a la vez: de un punto a otro",
     icon: "M2.5 12.5l4.5-6M7 6.5H4.5M7 6.5V9M8.5 13l5-3.5M13.5 9.5H11M13.5 9.5l-1 2.2M9 3l4 1.5M13 4.5l-2.2-.2M13 4.5l-1.4 1.6",
-    roles: [
-      { id: "x", label: "Antes, eje horizontal", type: "number", required: true },
-      { id: "y", label: "Antes, eje vertical", type: "number", required: true },
-      { id: "x2", label: "Después, eje horizontal", type: "number", required: true },
-      { id: "y2", label: "Después, eje vertical", type: "number", required: true },
-      { id: "name", label: "Nombre en la punta", type: "text", required: false },
-      { id: "series", label: "Series (color)", type: "text", required: false },
-      FACET,
-    ],
+    roles: [need("x", "Antes, eje horizontal"), need("y", "Antes, eje vertical"), need("x2", "Después, eje horizontal"), need("y2", "Después, eje vertical"), may("name", "Nombre en la punta"), may("series", "Series (color)"), FACET],
     options: [...axesOptions, ...scalesOptions],
     schema: arrowSpec,
     migrate: (raw) => raw,
