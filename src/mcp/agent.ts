@@ -12,7 +12,7 @@ import type { BoardStore } from "../board/store";
 import { typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
 import { isDataNode } from "../board/presentation";
-import { isPrepNode, PREP_LABEL, prepName } from "../board/prep";
+import { isPrepNode, PREP_LABEL, prepName, type PrepNode } from "../board/prep";
 import type { PrepClient } from "../prep/client";
 import { prepError } from "../prep/transport";
 import type { FileOptions, PrepState, Recipe, RowsTab } from "../prep/types";
@@ -197,6 +197,18 @@ function prepStatus(doc: BoardDoc, recipe: Recipe, state: PrepState) {
   const seconds = r?.finishedAt ? Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 100) / 10 : undefined;
   const run = r ? { id: r.id, status: r.status, pass: r.pass, ...(r.current ? { current: r.current } : {}), ...(seconds === undefined ? {} : { seconds }) } : null;
   return { boardId: recipe.board, engine: state.engine, nodes, run };
+}
+
+function prepSummary(node: PrepNode): string {
+  const title = typeof node.spec.title === "string" && node.spec.title.trim() ? ` «${node.spec.title.trim()}»` : "";
+  return `${PREP_LABEL[node.kind]}${title} (${prepName(node)}).`;
+}
+
+function filterSummary(node: BoardNode, hasSource: boolean, passing: number | undefined): string {
+  const conditions = filterSpecOf(node).conditions.filter(isActive).map((c) => conditionText(c));
+  const passed = passing === undefined ? "" : `, ${passing} filas pasan`;
+  const list = conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones";
+  return `Filtro${list}${hasSource ? "" : ", sin consulta"}${passed}.`;
 }
 
 function only(args: Record<string, unknown>, keys: string[]) {
@@ -533,22 +545,15 @@ export class AgentDispatcher {
 
   /** The query a query or live node shows, its latest state and a one-line summary. */
   private async describeNode(doc: BoardDoc, node: BoardNode) {
-    if (isPrepNode(node)) {
-      const title = typeof node.spec.title === "string" && node.spec.title.trim() ? ` «${node.spec.title.trim()}»` : "";
-      return { source: undefined, query: undefined, state: null, summary: `${PREP_LABEL[node.kind]}${title} (${prepName(node)}).` };
-    }
+    if (isPrepNode(node)) return { source: undefined, query: undefined, state: null, summary: prepSummary(node) };
     const source = isQueryNode(node) ? node : sourceOf(doc, node.id);
     const query = source ? doc.queries[source.queryId] : undefined;
     const read = query ? await this.host.liveRead(query) : null;
     const state = isQueryNode(node) ? read : (boardFeed(doc, node.id, read ?? undefined) ?? null);
     let summary: string;
     if (isLive(node)) summary = describeLive(node, state ?? undefined, undefined, !source);
-    else if (isFilterNode(node)) {
-      const conditions = filterSpecOf(node).conditions.filter(isActive).map((c) => conditionText(c));
-      const passed = state?.reading ? `, ${state.reading.rows.length} filas pasan` : "";
-      const list = conditions.length ? ` (${conditions.join("; ")})` : " sin condiciones";
-      summary = `Filtro${list}${source ? "" : ", sin consulta"}${passed}.`;
-    } else {
+    else if (isFilterNode(node)) summary = filterSummary(node, !!source, state?.reading?.rows.length);
+    else {
       const n = state?.reading?.rowCount;
       const rows = n === undefined ? "" : `, ${n} filas`;
       summary = `Consulta «${queryTitle(query)}»: ${shownStatus(state ?? undefined)}${rows}.`;

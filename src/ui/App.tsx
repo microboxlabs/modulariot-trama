@@ -1467,8 +1467,7 @@ function Workspace({
 
         {doc && nodeCount === 0 && !showOnboarding && !viewing && (
           <div className="hint">
-            Doble clic para crear una nota, o pídeselo a tu IA abajo
-            <span className="hint-sub">Arrastra aquí un Excel o un CSV para preparar tus datos.</span>
+            Doble clic para crear una nota, o pídeselo a tu IA abajo<span className="hint-sub">Arrastra aquí un Excel o un CSV para preparar tus datos.</span>
           </div>
         )}
 

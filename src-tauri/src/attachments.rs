@@ -64,7 +64,7 @@ pub fn is_image(name: &str) -> bool {
 }
 
 pub fn is_data(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| DATA_EXT.contains(&e.to_ascii_lowercase().as_str()))
+    path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| DATA_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// A file name safe to create inside the attachments folder: no separators or control characters,

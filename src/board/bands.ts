@@ -28,7 +28,7 @@ export const WIDTH_S = 0.42;
 
 /** `3 + 25 × sqrt(rows / max)` world units, between 3 and 28; `max` is the largest count on the board. */
 export function bandWidth(rows: number, max: number): number {
-  if (!(max > 0)) return BAND_MIN;
+  if (Number.isNaN(max) || max <= 0) return BAND_MIN;
   return clamp(BAND_MIN + 25 * Math.sqrt(Math.max(0, rows) / max), BAND_MIN, BAND_MAX);
 }
 
@@ -126,13 +126,15 @@ export interface BandEnd {
 
 const center = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
+type BandAtSide = { band: BandEnd; start: boolean; other: { x: number; y: number }; side: Side };
+
 /**
  * Bands that leave or reach the same side of a node lie side by side, ordered by where their other
  * end is, instead of on top of each other at the side's midpoint. Returns the shifted routes by id.
  */
 export function stackBands(bands: readonly BandEnd[], rectOf: (id: string) => Rect | undefined): Map<string, Route> {
   const out = new Map<string, Route>();
-  const groups = new Map<string, { band: BandEnd; start: boolean; other: { x: number; y: number }; side: Side }[]>();
+  const groups = new Map<string, BandAtSide[]>();
   for (const b of bands) {
     out.set(b.id, b.r);
     const a = rectOf(b.from), z = rectOf(b.to);
@@ -145,26 +147,27 @@ export function stackBands(bands: readonly BandEnd[], rectOf: (id: string) => Re
     add(`${b.from}:${b.r.from}`, true, z, b.r.from);
     add(`${b.to}:${b.r.to}`, false, a, b.r.to);
   }
-  for (const list of groups.values()) {
-    if (list.length < 2) continue;
-    const vertical = list[0].side === "left" || list[0].side === "right";
-    list.sort((p, q) => (vertical ? p.other.y - q.other.y : p.other.x - q.other.x));
-    const total = list.reduce((s, e) => s + e.band.w, 0) + BAND_GAP * (list.length - 1);
-    let at = -total / 2;
-    for (const e of list) {
-      const d = at + e.band.w / 2;
-      at += e.band.w + BAND_GAP;
-      const r = out.get(e.band.id)!;
-      const dx = vertical ? 0 : d, dy = vertical ? d : 0;
-      out.set(
-        e.band.id,
-        e.start
-          ? { ...r, p0: { x: r.p0.x + dx, y: r.p0.y + dy }, c0: { x: r.c0.x + dx, y: r.c0.y + dy } }
-          : { ...r, p1: { x: r.p1.x + dx, y: r.p1.y + dy }, c1: { x: r.c1.x + dx, y: r.c1.y + dy } },
-      );
-    }
-  }
+  for (const list of groups.values()) if (list.length >= 2) spreadGroup(list, out);
   return out;
+}
+
+function spreadGroup(list: BandAtSide[], out: Map<string, Route>) {
+  const vertical = list[0].side === "left" || list[0].side === "right";
+  list.sort((p, q) => (vertical ? p.other.y - q.other.y : p.other.x - q.other.x));
+  const total = list.reduce((s, e) => s + e.band.w, 0) + BAND_GAP * (list.length - 1);
+  let at = -total / 2;
+  for (const e of list) {
+    const d = at + e.band.w / 2;
+    at += e.band.w + BAND_GAP;
+    const r = out.get(e.band.id)!;
+    const dx = vertical ? 0 : d, dy = vertical ? d : 0;
+    out.set(
+      e.band.id,
+      e.start
+        ? { ...r, p0: { x: r.p0.x + dx, y: r.p0.y + dy }, c0: { x: r.c0.x + dx, y: r.c0.y + dy } }
+        : { ...r, p1: { x: r.p1.x + dx, y: r.p1.y + dy }, c1: { x: r.c1.x + dx, y: r.c1.y + dy } },
+    );
+  }
 }
 
 export interface BandLook {
@@ -194,7 +197,8 @@ export function strokeBand(ctx: CanvasRenderingContext2D, r: Route, b: Band, w: 
   curve(ctx, r);
   if (b.rows === null) {
     ctx.lineWidth = Math.max(BAND_DASHED, o.px);
-    ctx.strokeStyle = o.selected ? THEME.accent : `rgba(${THEME.edgeRgb}, ${o.hovered ? 0.6 : 0.34})`;
+    const alpha = o.hovered ? 0.6 : 0.34;
+    ctx.strokeStyle = o.selected ? THEME.accent : `rgba(${THEME.edgeRgb}, ${alpha})`;
     ctx.setLineDash([4, 4]);
   } else {
     ctx.lineWidth = w;
@@ -205,7 +209,13 @@ export function strokeBand(ctx: CanvasRenderingContext2D, r: Route, b: Band, w: 
 }
 
 /** A small text on a pill of card colour, centred at (x, y). */
-function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, color: string, ring: string | null, px: number) {
+function pill(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  { x, y, size }: { x: number; y: number; size: number },
+  { color, ring }: { color: string; ring: string | null },
+  px: number,
+) {
   ctx.font = font(size, 500);
   const tw = ctx.measureText(text).width;
   const padX = ring ? size * 0.58 : 4;
@@ -229,7 +239,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
 /** The row count at the middle of a band. */
 export function bandLabel(ctx: CanvasRenderingContext2D, r: Route, rows: number, px: number) {
   const m = bezier(r, 0.5);
-  pill(ctx, rowsShort(rows), m.x, m.y, 10.5, THEME.muted, null, px);
+  pill(ctx, rowsShort(rows), { x: m.x, y: m.y, size: 10.5 }, { color: THEME.muted, ring: null }, px);
 }
 
 export interface Stub {
@@ -260,7 +270,7 @@ export function drawStub(ctx: CanvasRenderingContext2D, s: Stub, rows: number, p
   ctx.lineWidth = s.w;
   ctx.strokeStyle = hatch(ctx);
   ctx.stroke();
-  if (!bare) pill(ctx, stubText(rows), s.pill.x, s.pill.y, s.pill.size, THEME.accentText, withAlpha(THEME.accent, 0.35), px);
+  if (!bare) pill(ctx, stubText(rows), s.pill, { color: THEME.accentText, ring: withAlpha(THEME.accent, 0.35) }, px);
   ctx.restore();
 }
 

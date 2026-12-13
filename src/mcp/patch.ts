@@ -27,7 +27,7 @@ import { PALETTES } from "../board/kinds/color";
 import { keysOf, KINDS, kindOf, mapSpec, parseSpec } from "../board/kinds";
 import { isExpanded, isFoldable, keepOneSource, queryNodeOf, setExpanded } from "../board/query";
 import { FILTER_SIZE, filterSpecOf, filterSpecSchema, type FilterSpec } from "../board/filter";
-import { boardFields, isPrepKind, isPrepNode, isSourceNode, isTableNode, NAME, parsePrepSpec, PREP_SIZE, prepName, SHEET, specFields, type PrepKind, type PrepSpec } from "../board/prep";
+import { boardFields, isPrepKind, isPrepNode, isSourceNode, isTableNode, NAME, parsePrepSpec, PREP_SIZE, prepName, SHEET, specFields, type PrepKind, type PrepSpec, type SourceNode } from "../board/prep";
 
 export const MAX_OPS = 200;
 export const MAX_SIZE = 4000;
@@ -46,6 +46,7 @@ export interface Problem {
   message: string;
 }
 
+type NewNode = Omit<BoardNode, "id" | "x" | "y" | "z">;
 type NodeFields = Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "view">> & { filter?: FilterSpec; palette?: string | null; prep?: PrepSpec };
 
 type Resolved =
@@ -546,39 +547,13 @@ class Planner {
     return r.spec;
   }
 
-  private nodeOfKind(kind: string): Omit<BoardNode, "id" | "x" | "y" | "z"> | undefined {
+  private nodeOfKind(kind: string): NewNode | undefined {
     if (kind !== "live") this.refuse(["palette"], "only live nodes have a palette.");
-    if (isPrepKind(kind)) {
-      this.refuse(["text", "queryId", "view", "filter", ...STYLE_FIELDS], `a ${kind} node takes its spec.`);
-      if (this.raw.spec === undefined) {
-        this.fail("missing_field", `spec is required for a ${kind} node.`);
-        return undefined;
-      }
-      const spec = this.prepSpec(kind, {});
-      const expanded = this.bool("expanded") ?? false;
-      if (!expanded) this.refuse(["w", "h"], `a folded ${kind} node has a fixed size.`);
-      const size = expanded ? { w: this.size("w") ?? SHEET.w, h: this.size("h") ?? SHEET.h } : PREP_SIZE[kind];
-      return spec && { kind, ...size, spec: { ...spec, expanded } };
-    }
+    if (isPrepKind(kind)) return this.newPrepNode(kind);
     this.refuse(["spec"], "only source, step and table nodes take a spec.");
-    if (kind === "filter") {
-      this.refuse(["text", "queryId", "view", "expanded", ...STYLE_FIELDS], "a filter node takes rows through an edge from a query or filter node.");
-      const spec = this.filter({ conditions: [], text: "" });
-      return spec && { kind, w: this.size("w") ?? FILTER_SIZE.w, h: this.size("h") ?? FILTER_SIZE.h, spec };
-    }
-    if (kind === "note") {
-      this.refuse(["queryId", "view", "expanded", "filter"], "only for query, live and filter nodes.");
-      const t = this.text(true);
-      const style = Object.fromEntries(Object.entries(this.style()).filter(([k, v]) => DEFAULT_STYLE[k as keyof NoteStyle] !== v));
-      return { kind, w: this.size("w") ?? NOTE_W, h: this.size("h") ?? NOTE_H, spec: { text: t ?? "", ...style } };
-    }
-    if (kind === "live") {
-      this.refuse(["text", "queryId", "expanded", "filter", ...STYLE_FIELDS], "a live node shows the query node an edge connects it to.");
-      const view = this.view(undefined);
-      const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };
-      const palette = this.palette();
-      return view && { kind, w: this.size("w") ?? def.w, h: this.size("h") ?? def.h, spec: palette ? { palette } : {}, view };
-    }
+    if (kind === "filter") return this.newFilterNode();
+    if (kind === "note") return this.newNoteNode();
+    if (kind === "live") return this.newLiveNode();
     this.refuse(["text", "view", "filter", ...STYLE_FIELDS], "a query node shows its query.");
     const queryId = this.query("queryId");
     if (queryId && [...this.nodes.values()].some((n) => n.kind === "query" && n.queryId === queryId)) {
@@ -589,6 +564,40 @@ class Planner {
     if (!expanded) this.refuse(["w", "h"], "a folded query node has a fixed size.");
     const size = expanded ? { w: this.size("w") ?? OPEN.w, h: this.size("h") ?? OPEN.h } : PILL;
     return queryId ? { kind, ...size, spec: { expanded }, queryId } : undefined;
+  }
+
+  private newPrepNode(kind: PrepKind): NewNode | undefined {
+    this.refuse(["text", "queryId", "view", "filter", ...STYLE_FIELDS], `a ${kind} node takes its spec.`);
+    if (this.raw.spec === undefined) {
+      this.fail("missing_field", `spec is required for a ${kind} node.`);
+      return undefined;
+    }
+    const spec = this.prepSpec(kind, {});
+    const expanded = this.bool("expanded") ?? false;
+    if (!expanded) this.refuse(["w", "h"], `a folded ${kind} node has a fixed size.`);
+    const size = expanded ? { w: this.size("w") ?? SHEET.w, h: this.size("h") ?? SHEET.h } : PREP_SIZE[kind];
+    return spec && { kind, ...size, spec: { ...spec, expanded } };
+  }
+
+  private newFilterNode(): NewNode | undefined {
+    this.refuse(["text", "queryId", "view", "expanded", ...STYLE_FIELDS], "a filter node takes rows through an edge from a query or filter node.");
+    const spec = this.filter({ conditions: [], text: "" });
+    return spec && { kind: "filter", w: this.size("w") ?? FILTER_SIZE.w, h: this.size("h") ?? FILTER_SIZE.h, spec };
+  }
+
+  private newNoteNode(): NewNode {
+    this.refuse(["queryId", "view", "expanded", "filter"], "only for query, live and filter nodes.");
+    const t = this.text(true);
+    const style = Object.fromEntries(Object.entries(this.style()).filter(([k, v]) => DEFAULT_STYLE[k as keyof NoteStyle] !== v));
+    return { kind: "note", w: this.size("w") ?? NOTE_W, h: this.size("h") ?? NOTE_H, spec: { text: t ?? "", ...style } };
+  }
+
+  private newLiveNode(): NewNode | undefined {
+    this.refuse(["text", "queryId", "expanded", "filter", ...STYLE_FIELDS], "a live node shows the query node an edge connects it to.");
+    const view = this.view(undefined);
+    const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };
+    const palette = this.palette();
+    return view && { kind: "live", w: this.size("w") ?? def.w, h: this.size("h") ?? def.h, spec: palette ? { palette } : {}, view };
   }
 
   private updateNode(before: number) {
@@ -751,18 +760,30 @@ class Planner {
   /** The structural rules of prep nodes for a new edge `a` -> `b`; false after a problem. */
   private prepEdge(a: BoardNode, b: BoardNode): boolean {
     if (!isPrepNode(a) && !isPrepNode(b)) return true;
-    const fail = (code: string, message: string) => (this.fail(code, message), false);
+    const fail = (code: string, message: string) => {
+      this.fail(code, message);
+      return false;
+    };
     if (isTableNode(a) && isPrepNode(b)) return fail("table_has_output", `Table "${prepName(a)}" is the end of a preparation; boards read it through a query on the project connection.`);
-    if (isSourceNode(b)) {
-      if (isPrepNode(a)) return fail("source_has_input", `Source "${prepName(b)}" takes no input from prep nodes; its rows come from a file or a query node.`);
-      const origin = (b.spec.origin as { type?: unknown } | undefined)?.type;
-      if (a.kind === "query" && origin !== "query") return fail("source_has_input", `Source "${prepName(b)}" reads a file; give it origin {"type": "query"} to read a query node.`);
-    }
+    if (isSourceNode(b) && !this.sourceTakes(a, b)) return false;
     if (isTableNode(b) && isPrepNode(a)) {
       const other = [...this.edges.values()].find((e) => e.to === b.id && isPrepNode(this.nodes.get(e.from)));
       if (other) return fail("table_one_input", `Table "${prepName(b)}" already takes node ${other.from}; a table has exactly one input.`);
     }
     if (isPrepNode(a) && isPrepNode(b) && this.reaches(b.id, a.id)) return fail("cycle", `An edge from "${prepName(a)}" to "${prepName(b)}" would close a cycle.`);
+    return true;
+  }
+
+  private sourceTakes(a: BoardNode, b: SourceNode): boolean {
+    if (isPrepNode(a)) {
+      this.fail("source_has_input", `Source "${prepName(b)}" takes no input from prep nodes; its rows come from a file or a query node.`);
+      return false;
+    }
+    const origin = (b.spec.origin as { type?: unknown } | undefined)?.type;
+    if (a.kind === "query" && origin !== "query") {
+      this.fail("source_has_input", `Source "${prepName(b)}" reads a file; give it origin {"type": "query"} to read a query node.`);
+      return false;
+    }
     return true;
   }
 

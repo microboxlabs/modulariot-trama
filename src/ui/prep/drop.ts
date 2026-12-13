@@ -16,7 +16,7 @@ export function sourceTitle(file: string): string {
 
 /** A valid prep name from the file name, not in `taken`. */
 export function sourceName(file: string, taken: ReadonlySet<string>): string {
-  let base = stem(file).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  let base = stem(file).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
   if (!/^[a-z]/.test(base)) base = base ? `f_${base}` : "fuente";
   return uniqueName(base, taken);
 }

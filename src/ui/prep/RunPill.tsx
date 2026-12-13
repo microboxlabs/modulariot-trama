@@ -6,7 +6,7 @@ import { prepInputs, prepName, prepSpecOf, type PrepNode } from "../../board/pre
 import { rowsText, whenText } from "../../board/prepnode";
 import type { PrepClient } from "../../prep/client";
 import { prepError } from "../../prep/transport";
-import type { NodeState, PrepState } from "../../prep/types";
+import type { NodeState, PrepRun, PrepState } from "../../prep/types";
 import { errorText } from "../../prep/errors";
 import { QualityChip } from "./Sheet";
 import "./prep.css";
@@ -25,65 +25,90 @@ export interface PillModel {
   failed?: string;
 }
 
-const titleOf = (n: PrepNode | undefined) => (!n ? "" : n.kind === "table" ? prepName(n) : (prepSpecOf(n)?.title || prepName(n)));
+function titleOf(n: PrepNode | undefined): string {
+  if (!n) return "";
+  return n.kind === "table" ? prepName(n) : (prepSpecOf(n)?.title || prepName(n));
+}
 const steps = (n: number) => `${num(n)} ${n === 1 ? "paso" : "pasos"}`;
+
+const STOP = { label: "Detener", primary: false, act: "stop" } as const;
+const RUN = { label: "Ejecutar", primary: false, act: "run" } as const;
+
+function currentOf(doc: BoardDoc, run: PrepRun | undefined): string | undefined {
+  const c = run?.current;
+  if (c && doc.nodes[c]?.kind === "table") return prepInputs(doc).get(c)?.[0] ?? c;
+  return c;
+}
+
+function segOf(id: string, s: NodeState | undefined, run: PrepRun | undefined, current: string | undefined): Seg {
+  const running = run?.status === "running";
+  if (s?.status === "needs_review") return "review";
+  if (s?.status === "error") return "failed";
+  if (running && current === id) return "now";
+  if (running && run.order.includes(id) && run.order.indexOf(id) < run.order.indexOf(run.current ?? "")) return "done";
+  return s?.status === "done" ? "idle" : "stale";
+}
+
+interface PillParts {
+  segments: PillModel["segments"];
+  segIds: string[];
+  tables: string[];
+  nodeState: (id: string) => NodeState | undefined;
+  title: (id: string) => string;
+}
+
+function runningModel({ segments, segIds, tables, nodeState, title }: PillParts, run: PrepRun, current: string | undefined, now: number, changedAt: (id: string) => number): PillModel {
+  const cur = current ?? "";
+  const ran = segIds.filter((id) => run.order.includes(id) || id === cur);
+  const at = Math.max(1, ran.indexOf(cur) + 1 || ran.filter((id) => nodeState(id)?.status === "done").length);
+  const since = changedAt(run.current ?? cur);
+  const secs = Number.isFinite(since) ? Math.max(1, Math.round((now - since) / 1000)) : 1;
+  if (run.pass === "complete" && tables.some((id) => nodeState(id)?.quality === "sample")) {
+    const text = "Vista previa lista · completando…";
+    return { segments, text, plain: text, chip: "Muestra", button: STOP };
+  }
+  const plain = `Paso ${num(at)} de ${num(ran.length)} · ${title(cur)} · ${num(secs)} s`;
+  return { segments, plain, text: <>Paso {num(at)} de {num(ran.length)} · <b>{title(cur)}</b> · {num(secs)} s</>, button: STOP };
+}
+
+function failedModel({ segments, segIds, title }: PillParts, failed: string): PillModel {
+  const at = segIds.indexOf(failed) + 1;
+  const button = { label: "Ver", primary: false, act: "see" } as const;
+  if (!at) return { segments, plain: `Falló la tabla ${title(failed)}`, text: <>Falló la tabla <b>{title(failed)}</b></>, failed, button };
+  return { segments, plain: `Falló el paso ${num(at)} · ${title(failed)}`, text: <>Falló el paso {num(at)} · <b>{title(failed)}</b></>, failed, button };
+}
 
 /** What the run pill says and draws for the open board's prep state, at `now`. */
 export function pillModel(doc: BoardDoc, order: string[], state: PrepState | undefined, nodeState: (id: string) => NodeState | undefined, now: number, changedAt: (id: string) => number, download: number | null): PillModel {
   const segIds = order.filter((id) => doc.nodes[id]?.kind !== "table");
   const tables = order.filter((id) => doc.nodes[id]?.kind === "table");
   const run = state?.run;
-  const running = run?.status === "running";
-  const current = run?.current && doc.nodes[run.current]?.kind === "table" ? (prepInputs(doc).get(run.current)?.[0] ?? run.current) : run?.current;
+  const current = currentOf(doc, run);
   const title = (id: string) => titleOf(doc.nodes[id] as PrepNode | undefined);
   const failedId = order.find((id) => nodeState(id)?.status === "error");
-  const segments = segIds.map((id) => {
-    const s = nodeState(id);
-    let seg: Seg = "idle";
-    if (s?.status === "needs_review") seg = "review";
-    else if (s?.status === "error") seg = "failed";
-    else if (running && current === id) seg = "now";
-    else if (running && run.order.includes(id) && run.order.indexOf(id) < run.order.indexOf(run.current ?? "")) seg = "done";
-    else if (s?.status !== "done") seg = "stale";
-    return { id, seg };
-  });
+  const segments = segIds.map((id) => ({ id, seg: segOf(id, nodeState(id), run, current) }));
+  const parts: PillParts = { segments, segIds, tables, nodeState, title };
 
   if (download !== null) {
     const text = `Descargando el motor de datos… ${num(Math.round(download * 100))} %`;
-    return { segments, text, plain: text, button: { label: "Ejecutar", primary: false, act: "run" } };
+    return { segments, text, plain: text, button: RUN };
   }
-  if (running) {
-    const cur = current ?? "";
-    const ran = segIds.filter((id) => run.order.includes(id) || id === cur);
-    const at = Math.max(1, ran.indexOf(cur) + 1 || ran.filter((id) => nodeState(id)?.status === "done").length);
-    const secs = Number.isFinite(changedAt(run.current ?? cur)) ? Math.max(1, Math.round((now - changedAt(run.current ?? cur)) / 1000)) : 1;
-    const preview = run.pass === "complete" && tables.some((id) => nodeState(id)?.quality === "sample");
-    if (preview) {
-      const text = "Vista previa lista · completando…";
-      return { segments, text, plain: text, chip: "Muestra", button: { label: "Detener", primary: false, act: "stop" } };
-    }
-    const plain = `Paso ${num(at)} de ${num(ran.length)} · ${title(cur)} · ${num(secs)} s`;
-    return { segments, plain, text: <>Paso {num(at)} de {num(ran.length)} · <b>{title(cur)}</b> · {num(secs)} s</>, button: { label: "Detener", primary: false, act: "stop" } };
-  }
-  if (failedId) {
-    const at = segIds.indexOf(failedId) + 1;
-    const plain = at ? `Falló el paso ${num(at)} · ${title(failedId)}` : `Falló la tabla ${title(failedId)}`;
-    return { segments, plain, text: at ? <>Falló el paso {num(at)} · <b>{title(failedId)}</b></> : <>Falló la tabla <b>{title(failedId)}</b></>, failed: failedId, button: { label: "Ver", primary: false, act: "see" } };
-  }
+  if (run?.status === "running") return runningModel(parts, run, current, now, changedAt);
+  if (failedId) return failedModel(parts, failedId);
   if (run?.status === "done" && run.finishedAt && now - Date.parse(run.finishedAt) < FINISHED_MS) {
     const secs = Math.max(1, Math.round((Date.parse(run.finishedAt) - Date.parse(run.startedAt)) / 1000));
     const published = run.order.filter((id) => doc.nodes[id]?.kind === "table").length;
     const text = `Listo en ${num(secs)} s · ${num(published)} ${published === 1 ? "tabla" : "tablas"}`;
-    return { segments, text, plain: text, button: { label: "Ejecutar", primary: false, act: "run" } };
+    return { segments, text, plain: text, button: RUN };
   }
   const pending = segments.filter((s) => s.seg !== "idle").length;
   if (pending) {
     const text = `${steps(pending)} por ejecutar`;
     return { segments, text, plain: text, button: { label: "Ejecutar", primary: true, act: "run" } };
   }
-  const last = segIds.map((id) => nodeState(id)?.at).filter((a): a is string => !!a).sort().at(-1);
+  const last = segIds.map((id) => nodeState(id)?.at).filter((a): a is string => !!a).sort((a, b) => Number(a > b) - Number(a < b)).at(-1);
   const text = [`${steps(segIds.length)} al día`, whenText(last, now)].filter(Boolean).join(" · ");
-  return { segments, text, plain: text, button: { label: "Ejecutar", primary: false, act: "run" } };
+  return { segments, text, plain: text, button: RUN };
 }
 
 function useNow(ms: number) {
@@ -106,6 +131,11 @@ function rowsWord(s: NodeState | undefined): string {
   return "sin ejecutar";
 }
 
+function downloadShare(engine: ReturnType<PrepClient["installing"]>, prep: PrepClient): number | null {
+  if (engine) return engine.total ? engine.received / engine.total : 0;
+  return prep.runWaiting() ? 0 : null;
+}
+
 interface Props {
   doc: BoardDoc;
   prep: PrepClient;
@@ -121,7 +151,7 @@ export function RunPill({ doc, prep, onShow, onFailed, onToast }: Readonly<Props
   const [open, setOpen] = useState(false);
   const track = useRef<HTMLButtonElement>(null);
   const { refs, floatingStyles } = useFloating({ open, placement: "bottom-start", middleware: [offset(8), flip(), shift({ padding: 8 })], whileElementsMounted: autoUpdate });
-  const pop = useRef<HTMLDivElement | null>(null);
+  const pop = useRef<HTMLDialogElement | null>(null);
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => {
@@ -143,11 +173,11 @@ export function RunPill({ doc, prep, onShow, onFailed, onToast }: Readonly<Props
   }, [open]);
 
   const recipe = prep.recipe();
-  if (!recipe || recipe.board !== doc.id) return null;
+  if (recipe?.board !== doc.id) return null;
   const order = recipe.nodes.map((n) => n.id);
   const nodeState = (id: string) => prep.nodeState(doc.id, id);
   const engine = prep.installing("engine");
-  const download = engine ? (engine.total ? engine.received / engine.total : 0) : prep.runWaiting() ? 0 : null;
+  const download = downloadShare(engine, prep);
   const m = pillModel(doc, order, prep.state(doc.id), nodeState, now, (id) => prep.changedAt(doc.id, id), download);
 
   const act = () => {
@@ -159,7 +189,7 @@ export function RunPill({ doc, prep, onShow, onFailed, onToast }: Readonly<Props
   };
 
   return (
-    <div className="run-pill" role="group" aria-label="Preparación de datos">
+    <section className="run-pill" aria-label="Preparación de datos">
       <button ref={(el) => {
         track.current = el;
         refs.setReference(el);
@@ -171,10 +201,10 @@ export function RunPill({ doc, prep, onShow, onFailed, onToast }: Readonly<Props
       <button type="button" className={m.button.primary ? "run-btn primary" : "run-btn"} disabled={download !== null} onClick={act}>{m.button.label}</button>
       {open && (
         <FloatingPortal>
-          <div ref={(el) => {
+          <dialog ref={(el) => {
             pop.current = el;
             refs.setFloating(el);
-          }} style={floatingStyles} className="run-pop" role="dialog" aria-label="Pasos en orden de ejecución">
+          }} style={floatingStyles} className="run-pop" aria-label="Pasos en orden de ejecución" open>
             {order.map((id) => {
               const s = nodeState(id);
               return (
@@ -189,9 +219,9 @@ export function RunPill({ doc, prep, onShow, onFailed, onToast }: Readonly<Props
                 </button>
               );
             })}
-          </div>
+          </dialog>
         </FloatingPortal>
       )}
-    </div>
+    </section>
   );
 }

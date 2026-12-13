@@ -218,6 +218,31 @@ pub enum Check {
     Condition { sql: String, says: String },
 }
 
+fn step_problems(n: &Node, s: &StepSpec, ids: &HashMap<&str, &Node>) -> Vec<Error> {
+    let mut out = Vec::new();
+    if n.inputs.is_empty() {
+        out.push(Error::new("step_needs_input", format!("Step \"{}\" has no input", n.name)));
+    }
+    let input_names: Vec<&str> = n.inputs.iter().filter_map(|i| ids.get(i.as_str())).map(|i| i.name.as_str()).collect();
+    match &s.main {
+        Some(main) if !input_names.contains(&main.as_str()) => {
+            out.push(Error::new("unknown_main", format!("Step \"{}\" counts rows of \"{main}\", which is not one of its inputs ({})", n.name, input_names.join(", "))));
+        }
+        None if s.key.is_some() && n.inputs.len() > 1 => {
+            out.push(Error::new("unknown_main", format!("Step \"{}\" has a key and several inputs; name the input it keeps rows of in main", n.name)));
+        }
+        _ => {}
+    }
+    if s.says.chars().count() > MAX_SAYS {
+        out.push(Error::new("bad_spec", format!("What step \"{}\" says is longer than {MAX_SAYS} characters", n.name)));
+    }
+    if s.key.as_ref().is_some_and(Vec::is_empty) {
+        out.push(Error::new("bad_spec", format!("The key of step \"{}\" names no column", n.name)));
+    }
+    out.extend(check_problems(&s.checks, &n.name));
+    out
+}
+
 fn valid_name(name: &str) -> bool {
     let b = name.as_bytes();
     !b.is_empty() && b.len() <= 63 && b[0].is_ascii_lowercase() && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
@@ -253,68 +278,54 @@ impl Recipe {
                     out.push(at(Error::new("unknown_input", format!("Node \"{}\" reads node {i}, which is not in the recipe", n.name))));
                 }
             }
-            match &n.spec {
-                Spec::Source(s) => {
-                    if !n.inputs.is_empty() {
-                        out.push(at(Error::new("source_has_input", format!("Source \"{}\" has inputs; a source has none", n.name))));
-                    }
-                    if let Origin::Query { query_id } = &s.origin {
-                        if !query_id.as_ref().is_some_and(|q| self.queries.contains_key(q)) {
-                            out.push(at(Error::new("source_needs_query", format!("Source \"{}\" reads a query, but no query of the board feeds it", n.name))));
-                        }
-                    }
-                    if let Some(example) = &s.example {
-                        let width = s.expects.as_ref().map(|e| e.columns.len());
-                        if example.rows.len() > MAX_EXAMPLE_ROWS {
-                            out.push(at(Error::new("bad_spec", format!("Source \"{}\" has {} example rows; at most {MAX_EXAMPLE_ROWS}", n.name, example.rows.len()))));
-                        }
-                        match width {
-                            None => out.push(at(Error::new("bad_spec", format!("Source \"{}\" has example rows but no expected columns", n.name)))),
-                            Some(w) => {
-                                if let Some(i) = example.rows.iter().position(|r| r.len() != w) {
-                                    out.push(at(Error::new("bad_spec", format!("Example row {} of source \"{}\" has {} values; it needs {w}, one per expected column", i + 1, n.name, example.rows[i].len()))));
-                                }
-                            }
-                        }
-                    }
-                }
-                Spec::Step(s) => {
-                    if n.inputs.is_empty() {
-                        out.push(at(Error::new("step_needs_input", format!("Step \"{}\" has no input", n.name))));
-                    }
-                    let input_names: Vec<&str> = n.inputs.iter().filter_map(|i| ids.get(i.as_str())).map(|i| i.name.as_str()).collect();
-                    match &s.main {
-                        Some(main) if !input_names.contains(&main.as_str()) => {
-                            out.push(at(Error::new("unknown_main", format!("Step \"{}\" counts rows of \"{main}\", which is not one of its inputs ({})", n.name, input_names.join(", ")))));
-                        }
-                        None if s.key.is_some() && n.inputs.len() > 1 => {
-                            out.push(at(Error::new("unknown_main", format!("Step \"{}\" has a key and several inputs; name the input it keeps rows of in main", n.name))));
-                        }
-                        _ => {}
-                    }
-                    if s.says.chars().count() > MAX_SAYS {
-                        out.push(at(Error::new("bad_spec", format!("What step \"{}\" says is longer than {MAX_SAYS} characters", n.name))));
-                    }
-                    if s.key.as_ref().is_some_and(Vec::is_empty) {
-                        out.push(at(Error::new("bad_spec", format!("The key of step \"{}\" names no column", n.name))));
-                    }
-                    out.extend(check_problems(&s.checks, &n.name).into_iter().map(at));
-                }
-                Spec::Table(t) => {
-                    let input = n.inputs.first().and_then(|i| ids.get(i.as_str()));
-                    if n.inputs.len() != 1 || input.is_some_and(|i| i.kind() == Kind::Table) {
-                        out.push(at(Error::new("table_one_input", format!("Table \"{}\" needs exactly one input, a source or a step", n.name))));
-                    }
-                    if let Some(m) = published.iter().find(|m| m.name == n.name && m.board != self.board) {
-                        out.push(at(Error::new("table_name_taken", format!("Table name \"{}\" is already published by board {}", n.name, m.board))));
-                    }
-                    out.extend(check_problems(&t.checks, &n.name).into_iter().map(at));
-                }
-            }
+            let spec_problems = match &n.spec {
+                Spec::Source(s) => self.source_problems(n, s),
+                Spec::Step(s) => step_problems(n, s, &ids),
+                Spec::Table(t) => self.table_problems(n, t, &ids, published),
+            };
+            out.extend(spec_problems.into_iter().map(at));
         }
         if let Err(e) = self.order() {
             out.push(e);
         }
+        out
+    }
+
+    fn source_problems(&self, n: &Node, s: &SourceSpec) -> Vec<Error> {
+        let mut out = Vec::new();
+        if !n.inputs.is_empty() {
+            out.push(Error::new("source_has_input", format!("Source \"{}\" has inputs; a source has none", n.name)));
+        }
+        if let Origin::Query { query_id } = &s.origin {
+            if !query_id.as_ref().is_some_and(|q| self.queries.contains_key(q)) {
+                out.push(Error::new("source_needs_query", format!("Source \"{}\" reads a query, but no query of the board feeds it", n.name)));
+            }
+        }
+        let Some(example) = &s.example else { return out };
+        if example.rows.len() > MAX_EXAMPLE_ROWS {
+            out.push(Error::new("bad_spec", format!("Source \"{}\" has {} example rows; at most {MAX_EXAMPLE_ROWS}", n.name, example.rows.len())));
+        }
+        match s.expects.as_ref().map(|e| e.columns.len()) {
+            None => out.push(Error::new("bad_spec", format!("Source \"{}\" has example rows but no expected columns", n.name))),
+            Some(w) => {
+                if let Some(i) = example.rows.iter().position(|r| r.len() != w) {
+                    out.push(Error::new("bad_spec", format!("Example row {} of source \"{}\" has {} values; it needs {w}, one per expected column", i + 1, n.name, example.rows[i].len())));
+                }
+            }
+        }
+        out
+    }
+
+    fn table_problems(&self, n: &Node, t: &TableSpec, ids: &HashMap<&str, &Node>, published: &[Manifest]) -> Vec<Error> {
+        let mut out = Vec::new();
+        let input = n.inputs.first().and_then(|i| ids.get(i.as_str()));
+        if n.inputs.len() != 1 || input.is_some_and(|i| i.kind() == Kind::Table) {
+            out.push(Error::new("table_one_input", format!("Table \"{}\" needs exactly one input, a source or a step", n.name)));
+        }
+        if let Some(m) = published.iter().find(|m| m.name == n.name && m.board != self.board) {
+            out.push(Error::new("table_name_taken", format!("Table name \"{}\" is already published by board {}", n.name, m.board)));
+        }
+        out.extend(check_problems(&t.checks, &n.name));
         out
     }
 

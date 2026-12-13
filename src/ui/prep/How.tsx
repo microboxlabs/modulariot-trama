@@ -21,7 +21,10 @@ export function ErrorLine({ error }: Readonly<{ error: PrepError }>) {
   );
 }
 
-const titleOf = (n: PrepNode | undefined) => (!n ? "" : n.kind === "table" ? prepName(n) : (prepSpecOf(n)?.title || prepName(n)));
+function titleOf(n: PrepNode | undefined): string {
+  if (!n) return "";
+  return n.kind === "table" ? prepName(n) : (prepSpecOf(n)?.title || prepName(n));
+}
 
 /** The step's code, saved to the board a moment after typing stops; the board's own changes come in when nothing is pending. */
 function CodeField({ store, node, spec, onRun }: Readonly<{ store: BoardStore; node: PrepNode; spec: StepSpec; onRun: () => void }>) {

@@ -139,8 +139,8 @@ impl Engine {
     /// statement marked as having rows, in order. Errors carry the engine's message.
     pub(crate) async fn run(&self, datos: &Path, script: Script, cancel: &Cancel, timeout: Duration) -> Result<Vec<Vec<Map<String, Value>>>> {
         cancel.check()?;
-        std::fs::create_dir_all(datos).map_err(|e| Error::io(&format!("Folder {} cannot be created", datos.display()), e))?;
-        let datos = std::fs::canonicalize(datos).map_err(|e| Error::io(&format!("Folder {} cannot be opened", datos.display()), e))?;
+        tokio::fs::create_dir_all(datos).await.map_err(|e| Error::io(&format!("Folder {} cannot be created", datos.display()), e))?;
+        let datos = tokio::fs::canonicalize(datos).await.map_err(|e| Error::io(&format!("Folder {} cannot be opened", datos.display()), e))?;
         let scratch = crate::layout::Scratch::new(&datos.join(".tmp"), "e")?;
         self.run_in(&datos, scratch.path(), script, cancel, timeout).await
     }

@@ -3,7 +3,7 @@
 import type { ColumnType, SourceSpec, StepSpec } from "../board/prep";
 import { sqlIdentifiers, worstQuality } from "./readers";
 import type { PrepTransport } from "./transport";
-import type { Capability, CapabilityProgress, ColumnProfile, Manifest, NodeState, PrepError, PrepState, PrepUpdate, PrepUsage, Quality, Recipe, RecipeNode, RowsPage } from "./types";
+import type { Capability, CapabilityProgress, ColumnProfile, Manifest, NodeState, PrepError, PrepRun, PrepState, PrepUpdate, PrepUsage, Quality, Recipe, RecipeNode, RowsPage } from "./types";
 
 export const FILE_ROWS = 8_931;
 export const QUERY_ROWS = 2_480;
@@ -24,7 +24,7 @@ interface Board {
   loads: Map<string, NonNullable<NodeState["load"]>>;
   /** Python steps by node: the code the person approved. */
   approved: Map<string, string>;
-  run?: PrepState["run"];
+  run?: PrepRun;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -59,9 +59,34 @@ const CATEGORIES = [["Harina", "Azúcar", "Envases", "Fruta fresca", "Aceite", "
 const ROWS_PER_QUERY = 24;
 const AGGREGATE = /\b(sum|count|avg|min|max|round)\s*\(|[-+*/]/i;
 
+/** What a SELECT lists before its first `from`, from the first `select` that has one. */
+function selectList(sql: string): string | undefined {
+  for (const m of sql.matchAll(/\bselect\s+/gi)) {
+    const at = m.index + m[0].length;
+    const rest = sql.slice(at);
+    const end = rest.search(/\sfrom\s/i);
+    if (end >= 0) return rest.slice(0, end).trimEnd();
+    if (m[0].length > 7 && /^from\s/i.test(rest)) return "";
+  }
+  return undefined;
+}
+
+/** The word an item ends with, before an optional closing double quote: the alias or the column. */
+function lastWord(item: string): string | undefined {
+  const t = item.endsWith('"') ? item.slice(0, -1) : item;
+  let i = t.length;
+  while (i > 0 && /\w/.test(t[i - 1])) i--;
+  return i < t.length ? t.slice(i) : undefined;
+}
+
+function guessedType(item: string, name: string): ColumnType {
+  if (AGGREGATE.test(item)) return "number";
+  return /fecha|dia|date/i.test(name) ? "date" : "text";
+}
+
 /** The output columns of a SELECT and their types: aliases or last names, `*` from the tables it reads. */
 function selected(sql: string, tables: Pick<NodeState, "columns">[]): { name: string; type: ColumnType }[] {
-  const list = /\bselect\s+([\s\S]*?)\s+from\s/i.exec(sql)?.[1] ?? "*";
+  const list = selectList(sql) ?? "*";
   const known = tables.flatMap((t) => t.columns ?? []);
   const items: string[] = [];
   let depth = 0, start = 0;
@@ -76,8 +101,8 @@ function selected(sql: string, tables: Pick<NodeState, "columns">[]): { name: st
   }
   return items.flatMap((item) => {
     if (item === "*" || item.endsWith(".*")) return known.map((c) => ({ name: c.name, type: c.type }));
-    const name = (/\bas\s+"?(\w+)"?$/i.exec(item) ?? /"?(\w+)"?$/.exec(item))?.[1] ?? item;
-    const type = known.find((c) => c.name === name)?.type ?? (AGGREGATE.test(item) ? "number" : /fecha|dia|date/i.test(name) ? "date" : "text");
+    const name = lastWord(item) ?? item;
+    const type = known.find((c) => c.name === name)?.type ?? guessedType(item, name);
     return [{ name, type }];
   });
 }
@@ -165,45 +190,64 @@ export function simulatedPrepTransport(): PrepTransport {
     return n.kind === "step" && (n.spec as StepSpec).technique === "join" && other ? [...columns, JOINED(other.name)] : columns;
   };
 
+  const sourceResult = (b: Board, n: RecipeNode, columns: NonNullable<NodeState["columns"]>): NodeState => {
+    const spec = n.spec as SourceSpec;
+    const load = b.loads.get(n.id);
+    const example = !load && spec.example;
+    let rows: number;
+    if (example) rows = spec.example!.rows.length;
+    else rows = spec.origin.type === "query" ? QUERY_ROWS : FILE_ROWS;
+    return { status: "done", quality: example ? "example" : "complete", rowsOut: rows, columns, ...(load ? { load } : {}) };
+  };
+
+  /** The error of a SQL step that reads a name that is not one of its inputs. */
+  const sqlInputError = (b: Board, n: RecipeNode): NodeState | undefined => {
+    if (n.kind !== "step" || (n.spec as StepSpec).language !== "sql") return undefined;
+    const names = n.inputs.map((i) => nodeOf(b, i)?.name ?? "");
+    const unknown = unknownInput((n.spec as StepSpec).code, names);
+    if (unknown) return { status: "error", error: { code: "unknown_input", message: `Step ${n.name} reads ${unknown}, which is not one of its inputs (${names.join(", ")})` } satisfies PrepError };
+    return undefined;
+  };
+
+  const mainInput = (b: Board, n: RecipeNode): string => {
+    if (n.kind !== "step") return n.inputs[0];
+    return b.recipe.nodes.find((x) => n.inputs.includes(x.id) && x.name === (n.spec as StepSpec).main)?.id ?? n.inputs[0];
+  };
+
+  const checksOf = (n: RecipeNode) => ((n.spec as StepSpec).checks ?? []).map((_, i) => ({ ok: i % 2 === 0, failing: i % 2 === 0 ? 0 : 3 }));
+
   /** Rows and quality of a node as a run would find them, from its inputs' results. */
   const result = (b: Board, n: RecipeNode, states: Record<string, NodeState>): NodeState => {
     const columns = columnsOf(b, n);
-    if (n.kind === "source") {
-      const spec = n.spec as SourceSpec;
-      const load = b.loads.get(n.id);
-      const example = !load && spec.example;
-      const rows = example ? spec.example!.rows.length : spec.origin.type === "query" ? QUERY_ROWS : FILE_ROWS;
-      return { status: "done", quality: example ? "example" : "complete", rowsOut: rows, columns, ...(load ? { load } : {}) };
-    }
-    if (n.kind === "step" && (n.spec as StepSpec).language === "sql") {
-      const names = n.inputs.map((i) => nodeOf(b, i)?.name ?? "");
-      const unknown = unknownInput((n.spec as StepSpec).code, names);
-      if (unknown) return { status: "error", error: { code: "unknown_input", message: `Step ${n.name} reads ${unknown}, which is not one of its inputs (${names.join(", ")})` } satisfies PrepError };
-    }
-    const main = n.kind === "step" ? b.recipe.nodes.find((x) => n.inputs.includes(x.id) && x.name === (n.spec as StepSpec).main)?.id ?? n.inputs[0] : n.inputs[0];
-    const rowsIn = states[main]?.rowsOut ?? 0;
+    if (n.kind === "source") return sourceResult(b, n, columns);
+    const failed = sqlInputError(b, n);
+    if (failed) return failed;
+    const rowsIn = states[mainInput(b, n)]?.rowsOut ?? 0;
     const keyed = n.kind === "step" && !!(n.spec as StepSpec).key?.length;
     const left = keyed ? Math.round(rowsIn * LEFT_OUT) : 0;
     const quality: Quality = n.inputs.some((i) => states[i]?.quality === "example") ? "example" : "complete";
-    const checks = ((n.spec as StepSpec).checks ?? []).map((_, i) => ({ ok: i % 2 === 0, failing: i % 2 === 0 ? 0 : 3 }));
-    return { status: "done", quality, rowsIn, rowsOut: rowsIn - left, ...(keyed ? { rowsLeftOut: left, duplicates: 0 } : {}), columns, checks };
+    return { status: "done", quality, rowsIn, rowsOut: rowsIn - left, ...(keyed ? { rowsLeftOut: left, duplicates: 0 } : {}), columns, checks: checksOf(n) };
   };
 
   const unapproved = (b: Board, n: RecipeNode) => n.kind === "step" && (n.spec as StepSpec).language === "python" && b.approved.get(n.id) !== (n.spec as StepSpec).code;
 
+  const waitsForFile = (b: Board, n: RecipeNode) => n.kind === "source" && !b.loads.has(n.id) && !(n.spec as SourceSpec).example && (n.spec as SourceSpec).origin.type === "file";
+
+  const nodeSnapshot = (b: Board, n: RecipeNode, fp: Map<string, string>): NodeState => {
+    const done = b.done.get(n.id);
+    const queued = b.run?.status === "running" && b.run.order.includes(n.id);
+    const load = b.loads.get(n.id);
+    if (b.run?.current === n.id) return { status: "running", ...(load ? { load } : {}) };
+    if (done && done.fingerprint === fp.get(n.id)) return done.state;
+    if (queued) return { status: "queued" };
+    if (waitsForFile(b, n)) return { status: "waiting_file" };
+    return { status: unapproved(b, n) ? "needs_review" : "stale" };
+  };
+
   const snapshot = (b: Board): PrepState => {
     const fp = fingerprints(b);
     const nodes: Record<string, NodeState> = {};
-    for (const n of b.recipe.nodes) {
-      const done = b.done.get(n.id);
-      const queued = b.run?.status === "running" && b.run.order.includes(n.id);
-      const load = b.loads.get(n.id);
-      if (b.run?.current === n.id) nodes[n.id] = { status: "running", ...(load ? { load } : {}) };
-      else if (done && done.fingerprint === fp.get(n.id)) nodes[n.id] = done.state;
-      else if (queued) nodes[n.id] = { status: "queued" };
-      else if (n.kind === "source" && !b.loads.has(n.id) && !(n.spec as SourceSpec).example && (n.spec as SourceSpec).origin.type === "file") nodes[n.id] = { status: "waiting_file" };
-      else nodes[n.id] = { status: unapproved(b, n) ? "needs_review" : "stale" };
-    }
+    for (const n of b.recipe.nodes) nodes[n.id] = nodeSnapshot(b, n, fp);
     return { board: b.recipe.board, nodes, ...(b.run ? { run: b.run } : {}), engine: "ready" };
   };
 
@@ -259,7 +303,7 @@ export function simulatedPrepTransport(): PrepTransport {
     },
     async run(project, recipe, options) {
       const b = boardOf(project, recipe);
-      if (b.run?.status === "running") throw { code: "busy", message: `Board ${recipe.board} is already running.` };
+      if (b.run?.status === "running") throw Object.assign(new Error(`Board ${recipe.board} is already running.`), { code: "busy" });
       for (const id of options.reload ?? []) b.loads.set(id, { ...(b.loads.get(id) ?? { id: "" }), id: nowIso() });
       const current = snapshot(b).nodes;
       const wanted = new Set(options.nodes ?? recipe.nodes.filter((n) => current[n.id].status !== "done").map((n) => n.id));
@@ -276,7 +320,7 @@ export function simulatedPrepTransport(): PrepTransport {
     },
     async cancel(project, board) {
       const b = boards.get(key(project, board));
-      if (!b?.run || b.run.status !== "running") return;
+      if (b?.run?.status !== "running") return;
       clearTimeout(b.timer);
       b.run = { ...b.run, status: "cancelled", current: undefined, finishedAt: nowIso() };
       emit(project, b);
@@ -300,7 +344,11 @@ export function simulatedPrepTransport(): PrepTransport {
       const { columns, total } = rowsOf(b, node, tab);
       const n = Math.max(0, Math.min(limit, 500, total - offset));
       const example = tab === "result" ? exampleOf(b, nodeOf(b, node)) : undefined;
-      const rows = Array.from({ length: n }, (_, k) => Object.fromEntries(columns.map((c, i) => [c.name, example ? (example[offset + k]?.[i] ?? null) : blank(c.name, offset + k) ? null : cell(c.type, c.name, offset + k)])));
+      const value = (c: (typeof columns)[number], i: number, at: number) => {
+        if (example) return example[at]?.[i] ?? null;
+        return blank(c.name, at) ? null : cell(c.type, c.name, at);
+      };
+      const rows = Array.from({ length: n }, (_, k) => Object.fromEntries(columns.map((c, i) => [c.name, value(c, i, offset + k)])));
       return { columns, rows, total };
     },
     async profile(project, board, node) {
@@ -350,7 +398,7 @@ export function simulatedPrepTransport(): PrepTransport {
     },
     async installCapability(name) {
       const c = capabilities.find((x) => x.name === name);
-      if (!c || c.status !== "missing") return;
+      if (c?.status !== "missing") return;
       c.status = "installing";
       const phases: CapabilityProgress["phase"][] = ["download", "download", "verify", "extract", "done"];
       phases.forEach((phase, i) =>

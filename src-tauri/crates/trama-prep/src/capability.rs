@@ -7,11 +7,11 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 /// Written after the archive was verified and the binary extracted; holds the archive's SHA-256.
 pub const MARKER: &str = ".verified";
@@ -265,11 +265,11 @@ pub async fn install_asset(dir: &Path, spec: &Spec, asset: &Asset, progress: &(d
         let target = home.join(spec.file_name());
         let (a, t, fmt, member) = (archive.clone(), target.clone(), asset.format, asset.binary);
         tokio::task::spawn_blocking(move || extract(&a, fmt, member, &t)).await.map_err(|e| Error::new("io", format!("Extraction stopped: {e}")))??;
-        std::fs::write(home.join(MARKER), &digest).map_err(|e| Error::io("The verification marker cannot be written", e))?;
+        tokio::fs::write(home.join(MARKER), &digest).await.map_err(|e| Error::io("The verification marker cannot be written", e))?;
         let dest = spec.home(dir);
         if spec.ready_binary(dir).is_none() {
-            let _ = std::fs::remove_dir_all(&dest);
-            if let Err(e) = std::fs::rename(&home, &dest) {
+            let _ = tokio::fs::remove_dir_all(&dest).await;
+            if let Err(e) = tokio::fs::rename(&home, &dest).await {
                 if spec.ready_binary(dir).is_none() {
                     return Err(Error::io(&format!("{} cannot be moved into place", spec.name), e));
                 }
@@ -278,7 +278,7 @@ pub async fn install_asset(dir: &Path, spec: &Spec, asset: &Asset, progress: &(d
         spec.ready_binary(dir).ok_or_else(|| Error::new("io", format!("{} is not in place after installing", spec.name)))
     }
     .await;
-    let _ = std::fs::remove_dir_all(&staging);
+    let _ = tokio::fs::remove_dir_all(&staging).await;
     match &result {
         Ok(_) => report(Phase::Done, asset.bytes, None),
         Err(e) => report(Phase::Error, 0, Some(e.message.clone())),
@@ -295,7 +295,7 @@ async fn download(asset: &Asset, to: &Path, progress: &(dyn Fn(u64) + Send + Syn
         .map_err(|e| Error::new("download", format!("The HTTP client cannot start: {e}")))?;
     let fail = |e: reqwest::Error| Error::new("download", format!("The download of {} failed: {e}", asset.url));
     let response = client.get(asset.url).send().await.map_err(fail)?.error_for_status().map_err(fail)?;
-    let mut file = std::fs::File::create(to).map_err(|e| Error::io("The download cannot be written", e))?;
+    let mut file = tokio::fs::File::create(to).await.map_err(|e| Error::io("The download cannot be written", e))?;
     let mut hasher = Sha256::new();
     let mut received = 0u64;
     let mut reported = 0u64;
@@ -307,13 +307,14 @@ async fn download(asset: &Asset, to: &Path, progress: &(dyn Fn(u64) + Send + Syn
             return Err(Error::new("checksum", format!("The download of {} is larger than the pinned {} bytes", asset.url, asset.bytes)));
         }
         hasher.update(&chunk);
-        file.write_all(&chunk).map_err(|e| Error::io("The download cannot be written", e))?;
+        file.write_all(&chunk).await.map_err(|e| Error::io("The download cannot be written", e))?;
         if received - reported >= 1 << 20 || received == asset.bytes {
             reported = received;
             progress(received);
         }
     }
-    file.sync_all().map_err(|e| Error::io("The download cannot be written", e))?;
+    file.flush().await.map_err(|e| Error::io("The download cannot be written", e))?;
+    file.sync_all().await.map_err(|e| Error::io("The download cannot be written", e))?;
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -352,7 +353,7 @@ fn extract(archive: &Path, format: Format, member: &str, target: &Path) -> Resul
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755)).map_err(|e| Error::io("The binary cannot be made executable", e))?;
+        std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o700)).map_err(|e| Error::io("The binary cannot be made executable", e))?;
     }
     Ok(())
 }

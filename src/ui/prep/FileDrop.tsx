@@ -38,10 +38,10 @@ export function dropOnBoard(e: DropEvent, onBoard: boolean, { view, store, prep 
     ids.push(into ?? view.addPrep("source", { x: at.x + i * NEXT, y: at.y + i * NEXT }, (taken) => fileSourceSpec(file.name, taken)));
   });
   prep.setDoc(store.get());
-  void (async () => {
-    for (const [i, { file }] of plan.loads.entries()) await prep.loadFile(ids[i], { token: file.token }, file.name);
-    await prep.run({ nodes: ids });
-  })().catch(fail);
+  plan.loads
+    .reduce<Promise<unknown>>((done, { file }, i) => done.then(() => prep.loadFile(ids[i], { token: file.token }, file.name)), Promise.resolve())
+    .then(() => prep.run({ nodes: ids }))
+    .catch(fail);
   return plan.rest;
 }
 
@@ -84,7 +84,10 @@ export function FileDrop({ view, store, prep, mode, onToast }: Readonly<Props>) 
       let gone = false;
       import("@tauri-apps/api/event")
         .then(({ listen }) => listen<FileDrag>("file-drag", (e) => drag(e.payload)))
-        .then((u) => (gone ? u() : (off = u)))
+        .then((u) => {
+          if (gone) u();
+          else off = u;
+        })
         .catch(() => {});
       return () => {
         gone = true;
