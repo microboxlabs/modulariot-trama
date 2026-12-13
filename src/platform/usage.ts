@@ -1,6 +1,7 @@
 // Daily usage counts for the organisation's plan (`POST /api/v1/orgs/{slug}/products/trama/usage`).
 // Only integers computed from the local boards leave the computer: no titles, queries, connections or rows.
-import { isLive, isQueryNode, type BoardDoc } from "../board/document";
+import { isLive, isQueryNode, PROJECT_SCOPED, type BoardDoc } from "../board/document";
+import type { PrepUsage } from "../prep/types";
 import type { KeyValue } from "../sharing/organizations";
 import { orgPath, type PlatformClient } from "./client";
 
@@ -17,7 +18,11 @@ export interface UsagePayload {
 export interface UsageExtras {
   sharedBoards: number;
   sessionsWithAgent: number;
+  /** The day's data-preparation runs. */
+  prep: PrepUsage;
 }
+
+export const NO_PREP_USAGE: PrepUsage = { runs: 0, seconds: 0, rowsRead: 0, bytesRead: 0, bytesStored: 0 };
 
 const ENABLED = "trama:usage-stats";
 const INSTALLATION = "trama:installation";
@@ -64,14 +69,19 @@ interface NodeTally {
   viewNodes: number;
   noteNodes: number;
   minRefresh: number;
+  prep: { source: number; step: number; table: number };
+  readingProject: number;
 }
 
 /** Adds the board's view and note nodes to `tally` and returns its query node count. */
 function tallyBoard(board: BoardDoc, tally: NodeTally): number {
   let queries = 0;
+  let project = false;
   for (const node of Object.values(board.nodes ?? {})) {
+    if (node.kind === "source" || node.kind === "step" || node.kind === "table") tally.prep[node.kind]++;
     if (isQueryNode(node)) {
       queries++;
+      if (board.queries?.[node.queryId]?.connectionId === PROJECT_SCOPED) project = true;
       const every = board.queries?.[node.queryId]?.refresh?.everySeconds;
       if (typeof every === "number" && every > 0) tally.minRefresh = Math.min(tally.minRefresh, every);
     } else if (isLive(node)) {
@@ -80,6 +90,7 @@ function tallyBoard(board: BoardDoc, tally: NodeTally): number {
       if (tally.views.has(kind)) tally.views.set(kind, tally.views.get(kind)! + 1);
     } else if (node.kind === "note") tally.noteNodes++;
   }
+  if (project) tally.readingProject++;
   return queries;
 }
 
@@ -90,7 +101,7 @@ export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, 
   let withQueries = 0;
   let maxQueryNodes = 0;
   let queryNodes = 0;
-  const nodes: NodeTally = { views, viewNodes: 0, noteNodes: 0, minRefresh: Infinity };
+  const nodes: NodeTally = { views, viewNodes: 0, noteNodes: 0, minRefresh: Infinity, prep: { source: 0, step: 0, table: 0 }, readingProject: 0 };
   for (const board of boards) {
     if (board.archivedAt) continue;
     active++;
@@ -99,7 +110,8 @@ export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, 
     maxQueryNodes = Math.max(maxQueryNodes, onBoard);
     if (onBoard > 0) withQueries++;
   }
-  const { viewNodes, noteNodes, minRefresh } = nodes;
+  const { viewNodes, noteNodes, minRefresh, prep, readingProject } = nodes;
+  const runs = extras.prep;
   return {
     boards: count(active),
     boardsWithQueries: count(withQueries),
@@ -110,6 +122,15 @@ export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, 
     sharedBoards: count(extras.sharedBoards),
     minRefreshSeconds: Number.isFinite(minRefresh) ? count(minRefresh) : 0,
     sessionsWithAgent: count(extras.sessionsWithAgent),
+    prepSources: count(prep.source),
+    prepSteps: count(prep.step),
+    prepTables: count(prep.table),
+    boardsReadingProject: count(readingProject),
+    prepRuns: count(runs.runs),
+    prepRunSeconds: count(runs.seconds),
+    prepRowsRead: count(runs.rowsRead),
+    prepBytesRead: count(runs.bytesRead),
+    prepBytesStored: count(runs.bytesStored),
     ...Object.fromEntries([...views].map(([k, n]) => [`views.${k}`, count(n)])),
   };
 }

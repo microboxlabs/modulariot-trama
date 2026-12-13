@@ -1,8 +1,9 @@
 // In-memory stand-in for the engine in the browser build: invented row counts from the recipe, a run that
 // takes a few seconds, generated rows and profiles. It lets the interface be built and photographed.
 import type { ColumnType, SourceSpec, StepSpec } from "../board/prep";
+import { sqlIdentifiers, worstQuality } from "./readers";
 import type { PrepTransport } from "./transport";
-import type { Capability, CapabilityProgress, ColumnProfile, Manifest, NodeState, PrepError, PrepState, PrepUpdate, Quality, Recipe, RecipeNode, RowsPage } from "./types";
+import type { Capability, CapabilityProgress, ColumnProfile, Manifest, NodeState, PrepError, PrepState, PrepUpdate, PrepUsage, Quality, Recipe, RecipeNode, RowsPage } from "./types";
 
 export const FILE_ROWS = 8_931;
 export const QUERY_ROWS = 2_480;
@@ -51,6 +52,58 @@ function cell(type: ColumnType, name: string, i: number): unknown {
   return `${name}_${(n % 97) + 1}`;
 }
 
+/** Tables the simulation published, by name, for the browser build's project connection. */
+const published = new Map<string, Pick<NodeState, "columns" | "quality">>();
+
+const CATEGORIES = [["Harina", "Azúcar", "Envases", "Fruta fresca", "Aceite", "Leche en polvo"], ["Bodega 1", "Bodega 2", "Patio", "Cámara"]];
+const ROWS_PER_QUERY = 24;
+const AGGREGATE = /\b(sum|count|avg|min|max|round)\s*\(|[-+*/]/i;
+
+/** The output columns of a SELECT and their types: aliases or last names, `*` from the tables it reads. */
+function selected(sql: string, tables: Pick<NodeState, "columns">[]): { name: string; type: ColumnType }[] {
+  const list = /\bselect\s+([\s\S]*?)\s+from\s/i.exec(sql)?.[1] ?? "*";
+  const known = tables.flatMap((t) => t.columns ?? []);
+  const items: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i <= list.length; i++) {
+    const c = list[i];
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if ((c === "," && depth === 0) || i === list.length) {
+      items.push(list.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return items.flatMap((item) => {
+    if (item === "*" || item.endsWith(".*")) return known.map((c) => ({ name: c.name, type: c.type }));
+    const name = (/\bas\s+"?(\w+)"?$/i.exec(item) ?? /"?(\w+)"?$/.exec(item))?.[1] ?? item;
+    const type = known.find((c) => c.name === name)?.type ?? (AGGREGATE.test(item) ? "number" : /fecha|dia|date/i.test(name) ? "date" : "text");
+    return [{ name, type }];
+  });
+}
+
+/** The browser build's answer to a query on the project data: invented rows for the columns it selects from published tables. */
+export function simulatedProjectQuery(sql: string, limit: number): { columns: string[]; rows: Record<string, unknown>[]; rowCount: number; truncated: boolean; quality?: "example" | "sample" } {
+  const ids = sqlIdentifiers(sql);
+  const tables = [...published].filter(([name]) => ids.has(name)).map(([, t]) => t);
+  if (!tables.length) throw Object.assign(new Error("The query reads no published table of the project"), { kind: "upstream", code: "unknown_table" });
+  const cols = selected(sql, tables);
+  const rows = Array.from({ length: ROWS_PER_QUERY }, (_, r) => {
+    let text = 0;
+    return Object.fromEntries(cols.map((c, i) => {
+      if (c.type === "text") {
+        const set = CATEGORIES[Math.min(text++, 1)];
+        return [c.name, set[r % set.length]];
+      }
+      if (c.type === "date" || c.type === "datetime") return [c.name, `2026-12-${String(1 + Math.floor(r / 6)).padStart(2, "0")}`];
+      if (c.type === "boolean") return [c.name, r % 3 !== 0];
+      return [c.name, Math.round(60 + 340 * Math.abs(Math.sin(r * 1.7 + i)))];
+    }));
+  });
+  const quality = worstQuality(tables.map((t) => t.quality));
+  return { columns: cols.map((c) => c.name), rows: rows.slice(0, limit), rowCount: rows.length, truncated: rows.length > limit, ...(quality ? { quality } : {}) };
+}
+
 /** Columns the simulation marks incomplete leave about one row in ten empty. */
 const blank = (name: string, i: number) => name.endsWith("_id") && name !== "id" && (i * 31 + name.length) % 11 === 0;
 
@@ -62,6 +115,26 @@ export function simulatedPrepTransport(): PrepTransport {
     { name: "engine", version: "1.4.3", bytes: 31_000_000, status: "ready" },
     { name: "python", version: "0.9.17", bytes: 19_000_000, status: "missing" },
   ];
+  let day = { date: "", usage: { runs: 0, seconds: 0, rowsRead: 0, bytesRead: 0, bytesStored: 0 } as PrepUsage };
+  const today = () => {
+    const date = nowIso().slice(0, 10);
+    if (day.date !== date) day = { date, usage: { runs: 0, seconds: 0, rowsRead: 0, bytesRead: 0, bytesStored: 0 } };
+    return day.usage;
+  };
+  /** Adds a finished run to the day's totals: rows and bytes its sources read, bytes its tables wrote. */
+  const count = (b: Board, run: NonNullable<Board["run"]>) => {
+    const u = today();
+    u.runs++;
+    u.seconds += (Date.parse(run.finishedAt ?? nowIso()) - Date.parse(run.startedAt)) / 1000;
+    for (const id of run.order) {
+      const n = nodeOf(b, id);
+      const s = b.done.get(id)?.state;
+      if (n?.kind === "source") {
+        u.rowsRead += s?.rowsOut ?? 0;
+        u.bytesRead += s?.load?.bytes ?? 0;
+      } else if (n?.kind === "table") u.bytesStored += (s?.rowsOut ?? 0) * 46;
+    }
+  };
   const key = (project: string, board: string) => `${project}\n${board}`;
   const boardOf = (project: string, recipe: Recipe): Board => {
     const k = key(project, recipe.board);
@@ -144,6 +217,7 @@ export function simulatedPrepTransport(): PrepTransport {
     const id = run.order[at];
     if (!id) {
       b.run = { ...run, status: "done", current: undefined, finishedAt: nowIso() };
+      count(b, b.run);
       return emit(project, b);
     }
     b.run = { ...run, current: id };
@@ -152,6 +226,7 @@ export function simulatedPrepTransport(): PrepTransport {
       const n = nodeOf(b, id);
       const state = n ? { ...result(b, n, snapshot({ ...b, run: undefined }).nodes), at: nowIso(), seconds: NODE_MS / 1000 } : undefined;
       if (state) b.done.set(id, { fingerprint: fingerprints(b).get(id)!, state });
+      if (n?.kind === "table" && state?.status === "done") published.set(n.name, { columns: state.columns, quality: state.quality });
       if (state?.status === "error") {
         b.run = { ...b.run!, status: "error", current: undefined, finishedAt: nowIso() };
         return emit(project, b);
@@ -285,6 +360,9 @@ export function simulatedPrepTransport(): PrepTransport {
           progress.forEach((fn) => fn(p));
         }, 400 * (i + 1)),
       );
+    },
+    async usage() {
+      return { ...today() };
     },
     async listen(fn) {
       listeners.add(fn);

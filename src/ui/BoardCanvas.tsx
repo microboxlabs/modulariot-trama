@@ -8,6 +8,7 @@ import { BasemapLayer } from "../board/basemap/layer";
 import { fetchMapboxToken, tokenKey } from "../board/basemap/token";
 import type { LiveClient } from "../live/client";
 import type { PrepClient } from "../prep/client";
+import type { Miniatures } from "../prep/miniatures";
 import { LiveLayer } from "./live/LiveLayer";
 import { NoteEditing } from "./note/NoteEditing";
 import { FileDrop } from "./prep/FileDrop";
@@ -19,6 +20,7 @@ interface Props {
   store: BoardStore;
   live: LiveClient;
   prep: PrepClient;
+  miniatures: Miniatures;
   assets: Assets;
   presence: PresenceHub;
   mode: BoardMode;
@@ -32,9 +34,10 @@ interface Props {
   onAttach: (refs: NodeRef[]) => void;
   onOpenConnections: () => void;
   onExport: (scope: ExportScope) => void;
+  onOpenBoard: (id: string) => void;
 }
 
-export function BoardCanvas({ store, live, prep, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
+export function BoardCanvas({ store, live, prep, miniatures, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections, onExport, onOpenBoard }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const basemapRef = useRef<HTMLDivElement>(null);
@@ -88,6 +91,16 @@ export function BoardCanvas({ store, live, prep, assets, presence, mode, followi
 
   useEffect(() => {
     if (!view) return;
+    view.setMiniatures(miniatures);
+    view.onOpenBoard = onOpenBoard;
+    return () => {
+      view.setMiniatures(null);
+      view.onOpenBoard = null;
+    };
+  }, [view, miniatures, onOpenBoard]);
+
+  useEffect(() => {
+    if (!view) return;
     view.setPresence(presence);
     const off = presence.subscribe(() => view.redraw());
     return () => {
@@ -112,7 +125,7 @@ export function BoardCanvas({ store, live, prep, assets, presence, mode, followi
       <canvas ref={canvasRef} className="board" />
       <div ref={overlayRef} className="live-overlay" />
       {view && overlayRef.current && (
-        <LiveLayer view={view} store={store} live={live} prep={prep} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} onExport={onExport} />
+        <LiveLayer view={view} store={store} live={live} prep={prep} miniatures={miniatures} onOpenBoard={onOpenBoard} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} onExport={onExport} />
       )}
       {view && <NoteEditing view={view} store={store} assets={assets} onToast={onToast} />}
       {view && <FileDrop view={view} store={store} prep={prep} mode={mode} onToast={onToast} />}

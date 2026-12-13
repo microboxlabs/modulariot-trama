@@ -21,6 +21,7 @@ import { defaultPrepSpec, isPrepNode, isStepNode, prepInputs, prepName, prepNode
 import { drawPrepNode, prepCard, prepHit, prepLevel, takesFile, type PrepLook } from "./prepnode";
 import { bandLabel, bandOf, drawStub, EasedWidths, hitStub, LABEL_K, maxRows, stackBands, strokeBand, stubAt, stubOf, type Band, type BandEnd, type Stub } from "./bands";
 import type { PrepClient } from "../prep/client";
+import { CARD, type Miniatures } from "../prep/miniatures";
 import { bounds, intersects } from "./geometry";
 import { distanceToRoute, edgeBlocked, route, routeToPoint, type Route } from "./edges";
 import { RestGuard } from "./rest";
@@ -298,12 +299,16 @@ export class BoardView {
   private routes = new Map<string, CachedRoute>();
   private prep: PrepClient | null = null;
   private offPrep: () => void = () => {};
+  private miniatures: Miniatures | null = null;
+  private offMiniatures: () => void = () => {};
   private askedCapabilities = false;
   private bandGeo = new Map<string, BandGeo>();
   private stubGeo = new Map<string, { stub: Stub; rows: number }>();
   private widths = new EasedWidths();
   /** A click on a step's stub asked for its sheet on the rows left out. */
   onPrepSheet: ((id: string, tab: "out") => void) | null = null;
+  /** A click on a table's miniature asked to open that board. */
+  onOpenBoard: ((id: string) => void) | null = null;
   /** A data file is dragged over the window: sources that wait for a file or hold example rows get the accent ring. */
   private fileDrag = false;
   private mode: BoardMode = "edit";
@@ -476,6 +481,14 @@ export class BoardView {
     return this.prep;
   }
 
+  /** The boards that read each table, with their pictures, for the table cards. */
+  setMiniatures(m: Miniatures | null) {
+    this.offMiniatures();
+    this.miniatures = m;
+    this.offMiniatures = m ? m.subscribe(() => this.invalidate()) : () => {};
+    this.invalidate();
+  }
+
   /** The tiled maps drawn under map nodes; the view places them each frame. */
   setBasemaps(layer: BasemapLayer | null) {
     this.basemaps?.destroy();
@@ -514,6 +527,8 @@ export class BoardView {
     this.basemaps?.destroy();
     this.commitEdit();
     this.offLive();
+    this.offPrep();
+    this.offMiniatures();
     this.unsubscribe();
     this.resizeObserver.disconnect();
     this.abort.abort();
@@ -933,7 +948,7 @@ export class BoardView {
       layerVisible: (m, src) => session.get(`${m}\u0000${src}`) ?? savedLayerVisible(doc, m, src),
       images: this.assets ?? undefined,
       maps: maps ? { token: maps.tokenNow(), camera: (id) => maps.cameraOf(id) } : undefined,
-      prep: this.prep ?? undefined,
+      prep: this.prep ? { nodeState: (b, id) => this.prep!.nodeState(b, id), readers: (name) => this.miniatures?.looks(name, CARD) ?? [] } : undefined,
     };
   }
 
@@ -1206,7 +1221,7 @@ export class BoardView {
 
   private restCursor(n: BoardNode | null | undefined, edge: string | null, p: Point): string {
     if (!n) return edge ? "pointer" : "default";
-    if (this.noteHit(n.id, p)) return "pointer";
+    if (this.noteHit(n.id, p) || this.prepHitAt(n.id, p)) return "pointer";
     return this.can("move") ? "grab" : "default";
   }
 
@@ -1562,13 +1577,19 @@ export class BoardView {
     return null;
   }
 
-  /** A click on a source's "Descargar" downloads the data engine. */
-  private clickPrep(id: string, at: Point) {
+  /** What a click at world point `p` on prep node `id` asks for. */
+  private prepHitAt(id: string, p: Point): ReturnType<typeof prepHit> {
     const n = this.store.get().nodes[id];
     const a = this.anim.get(id);
-    if (!isPrepNode(n) || !a || !this.prep || !this.can("interact")) return;
-    const look = this.prepLook(n, a.w.p, a.h.p, 1 / this.cam.k);
-    if (prepHit(look, { x: at.x - a.x.p, y: at.y - a.y.p }) === "download") void this.prep.installCapability("engine").catch((e: unknown) => console.error("engine", e));
+    if (!isPrepNode(n) || !a || !this.prep || !this.can("interact")) return null;
+    return prepHit(this.prepLook(n, a.w.p, a.h.p, 1 / this.cam.k), { x: p.x - a.x.p, y: p.y - a.y.p });
+  }
+
+  /** A click on a source's "Descargar" downloads the data engine; one on a table's miniature opens that board. */
+  private clickPrep(id: string, at: Point) {
+    const hit = this.prepHitAt(id, at);
+    if (hit === "download") void this.prep?.installCapability("engine").catch((e: unknown) => console.error("engine", e));
+    else if (hit) this.onOpenBoard?.(hit.board);
   }
 
   /** A click on the body of a node that shows tiles hands the pointer to its map. */
@@ -2431,7 +2452,8 @@ export class BoardView {
     }
     return {
       w, h, px, k: this.cam.k, t: now(), now: Date.now(), reduced: this.reduced, expanded: isExpanded(n), node: n, state,
-      changedAt: prep?.changedAt(doc.id, n.id) ?? -Infinity, inputs: prepInputs(doc).get(n.id)?.length ?? 0, connection, engine: this.engineLook(doc.id), readers: [],
+      changedAt: prep?.changedAt(doc.id, n.id) ?? -Infinity, inputs: prepInputs(doc).get(n.id)?.length ?? 0, connection, engine: this.engineLook(doc.id),
+      readers: n.kind === "table" ? (this.miniatures?.looks(prepName(n), CARD) ?? []) : [],
     };
   }
 

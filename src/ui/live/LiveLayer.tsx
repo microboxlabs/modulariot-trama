@@ -28,6 +28,7 @@ import { isDataNode } from "../../board/presentation";
 import { isPrepNode, PREP_LABEL, type PrepNode } from "../../board/prep";
 import type { ExportScope } from "../ExportDialog";
 import type { PrepClient } from "../../prep/client";
+import type { Miniatures } from "../../prep/miniatures";
 import { Sheet } from "../prep/Sheet";
 import { openSheet } from "../prep/sheetState";
 import "./live.css";
@@ -38,6 +39,8 @@ interface Props {
   store: BoardStore;
   live: LiveClient;
   prep: PrepClient;
+  miniatures: Miniatures;
+  onOpenBoard: (id: string) => void;
   overlay: HTMLElement;
   mode: BoardMode;
   onEdit: (nodeId: string) => void;
@@ -117,7 +120,7 @@ function exportEntry(shownIds: string[], onExport: (scope: ExportScope) => void)
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, prep, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
@@ -269,7 +272,7 @@ export function LiveLayer({ view, store, live, prep, overlay, mode, onEdit, onTo
       {createPortal(
         <>
           {queryNodes.map((n) => <QueryOverlay key={n.id} n={n} doc={doc} store={store} view={view} live={live} mode={mode} />)}
-          {sheets.map((n) => <Sheet key={n.id} node={n} doc={doc} view={view} store={store} prep={prep} onToast={onToast} />)}
+          {sheets.map((n) => <Sheet key={n.id} node={n} doc={doc} view={view} store={store} prep={prep} miniatures={miniatures} onOpenBoard={onOpenBoard} onToast={onToast} />)}
           {filters.map((n) => <FilterOverlay key={n.id} n={n} doc={doc} view={view} store={store} overlay={overlay} editable={mode === "edit"} />)}
           {allMaps.map((n) => <MapLegend key={`legend-${n.id}`} view={view} id={n.id} onToast={onToast} />)}
           {allMaps.map((n) => (

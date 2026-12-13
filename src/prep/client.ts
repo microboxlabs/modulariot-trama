@@ -1,7 +1,7 @@
 import type { BoardDoc } from "../board/document";
 import { deriveRecipe, type PublishedTable, type RecipeProblem } from "./recipe";
 import { prepError, type PrepTransport } from "./transport";
-import type { Capability, CapabilityName, CapabilityProgress, ColumnProfile, FileOptions, FileProfile, FileRef, Manifest, NodeState, NodeStatus, PrepError, PrepState, PrepUpdate, Recipe, RowsPage, RowsTab, RunOptions } from "./types";
+import type { Capability, CapabilityName, CapabilityProgress, ColumnProfile, FileOptions, FileProfile, FileRef, Manifest, NodeState, NodeStatus, PrepError, PrepState, PrepUpdate, PrepUsage, Recipe, RowsPage, RowsTab, RunOptions } from "./types";
 
 export const STATE_DEBOUNCE_MS = 300;
 
@@ -289,6 +289,11 @@ export class PrepClient {
     this.derived = this.doc ? deriveRecipe(this.doc, this.published) : null;
     this.changed();
     return list;
+  }
+
+  /** The day's run totals over the registered projects. */
+  usage(): Promise<PrepUsage> {
+    return this.transport.usage();
   }
 
   async capabilities(): Promise<Capability[]> {

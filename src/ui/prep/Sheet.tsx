@@ -6,6 +6,7 @@ import { qualityWord, rowsText, sourceBody, whenText, type PrepLook } from "../.
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
 import type { PrepClient } from "../../prep/client";
+import type { Miniatures } from "../../prep/miniatures";
 import { prepError } from "../../prep/transport";
 import type { ColumnProfile, NodeState, RowsTab } from "../../prep/types";
 import { gridColumns, localSpread, type GridColumn, type Spread } from "./cells";
@@ -13,6 +14,7 @@ import { errorText } from "../../prep/errors";
 import { checkWords, failingText } from "./copy";
 import { Grid } from "./Grid";
 import { ErrorLine, How } from "./How";
+import { Readers } from "./Readers";
 import { RowsModel } from "./rows";
 import { setSheetView, sheetVersion, sheetView, subscribeSheets, type SheetTab } from "./sheetState";
 
@@ -100,11 +102,13 @@ interface Props {
   view: BoardView;
   store: BoardStore;
   prep: PrepClient;
+  miniatures: Miniatures;
+  onOpenBoard: (id: string) => void;
   onToast: (message: string) => void;
 }
 
 /** The open prep node: tabs with its rows, its checks and how it works, and the node's action. */
-export function Sheet({ node, doc, view, store, prep, onToast }: Readonly<Props>) {
+export function Sheet({ node, doc, view, store, prep, miniatures, onOpenBoard, onToast }: Readonly<Props>) {
   useSyncExternalStore(prep.subscribe, () => prep.version);
   useSyncExternalStore(subscribeSheets, sheetVersion);
   const board = doc.id;
@@ -267,12 +271,7 @@ export function Sheet({ node, doc, view, store, prep, onToast }: Readonly<Props>
             {checkNote}
             {body}
           </div>
-          {node.kind === "table" && (
-            <aside className="pp-side" aria-label="Pizarras que la usan">
-              {quality && <QualityChip word={quality} />}
-              <p className="pp-none">Ninguna pizarra la usa todavía.</p>
-            </aside>
-          )}
+          {node.kind === "table" && <Readers table={prepName(node)} miniatures={miniatures} onOpen={onOpenBoard} />}
         </div>
         <footer className="pp-foot">
           <span>{left}</span>

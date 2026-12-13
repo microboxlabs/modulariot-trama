@@ -21,10 +21,11 @@ import { captureTiles } from "../board/basemap/capture";
 import { drawLegend, legendIcons, legendSelection } from "./legend";
 import { exportFamily, exportFont, embeddedFontCss, loadExportFonts } from "./fonts";
 import { encodePng } from "./png";
-import { isPrepNode, isStepNode, prepInputs, prepSpecOf } from "../board/prep";
+import { isPrepNode, isStepNode, prepInputs, prepName, prepSpecOf } from "../board/prep";
 import { drawPrepNode, prepCard, prepLevel } from "../board/prepnode";
 import { bandLabel, bandOf, drawStub, LABEL_K, maxRows, stackBands, strokeBand, stubAt, stubOf } from "../board/bands";
 import type { NodeState } from "../prep/types";
+import type { ReaderLook } from "../prep/miniatures";
 import { parseFont, SvgContext, type TextMeasure } from "./svg";
 
 /** Everything a board export reads besides the document; the open board passes its session, other boards their saved state. */
@@ -38,8 +39,8 @@ export interface BoardSource {
   layerVisible?: LayerVisible;
   images?: { decoded(board: string, name: string): Promise<HTMLImageElement | null> };
   maps?: { token: string | null; camera?(id: string): { center: [number, number]; zoom: number } | null };
-  /** The state of the prep nodes. */
-  prep?: { nodeState(board: string, node: string): NodeState | undefined };
+  /** The state of the prep nodes, and the boards that read each table. */
+  prep?: { nodeState(board: string, node: string): NodeState | undefined; readers?(table: string): ReaderLook[] };
 }
 
 export interface RenderOptions {
@@ -244,7 +245,7 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
     if (isPrepNode(n)) {
       const state = prepState(n.id);
       paintCard(ctx, n, px, prepCard(n, state));
-      drawPrepNode(ctx, { w: n.w, h: n.h, px: 1 / zoom, k: zoom, t, now, reduced: true, expanded: n.spec.expanded === true, node: n, state, changedAt: -Infinity, inputs: prepInputs(full).get(n.id)?.length ?? 0, readers: [] });
+      drawPrepNode(ctx, { w: n.w, h: n.h, px: 1 / zoom, k: zoom, t, now, reduced: true, expanded: n.spec.expanded === true, node: n, state, changedAt: -Infinity, inputs: prepInputs(full).get(n.id)?.length ?? 0, readers: n.kind === "table" ? (src.prep?.readers?.(prepName(n)) ?? []) : [] });
       return;
     }
     paintCard(ctx, n, px);

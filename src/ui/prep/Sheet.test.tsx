@@ -7,7 +7,10 @@ import { prepNode, type PrepNode } from "../../board/prep";
 import { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
 import { PrepClient } from "../../prep/client";
+import { Miniatures } from "../../prep/miniatures";
+import { TableReaders } from "../../prep/readers";
 import { FILE_ROWS, NODE_MS, simulatedPrepTransport } from "../../prep/simulated";
+import type { Manifest } from "../../prep/types";
 import { Sheet } from "./Sheet";
 import { setSheetView } from "./sheetState";
 
@@ -21,6 +24,8 @@ let host: HTMLElement;
 let root: Root;
 let prep: PrepClient;
 let store: BoardStore;
+let miniatures: Miniatures;
+const onOpenBoard = vi.fn();
 const view = { toggleQuery: vi.fn() } as unknown as BoardView;
 
 function board(): BoardDoc {
@@ -34,12 +39,24 @@ function board(): BoardDoc {
     checks: [{ type: "unique", columns: ["id"] }, { type: "complete", columns: ["cantidad"] }],
   }, 400, 0, 3));
   add("q", prepNode("step", { name: "sin_clave", title: "Sin clave", technique: "clean", says: "", language: "sql", code: "select * from viajes" }, 400, 300, 4));
-  doc.edges = { a: { id: "a", from: "f", to: "p" }, b: { id: "b", from: "f", to: "q" } };
+  add("t", prepNode("table", { name: "viajes_finales", description: "Un viaje por fila." }, 800, 0, 5));
+  doc.edges = { a: { id: "a", from: "f", to: "p" }, b: { id: "b", from: "f", to: "q" }, c: { id: "c", from: "p", to: "t" } };
   return doc;
 }
 
+/** A board of the project with a query on the project data that reads `viajes_finales`. */
+function reader(): BoardDoc {
+  const doc = emptyBoard("Bodega · Cobertura");
+  doc.id = "b_reader";
+  doc.queries.q = { connectionId: "proyecto", kind: "SQL", statement: "select * from viajes_finales", parameters: [], refresh: { everySeconds: 60 } };
+  doc.nodes.n = { id: "n", kind: "query", queryId: "q", x: 0, y: 0, w: 280, h: 56, z: 1, spec: {} };
+  return doc;
+}
+
+const manifest = { name: "viajes_finales", description: "", board: "b_sheet", node: "t", columns: [], rows: 10, bytes: 0, quality: "example", recipe: "", publishedAt: "", checks: [] } satisfies Manifest;
+
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-const render = (id: string) => act(() => root.render(<Sheet node={store.get().nodes[id] as PrepNode} doc={store.get()} view={view} store={store} prep={prep} onToast={() => {}} />));
+const render = (id: string) => act(() => root.render(<Sheet node={store.get().nodes[id] as PrepNode} doc={store.get()} view={view} store={store} prep={prep} miniatures={miniatures} onOpenBoard={onOpenBoard} onToast={() => {}} />));
 const tabs = () => [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
 const tab = (label: string) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent?.startsWith(label))!;
 const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
@@ -54,8 +71,14 @@ beforeEach(async () => {
   store = new BoardStore(board());
   prep = PrepClient.create(simulatedPrepTransport(), "p1");
   prep.setDoc(store.get());
+  const readers = new TableReaders(async () => reader());
+  miniatures = new Miniatures({
+    readers, tables: async () => [manifest], read: async () => null, runProject: async () => ({ columns: ["a"], rows: [{ a: 1 }], rowCount: 1, truncated: false }),
+    draw: async (_doc, _rows, sizes) => sizes.map(() => document.createElement("canvas")), theme: () => "day",
+  });
+  await readers.sync([{ id: "b_reader", title: "Bodega · Cobertura", updatedAt: "2026-12-13T10:00:00Z", nodeCount: 1 }]);
   await tick(400);
-  for (const id of ["f", "w", "p", "q"]) setSheetView(id, { tab: "result", check: null });
+  for (const id of ["f", "w", "p", "q", "t"]) setSheetView(id, { tab: "result", check: null });
 });
 
 afterEach(() => {
@@ -129,6 +152,22 @@ describe("Sheet", () => {
     act(() => button("Quitar filtro")!.click());
     await tick(10);
     expect(host.querySelector(".pp-note")).toBeNull();
+  });
+
+  it("lists the boards that read a table with their pictures, and opens one", async () => {
+    render("t");
+    expect(host.querySelector(".pp-side")?.textContent).toBe("Ninguna pizarra la usa todavía.");
+    await act(() => miniatures.loadTables());
+    await tick(10);
+    expect(host.querySelector(".pp-side-title")?.textContent).toBe("La usa 1 pizarra");
+    const card = host.querySelector<HTMLButtonElement>("button.pp-board")!;
+    expect(card.getAttribute("aria-label")).toBe("Abrir Bodega · Cobertura");
+    expect(card.querySelector(".pp-chip")?.textContent).toBe("Ejemplo");
+    expect(card.querySelector("canvas.pp-pic")).not.toBeNull();
+    card.focus();
+    expect(document.activeElement).toBe(card);
+    act(() => card.click());
+    expect(onOpenBoard).toHaveBeenCalledWith("b_reader");
   });
 
   it("saves an edit of the code through the board and marks the step stale", async () => {

@@ -21,6 +21,7 @@ import { platformApiBase, PLATFORM_CONNECTION_ID } from "../platform/config";
 import { platformAnswer, resolvePath, shape } from "./simulatedPlatform";
 import { DEFAULT_TIMEOUT_S, MAX_PAGES, PROJECT_SCOPED } from "../board/document";
 import { seed } from "../live/seed";
+import { simulatedProjectQuery } from "../prep/simulated";
 import { VIEW_GENERATORS, VIEW_OPERATIONS, VIEW_SCHEMA, VIEW_TABLES } from "./simulatedViews";
 
 const SECRET_KEYS = ["password", "token", "value", "clientSecret", "privateKey", "passphrase"];
@@ -197,7 +198,7 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
     const target = s.organization ? `${platform}/api/v1/orgs/${s.organization}` : platform;
     return { id: PLATFORM_CONNECTION_ID, name: "ModularIoT", type: "MODULARIOT", isActive: true, target, updatedAt: new Date().toISOString(), credential: null, status: s.state === "signed_in" ? platformHealth.state : "missing_credential", health: { ...platformHealth }, origin: "local", session: s };
   };
-  /** The browser build has no data engine: the project connection is listed and its runs fail as without it. */
+  /** The browser build has no data engine: the project connection answers with invented rows from the tables the simulated runs published. */
   const projectConnection = (): Connection => ({ id: PROJECT_SCOPED, name: "Datos del proyecto", type: "PROJECT", isActive: true, target: "", updatedAt: new Date().toISOString(), credential: null, status: "untested", health: { state: "untested", useCount: 0 }, origin: "local" });
   const ENGINE_MISSING = "Falta el motor de datos. Instálalo desde una fuente de la pizarra para leer las tablas del proyecto.";
   const engineMissing = () => Object.assign(new Error(ENGINE_MISSING), { kind: "unsupported", stage: "config", code: "engine_missing" });
@@ -558,7 +559,12 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
       return SIM_SCHEMA;
     },
     async runQuery(connectionId, query, parameters, limit, options) {
-      if (connectionId === PROJECT_SCOPED) throw engineMissing();
+      if (connectionId === PROJECT_SCOPED) {
+        const all = simulatedProjectQuery(query.statement ?? "", 5000);
+        if (options?.liveKey) seed(options.liveKey, all);
+        const max = limit ?? 50;
+        return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+      }
       if (connectionId === PLATFORM_CONNECTION_ID) {
         const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
         if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);

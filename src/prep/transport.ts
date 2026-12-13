@@ -10,6 +10,7 @@ import type {
   Manifest,
   PrepError,
   PrepState,
+  PrepUsage,
   PrepUpdate,
   Recipe,
   RowsPage,
@@ -31,6 +32,7 @@ export interface PrepTransport {
   approve(project: string, board: string, node: string, codeHash: string): Promise<void>;
   capabilities(): Promise<Capability[]>;
   installCapability(name: CapabilityName): Promise<void>;
+  usage(): Promise<PrepUsage>;
   listen(fn: (u: PrepUpdate) => void): Promise<() => void>;
   listenProgress(fn: (p: CapabilityProgress) => void): Promise<() => void>;
 }
@@ -70,6 +72,7 @@ function nativeTransport(): PrepTransport {
     approve: (project, board, node, codeHash) => call("prep_approve", { project, board, node, codeHash }),
     capabilities: () => call("capability_status"),
     installCapability: (name) => call("capability_install", { name }),
+    usage: () => call("prep_usage"),
     listen: (fn) => on("prep-update", fn),
     listenProgress: (fn) => on("capability-progress", fn),
   };

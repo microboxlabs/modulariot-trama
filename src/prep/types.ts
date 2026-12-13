@@ -149,6 +149,15 @@ export interface Manifest {
   checks: (Check & { ok: boolean; failing: number })[];
 }
 
+/** The day's runs over the registered projects, as `prep_usage` totals them. */
+export interface PrepUsage {
+  runs: number;
+  seconds: number;
+  rowsRead: number;
+  bytesRead: number;
+  bytesStored: number;
+}
+
 export type CapabilityName = "engine" | "python";
 
 export interface Capability {

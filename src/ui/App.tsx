@@ -1,5 +1,5 @@
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { emptyBoard, isActiveBoard, isQueryNode, newId, type BoardDoc, type BoardSummary } from "../board/document";
+import { emptyBoard, isActiveBoard, isQueryNode, newId, PROJECT_SCOPED, timeoutOf, type BoardDoc, type BoardSummary } from "../board/document";
 import { BoardStore } from "../board/store";
 import { can, keyAction, type BoardMode } from "../board/access";
 import { addRefs, describeRef, liveRefs, MAX_ATTACHED, type NodeRef, type RefInfo } from "../board/attach";
@@ -65,11 +65,15 @@ import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { LiveClient } from "../live/client";
 import { createTransport } from "../live/transport";
 import { PrepClient } from "../prep/client";
+import { Miniatures } from "../prep/miniatures";
+import { THEME_EVENT } from "../theme";
+import { TableReaders } from "../prep/readers";
+import { drawMiniatures } from "../export/miniature";
 import { createPrepTransport } from "../prep/transport";
 import { RunPill } from "./prep/RunPill";
 import { openSheet } from "./prep/sheetState";
 import { localServer } from "../dashboard/server";
-import { emptyQuery, resolveLegacy } from "../board/query";
+import { emptyQuery, queryBody, resolveLegacy, valuesOf } from "../board/query";
 import { kindOfConnection, operationsOf, rememberConnection, startConnection } from "./live/catalog";
 import { RemapDialog } from "./live/RemapDialog";
 import { ViewDialog } from "./live/ViewDialog";
@@ -88,6 +92,8 @@ import { SEEN_VERSION, shouldShowAfterUpdate } from "../releases/notes";
 import { connectionKind, setTelemetrySession, telemetry } from "../telemetry/telemetry";
 
 const noSubscribe = () => () => {};
+/** Rows a miniature reads from a query on the project data: the most one run returns. */
+const PROJECT_ROWS = 500;
 const updater = new Updater(desktopBackend());
 let checkedAtStart = false;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -359,6 +365,8 @@ function Workspace({
   );
   const reportSessionError = (e: unknown) => setToast(e instanceof Error ? e.message : String(e));
   const desktop = useMemo(isDesktop, []);
+  const prep = useMemo(() => PrepClient.create(createPrepTransport(desktop), project.id), [desktop, project.id]);
+  useEffect(() => () => prep.dispose(), [prep]);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [boardPreview, setBoardPreview] = useState<BoardPreviewTarget | null>(null);
   const [favorites, setFavorites] = useState<string[]>(() => {
@@ -550,11 +558,11 @@ function Workspace({
         user: account,
         appVersion: __APP_VERSION__,
         platform: platformOf(navigator.userAgent),
-        collect: (since) => collectUsage(projectsRef.current, sharing, since),
+        collect: (since) => collectUsage(projectsRef.current, sharing, () => prep.usage(), since),
       });
     }, 15_000);
     return () => clearTimeout(id);
-  }, [platform, account, activeOrganization, sharing]);
+  }, [platform, account, activeOrganization, sharing, prep]);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [sharingOpen, setSharingOpen] = useState(false);
   const [exporting, setExporting] = useState<ExportScope | null>(null);
@@ -680,13 +688,39 @@ function Workspace({
     localServer().setPlatformSession(session).then(() => live.reloadConnections(), (e: unknown) => console.error("platform session", e));
   }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
-  const prep = useMemo(() => PrepClient.create(createPrepTransport(desktop), project.id), [desktop, project.id]);
-  useEffect(() => () => prep.dispose(), [prep]);
   useEffect(() => prep.setDoc(doc), [prep, doc]);
+  const tableReaders = useMemo(() => new TableReaders((id) => storage.load(id)), [storage]);
+  useEffect(() => void tableReaders.sync(boards), [tableReaders, boards]);
+  const miniatures = useMemo(
+    () =>
+      new Miniatures({
+        readers: tableReaders,
+        tables: () => prep.tables(),
+        read: (q) => live.read(q),
+        runProject: (q) => localServer().runQuery(PROJECT_SCOPED, queryBody(q), valuesOf(q), PROJECT_ROWS, { timeoutSeconds: timeoutOf(q) }),
+        draw: (board, rows, sizes) => drawMiniatures(board, rows, sizes, assets),
+        theme: () => document.documentElement.dataset.theme ?? "day",
+      }),
+    [tableReaders, prep, live, assets],
+  );
+  useEffect(() => {
+    const tables = () => void miniatures.loadTables().catch((e: unknown) => console.error("prep tables", e));
+    const theme = () => miniatures.themeChanged();
+    tables();
+    const off = prep.onRunDone((board) => void miniatures.published(board).catch((e: unknown) => console.error("prep tables", e)));
+    window.addEventListener("focus", tables);
+    window.addEventListener(THEME_EVENT, theme);
+    return () => {
+      off();
+      window.removeEventListener("focus", tables);
+      window.removeEventListener(THEME_EVENT, theme);
+      miniatures.dispose();
+    };
+  }, [miniatures, prep]);
   const planUsage = useCallback(async () => {
-    const { boards, extras, viewKinds } = await collectUsage(projectsRef.current, sharing, null);
+    const { boards, extras, viewKinds } = await collectUsage(projectsRef.current, sharing, () => prep.usage(), null);
     return usageCounters(boards, extras, viewKinds);
-  }, [sharing]);
+  }, [sharing, prep]);
   const planScreen = useMemo(
     () => ({ plan, stale: planState.stale, organization: activeOrganization, usage: planUsage, api: plans }),
     [plan, planState.stale, activeOrganization, planUsage, plans],
@@ -1383,7 +1417,7 @@ function Workspace({
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} prep={prep} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} />}
+        {store && <BoardCanvas store={store} live={live} prep={prep} miniatures={miniatures} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} onOpenBoard={open} />}
 
         <div className="title-bar">
           <div className="title">

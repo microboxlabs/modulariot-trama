@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyBoard } from "../board/document";
 import { prepNode } from "../board/prep";
 import { deriveRecipe } from "./recipe";
-import { FILE_ROWS, LEFT_OUT, NODE_MS, simulatedPrepTransport } from "./simulated";
+import { FILE_ROWS, LEFT_OUT, NODE_MS, simulatedPrepTransport, simulatedProjectQuery } from "./simulated";
 import type { PrepUpdate } from "./types";
 
 function recipe() {
@@ -20,6 +20,19 @@ function recipe() {
 describe("simulated prep transport", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it("answers project queries on the tables it published, with their quality, and counts the day's runs", async () => {
+    const t = simulatedPrepTransport();
+    const r = recipe();
+    expect(() => simulatedProjectQuery("select * from consumo_otro", 10)).toThrow(/no published table/);
+    await t.run("p1", r, {});
+    await vi.advanceTimersByTimeAsync(NODE_MS * 3);
+    const all = simulatedProjectQuery("select sku, sum(kilos) as total from consumo group by sku", 10);
+    expect(all).toMatchObject({ columns: ["sku", "total"], rowCount: 24, truncated: true, quality: "example" });
+    expect(all.rows[0]).toEqual({ sku: "Harina", total: expect.any(Number) });
+    expect(simulatedProjectQuery("select * from consumo", 1).columns).toEqual(["sku", "kilos"]);
+    expect(await t.usage()).toMatchObject({ runs: 1, rowsRead: 3, bytesStored: 3 * 46 });
+  });
 
   it("waits for a file, runs over a few seconds and invents row counts from the recipe", async () => {
     const t = simulatedPrepTransport();

@@ -85,8 +85,21 @@ describe("prep node painter", () => {
     const sample = look(table, done({ quality: "sample", rowsOut: 1384, columns: read, at: "2026-12-10T13:51:00Z" }));
     expect(drawn(sample)).toContain("Muestra");
     expect(drawn(sample)).toContain("Ninguna pizarra la usa todavía.");
-    expect(drawn({ ...sample, readers: ["Retornos"] })).toContain("La usa 1 pizarra");
-    expect(drawn({ ...sample, readers: ["Retornos", "Stock"] })).toContain("La usan 2 pizarras");
+    const board = (id: string) => ({ id, title: id, picture: null, quality: undefined });
+    expect(drawn({ ...sample, readers: [board("Retornos")] })).toContain("La usa 1 pizarra");
+    expect(drawn({ ...sample, readers: ["a", "b", "c", "d"].map(board) })).toContain("La usan 4 | pizarras");
+  });
+
+  it("opens the board of a clicked miniature, at most three of them", () => {
+    const readers = ["a", "b", "c", "d"].map((id) => ({ id, title: id, picture: null, quality: undefined }));
+    const l = look(table, done({ rowsOut: 10 }), { readers });
+    const y = table.h - 12 - 20;
+    expect(prepHit(l, { x: 14 + 32, y })).toEqual({ board: "a" });
+    expect(prepHit(l, { x: 14 + 140 + 32, y })).toEqual({ board: "c" });
+    expect(prepHit(l, { x: 14 + 210 + 32, y })).toBeNull();
+    expect(prepHit(l, { x: 14 + 66, y })).toBeNull();
+    expect(prepHit({ ...l, k: 0.4 }, { x: 14 + 32, y })).toBeNull();
+    expect(prepHit({ ...l, expanded: true }, { x: 14 + 32, y })).toBeNull();
   });
 
   it("switches its level of detail with the zoom", () => {

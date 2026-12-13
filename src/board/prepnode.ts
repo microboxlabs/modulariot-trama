@@ -1,5 +1,6 @@
 // Painters of the three prep nodes (Fuente, Paso, Tabla): card content at three levels of detail.
 import type { NodeState } from "../prep/types";
+import type { ReaderLook } from "../prep/miniatures";
 import { THEME } from "../theme";
 import { withAlpha } from "./kinds/color";
 import { fit, font } from "./kinds/draw";
@@ -42,8 +43,8 @@ export interface PrepLook {
   connection?: { name: string; logo: CanvasImageSource | null } | null;
   /** The data engine is missing; `progress` in [0, 1] while it downloads. */
   engine?: { bytes: number; progress: number | null };
-  /** Titles of the boards that read a table. */
-  readers?: string[];
+  /** The boards that read a table, with their pictures. */
+  readers?: ReaderLook[];
 }
 
 export type GlyphName = "sheet" | "file" | "database" | "table" | StepSpec["technique"];
@@ -130,11 +131,22 @@ export function showsEngine(l: Pick<PrepLook, "node" | "state" | "engine">): boo
 
 export const DOWNLOAD_BUTTON = { x: 14, y: 76, w: 86, h: 20 };
 
-/** What a click at `p` (node coordinates) on a folded node at near zoom asks for. */
-export function prepHit(l: Pick<PrepLook, "node" | "state" | "engine" | "k" | "expanded">, p: { x: number; y: number }): "download" | null {
-  if (l.expanded || prepLevel(l.k) !== "near" || !showsEngine(l) || l.engine?.progress != null) return null;
-  const b = DOWNLOAD_BUTTON;
-  return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h ? "download" : null;
+const inside = (p: { x: number; y: number }, b: { x: number; y: number; w: number; h: number }) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+
+/** The boxes of a table card's miniatures, in node coordinates. */
+export function miniatureBoxes(l: Pick<PrepLook, "h" | "readers">): { x: number; y: number; w: number; h: number }[] {
+  return (l.readers ?? []).slice(0, MAX_MINIATURES).map((_, i) => ({ x: 14 + i * 70, y: l.h - 12 - 40, w: 64, h: 40 }));
+}
+
+/** What a click at `p` (node coordinates) on a folded node at near zoom asks for: the engine download, or the board of a miniature. */
+export function prepHit(l: Pick<PrepLook, "node" | "state" | "engine" | "k" | "expanded" | "h" | "readers">, p: { x: number; y: number }): "download" | { board: string } | null {
+  if (l.expanded || prepLevel(l.k) !== "near") return null;
+  if (l.node.kind === "table") {
+    const i = miniatureBoxes(l).findIndex((b) => inside(p, b));
+    return i < 0 ? null : { board: l.readers![i].id };
+  }
+  if (!showsEngine(l) || l.engine?.progress != null) return null;
+  return inside(p, DOWNLOAD_BUTTON) ? "download" : null;
 }
 
 /** A source a dropped file loads into, ringed while a data file is dragged: one waiting for a file or holding example rows. */
@@ -498,19 +510,36 @@ export function tableMeta(l: PrepLook, spec: TableSpec | null): { text: string; 
 
 export const readersText = (n: number) => (n === 1 ? "La usa 1 pizarra" : `La usan ${num(n)} pizarras`);
 
-/** A neutral stand-in for a board's picture. */
-function miniature(ctx: CanvasRenderingContext2D, x: number, y: number, px: number) {
+export const MAX_MINIATURES = 3;
+
+/** The 3-unit hatched rule along the top of a picture whose rows are not the complete data. */
+export function qualityRule(ctx: CanvasRenderingContext2D, x: number, y: number, w: number) {
+  ctx.fillStyle = hatch(ctx);
+  ctx.fillRect(x, y, w, 3);
+}
+
+/** A reader board's picture, or a neutral stand-in until it is drawn. */
+function miniature(ctx: CanvasRenderingContext2D, r: ReaderLook, b: { x: number; y: number; w: number; h: number }, px: number) {
+  ctx.save();
   ctx.beginPath();
-  ctx.roundRect(x, y, 64, 40, 6);
+  ctx.roundRect(b.x, b.y, b.w, b.h, 6);
   ctx.fillStyle = THEME.canvas;
   ctx.fill();
+  ctx.clip();
+  if (r.picture) ctx.drawImage(r.picture, b.x, b.y, b.w, b.h);
+  else {
+    ctx.fillStyle = withAlpha(THEME.ink, 0.08);
+    ctx.fillRect(b.x + 6, b.y + 6, 26, 12);
+    ctx.fillRect(b.x + 36, b.y + 6, 22, 12);
+    ctx.fillRect(b.x + 6, b.y + 22, 52, 12);
+  }
+  if (r.quality) qualityRule(ctx, b.x, b.y, b.w);
+  ctx.restore();
+  ctx.beginPath();
+  ctx.roundRect(b.x, b.y, b.w, b.h, 6);
   ctx.strokeStyle = THEME.line;
   ctx.lineWidth = Math.max(px, 1);
   ctx.stroke();
-  ctx.fillStyle = withAlpha(THEME.ink, 0.08);
-  ctx.fillRect(x + 6, y + 6, 26, 12);
-  ctx.fillRect(x + 36, y + 6, 22, 12);
-  ctx.fillRect(x + 6, y + 22, 52, 12);
 }
 
 function drawTable(ctx: CanvasRenderingContext2D, l: PrepLook) {
@@ -530,12 +559,15 @@ function drawTable(ctx: CanvasRenderingContext2D, l: PrepLook) {
     ctx.fillText(fit(ctx, "Ninguna pizarra la usa todavía.", l.w - 28), 14, l.h - 19);
     return;
   }
-  const y = l.h - 12 - 40;
-  const shown = readers.slice(0, 3);
-  shown.forEach((_, i) => miniature(ctx, 14 + i * 70, y, l.px));
-  const x = 14 + shown.length * 70 - 2;
+  const boxes = miniatureBoxes(l);
+  boxes.forEach((b, i) => miniature(ctx, readers[i], b, l.px));
+  const last = boxes.at(-1)!;
+  const x = last.x + last.w + 10;
+  ctx.font = font(11, 500);
   ctx.fillStyle = THEME.muted;
-  ctx.fillText(fit(ctx, readersText(readers.length), l.w - 14 - x), x, y + 20);
+  ctx.textBaseline = "middle";
+  const lines = wrapLines(ctx, readersText(readers.length), l.w - 14 - x, 2);
+  lines.forEach((t, i) => ctx.fillText(t, x, last.y + last.h / 2 + (i - (lines.length - 1) / 2) * 14));
 }
 
 // ---------- levels ----------
