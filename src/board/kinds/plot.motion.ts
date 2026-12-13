@@ -5,11 +5,12 @@ import type { Frame } from "./types";
 type Nums = Record<string, number>;
 type Line = Extract<Shape, { kind: "path" | "area" }>;
 
-/** Bars grow from and shrink to zero, so the segments of a stack stay joined; the other shapes fade where they are. */
-const flat = (v: Nums): Nums => ("v1" in v ? { ...v, v0: 0, v1: 0 } : v);
+/** A bar of a new category grows from zero with the rest of its stack; one added to a category that was there grows from its own base. */
+const enter = (v: Nums): Nums => ("v1" in v ? { ...v, v0: v.known ? v.v0 : 0, v1: v.known ? v.v0 : 0 } : v);
+const exit = (v: Nums): Nums => ("v1" in v ? { ...v, v0: 0, v1: 0 } : v);
 
-function valuesOf(sh: Shape): Nums {
-  if (sh.kind === "rect") return { a0: sh.a0, a1: sh.a1, v0: sh.v0, v1: sh.v1 };
+function valuesOf(sh: Shape, known: boolean): Nums {
+  if (sh.kind === "rect") return { a0: sh.a0, a1: sh.a1, v0: sh.v0, v1: sh.v1, known: Number(known) };
   if (sh.kind === "dot") return { x: sh.x, y: sh.y, size: sh.size };
   if (sh.kind === "tick" || sh.kind === "text") return { x: sh.x, y: sh.y };
   return {};
@@ -21,7 +22,7 @@ function nameOf(sh: Shape): string {
       return `r|${sh.tip.title}|${sh.color}`;
     case "dot":
     case "tick":
-      return `d|${sh.x}|${sh.y}|${sh.color}`;
+      return `d|${sh.color}`;
     case "text":
       return `t|${sh.text}`;
     case "rule":
@@ -35,19 +36,24 @@ function nameOf(sh: Shape): string {
 const heights = (sh: Line): Map<number, number[]> => new Map(sh.points.map((p) => [p[0], p.slice(1)]));
 
 /**
- * The shapes of a plot between two readings. A shape keeps its identity by
- * mark, name and series: bars and labels move, lines and areas move at the
- * positions both readings have, everything else fades in or out.
+ * The shapes of a plot between two readings. Bars keep their identity by
+ * category and series, dots and ticks by series and row order, texts by their
+ * text; lines and areas move at the positions both readings have.
  */
 export class Motion {
-  private readonly marks = new Marks<Nums>({ enter: flat, exit: flat });
+  private readonly marks = new Marks<Nums>({ enter, exit });
   private shapes = new Map<string, Shape>();
   private lines = new Map<string, { from: Map<number, number[]>; since: number }>();
+  private cats = new Set<string>();
   private leaving = true;
 
-  /** `leaving` false drops the shapes that left at once: on an axis of categories their position now belongs to another one. */
-  set(layers: readonly Shape[][], t: number, leaving = true) {
-    this.leaving = leaving;
+  /**
+   * `leaving` false drops the shapes that left at once: on an axis of categories their position now belongs to another one.
+   * `lines` false redraws lines and areas without moving them, for when a position no longer means the same category.
+   */
+  set(layers: readonly Shape[][], t: number, o: { leaving: boolean; lines: boolean } = { leaving: true, lines: true }) {
+    this.leaving = o.leaving;
+    const cats = new Set<string>();
     const next = new Map<string, Shape>();
     const lines = new Map<string, { from: Map<number, number[]>; since: number }>();
     const targets: [string, Nums][] = [];
@@ -55,13 +61,19 @@ export class Motion {
       for (const sh of layer) {
         const name = `${i}|${nameOf(sh)}`;
         let key = name;
-        for (let n = 2; next.has(key); n++) key = `${name}|${n}`;
+        let n = 1;
+        while (next.has(key)) key = `${name}|${++n}`;
         next.set(key, sh);
-        targets.push([key, valuesOf(sh)]);
+        const cat = sh.kind === "rect" ? `${i}|${sh.tip.title}` : null;
+        if (cat) cats.add(cat);
+        targets.push([key, valuesOf(sh, cat !== null && this.cats.has(cat))]);
         const old = this.shapes.get(key);
-        if ((sh.kind === "path" || sh.kind === "area") && old?.kind === sh.kind && Number.isFinite(t)) lines.set(key, { from: heights(old), since: t });
+        if (o.lines && (sh.kind === "path" || sh.kind === "area") && old?.kind === sh.kind && Number.isFinite(t)) {
+          lines.set(key, { from: heights(this.lineAt(key, old, { t, reduced: false })), since: t });
+        }
       }
     });
+    this.cats = cats;
     this.marks.set(targets, t);
     for (const mk of this.marks.all()) if (!next.has(mk.key)) next.set(mk.key, this.shapes.get(mk.key)!);
     this.shapes = next;

@@ -254,11 +254,12 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   ctx.rect(g.box.x - 2, g.box.y - 2, g.box.w + 4, g.box.h + 4);
   ctx.clip();
   const moving = m.motion.step(f);
+  const dim = ctx.globalAlpha;
   for (const { shape, alpha } of m.motion.drawn(f)) {
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = dim * alpha;
     drawShape(ctx, m, shape, g, f);
   }
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = dim;
   if (hover) drawHover(ctx, m, hover, g, f);
   ctx.restore();
   if (level !== "far") drawAround(ctx, m, s, g, f, top);
