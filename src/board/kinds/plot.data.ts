@@ -1,4 +1,4 @@
-import { bin, extent, greatest, min, quantileSorted } from "d3-array";
+import { bin, extent, greatest, min, pairs, quantileSorted } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
@@ -36,8 +36,11 @@ export type Shape =
   | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: (TipData | null)[]; color: string | null }
   /** `dot`: size of a dot at the same position, which the text is drawn above; null without one. */
   | { kind: "text"; x: number; y: number; text: string; dot: number | null }
-  /** Quartiles of the rows of a category: the box from `q1` to `q3`, the whiskers out to `lo` and `hi`. */
-  | { kind: "box"; horizontal: boolean; a0: number; a1: number; lo: number; q1: number; mid: number; q3: number; hi: number; color: string | null; tip: TipData }
+  /**
+   * Quartiles of the rows of a category: the box from `q1` to `q3`, the whiskers out to `lo` and `hi`.
+   * With `tone` it is a candle: the box goes from the open to the close and takes the colour of its direction.
+   */
+  | { kind: "box"; horizontal: boolean; a0: number; a1: number; lo: number; q1: number; mid: number; q3: number; hi: number; color: string | null; tone?: "up" | "down"; tip: TipData }
   | { kind: "arrow"; x: number; y: number; x2: number; y2: number; color: string | null; tip: TipData }
   | { kind: "rule"; x: number | null; y: number | null; label: string };
 
@@ -110,6 +113,8 @@ function usesOf(m: MarkSpec): { x: Use[]; y: Use[] } {
     }
     case "arrow":
       return { x: [use(m.x), use(m.x2)], y: [use(m.y), use(m.y2)] };
+    case "candle":
+      return { x: [use(m.x)], y: [m.open, m.close, m.high, m.low].map((c) => use(c)) };
     default:
       return { x: [use(m.x)], y: [use(m.y)] };
   }
@@ -212,7 +217,7 @@ interface Ctx {
 }
 
 /** The series name of each row of a mark, with the small ones folded into "Otros", biggest first. */
-function seriesOf(c: Ctx, m: Exclude<MarkSpec, { type: "rule" | "text" }>, weight: (row: Row) => number) {
+function seriesOf(c: Ctx, m: Exclude<MarkSpec, { type: "rule" | "text" | "candle" }>, weight: (row: Row) => number) {
   if (!m.series) {
     const name = c.solo(m);
     return { keys: [name], nameOf: () => name };
@@ -453,6 +458,26 @@ function boxLayer(c: Ctx, m: MarkOf<"box">): { shapes: Shape[]; phrase: string }
   return { shapes: [...boxes, ...capped(c, far, MAX_POINTS, "puntos")], phrase: `cajas de ${valueCol} por ${catCol} (${cats} categorías${series})` };
 }
 
+/** Share of the gap between two periods a candle is wide. */
+const CANDLE = 0.64;
+
+function candleLayer(c: Ctx, m: MarkOf<"candle">): { shapes: Shape[]; phrase: string } {
+  const read = (row: Row) => [c.x.pos(row[m.x]), ...[m.open, m.close, m.high, m.low].map((col) => toNumber(row[col]))];
+  const rows = c.rows.flatMap((row) => {
+    const values = read(row);
+    return values.includes(null) ? [] : [{ row, values: values as number[] }];
+  });
+  const places = [...new Set(rows.map((r) => r.values[0]))].sort((a, b) => a - b);
+  const half = ((min(pairs(places), ([a, b]) => b - a) ?? 1) * CANDLE) / 2;
+  const shapes = rows.map(({ row, values: [x, open, close, high, low] }): Shape => {
+    const lines = ([["Apertura", m.open], ["Cierre", m.close], ["Máximo", m.high], ["Mínimo", m.low]] as const).map(([label, col]) => ({ label, value: c.y.text(row[col]) }));
+    const tone = close >= open ? "up" : "down";
+    return { kind: "box", horizontal: false, a0: x - half, a1: x + half, lo: low, q1: Math.min(open, close), mid: close, q3: Math.max(open, close), hi: high, color: null, tone, tip: { title: c.x.text(row[m.x]), lines } };
+  });
+  const ups = shapes.filter((sh) => sh.kind === "box" && sh.tone === "up").length;
+  return { shapes, phrase: `velas de ${m.close} según ${m.x} (${num(shapes.length)} períodos, ${num(ups)} cierran al alza)` };
+}
+
 function arrowLayer(c: Ctx, m: MarkOf<"arrow">): { shapes: Shape[]; phrase: string } {
   const { nameOf } = seriesOf(c, m, () => 1);
   const all: Shape[] = [];
@@ -500,6 +525,8 @@ function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string } {
       return boxLayer(c, m);
     case "arrow":
       return arrowLayer(c, m);
+    case "candle":
+      return candleLayer(c, m);
     case "rule": {
       const name = m.label ? ` («${m.label}»)` : "";
       return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${sig((m.x ?? m.y)!)}${name}` };
@@ -643,10 +670,18 @@ function domainOf(scale: Scale, reach: Reach): [number, number] {
 const valueColumn = (m: MarkSpec, yBand: boolean): string => {
   if (m.type === "rule" || m.type === "text") return MARK_LABEL[m.type];
   if (m.type === "bins") return m.x;
+  if (m.type === "candle") return m.close;
   return yBand ? m.x : m.y;
 };
 
-const coloured = (m: MarkSpec) => m.type !== "rule" && m.type !== "text";
+/** Every column a mark reads; null where it takes none. */
+function columnsOf(m: Exclude<MarkSpec, { type: "rule" }>): (string | null)[] {
+  const { type: _, ...fields } = m;
+  const named = ["x", "y", "x2", "y2", "series", "size", "text", "open", "close", "high", "low"];
+  return Object.entries(fields).flatMap(([k, v]) => (named.includes(k) && (typeof v === "string" || v === null) ? [v] : []));
+}
+
+const coloured = (m: MarkSpec) => m.type !== "rule" && m.type !== "text" && m.type !== "candle";
 
 function colourNames(layers: Shape[][]): string[] {
   const names = new Set<string>();
@@ -716,7 +751,7 @@ function logAxes(layers: Shape[][], x: Scale, y: Scale) {
 const scrolls = (m: PlotModel, x: Scale, y: Scale, t: number) => x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t);
 
 export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
-  const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : [m.x, "y" in m ? m.y : null, "series" in m ? m.series : null, "size" in m ? m.size : null, "text" in m ? m.text : null]));
+  const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : columnsOf(m)));
   const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
   if (missing) return emptyPlot({ missing });
   const uses = s.marks.map(usesOf);

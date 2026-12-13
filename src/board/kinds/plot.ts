@@ -123,12 +123,16 @@ function drawBox(ctx: CanvasRenderingContext2D, color: string, sh: BoxShape, g: 
   line(at(centre, sh.lo), at(centre, sh.q1));
   line(at(centre, sh.q3), at(centre, sh.hi));
   const r = rectOf({ ...sh, v0: sh.q1, v1: sh.q3 }, g);
-  ctx.fillStyle = withAlpha(color, 0.3);
+  ctx.fillStyle = withAlpha(color, sh.tone ? 0.85 : 0.3);
   ctx.fillRect(r.x, r.y, r.w, r.h);
   ctx.strokeRect(r.x, r.y, r.w, r.h);
+  if (sh.tone) return;
   ctx.lineWidth = 2.5 * Math.max(1, f.px);
   line(at(sh.a0, sh.mid), at(sh.a1, sh.mid));
 }
+
+const TONE = { up: () => THEME.ok, down: () => THEME.danger };
+const boxColor = (m: PlotModel, sh: BoxShape) => (sh.tone ? TONE[sh.tone]() : colorOf(m, sh.color));
 
 const HEAD = 7;
 
@@ -151,7 +155,7 @@ function drawArrow(ctx: CanvasRenderingContext2D, color: string, sh: Arrow, g: G
 }
 
 function drawShape(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Shape, g: Geometry, f: Frame) {
-  if (sh.kind === "box") return drawBox(ctx, colorOf(m, sh.color), sh, g, f);
+  if (sh.kind === "box") return drawBox(ctx, boxColor(m, sh), sh, g, f);
   if (sh.kind === "arrow") return drawArrow(ctx, colorOf(m, sh.color), sh, g, f);
   drawBasic(ctx, m, sh, g, f);
 }

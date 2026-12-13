@@ -5,6 +5,8 @@ import type { ColumnProfile } from "../../live/data";
 type Type = MarkSpec["type"];
 const TYPES = Object.keys(MARK_LABEL) as Type[];
 
+const CANDLE = { open: "Apertura", close: "Cierre", high: "Máximo", low: "Mínimo" };
+
 function fresh(type: Type, x: string, y: string, series: string | null): MarkSpec {
   switch (type) {
     case "bar":
@@ -24,6 +26,8 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
       return { type, x, y, series, orientation: "vertical" };
     case "arrow":
       return { type, x, y, x2: x, y2: y, series };
+    case "candle":
+      return { type, x, open: y, close: y, high: y, low: y };
     case "rule":
       return { type, x: null, y: 0, label: "" };
   }
@@ -84,7 +88,10 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
             ) : (
               <>
                 <ColumnSelect label="Eje horizontal" value={m.x} columns={columns} onChange={(v) => v && set(i, { ...m, x: v })} />
-                {m.type === "bins" ? (
+                {m.type === "candle" && (["open", "close"] as const).map((k) => (
+                  <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
+                ))}
+                {m.type === "candle" ? null : m.type === "bins" ? (
                   <select aria-label="Tramos" value={m.count} onChange={(e) => set(i, { ...m, count: e.target.value as typeof m.count })}>
                     <option value="auto">Automáticos</option>
                     <option value="10">Cerca de 10</option>
@@ -94,7 +101,7 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                 ) : (
                   <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
                 )}
-                {m.type === "text" ? (
+                {m.type === "candle" ? null : m.type === "text" ? (
                   <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />
                 ) : (
                   <ColumnSelect label="Series (color)" value={m.series} columns={columns} none="Sin series" onChange={(v) => set(i, { ...m, series: v })} />
@@ -103,6 +110,13 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
             )}
             <button type="button" className="rule-remove" aria-label={`Quitar ${MARK_LABEL[m.type].toLowerCase()}`} onClick={() => remove(i)}>×</button>
           </div>
+          {m.type === "candle" && (
+            <div className="rule plot-mark">
+              {(["high", "low"] as const).map((k) => (
+                <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
+              ))}
+            </div>
+          )}
           {m.type === "arrow" && (
             <div className="rule plot-mark">
               <ColumnSelect label="Hasta, eje horizontal" value={m.x2} columns={columns} onChange={(v) => v && set(i, { ...m, x2: v })} />

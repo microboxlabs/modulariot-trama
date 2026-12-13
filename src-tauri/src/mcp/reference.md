@@ -217,6 +217,7 @@ Use `plot` when the question needs marks the other kinds do not combine. For one
 | `text` | the text of a column at a position | `x`*, `y`*, `text`* |
 | `box` | how the rows of each category spread: a box from the first to the third quartile with a line at the median, whiskers to the furthest row within 1.5 boxes, and a point per row beyond | `x`*, `y`* (the category and the number, as in `bar`; `orientation`), `series` (boxes side by side) |
 | `arrow` | one arrow per row from a point to another: a change between two moments, a movement | `x`*, `y`* (start), `x2`*, `y2`* (end), `series` |
+| `candle` | one candle per period of a price or a balance: the body from the open to the close, green when it closed higher and red when lower, with a line from the low to the high | `x`* (the period: a date, a timestamp or a name), `open`*, `close`*, `high`*, `low`* (number columns the query gives per period) |
 | `rule` | a reference line across the plot at a constant | `x` or `y` (a number, one of them), `label` |
 
 The marks share the two axes. An axis is of categories when a bar has its categories there or a column on it holds text; of time when its columns hold dates or timestamps; of numbers otherwise. Dates under bars become categories named by their period. Marks that put dates and numbers on the same axis are refused in the view. Aggregate, filter and window in the query; the plot only sums the rows of a bar and counts the rows of a range. A mark without `series` takes one colour and, with several marks, the legend names it by its value column.

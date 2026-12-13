@@ -21,6 +21,7 @@ const text = z.strictObject({ type: z.literal("text"), x: column, y: column, tex
 const orientation = z.enum(["vertical", "horizontal"]).default("vertical");
 const box = z.strictObject({ type: z.literal("box"), x: column, y: column, series, orientation });
 const arrow = z.strictObject({ type: z.literal("arrow"), x: column, y: column, x2: column, y2: column, series });
+const candle = z.strictObject({ type: z.literal("candle"), x: column, open: column, close: column, high: column, low: column });
 const rule = z.strictObject({
   type: z.literal("rule"),
   x: z.number().nullable().default(null),
@@ -28,7 +29,7 @@ const rule = z.strictObject({
   label: z.string().trim().max(40).default(""),
 });
 
-const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, box, arrow, rule]);
+const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, box, arrow, candle, rule]);
 
 export const MAX_MARKS = 8;
 
@@ -62,5 +63,6 @@ export const MARK_LABEL: Record<MarkSpec["type"], string> = {
   text: "Texto",
   box: "Cajas",
   arrow: "Flechas",
+  candle: "Velas",
   rule: "Regla",
 };

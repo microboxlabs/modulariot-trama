@@ -308,6 +308,21 @@ describe("plot update", () => {
     expect(plot.schema.safeParse({ marks: [{ type: "arrow", x: "a", y: "b" }] }).success).toBe(false);
   });
 
+  it("draws a candle per period from its open, close, high and low", () => {
+    const day = (d: number) => `2026-12-0${d}`;
+    const rows = [{ d: day(1), o: 10, c: 14, h: 15, l: 9 }, { d: day(2), o: 14, c: 11, h: 16, l: 10 }];
+    const spec = sp([{ type: "candle", x: "d", open: "o", close: "c", high: "h", low: "l" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    expect(m.x.type).toBe("time");
+    expect(m.layers[0]).toMatchObject([{ kind: "box", tone: "up", lo: 9, q1: 10, q3: 14, hi: 15 }, { kind: "box", tone: "down", lo: 10, q1: 11, q3: 14, hi: 16 }]);
+    const [first] = m.layers[0];
+    expect(first.kind === "box" && first.a1 - first.a0).toBeCloseTo(86_400_000 * 0.64);
+    expect(m.legend).toEqual([]);
+    expect(plot.summary(m, spec)).toContain("velas de c según d (2 períodos, 1 cierran al alza)");
+    expect(plot.update(null, reading(rows, ["d", "o", "c", "h"]), spec, 0).missing).toBe("l");
+    plot.draw(fakeCtx(), m, spec, frame);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);
