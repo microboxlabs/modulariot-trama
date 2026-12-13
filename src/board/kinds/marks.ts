@@ -159,24 +159,33 @@ export class Glide {
     this.hi = this.thi = hi;
   }
 
-  /** New target; the first one is taken at once when `snap`. */
-  to(lo: number, hi: number, snap = false) {
+  private left = 0;
+
+  /** New target; the first one is taken at once when `snap`. With `seconds` it gets there at constant speed in that time. */
+  to(lo: number, hi: number, snap = false, seconds = 0) {
     this.tlo = lo;
     this.thi = hi;
+    this.left = snap ? 0 : seconds;
     if (snap) {
       this.lo = lo;
       this.hi = hi;
     }
   }
 
-  step(f: Pick<Frame, "dt" | "reduced">, rate = 6): boolean {
+  private seen: number | null = null;
+
+  /** A timed move counts the seconds since the last step when the frame has `t`: the board caps `dt`. */
+  step(f: Pick<Frame, "dt" | "reduced"> & { t?: number }, rate = 6): boolean {
+    const dt = f.t !== undefined && this.seen !== null ? f.t - this.seen : f.dt;
+    this.seen = f.t ?? null;
     const eps = Math.abs(this.thi - this.tlo) * 0.0005 || 1e-9;
     if (f.reduced || (Math.abs(this.lo - this.tlo) < eps && Math.abs(this.hi - this.thi) < eps)) {
       this.lo = this.tlo;
       this.hi = this.thi;
       return false;
     }
-    const k = 1 - Math.exp(-rate * f.dt);
+    const k = this.left > 0 ? Math.min(1, dt / this.left) : 1 - Math.exp(-rate * f.dt);
+    this.left = Math.max(0, this.left - dt);
     this.lo += (this.tlo - this.lo) * k;
     this.hi += (this.thi - this.hi) * k;
     return true;

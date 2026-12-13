@@ -175,6 +175,49 @@ describe("plot update", () => {
     expect(yAt(c, 10.1)).toBe(5);
   });
 
+  it("moves a line whose positions shifted from the height the last reading had there", () => {
+    const spec = sp([{ type: "line", x: "x", y: "v" }]);
+    const m = plot.update(null, reading([{ x: 0, v: 0 }, { x: 2, v: 20 }]), spec, 0);
+    plot.update(m, reading([{ x: 1, v: 50 }, { x: 3, v: 7 }]), spec, 10);
+    const ys = (t: number) => {
+      const [d] = [...m.motion.drawn({ t, reduced: false })];
+      return d.shape.kind === "path" ? d.shape.points.map((p) => p[1]) : [];
+    };
+    expect(ys(10)).toEqual([10, 7]);
+    expect(ys(11)).toEqual([50, 7]);
+  });
+
+  it("scrolls a time axis that advanced at constant speed over the time between readings", () => {
+    const spec = sp([{ type: "line", x: "ts", y: "v" }]);
+    const at = (s: number) => reading([0, 60].map((d) => ({ ts: new Date(Date.UTC(2026, 0, 1, 0, 0, s + d)).toISOString(), v: 1 })));
+    const m = plot.update(null, at(0), spec, 0);
+    const start = m.x.glide.lo;
+    plot.update(m, at(10), spec, 10);
+    for (let i = 0; i < 5; i++) m.x.glide.step({ dt: 1, reduced: false });
+    expect(m.x.glide.lo - start).toBeCloseTo(5000);
+    for (let i = 0; i < 5; i++) m.x.glide.step({ dt: 1, reduced: false });
+    expect(m.x.glide.lo - start).toBeCloseTo(10000);
+    plot.update(m, at(20), spec, 20);
+    m.x.glide.step({ dt: 0, t: 20, reduced: false });
+    m.x.glide.step({ dt: 0.05, t: 25, reduced: false });
+    expect(m.x.glide.lo - start).toBeCloseTo(15000);
+  });
+
+  it("keeps the older points of a line while its time axis scrolls past them", () => {
+    const spec = sp([{ type: "line", x: "ts", y: "v" }]);
+    const at = (s: number) => reading([0, 10, 20].map((d) => ({ ts: new Date(Date.UTC(2026, 0, 1, 0, 0, s + d)).toISOString(), v: s + d })));
+    const m = plot.update(null, at(0), spec, 0);
+    const ys = () => (m.layers[0][0].kind === "path" ? m.layers[0][0].points.map((p) => p[1]) : []);
+    plot.update(m, at(10), spec, 10);
+    expect(ys()).toEqual([0, 10, 20, 30]);
+    for (let i = 0; i < 10; i++) m.x.glide.step({ dt: 1, reduced: false });
+    plot.update(m, at(20), spec, 20);
+    expect(ys()).toEqual([0, 10, 20, 30, 40]);
+    for (let i = 0; i < 10; i++) m.x.glide.step({ dt: 1, reduced: false });
+    plot.update(m, at(30), spec, 30);
+    expect(ys()).toEqual([10, 20, 30, 40, 50]);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);
