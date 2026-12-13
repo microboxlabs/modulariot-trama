@@ -20,7 +20,10 @@ const STRIP_MAX = 40;
 export type PrepLevel = "near" | "far" | "tiny";
 
 /** Near at the zoom an open query shows its editor; tiny where 12-unit text is under 4 px. */
-export const prepLevel = (k: number): PrepLevel => (k * 12 < 4 ? "tiny" : k < READABLE_K ? "far" : "near");
+export function prepLevel(k: number): PrepLevel {
+  if (k * 12 < 4) return "tiny";
+  return k < READABLE_K ? "far" : "near";
+}
 
 export interface PrepLook {
   w: number;
@@ -106,7 +109,10 @@ export function whenText(iso: string | undefined, now: number): string {
 
 const seconds = (l: Pick<PrepLook, "changedAt" | "now">) => (Number.isFinite(l.changedAt) ? ` ${num(Math.max(1, Math.round((l.now - l.changedAt) / 1000)))} s` : "");
 
-export const qualityWord = (s: NodeState | undefined): string | null => (s?.quality === "example" ? "Ejemplo" : s?.quality === "sample" ? "Muestra" : null);
+export function qualityWord(s: NodeState | undefined): string | null {
+  if (s?.quality === "example") return "Ejemplo";
+  return s?.quality === "sample" ? "Muestra" : null;
+}
 
 const fileOf = (l: PrepLook) => l.state?.load?.file;
 
@@ -179,6 +185,12 @@ function dotOf(l: PrepLook): Dot {
 }
 
 /** The state dot; true while it pulses or waits to go out. */
+function dotFill(d: Dot): string {
+  if (d === "ok") return THEME.ok;
+  if (d === "danger") return THEME.danger;
+  return d === "load" ? THEME.faint : THEME.accent;
+}
+
 function drawDot(ctx: CanvasRenderingContext2D, l: PrepLook, x: number, y: number, r: number): boolean {
   const d = dotOf(l);
   if (!d) return false;
@@ -192,7 +204,7 @@ function drawDot(ctx: CanvasRenderingContext2D, l: PrepLook, x: number, y: numbe
     ctx.lineWidth = Math.max(l.px * 1.5, r * 0.38);
     ctx.stroke();
   } else {
-    ctx.fillStyle = d === "ok" ? THEME.ok : d === "danger" ? THEME.danger : d === "load" ? THEME.faint : THEME.accent;
+    ctx.fillStyle = dotFill(d);
     ctx.fill();
   }
   ctx.restore();
@@ -261,7 +273,15 @@ export function qualityChip(ctx: CanvasRenderingContext2D, word: string, x: numb
 }
 
 /** Title with an optional chip of text size `chipSize` after it, cut to end before `right`. */
-function title(ctx: CanvasRenderingContext2D, text: string, chip: string | null, x: number, cy: number, right: number, size: number, chipSize: number, px: number) {
+function title(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  chip: string | null,
+  { x, cy, right }: { x: number; cy: number; right: number },
+  px: number,
+  size = 12.5,
+  chipSize = 10.5,
+) {
   const chipW = chip ? chipWidth(ctx, chip, chipSize) + 8 : 0;
   ctx.font = font(size, 600);
   ctx.textBaseline = "middle";
@@ -293,7 +313,14 @@ export function wrapLines(ctx: CanvasRenderingContext2D, text: string, width: nu
   return lines.slice(0, max).map((s, i) => (i === max - 1 ? fit(ctx, s, width) : s));
 }
 
-function paragraph(ctx: CanvasRenderingContext2D, text: string, x: number, top: number, width: number, max: number, color: string, size = 12, lineH = 16) {
+function paragraph(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  { x, top, width, max }: { x: number; top: number; width: number; max: number },
+  color: string,
+  size = 12,
+  lineH = 16,
+) {
   ctx.font = font(size, 500);
   ctx.fillStyle = color;
   ctx.textBaseline = "middle";
@@ -327,28 +354,33 @@ export function sourceMeta(l: PrepLook, spec: SourceSpec | null): string {
   return [fileOf(l) ?? "Archivo por llegar", sheet].filter(Boolean).join(" · ");
 }
 
+type SourceBody = { kind: "waiting" | "loading" | "engine" | "download" | "error" | "example" | "rows" | "none"; text: string };
+
 /** The body of a source, by state: what a person reads under the meta line. */
-export function sourceBody(l: PrepLook, spec: SourceSpec | null): { kind: "waiting" | "loading" | "engine" | "download" | "error" | "example" | "rows" | "none"; text: string } {
+export function sourceBody(l: PrepLook, spec: SourceSpec | null): SourceBody {
   const s = l.state;
   if (s?.status === "waiting_file") return { kind: "waiting", text: "Falta este archivo. Arrástralo aquí." };
   if (s?.status === "running") return { kind: "loading", text: `Leyendo…${seconds(l)}` };
-  if (showsEngine(l)) {
-    const e = l.engine!;
-    if (e.progress != null) return { kind: "download", text: `Descargando… ${num(Math.round(e.progress * 100))} %` };
-    return { kind: "engine", text: `Trama descarga una vez su motor de datos (${mb(e.bytes)}).` };
-  }
+  if (showsEngine(l)) return engineBody(l.engine!);
   if (s?.status === "error") return { kind: "error", text: s.error ? errorText(s.error) : "No se pudo leer." };
-  if (s?.rowsOut !== undefined && s.quality === "example") {
-    const n = s.rowsOut;
-    return { kind: "example", text: `${plural(n, "fila", "filas")} de ejemplo. ${n === 1 ? "Reemplázala" : "Reemplázalas"} arrastrando el archivo real.` };
-  }
-  if (s?.rowsOut !== undefined) {
-    const cols = s.columns?.length ?? 0;
-    const when = whenText(s.at, l.now);
-    const verb = spec?.origin.type === "query" ? "leído" : "cargado";
-    return { kind: "rows", text: [plural(cols, "columna", "columnas"), when && `${verb} ${when}`].filter(Boolean).join(" · ") };
-  }
+  if (s?.rowsOut !== undefined) return rowsBody(l, s, s.rowsOut, spec);
   return { kind: "none", text: "Sin leer todavía" };
+}
+
+function engineBody(e: NonNullable<PrepLook["engine"]>): SourceBody {
+  if (e.progress != null) return { kind: "download", text: `Descargando… ${num(Math.round(e.progress * 100))} %` };
+  return { kind: "engine", text: `Trama descarga una vez su motor de datos (${mb(e.bytes)}).` };
+}
+
+function rowsBody(l: PrepLook, s: NodeState, n: number, spec: SourceSpec | null): SourceBody {
+  if (s.quality === "example") {
+    const verb = n === 1 ? "Reemplázala" : "Reemplázalas";
+    return { kind: "example", text: `${plural(n, "fila", "filas")} de ejemplo. ${verb} arrastrando el archivo real.` };
+  }
+  const cols = s.columns?.length ?? 0;
+  const when = whenText(s.at, l.now);
+  const verb = spec?.origin.type === "query" ? "leído" : "cargado";
+  return { kind: "rows", text: [plural(cols, "columna", "columnas"), when && `${verb} ${when}`].filter(Boolean).join(" · ") };
 }
 
 function columnStrip(ctx: CanvasRenderingContext2D, l: PrepLook, columns: NonNullable<NodeState["columns"]>, x: number, y: number) {
@@ -376,7 +408,7 @@ function openHead(ctx: CanvasRenderingContext2D, l: PrepLook, text: string, chip
     ctx.fillText(p.text, right - w, 22);
     right -= w + 12;
   }
-  title(ctx, text, chip, 44, 22, right, 12.5, 10.5, l.px);
+  title(ctx, text, chip, { x: 44, cy: 22, right }, l.px);
 }
 
 function drawSource(ctx: CanvasRenderingContext2D, l: PrepLook) {
@@ -384,7 +416,7 @@ function drawSource(ctx: CanvasRenderingContext2D, l: PrepLook) {
   const body = sourceBody(l, spec);
   const chip = body.kind === "example" || l.state?.quality === "sample" ? qualityWord(l.state) : null;
   if (l.expanded) return openHead(ctx, l, spec?.title || prepName(l.node), chip, [{ text: sourceMeta(l, spec), color: spec ? THEME.muted : THEME.danger }]);
-  title(ctx, spec?.title || prepName(l.node), chip, 44, 22, l.w - 30, 12.5, 10.5, l.px);
+  title(ctx, spec?.title || prepName(l.node), chip, { x: 44, cy: 22, right: l.w - 30 }, l.px);
   ctx.font = font(11, 500);
   ctx.fillStyle = spec ? THEME.muted : THEME.danger;
   ctx.fillText(fit(ctx, sourceMeta(l, spec), l.w - 58), 44, 40);
@@ -428,7 +460,7 @@ function drawSource(ctx: CanvasRenderingContext2D, l: PrepLook) {
     }
     case "example":
     case "error":
-      paragraph(ctx, body.text, x, 57, width, 2, body.kind === "error" ? THEME.danger : THEME.muted);
+      paragraph(ctx, body.text, { x, top: 57, width, max: 2 }, body.kind === "error" ? THEME.danger : THEME.muted);
       break;
     default:
       ctx.font = font(12, 500);
@@ -476,7 +508,7 @@ function drawStep(ctx: CanvasRenderingContext2D, l: PrepLook) {
     return openHead(ctx, l, spec?.title || prepName(l.node), null, parts);
   }
   const edge = l.w;
-  title(ctx, spec?.title || prepName(l.node), null, 44, 22, edge - 30, 12.5, 10.5, l.px);
+  title(ctx, spec?.title || prepName(l.node), null, { x: 44, cy: 22, right: edge - 30 }, l.px);
   let metaRight = edge - 14;
   if (checks) {
     ctx.font = font(11, 500);
@@ -488,7 +520,7 @@ function drawStep(ctx: CanvasRenderingContext2D, l: PrepLook) {
   ctx.font = font(11, 500);
   ctx.fillStyle = spec ? THEME.muted : THEME.danger;
   ctx.fillText(fit(ctx, stepMeta(spec, l.inputs), metaRight - 44), 44, 40);
-  if (spec?.says) paragraph(ctx, spec.says, 14, 56, l.w - 28, 2, THEME.ink);
+  if (spec?.says) paragraph(ctx, spec.says, { x: 14, top: 56, width: l.w - 28, max: 2 }, THEME.ink);
   const c = stepCount(l);
   const parts = [{ text: c.text, color: c.color }];
   if (c.extra) parts.push({ text: " · ", color: THEME.muted }, { text: c.extra, color: THEME.danger });
@@ -547,11 +579,11 @@ function drawTable(ctx: CanvasRenderingContext2D, l: PrepLook) {
   const meta = tableMeta(l, spec);
   const metaText = spec ? meta.text : "Definición con errores";
   if (l.expanded) return openHead(ctx, l, prepName(l.node), qualityWord(l.state), [{ text: metaText, color: spec ? meta.color : THEME.danger }]);
-  title(ctx, prepName(l.node), qualityWord(l.state), 44, 22, l.w - 30, 12.5, 10.5, l.px);
+  title(ctx, prepName(l.node), qualityWord(l.state), { x: 44, cy: 22, right: l.w - 30 }, l.px);
   ctx.font = font(11, 500);
   ctx.fillStyle = spec ? meta.color : THEME.danger;
   ctx.fillText(fit(ctx, metaText, l.w - 58), 44, 40);
-  if (spec?.description) paragraph(ctx, spec.description, 14, 56, l.w - 28, 2, THEME.ink);
+  if (spec?.description) paragraph(ctx, spec.description, { x: 14, top: 56, width: l.w - 28, max: 2 }, THEME.ink);
   const readers = l.readers ?? [];
   ctx.font = font(11, 500);
   if (!readers.length) {
@@ -603,7 +635,7 @@ const titleOf = (n: PrepNode) => (n.kind === "table" ? prepName(n) : (prepSpecOf
 function far(ctx: CanvasRenderingContext2D, l: PrepLook): boolean {
   glyph(ctx, l, 14, 14, 30);
   const chip = l.node.kind === "step" ? null : qualityWord(l.state);
-  title(ctx, titleOf(l.node), chip, 54, 29, l.w - (dotOf(l) ? 40 : 16), 21, 15, l.px);
+  title(ctx, titleOf(l.node), chip, { x: 54, cy: 29, right: l.w - (dotOf(l) ? 40 : 16) }, l.px, 21, 15);
   const line = farLine(l);
   ctx.font = font(18, 500);
   ctx.fillStyle = line.accent ? THEME.accentText : THEME.muted;
@@ -611,17 +643,23 @@ function far(ctx: CanvasRenderingContext2D, l: PrepLook): boolean {
   return drawDot(ctx, l, l.w - 23, 29, 7);
 }
 
+function sheetText(l: PrepLook, spec: ReturnType<typeof prepSpecOf>) {
+  if (spec && "says" in spec) return spec.says;
+  if (spec && "description" in spec) return spec.description;
+  return sourceMeta(l, spec as SourceSpec | null);
+}
+
 /** What an open node shows below its header while the sheet is too small to use: its sentence. */
 function farSheet(ctx: CanvasRenderingContext2D, l: PrepLook, top: number) {
   const spec = prepSpecOf(l.node);
-  const text = spec && "says" in spec ? spec.says : spec && "description" in spec ? spec.description : sourceMeta(l, spec as SourceSpec | null);
+  const text = sheetText(l, spec);
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, top, l.w, l.h - top);
   ctx.clip();
   ctx.fillStyle = `rgba(${THEME.strokeRgb},0.04)`;
   ctx.fillRect(10, top, l.w - 20, l.h - top - 10);
-  paragraph(ctx, text || "Sin descripción", 24, top + 14, l.w - 48, Math.max(1, Math.floor((l.h - top - 40) / 26)), THEME.muted, 18, 26);
+  paragraph(ctx, text || "Sin descripción", { x: 24, top: top + 14, width: l.w - 48, max: Math.max(1, Math.floor((l.h - top - 40) / 26)) }, THEME.muted, 18, 26);
   ctx.restore();
 }
 

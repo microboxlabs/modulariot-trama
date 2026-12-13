@@ -81,10 +81,16 @@ function pointAt(r: Route, t: number, out: { x: number; y: number }) {
 const at = { x: 0, y: 0 };
 
 function dot(ctx: CanvasRenderingContext2D, r: Route, t: number, reversed: boolean, alpha: number, px: number, night: boolean) {
-  sized(ctx, r, t, reversed, alpha, DOT_R * px, GLOW_R * px, night);
+  sized(ctx, r, t, reversed, { alpha, radius: DOT_R * px, glow: GLOW_R * px, night });
 }
 
-function sized(ctx: CanvasRenderingContext2D, r: Route, t: number, reversed: boolean, alpha: number, radius: number, glow: number, night: boolean) {
+function sized(
+  ctx: CanvasRenderingContext2D,
+  r: Route,
+  t: number,
+  reversed: boolean,
+  { alpha, radius, glow, night }: { alpha: number; radius: number; glow: number; night: boolean },
+) {
   if (alpha <= 0.01) return;
   pointAt(r, reversed ? 1 - t : t, at);
   const base = ctx.globalAlpha;
@@ -115,7 +121,7 @@ export function drawRunDots(ctx: CanvasRenderingContext2D, r: Route, w: number, 
   const radius = runDotRadius(w, f.px);
   for (let i = 0; i < RUN_DOTS; i++) {
     const k = ((((f.t + phase * RUN_CYCLE_S - i * RUN_GAP_S) % RUN_CYCLE_S) + RUN_CYCLE_S) % RUN_CYCLE_S) / RUN_TRAVEL_S;
-    if (k < 1) sized(ctx, r, k, false, Math.sin(k * Math.PI) * 0.6 + 0.4, radius, radius * 2.6, f.night);
+    if (k < 1) sized(ctx, r, k, false, { alpha: Math.sin(k * Math.PI) * 0.6 + 0.4, radius, glow: radius * 2.6, night: f.night });
   }
   return "burst";
 }

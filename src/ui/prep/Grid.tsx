@@ -17,8 +17,14 @@ const TYPE_PATH: Record<"text" | "number" | "date" | "boolean", string> = {
   boolean: "M3.5 3.5h5a2.5 2.5 0 0 1 0 5h-5a2.5 2.5 0 0 1 0-5ZM8.5 6h0",
 };
 
+function pathOf(type: ColumnType): string {
+  if (isNumeric(type)) return TYPE_PATH.number;
+  if (isTime(type)) return TYPE_PATH.date;
+  return type === "boolean" ? TYPE_PATH.boolean : TYPE_PATH.text;
+}
+
 export function TypeGlyph({ type }: Readonly<{ type: ColumnType }>) {
-  const d = isNumeric(type) ? TYPE_PATH.number : isTime(type) ? TYPE_PATH.date : type === "boolean" ? TYPE_PATH.boolean : TYPE_PATH.text;
+  const d = pathOf(type);
   return (
     <svg className="pp-type" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" aria-label={TYPE_LABEL[type]} role="img">
       <path d={d} />
@@ -33,9 +39,11 @@ function HeadCell({ c, spread, rows, selected, onPick }: Readonly<{ c: GridColum
   const low = complete !== undefined && complete < 0.6;
   const bins = spread?.bins;
   const most = bins ? Math.max(1, ...bins) : 1;
+  const bars = bins?.map((count, bin) => ({ bin, height: Math.max(1, (count / most) * 16) }));
   const tops = spread?.top.slice(0, 5).map((t) => `${t.value}: ${share(t.count, rows)}`).join("\n");
   return (
-    <div role="columnheader" className={`pp-th${isNumeric(c.type) ? " num" : ""}${selected ? " selected" : ""}`} style={{ width: c.width }} aria-selected={selected}>
+    <div role="columnheader" aria-selected={selected} // NOSONAR a th needs a table, and the rows of this grid are virtualized divs
+      className={`pp-th${isNumeric(c.type) ? " num" : ""}${selected ? " selected" : ""}`} style={{ width: c.width }}>
       <button type="button" className="pp-th-button" onClick={(e) => onPick(e.currentTarget)} aria-haspopup="dialog" aria-expanded={selected} aria-label={`Perfil de ${c.name}`}>
         <span className="pp-h1">
           {isNumeric(c.type) && <TypeGlyph type={c.type} />}
@@ -50,8 +58,8 @@ function HeadCell({ c, spread, rows, selected, onPick }: Readonly<{ c: GridColum
           <span className="pp-pct">{complete === undefined ? "" : pct(complete)}</span>
         </span>
         <span className="pp-h3">
-          {bins && bins.length ? (
-            bins.map((b, i) => <i key={i} style={{ height: `${Math.max(1, (b / most) * 16)}px` }} />)
+          {bars?.length ? (
+            bars.map((b) => <i key={b.bin} style={{ height: `${b.height}px` }} />)
           ) : (
             <span className="pp-dif" title={tops}>{spread ? `${num(spread.distinct)} dif.` : ""}</span>
           )}
@@ -64,7 +72,7 @@ function HeadCell({ c, spread, rows, selected, onPick }: Readonly<{ c: GridColum
 function ProfilePopover({ anchor, c, spread, rows, onClose }: Readonly<{ anchor: HTMLElement; c: GridColumn; spread: Spread | undefined; rows: number; onClose: () => void }>) {
   const { refs, floatingStyles } = useFloating({ placement: "bottom-start", middleware: [offset(4), flip(), shift({ padding: 8 })], whileElementsMounted: (a, f, u) => autoUpdate(a, f, u, { animationFrame: true }) });
   useLayoutEffect(() => refs.setReference(anchor), [anchor, refs]);
-  const box = useRef<HTMLDivElement | null>(null);
+  const box = useRef<HTMLDialogElement | null>(null);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -88,14 +96,14 @@ function ProfilePopover({ anchor, c, spread, rows, onClose }: Readonly<{ anchor:
   const value = (v: unknown) => cellText(v, c) ?? "·";
   return (
     <FloatingPortal>
-      <div
+      <dialog
+        open
         ref={(el) => {
           box.current = el;
           refs.setFloating(el);
         }}
         style={floatingStyles}
         className="pp-pop"
-        role="dialog"
         aria-label={`Perfil de ${c.name}`}
       >
         <h5>
@@ -122,7 +130,7 @@ function ProfilePopover({ anchor, c, spread, rows, onClose }: Readonly<{ anchor:
             )}
           </>
         )}
-      </div>
+      </dialog>
     </FloatingPortal>
   );
 }

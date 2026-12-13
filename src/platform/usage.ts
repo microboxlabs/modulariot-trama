@@ -1,6 +1,6 @@
 // Daily usage counts for the organisation's plan (`POST /api/v1/orgs/{slug}/products/trama/usage`).
 // Only integers computed from the local boards leave the computer: no titles, queries, connections or rows.
-import { isLive, isQueryNode, PROJECT_SCOPED, type BoardDoc } from "../board/document";
+import { isLive, isQueryNode, PROJECT_SCOPED, type BoardDoc, type QueryNode } from "../board/document";
 import type { PrepUsage } from "../prep/types";
 import type { KeyValue } from "../sharing/organizations";
 import { orgPath, type PlatformClient } from "./client";
@@ -76,6 +76,18 @@ interface NodeTally {
   readingProject: number;
 }
 
+/** Lowers `tally.minRefresh` to the query's refresh; true when the query reads the project. */
+function tallyQuery(board: BoardDoc, node: QueryNode, tally: NodeTally): boolean {
+  const q = board.queries?.[node.queryId];
+  const every = q?.refresh?.everySeconds;
+  if (typeof every === "number" && every > 0) tally.minRefresh = Math.min(tally.minRefresh, every);
+  return q?.connectionId === PROJECT_SCOPED;
+}
+
+function tallyView(kind: string, views: Map<string, number>) {
+  if (views.has(kind)) views.set(kind, views.get(kind)! + 1);
+}
+
 /** Adds the board's view and note nodes to `tally` and returns its query node count. */
 function tallyBoard(board: BoardDoc, tally: NodeTally): number {
   let queries = 0;
@@ -84,13 +96,10 @@ function tallyBoard(board: BoardDoc, tally: NodeTally): number {
     if (node.kind === "source" || node.kind === "step" || node.kind === "table") tally.prep[node.kind]++;
     if (isQueryNode(node)) {
       queries++;
-      if (board.queries?.[node.queryId]?.connectionId === PROJECT_SCOPED) project = true;
-      const every = board.queries?.[node.queryId]?.refresh?.everySeconds;
-      if (typeof every === "number" && every > 0) tally.minRefresh = Math.min(tally.minRefresh, every);
+      project = tallyQuery(board, node, tally) || project;
     } else if (isLive(node)) {
       tally.viewNodes++;
-      const kind = node.view.kind;
-      if (tally.views.has(kind)) tally.views.set(kind, tally.views.get(kind)! + 1);
+      tallyView(node.view.kind, tally.views);
     } else if (node.kind === "note") tally.noteNodes++;
   }
   if (project) tally.readingProject++;

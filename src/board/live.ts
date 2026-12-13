@@ -280,7 +280,8 @@ function statusText(status: LiveStatus, state: QueryState | undefined): string |
 /** "Ejemplo" or "Muestra" when the rows are not the complete data. */
 export function qualityMark(state: QueryState | undefined): string | null {
   const q = state?.reading?.quality;
-  return q === "example" ? "Ejemplo" : q === "sample" ? "Muestra" : null;
+  if (q === "example") return "Ejemplo";
+  return q === "sample" ? "Muestra" : null;
 }
 
 const MARK_RULE = 3;

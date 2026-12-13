@@ -12,6 +12,8 @@ function merged(a: RunOptions, b: RunOptions): RunOptions {
   return { ...(nodes ? { nodes } : {}), ...(reload.length ? { reload } : {}), ...(a.sample || b.sample ? { sample: true } : {}) };
 }
 
+type PendingLoad = { file: FileRef; name?: string };
+
 /** Holds the prep state of a project's boards and asks it again when the open board's recipe changes. */
 export class PrepClient {
   private readonly states = new Map<string, PrepState>();
@@ -22,7 +24,7 @@ export class PrepClient {
   private readonly progress = new Map<CapabilityName, CapabilityProgress>();
   private known: Capability[] = [];
   /** Loads and a run asked for while the data engine is missing; they go on once it is installed. */
-  private pending: { loads: Map<string, { file: FileRef; name?: string }>; run: RunOptions | null } = { loads: new Map(), run: null };
+  private pending: { loads: Map<string, PendingLoad>; run: RunOptions | null } = { loads: new Map(), run: null };
   private readonly finished = new Set<(board: string) => void>();
   private readonly waiting = new Map<CapabilityName, { resolve: () => void; reject: (e: PrepError) => void }[]>();
   private doc: BoardDoc | null = null;
@@ -125,22 +127,25 @@ export class PrepClient {
 
   private progressed(p: CapabilityProgress) {
     this.progress.set(p.name, p);
-    if (p.phase === "done" || p.phase === "error") {
-      const list = this.waiting.get(p.name) ?? [];
-      this.waiting.delete(p.name);
-      for (const w of list) {
-        if (p.phase === "done") w.resolve();
-        else w.reject({ code: "download", message: p.message ?? `The ${p.name} download failed` });
-      }
-    }
-    if (p.phase === "done") {
-      this.known = this.known.map((c) => (c.name === p.name ? { ...c, status: "ready" } : c));
-      if (p.name === "engine") {
-        for (const [board, s] of this.states) if (s.engine === "missing") this.states.set(board, { ...s, engine: "ready" });
-        void this.resume();
-      }
-    }
+    if (p.phase === "done" || p.phase === "error") this.settle(p);
+    if (p.phase === "done") this.installed(p.name);
     this.changed();
+  }
+
+  private settle(p: CapabilityProgress) {
+    const list = this.waiting.get(p.name) ?? [];
+    this.waiting.delete(p.name);
+    for (const w of list) {
+      if (p.phase === "done") w.resolve();
+      else w.reject({ code: "download", message: p.message ?? `The ${p.name} download failed` });
+    }
+  }
+
+  private installed(name: CapabilityName) {
+    this.known = this.known.map((c) => (c.name === name ? { ...c, status: "ready" } : c));
+    if (name !== "engine") return;
+    for (const [board, s] of this.states) if (s.engine === "missing") this.states.set(board, { ...s, engine: "ready" });
+    void this.resume();
   }
 
   /** True when the open board's engine is missing and not yet installed. */
@@ -153,13 +158,20 @@ export class PrepClient {
     const { loads, run } = this.pending;
     this.pending = { loads: new Map(), run: null };
     try {
-      for (const [node, l] of loads) await this.loadFile(node, l.file, l.name);
+      await this.loadEach([...loads]);
       if (run) await this.run(run);
     } catch (e) {
       const board = this.doc?.id;
       if (board) this.errors.set(board, prepError(e));
       this.changed();
     }
+  }
+
+  private async loadEach(loads: [string, PendingLoad][]): Promise<void> {
+    const [first, ...rest] = loads;
+    if (!first) return;
+    await this.loadFile(first[0], first[1].file, first[1].name);
+    return this.loadEach(rest);
   }
 
   /** The download of a capability while it runs; undefined before it starts and after it ends. */
@@ -203,7 +215,7 @@ export class PrepClient {
 
   private open(): Recipe {
     const recipe = this.recipe();
-    if (!recipe) throw { code: "no_recipe", message: "The open board has no prep nodes." } satisfies PrepError;
+    if (!recipe) throw Object.assign(new Error("The open board has no prep nodes."), { code: "no_recipe" }) satisfies PrepError;
     return recipe;
   }
 

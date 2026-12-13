@@ -62,16 +62,19 @@ function runOrder(ids: readonly string[], inputs: ReadonlyMap<string, string[]>)
   return [...out, ...ids.filter((id) => !done.has(id))];
 }
 
-/**
- * The recipe of `doc` and what is wrong with it, by node. `published`: the tables of the project, to
- * report a table name another board already publishes. Checks that need the files are the engine's.
- */
-export function deriveRecipe(doc: BoardDoc, published: readonly PublishedTable[] = []): { recipe: Recipe; problems: RecipeProblem[] } {
-  const prep = Object.values(doc.nodes).filter(isPrepNode);
-  const byId = new Map<string, PrepNode>(prep.map((n) => [n.id, n]));
-  const problems: RecipeProblem[] = [];
-  const fail = (node: string, code: string, message: string) => problems.push({ node, code, message });
+interface Derivation {
+  doc: BoardDoc;
+  byId: ReadonlyMap<string, PrepNode>;
+  inputs: Map<string, string[]>;
+  outputs: Map<string, string[]>;
+  queryOf: Map<string, string>;
+  specs: Map<string, PrepSpec>;
+  queries: Record<string, RecipeQuery>;
+  fail: (node: string, code: string, message: string) => void;
+}
 
+/** Inputs and outputs of each prep node from the board's edges, and the query node of each query source. */
+function wire(doc: BoardDoc, prep: readonly PrepNode[], byId: ReadonlyMap<string, PrepNode>) {
   const inputs = new Map<string, string[]>(prep.map((n) => [n.id, []]));
   const outputs = new Map<string, string[]>(prep.map((n) => [n.id, []]));
   const queryOf = new Map<string, string>();
@@ -85,7 +88,11 @@ export function deriveRecipe(doc: BoardDoc, published: readonly PublishedTable[]
       outputs.get(e.from)!.push(to.id);
     }
   }
+  return { inputs, outputs, queryOf };
+}
 
+/** Each node's spec as written; names and specs that break the rules go to `fail`. */
+function readSpecs(prep: readonly PrepNode[], fail: Derivation["fail"]): Map<string, PrepSpec> {
   const counts = new Map<string, number>();
   for (const n of prep) counts.set(prepName(n), (counts.get(prepName(n)) ?? 0) + 1);
   const specs = new Map<string, PrepSpec>();
@@ -100,36 +107,63 @@ export function deriveRecipe(doc: BoardDoc, published: readonly PublishedTable[]
     }
     specs.set(n.id, structuredClone(raw) as PrepSpec);
   }
+  return specs;
+}
 
-  const queries: Record<string, RecipeQuery> = {};
+function checkSource(d: Derivation, n: PrepNode, name: string) {
+  const ins = d.inputs.get(n.id)!;
+  const spec = d.specs.get(n.id) as SourceSpec;
+  const origin = spec.origin;
+  const queryId = d.queryOf.get(n.id);
+  if (ins.length) {
+    const from = ins.map((i) => `"${prepName(d.byId.get(i)!)}"`).join(", ");
+    d.fail(n.id, "source_has_input", `Source "${name}" takes no input from ${from}.`);
+  } else if (origin?.type === "query") {
+    const q = queryId ? d.doc.queries[queryId] : undefined;
+    if (!q) d.fail(n.id, "source_needs_query", `Source "${name}" reads a query: connect a query node to it.`);
+    else {
+      d.queries[queryId!] = { connectionId: q.connectionId, text: queryText(q), parameters: structuredClone(q.parameters) };
+      spec.origin = { ...origin, queryId } as SourceSpec["origin"];
+    }
+  } else if (queryId) d.fail(n.id, "source_has_input", `Source "${name}" reads a file; it takes no query node.`);
+}
+
+function checkStep(d: Derivation, n: PrepNode, name: string) {
+  const ins = d.inputs.get(n.id)!;
+  if (!ins.length) d.fail(n.id, "step_needs_input", `Step "${name}" needs at least one input.`);
+  const main = (d.specs.get(n.id) as StepSpec).main;
+  const names = ins.map((i) => prepName(d.byId.get(i)!));
+  if (main !== undefined && !names.includes(main)) d.fail(n.id, "unknown_main", `Step "${name}": main "${main}" is not one of its inputs (${names.join(", ") || "none"}).`);
+}
+
+function checkTable(d: Derivation, n: PrepNode, name: string, published: readonly PublishedTable[]) {
+  const ins = d.inputs.get(n.id)!;
+  const fed = ins.length === 1 && !isTableNode(d.byId.get(ins[0]));
+  if (!fed) d.fail(n.id, "table_one_input", `Table "${name}" needs exactly one input, a source or a step; it has ${ins.length}.`);
+  if (d.outputs.get(n.id)!.length) d.fail(n.id, "table_has_output", `Table "${name}" feeds no prep node; boards read it through the project connection.`);
+  const owner = published.find((t) => t.name === name && t.board !== d.doc.id);
+  if (owner) d.fail(n.id, "table_name_taken", `Table "${name}" is already published by board ${owner.board}.`);
+}
+
+/**
+ * The recipe of `doc` and what is wrong with it, by node. `published`: the tables of the project, to
+ * report a table name another board already publishes. Checks that need the files are the engine's.
+ */
+export function deriveRecipe(doc: BoardDoc, published: readonly PublishedTable[] = []): { recipe: Recipe; problems: RecipeProblem[] } {
+  const prep = Object.values(doc.nodes).filter(isPrepNode);
+  const byId = new Map<string, PrepNode>(prep.map((n) => [n.id, n]));
+  const problems: RecipeProblem[] = [];
+  const fail = (node: string, code: string, message: string) => {
+    problems.push({ node, code, message });
+  };
+  const { inputs, outputs, queryOf } = wire(doc, prep, byId);
+  const specs = readSpecs(prep, fail);
+  const d: Derivation = { doc, byId, inputs, outputs, queryOf, specs, queries: {}, fail };
   for (const n of prep) {
     const name = prepName(n);
-    const ins = inputs.get(n.id)!;
-    const spec = specs.get(n.id)!;
-    if (n.kind === "source") {
-      const origin = (spec as SourceSpec).origin;
-      const queryId = queryOf.get(n.id);
-      if (ins.length) fail(n.id, "source_has_input", `Source "${name}" takes no input from ${ins.map((i) => `"${prepName(byId.get(i)!)}"`).join(", ")}.`);
-      else if (origin?.type === "query") {
-        const q = queryId ? doc.queries[queryId] : undefined;
-        if (!q) fail(n.id, "source_needs_query", `Source "${name}" reads a query: connect a query node to it.`);
-        else {
-          queries[queryId!] = { connectionId: q.connectionId, text: queryText(q), parameters: structuredClone(q.parameters) };
-          (spec as SourceSpec).origin = { ...origin, queryId } as SourceSpec["origin"];
-        }
-      } else if (queryId) fail(n.id, "source_has_input", `Source "${name}" reads a file; it takes no query node.`);
-    } else if (n.kind === "step") {
-      if (!ins.length) fail(n.id, "step_needs_input", `Step "${name}" needs at least one input.`);
-      const main = (spec as StepSpec).main;
-      const names = ins.map((i) => prepName(byId.get(i)!));
-      if (main !== undefined && !names.includes(main)) fail(n.id, "unknown_main", `Step "${name}": main "${main}" is not one of its inputs (${names.join(", ") || "none"}).`);
-    } else {
-      const fed = ins.length === 1 && !isTableNode(byId.get(ins[0]));
-      if (!fed) fail(n.id, "table_one_input", `Table "${name}" needs exactly one input, a source or a step; it has ${ins.length}.`);
-      if (outputs.get(n.id)!.length) fail(n.id, "table_has_output", `Table "${name}" feeds no prep node; boards read it through the project connection.`);
-      const owner = published.find((t) => t.name === name && t.board !== doc.id);
-      if (owner) fail(n.id, "table_name_taken", `Table "${name}" is already published by board ${owner.board}.`);
-    }
+    if (n.kind === "source") checkSource(d, n, name);
+    else if (n.kind === "step") checkStep(d, n, name);
+    else checkTable(d, n, name, published);
   }
 
   const ids = prep.map((n) => n.id);
@@ -140,5 +174,5 @@ export function deriveRecipe(doc: BoardDoc, published: readonly PublishedTable[]
     const n = byId.get(id)!;
     return { id, kind: n.kind, name: prepName(n), inputs: inputs.get(id)!, spec: specs.get(id)! };
   });
-  return { recipe: { version: 1, board: doc.id, nodes, queries }, problems };
+  return { recipe: { version: 1, board: doc.id, nodes, queries: d.queries }, problems };
 }

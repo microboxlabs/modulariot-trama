@@ -365,9 +365,9 @@ export function ProjectDetail({ connection: c, onChanged }: Readonly<{ connectio
         </button>
       </div>
       {test.result && (
-        <p className={`test-line ${test.result.success ? "ok" : "bad"}`} role="status">
+        <output className={`test-line ${test.result.success ? "ok" : "bad"}`}>
           {testLine(test.result)}
-        </p>
+        </output>
       )}
       {test.error && (
         <p className="ai-error" role="alert">

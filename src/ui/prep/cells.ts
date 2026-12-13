@@ -34,25 +34,33 @@ export function timeOf(v: unknown): Date | null {
 }
 
 const numberOf = (v: unknown): number | null => {
-  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  let n = Number.NaN;
+  if (typeof v === "number") n = v;
+  else if (typeof v === "string" && v.trim() !== "") n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+const textOf = (v: unknown): string => (typeof v === "object" && v !== null ? JSON.stringify(v) : String(v as string | number | boolean | bigint));
+
+function timeText(v: unknown, c: Pick<GridColumn, "type" | "year">): string {
+  const t = timeOf(v);
+  if (!t) return textOf(v);
+  const year = c.year ? `/${t.getFullYear()}` : "";
+  const day = `${pad(t.getDate())}/${pad(t.getMonth() + 1)}${year}`;
+  return c.type === "date" ? day : `${day} ${hm(t)}`;
+}
 
 /** The text of a cell in the app's Spanish formats; null for an empty cell. */
 export function cellText(v: unknown, c: Pick<GridColumn, "type" | "decimals" | "year">): string | null {
   if (v === null || v === undefined || v === "") return null;
   if (isNumeric(c.type)) {
     const n = numberOf(v);
-    return n === null ? String(v) : num(n, c.type === "integer" ? 0 : c.decimals);
+    if (n === null) return textOf(v);
+    return num(n, c.type === "integer" ? 0 : c.decimals);
   }
-  if (isTime(c.type)) {
-    const t = timeOf(v);
-    if (!t) return String(v);
-    const day = `${pad(t.getDate())}/${pad(t.getMonth() + 1)}${c.year ? `/${t.getFullYear()}` : ""}`;
-    return c.type === "date" ? day : `${day} ${hm(t)}`;
-  }
+  if (isTime(c.type)) return timeText(v, c);
   if (c.type === "boolean" || typeof v === "boolean") return v === true || v === "true" ? "sí" : "no";
-  return typeof v === "object" ? JSON.stringify(v) : String(v);
+  return textOf(v);
 }
 
 let measurer: CanvasRenderingContext2D | null | undefined;
@@ -95,6 +103,12 @@ export interface Spread {
   bins?: number[];
 }
 
+function scaleOf(type: ColumnType): ((v: unknown) => number | null) | null {
+  if (isNumeric(type)) return (v) => numberOf(v);
+  if (isTime(type)) return (v) => timeOf(v)?.getTime() ?? null;
+  return null;
+}
+
 /** Completeness, distinct values, the most frequent ones and seven bins, from the rows at hand. */
 export function localSpread(c: GridColumn, rows: Record<string, unknown>[]): Spread {
   const values = rows.map((r) => r[c.name]).filter((v) => v !== null && v !== undefined && v !== "");
@@ -105,13 +119,13 @@ export function localSpread(c: GridColumn, rows: Record<string, unknown>[]): Spr
   }
   const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([value, count]) => ({ value, count }));
   const out: Spread = { complete: rows.length ? values.length / rows.length : 1, distinct: counts.size, top };
-  const scale = isNumeric(c.type) ? (v: unknown) => numberOf(v) : isTime(c.type) ? (v: unknown) => timeOf(v)?.getTime() ?? null : null;
+  const scale = scaleOf(c.type);
   if (!scale) return out;
   const xs = values.map(scale).filter((x): x is number => x !== null);
   if (!xs.length) return out;
   const lo = Math.min(...xs);
   const hi = Math.max(...xs);
-  const bins = Array<number>(7).fill(0);
+  const bins = new Array<number>(7).fill(0);
   for (const x of xs) bins[Math.min(6, Math.floor(((x - lo) / (hi - lo || 1)) * 7))]++;
   const back = (x: number) => (isTime(c.type) ? new Date(x).toISOString() : x);
   return { ...out, min: back(lo), max: back(hi), bins };

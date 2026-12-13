@@ -78,6 +78,11 @@ const NOT_RUN: Record<PrepNode["kind"], string> = {
   table: "Esta tabla todavía no se publica.",
 };
 
+function rowsOf(s: NodeState | undefined, tab: SheetTab): number | undefined {
+  if (tab === "in") return s?.rowsIn;
+  return tab === "out" ? s?.rowsLeftOut : s?.rowsOut;
+}
+
 /** Why a rows tab has no rows to show, or null when it has. */
 function emptyText(n: PrepNode, s: NodeState | undefined, tab: SheetTab): string | null {
   if (s?.status === "waiting_file") return "Falta este archivo. Arrástralo aquí.";
@@ -88,13 +93,223 @@ function emptyText(n: PrepNode, s: NodeState | undefined, tab: SheetTab): string
   if (s?.status === "needs_review") return "Este paso espera tu revisión: su programa está en Cómo.";
   if (s?.status === "running") return n.kind === "source" ? "Leyendo…" : "Procesando…";
   if (s?.status === "queued") return "En cola…";
-  const rows = tab === "in" ? s?.rowsIn : tab === "out" ? s?.rowsLeftOut : s?.rowsOut;
+  const rows = rowsOf(s, tab);
   if (rows === undefined) return NOT_RUN[n.kind];
   if (rows === 0) return "Sin filas.";
   return null;
 }
 
 const ROWS_TAB: Partial<Record<SheetTab, RowsTab>> = { result: "result", in: "in", out: "out" };
+const ARROW_STEP: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
+
+type Spec = ReturnType<typeof prepSpecOf>;
+
+const checksOf = (spec: Spec): Check[] => (spec && "checks" in spec ? spec.checks : undefined) ?? [];
+const nodeTitle = (node: PrepNode, spec: Spec) => (node.kind === "table" ? prepName(node) : (spec as { title?: string })?.title || prepName(node));
+
+function openView(id: string, s: NodeState | undefined): { tab: SheetTab; check: number | null } {
+  const stored = sheetView(id);
+  const tab: SheetTab = stored?.tab ?? (s?.status === "needs_review" ? "how" : "result");
+  return { tab, check: tab === "result" ? (stored?.check ?? null) : null };
+}
+
+function rowsTabOf(tab: SheetTab, check: number | null): RowsTab | null {
+  if (check !== null) return `check:${check}`;
+  return ROWS_TAB[tab] ?? null;
+}
+
+function profiledNode(tab: SheetTab, check: number | null, id: string, main: PrepNode | undefined): string | undefined {
+  if (tab === "in") return main?.id;
+  return tab === "result" && check === null ? id : undefined;
+}
+
+function downloadText(python: ReturnType<PrepClient["installing"]>): string | null {
+  if (!python) return null;
+  const share = python.total ? Math.round((python.received / python.total) * 100) : 0;
+  return `Descargando Python… ${num(share)} %`;
+}
+
+function sentenceOf(node: PrepNode, spec: Spec, s: NodeState | undefined, look: PrepLook): string {
+  if (node.kind === "source") {
+    const b = sourceBody(look, spec as SourceSpec | null);
+    return b.kind === "rows" ? `${rowsText(s!.rowsOut!)} · ${b.text}` : b.text;
+  }
+  if (!spec) return "";
+  if ("says" in spec) return spec.says || "";
+  return ("description" in spec ? spec.description : "") || "";
+}
+
+function footText(model: RowsModel | null, tab: SheetTab, check: number | null, quality: string | null): string {
+  if (model?.total == null || tab === "how" || tab === "checks") return "";
+  const left = `${num(model.count)} de ${rowsText(model.total)}`;
+  if (tab !== "result" || check !== null || !quality) return left;
+  return left + (quality === "Ejemplo" ? " · calculadas con datos de ejemplo" : " · de una muestra");
+}
+
+function addedColumns(prep: PrepClient, board: string, kind: PrepNode["kind"], tab: SheetTab, main: PrepNode | undefined, after: NodeState["columns"]): Set<string> {
+  if (kind !== "step" || tab !== "result" || !main) return new Set<string>();
+  const before = new Set((prep.nodeState(board, main.id)?.columns ?? []).map((c) => c.name));
+  return before.size ? new Set((after ?? []).map((c) => c.name).filter((c) => !before.has(c))) : new Set<string>();
+}
+
+async function withPython(prep: PrepClient, then: () => Promise<void>, fail: (e: unknown) => void) {
+  try {
+    await prep.ensureCapability("python");
+    await then();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function approveStep(prep: PrepClient, store: BoardStore, board: string, id: string, run: () => void) {
+  const step = prepSpecOf(store.get().nodes[id] as PrepNode & { kind: "step" });
+  if (!step) return;
+  await prep.approve(board, id, await codeHash(step.code));
+  run();
+}
+
+function useRowsModel(prep: PrepClient, board: string, id: string, rowsTab: RowsTab | null, empty: string | null, stamp: string): RowsModel | null {
+  const model = useMemo(
+    () => (rowsTab && !empty ? new RowsModel((offset, limit) => prep.rows(board, id, rowsTab, offset, limit)) : null),
+    [prep, board, id, rowsTab, empty, stamp], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  useEffect(() => {
+    model?.show(0, 1);
+    return () => model?.dispose();
+  }, [model]);
+  useSyncExternalStore(model?.subscribe ?? subscribeSheets, () => model?.version ?? -1);
+  return model;
+}
+
+function useProfiles(prep: PrepClient, board: string, profileOf: string | undefined, stamp: string, model: RowsModel | null) {
+  const [profiles, setProfiles] = useState<{ key: string; list: ColumnProfile[] } | null>(null);
+  const profileKey = profileOf ? `${profileOf}|${stamp}` : "";
+  useEffect(() => {
+    if (!profileOf || !model) return;
+    let alive = true;
+    prep.profile(board, profileOf).then((list) => alive && setProfiles({ key: profileKey, list }), () => alive && setProfiles(null));
+    return () => {
+      alive = false;
+    };
+  }, [prep, board, profileOf, profileKey, model]);
+  const engine = profiles?.key === profileKey ? new Map(profiles.list.map((p) => [p.name, fromProfile(p)])) : null;
+  return { engine, rows: profiles?.list[0]?.rows };
+}
+
+function useColumns(model: RowsModel | null, added: Set<string>): GridColumn[] {
+  const firstRows = model?.columns ? model.loaded().slice(0, 60) : null;
+  return useMemo(
+    () => (model?.columns && firstRows ? gridColumns(model.columns, firstRows, added) : []),
+    [model, model?.columns, added], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+}
+
+function useEscape(ref: React.RefObject<HTMLElement | null>, onEscape: () => void) {
+  const latest = useRef(onEscape);
+  latest.current = onEscape;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !ref.current?.contains(e.target as Node)) return;
+      e.preventDefault();
+      latest.current();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [ref]);
+}
+
+function Tabs({ id, tabs, tab, onPick }: Readonly<{ id: string; tabs: TabDef[]; tab: SheetTab; onPick: (t: SheetTab) => void }>) {
+  const tabRefs = useRef(new Map<SheetTab, HTMLButtonElement>());
+  const onTabKey = (e: React.KeyboardEvent) => {
+    const step = ARROW_STEP[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const i = tabs.findIndex((t) => t.id === tab);
+    const next = tabs[(i + step + tabs.length) % tabs.length].id;
+    onPick(next);
+    tabRefs.current.get(next)?.focus();
+  };
+  const keep = (t: SheetTab, el: HTMLButtonElement | null) => {
+    if (el) tabRefs.current.set(t, el);
+    else tabRefs.current.delete(t);
+  };
+  return (
+    <div className="pp-tabs">
+      <div className="pp-tabs-in" role="tablist" aria-label="Vistas del nodo">
+        {tabs.map((t) => (
+          <button key={t.id} ref={(el) => keep(t.id, el)} type="button" role="tab" id={`pp-tab-${id}-${t.id}`} onKeyDown={onTabKey}
+            aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={t.out ? "pp-tab out" : "pp-tab"} onClick={() => onPick(t.id)}>
+            {t.label}
+            {t.count !== undefined && <span className="pp-count">{num(t.count)}</span>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CheckNote({ check, checks, state, onClear }: Readonly<{ check: number | null; checks: Check[]; state: NodeState | undefined; onClear: () => void }>) {
+  if (check === null || !checks[check]) return null;
+  return (
+    <div className="pp-note">
+      <span><b>{checkWords(checks[check]).text}</b>: {failingText(checks[check], state?.checks?.[check]?.failing ?? 0)}</span>
+      <button type="button" className="pp-link" onClick={onClear}>Quitar filtro</button>
+    </div>
+  );
+}
+
+interface ActionProps {
+  node: PrepNode;
+  state: NodeState | undefined;
+  now: number;
+  python: boolean;
+  pythonText: string | null;
+  onApprove: () => void;
+  onPython: () => void;
+  onRun: () => void;
+  onReload: () => void;
+}
+
+function Action({ node, state: s, now, python, pythonText, onApprove, onPython, onRun, onReload }: Readonly<ActionProps>) {
+  const busy = s?.status === "running" || s?.status === "queued";
+  if (node.kind === "source") return <button type="button" className="pp-btn" disabled={busy || s?.status === "waiting_file"} onClick={onReload}>Volver a cargar</button>;
+  if (node.kind !== "step") return s?.at ? <span>Actualizada {whenText(s.at, now)}</span> : null;
+  if (s?.status === "needs_review") return <button type="button" className="pp-btn primary" disabled={python} onClick={onApprove}>{pythonText ?? "Ejecutar este paso"}</button>;
+  if (s?.status === "error" && s.error?.code === "python_missing") return <button type="button" className="pp-btn primary" disabled={python} onClick={onPython}>{pythonText ?? "Descargar Python"}</button>;
+  return <button type="button" className="pp-btn" disabled={busy} onClick={onRun}>Ejecutar paso</button>;
+}
+
+interface BodyProps {
+  board: string;
+  node: PrepNode;
+  doc: BoardDoc;
+  state: NodeState | undefined;
+  prep: PrepClient;
+  store: BoardStore;
+  tab: SheetTab;
+  check: number | null;
+  checks: Check[];
+  empty: string | null;
+  model: RowsModel | null;
+  columns: GridColumn[];
+  spread: (c: GridColumn) => Spread | undefined;
+  profileRows: number;
+  label: string;
+  onRun: () => void;
+  onError: (e: unknown) => void;
+  onCheckRows: (i: number) => void;
+}
+
+function Body({ board, node, doc, state: s, prep, store, tab, check, checks, empty, model, columns, spread, profileRows, label, onRun, onError, onCheckRows }: Readonly<BodyProps>) {
+  if (tab === "how") return <How board={board} node={node} doc={doc} state={s} prep={prep} store={store} onRun={onRun} onError={onError} />;
+  if (tab === "checks") return <Checks node={node} state={s} checks={checks} onRows={onCheckRows} />;
+  if (empty && s?.status === "error" && tab === "result") return <div className="pp-empty-state"><ErrorLine error={s.error ?? { code: "", message: "" }} /></div>;
+  if (empty) return <div className="pp-empty-state">{empty}</div>;
+  if (model?.error) return <div className="pp-empty-state"><ErrorLine error={model.error} /></div>;
+  if (model?.total === 0) return <div className="pp-empty-state">Sin filas.</div>;
+  if (model && columns.length) return <Grid model={model} columns={columns} spread={spread} profileRows={profileRows} label={label} flagged={check === null ? undefined : new Set(checkWords(checks[check]).columns)} />;
+  return <div className="pp-empty-state">Cargando filas…</div>;
+}
 
 interface Props {
   node: PrepNode;
@@ -115,13 +330,11 @@ export function Sheet({ node, doc, view, store, prep, miniatures, onOpenBoard, o
   const id = node.id;
   const s = prep.nodeState(board, id);
   const spec = prepSpecOf(node);
-  const checks: Check[] = (spec && "checks" in spec ? spec.checks : undefined) ?? [];
+  const checks = checksOf(spec);
   const tabs = tabsOf(node, s, checks);
-  const stored = sheetView(id);
-  const tab: SheetTab = stored?.tab ?? (s?.status === "needs_review" ? "how" : "result");
-  const check = tab === "result" ? (stored?.check ?? null) : null;
+  const { tab, check } = openView(id, s);
   const now = useNow(s?.status === "running");
-  const tabRefs = useRef(new Map<SheetTab, HTMLButtonElement>());
+  const nodeRef = useRef<HTMLDivElement>(null);
 
   const fail = (e: unknown) => onToast(errorText(prepError(e)));
   const run = (options: Parameters<PrepClient["run"]>[0]) => {
@@ -129,163 +342,75 @@ export function Sheet({ node, doc, view, store, prep, miniatures, onOpenBoard, o
     prep.run(options).catch(fail);
   };
   const runStep = () => run({ nodes: [id] });
-  const withPython = async (then: () => Promise<void>) => {
-    try {
-      await prep.ensureCapability("python");
-      await then();
-    } catch (e) {
-      fail(e);
-    }
-  };
-  const approve = () =>
-    withPython(async () => {
-      const step = prepSpecOf(store.get().nodes[id] as PrepNode & { kind: "step" });
-      if (!step) return;
-      await prep.approve(board, id, await codeHash(step.code));
-      run({ nodes: [id] });
-    });
   const python = prep.installing("python");
-  const pythonText = python ? `Descargando Python… ${num(python.total ? Math.round((python.received / python.total) * 100) : 0)} %` : null;
 
   const main = node.kind === "step" ? mainInput(doc, node) : undefined;
-  const rowsTab: RowsTab | null = check !== null ? `check:${check}` : (ROWS_TAB[tab] ?? null);
+  const rowsTab = rowsTabOf(tab, check);
   const stamp = `${s?.status}|${s?.at}|${s?.rowsOut}|${s?.load?.id}`;
   const empty = rowsTab && check === null ? emptyText(node, s, tab) : null;
-  const model = useMemo(
-    () => (rowsTab && !empty ? new RowsModel((offset, limit) => prep.rows(board, id, rowsTab, offset, limit)) : null),
-    [prep, board, id, rowsTab, empty, stamp], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-  useEffect(() => {
-    model?.show(0, 1);
-    return () => model?.dispose();
-  }, [model]);
-  useSyncExternalStore(model?.subscribe ?? subscribeSheets, () => model?.version ?? -1);
+  const model = useRowsModel(prep, board, id, rowsTab, empty, stamp);
 
-  const profileOf = tab === "in" ? main?.id : tab === "result" && check === null ? id : undefined;
-  const [profiles, setProfiles] = useState<{ key: string; list: ColumnProfile[] } | null>(null);
-  const profileKey = profileOf ? `${profileOf}|${stamp}` : "";
-  useEffect(() => {
-    if (!profileOf || !model) return;
-    let alive = true;
-    prep.profile(board, profileOf).then((list) => alive && setProfiles({ key: profileKey, list }), () => alive && setProfiles(null));
-    return () => {
-      alive = false;
-    };
-  }, [prep, board, profileOf, profileKey, model]);
-
-  const added = useMemo(() => {
-    if (node.kind !== "step" || tab !== "result" || !main) return new Set<string>();
-    const before = new Set((prep.nodeState(board, main.id)?.columns ?? []).map((c) => c.name));
-    return before.size ? new Set((s?.columns ?? []).map((c) => c.name).filter((c) => !before.has(c))) : new Set<string>();
-  }, [node.kind, tab, main, prep, board, s?.columns]);
-
-  const firstRows = model?.columns ? model.loaded().slice(0, 60) : null;
-  const columns: GridColumn[] = useMemo(
-    () => (model?.columns && firstRows ? gridColumns(model.columns, firstRows, added) : []),
-    [model, model?.columns, added], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-  const engine = profiles?.key === profileKey ? new Map(profiles.list.map((p) => [p.name, fromProfile(p)])) : null;
+  const profileOf = profiledNode(tab, check, id, main);
+  const profiles = useProfiles(prep, board, profileOf, stamp, model);
+  const added = useMemo(() => addedColumns(prep, board, node.kind, tab, main, s?.columns), [node.kind, tab, main, prep, board, s?.columns]);
+  const columns = useColumns(model, added);
   const loaded = model?.columns ? model.loaded() : [];
-  const spread = (c: GridColumn): Spread | undefined => (profileOf ? engine?.get(c.name) : localSpread(c, loaded));
-  const profileRows = profileOf ? (profiles?.list[0]?.rows ?? model?.total ?? 0) : loaded.length;
+  const spread = (c: GridColumn): Spread | undefined => (profileOf ? profiles.engine?.get(c.name) : localSpread(c, loaded));
+  const profileRows = profileOf ? (profiles.rows ?? model?.total ?? 0) : loaded.length;
 
   const pick = (t: SheetTab) => setSheetView(id, { tab: t, check: null });
-  const onTabKey = (e: React.KeyboardEvent) => {
-    const i = tabs.findIndex((t) => t.id === tab);
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const next = tabs[(i + step + tabs.length) % tabs.length].id;
-    pick(next);
-    tabRefs.current.get(next)?.focus();
-  };
-
   const fold = () => {
     view.toggleQuery(id, false);
     document.querySelector<HTMLCanvasElement>("canvas.board")?.focus();
   };
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
-    e.preventDefault();
-    fold();
-  };
+  useEscape(nodeRef, fold);
 
   const look = { node, state: s, now, changedAt: prep.changedAt(board, id), engine: undefined } as unknown as PrepLook;
-  let sentence: string;
-  if (node.kind === "source") {
-    const b = sourceBody(look, spec as SourceSpec | null);
-    sentence = b.kind === "rows" ? `${rowsText(s!.rowsOut!)} · ${b.text}` : b.text;
-  } else sentence = (spec && ("says" in spec ? spec.says : "description" in spec ? spec.description : "")) || "";
-
-  const quality = qualityWord(s);
-  let body: React.ReactNode;
-  if (tab === "how") body = <How board={board} node={node} doc={doc} state={s} prep={prep} store={store} onRun={runStep} onError={fail} />;
-  else if (tab === "checks") body = <Checks node={node} state={s} checks={checks} onRows={(i) => setSheetView(id, { tab: "result", check: i })} />;
-  else if (empty) body = s?.status === "error" && tab === "result" ? <div className="pp-empty-state"><ErrorLine error={s.error ?? { code: "", message: "" }} /></div> : <div className="pp-empty-state">{empty}</div>;
-  else if (model?.error) body = <div className="pp-empty-state"><ErrorLine error={model.error} /></div>;
-  else if (model?.total === 0) body = <div className="pp-empty-state">Sin filas.</div>;
-  else if (model && columns.length) body = <Grid model={model} columns={columns} spread={spread} profileRows={profileRows} label={`Filas de ${node.kind === "table" ? prepName(node) : (spec as { title?: string })?.title || prepName(node)}`} flagged={check !== null ? new Set(checkWords(checks[check]).columns) : undefined} />;
-  else body = <div className="pp-empty-state">Cargando filas…</div>;
-
-  const checkNote = check !== null && checks[check] ? (
-    <div className="pp-note">
-      <span><b>{checkWords(checks[check]).text}</b>: {failingText(checks[check], s?.checks?.[check]?.failing ?? 0)}</span>
-      <button type="button" className="pp-link" onClick={() => pick("result")}>Quitar filtro</button>
-    </div>
-  ) : null;
-
-  const rowsShown = model?.total != null && tab !== "how" && tab !== "checks";
-  let left = rowsShown ? `${num(model!.count)} de ${rowsText(model!.total!)}` : "";
-  if (left && tab === "result" && check === null && quality) left += quality === "Ejemplo" ? " · calculadas con datos de ejemplo" : " · de una muestra";
-
-  let action: React.ReactNode = null;
-  const busy = s?.status === "running" || s?.status === "queued";
-  if (node.kind === "step") {
-    if (s?.status === "needs_review") action = <button type="button" className="pp-btn primary" disabled={!!python} onClick={() => void approve()}>{pythonText ?? "Ejecutar este paso"}</button>;
-    else if (s?.status === "error" && s.error?.code === "python_missing") action = <button type="button" className="pp-btn primary" disabled={!!python} onClick={() => void withPython(async () => runStep())}>{pythonText ?? "Descargar Python"}</button>;
-    else action = <button type="button" className="pp-btn" disabled={busy} onClick={runStep}>Ejecutar paso</button>;
-  } else if (node.kind === "source") {
-    action = <button type="button" className="pp-btn" disabled={busy || s?.status === "waiting_file"} onClick={() => run({ nodes: [id], reload: [id] })}>Volver a cargar</button>;
-  } else if (s?.at) action = <span>Actualizada {whenText(s.at, now)}</span>;
+  const title = nodeTitle(node, spec);
 
   return (
-    <div className="pp-node" data-node={id} onKeyDown={onKey}>
+    <div className="pp-node" data-node={id} ref={nodeRef}>
       <button type="button" className="pp-fold" onClick={fold} aria-label="Plegar" title="Plegar (Esc)">
         <FoldIcon />
       </button>
-      <section className="pp-sheet" aria-label={node.kind === "table" ? prepName(node) : (spec as { title?: string })?.title || prepName(node)}>
-        <p className="pp-sentence">{sentence}</p>
-        <div className="pp-tabs">
-          <div className="pp-tabs-in" role="tablist" aria-label="Vistas del nodo" onKeyDown={onTabKey}>
-            {tabs.map((t) => (
-              <button key={t.id} ref={(el) => void (el ? tabRefs.current.set(t.id, el) : tabRefs.current.delete(t.id))} type="button" role="tab" id={`pp-tab-${id}-${t.id}`}
-                aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={t.out ? "pp-tab out" : "pp-tab"} onClick={() => pick(t.id)}>
-                {t.label}
-                {t.count !== undefined && <span className="pp-count">{num(t.count)}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
+      <section className="pp-sheet" aria-label={title}>
+        <p className="pp-sentence">{sentenceOf(node, spec, s, look)}</p>
+        <Tabs id={id} tabs={tabs} tab={tab} onPick={pick} />
         <div className="pp-main">
           <div className="pp-body" role="tabpanel" aria-labelledby={`pp-tab-${id}-${tab}`}>
-            {checkNote}
-            {body}
+            <CheckNote check={check} checks={checks} state={s} onClear={() => pick("result")} />
+            <Body board={board} node={node} doc={doc} state={s} prep={prep} store={store} tab={tab} check={check} checks={checks} empty={empty} model={model}
+              columns={columns} spread={spread} profileRows={profileRows} label={`Filas de ${title}`} onRun={runStep} onError={fail}
+              onCheckRows={(i) => setSheetView(id, { tab: "result", check: i })} />
           </div>
           {node.kind === "table" && <Readers table={prepName(node)} miniatures={miniatures} onOpen={onOpenBoard} />}
         </div>
         <footer className="pp-foot">
-          <span>{left}</span>
+          <span>{footText(model, tab, check, qualityWord(s))}</span>
           <span className="pp-sp" />
-          {action}
+          <Action node={node} state={s} now={now} python={!!python} pythonText={downloadText(python)} onRun={runStep} onReload={() => run({ nodes: [id], reload: [id] })}
+            onApprove={() => void withPython(prep, () => approveStep(prep, store, board, id, runStep), fail)}
+            onPython={() => void withPython(prep, async () => runStep(), fail)} />
         </footer>
       </section>
     </div>
   );
 }
 
+function checkClass(r: { ok: boolean } | undefined): string {
+  if (!r) return "";
+  return r.ok ? "ok" : "bad";
+}
+
+const NO_CHECKS: Record<PrepNode["kind"], string> = {
+  source: "Las fuentes no tienen comprobaciones.",
+  table: "Esta tabla no tiene comprobaciones.",
+  step: "Este paso no tiene comprobaciones.",
+};
+
 function Checks({ node, state, checks, onRows }: Readonly<{ node: PrepNode; state: NodeState | undefined; checks: Check[]; onRows: (i: number) => void }>) {
   if (state?.status === "needs_review") return <div className="pp-empty-state">Las comprobaciones corren cuando apruebes y ejecutes este paso.</div>;
-  if (!checks.length) return <div className="pp-empty-state">{node.kind === "source" ? "Las fuentes no tienen comprobaciones." : node.kind === "table" ? "Esta tabla no tiene comprobaciones." : "Este paso no tiene comprobaciones."}</div>;
+  if (!checks.length) return <div className="pp-empty-state">{NO_CHECKS[node.kind]}</div>;
   return (
     <ul className="pp-checks" data-scroll="">
       {checks.map((c, i) => {
@@ -293,7 +418,7 @@ function Checks({ node, state, checks, onRows }: Readonly<{ node: PrepNode; stat
         const words = checkWords(c);
         const bad = r && !r.ok;
         return (
-          <li key={i} className={bad ? "bad" : r ? "ok" : ""}>
+          <li key={JSON.stringify(c)} className={checkClass(r)}>
             <i className="pp-dot" aria-hidden="true" />
             <span className="pp-check-text"><CheckText text={words.text} columns={words.columns} /></span>
             {bad ? (
@@ -311,10 +436,21 @@ function Checks({ node, state, checks, onRows }: Readonly<{ node: PrepNode; stat
   );
 }
 
+const escapeRe = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
 /** The check's sentence with its column names set apart. */
 function CheckText({ text, columns }: Readonly<{ text: string; columns: string[] }>) {
   if (!columns.length) return <>{text}</>;
-  const parts = text.split(new RegExp(`(${columns.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`));
-  return <>{parts.map((p, i) => (columns.includes(p) ? <b key={i} className="pp-col">{p}</b> : p))}</>;
+  const parts = text.split(new RegExp(`(${columns.map(escapeRe).join("|")})`));
+  let at = 0;
+  return (
+    <>
+      {parts.map((p) => {
+        const from = at;
+        at += p.length;
+        return columns.includes(p) ? <b key={from} className="pp-col">{p}</b> : p;
+      })}
+    </>
+  );
 }
 

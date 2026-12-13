@@ -2,7 +2,7 @@ import { THEME, THEME_EVENT } from "../theme";
 import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient, type QueryState } from "../live/client";
-import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
+import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type QueryNode, type Rect } from "./document";
 import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, viewPalette, type LiveEntry } from "./live";
 import { paletteOf, withPalette } from "./kinds/color";
 import { missingOf, type DataLayer, type LayerFeed } from "./kinds/geo/layer";
@@ -2401,29 +2401,15 @@ export class BoardView {
   }
 
   private drawNode(n: BoardNode, w: number, h: number, px: number, lift: number, sel: number) {
-    const { ctx, cam } = this;
     if (isPrepNode(n)) {
-      const look = this.prepLook(n, w, h, px);
-      const card = prepCard(n, look.state);
-      this.drawCard(w, h, px, lift, sel, card.fill, card);
-      if (drawPrepNode(ctx, look)) this.markBusy(n.id);
-      if (this.fileDrag && takesFile(look)) this.drawDropRing(w, h, px);
-      if (look.state?.status === "running" || (look.engine && look.engine.progress !== null)) this.clockWanted = true;
+      this.drawPrep(n, w, h, px, lift, sel);
       return;
     }
     const note = n.kind === "note";
     this.drawCard(w, h, px, lift, sel, note ? cardFill(noteStyle(n.spec).background, document.documentElement.dataset.theme === "night", THEME.card) : THEME.card);
 
     if (isQueryNode(n)) {
-      const doc = this.store.get();
-      const q = doc.queries[n.queryId];
-      const state = this.live?.state(n.queryId);
-      const look = {
-        w, h, px, k: cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
-        connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(), stale: this.queryStale(n.id),
-      };
-      if (drawQueryNode(ctx, look)) this.markBusy(n.id);
-      if (state?.runningSince || state?.queued) this.clockWanted = true;
+      this.drawQuery(n, w, h, px);
       return;
     }
     if (isLive(n)) {
@@ -2438,23 +2424,46 @@ export class BoardView {
     if (n.id !== this.editingId) this.drawNote(n, w, h);
   }
 
+  private drawPrep(n: PrepNode, w: number, h: number, px: number, lift: number, sel: number) {
+    const look = this.prepLook(n, w, h, px);
+    const card = prepCard(n, look.state);
+    this.drawCard(w, h, px, lift, sel, card.fill, card);
+    if (drawPrepNode(this.ctx, look)) this.markBusy(n.id);
+    if (this.fileDrag && takesFile(look)) this.drawDropRing(w, h, px);
+    if (look.state?.status === "running" || (look.engine && look.engine.progress !== null)) this.clockWanted = true;
+  }
+
+  private drawQuery(n: QueryNode, w: number, h: number, px: number) {
+    const doc = this.store.get();
+    const q = doc.queries[n.queryId];
+    const state = this.live?.state(n.queryId);
+    const look = {
+      w, h, px, k: this.cam.k, t: now(), reduced: this.reduced, expanded: isExpanded(n), query: q,
+      connection: q ? this.connectionOf(q.connectionId) : undefined, status: shownStatus(state), state, now: Date.now(), stale: this.queryStale(n.id),
+    };
+    if (drawQueryNode(this.ctx, look)) this.markBusy(n.id);
+    if (state?.runningSince || state?.queued) this.clockWanted = true;
+  }
+
   /** What the painter of prep node `n` needs: its state, inputs, connection and the data engine. */
   private prepLook(n: PrepNode, w: number, h: number, px: number): PrepLook {
     const doc = this.store.get();
     const prep = this.prep;
     const state = prep?.nodeState(doc.id, n.id);
-    let connection: PrepLook["connection"];
-    if (n.kind === "source" && prepSpecOf(n)?.origin.type === "query") {
-      const up = inputOf(doc, n.id);
-      const q = isQueryNode(up) ? doc.queries[up.queryId] : undefined;
-      const c = q ? this.connectionOf(q.connectionId) : null;
-      connection = c ? { name: c.name, logo: connectionLogo(c.type) } : c === undefined ? undefined : null;
-    }
+    const connection = n.kind === "source" && prepSpecOf(n)?.origin.type === "query" ? this.sourceConnection(doc, n.id) : undefined;
     return {
       w, h, px, k: this.cam.k, t: now(), now: Date.now(), reduced: this.reduced, expanded: isExpanded(n), node: n, state,
       changedAt: prep?.changedAt(doc.id, n.id) ?? -Infinity, inputs: prepInputs(doc).get(n.id)?.length ?? 0, connection, engine: this.engineLook(doc.id),
       readers: n.kind === "table" ? (this.miniatures?.looks(prepName(n), CARD) ?? []) : [],
     };
+  }
+
+  private sourceConnection(doc: BoardDoc, id: string): PrepLook["connection"] {
+    const up = inputOf(doc, id);
+    const q = isQueryNode(up) ? doc.queries[up.queryId] : undefined;
+    const c = q ? this.connectionOf(q.connectionId) : null;
+    if (c) return { name: c.name, logo: connectionLogo(c.type) };
+    return c === undefined ? undefined : null;
   }
 
   /** The data engine when it is missing on this computer, with its download while it runs. */
@@ -2469,7 +2478,9 @@ export class BoardView {
       prep.capabilities().catch(() => (this.askedCapabilities = false));
     }
     const total = progress?.total || known?.bytes || 0;
-    return { bytes: total, progress: progress ? (total ? progress.received / total : 0) : null };
+    let fraction: number | null = null;
+    if (progress) fraction = total ? progress.received / total : 0;
+    return { bytes: total, progress: fraction };
   }
 
   /** Adds a source, step or table at `c`, with `spec` or a default one. */

@@ -5,12 +5,47 @@ import type { Manifest, Quality } from "./types";
 /** Identifiers a SQL text names, in lower case: words and double-quoted names, outside comments and string literals. */
 export function sqlIdentifiers(text: string): Set<string> {
   const out = new Set<string>();
-  const re = /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'?|\$\$[\s\S]*?(?:\$\$|$)|"((?:[^"]|"")*)"?|([A-Za-z_][A-Za-z0-9_$]*)/g;
-  for (const m of text.matchAll(re)) {
-    const name = m[1] !== undefined ? m[1].replaceAll('""', '"') : m[2];
+  for (let i = 0; i < text.length; ) {
+    const [end, name] = sqlToken(text, i);
     if (name) out.add(name.toLowerCase());
+    i = end;
   }
   return out;
+}
+
+const WORD = /[A-Za-z_][A-Za-z0-9_$]*/y;
+
+/** The end of the token at `i` and the identifier it names, if any. */
+function sqlToken(text: string, i: number): [number, string?] {
+  const two = text.slice(i, i + 2);
+  if (two === "--") return [past(text, "\n", i + 2, 0)];
+  if (two === "/*") return [past(text, "*/", i + 2, 2)];
+  if (two === "$$") return [past(text, "$$", i + 2, 2)];
+  if (text[i] === "'") return [quoted(text, i)[0]];
+  if (text[i] === '"') {
+    const [end, inner] = quoted(text, i);
+    return [end, inner.replaceAll('""', '"')];
+  }
+  WORD.lastIndex = i;
+  const word = WORD.exec(text)?.[0];
+  return word ? [i + word.length, word] : [i + 1];
+}
+
+function past(text: string, close: string, from: number, keep: number): number {
+  const at = text.indexOf(close, from);
+  return at < 0 ? text.length : at + keep;
+}
+
+/** The end of the quoted text at `i` and what it holds; a doubled quote stays inside. */
+function quoted(text: string, i: number): [number, string] {
+  const q = text[i];
+  let j = i + 1;
+  while (j < text.length) {
+    if (text[j] !== q) j++;
+    else if (text[j + 1] === q) j += 2;
+    else return [j + 1, text.slice(i + 1, j)];
+  }
+  return [j, text.slice(i + 1)];
 }
 
 /** The queries of query nodes on the project connection. */
@@ -22,9 +57,11 @@ export function projectQueries(doc: BoardDoc): BoardQuery[] {
 /** Names of the tables in `tables` that query `q` reads. */
 export const tablesOf = (q: BoardQuery, tables: ReadonlySet<string>): string[] => [...sqlIdentifiers(q.statement ?? "")].filter((id) => tables.has(id));
 
+type Incomplete = "example" | "sample" | undefined;
+
 /** The least complete of `qualities`: example, then sample; undefined when all are complete. */
-export function worstQuality(qualities: Iterable<Quality | undefined>): "example" | "sample" | undefined {
-  let worst: "example" | "sample" | undefined;
+export function worstQuality(qualities: Iterable<Quality | undefined>): Incomplete {
+  let worst: Incomplete;
   for (const q of qualities) {
     if (q === "example") return q;
     if (q === "sample") worst = q;
@@ -78,7 +115,7 @@ export class TableReaders {
     }
     const stale = list.filter((b) => {
       const d = this.docs.get(b.id);
-      return !d || d.updatedAt !== b.updatedAt || (d.archivedAt ?? "") !== (b.archivedAt ?? "");
+      return d?.updatedAt !== b.updatedAt || (d.archivedAt ?? "") !== (b.archivedAt ?? "");
     });
     const loaded = await Promise.all(stale.map((b) => this.load(b.id).then((d) => ({ ...d, archivedAt: b.archivedAt }), () => null)));
     for (const d of loaded) {

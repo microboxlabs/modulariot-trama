@@ -180,6 +180,26 @@ function simSession(): string | null {
   }
 }
 
+function firstRows<T extends Parameters<typeof seed>[1]>(all: T, limit: number | undefined, liveKey: string | undefined) {
+  if (liveKey) seed(liveKey, all);
+  const max = limit ?? 50;
+  return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+}
+
+/** Waits as long as the statement's `pg_sleep(n)`, up to `timeout` seconds, and fails like a timeout past it. */
+async function sleepLike(query: QueryInput, timeout: number) {
+  const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(executableSql(query.statement ?? ""))?.[1] ?? 0);
+  if (sleep) await new Promise((r) => setTimeout(r, Math.min(sleep, timeout) * 1000));
+  if (sleep > timeout) {
+    throw Object.assign(new Error(`The statement did not finish within ${timeout} seconds`), { kind: "limit", stage: "timeout", engineCode: "57014" });
+  }
+}
+
+function checkDeclared(query: QueryInput, parameters: Record<string, unknown>) {
+  const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
+  if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
+}
+
 /** `platform`: the ModularIoT API base, or null for a build without a platform. */
 export function simulatedServer({ fixtures = false, platform = platformApiBase() }: { fixtures?: boolean; platform?: string | null } = {}): SimulatedServer {
   const rows = new Map<string, Connection>();
@@ -561,35 +581,22 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
     async runQuery(connectionId, query, parameters, limit, options) {
       if (connectionId === PROJECT_SCOPED) {
         const all = simulatedProjectQuery(query.statement ?? "", 5000);
-        if (options?.liveKey) seed(options.liveKey, all);
-        const max = limit ?? 50;
-        return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+        return firstRows(all, limit, options?.liveKey);
       }
       if (connectionId === PLATFORM_CONNECTION_ID) {
-        const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
-        if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
+        checkDeclared(query, parameters);
         const all = runPlatform(query, parameters);
-        if (options?.liveKey) seed(options.liveKey, all);
-        const max = limit ?? 50;
-        return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+        return firstRows(all, limit, options?.liveKey);
       }
       const conn = rows.get(connectionId);
       if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
       if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);
       if (!(query.kind === "SQL" ? query.statement : query.path)?.trim()) throw new Error("The query has no text");
-      const undeclared = Object.keys(parameters).find((k) => !query.parameters.some((p) => p.name === k));
-      if (undeclared) throw new Error(`The operation does not declare a parameter "${undeclared}"`);
-      const timeout = options?.timeoutSeconds ?? DEFAULT_TIMEOUT_S;
-      const sleep = Number(/pg_sleep\(\s*([\d.]+)\s*\)/i.exec(executableSql(query.statement ?? ""))?.[1] ?? 0);
-      if (sleep) await new Promise((r) => setTimeout(r, Math.min(sleep, timeout) * 1000));
-      if (sleep > timeout) {
-        throw Object.assign(new Error(`The statement did not finish within ${timeout} seconds`), { kind: "limit", stage: "timeout", engineCode: "57014" });
-      }
+      checkDeclared(query, parameters);
+      await sleepLike(query, options?.timeoutSeconds ?? DEFAULT_TIMEOUT_S);
       const op = { name: query.title ?? "Consulta de pizarra", ...query };
       const all = run(connectionId, op, parameters, 5000);
-      if (options?.liveKey) seed(options.liveKey, all);
-      const max = limit ?? 50;
-      return { ...all, rows: all.rows.slice(0, max), truncated: all.rowCount > max };
+      return firstRows(all, limit, options?.liveKey);
     },
   };
 }

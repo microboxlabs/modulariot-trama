@@ -15,7 +15,7 @@ function Picture({ source }: Readonly<{ source: CanvasImageSource | null }>) {
     c.height = SHEET.h * dpr;
     ctx.drawImage(source, 0, 0, c.width, c.height);
   }, [source]);
-  return source ? <canvas ref={ref} className="pp-pic" aria-hidden="true" /> : <span className="pp-pic pp-pic-wait" aria-hidden="true" />;
+  return source ? <canvas ref={ref} className="pp-pic" /> : <span className="pp-pic pp-pic-wait" aria-hidden="true" />;
 }
 
 /** The right column of a table's sheet: the boards that read it, as pictures that open them. */
@@ -29,7 +29,7 @@ export function Readers({ table, miniatures, onOpen }: Readonly<{ table: string;
           <h4 className="pp-side-title">{readersText(readers.length)}</h4>
           {readers.map((r) => (
             <button key={r.id} type="button" className="pp-board" onClick={() => onOpen(r.id)} aria-label={`Abrir ${r.title || "Sin título"}`}>
-              <span className={r.quality ? "pp-big marked" : "pp-big"}>
+              <span className={r.quality ? "pp-big marked" : "pp-big"} aria-hidden="true">
                 <Picture source={r.picture} />
                 {r.quality && <span className="pp-chip pp-bq">{QUALITY_WORD[r.quality]}</span>}
               </span>
