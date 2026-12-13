@@ -136,7 +136,7 @@ function AccountSection({ auth }: { auth: Auth }) {
   );
 }
 
-const TELEMETRY_PAGE = "https://trama.modulariot.com/telemetria.html";
+const TELEMETRY_PAGE = "https://trama.modulariot.com/telemetry.html";
 
 function UsageSwitch() {
   const [on, setOn] = useState(() => usageEnabled(browserStorage));

@@ -53,7 +53,7 @@ impl Page {
     pub fn of(rel: &str) -> Option<Self> {
         match rel {
             "download.html" => Some(Page::Download),
-            "telemetria.html" => Some(Page::Telemetry),
+            "telemetry.html" => Some(Page::Telemetry),
             _ => None,
         }
     }

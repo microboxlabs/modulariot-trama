@@ -500,14 +500,14 @@ The server writes one log line per counted event of the public site, with target
 
 | Event (`web_event`) | Written when | Other fields |
 | --- | --- | --- |
-| `page_view` | `200` or `304` for `GET /`, `/download.html` or `/telemetria.html` | `origin`, `page`: `home`, `download` or `telemetry` |
+| `page_view` | `200` or `304` for `GET /`, `/download.html` or `/telemetry.html` | `origin`, `page`: `home`, `download` or `telemetry` |
 | `download_start` | Full `200` for `GET /downloads/{version}/{file}` of an installer, without `Range` | `origin`, `platform`: `macos`, `windows` or `linux`; `package`: `dmg`, `exe`, `msi`, `appimage`, `deb` or `rpm` |
 | `beta_request` | `POST /api/beta-requests` stores a new address | `origin` |
 
 | Rule | Value |
 | --- | --- |
 | `origin` | `google` (`google.<tld>`, `google.com.<cc>`, `google.co.<cc>` and their subdomains, the Google Android app), `bing` (`bing.com` and subdomains), `referral` (another host) or `direct` |
-| Origin source | The `Referer` host when it is not this server; else the `trama_origin` cookie; else `direct` |
+| Origin source | The `Referer` host when it is not this server; else the `trama_origin` cookie; else `direct`. Legacy page redirects use `Referrer-Policy: strict-origin`. |
 | Cookie | `trama_origin=<google\|bing\|referral>; Max-Age=1800; Path=/; HttpOnly; SameSite=Lax` (`Secure` with an `https` base URL), set on a page view with an outside `Referer`. That response gets `Cache-Control: private, no-cache`. |
 | Not counted | `HEAD`; user agents that do not start with `Mozilla/` or name a robot, preview, monitor or script (this includes the app's updater); prefetches (`Sec-Purpose`, `Purpose`, `X-Moz`); `DNT: 1` or `Sec-GPC: 1`, which also set no cookie; redirects, `206`, `304` downloads, errors, updater archives, signatures, `latest.json`, `SHA256SUMS.txt`; repeated and honeypot beta requests |
 | Request span | The line also carries the request span of the server log: `method` and `path`, without the query |
