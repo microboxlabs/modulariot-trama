@@ -10,7 +10,7 @@ const CANDLE = { open: "Apertura", close: "Cierre", high: "Máximo", low: "Míni
 function fresh(type: Type, x: string, y: string, series: string | null): MarkSpec {
   switch (type) {
     case "bar":
-      return { type, x, y, series, stack: true, orientation: "vertical" };
+      return { type, x, y, series, stack: true, orientation: "vertical", base: null, width: 1, label: "none", order: "value" };
     case "bins":
       return { type, x: y, series, count: "auto" };
     case "dot":
@@ -153,6 +153,25 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                   <input type="checkbox" checked={m.stack} onChange={(e) => set(i, { ...m, stack: e.target.checked })} />
                   <span>Apilar las series</span>
                 </label>
+              )}
+              {m.type === "bar" && (
+                <>
+                  <ColumnSelect label="Inicio de la barra" value={m.base} columns={columns.filter((c) => c.type === "number")} none="Desde cero" onChange={(v) => set(i, { ...m, base: v })} />
+                  <select aria-label="Texto en la barra" value={m.label} onChange={(e) => set(i, { ...m, label: e.target.value as typeof m.label })}>
+                    <option value="none">Sin texto</option>
+                    <option value="value">Escribir el valor</option>
+                    <option value="series">Escribir la serie</option>
+                  </select>
+                  <select aria-label="Orden de las series" value={m.order} onChange={(e) => set(i, { ...m, order: e.target.value as typeof m.order })}>
+                    <option value="value">Series de mayor a menor</option>
+                    <option value="data">Series como llegan</option>
+                  </select>
+                  <select aria-label="Ancho" value={String(m.width)} onChange={(e) => set(i, { ...m, width: Number(e.target.value) })}>
+                    <option value="1">Ancho completo</option>
+                    <option value="0.6">Ancho medio</option>
+                    <option value="0.3">Delgada</option>
+                  </select>
+                </>
               )}
             </div>
           )}

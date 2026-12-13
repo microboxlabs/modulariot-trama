@@ -1,6 +1,6 @@
 import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
+import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, slantBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
 import { categorical, withAlpha } from "./color";
 import { cornerNote, farTitle, fit, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { num, sig } from "./format";
@@ -23,9 +23,10 @@ function geometry(m: PlotModel, s: PlotSpec, f: Frame, top: number): Geometry {
   const legendRoom = m.legend.length || m.ramp ? 24 : 12;
   const y = top + (far ? 4 : Math.max(legendRoom, titleRoom(s)));
   const yRoom = m.y.type === "band" ? namesRoom(m.y.labels, f.body.w) : 48;
-  const box = far
+  const inner = far
     ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
     : plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, yRoom);
+  const box = !far && m.x.type === "band" && !m.x.dates ? slantBox(inner, s.xAxis, m.x.labels) : inner;
   const dots = m.layers.flat().filter((sh) => sh.kind === "dot").length;
   const base = Math.max(2, Math.min(4.5, Math.sqrt((box.w * box.h * 0.08) / (Math.max(1, dots) * Math.PI))));
   return {
@@ -45,7 +46,7 @@ function drawAxis(ctx: CanvasRenderingContext2D, a: PlotAxis, scale: ScaleLinear
   if (a.type === "linear") linearAxis(ctx, { scale, side, box: g.box, px: f.px, zero: a.zero });
   else if (a.type === "log") logAxis(ctx, { scale, side, box: g.box, px: f.px });
   else if (a.type === "time") timeAxis(ctx, { scale, side, box: g.box, px: f.px, grid: false });
-  else bandAxis(ctx, { labels: a.labels, at: (i) => scale(i + 0.5), step: Math.abs(scale(1) - scale(0)), side, box: g.box, room: namesRoom(a.labels, f.body.w) });
+  else bandAxis(ctx, { labels: a.labels, at: (i) => scale(i + 0.5), step: Math.abs(scale(1) - scale(0)), side, box: g.box, room: namesRoom(a.labels, f.body.w), dates: a.dates });
 }
 
 type Span = Pick<Extract<Shape, { kind: "rect" }>, "horizontal" | "a0" | "a1" | "v0" | "v1">;
@@ -193,6 +194,30 @@ function middleOf(sh: Poly, g: Geometry): { x: number; y: number; r: number } {
   return { x: Math.min(...xs) + w / 2, y: Math.min(...ys) + h / 2, r: Math.min(w, h) * 0.43 };
 }
 
+/** The text of a bar: in the middle of a part when it fits; at the end of a whole bar, inside when it fits and past it when not. */
+function rectLabel(ctx: CanvasRenderingContext2D, sh: Extract<Shape, { kind: "rect" }>, r: Box) {
+  const { text, at } = sh.label!;
+  ctx.font = font(10.5, 550);
+  const w = ctx.measureText(text).width;
+  const inside = sh.horizontal ? r.w >= w + 10 && r.h >= 12 : r.w >= w + 4 && r.h >= 16;
+  const up = sh.v1 >= sh.v0;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.fillStyle = inside ? THEME.card : THEME.muted;
+  if (at === "middle") {
+    if (inside) ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2);
+  } else if (sh.horizontal) {
+    const end = up ? r.x + r.w : r.x;
+    const out = up === inside ? -1 : 1;
+    ctx.textAlign = out < 0 ? "right" : "left";
+    if (r.h >= 12) ctx.fillText(text, end + out * 5, r.y + r.h / 2);
+  } else if (inside || r.w >= w + 2) {
+    const end = up ? r.y : r.y + r.h;
+    ctx.fillText(text, r.x + r.w / 2, end + (up === inside ? 9 : -8));
+  }
+  ctx.textAlign = "left";
+}
+
 function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow | Poly>, g: Geometry, f: Frame) {
   if (sh.kind === "rule") return drawRule(ctx, sh, g, f);
   if (sh.kind === "text") {
@@ -215,6 +240,7 @@ function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shap
     ctx.strokeStyle = THEME.card;
     ctx.lineWidth = Math.max(0.75, f.px);
     ctx.strokeRect(r.x, r.y, r.w, r.h);
+    if (sh.label && detail(f) !== "far") rectLabel(ctx, sh, r);
   } else if (sh.kind === "dot") {
     ctx.fillStyle = withAlpha(color, 0.62);
     ctx.lineWidth = 0.75 * f.px;
@@ -503,7 +529,7 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
       return { mes: `2026-${String(i + 1).padStart(2, "0")}-01`, ventas: Math.round(ventas), meta: Math.round(70 + i * 2.5) };
     });
     const marks: PlotSpec["marks"] = [
-      { type: "bar", x: "mes", y: "ventas", series: null, stack: true, orientation: "vertical" },
+      { type: "bar", x: "mes", y: "ventas", series: null, stack: true, orientation: "vertical", base: null, width: 1, label: "none", order: "value" },
       { type: "line", x: "mes", y: "meta", series: null },
       { type: "rule", x: null, y: 100, label: "Récord" },
     ];

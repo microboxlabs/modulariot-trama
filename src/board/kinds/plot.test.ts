@@ -25,7 +25,7 @@ const sales = [
 describe("plot spec", () => {
   it("fills defaults, refuses unknown fields and is registered", () => {
     expect(parse({})).toEqual({ marks: [], label: "", facet: null, sort: "data", ...AXES, ...SCALES });
-    expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical" });
+    expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical", base: null, width: 1, label: "none", order: "value" });
     expect(plot.schema.safeParse({ marks: [{ type: "bar", x: "a", y: "b", color: "red" }] }).success).toBe(false);
     expect(plot.schema.safeParse({ marks: [{ type: "pie", x: "a", y: "b" }] }).success).toBe(false);
     expect(kindOf("plot")).toBe(plot);
@@ -417,6 +417,46 @@ describe("plot update", () => {
     expect(outlines.every((o) => o.color === "a" && o.line && o.tip === null)).toBe(true);
     expect(d.legend).toEqual(["a", "b"]);
     plot.draw(fakeCtx(), d, levels, frame);
+  });
+
+  it("draws bars from a start, thinner, with a text, and with series in the order of the rows", () => {
+    type Rect = Extract<Shape, { kind: "rect" }>;
+    const spans = [{ c: "a", desde: 1500, hasta: 1900 }, { c: "b", desde: 1700, hasta: 2000 }];
+    const range = plot.update(null, reading(spans), sp([{ type: "bar", x: "hasta", y: "c", base: "desde", orientation: "horizontal", width: 0.5, label: "value" }]), 0);
+    const [a, b] = range.layers[0] as Rect[];
+    expect([a.v0, a.v1, b.v0, b.v1]).toEqual([1500, 1900, 1700, 2000]);
+    expect(+(a.a1 - a.a0).toFixed(2)).toBe(0.39);
+    expect(a.tip.lines[0].value).toBe("1.500 – 1.900");
+    expect(a.label).toEqual({ text: "1.900", at: "end" });
+    expect(range.x.zero).toBe(false);
+    expect(range.x.glide.lo).toBeGreaterThan(1000);
+    plot.draw(fakeCtx(), range, sp([{ type: "bar", x: "hasta", y: "c", base: "desde", orientation: "horizontal", label: "value" }]), frame);
+
+    const parts = Array.from({ length: 26 }, (_, i) => ({ fila: "texto", letra: String.fromCodePoint(90 - i), n: i + 1 }));
+    const named = plot.update(null, reading(parts), sp([{ type: "bar", x: "n", y: "fila", series: "letra", orientation: "horizontal", label: "series" }]), 0);
+    expect(named.layers[0]).toHaveLength(26);
+    expect(named.legend).toEqual([]);
+    expect((named.layers[0] as Rect[]).slice(0, 2).map((r) => r.label)).toEqual([{ text: "Z", at: "middle" }, { text: "Y", at: "middle" }]);
+
+    const likert = [{ q: "p1", r: "mal", n: -3 }, { q: "p1", r: "regular", n: 1 }, { q: "p1", r: "bien", n: 9 }];
+    const bySize = plot.update(null, reading(likert), sp([{ type: "bar", x: "q", y: "n", series: "r" }]), 0);
+    const byRows = plot.update(null, reading(likert), sp([{ type: "bar", x: "q", y: "n", series: "r", order: "data" }]), 0);
+    expect((bySize.layers[0] as Rect[]).map((r) => r.color)).toEqual(["bien", "mal", "regular"]);
+    expect((byRows.layers[0] as Rect[]).map((r) => r.color)).toEqual(["mal", "regular", "bien"]);
+    const scale = [{ q: "p1", r: "muy mal", n: -2 }, { q: "p1", r: "mal", n: -3 }, { q: "p1", r: "bien", n: 4 }];
+    const across = plot.update(null, reading(scale), sp([{ type: "bar", x: "q", y: "n", series: "r", order: "data" }]), 0);
+    expect((across.layers[0] as Rect[]).map((r) => [r.v0, r.v1])).toEqual([[-3, -5], [0, -3], [0, 4]]);
+  });
+
+  it("leaves a gap for a period without rows and names quarters", () => {
+    const years = [2019, 2020, 2022, 2023].map((y) => ({ anio: `${y}-01-01`, n: y - 2000 }));
+    const gaps = plot.update(null, reading(years), sp([{ type: "bar", x: "anio", y: "n" }]), 0);
+    expect(gaps.x.labels).toEqual(["2019", "2020", "2021", "2022", "2023"]);
+    expect(gaps.layers[0]).toHaveLength(4);
+    const quarters = ["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01", "2025-01-01"].map((t, i) => ({ t, n: i }));
+    expect(plot.update(null, reading(quarters), sp([{ type: "bar", x: "t", y: "n" }]), 0).x.labels).toEqual(["T1 24", "T2 24", "T3 24", "T4 24", "T1 25"]);
+    const sparse = ["2020-01-01", "2020-01-02", "2020-01-03", "2020-03-01"].map((t, i) => ({ t, n: i }));
+    expect(plot.update(null, reading(sparse), sp([{ type: "bar", x: "t", y: "n" }]), 0).x.labels).toHaveLength(4);
   });
 
   it("draws one cell per pair of categories, coloured by its value", () => {

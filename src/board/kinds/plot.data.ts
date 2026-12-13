@@ -5,7 +5,7 @@ import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
 import { Motion } from "./plot.motion";
-import { bucketLabel, dateTime, num, periodLabel, periodOf, sig } from "./format";
+import { bucketLabel, dateTime, num, periodLabel, periodOf, sig, withGaps } from "./format";
 import { FLOW_MAX_S, Glide } from "./marks";
 import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
 import { decimalsIn, keyText } from "./rows";
@@ -19,6 +19,8 @@ export interface PlotAxis {
   glide: Glide;
   /** Names of the categories of a band axis, in order. */
   labels: string[];
+  /** The categories of a band axis are dates. */
+  dates: boolean;
   /** A mark measures from zero on this axis, so it draws the zero line. */
   zero: boolean;
 }
@@ -30,7 +32,7 @@ export interface TipData {
 
 /** What a mark draws, in axis units; `color` is a series or mark name, null for the single colour. */
 export type Shape =
-  | { kind: "rect"; horizontal: boolean; a0: number; a1: number; v0: number; v1: number; color: string | null; tip: TipData }
+  | { kind: "rect"; horizontal: boolean; a0: number; a1: number; v0: number; v1: number; color: string | null; tip: TipData; label?: { text: string; at: "end" | "middle" }; free?: boolean }
   | { kind: "dot"; x: number; y: number; size: number; color: string | null; tip: TipData }
   | { kind: "tick"; x: number; y: number; color: string | null; tip: TipData }
   | { kind: "path"; points: [number, number][]; tips: TipData[]; color: string | null }
@@ -103,7 +105,7 @@ const MAX_TEXTS = 500;
 const BAND = 0.78;
 const GAP = (1 - BAND) / 2;
 
-const axis = (): PlotAxis => ({ type: "linear", glide: new Glide(0, 1), labels: [], zero: false });
+const axis = (): PlotAxis => ({ type: "linear", glide: new Glide(0, 1), labels: [], dates: false, zero: false });
 
 export function emptyPlot(over: Partial<PlotModel> = {}): PlotModel {
   return { x: axis(), y: axis(), layers: [], motion: new Motion(), readAt: -Infinity, colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], ramp: null, problem: null, missing: null, panels: [], ...over };
@@ -142,7 +144,11 @@ function usesOf(m: MarkSpec): { x: Use[]; y: Use[] } {
       return { x: [], y: [] };
     case "bins":
       return { x: [use(m.x)], y: [] };
-    case "bar":
+    case "bar": {
+      const flat = m.orientation === "horizontal";
+      const start = m.base === null ? [] : [use(m.base)];
+      return { x: [use(m.x, !flat), ...(flat ? start : [])], y: [use(m.y, flat), ...(flat ? [] : start)] };
+    }
     case "box": {
       const flat = m.orientation === "horizontal";
       return { x: [use(m.x, !flat)], y: [use(m.y, flat)] };
@@ -181,6 +187,8 @@ interface Scale {
   /** Text of a cell for tooltips. */
   text: (v: unknown) => string;
   labels: string[];
+  /** The categories are dates. */
+  dates?: boolean;
   /** Categories before the cap. */
   count: number;
 }
@@ -193,13 +201,15 @@ function bandScale(rows: readonly Row[], columns: string[], order: Map<string, n
   let all = [...keys];
   const temporal = all.length > 0 && all.every((k) => k.startsWith("@"));
   const ms = (k: string) => Number(k.slice(1));
-  if (temporal) all.sort((a, b) => ms(a) - ms(b));
+  const utc = temporal && all.every((k) => ms(k) % 86_400_000 === 0);
+  const whole = temporal ? periodOf(all.map(ms)) : null;
+  if (whole) all = withGaps(all.map(ms), whole, utc, cap).map((t) => `@${t}`);
+  else if (temporal) all.sort((a, b) => ms(a) - ms(b));
   else if (order === "name") all.sort(natural);
   else if (order) all = all.map((k, i) => ({ k, i })).sort((a, b) => (order.get(b.k) ?? 0) - (order.get(a.k) ?? 0) || a.i - b.i).map((x) => x.k);
   const kept = temporal ? all.slice(-cap) : all.slice(0, cap);
   const times = temporal ? kept.map(ms) : [];
   const unit = periodOf(times);
-  const utc = times.every((t) => t % 86_400_000 === 0);
   const step = times.length > 1 ? (times.at(-1)! - times[0]) / (times.length - 1) : 60_000;
   const name = (k: string) => {
     if (!temporal) return k;
@@ -219,6 +229,7 @@ function bandScale(rows: readonly Row[], columns: string[], order: Map<string, n
       return i === undefined ? keyText(v) : name(kept[i]);
     },
     labels: kept.map(name),
+    dates: temporal,
     count: all.length,
   };
 }
@@ -265,57 +276,87 @@ interface Ctx {
 }
 
 /** The series name of each row of a mark, with the small ones folded into "Otros", biggest first. */
-function seriesOf(c: Ctx, m: Exclude<MarkSpec, { type: "rule" | "text" | "candle" | "hex" | "cell" }>, weight: (row: Row) => number) {
+function seriesOf(c: Ctx, m: Exclude<MarkSpec, { type: "rule" | "text" | "candle" | "hex" | "cell" }>, weight: (row: Row) => number, order: "value" | "data" = "value") {
   if (!m.series) {
     const name = c.solo(m);
     return { keys: [name], nameOf: () => name };
   }
   const column = m.series;
   const folded = fold(new Map(c.rows.map((row, i) => [i, new Map([[keyText(row[column]), Math.abs(weight(row))]])])));
-  const kept = new Set(folded.kept);
+  const seen = [...new Set(c.rows.map((row) => keyText(row[column])))];
+  const at = (k: string) => (k === OTHERS && !seen.includes(k) ? seen.length : seen.indexOf(k));
+  const kept = new Set(order === "data" ? folded.kept.toSorted((a, b) => at(a) - at(b)) : folded.kept);
   return { keys: [...kept] as (string | null)[], nameOf: (row: Row): string | null => (kept.has(keyText(row[column])) ? keyText(row[column]) : OTHERS) };
 }
 
 const lineOf = (label: string | null, fallback: string, value: string) => ({ label: label ?? fallback, value });
 
+const MAX_PARTS = 60;
+
+/** Every series name in the order of the rows; past MAX_PARTS they are "Otros". */
+function namedParts(c: Ctx, column: string) {
+  const all = [...new Set(c.rows.map((row) => keyText(row[column])))];
+  const kept = new Set(all.slice(0, MAX_PARTS));
+  const keys: (string | null)[] = all.length > MAX_PARTS ? [...kept, OTHERS] : [...kept];
+  return { keys, nameOf: (row: Row): string | null => (kept.has(keyText(row[column])) ? keyText(row[column]) : OTHERS) };
+}
+
 function barLayer(c: Ctx, m: MarkOf<"bar">): { shapes: Shape[]; phrase: string } {
   const flat = m.orientation === "horizontal";
   const [catCol, valueCol, base] = flat ? [m.y, m.x, c.y] : [m.x, m.y, c.x];
   const decimals = decimalsIn(c.rows, valueCol);
-  const { keys, nameOf } = seriesOf(c, m, (row) => toNumber(row[valueCol]) ?? 0);
+  // Parts named by their text need no colour each, so none is folded into "Otros".
+  const named = m.label === "series" && m.series !== null;
+  const { keys, nameOf } = named ? namedParts(c, m.series!) : seriesOf(c, m, (row) => toNumber(row[valueCol]) ?? 0, m.order);
+  const stack = m.stack && m.base === null;
   const sums = new Map<number, Map<string | null, number>>();
+  const starts = new Map<string, number>();
   const names = new Map<number, string>();
   for (const row of c.rows) {
     const at = base.pos(row[catCol]);
     const v = toNumber(row[valueCol]);
-    if (at === null || v === null) continue;
+    const start = m.base === null ? 0 : toNumber(row[m.base]);
+    if (at === null || v === null || start === null) continue;
     const i = Math.floor(at);
     const byKey = sums.get(i) ?? new Map<string | null, number>();
     sums.set(i, byKey);
     names.set(i, base.text(row[catCol]));
-    byKey.set(nameOf(row), (byKey.get(nameOf(row)) ?? 0) + v);
+    // A bar with a start is one row: the last one read.
+    byKey.set(nameOf(row), m.base === null ? (byKey.get(nameOf(row)) ?? 0) + v : v);
+    starts.set(`${i}|${nameOf(row)}`, start);
   }
+  const text = (k: string | null, v: number) => (m.label === "series" ? (k ?? "") : num(v, decimals));
+  const label = (k: string | null, v: number) => (m.label === "none" ? {} : { label: { text: text(k, v), at: stack && keys.length > 1 ? ("middle" as const) : ("end" as const) } });
   const shapes: Shape[] = [];
   let biggest: { name: string; total: number } | null = null;
   for (const [i, byKey] of sums) {
     let pos = 0;
     let neg = 0;
+    // In the order of the rows the first series is the far end of the negatives: a scale from worst to best reads across zero.
+    const below = m.order === "data" ? keys.toReversed().filter((k) => (byKey.get(k) ?? 0) < 0) : [];
+    const starts0 = new Map<string | null, number>();
+    below.reduce((at, k) => (starts0.set(k, at), at + byKey.get(k)!), 0);
     keys.forEach((k, j) => {
       const v = byKey.get(k);
       if (v === undefined) return;
-      const under = v >= 0 ? pos : neg;
-      const from = m.stack ? under : 0;
+      const under = v >= 0 ? pos : (starts0.get(k) ?? neg);
+      const start = starts.get(`${i}|${k}`) ?? 0;
+      const from = stack ? under : start;
       if (v >= 0) pos += v;
       else neg += v;
-      const a0 = i + GAP + (m.stack ? 0 : (j / keys.length) * BAND);
-      const a1 = m.stack ? i + GAP + BAND : a0 + (BAND / keys.length) * 0.92;
-      shapes.push({ kind: "rect", horizontal: flat, a0, a1, v0: from, v1: from + v, color: k, tip: { title: names.get(i)!, lines: [lineOf(k, valueCol, num(v, decimals))] } });
+      const side = stack || m.base !== null ? 1 : keys.length;
+      const b0 = i + GAP + (side === 1 ? 0 : (j / side) * BAND);
+      const b1 = side === 1 ? i + GAP + BAND : b0 + (BAND / side) * 0.92;
+      const [mid, half] = [(b0 + b1) / 2, ((b1 - b0) / 2) * m.width];
+      const to = m.base === null ? from + v : v;
+      const value = m.base === null ? num(v, decimals) : `${num(start, decimals)} – ${num(v, decimals)}`;
+      shapes.push({ kind: "rect", horizontal: flat, a0: mid - half, a1: mid + half, v0: from, v1: to, color: named ? null : k, tip: { title: names.get(i)!, lines: [lineOf(k, valueCol, value)] }, ...label(k, v), ...(m.base === null ? {} : { free: true }) });
     });
     const total = pos + neg;
     if (!biggest || total > biggest.total) biggest = { name: names.get(i)!, total };
   }
   const series = m.series ? `, ${keys.length} series` : "";
-  const top = m.series && !m.stack ? tallestBar(shapes, decimals) : biggest && `, mayor ${biggest.name} ${num(biggest.total, decimals)}`;
+  const top = m.series && !stack ? tallestBar(shapes, decimals) : biggest && `, mayor ${biggest.name} ${num(biggest.total, decimals)}`;
   return { shapes, phrase: `barras de ${valueCol} por ${catCol} (${sums.size} categorías${series}${top ?? ""})` };
 }
 
@@ -715,7 +756,7 @@ function reachShape(s: Shape, x: Reach, y: Reach) {
       along.values.push(s.a0, s.a1);
       along.tight = true;
       across.values.push(s.v0, s.v1);
-      across.zero = true;
+      if (!s.free) across.zero = true;
       return;
     }
     case "path":
@@ -861,7 +902,7 @@ const valueColumn = (m: MarkSpec, yBand: boolean): string => {
   return yBand ? m.x : m.y;
 };
 
-const NAMED = new Set(["x", "y", "x2", "y2", "series", "size", "text", "open", "close", "high", "low", "value"]);
+const NAMED = new Set(["x", "y", "x2", "y2", "series", "size", "text", "open", "close", "high", "low", "value", "base"]);
 
 /** Every column a mark reads; null where it takes none. */
 function columnsOf(m: Exclude<MarkSpec, { type: "rule" }>): (string | null)[] {
@@ -920,6 +961,7 @@ function aim(a: PlotAxis, scale: Scale, reach: Reach, kept: boolean, since: numb
   const snap = !kept || a.type !== scale.type || scale.type === "band" || since === null;
   a.type = scale.type;
   a.labels = scale.labels;
+  a.dates = scale.dates ?? false;
   a.zero = reach.zero && scale.type === "linear";
   const [lo, hi] = limited(scale.type, domainOf(scale, reach), limits);
   const advanced = scale.type === "time" && lo > a.glide.tlo && hi > a.glide.thi;

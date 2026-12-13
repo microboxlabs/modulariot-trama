@@ -1,4 +1,5 @@
 import { formatLocale } from "d3-format";
+import { timeDay, timeMonday, timeMonth, timeYear, utcDay, utcMonday, utcMonth, utcYear, type TimeInterval } from "d3-time";
 import { timeFormatLocale } from "d3-time-format";
 
 const NUM = formatLocale({ decimal: ",", thousands: ".", grouping: [3], currency: ["$", ""], minus: "−" });
@@ -62,10 +63,11 @@ export function bucketLabel(ms: number, stepMs: number): string {
   return hms(d);
 }
 
-export type Period = "year" | "month" | "week" | "day";
+export type Period = "year" | "quarter" | "month" | "week" | "day";
 
 const PERIOD: Record<Period, [string, string]> = {
   year: ["%Y", "%Y"],
+  quarter: ["T%q %y", "trimestre %q de %Y"],
   month: ["%b %y", "%B de %Y"],
   week: ["%-d %b", "semana del %-d de %B de %Y"],
   day: ["%-d %b", "%-d de %B de %Y"],
@@ -92,6 +94,7 @@ export function periodOf(times: readonly number[]): Period | null {
   const steps = sorted.slice(1).map((t, i) => t - sorted[i]).sort((a, b) => a - b);
   const step = steps.length ? steps[steps.length >> 1] : DAY;
   if (step >= 300 * DAY) return "year";
+  if (step >= 85 * DAY) return "quarter";
   if (step >= 27 * DAY) return "month";
   return step >= DAY ? "day" : null;
 }
@@ -100,4 +103,25 @@ export function periodOf(times: readonly number[]): Period | null {
 export function tickText(v: number, ticks: readonly number[]): string {
   const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
   return compact(v, step < 1 ? Math.min(12, Math.ceil(-Math.log10(step))) : 0);
+}
+
+export const INTERVALS: Record<"local" | "utc", Record<Period, TimeInterval>> = {
+  local: { day: timeDay, week: timeMonday, month: timeMonth, quarter: timeMonth.every(3)!, year: timeYear },
+  utc: { day: utcDay, week: utcMonday, month: utcMonth, quarter: utcMonth.every(3)!, year: utcYear },
+};
+
+const LONGEST: Record<Period, number> = { day: DAY, week: 7 * DAY, month: 31 * DAY, quarter: 92 * DAY, year: 366 * DAY };
+
+/**
+ * `times` in order, plus the start of every period between them that has none, so a period without rows leaves a gap.
+ * Only when each time is the start of its period, and the result is at most `cap` and four times as many.
+ */
+export function withGaps(times: readonly number[], unit: Period, utc: boolean, cap: number): number[] {
+  const sorted = [...times].sort((a, b) => a - b);
+  const most = Math.min(cap, sorted.length * 4);
+  if (sorted.length < 2 || (sorted.at(-1)! - sorted[0]) / LONGEST[unit] > most) return sorted;
+  const interval = INTERVALS[utc ? "utc" : "local"][unit];
+  if (sorted.some((t) => interval.floor(new Date(t)).getTime() !== t)) return sorted;
+  const all = interval.range(new Date(sorted[0]), new Date(sorted.at(-1)! + 1)).map((d) => d.getTime());
+  return all.length > most ? sorted : all;
 }

@@ -11,6 +11,10 @@ const bar = z.strictObject({
   series,
   stack: z.boolean().default(true),
   orientation: z.enum(["vertical", "horizontal"]).default("vertical"),
+  base: column.nullable().default(null),
+  width: z.number().min(0.1).max(1).default(1),
+  label: z.enum(["none", "value", "series"]).default("none"),
+  order: z.enum(["value", "data"]).default("value"),
 });
 const bins = z.strictObject({ type: z.literal("bins"), x: column, series, count: z.enum(["auto", "10", "20", "40"]).default("auto") });
 const dot = z.strictObject({ type: z.literal("dot"), x: column, y: column, series, size: column.nullable().default(null) });

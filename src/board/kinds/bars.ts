@@ -1,14 +1,13 @@
 import { range } from "d3-array";
 import { scaleBand } from "d3-scale";
 import { stack, stackOffsetDiverging, stackOffsetExpand } from "d3-shape";
-import { timeDay, timeMonday, timeMonth, timeYear, utcDay, utcMonday, utcMonth, utcYear } from "d3-time";
 import { z } from "zod";
 import { cellText, toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, bandAxis, declaredX, declaredY, LINEAR, numberAxis, numberDomain, numberScale, namesRoom, plotBox, SCALES, scalesOptions, scalesShape, titleRoom, type Declared, type NumberScale } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, bandAxis, declaredX, declaredY, LINEAR, numberAxis, numberDomain, numberScale, namesRoom, plotBox, slantBox, SCALES, scalesOptions, scalesShape, titleRoom, type Declared, type NumberScale } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
-import { bucketLabel, compact, full, num, pct, periodLabel, periodOf, tickText, withUnit, type Period } from "./format";
+import { bucketLabel, compact, full, INTERVALS, num, pct, periodLabel, periodOf, tickText, withGaps, withUnit, type Period } from "./format";
 import { detail, Glide, Marks } from "./marks";
 import { keyText, measureOf, missingColumn } from "./rows";
 import { fold, MAX_SERIES } from "./stream";
@@ -21,7 +20,7 @@ const spec = z.strictObject({
   label: z.string().max(80).default(""),
   unit: z.string().max(16).default(""),
   decimals: z.number().int().min(0).max(6).nullable().default(null),
-  period: z.enum(["none", "day", "week", "month", "year"]).default("none"),
+  period: z.enum(["none", "day", "week", "month", "quarter", "year"]).default("none"),
   mode: z.enum(["stacked", "grouped", "expand"]).default("stacked"),
   orientation: z.enum(["vertical", "horizontal"]).default("vertical"),
   sort: z.enum(["data", "value"]).default("data"),
@@ -71,11 +70,6 @@ const DAY = 86_400_000;
 const SINGLE = "";
 const field = (key: string) => `s:${key}`;
 
-const INTERVALS = {
-  local: { day: timeDay, week: timeMonday, month: timeMonth, year: timeYear },
-  utc: { day: utcDay, week: utcMonday, month: utcMonth, year: utcYear },
-};
-
 const zeros = (v: BarV): BarV => Object.fromEntries(Object.keys(v).map((k) => [k, k === "i" ? v.i : 0]));
 
 function empty(missing: string | null): BarsModel {
@@ -97,6 +91,8 @@ function empty(missing: string | null): BarsModel {
 }
 
 /** Sums of value per category and series; categories in time order when they are dates, else as they come or biggest first. */
+const MAX_PERIODS = 400;
+
 function collect(r: Reading, s: BarsSpec): { cats: Cat[]; temporal: boolean } {
   const cells = r.rows.map((row) => row[s.category]);
   const times = cells.map(toTime);
@@ -122,14 +118,19 @@ function collect(r: Reading, s: BarsSpec): { cats: Cat[]; temporal: boolean } {
   });
   const unit = s.period === "none" ? periodOf(known) : s.period;
   const step = known.length > 1 ? (Math.max(...known) - Math.min(...known)) / (byKey.size - 1 || 1) : 60_000;
-  const cats = [...byKey].map(([key, values]): Cat => {
+  const cat = (key: string | number, values: Map<string, number>): Cat => {
     const total = [...values.values()].reduce((a, v) => a + v, 0);
     if (typeof key === "string") return { key, label: key, title: key, values, total };
     const label = unit ? periodLabel(key, unit, utc) : bucketLabel(key, step);
     return { key: String(key), label, title: unit ? periodLabel(key, unit, utc, true) : full(new Date(key)).trim(), values, total };
-  });
-  if (temporal) cats.sort((a, b) => Number(a.key) - Number(b.key));
-  else if (s.sort === "value") cats.sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, "es"));
+  };
+  if (temporal) {
+    const keys = [...byKey.keys()] as number[];
+    const all = unit ? withGaps(keys, unit, utc, MAX_PERIODS) : keys.sort((a, b) => a - b);
+    return { cats: all.map((t) => cat(t, byKey.get(t) ?? new Map())), temporal };
+  }
+  const cats = [...byKey].map(([key, values]) => cat(key, values));
+  if (s.sort === "value") cats.sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, "es"));
   return { cats, temporal };
 }
 
@@ -231,7 +232,8 @@ function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
     return { x: f.body.x + side, y: top + 4, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - top - 4) };
   }
   const y = top + Math.max(s.series ? 24 : 10, titleRoom(s));
-  return plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : names(m, f));
+  const box = plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : names(m, f));
+  return s.orientation === "vertical" && !m.temporal ? slantBox(box, s.xAxis, m.cats.map((c) => c.label)) : box;
 }
 
 function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
@@ -298,7 +300,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, s: BarsSpec, g: Geometry, f: Fr
 }
 
 function drawLabels(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry) {
-  bandAxis(ctx, { labels: m.cats.map((c) => c.label), at: (i) => g.at(i) + (g.step * 0.78) / 2, step: g.step, side: g.vertical ? s.xAxis : s.yAxis, box: g.box, room: g.names });
+  bandAxis(ctx, { labels: m.cats.map((c) => c.label), at: (i) => g.at(i) + (g.step * 0.78) / 2, step: g.step, side: g.vertical ? s.xAxis : s.yAxis, box: g.box, room: g.names, dates: m.temporal });
 }
 
 function drawSegs(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry, f: Frame, h: Hover | null) {
@@ -431,6 +433,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
         { value: "day", label: "Día" },
         { value: "week", label: "Semana" },
         { value: "month", label: "Mes" },
+        { value: "quarter", label: "Trimestre" },
         { value: "year", label: "Año" },
       ],
     },

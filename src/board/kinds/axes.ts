@@ -230,10 +230,44 @@ export function namesRoom(labels: readonly string[], width: number): number {
   return Math.min(width * 0.32, chars * 7 + 12) + 12;
 }
 
+const SLANT_MAX = 110;
+
+/** Height the names of a horizontal category axis `width` long take written slanted; 0 when they fit side by side or are too many to read. */
+export function slantRoom(labels: readonly string[], width: number): number {
+  const step = width / Math.max(1, labels.length);
+  const widest = labels.reduce((a, l) => Math.max(a, l.length), 0) * 5.8;
+  if (widest + 10 <= step || step < 13) return 0;
+  return Math.min(SLANT_MAX, widest) * Math.SQRT1_2 + 6;
+}
+
+/** `box` with room for the slanted names of a horizontal category axis on `side`. */
+export function slantBox(box: Box, side: "top" | "bottom", labels: readonly string[]): Box {
+  const room = slantRoom(labels, box.w);
+  return { ...box, y: box.y + (side === "top" ? room : 0), h: Math.max(10, box.h - room) };
+}
+
+function slanted(ctx: CanvasRenderingContext2D, o: BandAxis) {
+  const top = o.side === "top";
+  ctx.textAlign = top ? "left" : "right";
+  ctx.textBaseline = "middle";
+  o.labels.forEach((label, i) => {
+    ctx.save();
+    ctx.translate(o.at(i), top ? o.box.y - 6 : o.box.y + o.box.h + 6);
+    ctx.rotate(-Math.PI / 4);
+    // A slanted name runs toward the side of the plot: it gets the length that stays on the card.
+    const free = (top ? o.box.x + o.box.w + 12 - o.at(i) : o.at(i) - o.box.x + 40) * Math.SQRT2;
+    ctx.fillText(fit(ctx, label, Math.min(SLANT_MAX, free)), 0, 0);
+    ctx.restore();
+  });
+  ctx.textAlign = "left";
+}
+
 export interface BandAxis {
   labels: readonly string[];
   /** Centre of category `i` along the axis. */
   at: (i: number) => number;
+  /** The names are dates in order: when they do not fit, every n-th is written instead of slanting them all. */
+  dates?: boolean;
   /** Length of one category along the axis. */
   step: number;
   side: Side;
@@ -242,11 +276,12 @@ export interface BandAxis {
   room: number;
 }
 
-/** Category names on one side of the plot; on a horizontal axis every n-th when they would run into each other, the last one always. */
+/** Category names on one side of the plot. On a horizontal axis, names that do not fit side by side are slanted; when too many for that, every n-th and the last. */
 export function bandAxis(ctx: CanvasRenderingContext2D, o: BandAxis) {
   const across = o.side === "top" || o.side === "bottom";
   ctx.font = font(10.5);
   ctx.fillStyle = THEME.faint;
+  if (across && !o.dates && slantRoom(o.labels, o.box.w) > 0) return slanted(ctx, o);
   const widest = across ? o.labels.reduce((a, l) => Math.max(a, ctx.measureText(l).width), 0) : 12;
   const every = Math.max(1, Math.ceil((widest + (across ? 10 : 0)) / o.step));
   o.labels.forEach((label, i) => {
