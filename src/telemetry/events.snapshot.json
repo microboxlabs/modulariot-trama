@@ -21,6 +21,7 @@
       "BIGQUERY",
       "MAPBOX",
       "MODULARIOT",
+      "PROJECT",
       "other"
     ],
     "ok": "boolean"
@@ -35,6 +36,7 @@
       "BIGQUERY",
       "MAPBOX",
       "MODULARIOT",
+      "PROJECT",
       "other"
     ]
   },

@@ -57,7 +57,11 @@ impl Host {
         }
         if crate::dashboard::mcp::handles(&call.tool) {
             return match app.try_state::<crate::dashboard::Dashboard>() {
-                Some(state) => crate::dashboard::mcp::call(&state, &call.tool, &call.args, &call.client).await,
+                Some(state) => {
+                    let projects = app.state::<crate::projects::Projects>();
+                    let project = call.cwd.as_deref().and_then(|cwd| projects.root_containing(Path::new(cwd))).or_else(|| projects.current_root());
+                    crate::dashboard::mcp::call_in(&state, &call.tool, &call.args, &call.client, project).await
+                }
                 None => channel::error("not_ready", "Trama is still starting. Wait a second and retry."),
             };
         }

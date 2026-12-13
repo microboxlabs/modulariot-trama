@@ -158,7 +158,13 @@ fn string_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, Re
 }
 
 /// `client` is the AI app's name, recorded as the user of a run.
+#[cfg(test)]
 pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str) -> Reply {
+    call_in(state, tool, args, client_name, None).await
+}
+
+/// `call`, with the folder of the project the project connection reads.
+pub async fn call_in(state: &Dashboard, tool: &str, args: &Value, client_name: &str, project: Option<std::path::PathBuf>) -> Reply {
     let empty = Map::new();
     let args = args.as_object().unwrap_or(&empty);
     let allowed: &[&str] = match tool {
@@ -179,13 +185,17 @@ pub async fn call(state: &Dashboard, tool: &str, args: &Value, client_name: &str
         return json!({ "ok": super::registry(state.platform.configured()) });
     }
     let client = match state.client(LOCAL) {
-        Ok(c) => c,
+        Ok(c) => c.in_project(project),
         Err(e) => return error("connections_unavailable", &e),
     };
     let actor = Actor::agent(client_name, None);
     let on_platform = ["connectionId", "id"].iter().any(|k| args.get(*k).and_then(Value::as_str) == Some(dashboard_core::platform::CONNECTION_ID));
     if on_platform && matches!(tool, "connection_test" | "operation_list" | "operation_save" | "operation_run" | "connection_schema") {
         return error("not_supported", "The ModularIoT connection keeps no operations and has no schema or test: use query_run with a path and add_query.");
+    }
+    let on_project = args.get("connectionId").and_then(Value::as_str) == Some(dashboard_core::project::CONNECTION_ID);
+    if on_project && matches!(tool, "operation_list" | "operation_save" | "operation_run") {
+        return error("not_supported", "The project connection keeps no operations: use query_run with a SQL statement on the project's tables and add_query.");
     }
     match tool {
         "credential_list" => match connections::credentials(&client) {
@@ -344,7 +354,11 @@ pub fn schema_view(s: &dashboard_core::Schema, schema: Option<&str>, table: Opti
             }
             tables += 1;
             columns += t.columns.len();
-            shown.push(json!({ "name": t.name, "kind": t.kind, "columns": t.columns }));
+            let mut v = json!({ "name": t.name, "kind": t.kind, "columns": t.columns });
+            if let Some(d) = &t.description {
+                v["description"] = d.clone().into();
+            }
+            shown.push(v);
         }
         if !shown.is_empty() {
             out.push(json!({ "name": ns.name, "tables": shown }));
@@ -433,7 +447,20 @@ async fn run_query(client: &super::client::DashboardClient, args: &Map<String, V
     }
     body.insert("parameters".into(), declared.into());
     let actor = Actor::agent(client_name, board);
-    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), trama_board::live::limits(timeout), &actor).await {
+    let limits = trama_board::live::limits(timeout);
+    if connection == dashboard_core::project::CONNECTION_ID {
+        return match client.run_project_query(&Value::Object(body), limits).await {
+            Ok(r) => {
+                let mut ok = serde_json::to_value(super::preview(r.result, limit)).unwrap_or_default();
+                if let Some(q) = r.quality {
+                    ok["quality"] = json!(q);
+                }
+                json!({ "ok": ok })
+            }
+            Err(e) => operation_error(e),
+        };
+    }
+    match client.run_query(&connection, &Value::Object(body), &Value::Object(values), limits, &actor).await {
         Ok(result) => json!({ "ok": super::preview(result, limit) }),
         Err(e) => operation_error(e),
     }
@@ -449,7 +476,8 @@ mod tests {
         let table = |name: &str, n: usize| Table {
             name: name.into(),
             kind: "table".into(),
-            columns: (0..n).map(|i| Column { name: format!("c{i}"), ty: "integer".into() }).collect(),
+            columns: (0..n).map(|i| Column { name: format!("c{i}"), ty: "integer".into(), description: None }).collect(),
+            description: None,
         };
         let s = Schema {
             read_at: "2026-01-01T00:00:00Z".into(),

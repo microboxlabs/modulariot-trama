@@ -57,8 +57,12 @@ struct Reading {
     relation: String,
     read_files: Vec<PathBuf>,
     sheets: Option<Vec<String>>,
+    /// 1-based.
     header_row: u32,
     sheet: Option<String>,
+    /// Of a CSV or TSV file: the encoding and delimiter it was read with.
+    encoding: Option<String>,
+    delimiter: Option<String>,
 }
 
 /// Prepares the engine relation of a file; Excel sheets are converted into `scratch`.
@@ -76,15 +80,29 @@ async fn reading(engine: &Engine, datos: &Path, file: &Path, options: &FileOptio
             if sheet.columns.is_empty() {
                 return Err(Error::new("empty_file", format!("Sheet \"{}\" of {name} has no columns", sheet.sheet)));
             }
-            Ok(Reading { relation: files::ndjson_relation(&target, &sheet.columns), read_files: vec![], sheets: Some(sheet.sheets), header_row: sheet.header_row, sheet: Some(sheet.sheet) })
+            Ok(Reading { relation: files::ndjson_relation(&target, &sheet.columns), read_files: vec![], sheets: Some(sheet.sheets), header_row: sheet.header_row, sheet: Some(sheet.sheet), encoding: None, delimiter: None })
         }
         Format::Csv | Format::Tsv => {
+            let skip = files::skip_rows(options)?;
+            let mut options = options.clone();
+            if options.encoding.is_none() {
+                options.encoding = Some(files::detect_encoding(file)?.to_string());
+            }
+            if options.delimiter.is_none() && format == Format::Tsv {
+                options.delimiter = Some("\t".into());
+            }
+            if options.delimiter.is_none() {
+                let mut script = Script::reading(read_files.clone());
+                script.rows(files::sniff_sql(file, &options)?);
+                let out = engine.run(datos, script, cancel, DEFAULT_TIMEOUT).await.map_err(|e| file_error(e, &name))?;
+                options.delimiter = out.first().and_then(|r| r.first()).and_then(|r| r.get("delimiter")).and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_string);
+            }
             let mut script = Script::reading(read_files.clone());
-            script.rows(files::csv_header_sql(file, format, options)?);
+            script.rows(files::csv_header_sql(file, format, &options)?);
             let out = engine.run(datos, script, cancel, DEFAULT_TIMEOUT).await.map_err(|e| file_error(e, &name))?;
-            let header = out.first().and_then(|r| r.first()).ok_or_else(|| Error::new("empty_file", format!("File {name} has no row {} to read names from", options.header_row.unwrap_or(0) + 1)))?;
+            let header = out.first().and_then(|r| r.first()).ok_or_else(|| Error::new("empty_file", format!("File {name} has no row {} to read names from", skip + 1)))?;
             let names = files::unique_names(&header.values().map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>());
-            Ok(Reading { relation: files::relation(file, format, options, &names)?, read_files, sheets: None, header_row: options.header_row.unwrap_or(0), sheet: None })
+            Ok(Reading { relation: files::relation(file, format, &options, &names)?, read_files, sheets: None, header_row: skip + 1, sheet: None, encoding: options.encoding, delimiter: options.delimiter })
         }
         Format::Json | Format::Parquet => {
             let rel = files::relation(file, format, options, &[])?;
@@ -99,7 +117,7 @@ async fn reading(engine: &Engine, datos: &Path, file: &Path, options: &FileOptio
                 let cols: Vec<String> = raw.iter().zip(&names).map(|(r, n)| format!("{} AS {}", sqltext::ident(r), sqltext::ident(n))).collect();
                 format!("(SELECT {} FROM {rel})", cols.join(", "))
             };
-            Ok(Reading { relation, read_files, sheets: None, header_row: 0, sheet: None })
+            Ok(Reading { relation, read_files, sheets: None, header_row: 1, sheet: None, encoding: None, delimiter: None })
         }
     }
 }
@@ -149,7 +167,7 @@ async fn profile_in(engine: &Engine, layout: &Layout, file: &Path, options: &Fil
         Format::Json => "json".into(),
         Format::Parquet => "parquet".into(),
     };
-    Ok(FileProfile { format, sheets: read.sheets, header_row: read.header_row, columns, rows: total, preview })
+    Ok(FileProfile { format, sheets: read.sheets, header_row: read.header_row, encoding: read.encoding, delimiter: read.delimiter, columns, rows: total, preview })
 }
 
 /// The first distinct values of a column in the preview, as text.
@@ -262,10 +280,10 @@ pub async fn load_file(engine: &Engine, layout: &Layout, board: &str, node: &str
         let target = staging.join("datos.parquet");
         let (rows, columns) = write_parquet(engine, &layout.datos, &read.relation, vec![], &target, cancel, DEFAULT_TIMEOUT).await.map_err(|e| file_error(e, &name))?;
         let _ = std::fs::remove_file(staging.join("hoja.ndjson"));
-        Ok::<_, Error>((rows, columns, read.sheet, read.header_row))
+        Ok::<_, Error>((rows, columns, read))
     }
     .await;
-    let (rows, columns, sheet, header_row) = match result {
+    let (rows, columns, read) = match result {
         Ok(r) => r,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&staging);
@@ -275,8 +293,8 @@ pub async fn load_file(engine: &Engine, layout: &Layout, board: &str, node: &str
     let dest = loads.join(&id);
     layout::replace(&staging, &dest)?;
     prune_loads(&loads);
-    let opts = FileOptions { header_row: Some(header_row), ..options.clone() };
-    let load = LoadRecord { id, file: Some(name), sheet, bytes: layout::file_size(file), rows, options: opts, cut: false };
+    let opts = FileOptions { header_row: Some(read.header_row), encoding: read.encoding.or(options.encoding.clone()), delimiter: read.delimiter.or(options.delimiter.clone()), ..options.clone() };
+    let load = LoadRecord { id, file: Some(name), sheet: read.sheet, bytes: layout::file_size(file), rows, options: opts, cut: false };
     Ok(Loaded { load, result: dest.join("datos.parquet"), columns })
 }
 

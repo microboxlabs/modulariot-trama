@@ -99,20 +99,28 @@ impl Local {
 pub struct Dashboard {
     pub local: Local,
     pub platform: Arc<platform::Platform>,
+    /// The data engine of the project connection, set once at start.
+    pub prep: std::sync::OnceLock<trama_prep::Prep>,
 }
 
 impl Dashboard {
     pub fn client(&self, server: &str) -> Result<client::DashboardClient, String> {
         match server {
-            LOCAL => Ok(self.local.client()?.with_platform(self.platform.clone())),
+            LOCAL => {
+                let client = self.local.client()?.with_platform(self.platform.clone());
+                Ok(match self.prep.get() {
+                    Some(prep) => client.with_prep(prep.clone()),
+                    None => client,
+                })
+            }
             other => Err(format!("No hay un servidor llamado {other}")),
         }
     }
 }
 
-/// The connection types and credential kinds, for the UI and the AI tools. Built-in types only with a platform.
+/// The connection types and credential kinds, for the UI and the AI tools. The ModularIoT type only with a platform.
 pub fn registry(platform: bool) -> Value {
-    let types: Vec<_> = dashboard_core::registry::TYPES.iter().filter(|t| platform || !t.builtin).collect();
+    let types: Vec<_> = dashboard_core::registry::TYPES.iter().filter(|t| platform || t.id != dashboard_core::DataSourceKind::Modulariot.as_str()).collect();
     json!({ "types": types, "credentials": dashboard_core::credentials::KINDS })
 }
 
@@ -262,12 +270,19 @@ pub async fn dashboard_query_run(
     timeout_seconds: Option<u64>,
     live_key: Option<String>,
     live: tauri::State<'_, crate::live::Live>,
+    projects: tauri::State<'_, crate::projects::Projects>,
 ) -> Result<RunPreview, trama_board::live::Failure> {
-    let client = state.client(&server).map_err(|e| trama_board::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let failure = |e: dashboard_core::Error| trama_board::live::Failure::from_error(&e);
+    let client = state.client(&server).map_err(|e| failure(dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?.in_project(projects.current_root());
     let limits = trama_board::live::limits(timeout_seconds);
-    let result = client.run_query(&connection_id, &query, &parameters, limits, &Actor::person()).await.map_err(|e| trama_board::live::Failure::from_error(&e))?;
+    let (result, quality) = if connection_id == dashboard_core::project::CONNECTION_ID {
+        let r = client.run_project_query(&query, limits).await.map_err(failure)?;
+        (r.result, r.quality)
+    } else {
+        (client.run_query(&connection_id, &query, &parameters, limits, &Actor::person()).await.map_err(failure)?, None)
+    };
     if let Some(key) = live_key.filter(|k| !k.is_empty() && k.len() <= trama_board::live::MAX_KEY) {
-        live.0.seed(&key, trama_board::live::reading_of(result.clone()));
+        live.0.seed(&key, trama_board::live::Reading { quality, ..trama_board::live::reading_of(result.clone()) });
     }
     Ok(preview(result, limit.unwrap_or(mcp::RUN_ROWS).clamp(1, mcp::MAX_RUN_ROWS)))
 }
@@ -278,8 +293,9 @@ pub async fn dashboard_connection_schema(
     server: String,
     connection_id: String,
     refresh: Option<bool>,
+    projects: tauri::State<'_, crate::projects::Projects>,
 ) -> Result<dashboard_core::Schema, trama_board::live::Failure> {
-    let client = state.client(&server).map_err(|e| trama_board::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?;
+    let client = state.client(&server).map_err(|e| trama_board::live::Failure::from_error(&dashboard_core::Error::new(dashboard_core::ErrorKind::Storage, e)))?.in_project(projects.current_root());
     let schema = client.schema(&connection_id, refresh.unwrap_or(false), &Actor::person()).await.map_err(|e| trama_board::live::Failure::from_error(&e))?;
     Ok((*schema).clone())
 }

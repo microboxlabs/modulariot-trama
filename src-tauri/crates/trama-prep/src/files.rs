@@ -49,7 +49,8 @@ pub fn check_text_file(path: &Path, format: Format) -> Result<()> {
     let mut head = [0u8; 8];
     let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).map_err(|e| Error::io(&format!("File {} cannot be read", file_name(path)), e))?;
     let head = &head[..n];
-    let binary = head.starts_with(b"PK\x03\x04") || head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) || head.starts_with(b"PAR1") || head.contains(&0);
+    let utf16 = head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF]);
+    let binary = head.starts_with(b"PK\x03\x04") || head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) || head.starts_with(b"PAR1") || (!utf16 && head.contains(&0));
     if binary {
         return Err(Error::new("wrong_format", format!("File {} is not a text file, so it is not the {} its extension says", file_name(path), extension(path).to_uppercase())));
     }
@@ -79,6 +80,47 @@ fn delimiter(format: Format, options: &FileOptions) -> Option<String> {
     options.delimiter.clone().or_else(|| (format == Format::Tsv).then(|| "\t".to_string()))
 }
 
+/// The encoding of a text file when none is given: a byte-order mark decides; otherwise
+/// valid UTF-8 is `utf-8` and anything else `latin-1`.
+pub fn detect_encoding(path: &Path) -> Result<&'static str> {
+    let mut file = std::fs::File::open(path).map_err(|e| Error::io(&format!("File {} cannot be read", file_name(path)), e))?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut carry = 0usize;
+    let mut first = true;
+    loop {
+        let n = file.read(&mut buf[carry..]).map_err(|e| Error::io(&format!("File {} cannot be read", file_name(path)), e))?;
+        let chunk = &buf[..carry + n];
+        if first {
+            first = false;
+            if chunk.starts_with(&[0xFF, 0xFE]) || chunk.starts_with(&[0xFE, 0xFF]) {
+                return Ok("utf-16");
+            }
+            if chunk.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                return Ok("utf-8");
+            }
+        }
+        if n == 0 {
+            return Ok(if carry == 0 { "utf-8" } else { "latin-1" });
+        }
+        carry = match std::str::from_utf8(chunk) {
+            Ok(_) => 0,
+            Err(e) if e.error_len().is_none() => chunk.len() - e.valid_up_to(),
+            Err(_) => return Ok("latin-1"),
+        };
+        let end = chunk.len();
+        buf.copy_within(end - carry..end, 0);
+    }
+}
+
+/// Rows above the header: `headerRow` counts from 1, as a spreadsheet shows it.
+pub fn skip_rows(options: &FileOptions) -> Result<u32> {
+    match options.header_row {
+        None => Ok(0),
+        Some(0) => Err(Error::new("bad_header_row", "Header row 0 does not exist; rows count from 1")),
+        Some(n) => Ok(n - 1),
+    }
+}
+
 fn encoding(options: &FileOptions) -> Result<Option<String>> {
     let Some(enc) = &options.encoding else { return Ok(None) };
     let e = enc.trim().to_ascii_lowercase().replace('_', "-");
@@ -96,7 +138,7 @@ fn encoding(options: &FileOptions) -> Result<Option<String>> {
 
 /// The engine call that reads a CSV or TSV header row as text, one value per column.
 pub fn csv_header_sql(path: &Path, format: Format, options: &FileOptions) -> Result<String> {
-    let mut args = vec![sqltext::path(path), "header = false".into(), "all_varchar = true".into(), format!("skip = {}", options.header_row.unwrap_or(0))];
+    let mut args = vec![sqltext::path(path), "header = false".into(), "all_varchar = true".into(), format!("skip = {}", skip_rows(options)?)];
     csv_args(&mut args, format, options)?;
     Ok(format!("SELECT * FROM read_csv({}) LIMIT 1", args.join(", ")))
 }
@@ -118,7 +160,7 @@ pub fn relation(path: &Path, format: Format, options: &FileOptions, names: &[Str
     Ok(match format {
         Format::Csv | Format::Tsv => {
             let quoted: Vec<String> = names.iter().map(|n| sqltext::string(n)).collect();
-            let mut args = vec![p, "header = true".into(), format!("skip = {}", options.header_row.unwrap_or(0)), format!("names = [{}]", quoted.join(", "))];
+            let mut args = vec![p, "header = true".into(), format!("skip = {}", skip_rows(options)?), format!("names = [{}]", quoted.join(", "))];
             csv_args(&mut args, format, options)?;
             format!("read_csv({})", args.join(", "))
         }
@@ -126,6 +168,15 @@ pub fn relation(path: &Path, format: Format, options: &FileOptions, names: &[Str
         Format::Parquet => format!("read_parquet({p})"),
         Format::Excel => return Err(Error::new("unsupported_format", "Excel files are read through NDJSON")),
     })
+}
+
+/// The engine call that reports the delimiter it detects in a CSV file.
+pub fn sniff_sql(path: &Path, options: &FileOptions) -> Result<String> {
+    let mut args = vec![sqltext::path(path), format!("skip = {}", skip_rows(options)?)];
+    if let Some(e) = encoding(options)? {
+        args.push(format!("encoding = {}", sqltext::string(&e)));
+    }
+    Ok(format!("SELECT Delimiter AS delimiter FROM sniff_csv({})", args.join(", ")))
 }
 
 /// The relation that reads a typed NDJSON file written by this crate.
@@ -138,6 +189,7 @@ pub fn ndjson_relation(path: &Path, columns: &[(String, ColumnType)]) -> String 
 pub struct Sheet {
     pub sheets: Vec<String>,
     pub sheet: String,
+    /// 1-based row number in the sheet.
     pub header_row: u32,
     pub columns: Vec<(String, ColumnType)>,
     pub rows: u64,
@@ -156,7 +208,10 @@ pub fn excel_to_ndjson(path: &Path, options: &FileOptions, target: &Path) -> Res
     };
     let range = book.worksheet_range(&sheet).map_err(wrong)?;
     let (start_row, _) = range.start().unwrap_or((0, 0));
-    let header_row = options.header_row.unwrap_or(start_row);
+    let header_row = match options.header_row {
+        Some(_) => skip_rows(options)?,
+        None => start_row,
+    };
     let grid: Vec<&[Data]> = range.rows().collect();
     let skip = header_row.checked_sub(start_row).map(|s| s as usize);
     let Some(header) = skip.and_then(|s| grid.get(s)) else {
@@ -176,7 +231,7 @@ pub fn excel_to_ndjson(path: &Path, options: &FileOptions, target: &Path) -> Res
         out.write_all(b"\n").map_err(|e| Error::io("The converted sheet cannot be written", e))?;
     }
     out.flush().map_err(|e| Error::io("The converted sheet cannot be written", e))?;
-    Ok(Sheet { sheets, sheet, header_row, columns: names.into_iter().zip(types).collect(), rows: body.len() as u64 })
+    Ok(Sheet { sheets, sheet, header_row: header_row + 1, columns: names.into_iter().zip(types).collect(), rows: body.len() as u64 })
 }
 
 #[derive(Clone, Copy, PartialEq)]

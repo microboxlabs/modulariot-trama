@@ -26,9 +26,9 @@ async fn million_rows() {
         table("n5", "daily_totals", "n4", json!({})),
     ]);
     let t = Instant::now();
-    prep.load_file(&p, &r, "n1", &trips).await.unwrap();
+    prep.load_file(&p, &r, "n1", &trips, common::quiet()).await.unwrap();
     let load = t.elapsed().as_secs_f64();
-    prep.load_file(&p, &r, "n2", &fleets).await.unwrap();
+    prep.load_file(&p, &r, "n2", &fleets, common::quiet()).await.unwrap();
     for (label, sample) in [("with the sample pass", None), ("complete pass only", Some(false))] {
         let t = Instant::now();
         let state = run(&prep, &p, &r, RunOptions { nodes: Some(vec!["n3".into()]), sample, ..Default::default() }).await;

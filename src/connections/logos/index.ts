@@ -28,6 +28,7 @@ export const SERVICE_LOGOS: Record<TypeId, Choice> = {
   BIGQUERY: { file: "google-bigquery", day: "default", night: "default", scale: 0.92, licence: "CC0-1.0" },
   MAPBOX: { file: "mapbox", day: "mono", night: "mono", scale: 0.9, licence: "CC0-1.0" },
   MODULARIOT: { file: "modulariot", day: "light", night: "dark", scale: 0.92, licence: "ModularIoT" },
+  PROJECT: { file: "proyecto", day: "mono", night: "mono", scale: 0.9, licence: "Trama" },
   SQLSERVER: { file: "microsoft-sql-server", day: "default", night: "default", licence: "MIT" },
   MONGODB: { file: "mongodb", day: "light", night: "dark", licence: "CC0-1.0" },
   REDIS: { file: "redis", day: "default", night: "default", scale: 0.94, licence: "CC0-1.0" },

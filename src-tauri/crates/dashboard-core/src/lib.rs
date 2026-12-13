@@ -16,6 +16,7 @@ pub mod operations;
 mod parse;
 pub mod platform;
 mod pool;
+pub mod project;
 pub mod registry;
 mod run;
 pub mod schema;
@@ -30,7 +31,7 @@ pub use pool::PoolState;
 pub use error::{Error, ErrorKind, Stage};
 pub use operations::{Operation, OperationKind, ParameterType};
 pub use schema::Schema;
-pub use run::{shape, QueryResult, RunLimits, MAX_BYTES, MAX_COLUMNS, DEFAULT_TIMEOUT, MAX_CONCURRENT, MAX_GEOMETRY, MAX_PAGES, MAX_ROWS, MAX_TIMEOUT};
+pub use run::{rows_within, shape, QueryResult, RunLimits, MAX_BYTES, MAX_COLUMNS, DEFAULT_TIMEOUT, MAX_CONCURRENT, MAX_GEOMETRY, MAX_PAGES, MAX_ROWS, MAX_TIMEOUT};
 pub use store::{Store, DEFAULT_CONCURRENCY, MIN_KEY_LENGTH};
 pub use test_connection::ConnectionTest;
 

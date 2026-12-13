@@ -3,7 +3,9 @@
 
 pub use dashboard_core::{Actor, CredentialSummary, DataSource, Error, ErrorKind};
 use super::platform::{Platform, SessionView};
+use crate::prep::connection::{ProjectData, ProjectResult};
 use dashboard_core::platform::{self as miot, CONNECTION_ID};
+use dashboard_core::project::CONNECTION_ID as PROJECT_ID;
 use dashboard_core::{ConnectionTest, Event, Health, Operation, PoolState, QueryResult, RunLimits, Schema, Store, Subject};
 use serde_json::Value;
 use std::sync::Arc;
@@ -15,16 +17,45 @@ pub struct DashboardClient {
     /// `local` or `remote`, shown next to every object of this server.
     pub origin: &'static str,
     platform: Option<Arc<Platform>>,
+    project: Option<ProjectData>,
 }
 
 impl DashboardClient {
     pub fn new(store: Arc<Store>, tenant: &str, origin: &'static str) -> Self {
-        Self { store, tenant: tenant.into(), origin, platform: None }
+        Self { store, tenant: tenant.into(), origin, platform: None, project: None }
     }
 
     pub fn with_platform(mut self, platform: Arc<Platform>) -> Self {
         self.platform = Some(platform);
         self
+    }
+
+    /// The data engine, which runs the project connection's queries.
+    pub fn with_prep(mut self, prep: trama_prep::Prep) -> Self {
+        self.project = Some(ProjectData { prep, root: None });
+        self
+    }
+
+    /// The project folder the project connection reads; without one its queries fail.
+    pub fn in_project(mut self, root: Option<std::path::PathBuf>) -> Self {
+        if let Some(p) = &mut self.project {
+            p.root = root;
+        }
+        self
+    }
+
+    /// The project connection; `None` in a build with no data engine.
+    pub fn project(&self) -> Option<&ProjectData> {
+        self.project.as_ref()
+    }
+
+    fn project_or_missing(&self) -> Result<&ProjectData, Error> {
+        self.project().ok_or_else(crate::prep::connection::missing)
+    }
+
+    /// Runs a query on the project connection; the result says whether a table it reads is not complete.
+    pub async fn run_project_query(&self, query: &Value, limits: RunLimits) -> Result<ProjectResult, Error> {
+        self.project_or_missing()?.run(query, limits).await
     }
 
     /// The ModularIoT platform, when the app has one.
@@ -72,6 +103,9 @@ impl DashboardClient {
         if id == CONNECTION_ID {
             return Ok(self.platform().map(|p| miot::datasource(&p.target())));
         }
+        if id == PROJECT_ID {
+            return Ok(self.project.as_ref().map(|_| dashboard_core::project::datasource()));
+        }
         self.store.get_datasource(&self.tenant, id)
     }
 
@@ -88,6 +122,9 @@ impl DashboardClient {
     }
 
     pub async fn test_datasource(&self, id: &str, actor: &Actor) -> Result<ConnectionTest, Error> {
+        if id == PROJECT_ID {
+            return Ok(self.project_or_missing()?.test());
+        }
         self.store.test_datasource(&self.tenant, id, actor).await
     }
 
@@ -170,11 +207,17 @@ impl DashboardClient {
         if connection == CONNECTION_ID {
             return self.run_platform_query(query, parameters, limits, actor, None).await;
         }
+        if connection == PROJECT_ID {
+            return self.run_project_query(query, limits).await.map(|r| r.result);
+        }
         self.store.run_query(&self.tenant, connection, query, parameters, limits, actor).await
     }
 
     /// Tables, views and columns of a SQL connection; cached unless `refresh`.
     pub async fn schema(&self, connection: &str, refresh: bool, actor: &Actor) -> Result<Arc<Schema>, Error> {
+        if connection == PROJECT_ID {
+            return self.project_or_missing()?.schema().map(Arc::new);
+        }
         self.store.connection_schema(&self.tenant, connection, refresh, actor).await
     }
 }

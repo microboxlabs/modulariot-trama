@@ -5,6 +5,9 @@ import { AgentDispatcher, describe as describeStep, type AgentEdit, type AgentHo
 import { planPatch, revision } from "./patch";
 import { parsePlan } from "../platform/plan";
 import type { Connection } from "../dashboard/server";
+import { PrepClient } from "../prep/client";
+import type { PrepTransport } from "../prep/transport";
+import type { PrepState, Recipe } from "../prep/types";
 
 function fakeHost() {
   const disk = new Map<string, BoardDoc>();
@@ -326,5 +329,86 @@ describe("plan limits through MCP", () => {
     expect(JSON.stringify(fast)).toMatch(/Starter plan/);
     ok(await call("board_patch", { boardId, ifMatch: created.revision, ops: dataNode("a") }));
     expect(Object.values(shown()!.get().queries)[0].refresh.everySeconds).toBe(60);
+  });
+});
+
+describe("prep tools", () => {
+  function prepBoard(): BoardDoc {
+    const doc = emptyBoard("Viajes");
+    doc.nodes.n_src = { id: "n_src", kind: "source", x: 0, y: 0, w: 280, h: 120, z: 1, spec: { name: "viajes_tms", title: "Viajes del TMS", origin: { type: "file" } } };
+    doc.nodes.n_tab = { id: "n_tab", kind: "table", x: 400, y: 0, w: 280, h: 120, z: 2, spec: { name: "viajes", description: "Viajes del mes" } };
+    doc.edges.e1 = { id: "e1", from: "n_src", to: "n_tab" };
+    return doc;
+  }
+
+  function setup() {
+    const { host, disk } = fakeHost();
+    const doc = prepBoard();
+    disk.set(doc.id, doc);
+    const calls: unknown[][] = [];
+    const state = (board: string): PrepState => ({
+      board,
+      engine: "ready",
+      nodes: {
+        n_src: { status: "done", quality: "complete", rowsOut: 120, load: { id: "l1", file: "viajes.csv" } },
+        n_tab: { status: "error", rowsIn: 120, rowsOut: 118, rowsLeftOut: 2, checks: [{ ok: true, failing: 0 }, { ok: false, failing: 3 }], error: { code: "check_failed", message: "A check failed" } },
+      },
+      run: { id: "r1", status: "done", pass: "complete", order: ["n_src", "n_tab"], startedAt: "" },
+    });
+    const transport = {
+      listen: async () => () => {},
+      listenProgress: async () => () => {},
+      state: async (_p: string, r: Recipe) => state(r.board),
+      run: async (...a: unknown[]) => (calls.push(["run", ...a]), { runId: "r2" }),
+      loadFile: async (_p: string, r: Recipe, ...a: unknown[]) => (calls.push(["load", ...a]), state(r.board)),
+      fileProfile: async (...a: unknown[]) => (calls.push(["profile", ...a]), { format: "csv", headerRow: 1, encoding: "latin-1", delimiter: ";", columns: [], rows: 9, preview: Array.from({ length: 9 }, (_, i) => [i]) }),
+      rows: async (...a: unknown[]) => (calls.push(["rows", ...a]), { columns: [{ name: "x", type: "number", engineType: "BIGINT" }], rows: [{ x: 1 }], total: 1 }),
+      tables: async () => [{ name: "viajes", description: "Viajes del mes", board: doc.id, node: "n_tab", columns: [], rows: 118, bytes: 900, quality: "complete", recipe: "abc", publishedAt: "", checks: [] }],
+    } as unknown as PrepTransport;
+    const prep = PrepClient.create(transport, "p1");
+    const d = new AgentDispatcher({ ...host, prep: () => prep });
+    const call = (tool: string, args: Record<string, unknown>) => d.handle({ tool, args, client: "claude-code" });
+    return { doc, call, calls };
+  }
+
+  it("answers the status of each prep node in a few fields", async () => {
+    const { doc, call } = setup();
+    expect(ok(await call("prep_status", { boardId: doc.id }))).toEqual({
+      boardId: doc.id,
+      engine: "ready",
+      nodes: [
+        { id: "n_src", name: "viajes_tms", title: "Viajes del TMS", kind: "source", status: "done", quality: "complete", rowsOut: 120 },
+        { id: "n_tab", name: "viajes", kind: "table", status: "error", rowsIn: 120, rowsOut: 118, leftOut: 2, failedChecks: [{ index: 1, failing: 3 }], error: { code: "check_failed", message: "A check failed" } },
+      ],
+      run: { id: "r1", status: "done", pass: "complete" },
+    });
+  });
+
+  it("passes paths relative to the project, run options and row pages through, within their limits", async () => {
+    const { doc, call, calls } = setup();
+    const profile = ok(await call("prep_file_profile", { path: "trabajo/viajes.csv", options: { headerRow: 2 } }));
+    expect([profile.encoding, profile.delimiter, (profile.preview as unknown[]).length]).toEqual(["latin-1", ";", 5]);
+    expect(calls[0]).toEqual(["profile", "p1", { path: "trabajo/viajes.csv" }, { headerRow: 2 }]);
+    expect(code(await call("prep_file_profile", { path: "a.csv", options: { headerRow: 0 } }))).toBe("invalid_arguments");
+    await call("prep_load_file", { boardId: doc.id, nodeId: "n_src", path: "adjuntos/v.csv" });
+    expect(calls[1]).toEqual(["load", "n_src", { path: "adjuntos/v.csv" }]);
+    expect(ok(await call("prep_run", { boardId: doc.id, reload: ["n_src"] }))).toEqual({ boardId: doc.id, runId: "r2" });
+    expect((calls[2][3] as object)).toEqual({ reload: ["n_src"] });
+    expect(ok(await call("prep_rows", { boardId: doc.id, nodeId: "n_tab", tab: "check:1", limit: 200 }))).toEqual({ columns: [{ name: "x", type: "number" }], rows: [{ x: 1 }], offset: 0, total: 1 });
+    expect(calls[3]).toEqual(["rows", "p1", doc.id, "n_tab", "check:1", 0, 200]);
+    expect(code(await call("prep_rows", { boardId: doc.id, nodeId: "n_tab", limit: 201 }))).toBe("invalid_arguments");
+    expect(code(await call("prep_rows", { boardId: doc.id, nodeId: "n_tab", tab: "todo" }))).toBe("invalid_arguments");
+    expect(ok(await call("prep_tables", {}))).toEqual({ tables: [{ name: "viajes", description: "Viajes del mes", board: doc.id, node: "n_tab", columns: [], rows: 118, quality: "complete", publishedAt: "", checks: [] }] });
+  });
+
+  it("refuses a board without prep nodes and passes engine errors on with their code", async () => {
+    const { host, disk } = fakeHost();
+    const plain = emptyBoard("Sin datos");
+    disk.set(plain.id, plain);
+    const transport = { listen: async () => () => {}, listenProgress: async () => () => {}, fileProfile: async () => Promise.reject(JSON.stringify({ code: "not_allowed", message: "The file is outside the project folder" })) } as unknown as PrepTransport;
+    const d = new AgentDispatcher({ ...host, prep: () => PrepClient.create(transport, "p1") });
+    expect(code(await d.handle({ tool: "prep_status", args: { boardId: plain.id }, client: "x" }))).toBe("no_prep");
+    expect(code(await d.handle({ tool: "prep_file_profile", args: { path: "../fuera.csv" }, client: "x" }))).toBe("not_allowed");
+    expect(code(await new AgentDispatcher(host).handle({ tool: "prep_tables", args: {}, client: "x" }))).toBe("unsupported");
   });
 });

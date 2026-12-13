@@ -316,7 +316,7 @@ impl Store {
 
     /// PUT: create or replace under `id`.
     pub fn put_datasource(&self, tenant: &str, id: &str, body: &Value, actor: &Actor) -> Result<DataSource> {
-        if id == platform::CONNECTION_ID {
+        if id == platform::CONNECTION_ID || id == crate::project::CONNECTION_ID {
             return Err(Error::invalid("That connection id is reserved"));
         }
         let input = datasources::parse_input(body)?;

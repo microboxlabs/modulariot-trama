@@ -4,7 +4,7 @@ import type { QueryPaging } from "../board/document";
 import { isDesktop } from "../storage/storage";
 import { simulatedServer } from "./simulated";
 
-export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY" | "MAPBOX" | "MODULARIOT";
+export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY" | "MAPBOX" | "MODULARIOT" | "PROJECT";
 
 export type CredentialInput =
   | { kind: "NONE" }
@@ -208,7 +208,8 @@ export interface DbSchema {
   readAt: string;
   truncated: boolean;
   defaultSchema: string | null;
-  schemas: { name: string; tables: { name: string; kind: "table" | "view"; columns: { name: string; type: string }[] }[] }[];
+  /** `description`: project tables and their columns only. */
+  schemas: { name: string; tables: { name: string; kind: "table" | "view"; description?: string; columns: { name: string; type: string; description?: string }[] }[] }[];
 }
 
 export interface RunOptions {

@@ -56,7 +56,14 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "operation_save",
             "operation_run",
             "query_run",
-            "connection_schema"
+            "connection_schema",
+            "prep_file_profile",
+            "prep_load_file",
+            "prep_run",
+            "prep_status",
+            "prep_rows",
+            "prep_profile",
+            "prep_tables"
         ]
     );
     let delete = tools.iter().find(|tool| tool.name == "board_delete").unwrap();
@@ -288,4 +295,34 @@ async fn board_patch_adds_source_step_and_table_nodes_with_their_specs() {
     assert_eq!(add("table")["properties"]["spec"]["required"], json!(["name", "description"]));
     let update = ops.iter().find(|o| o["properties"]["op"]["const"] == "update_node").unwrap();
     assert_eq!(update["properties"]["spec"]["type"], "object");
+}
+
+#[tokio::test]
+async fn prep_tools_go_to_the_window_with_strict_schemas() {
+    let seen = Arc::new(Mutex::new(None));
+    let s = seen.clone();
+    let client = connect(move |call| {
+        *s.lock().unwrap() = Some(call);
+        json!({ "ok": { "runId": "r1" } })
+    })
+    .await;
+    let tools = client.list_all_tools().await.unwrap();
+    for name in ["prep_file_profile", "prep_load_file", "prep_run", "prep_status", "prep_rows", "prep_profile", "prep_tables"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        assert_eq!(schema["additionalProperties"], json!(false), "{name}");
+        assert_eq!(tool.annotations.as_ref().unwrap().read_only_hint, Some(!matches!(name, "prep_load_file" | "prep_run")), "{name}");
+    }
+    assert!(tools.iter().all(|t| t.name != "prep_approve"));
+    let rows = serde_json::to_value(&tools.iter().find(|t| t.name == "prep_rows").unwrap().input_schema).unwrap();
+    assert_eq!(rows["properties"]["limit"]["maximum"], 200);
+    let profile = serde_json::to_value(&tools.iter().find(|t| t.name == "prep_file_profile").unwrap().input_schema).unwrap();
+    assert_eq!(profile["properties"]["options"]["properties"]["headerRow"]["minimum"], 1);
+    let r = client
+        .call_tool(CallToolRequestParams::new("prep_run").with_arguments(args(json!({ "boardId": "b_1", "nodes": ["n_2"] }))))
+        .await
+        .unwrap();
+    assert_eq!(r.structured_content, Some(json!({ "runId": "r1" })));
+    let call = seen.lock().unwrap().clone().unwrap();
+    assert_eq!((call.tool.as_str(), call.args.clone()), ("prep_run", json!({ "boardId": "b_1", "nodes": ["n_2"] })));
 }

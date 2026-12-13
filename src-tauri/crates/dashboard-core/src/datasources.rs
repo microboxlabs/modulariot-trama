@@ -18,9 +18,10 @@ pub enum DataSourceKind {
     Bigquery,
     Mapbox,
     Modulariot,
+    Project,
 }
 
-const KINDS: [DataSourceKind; 8] = [
+const KINDS: [DataSourceKind; 9] = [
     DataSourceKind::Postgrest,
     DataSourceKind::Postgresql,
     DataSourceKind::Mysql,
@@ -29,6 +30,7 @@ const KINDS: [DataSourceKind; 8] = [
     DataSourceKind::Bigquery,
     DataSourceKind::Mapbox,
     DataSourceKind::Modulariot,
+    DataSourceKind::Project,
 ];
 
 impl DataSourceKind {
@@ -42,6 +44,7 @@ impl DataSourceKind {
             DataSourceKind::Bigquery => "BIGQUERY",
             DataSourceKind::Mapbox => "MAPBOX",
             DataSourceKind::Modulariot => "MODULARIOT",
+            DataSourceKind::Project => "PROJECT",
         }
     }
 

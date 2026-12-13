@@ -217,7 +217,8 @@ pub struct PrepState {
     pub engine: EngineStatus,
 }
 
-/// Options of a file read; `headerRow` is the 0-based row of the header in the file or sheet.
+/// Options of a file read; `headerRow` is the 1-based number of the header row in the
+/// file or sheet, as a spreadsheet shows it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileOptions {
@@ -248,6 +249,11 @@ pub struct FileProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheets: Option<Vec<String>>,
     pub header_row: u32,
+    /// CSV and TSV only: the encoding and delimiter the file was read with, given or detected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delimiter: Option<String>,
     pub columns: Vec<ProfiledColumn>,
     pub rows: u64,
     pub preview: Vec<Vec<Value>>,

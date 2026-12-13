@@ -6877,6 +6877,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "trama-board",
+ "trama-prep",
  "trama-server",
  "walkdir",
  "zip",

@@ -98,8 +98,9 @@ impl Prep {
         source::profile_file(&engine, &layout, file, options, &Cancel::default()).await
     }
 
-    /// Loads a file into a source node; the node's `origin` options apply.
-    pub async fn load_file(&self, project: &Path, recipe: &Recipe, node: &str, file: &Path) -> Result<PrepState> {
+    /// Loads a file into a source node; the node's `origin` options apply. While it loads, the
+    /// node is `running` with `load` naming the file (its `id` empty), and `on_state` gets that state.
+    pub async fn load_file(&self, project: &Path, recipe: &Recipe, node: &str, file: &Path, on_state: OnState) -> Result<PrepState> {
         let engine = self.engine()?;
         let layout = Layout::new(project);
         segment(&recipe.board)?;
@@ -118,13 +119,19 @@ impl Prep {
             if active.contains_key(&k) {
                 return Err(Error::new("busy", format!("Board {} is running; load the file when the run ends", recipe.board)));
             }
-            active.insert(k.clone(), Active { id: String::new(), cancel: Cancel::default(), state: stored_state(&layout, recipe, EngineStatus::Ready) });
+            let mut state = stored_state(&layout, recipe, EngineStatus::Ready);
+            let mut reading = NodeState::new(NodeStatus::Running);
+            reading.load = Some(crate::types::LoadInfo { id: String::new(), file: Some(crate::files::file_name(file)), sheet: sheet.clone(), bytes: Some(layout::file_size(file)) });
+            state.nodes.insert(node.to_string(), reading);
+            on_state(&state);
+            active.insert(k.clone(), Active { id: String::new(), cancel: Cancel::default(), state });
         }
         let result = source::load_file(&engine, &layout, &recipe.board, node, file, &options, &Cancel::default()).await;
         self.active.lock().unwrap_or_else(PoisonError::into_inner).remove(&k);
-        let loaded = result?;
-        save_load(&layout, &recipe.board, node, loaded)?;
-        self.state(project, recipe)
+        let saved = result.and_then(|loaded| save_load(&layout, &recipe.board, node, loaded));
+        let state = self.state(project, recipe)?;
+        on_state(&state);
+        saved.map(|_| state)
     }
 
     /// Cancels the board's run; false when none is active.

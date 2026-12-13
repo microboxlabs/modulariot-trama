@@ -41,6 +41,8 @@ pub struct Table {
     pub name: String,
     pub kind: String,
     pub columns: Vec<Column>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -48,6 +50,8 @@ pub struct Column {
     pub name: String,
     #[serde(rename = "type")]
     pub ty: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl Schema {
@@ -98,7 +102,7 @@ pub(crate) fn build(catalog: Catalog, caps: Caps) -> Schema {
                 schemas.push(Namespace { name: row.schema.clone(), tables: Vec::new() });
             }
             let ns = schemas.last_mut().expect("pushed above");
-            ns.tables.push(Table { name: row.table.clone(), kind: row.kind.clone(), columns: Vec::new() });
+            ns.tables.push(Table { name: row.table.clone(), kind: row.kind.clone(), columns: Vec::new(), description: None });
         }
         let Some(name) = row.column else { continue };
         if columns >= caps.columns {
@@ -107,7 +111,7 @@ pub(crate) fn build(catalog: Catalog, caps: Caps) -> Schema {
         }
         columns += 1;
         let table = schemas.last_mut().and_then(|s| s.tables.last_mut()).expect("added above");
-        table.columns.push(Column { name, ty: row.ty.unwrap_or_default() });
+        table.columns.push(Column { name, ty: row.ty.unwrap_or_default(), description: None });
     }
     Schema { read_at: crate::now(), truncated, default_schema, schemas }
 }
@@ -147,7 +151,7 @@ mod tests {
         let tables: Vec<(&str, &str, usize)> = s.schemas[0].tables.iter().map(|t| (t.name.as_str(), t.kind.as_str(), t.columns.len())).collect();
         assert_eq!(tables, vec![("MiotSymptoms", "table", 2), ("lecturas", "table", 3), ("ultimas", "view", 2)]);
         let miot = &s.schemas[0].tables[0];
-        assert_eq!(miot.columns[1], Column { name: "Treatment".into(), ty: "VARCHAR(64)".into() });
+        assert_eq!(miot.columns[1], Column { name: "Treatment".into(), ty: "VARCHAR(64)".into(), description: None });
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["schemas"][0]["tables"][0]["columns"][0], serde_json::json!({ "name": "id", "type": "INTEGER" }));
         assert!(json["readAt"].is_string() && json["defaultSchema"] == "main");

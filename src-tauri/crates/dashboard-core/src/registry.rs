@@ -62,7 +62,7 @@ pub struct TypeSpec {
     pub label: &'static str,
     /// False for types shown as coming later; they cannot be created.
     pub available: bool,
-    /// Part of the app, never created or stored: the ModularIoT session connection.
+    /// Part of the app, never created or stored: the ModularIoT session connection and the project's tables.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub builtin: bool,
     pub fields: &'static [Field],
@@ -226,6 +226,18 @@ pub const TYPES: &[TypeSpec] = &[
         credential_required: false,
         test: TestKind::None,
         operation: Some("HTTP_GET"),
+        min_refresh_seconds: None,
+    },
+    TypeSpec {
+        id: "PROJECT",
+        label: "Datos del proyecto",
+        available: true,
+        builtin: true,
+        fields: &[],
+        credentials: &[],
+        credential_required: false,
+        test: TestKind::None,
+        operation: Some("SQL"),
         min_refresh_seconds: None,
     },
     TypeSpec {

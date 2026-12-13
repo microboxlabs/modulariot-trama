@@ -115,6 +115,16 @@ fn platform_connection(client: &DashboardClient, health: &HashMap<String, Health
     Some(Connection { datasource: ds, credential: None, status, health, origin: client.origin, pool: None, session: Some(session) })
 }
 
+/// The project connection: active while the data engine is installed.
+fn project_connection(client: &DashboardClient, health: &HashMap<String, Health>) -> Option<Connection> {
+    let project = client.project()?;
+    let ds = dashboard_core::project::datasource();
+    let health = health.get(&ds.id).cloned().unwrap_or_default();
+    let status = if project.engine_ready() { "active" } else { "untested" };
+    Some(Connection { datasource: ds, credential: None, status, health, origin: client.origin, pool: None, session: None })
+}
+
+/// Every connection, the project connection first and the others by name.
 pub fn list(client: &DashboardClient) -> Result<Vec<Connection>, Error> {
     let (sources, creds) = (client.datasources()?, client.credentials()?);
     let health = client.health_all(Subject::Connection)?;
@@ -127,6 +137,9 @@ pub fn list(client: &DashboardClient) -> Result<Vec<Connection>, Error> {
         .collect();
     out.extend(platform_connection(client, &health));
     out.sort_by_key(|c| c.datasource.name.to_lowercase());
+    if let Some(project) = project_connection(client, &health) {
+        out.insert(0, project);
+    }
     Ok(out)
 }
 

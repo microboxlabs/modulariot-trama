@@ -155,6 +155,14 @@ impl Failure {
     }
 }
 
+/// Rows of a project query that are not the complete data: a table it reads holds example rows or a sample.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    Example,
+    Sample,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Reading {
@@ -163,6 +171,8 @@ pub struct Reading {
     pub at: String,
     pub row_count: usize,
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Quality>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,18 +239,39 @@ pub fn classify(e: &Error) -> Option<Status> {
     }
 }
 
-/// Whose data a connection reads: the same for everyone, or the active organisation's (`None` when signed out).
+/// Whose data a connection reads: the same for everyone, the active organisation's (`None` when
+/// signed out), or the open project's (`None` when none is open).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
     Shared,
     Organization(Option<String>),
+    Project(Option<String>),
+}
+
+impl Scope {
+    /// The organisation or project a query of a scoped connection runs for; `None` for a shared connection.
+    pub fn value(self) -> Option<Option<String>> {
+        match self {
+            Scope::Shared => None,
+            Scope::Organization(v) | Scope::Project(v) => Some(v),
+        }
+    }
 }
 
 /// A query key of a scoped connection ends with `{"org": <slug or null>}`, so readings, the cache and lookups of two organisations never share a key.
 pub fn key_names(key: &str, organization: Option<&str>) -> bool {
+    key_ends_with(key, "org", organization)
+}
+
+/// A query key of the project connection ends with `{"project": <id or null>}`.
+pub fn key_names_project(key: &str, project: Option<&str>) -> bool {
+    key_ends_with(key, "project", project)
+}
+
+fn key_ends_with(key: &str, field: &str, value: Option<&str>) -> bool {
     let Ok(Value::Array(items)) = serde_json::from_str::<Value>(key) else { return false };
     let Some(Value::Object(last)) = items.last() else { return false };
-    last.len() == 1 && last.get("org") == Some(&organization.map_or(Value::Null, |o| Value::String(o.into())))
+    last.len() == 1 && last.get(field) == Some(&value.map_or(Value::Null, |o| Value::String(o.into())))
 }
 
 /// The connection id a board query key starts with.
@@ -259,6 +290,7 @@ pub fn key_allowed(source: &dyn Source, key: &str, connection_id: Option<&str>) 
     match source.scope(&conn) {
         Scope::Shared => named.is_none_or(|n| matches!(source.scope(&n), Scope::Shared)),
         Scope::Organization(org) => named.as_deref() == Some(conn.as_str()) && key_names(key, org.as_deref()),
+        Scope::Project(project) => named.as_deref() == Some(conn.as_str()) && key_names_project(key, project.as_deref()),
     }
 }
 
@@ -377,7 +409,7 @@ pub fn preview(result: QueryResult, limit: usize) -> RunPreview {
 
 pub fn reading_of(result: QueryResult) -> Reading {
     let p = preview(result, MAX_ROWS);
-    Reading { columns: p.columns, rows: p.rows, at: now(), row_count: p.row_count, truncated: p.truncated }
+    Reading { columns: p.columns, rows: p.rows, at: now(), row_count: p.row_count, truncated: p.truncated, quality: None }
 }
 
 #[cfg(test)]
@@ -423,11 +455,14 @@ mod tests {
         assert!(!key_names(r#"["modulariot","HTTP_GET","p",[]]"#, Some("norte")));
         assert!(!key_names("not json", Some("norte")));
         assert!(!key_names(r#"["m",{"org":"norte","x":1}]"#, Some("norte")));
+        assert!(key_names_project(r#"["proyecto","SQL","select 1",[],{"project":"p_1"}]"#, Some("p_1")));
+        assert!(!key_names_project(r#"["proyecto","SQL","select 1",[],{"project":"p_1"}]"#, Some("p_2")));
+        assert!(!key_names_project(r#"["proyecto","SQL","select 1",[],{"org":"p_1"}]"#, Some("p_1")));
     }
 
     #[test]
     fn finds_keys_as_the_board_shows_them() {
-        let r = Reading { columns: vec!["u".into()], rows: vec![json!({ "u": " C-201 " }).as_object().unwrap().clone(), json!({ "u": 7 }).as_object().unwrap().clone(), json!({ "u": null }).as_object().unwrap().clone()], at: now(), row_count: 3, truncated: false };
+        let r = Reading { columns: vec!["u".into()], rows: vec![json!({ "u": " C-201 " }).as_object().unwrap().clone(), json!({ "u": 7 }).as_object().unwrap().clone(), json!({ "u": null }).as_object().unwrap().clone()], at: now(), row_count: 3, truncated: false, quality: None };
         assert!(has_key(&r, "u", "C-201"));
         assert!(has_key(&r, "u", "7"));
         assert!(!has_key(&r, "u", "—"), "an empty cell is no key");

@@ -7,10 +7,10 @@ mod common;
 use common::*;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use trama_prep::recipe::RecipeQuery;
-use trama_prep::{Cancel, ColumnType, Engine, Export, ExportFuture, NodeStatus, Pass, Quality, QuerySource, RunOptions, RunStatus, Tab};
+use trama_prep::{Cancel, ColumnType, Engine, Export, ExportFuture, NodeStatus, OnState, Pass, PrepState, Quality, QuerySource, RunOptions, RunStatus, Tab};
 
 async fn engine_and_datos(name: &str) -> (Engine, std::path::PathBuf) {
     let caps = capabilities().await;
@@ -161,7 +161,7 @@ fn rows_of(page: &trama_prep::RowsPage, col: &str) -> Vec<Value> {
 
 async fn load_and_read(prep: &trama_prep::Prep, p: &Path, file: &Path, origin: Value) -> trama_prep::RowsPage {
     let r = recipe(vec![file_source_with("n1", "src", origin)]);
-    let state = prep.load_file(p, &r, "n1", file).await.unwrap();
+    let state = prep.load_file(p, &r, "n1", file, common::quiet()).await.unwrap();
     assert_eq!(state.nodes["n1"].status, NodeStatus::Done);
     prep.rows(p, "b_test", "n1", &Tab::Result, 0, 100).await.unwrap()
 }
@@ -178,7 +178,7 @@ async fn csv_tsv_json_and_parquet_load_typed() {
     let prep = prep().await;
     let p = project("formats");
     let csv = write(&p, "trabajo/trips.csv", "Report of trips\n\ncode,,code,amount,day,at\n00123,a,b,1.5,2026-01-02,2026-01-02 10:00:00\n45,c,d,2,2026-01-03,2026-01-03 11:30:00\n");
-    let page = load_and_read(&prep, &p, &csv, json!({ "type": "file", "headerRow": 2 })).await;
+    let page = load_and_read(&prep, &p, &csv, json!({ "type": "file", "headerRow": 3 })).await;
     let names: Vec<&str> = page.columns.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["code", "column_2", "code_2", "amount", "day", "at"]);
     assert_eq!(rows_of(&page, "code"), [json!("00123"), json!("45")]);
@@ -201,6 +201,18 @@ async fn csv_tsv_json_and_parquet_load_typed() {
     std::fs::write(&latin, b"name,n\nJos\xe9,1\n").unwrap();
     let page = load_and_read(&prep, &p, &latin, json!({ "type": "file", "encoding": "latin-1" })).await;
     assert_eq!(page.rows[0]["name"], "José");
+    let page = load_and_read(&prep, &p, &latin, json!({ "type": "file" })).await;
+    assert_eq!(page.rows[0]["name"], "José", "latin-1 is detected");
+    let profile = prep.file_profile(&p, &latin, &Default::default()).await.unwrap();
+    assert_eq!((profile.encoding.as_deref(), profile.delimiter.as_deref()), (Some("latin-1"), Some(",")));
+    let profile = prep.file_profile(&p, &semi, &Default::default()).await.unwrap();
+    assert_eq!((profile.encoding.as_deref(), profile.delimiter.as_deref(), profile.columns.len()), (Some("utf-8"), Some(";"), 2));
+    let bom = p.join("trabajo/bom.csv");
+    std::fs::write(&bom, "\u{feff}name,n\nJosé,1\n").unwrap();
+    let profile = prep.file_profile(&p, &bom, &Default::default()).await.unwrap();
+    assert_eq!((profile.encoding.as_deref(), profile.columns[0].name.as_str()), (Some("utf-8"), "name"));
+    let e = prep.file_profile(&p, &semi, &trama_prep::FileOptions { header_row: Some(0), ..Default::default() }).await.unwrap_err();
+    assert_eq!(e.code, "bad_header_row");
 
     let json_file = write(&p, "trabajo/a.json", r#"[{"id":"001","n":1,"day":"2026-02-01"},{"id":"002","n":2,"day":"2026-02-02"}]"#);
     let page = load_and_read(&prep, &p, &json_file, json!({ "type": "file" })).await;
@@ -258,10 +270,11 @@ async fn excel_xlsx_and_ods_load_typed_with_a_later_header_row() {
         wb.add_worksheet().set_name("Otra").unwrap();
         wb.save(&xlsx).unwrap();
     }
-    let profile = prep.file_profile(&p, &xlsx, &trama_prep::FileOptions { header_row: Some(2), ..Default::default() }).await.unwrap();
+    let profile = prep.file_profile(&p, &xlsx, &trama_prep::FileOptions { header_row: Some(3), ..Default::default() }).await.unwrap();
     assert_eq!(profile.sheets.as_deref(), Some(&["Resumen".to_string(), "Otra".to_string()][..]));
-    assert_eq!((profile.format.as_str(), profile.header_row, profile.rows), ("xlsx", 2, 2));
-    let page = load_and_read(&prep, &p, &xlsx, json!({ "type": "file", "headerRow": 2 })).await;
+    assert_eq!((profile.format.as_str(), profile.header_row, profile.rows), ("xlsx", 3, 2));
+    assert_eq!((profile.encoding.as_deref(), profile.delimiter.as_deref()), (None, None));
+    let page = load_and_read(&prep, &p, &xlsx, json!({ "type": "file", "headerRow": 3 })).await;
     let names: Vec<&str> = page.columns.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["code", "column_2", "code_2", "amount", "day", "at", "ok"]);
     assert_eq!(rows_of(&page, "code"), [json!("00123"), json!("00999")]);
@@ -326,6 +339,28 @@ async fn files_that_are_not_what_their_extension_says_fail_with_wrong_format() {
 }
 
 #[tokio::test]
+async fn a_file_load_reports_the_file_while_it_runs() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("loading");
+    let csv = write(&p, "trabajo/viajes.csv", &trips_csv(10));
+    let r = recipe(vec![file_source_with("n1", "src", json!({ "type": "file" }))]);
+    let seen: Arc<Mutex<Vec<PrepState>>> = Arc::default();
+    let s = seen.clone();
+    let on: OnState = Arc::new(move |st: &PrepState| s.lock().unwrap().push(st.clone()));
+    let done = prep.load_file(&p, &r, "n1", &csv, on).await.unwrap();
+    let seen = seen.lock().unwrap();
+    let first = &seen[0].nodes["n1"];
+    assert_eq!(first.status, NodeStatus::Running);
+    let load = first.load.as_ref().unwrap();
+    assert_eq!((load.id.as_str(), load.file.as_deref()), ("", Some("viajes.csv")));
+    assert_eq!(seen.last().unwrap(), &done);
+    assert_eq!(done.nodes["n1"].load.as_ref().unwrap().file.as_deref(), Some("viajes.csv"));
+}
+
+#[tokio::test]
 async fn csv_profile_reports_columns_samples_and_preview() {
     if !live() {
         return;
@@ -334,7 +369,7 @@ async fn csv_profile_reports_columns_samples_and_preview() {
     let p = project("profile_file");
     let csv = write(&p, "trabajo/t.csv", &trips_csv(30));
     let profile = prep.file_profile(&p, &csv, &Default::default()).await.unwrap();
-    assert_eq!((profile.format.as_str(), profile.rows, profile.header_row, profile.preview.len()), ("csv", 30, 0, 20));
+    assert_eq!((profile.format.as_str(), profile.rows, profile.header_row, profile.preview.len()), ("csv", 30, 1, 20));
     let code = profile.columns.iter().find(|c| c.name == "code").unwrap();
     assert_eq!((code.kind, code.complete), (ColumnType::Text, 1.0));
     assert!(code.samples.contains(&"00000".to_string()) && code.samples.len() <= 5);
@@ -355,8 +390,8 @@ fn two_sources_recipe(extra_step: Value, checks: Value) -> trama_prep::Recipe {
 async fn loaded_two_sources(prep: &trama_prep::Prep, p: &Path, r: &trama_prep::Recipe, n: usize) {
     let trips = write(p, "trabajo/trips.csv", &trips_csv(n));
     let fleets = write(p, "trabajo/fleets.csv", "fleet,label\nF0,North\nF1,South\n");
-    prep.load_file(p, r, "n1", &trips).await.unwrap();
-    prep.load_file(p, r, "n2", &fleets).await.unwrap();
+    prep.load_file(p, r, "n1", &trips, common::quiet()).await.unwrap();
+    prep.load_file(p, r, "n2", &fleets, common::quiet()).await.unwrap();
 }
 
 #[tokio::test]
@@ -428,7 +463,7 @@ async fn each_check_type_counts_and_lists_failing_rows() {
         ),
     ]);
     let csv = write(&p, "trabajo/people.csv", "id,name,age\n1,Ana,30\n1,Bo,17\n2,,40\n3,Cy,\n4,Di,50\n");
-    prep.load_file(&p, &r, "n1", &csv).await.unwrap();
+    prep.load_file(&p, &r, "n1", &csv, common::quiet()).await.unwrap();
     let state = run_all(&prep, &p, &r).await;
     let checks = state.nodes["n2"].checks.clone().unwrap();
     let failing: Vec<(bool, u64)> = checks.iter().map(|c| (c.ok, c.failing)).collect();
@@ -475,7 +510,7 @@ async fn a_changed_spec_makes_the_node_and_its_descendants_stale() {
     assert!(prep.state(&p, &retitled).unwrap().nodes.values().all(|n| n.status == NodeStatus::Done));
 
     let trips = write(&p, "trabajo/trips2.csv", &trips_csv(40));
-    let st = prep.load_file(&p, &changed, "n1", &trips).await.unwrap();
+    let st = prep.load_file(&p, &changed, "n1", &trips, common::quiet()).await.unwrap();
     assert_eq!((st.nodes["n2"].status, st.nodes["n3"].status, st.nodes["n5"].status), (NodeStatus::Done, NodeStatus::Stale, NodeStatus::Stale));
 
     let forced = run(&prep, &p, &changed, RunOptions { nodes: Some(vec!["n5".into()]), ..Default::default() }).await;
@@ -505,7 +540,7 @@ async fn example_rows_waiting_sources_and_quality_propagate() {
         step("n9", "after_py", &["n8"], "SELECT * FROM py", json!({})),
     ]);
     let real = write(&p, "trabajo/real.csv", "code,day,n\n00999,2026-05-03,9\n");
-    prep.load_file(&p, &r, "n6", &real).await.unwrap();
+    prep.load_file(&p, &r, "n6", &real, common::quiet()).await.unwrap();
     let st = prep.state(&p, &r).unwrap();
     assert_eq!((st.nodes["n2"].status, st.nodes["n1"].status, st.nodes["n8"].status), (NodeStatus::WaitingFile, NodeStatus::Stale, NodeStatus::NeedsReview));
     let state = run_all(&prep, &p, &r).await;
@@ -567,7 +602,7 @@ async fn a_run_can_be_cancelled_and_a_second_run_is_busy() {
     let p = project("cancel");
     let r = recipe(vec![file_source("n1", "a"), step("n2", "slow", &["n1"], "SELECT sum(hash(i)) AS s FROM range(100000000000) t(i), a", json!({})), table("n3", "slow_table", "n2", json!({}))]);
     let csv = write(&p, "trabajo/a.csv", "x\n1\n");
-    prep.load_file(&p, &r, "n1", &csv).await.unwrap();
+    prep.load_file(&p, &r, "n1", &csv, common::quiet()).await.unwrap();
     let (on, seen) = recorder();
     let handle = prep.run(&p, r.clone(), RunOptions::default(), on).unwrap();
     for _ in 0..100 {
@@ -578,7 +613,7 @@ async fn a_run_can_be_cancelled_and_a_second_run_is_busy() {
     }
     let (on2, _) = recorder();
     assert_eq!(prep.run(&p, r.clone(), RunOptions::default(), on2).err().unwrap().code, "busy");
-    assert_eq!(prep.load_file(&p, &r, "n1", &csv).await.unwrap_err().code, "busy");
+    assert_eq!(prep.load_file(&p, &r, "n1", &csv, common::quiet()).await.unwrap_err().code, "busy");
     assert_eq!(prep.state(&p, &r).unwrap().run.unwrap().status, RunStatus::Running);
     let started = std::time::Instant::now();
     assert!(prep.cancel(&p, "b_test"));
@@ -608,7 +643,7 @@ async fn common_mistakes_become_coded_errors() {
     let csv = write(&p, "trabajo/trips.csv", &trips_csv(5));
     for (code, expected, named) in cases {
         let r = recipe(vec![file_source("n1", "trips"), step("n2", "bad", &["n1"], code, json!({}))]);
-        prep.load_file(&p, &r, "n1", &csv).await.unwrap();
+        prep.load_file(&p, &r, "n1", &csv, common::quiet()).await.unwrap();
         let state = run_all(&prep, &p, &r).await;
         let e = state.nodes["n2"].error.clone().unwrap_or_else(|| panic!("{code} did not fail: {state:#?}"));
         assert_eq!(e.code, expected, "{code}: {e:?}");
@@ -690,7 +725,7 @@ async fn column_profile_has_top_values_bins_and_is_cached() {
     let prep = prep().await;
     let p = project("profile");
     let r = recipe(vec![file_source("n1", "trips")]);
-    prep.load_file(&p, &r, "n1", &write(&p, "trabajo/t.csv", &trips_csv(100))).await.unwrap();
+    prep.load_file(&p, &r, "n1", &write(&p, "trabajo/t.csv", &trips_csv(100)), common::quiet()).await.unwrap();
     let profile = prep.profile(&p, "b_test", "n1").await.unwrap();
     let amount = profile.iter().find(|c| c.name == "amount").unwrap();
     assert_eq!((amount.rows, amount.complete, amount.min.clone(), amount.max.clone()), (100, 1.0, Some(json!(0.5)), Some(json!(96.5))));
@@ -715,7 +750,7 @@ async fn run_refuses_a_recipe_that_breaks_a_rule() {
     let prep = prep().await;
     let p = project("rules");
     let r = recipe(vec![file_source("n1", "a"), table("n2", "shared", "n1", json!({}))]);
-    prep.load_file(&p, &r, "n1", &write(&p, "trabajo/a.csv", "x\n1\n")).await.unwrap();
+    prep.load_file(&p, &r, "n1", &write(&p, "trabajo/a.csv", "x\n1\n"), common::quiet()).await.unwrap();
     run_all(&prep, &p, &r).await;
     let query_source = json!({ "id": "n1", "kind": "source", "name": "q", "inputs": [], "spec": { "name": "q", "origin": { "type": "query" } } });
     let cases = [

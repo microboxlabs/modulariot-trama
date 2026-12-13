@@ -2,6 +2,7 @@
 // Queries on any other connection go with the rows this computer read.
 import { isQueryNode, queryText, type BoardDoc } from "../board/document";
 import { boardAssets } from "../board/assets";
+import { isPrepNode } from "../board/prep";
 import { queryTitle } from "../board/query";
 import type { Connection, CredentialKind, DataSourceKind } from "../dashboard/server";
 
@@ -108,6 +109,13 @@ export function publishPlan(doc: BoardDoc, local: readonly Connection[], allowNe
     credentialRefs: [...new Set(uploaded.flatMap((c) => (c.credential ? [c.credential.ref] : [])))],
     ready: !board.length,
   };
+}
+
+/** `doc` without its data preparation: sources, steps, tables and their edges stay on this computer. */
+export function withoutPrep(doc: BoardDoc): BoardDoc {
+  const nodes = Object.fromEntries(Object.entries(doc.nodes).filter(([, n]) => !isPrepNode(n)));
+  const edges = Object.fromEntries(Object.entries(doc.edges).filter(([, e]) => nodes[e.from] && nodes[e.to]));
+  return { ...doc, nodes, edges };
 }
 
 /** The first thing that stops the publish: a query the server would refuse. */

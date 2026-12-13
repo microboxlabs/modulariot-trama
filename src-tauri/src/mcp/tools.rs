@@ -828,7 +828,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "query_run",
-            "Run a query with its own text on a connection, without storing it, and return {columns, rows, rowCount, truncated}. Same read-only rules and limits as operation_run. Use it to see the columns before you add the query to a board.",
+            "Run a query with its own text on a connection, without storing it, and return {columns, rows, rowCount, truncated}. Same read-only rules and limits as operation_run. Use it to see the columns before you add the query to a board. On the connection proyecto (the tables of prep_tables) the answer has quality example or sample when a table it reads is not complete.",
             json!({
                 "type": "object",
                 "properties": {
@@ -864,7 +864,124 @@ pub fn all() -> Vec<Tool> {
             }),
             true,
         ),
+        tool(
+            "prep_file_profile",
+            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV), row count, and per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and up to 5 sample values. Nothing is loaded. Pass the options you would give the source to see their effect.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": prep_path(),
+                    "options": file_options()
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "prep_load_file",
+            "Load a data file inside the project folder into a source node of a board (CSV, TSV, JSON, NDJSON, Parquet, Excel). The file is copied into the project data with a typed copy; the source's origin options (sheet, headerRow, delimiter, encoding) apply. Its descendants become stale: call prep_run next. Returns the source's state.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID },
+                    "nodeId": { "type": "string", "description": "Id of a source node whose origin type is file." },
+                    "path": prep_path()
+                },
+                "required": ["boardId", "nodeId", "path"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "prep_run",
+            "Start a run of a board's preparation: every stale source, step and table, or the given nodes and the stale nodes they need. Returns at once with the run id; follow it with prep_status. A board runs one run at a time (busy otherwise). A Python step waits for the person to approve it in Trama.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID },
+                    "nodes": { "type": "array", "items": { "type": "string" }, "maxItems": 500, "description": "Node ids to run even when not stale." },
+                    "reload": { "type": "array", "items": { "type": "string" }, "maxItems": 500, "description": "Source ids to load again: a file source from its current file with its current options, a query source from its query." },
+                    "sample": { "type": "boolean", "description": "true runs a sample pass first, false skips it. Default: a sample pass when the sources hold more than 200,000 rows." }
+                },
+                "required": ["boardId"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "prep_status",
+            "State of a board's preparation: per source, step and table its id, name, title, kind, status (waiting_file, stale, queued, running, done, error, needs_review), quality (example, sample, complete), rows in and out, rows left out, duplicates, failed checks and error; and the run in progress or the last one with its status.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID }
+                },
+                "required": ["boardId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "prep_rows",
+            "Rows of a source, step or table after its last run: its result, its main input (in), the rows of the main input left out by the step's key (out), or the rows failing check i (check:<i>, 0-based in the node's checks). At most 200 rows from offset; total is the count of all rows of the tab.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID },
+                    "nodeId": { "type": "string" },
+                    "tab": { "type": "string", "pattern": "^(result|in|out|check:[0-9]+)$", "description": "Default result." },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Default 0." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Default 50." }
+                },
+                "required": ["boardId", "nodeId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "prep_profile",
+            "Column profile of a node's result: per column its type, rows, share with a value, distinct count, minimum, maximum, the ten most frequent values and, for numbers and dates, seven histogram bins. Use it to find empty columns, wrong types and outliers before writing a step.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "boardId": { "type": "string", "description": BOARD_ID },
+                    "nodeId": { "type": "string" }
+                },
+                "required": ["boardId", "nodeId"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "prep_tables",
+            "Tables the project published, with their manifests: name, title, description, the board and node that publish it, columns (type, description, completeness, distinct count), rows, quality and check results. Boards read them through the connection proyecto with SQL such as select * from <name>.",
+            json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            true,
+        ),
     ]
+}
+
+fn prep_path() -> Value {
+    json!({ "type": "string", "description": "Path of the file relative to the project folder, for example trabajo/viajes.csv or adjuntos/2026-12-13/ventas.xlsx." })
+}
+
+fn file_options() -> Value {
+    json!({
+        "type": "object",
+        "description": "Read options. Omit them to let Trama detect the encoding and delimiter and use the first row (CSV) or the first used row (Excel) as the header.",
+        "properties": {
+            "sheet": { "type": "string", "description": "Excel: sheet name. Default the first sheet." },
+            "headerRow": { "type": "integer", "minimum": 1, "description": "Row number of the column names, counting from 1 as a spreadsheet shows it." },
+            "delimiter": { "type": "string", "minLength": 1, "maxLength": 4, "description": "CSV: the column separator, such as ; or |." },
+            "encoding": { "enum": ["utf-8", "utf-16", "latin-1"] }
+        },
+        "additionalProperties": false
+    })
 }
 
 /// Tools answered by the bridge itself, without the app.

@@ -33,6 +33,11 @@ pub async fn capabilities() -> Arc<Capabilities> {
     caps
 }
 
+/// A state callback that ignores every state.
+pub fn quiet() -> OnState {
+    Arc::new(|_| {})
+}
+
 pub async fn prep() -> Prep {
     prep_with(Arc::new(NoQueries)).await
 }

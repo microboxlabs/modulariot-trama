@@ -5,7 +5,7 @@ import { isDesktop } from "../storage/storage";
 import { track } from "../telemetry/telemetry";
 import { ShareError } from "./api";
 import type { GeneralAccess, Invitees, PublishRequest, ShareDetail } from "./contract";
-import type { PublishPlan } from "./plan";
+import { withoutPrep, type PublishPlan } from "./plan";
 import type { Sharing } from "./session";
 import { fitData, type BoardData } from "./snapshot";
 
@@ -72,7 +72,7 @@ export async function runPublish(o: RunOptions): Promise<ShareDetail> {
     token,
     organization: o.sharing.organization(),
     shareId: o.shareId,
-    board: { ...o.board, updatedAt: new Date().toISOString() },
+    board: { ...withoutPrep(o.board), updatedAt: new Date().toISOString() },
     connectionIds: o.plan.connectionIds,
     credentialRefs: o.plan.credentialRefs,
     thumbnail: await o.thumbnail().catch(() => null),
