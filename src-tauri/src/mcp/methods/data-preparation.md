@@ -53,7 +53,11 @@ Profile a file before you build on it: `prep_file_profile`. Read in the answer:
 
 A file reaches a source in two ways. The person drops it on the waiting source in Trama. Or you call `prep_load_file` with the path of a file inside the project folder, relative to that folder. Do not ask the person to type paths: when they say the file is in the project folder, find it yourself. When the person gives a short mapping or list in the chat, write it as a CSV file in the project folder and load it into its own source.
 
-For data in a connection, add a query node with the statement and an edge from it to a `source` whose origin is `query`. Filter by period in the statement. A query source reads up to 5,000,000 rows. It is read on its first run and again only with `reload` in `prep_run`.
+For data in a connection, add a query node with the statement and an edge from it to a `source` whose origin is `query`. Only SQL connections feed a source: PostgreSQL, MySQL, MariaDB, BigQuery and SQLite. A ModularIoT or other HTTP query fails with `http_source`; a query on `proyecto` fails with `project_source`, because its tables are already prepared. Filter by period in the statement.
+
+A query source reads up to 5,000,000 rows. Past that it stops, and the source and everything after it are `sample`: narrow the period, or group in the statement. The source is read on its first run and again only with `reload` in `prep_run`.
+
+The query's columns keep their types: numbers, integers, dates, datetimes and booleans arrive typed, and codes with leading zeros stay text. JSON and array columns arrive as text. A timestamp with time zone arrives converted to UTC, without zone; a timestamp without zone arrives as stored. Binary columns are refused with `query`: cast them in the statement.
 
 Changing `sheet`, `headerRow`, `delimiter` or `encoding` of a source takes effect when the file is loaded again: call `prep_run` with the source in `reload`.
 
@@ -149,12 +153,19 @@ Boards read tables through the connection `proyecto` with DuckDB SQL: `select se
 
 Use Python only when SQL cannot express the step: an optimisation, a statistical fit, a format SQL cannot read. Set `language: "python"` and `technique: "program"`. The program:
 
-- starts with a script header (`# /// script`) that pins its dependencies with exact versions;
-- reads `entrada/<input name>.parquet` and writes `salida.parquet` in its working folder;
-- installs nothing and reaches no network while it runs, and reads no other files;
+- starts with a script header (`# /// script`) before any code;
+- lists every dependency pinned with `==` to one version, for example `"pyarrow==26.0.1"`;
+- uses only packages that publish wheels: Trama does not build packages from source;
+- reads each input from `entrada/<input name>.parquet`;
+- writes its result to `salida.parquet` in its working folder;
+- reaches no network and reads no other files while it runs;
 - finishes within 30 minutes and writes at most 5,000,000 rows.
 
-The step waits as `needs_review` until the person reviews and approves the program in Trama; its card says "Espera tu revisión". You cannot approve it. Tell the person in one sentence what the program does and that it waits for their review. A changed program waits again.
+Trama installs the dependencies before the run, with network access. The program then runs offline, with an empty environment. `board_reference`, section Data preparation, has a complete program.
+
+The step waits as `needs_review` until the person approves the program in Trama; its card says "Espera tu revisión". You cannot approve it. Tell the person in one sentence what the program does and that it waits for their review. The steps after it stay `stale` until then. A changed program waits for approval again.
+
+The result counts rows in, left out and duplicates, and runs checks, as a SQL step does. Read the error code in `prep_status` and act as the reference says.
 
 ## Limits
 

@@ -292,9 +292,11 @@ async fn a_postgres_query_feeds_a_source_typed_cut_and_cancelled() {
 }
 
 #[test]
-fn no_mcp_tool_approves_a_python_program() {
+fn no_mcp_tool_approves_a_program_or_reads_usage() {
     let names: Vec<String> = crate::mcp::tools::all().iter().map(|t| t.name.to_string()).collect();
     assert!(names.len() > 10);
     assert!(names.iter().all(|n| !n.contains("approv") && !n.contains("aprob")), "{names:?}");
-    assert!(!crate::mcp::tools::known("prep_approve") && !crate::dashboard::mcp::handles("prep_approve"));
+    for command in ["prep_approve", "prep_usage"] {
+        assert!(!crate::mcp::tools::known(command) && !crate::dashboard::mcp::handles(command), "{command}");
+    }
 }

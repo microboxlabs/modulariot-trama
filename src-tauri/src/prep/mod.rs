@@ -185,6 +185,14 @@ pub async fn prep_approve(state: St<'_>, reg: Reg<'_>, webview: tauri::Webview, 
     state.prep.approve(&root(&reg, &project)?, &board, &node, &code_hash).map_err(coded)
 }
 
+/// Today's (UTC) runs, rows and bytes read, and bytes stored, over every registered project.
+#[tauri::command]
+pub async fn prep_usage(reg: Reg<'_>) -> Result<trama_prep::Usage, String> {
+    let roots: Vec<PathBuf> = reg.snapshot().projects.into_iter().map(|p| p.path).collect();
+    let day = chrono::Utc::now().date_naive();
+    tauri::async_runtime::spawn_blocking(move || trama_prep::usage(roots.iter().map(PathBuf::as_path), day)).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn capability_status(state: St<'_>) -> Result<Vec<Capability>, String> {
     Ok(state.prep.capabilities().status())

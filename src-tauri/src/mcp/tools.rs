@@ -121,7 +121,7 @@ fn prep_spec_schema(kind: &str) -> Value {
                 "origin": {
                     "oneOf": [
                         { "type": "object", "description": "A file loaded with prep_load_file or dropped on the node. A changed option takes effect when the file is loaded again (prep_run with reload).", "properties": { "type": { "const": "file" }, "sheet": { "type": "string", "description": "Excel: sheet name. Default the first sheet." }, "headerRow": { "type": "integer", "minimum": 1, "description": "Row of the column names, counted from 1 as a spreadsheet shows it." }, "delimiter": { "type": "string", "description": "CSV: the column separator, 1 to 4 characters. Default: detected." }, "encoding": { "type": "string", "description": "utf-8, utf-16 or latin-1. Default: detected." } }, "required": ["type"], "additionalProperties": false },
-                        { "type": "object", "description": "The rows of the query node an edge connects to this source (add_edge from the query node).", "properties": { "type": { "const": "query" } }, "required": ["type"], "additionalProperties": false }
+                        { "type": "object", "description": "The rows of the query node an edge connects to this source (add_edge from the query node): a SQL connection (PostgreSQL, MySQL, MariaDB, BigQuery, SQLite), at most 5,000,000 rows; past that the source is sample.", "properties": { "type": { "const": "query" } }, "required": ["type"], "additionalProperties": false }
                     ]
                 },
                 "expects": {
@@ -147,7 +147,7 @@ fn prep_spec_schema(kind: &str) -> Value {
                 "technique": { "enum": ["clean", "join", "stack", "group", "compute", "filter", "reshape", "map", "program"], "description": "One technique per step; sets the card's icon and label. program is a Python step." },
                 "says": { "type": "string", "maxLength": 200, "description": "One sentence: what the step does." },
                 "language": { "enum": ["sql", "python"] },
-                "code": { "type": "string", "description": "sql: one SELECT in DuckDB SQL over the inputs, each a view named by the input node's name, at most 100,000 characters. python: a program that waits for the person's approval in Trama." },
+                "code": { "type": "string", "description": "sql: one SELECT in DuckDB SQL over the inputs, each a view named by the input node's name, at most 100,000 characters. python: a program whose # /// script header pins every dependency with ==; it reads entrada/<input name>.parquet and writes salida.parquet, offline. It waits for the person's approval in Trama, again after each change." },
                 "main": { "type": "string", "pattern": PREP_NAME, "description": "The input whose rows are counted in and left out. Default: the only input." },
                 "key": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Columns that identify a row of main in the result, with the same names in both; with it the step counts and lists the rows of main it left out, and the duplicated keys." },
                 "checks": check_schema()

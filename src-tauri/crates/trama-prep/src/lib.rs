@@ -18,6 +18,7 @@ pub mod run;
 pub mod source;
 pub mod sqltext;
 pub mod types;
+pub mod usage;
 
 pub use approvals::{code_hash, Approvals};
 pub use capability::{Capabilities, Capability, Progress};
@@ -28,3 +29,4 @@ pub use read::Tab;
 pub use recipe::{Recipe, RecipeQuery};
 pub use source::{Export, ExportFuture, NoQueries, QuerySource};
 pub use types::*;
+pub use usage::{usage, Usage};

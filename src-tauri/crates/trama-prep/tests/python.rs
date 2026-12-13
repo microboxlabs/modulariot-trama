@@ -224,3 +224,33 @@ async fn cancelling_a_run_kills_the_program() {
         assert!(!alive(), "the program was killed");
     }
 }
+
+/// The program the agent reference shows, unchanged.
+const REFERENCE_PROGRAM: &str = r#"# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyarrow==26.0.1"]
+# ///
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+viajes = pq.read_table("entrada/viajes.parquet")
+toneladas = pc.divide(viajes["kilos"], 1000.0)
+pq.write_table(viajes.append_column("toneladas", toneladas), "salida.parquet")
+"#;
+
+#[tokio::test]
+async fn the_reference_program_runs() {
+    if !live() {
+        return;
+    }
+    let prep = python_prep().await;
+    let p = project("py-reference");
+    let r = recipe(vec![file_source("n1", "viajes"), py("n2", "viajes_en_toneladas", &["n1"], REFERENCE_PROGRAM, json!({ "key": ["viaje_id"] }))]);
+    let file = write(&p, "trabajo/viajes.csv", "viaje_id,kilos\nV001,24300\nV002,22100\n");
+    prep.load_file(&p, &r, "n1", &file, quiet()).await.unwrap();
+    approve(&prep, &p, &r, "n2");
+    let state = run_all(&prep, &p, &r).await;
+    assert_eq!((state.nodes["n2"].status, state.nodes["n2"].rows_out, state.nodes["n2"].rows_left_out), (NodeStatus::Done, Some(2), Some(0)), "{:?}", state.nodes["n2"].error);
+    let rows = prep.rows(&p, "b_test", "n2", &Tab::Result, 0, 10).await.unwrap();
+    assert_eq!(rows.rows[0]["toneladas"], json!(24.3));
+}

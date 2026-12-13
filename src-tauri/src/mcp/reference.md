@@ -346,7 +346,7 @@ Every spec has `name`: `^[a-z][a-z0-9_]{0,62}$`, unique among the board's source
 
 | Source field | Value |
 | --- | --- |
-| `origin` | `{"type": "file", "sheet"?, "headerRow"?, "delimiter"?, "encoding"?}` or `{"type": "query"}`. `headerRow` is the row of the column names counted from 1 (1 to 1000); `delimiter` 1 to 4 characters; `encoding` `utf-8`, `utf-16` or `latin-1`. Without them Trama detects the encoding and delimiter and reads names from the first row (Excel: the first used row). |
+| `origin` | `{"type": "file", "sheet"?, "headerRow"?, "delimiter"?, "encoding"?}` or `{"type": "query"}` (fed by a query on a SQL connection). `headerRow` is the row of the column names counted from 1 (1 to 1000); `delimiter` 1 to 4 characters; `encoding` `utf-8`, `utf-16` or `latin-1`. Without them Trama detects the encoding and delimiter and reads names from the first row (Excel: the first used row). |
 | `expects` | `{"columns": [{"name", "type"}], "note"?}`: up to 500 columns the source should have. Types: `text`, `number`, `integer`, `date`, `datetime`, `boolean`. |
 | `example` | `{"rows": [[…]]}`: up to 50 rows, one value per `expects` column, in that order. Dates `YYYY-MM-DD`, datetimes `YYYY-MM-DD HH:MM[:SS]`, `null` for empty. A file source uses them until a file is loaded. |
 
@@ -354,7 +354,7 @@ Every spec has `name`: `^[a-z][a-z0-9_]{0,62}$`, unique among the board's source
 | --- | --- |
 | `technique` | `clean`, `join`, `stack`, `group`, `compute`, `filter`, `reshape`, `map` or `program`. It sets the card's icon and label. |
 | `says` | One sentence of what the step does, at most 200 characters. |
-| `language`, `code` | `sql`: one SELECT (DuckDB SQL, at most 100,000 characters; `with` allowed). `python`: a program; see the method. |
+| `language`, `code` | `sql`: one SELECT (DuckDB SQL, at most 100,000 characters; `with` allowed). `python`: a program; see Python steps below. |
 | `main` | The input whose rows are counted in and left out. Default: the only input. Required with `key` when the step has several inputs. |
 | `key` | Columns that identify a row of `main` in the result, with the same names in both. With it the step counts and lists the rows of `main` that are not in the result, and `duplicates` (result rows minus distinct keys). |
 | `checks` | Up to 50; see below. |
@@ -371,7 +371,7 @@ Checks run on the result; a failed check does not stop the run. `{"type": "uniqu
 
 | From | To | Rule |
 | --- | --- | --- |
-| query node | `source` with origin `query` | Feeds the source with the query's rows. One query per source. |
+| query node | `source` with origin `query` | Feeds the source with the query's rows. One query per source. The query's connection is PostgreSQL, MySQL, MariaDB, BigQuery or SQLite. |
 | `source` or `step` | `step` | One input of the step; a step takes several. |
 | `source` or `step` | `table` | The table's one input. |
 
@@ -394,7 +394,31 @@ Add a step, a table and their edges:
 { "op": "add_edge", "from": "clean", "to": "tab" }
 ```
 
-A query source: `add_query` and a query node as in Live nodes, a source with `"origin": {"type": "query"}`, and `add_edge` from the query node to the source.
+A query source: `add_query` and a query node as in Live nodes, a source with `"origin": {"type": "query"}`, and `add_edge` from the query node to the source. The query reads up to 5,000,000 rows; past that it stops, and the source is `sample`. It runs on the source's first run and again only with `reload` in `prep_run`. Columns keep their types. A timestamp with time zone arrives in UTC without zone; a timestamp without zone arrives as stored. JSON and arrays arrive as text.
+
+A Python step, with its program as `code`:
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyarrow==26.0.1"]
+# ///
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+viajes = pq.read_table("entrada/viajes.parquet")
+toneladas = pc.divide(viajes["kilos"], 1000.0)
+pq.write_table(viajes.append_column("toneladas", toneladas), "salida.parquet")
+```
+
+| Program rule | Value |
+| --- | --- |
+| Header | `# /// script` … `# ///` before any code; `dependencies` each pinned with `==` |
+| Packages | Wheels only; nothing is built from source |
+| Inputs | `entrada/<input name>.parquet`, one per input |
+| Result | `salida.parquet` in the working folder |
+| While it runs | No network, empty environment, no files outside its folder |
+| Limits | 30 minutes, 5,000,000 result rows |
 
 Change a spec: `{ "op": "update_node", "id": "n_…", "spec": { "main": "viajes_tms", "key": ["viaje_id"] } }`. Each field given replaces the current one; `null` removes an optional one: `"spec": { "key": null }`. The result must still be a valid spec.
 
@@ -402,7 +426,7 @@ Open as a sheet: `"expanded": true` in `add_node` or `update_node`, with optiona
 
 ### Runs
 
-`prep_run` executes the nodes that are stale: never run, failed, or changed in a way that changes the result (code, `main`, `key`, checks, inputs, a new load, any field of a table). A change of a step's `title` or `says` keeps it done. A node whose input has no data stays `stale`. A Python step waits as `needs_review` until the person approves it in Trama; the nodes after it stay `stale`. A board runs one run at a time.
+`prep_run` executes the nodes that are stale: never run, failed, or changed in a way that changes the result (code, `main`, `key`, checks, inputs, a new load, any field of a table). A change of a step's `title` or `says` keeps it done. A node whose input has no data stays `stale`. A Python step waits as `needs_review` until the person approves its program in Trama; the nodes after it stay `stale`. A changed program waits for approval again. You cannot approve a program. A board runs one run at a time.
 
 | Status | Meaning |
 | --- | --- |
@@ -436,7 +460,7 @@ Rows come as in `live_node_read`: dates `YYYY-MM-DD`, datetimes ISO-8601, decima
 | `unknown_main` | `main` is not an input, or a step with several inputs has `key` without `main`. | Set `main` to an input's name. |
 | `table_name_taken` | Another board of the project publishes that table name. | Rename the table, or edit the other board's table. |
 | `bad_spec` | Example rows without `expects`, a row with the wrong number of values, or an empty key or check. | Fix the field the message names. |
-| `unknown_input` | The SQL reads a name that is not an input of the step. | Add the edge, or use an input's name. |
+| `unknown_input` | The SQL reads a name that is not an input of the step, or a program reads `entrada/<name>.parquet` for a name that is not an input. | Add the edge, or use an input's name. |
 | `unknown_column` | The SQL, `key` or a check names a column that does not exist; the message may list candidates. | Use the column the input has; `prep_profile` lists them. |
 | `type_mismatch` | Values of two types meet, or an example value does not match its column type. | Cast or convert in a `clean` step. |
 | `syntax`, `not_one_select` | The code does not parse, or holds two statements. | Write one SELECT. |
@@ -446,9 +470,23 @@ Rows come as in `live_node_read`: dates `YYYY-MM-DD`, datetimes ISO-8601, decima
 | `not_a_source`, `not_a_file_source`, `not_found` | The node is not a (file) source, or has no result yet. | Check the node id, or run first. |
 | `engine_missing` | The data engine is not installed. | Ask the person to press Descargar on a file source card, then run again. |
 | `busy` | The board is running. | Wait for the run, then retry. |
-| `timeout`, `cancelled` | A statement ran 30 minutes, or the run was cancelled. | Narrow the work, or ask the person. |
+| `timeout`, `cancelled` | A statement, query or program ran 30 minutes, or the run was cancelled. | Narrow the work, or ask the person. |
 | `no_prep` | The board has no sources, steps or tables. | Use the board that holds them. |
-| `unsupported` | Data preparation needs the desktop app, or the connection cannot feed a source. | Tell the person. |
+| `unsupported` | Data preparation needs the desktop app. | Tell the person. |
+| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL connection, or ask the person for an export file. |
+| `project_source` | A query on `proyecto` feeds a source. | Build on the source or step behind that table, on the board that publishes it. |
+| `query` | The database refused the statement, or a column type cannot be exported. | Fix the statement; cast binary columns. |
+| `connection` | The database cannot be reached, or its settings are wrong. | `connection_test`, then tell the person. |
+| `credential` | The connection's credential is missing or refused. | Ask the person to fix the credential in Trama. |
+| `inactive` | The connection is turned off. | Ask the person to turn it on. |
+| `python_missing` | Python is not installed. | Ask the person to install Python in Trama, then run again. |
+| `no_header` | The program does not start with a valid `# /// script` header. | Add the header before any code. |
+| `unpinned_dependency` | A dependency is not pinned with `==`; the message names it. | Pin it to one version. |
+| `no_wheel` | A pinned package has no wheel for this computer; the message names it. | Pin a version that publishes wheels, or use another package. |
+| `python_env` | The dependencies cannot be installed; the message is the installer's. | Fix the version or the package name the message names. |
+| `python_error` | The program stopped with an error; the message is the end of its traceback. | Fix the program. |
+| `no_output` | The program ended without writing `salida.parquet`. | Write the result to `salida.parquet`. |
+| `too_many_rows` | The program wrote more than 5,000,000 rows. | Group or filter inside the program. |
 
 ### Project connection
 

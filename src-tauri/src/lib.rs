@@ -159,6 +159,7 @@ pub fn run() {
             prep::prep_profile,
             prep::prep_tables,
             prep::prep_approve,
+            prep::prep_usage,
             prep::capability_status,
             prep::capability_install
         ])
