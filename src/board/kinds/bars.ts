@@ -1,11 +1,11 @@
 import { range } from "d3-array";
-import { scaleBand, scaleLinear, type ScaleLinear } from "d3-scale";
+import { scaleBand } from "d3-scale";
 import { stack, stackOffsetDiverging, stackOffsetExpand } from "d3-shape";
 import { timeDay, timeMonday, timeMonth, timeYear, utcDay, utcMonday, utcMonth, utcYear } from "d3-time";
 import { z } from "zod";
 import { cellText, toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, bandAxis, linearAxis, namesRoom, plotBox, titleRoom } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, bandAxis, declaredX, declaredY, LINEAR, numberAxis, numberDomain, numberScale, namesRoom, plotBox, SCALES, scalesOptions, scalesShape, titleRoom, type Declared, type NumberScale } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { bucketLabel, compact, full, num, pct, periodLabel, periodOf, tickText, withUnit, type Period } from "./format";
@@ -27,6 +27,7 @@ const spec = z.strictObject({
   sort: z.enum(["data", "value"]).default("data"),
   percent: z.boolean().default(false),
   ...axesShape,
+  ...scalesShape,
 });
 
 export type BarsSpec = z.output<typeof spec>;
@@ -154,6 +155,12 @@ function extent(cats: Cat[], mode: BarsSpec["mode"]): [number, number] {
   return [lo, hi + (hi - lo) * 0.08];
 }
 
+/** What the spec declares for the axis of the values: the vertical one of vertical bars. Shares of a total take none. */
+function valueAxis(s: BarsSpec): Declared {
+  if (s.mode === "expand") return LINEAR;
+  return s.orientation === "vertical" ? declaredY(s) : declaredX(s);
+}
+
 function update(prev: BarsModel | null, r: Reading, s: BarsSpec, t: number): BarsModel {
   const missing = missingColumn(r, [s.category, s.value, s.series]);
   if (missing) return empty(missing);
@@ -183,7 +190,8 @@ function update(prev: BarsModel | null, r: Reading, s: BarsSpec, t: number): Bar
   const measure = measureOf(r.rows, s.value, s);
   m.decimals = measure.decimals;
   m.unit = measure.unit;
-  const [lo, hi] = extent(cats, s.mode);
+  const drawn = [0, ...cats.flatMap((c) => [...c.values.values()]), ...extent(cats, s.mode)];
+  const [lo, hi] = numberDomain(valueAxis(s), extent(cats, s.mode), drawn);
   m.v.to(lo, hi, !prev || !!prev.missing || !Number.isFinite(t));
   return m;
 }
@@ -209,7 +217,7 @@ interface Geometry {
   at: (i: number) => number;
   step: number;
   thick: number;
-  scale: ScaleLinear<number, number>;
+  scale: NumberScale;
   /** Width of the band the category names of horizontal bars go in. */
   names: number;
 }
@@ -236,7 +244,7 @@ function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
     .paddingOuter(0.1);
   const thick = Math.min(band.bandwidth(), MAX_BAND);
   const first = band(0)! + (band.bandwidth() - thick) / 2;
-  const scale = scaleLinear().domain([m.v.lo, m.v.hi]).range(vertical ? [box.y + box.h, box.y] : [box.x, box.x + box.w]);
+  const scale = numberScale(valueAxis(s).scale, m.v.lo, m.v.hi, vertical ? [box.y + box.h, box.y] : [box.x, box.x + box.w]);
   const marks = m.bars.all();
   const fields = m.keys.map(field);
   const sub = scaleBand<string>().domain(fields).range([0, thick]).paddingInner(0.08);
@@ -279,12 +287,11 @@ function hoverOf(m: BarsModel, g: Geometry, p: { x: number; y: number } | null):
 
 function drawGrid(ctx: CanvasRenderingContext2D, s: BarsSpec, g: Geometry, f: Frame) {
   const unit = s.percent ? " %" : "";
-  linearAxis(ctx, {
-    scale: g.scale,
+  numberAxis(ctx, g.scale, {
     side: g.vertical ? s.yAxis : s.xAxis,
     box: g.box,
     px: f.px,
-    ticks: g.vertical ? undefined : g.scale.ticks(Math.max(2, Math.floor(g.box.w / 80))),
+    ticks: g.vertical ? undefined : g.scale.units.ticks(Math.max(2, Math.floor(g.box.w / 80))),
     zero: true,
     text: (v, ticks) => (s.mode === "expand" ? `${num(v * 100)} %` : tickText(v, ticks) + unit),
   });
@@ -396,7 +403,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
         rows.push({ mes: `2026-${String(i + 1).padStart(2, "0")}-01`, canal, ventas: Math.round(Math.max(1, v)) });
       });
     }
-    return { reading: sampleReading(rows), spec: { category: "mes", value: "ventas", series: "canal", label: "Ventas por mes", unit: "", decimals: null, period: "month", mode: "stacked", orientation: "vertical", sort: "data", percent: false, ...AXES } };
+    return { reading: sampleReading(rows), spec: { category: "mes", value: "ventas", series: "canal", label: "Ventas por mes", unit: "", decimals: null, period: "month", mode: "stacked", orientation: "vertical", sort: "data", percent: false, ...AXES, ...SCALES } };
   },
   icon: "M2.5 13.5v-6h3v6zM6.5 13.5v-10h3v10zM10.5 13.5v-4.5h3v4.5zM2.5 10.5h3M6.5 8h3M10.5 11.5h3",
   roles: [
@@ -431,6 +438,7 @@ export const kind: LiveKind<BarsSpec, BarsModel> = {
     { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
     { id: "percent", label: "Mostrar como porcentaje (valores de 0 a 1)", type: "boolean" },
     ...axesOptions,
+    ...scalesOptions,
   ],
   schema: spec,
   migrate: (raw) => raw,

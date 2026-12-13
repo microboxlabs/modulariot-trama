@@ -4,7 +4,7 @@ import { stack } from "d3-shape";
 import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox, titleRoom } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, declaredY, linearAxis, logAxis, numberDomain, numberScale, plotBox, scaleOptions, scalesShape, titleRoom, type NumberScale } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { blank, cornerNote, farTitle, font, legend, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { num, pct, tickText, withUnit } from "./format";
@@ -24,6 +24,11 @@ const spec = z.strictObject({
   marker: z.enum(["none", "mean", "median"]).default("median"),
   percent: z.boolean().default(false),
   ...axesShape,
+  xMin: scalesShape.xMin,
+  xMax: scalesShape.xMax,
+  yScale: scalesShape.yScale,
+  yMin: scalesShape.yMin,
+  yMax: scalesShape.yMax,
 });
 
 export type HistogramSpec = z.output<typeof spec>;
@@ -85,8 +90,13 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   m.colors.keep(keys);
   const binner = bin<{ v: number; series: string }, number>().value((d) => d.v);
   if (s.bins !== "auto") binner.thresholds(Number(s.bins));
-  const bins = binner(rows).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
-  const single = rows.length && !bins.length ? [{ x0: rows[0].v - 0.5, x1: rows[0].v + 0.5, items: rows }] : bins.map((b) => ({ x0: b.x0!, x1: b.x1!, items: [...b] }));
+  // Rows outside the declared limits are left out of the bins; the summary still counts them.
+  const [from, to] = [s.xMin ?? -Infinity, s.xMax ?? Infinity];
+  const inside = rows.filter((d) => d.v >= from && d.v <= to);
+  const ends = [s.xMin ?? min(inside, (d) => d.v), s.xMax ?? max(inside, (d) => d.v)];
+  if ((s.xMin !== null || s.xMax !== null) && ends[1]! > ends[0]!) binner.domain(ends as [number, number]);
+  const bins = binner(inside).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
+  const single = inside.length && !bins.length ? [{ x0: inside[0].v - 0.5, x1: inside[0].v + 0.5, items: inside }] : bins.map((b) => ({ x0: b.x0!, x1: b.x1!, items: [...b] }));
   m.bars.set(
     single.map((b, i) => {
       const counts = Object.fromEntries(keys.map((k) => [field(k), 0]));
@@ -105,7 +115,8 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   m.unit = measure.unit;
   const snap = !prev || !!prev.missing || !Number.isFinite(t);
   m.x.to(single[0]?.x0 ?? 0, single.at(-1)?.x1 ?? 1, snap);
-  m.y.to(0, (m.peak?.count ?? 1) * 1.08, snap);
+  const peak = m.peak?.count ?? 1;
+  m.y.to(...numberDomain(declaredY(s), [0, peak * 1.08], [0, 1, peak]), snap);
   return m;
 }
 
@@ -126,7 +137,7 @@ interface Geometry {
   box: Box;
   segs: Seg[];
   sx: ScaleLinear<number, number>;
-  sy: ScaleLinear<number, number>;
+  sy: NumberScale;
 }
 
 function geometry(m: HistogramModel, s: HistogramSpec, f: Frame, top: number): Geometry {
@@ -139,7 +150,7 @@ function geometry(m: HistogramModel, s: HistogramSpec, f: Frame, top: number): G
     ? { x: f.body.x + side, y, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - y) }
     : plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, 44);
   const sx = scaleLinear().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]);
-  const sy = scaleLinear().domain([m.y.lo, m.y.hi]).range([box.y + box.h, box.y]);
+  const sy = numberScale(s.yScale, m.y.lo, m.y.hi, [box.y + box.h, box.y]);
   const marks = m.bars.all();
   const fields = m.keys.map(field);
   const layers = stack<BinV, string>()
@@ -167,7 +178,8 @@ function hoverOf(m: HistogramModel, g: Geometry, p: { x: number; y: number } | n
 }
 
 function drawAxes(ctx: CanvasRenderingContext2D, s: HistogramSpec, g: Geometry, f: Frame) {
-  linearAxis(ctx, { scale: g.sy, side: s.yAxis, box: g.box, px: f.px, ticks: g.sy.ticks(4).filter(Number.isInteger), zero: true });
+  if (g.sy.log) logAxis(ctx, { scale: g.sy.units, side: s.yAxis, box: g.box, px: f.px });
+  else linearAxis(ctx, { scale: g.sy.units, side: s.yAxis, box: g.box, px: f.px, ticks: g.sy.units.ticks(4).filter(Number.isInteger), zero: true });
   const unit = s.percent ? " %" : "";
   linearAxis(ctx, { scale: g.sx, side: s.xAxis, box: g.box, px: f.px, grid: false, text: (v, ticks) => tickText(v, ticks) + unit });
 }
@@ -254,7 +266,7 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
         return { entrega: i, minutos: (38 + 9 * bell + (i % 9 === 0 ? 25 * Math.abs(noise(i)) : 0)).toFixed(1) };
       }),
     ),
-    spec: { value: "minutos", series: null, label: "Tiempo de entrega", unit: "min", decimals: null, bins: "auto", marker: "median", percent: false, ...AXES },
+    spec: { value: "minutos", series: null, label: "Tiempo de entrega", unit: "min", decimals: null, bins: "auto", marker: "median", percent: false, ...AXES, xMin: null, xMax: null, yScale: "linear" as const, yMin: null, yMax: null },
   }),
   icon: "M2 13.5h12M3 13.5v-3h2v3M5.5 13.5v-6h2v6M8 13.5v-9.5h2v9.5M10.5 13.5v-5h2v5",
   roles: [
@@ -266,6 +278,7 @@ export const kind: LiveKind<HistogramSpec, HistogramModel> = {
     choice("marker", "Línea de referencia", [["median", "Mediana"], ["mean", "Media"], ["none", "Ninguna"]]),
     { id: "percent", label: "Mostrar como porcentaje (valores de 0 a 1)", type: "boolean" },
     ...axesOptions,
+    ...scaleOptions("xMin", "xMax", "yScale", "yMin", "yMax"),
   ],
   schema: spec,
   migrate: (raw) => raw,

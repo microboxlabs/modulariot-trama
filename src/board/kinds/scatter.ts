@@ -1,8 +1,8 @@
-import { scaleLinear, type ScaleLinear } from "d3-scale";
+import { scaleLinear } from "d3-scale";
 import { z } from "zod";
 import { toNumber, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox, titleRoom } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, declaredX, declaredY, numberAxis, numberDomain, numberScale, plotBox, SCALES, scalesOptions, scalesShape, titleRoom, type NumberScale } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { num } from "./format";
@@ -20,6 +20,7 @@ const spec = z.strictObject({
   label: z.string().max(80).default(""),
   trend: z.boolean().default(false),
   ...axesShape,
+  ...scalesShape,
 });
 
 export type ScatterSpec = z.output<typeof spec>;
@@ -127,8 +128,9 @@ function update(prev: ScatterModel | null, r: Reading, s: ScatterSpec, t: number
   m.fit = fitOf(points);
   m.decimals = { x: decimalsIn(r.rows, s.x), y: decimalsIn(r.rows, s.y), size: s.value ? decimalsIn(r.rows, s.value) : 0 };
   const snap = !prev || !!prev.missing || !Number.isFinite(t);
-  m.x.to(...domainOf(points.map((p) => p.x)), snap);
-  m.y.to(...domainOf(points.map((p) => p.y)), snap);
+  const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
+  m.x.to(...numberDomain(declaredX(s), domainOf(xs), xs), snap);
+  m.y.to(...numberDomain(declaredY(s), domainOf(ys), ys), snap);
   return m;
 }
 
@@ -141,8 +143,8 @@ interface Box {
 
 interface Geometry {
   box: Box;
-  sx: ScaleLinear<number, number>;
-  sy: ScaleLinear<number, number>;
+  sx: NumberScale;
+  sy: NumberScale;
   radius: (size: number) => number;
 }
 
@@ -162,8 +164,8 @@ function geometry(m: ScatterModel, s: ScatterSpec, f: Frame, top: number): Geome
   const base = Math.max(2, Math.min(4.5, Math.sqrt((box.w * box.h * 0.08) / (Math.max(1, m.dots.size) * Math.PI))));
   return {
     box,
-    sx: scaleLinear().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]),
-    sy: scaleLinear().domain([m.y.lo, m.y.hi]).range([box.y + box.h, box.y]),
+    sx: numberScale(s.xScale, m.x.lo, m.x.hi, [box.x, box.x + box.w]),
+    sy: numberScale(s.yScale, m.y.lo, m.y.hi, [box.y + box.h, box.y]),
     radius: (size) => (s.value && m.maxSize > 0 ? 2.5 + 13.5 * Math.sqrt(Math.max(0, size) / m.maxSize) : base),
   };
 }
@@ -171,12 +173,13 @@ function geometry(m: ScatterModel, s: ScatterSpec, f: Frame, top: number): Geome
 const colorOf = (m: ScatterModel, p: Point | undefined) => (p?.series == null ? THEME.brandInk : m.colors.color(p.series));
 
 function drawAxes(ctx: CanvasRenderingContext2D, s: ScatterSpec, g: Geometry, f: Frame) {
-  linearAxis(ctx, { scale: g.sy, side: s.yAxis, box: g.box, px: f.px });
-  linearAxis(ctx, { scale: g.sx, side: s.xAxis, box: g.box, px: f.px });
+  numberAxis(ctx, g.sy, { side: s.yAxis, box: g.box, px: f.px });
+  numberAxis(ctx, g.sx, { side: s.xAxis, box: g.box, px: f.px });
 }
 
 function drawTrend(ctx: CanvasRenderingContext2D, m: ScatterModel, g: Geometry, f: Frame) {
-  if (!m.fit) return;
+  // The fit is a straight line of the values; on a log axis it would not be one.
+  if (!m.fit || g.sx.log || g.sy.log) return;
   const { a, b } = m.fit;
   ctx.strokeStyle = THEME.accent;
   ctx.lineWidth = 1.5 * f.px;
@@ -292,7 +295,7 @@ export const kind: LiveKind<ScatterSpec, ScatterModel> = {
         return { camion: `C-${100 + i}`, zona: ZONES[i % 3], km: km.toFixed(0), litros: Math.max(2, litros).toFixed(1), carga: Math.round(4 + 20 * Math.abs(noise(i * 11))) };
       }),
     ),
-    spec: { x: "km", y: "litros", key: "camion", series: "zona", value: "carga", label: "Consumo por distancia", trend: true, ...AXES },
+    spec: { x: "km", y: "litros", key: "camion", series: "zona", value: "carga", label: "Consumo por distancia", trend: true, ...AXES, ...SCALES },
   }),
   icon: "M2.5 2v11.5H14M5 10.5h.01M7 7.5h.01M9 9h.01M10.5 5h.01M12.5 6.5h.01M6.5 11.5h.01",
   roles: [
@@ -302,7 +305,7 @@ export const kind: LiveKind<ScatterSpec, ScatterModel> = {
     { id: "series", label: "Series (color)", type: "text", required: false },
     { id: "value", label: "Tamaño", type: "number", required: false },
   ],
-  options: [{ id: "trend", label: "Línea de tendencia", type: "boolean" }, ...axesOptions],
+  options: [{ id: "trend", label: "Línea de tendencia", type: "boolean" }, ...axesOptions, ...scalesOptions],
   schema: spec,
   migrate: (raw) => raw,
   size: { w: 480, h: 360 },

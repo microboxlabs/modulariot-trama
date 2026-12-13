@@ -3,13 +3,13 @@ import { detectRoles, type Reading } from "../../live/data";
 import { kindOf, mapSpec } from ".";
 import { OTHERS } from "./color";
 import { fakeCtx } from "./fakectx";
-import { AXES } from "./axes";
+import { AXES, SCALES } from "./axes";
 import { kind as scatter, type ScatterSpec } from "./scatter";
 import type { Frame } from "./types";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
-const sp = (over: Partial<ScatterSpec> = {}): ScatterSpec => ({ x: "a", y: "b", key: null, series: null, value: null, label: "", trend: false, ...AXES, ...over });
+const sp = (over: Partial<ScatterSpec> = {}): ScatterSpec => ({ x: "a", y: "b", key: null, series: null, value: null, label: "", trend: false, ...AXES, ...SCALES, ...over });
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ w: 480, h: 360, body: { x: 0, y: 32, w: 480, h: 328 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: false, hover: null, ...over });
 

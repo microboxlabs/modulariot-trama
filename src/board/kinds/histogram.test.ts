@@ -9,7 +9,7 @@ import type { Frame } from "./types";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
-const sp = (over: Partial<HistogramSpec> = {}): HistogramSpec => ({ value: "v", series: null, label: "", unit: "", decimals: null, bins: "auto", marker: "median", percent: false, ...AXES, ...over });
+const sp = (over: Partial<HistogramSpec> = {}): HistogramSpec => ({ value: "v", series: null, label: "", unit: "", decimals: null, bins: "auto", marker: "median", percent: false, ...AXES, xMin: null, xMax: null, yScale: "linear", yMin: null, yMax: null, ...over });
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ w: 480, h: 300, body: { x: 0, y: 32, w: 480, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: false, hover: null, ...over });
 
