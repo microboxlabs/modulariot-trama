@@ -197,6 +197,10 @@ describe("plot update", () => {
     expect(m.x.glide.lo - start).toBeCloseTo(5000);
     for (let i = 0; i < 5; i++) m.x.glide.step({ dt: 1, reduced: false });
     expect(m.x.glide.lo - start).toBeCloseTo(10000);
+    plot.update(m, at(20), spec, 20);
+    m.x.glide.step({ dt: 0, t: 20, reduced: false });
+    m.x.glide.step({ dt: 0.05, t: 25, reduced: false });
+    expect(m.x.glide.lo - start).toBeCloseTo(15000);
   });
 
   it("keeps the older points of a line while its time axis scrolls past them", () => {
