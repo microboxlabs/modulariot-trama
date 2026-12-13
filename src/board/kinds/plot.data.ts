@@ -218,6 +218,8 @@ function totalsOf(rows: readonly Row[], marks: readonly MarkSpec[], side: "x" | 
 
 interface Ctx {
   rows: readonly Row[];
+  /** The rows of every panel; the same as `rows` without a facet. */
+  all: readonly Row[];
   x: Scale;
   y: Scale;
   /** Name for the colour of a mark without a series column; null when the plot has one such mark. */
@@ -430,14 +432,14 @@ function textLayer(c: Ctx, m: MarkOf<"text">): { shapes: Shape[]; phrase: string
 /** Quartiles of the rows of each category and series; a row further than 1.5 boxes from its box is a dot of its own. */
 function boxLayer(c: Ctx, m: MarkOf<"box">): { shapes: Shape[]; phrase: string } {
   const flat = m.orientation === "horizontal";
-  const [catCol, valueCol, base] = flat ? [m.y, m.x, c.y] : [m.x, m.y, c.x];
+  const [catCol, valueCol, base, across] = flat ? [m.y, m.x, c.y, c.x] : [m.x, m.y, c.x, c.y];
   const decimals = decimalsIn(c.rows, valueCol) + 1;
   const { keys, nameOf } = seriesOf(c, m, () => 1);
   const groups = new Map<string, { i: number; key: string | null; name: string; values: number[] }>();
   for (const row of c.rows) {
     const at = base.pos(row[catCol]);
     const v = toNumber(row[valueCol]);
-    if (at === null || v === null) continue;
+    if (at === null || v === null || (across.type === "log" && v <= 0)) continue;
     const key = nameOf(row);
     const id = `${Math.floor(at)}|${key}`;
     const g = groups.get(id) ?? { i: Math.floor(at), key, name: base.text(row[catCol]), values: [] };
@@ -470,14 +472,18 @@ function boxLayer(c: Ctx, m: MarkOf<"box">): { shapes: Shape[]; phrase: string }
 /** Share of the gap between two periods a candle is wide. */
 const CANDLE = 0.64;
 
+const DAY = 86_400_000;
+
 function candleLayer(c: Ctx, m: MarkOf<"candle">): { shapes: Shape[]; phrase: string } {
   const read = (row: Row) => [c.x.pos(row[m.x]), ...[m.open, m.close, m.high, m.low].map((col) => toNumber(row[col]))];
+  const log = c.y.type === "log";
   const rows = c.rows.flatMap((row) => {
     const values = read(row);
-    return values.includes(null) ? [] : [{ row, values: values as number[] }];
+    return values.includes(null) || (log && values.slice(1).some((v) => v! <= 0)) ? [] : [{ row, values: values as number[] }];
   });
-  const places = [...new Set(rows.map((r) => r.values[0]))].sort((a, b) => a - b);
-  const half = ((min(pairs(places), ([a, b]) => b - a) ?? 1) * CANDLE) / 2;
+  const places = [...new Set(c.all.flatMap((row) => c.x.pos(row[m.x]) ?? []))].sort((a, b) => a - b);
+  const period = min(pairs(places), ([a, b]) => b - a) ?? (c.x.type === "time" ? DAY : 1);
+  const half = (period * CANDLE) / 2;
   const shapes = rows.map(({ row, values: [x, open, close, high, low] }): Shape => {
     const lines = ([["Apertura", m.open], ["Cierre", m.close], ["Máximo", m.high], ["Mínimo", m.low]] as const).map(([label, col]) => ({ label, value: c.y.text(row[col]) }));
     const tone = close >= open ? "up" : "down";
@@ -608,10 +614,14 @@ interface Limits {
   max: number | null;
 }
 
-/** Moves the coordinates of `side` to log10; what is zero or less goes to the power of ten under the smallest value. */
-function toLog(layers: Shape[][], side: "x" | "y") {
-  const least = min(reachOf(layers)[side].values.filter((v) => v > 0));
-  const floor = least === undefined ? 0 : Math.ceil(Math.log10(least)) - 1;
+/** The power of ten under the smallest positive value on `side` of every plot in `plots`. */
+function floorOf(plots: Shape[][][], side: "x" | "y"): number {
+  const least = min(plots.flatMap((layers) => reachOf(layers)[side].values.filter((v) => v > 0)));
+  return least === undefined ? 0 : Math.ceil(Math.log10(least)) - 1;
+}
+
+/** Moves the coordinates of `side` to log10; what is zero or less goes to `floor`. */
+function toLog(layers: Shape[][], side: "x" | "y", floor: number) {
   const log = (v: number) => (v > 0 ? Math.log10(v) : floor);
   for (const sh of layers.flat()) logShape(sh, side, log);
 }
@@ -756,23 +766,31 @@ function capNotes(x: Scale, y: Scale): string[] {
   return sides.filter(([, scale]) => scale.count > MAX_CATS).map(([side, scale]) => `${MAX_CATS} de ${num(scale.count)} categorías en el eje ${side}`);
 }
 
-function logAxes(layers: Shape[][], x: Scale, y: Scale) {
-  if (x.type === "log") toLog(layers, "x");
-  if (y.type === "log") toLog(layers, "y");
+/** Converts the shapes of every plot in `plots` on their log axes, with one floor for all. */
+function logAxes(plots: Shape[][][], x: Scale, y: Scale) {
+  for (const [side, scale] of [["x", x], ["y", y]] as const) {
+    if (scale.type !== "log") continue;
+    const floor = floorOf(plots, side);
+    for (const layers of plots) toLog(layers, side, floor);
+  }
 }
 
 const scrolls = (m: PlotModel, x: Scale, y: Scale, t: number) => x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t);
 
-interface Built {
+interface Shaped {
   m: PlotModel;
   x: Scale;
   y: Scale;
-  reach: { x: Reach; y: Reach };
   kept: boolean;
+  before: Shape[][];
 }
 
-/** The shapes of `rows` on scales taken from `all`; a model with `missing` or `problem` when they cannot be drawn. */
-function build(prev: PlotModel | null, rows: readonly Row[], all: Reading, s: PlotSpec, t: number): Built | PlotModel {
+interface Built extends Shaped {
+  reach: { x: Reach; y: Reach };
+}
+
+/** The shapes of `rows` on scales taken from `all`, before any log axis; a model with `missing` or `problem` when they cannot be drawn. */
+function shape(prev: PlotModel | null, rows: readonly Row[], all: Reading, s: PlotSpec): Shaped | PlotModel {
   const columns = [s.facet, ...s.marks.flatMap((m) => (m.type === "rule" ? [] : columnsOf(m)))];
   const missing = columns.find((c): c is string => !!c && !all.columns.includes(c)) ?? null;
   if (missing) return emptyPlot({ missing });
@@ -786,7 +804,7 @@ function build(prev: PlotModel | null, rows: readonly Row[], all: Reading, s: Pl
   const x = scaleOf(xType, all.rows, xUses.map((u) => u.column), order ? totalsOf(all.rows, s.marks, "x") : null);
   const y = scaleOf(yType, all.rows, yUses.map((u) => u.column), order ? totalsOf(all.rows, s.marks, "y") : null);
   const several = s.marks.filter(coloured).length > 1;
-  const c: Ctx = { rows, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
+  const c: Ctx = { rows, all: all.rows, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
   c.notes.push(...capNotes(x, y));
   const built = s.marks.map((m) => layerOf(c, m));
   const kept = !!prev && !prev.missing && !prev.problem && !prev.panels.length;
@@ -798,11 +816,15 @@ function build(prev: PlotModel | null, rows: readonly Row[], all: Reading, s: Pl
   m.notes = c.notes;
   m.legend = colourNames(m.layers);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
-  logAxes(m.layers, x, y);
-  const reach = reachOf(m.layers);
-  if (kept && scrolls(m, x, y, t)) keepTails(m.layers, before, m.x.glide.lo);
-  move(m, kept, x, y, t);
-  return { m, x, y, reach, kept };
+  return { m, x, y, kept, before };
+}
+
+/** Starts the moves of plots whose shapes are on their final coordinates. */
+function finish(b: Shaped, t: number): Built {
+  const reach = reachOf(b.m.layers);
+  if (b.kept && scrolls(b.m, b.x, b.y, t)) keepTails(b.m.layers, b.before, b.m.x.glide.lo);
+  move(b.m, b.kept, b.x, b.y, t);
+  return { ...b, reach };
 }
 
 /** Points the axes of a built plot at `reach`: its own, or the one its panels share. */
@@ -824,12 +846,14 @@ function facets(prev: PlotModel | null, r: Reading, s: PlotSpec, column: string,
   }
   const names = [...groups.keys()].slice(0, MAX_PANELS);
   const old = new Map(prev?.panels.map((p) => [p.name, p.model]) ?? []);
-  const built: { name: string; b: Built }[] = [];
+  const shaped: Shaped[] = [];
   for (const name of names) {
-    const b = build(old.get(name) ?? null, groups.get(name)!, r, s, t);
+    const b = shape(old.get(name) ?? null, groups.get(name)!, r, s);
     if (!("m" in b)) return b;
-    built.push({ name, b });
+    shaped.push(b);
   }
+  if (shaped.length) logAxes(shaped.map((b) => b.m.layers), shaped[0].x, shaped[0].y);
+  const built = shaped.map((b, i) => ({ name: names[i], b: finish(b, t) }));
   const top = prev?.panels.length ? prev : emptyPlot();
   const empty: Reach = { values: [], zero: false, tight: false };
   const reach = built.reduce((a, { b }) => ({ x: together(a.x, b.reach.x), y: together(a.y, b.reach.y) }), { x: empty, y: empty });
@@ -846,8 +870,10 @@ function facets(prev: PlotModel | null, r: Reading, s: PlotSpec, column: string,
 
 export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
   if (s.facet && r.columns.includes(s.facet)) return facets(prev, r, s, s.facet, t);
-  const b = build(prev, r.rows, r, s, t);
-  if (!("m" in b)) return b;
+  const shaped = shape(prev, r.rows, r, s);
+  if (!("m" in shaped)) return shaped;
+  logAxes([shaped.m.layers], shaped.x, shaped.y);
+  const b = finish(shaped, t);
   b.m.colors.keep(b.m.legend);
   return settle(b, b.reach, s, t);
 }

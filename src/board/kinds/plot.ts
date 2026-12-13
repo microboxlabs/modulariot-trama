@@ -240,6 +240,14 @@ function targets(m: PlotModel, sh: Shape, g: Geometry): { x: number; y: number; 
   return [];
 }
 
+const HIT = 6;
+
+/** `r` with at least `HIT` on each side, so a box of equal values can be pointed at. */
+function thick(r: Box): Box {
+  const [w, h] = [Math.max(r.w, HIT), Math.max(r.h, HIT)];
+  return { x: r.x - (w - r.w) / 2, y: r.y - (h - r.h) / 2, w, h };
+}
+
 /** What the pointer is on: the last mark drawn first; inside a mark, the nearest point. */
 function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y: number } | null): Hover | null {
   const { box } = g;
@@ -249,7 +257,7 @@ function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y
     let bestD = Infinity;
     layers[layer].forEach((sh, shape) => {
       if (sh.kind === "rect" || sh.kind === "box") {
-        const r = rectOf(spanOf(sh), g);
+        const r = sh.kind === "box" ? thick(rectOf(spanOf(sh), g)) : rectOf(spanOf(sh), g);
         if (bestD > 0 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
           best = { layer, shape, point: 0, x: p.x, y: p.y, tip: sh.tip, color: sh.color };
           bestD = 0;
@@ -336,10 +344,18 @@ function drawPanel(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: 
 
 const NAME = 15;
 
-/** The frame of each panel in a grid under `top`, with the pointer only in the one it is over. */
-function cells(m: PlotModel, f: Frame, top: number): Frame[] {
+/** Where the grid of panels goes under `top`: below the legend, the note and the titles drawn above, over the title drawn below. */
+function gridOf(m: PlotModel, s: PlotSpec, f: Frame, top: number): Box {
+  const near = detail(f) !== "far";
+  const above = m.legend.length || m.notes.length || s.yTitle || (s.xTitle && s.xAxis === "top");
+  const y = top + (near && above ? 22 : 0);
+  const foot = near && s.xTitle && s.xAxis === "bottom" ? 16 : 0;
+  return { x: f.body.x, y, w: f.body.w, h: f.body.y + f.body.h - foot - y };
+}
+
+/** The frame of each panel in the grid `area`, with the pointer only in the one it is over. */
+function cells(m: PlotModel, f: Frame, area: Box): Frame[] {
   const n = m.panels.length;
-  const area = { x: f.body.x, y: top, w: f.body.w, h: f.body.y + f.body.h - top };
   const rows = Math.ceil(n / Math.max(1, Math.min(n, Math.ceil(Math.sqrt((n * area.w) / (area.h * 1.3))))));
   const cols = Math.ceil(n / rows);
   const [w, h] = [area.w / cols, area.h / rows];
@@ -352,13 +368,23 @@ function cells(m: PlotModel, f: Frame, top: number): Frame[] {
 
 const panelSpec = (s: PlotSpec): PlotSpec => ({ ...s, xTitle: "", yTitle: "" });
 
+/** The legend, the note and the axis titles of a plot with panels, once around the grid `area`. */
+function drawAroundGrid(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number, area: Box) {
+  const [first] = m.panels;
+  // axisTitles writes above `box.y` and under `box.y + box.h` at the distances of a plot's ticks.
+  const box = { x: f.body.x + 12, y: top + 26 + (s.xAxis === "top" ? 13 : 0), w: f.body.w - 24, h: 0 };
+  box.h = area.y + area.h - 19 - box.y;
+  const used = axisTitles(ctx, box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: numbers(first.model.x), yNumbers: numbers(first.model.y) });
+  if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
+  if (m.notes.length) cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
+}
+
 function drawFacets(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number): boolean {
   const near = detail(f) !== "far";
-  if (near && m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12, top + 4, f.body.w - 24);
-  if (near && m.notes.length) cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20 } });
-  const under = top + (near && (m.legend.length || m.notes.length) ? 22 : 0);
+  const area = gridOf(m, s, f, top);
+  if (near) drawAroundGrid(ctx, m, s, f, top, area);
   let busy = false;
-  cells(m, f, under).forEach((cell, i) => {
+  cells(m, f, area).forEach((cell, i) => {
     if (near) {
       ctx.font = font(10.5, 600);
       ctx.fillStyle = THEME.muted;
@@ -379,8 +405,7 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
 
 /** What the pointer is on in a plot with panels: the panel's index before the mark's. */
 function hitFacets(m: PlotModel, s: PlotSpec, f: Frame, p: { x: number; y: number }): string | null {
-  const under = f.body.y + (m.legend.length || m.notes.length ? 22 : 0);
-  const frames = cells(m, { ...f, hover: p }, under);
+  const frames = cells(m, { ...f, hover: p }, gridOf(m, s, f, f.body.y));
   const i = frames.findIndex((c) => c.hover);
   if (i < 0) return null;
   const sub = m.panels[i].model;

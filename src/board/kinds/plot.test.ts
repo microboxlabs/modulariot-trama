@@ -349,6 +349,46 @@ describe("plot update", () => {
     expect(plot.update(null, reading(rows), sp([{ type: "bar", x: "mes", y: "v" }], { facet: "pais" }), 0).missing).toBe("pais");
   });
 
+  it("shares the log floor and the candle width between panels, and leaves out values a log axis cannot place", () => {
+    const bars = [{ zona: "a", mes: "ene", v: 10 }, { zona: "b", mes: "ene", v: 1000 }];
+    const m = plot.update(null, reading(bars), sp([{ type: "bar", x: "mes", y: "v" }], { facet: "zona", yScale: "log" }), 0);
+    const [a, b] = m.panels.map((p) => p.model.layers[0][0]);
+    expect(a).toMatchObject({ v0: 0, v1: 1 });
+    expect(b).toMatchObject({ v0: 0, v1: 3 });
+
+    const days = [
+      { zona: "a", dia: "2026-01-01", o: 1, c: 2, h: 3, l: 1 },
+      { zona: "b", dia: "2026-01-01", o: 1, c: 2, h: 3, l: 1 },
+      { zona: "b", dia: "2026-01-02", o: 2, c: 1, h: 3, l: 0 },
+    ];
+    const candles = { type: "candle", x: "dia", open: "o", close: "c", high: "h", low: "l" };
+    const width = (sh: unknown) => (sh as { a0: number; a1: number }).a1 - (sh as { a0: number }).a0;
+    const faceted = plot.update(null, reading(days), sp([candles], { facet: "zona" }), 0);
+    expect(width(faceted.panels[0].model.layers[0][0])).toBe(width(faceted.panels[1].model.layers[0][0]));
+    expect(width(plot.update(null, reading(days.slice(0, 1)), sp([candles]), 0).layers[0][0])).toBeCloseTo(86_400_000 * 0.64);
+    expect(plot.update(null, reading(days), sp([candles], { yScale: "log" }), 0).layers[0]).toHaveLength(2);
+
+    const spread = [{ g: "a", v: -1 }, { g: "a", v: 10 }, { g: "a", v: 100 }];
+    const box = plot.update(null, reading(spread), sp([{ type: "box", x: "g", y: "v" }], { yScale: "log" }), 0).layers[0][0];
+    expect(box).toMatchObject({ lo: 1, hi: 2 });
+  });
+
+  it("points at a box of equal values and draws the axis titles once around the panels", () => {
+    const m = plot.update(null, reading([{ g: "a", v: 5 }, { g: "a", v: 5 }]), sp([{ type: "box", x: "g", y: "v" }]), 0);
+    const spec = sp([{ type: "box", x: "g", y: "v" }]);
+    const ys = Array.from({ length: 300 }, (_, i) => 40 + i).filter((y) => plot.hit(m, spec, frame, { x: frame.body.x + frame.body.w / 2 + 10, y }));
+    expect(ys.length).toBeGreaterThanOrEqual(5);
+
+    const rows = [{ zona: "norte", mes: "ene", v: 10 }, { zona: "sur", mes: "ene", v: 20 }];
+    const titled = sp([{ type: "bar", x: "mes", y: "v" }], { facet: "zona", xTitle: "Mes del año", yTitle: "Ventas netas" });
+    const ctx = fakeCtx();
+    const seen: string[] = [];
+    ctx.fillText = (text: string) => void seen.push(text);
+    plot.draw(ctx, plot.update(null, reading(rows), titled, 0), titled, frame);
+    expect(seen.filter((t) => t.includes("Mes del año"))).toHaveLength(1);
+    expect(seen.filter((t) => t.includes("Ventas netas"))).toHaveLength(1);
+  });
+
   it("offers boxes, candles and arrows as kinds that draw a plot with that mark", () => {
     for (const k of [box, candle, arrow]) {
       expect(kindOf(k.id)).toBe(k);
