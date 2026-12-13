@@ -35,7 +35,7 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
     case "density":
       return { type, x, y, series };
     case "cell":
-      return { type, x, y: series ?? x, value: y, reduce: "sum", palette: "auto" };
+      return { type, x, y: series ?? x, value: y, reduce: "sum", palette: "auto", label: false };
     case "rule":
       return { type, x: null, y: 0, label: "" };
   }

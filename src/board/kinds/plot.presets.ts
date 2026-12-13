@@ -212,8 +212,5 @@ export const cells = preset(
       return { reading: sampleReading(rows), spec: { x: "hora", y: "dia", value: "viajes", reduce: "sum" as const, palette: "auto" as const, labels: false, sort: "data" as const, ...COMMON, label: "Viajes por hora y día" } };
     },
   },
-  (s) => [
-    { type: "cell", x: s.x, y: s.y, value: s.value, reduce: s.reduce, palette: s.palette },
-    ...(s.labels ? [{ type: "text" as const, x: s.x, y: s.y, text: s.value }] : []),
-  ],
+  (s) => [{ type: "cell", x: s.x, y: s.y, value: s.value, reduce: s.reduce, palette: s.palette, label: s.labels }],
 );

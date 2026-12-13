@@ -53,6 +53,7 @@ const cell = z.strictObject({
   value: column,
   reduce: z.enum(["sum", "mean", "max", "min", "count"]).default("sum"),
   palette: z.enum(["auto", "sequential", "diverging"]).default("auto"),
+  label: z.boolean().default(false),
 });
 const rule = z.strictObject({
   type: z.literal("rule"),

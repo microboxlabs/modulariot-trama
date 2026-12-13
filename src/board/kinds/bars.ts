@@ -41,6 +41,8 @@ interface Cat {
   title: string;
   values: Map<string, number>;
   total: number;
+  /** False for a period inserted between two others. */
+  hasRows: boolean;
 }
 
 export interface BarsModel {
@@ -120,9 +122,10 @@ function collect(r: Reading, s: BarsSpec): { cats: Cat[]; temporal: boolean } {
   const step = known.length > 1 ? (Math.max(...known) - Math.min(...known)) / (byKey.size - 1 || 1) : 60_000;
   const cat = (key: string | number, values: Map<string, number>): Cat => {
     const total = [...values.values()].reduce((a, v) => a + v, 0);
-    if (typeof key === "string") return { key, label: key, title: key, values, total };
+    const hasRows = values.size > 0;
+    if (typeof key === "string") return { key, label: key, title: key, values, total, hasRows };
     const label = unit ? periodLabel(key, unit, utc) : bucketLabel(key, step);
-    return { key: String(key), label, title: unit ? periodLabel(key, unit, utc, true) : full(new Date(key)).trim(), values, total };
+    return { key: String(key), label, title: unit ? periodLabel(key, unit, utc, true) : full(new Date(key)).trim(), values, total, hasRows };
   };
   if (temporal) {
     const keys = [...byKey.keys()] as number[];
@@ -325,7 +328,7 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
   ctx.textBaseline = g.vertical ? "bottom" : "middle";
   m.cats.forEach((c, i) => {
     const text = compact(c.total, m.decimals);
-    if (!c.values.size) return;
+    if (!c.hasRows) return;
     if (g.vertical ? ctx.measureText(text).width > g.step - 2 : g.step < 11) return;
     const top = [...c.values.values()].reduce((a, v) => (v > 0 ? a + v : a), 0);
     const mid = g.at(i) + (g.step * 0.78) / 2;

@@ -205,13 +205,15 @@ function datesInOrder(keys: string[], utc: boolean, cap: number): string[] {
   return (whole ? withGaps(times, whole, utc, cap) : times.toSorted((a, b) => a - b)).map((t) => `@${t}`);
 }
 
-function namesInOrder(keys: string[], order: Map<string, number> | "name" | null): string[] {
+type BandOrder = Map<string, number> | "name" | null;
+
+function namesInOrder(keys: string[], order: BandOrder): string[] {
   if (order === "name") return keys.toSorted(natural);
   if (!order) return keys;
   return keys.map((k, i) => ({ k, i })).sort((a, b) => (order.get(b.k) ?? 0) - (order.get(a.k) ?? 0) || a.i - b.i).map((x) => x.k);
 }
 
-function bandScale(rows: readonly Row[], columns: string[], order: Map<string, number> | "name" | null, cap: number): Scale {
+function bandScale(rows: readonly Row[], columns: string[], order: BandOrder, cap: number): Scale {
   const keys = new Set<string>();
   for (const row of rows) for (const c of columns) if (cellText(row[c]).trim() !== "") keys.add(bandKey(row[c]));
   const found = [...keys];
@@ -250,7 +252,7 @@ const positive = (v: unknown) => {
   return n !== null && n > 0 ? n : null;
 };
 
-function scaleOf(type: AxisType, rows: readonly Row[], uses: Use[], order: Map<string, number> | "name" | null): Scale {
+function scaleOf(type: AxisType, rows: readonly Row[], uses: Use[], order: BandOrder): Scale {
   const columns = uses.map((u) => u.column);
   if (type === "band") return bandScale(rows, columns, order, Math.max(MAX_CATS, ...uses.map((u) => u.cap ?? 0)));
   if (type === "time") return { type, cap: 0, pos: toTime, text: (v) => dateTime(new Date(toTime(v) ?? 0)), labels: [], count: 0 };
@@ -279,6 +281,8 @@ interface Ctx {
   rows: readonly Row[];
   /** The rows of every panel; the same as `rows` without a facet. */
   all: readonly Row[];
+  /** The column of the panels; null without a facet. */
+  facet: string | null;
   x: Scale;
   y: Scale;
   /** Name for the colour of a mark without a series column; null when the plot has one such mark. */
@@ -308,7 +312,7 @@ const MAX_PARTS = 60;
 function namedParts(c: Ctx, column: string) {
   const all = [...new Set(c.rows.map((row) => keyText(row[column])))];
   const kept = new Set(all.slice(0, MAX_PARTS));
-  const keys: (string | null)[] = all.length > MAX_PARTS ? [...kept, OTHERS] : [...kept];
+  const keys: (string | null)[] = all.length > MAX_PARTS && !kept.has(OTHERS) ? [...kept, OTHERS] : [...kept];
   return { keys, nameOf: (row: Row): string | null => (kept.has(keyText(row[column])) ? keyText(row[column]) : OTHERS) };
 }
 
@@ -753,10 +757,12 @@ const REDUCE: Record<MarkOf<"cell">["reduce"], (values: number[]) => number | un
 function cellLayer(c: Ctx, m: MarkOf<"cell">): { shapes: Shape[]; phrase: string; ramp: Ramp | null } {
   const reduce = (rows: readonly Row[]) => REDUCE[m.reduce](rows.flatMap((row) => toNumber(row[m.value]) ?? [])) ?? null;
   const placed = (rows: readonly Row[]) => rows.filter((row) => c.x.pos(row[m.x]) !== null && c.y.pos(row[m.y]) !== null);
-  const group = (rows: readonly Row[]) => [...rollup(placed(rows), (g) => ({ v: reduce(g), row: g[0] }), (row) => `${c.x.pos(row[m.x])}|${c.y.pos(row[m.y])}`)];
-  const cells = group(c.rows).flatMap(([id, { v, row }]) => (v === null ? [] : [{ id, v, row }]));
-  // Panels share the ends of the colours: those of the values of every row, which are the cells' own with one row per cell.
-  const values = c.all === c.rows ? cells.map((d) => d.v) : c.all.flatMap((row) => toNumber(row[m.value]) ?? []);
+  const at = (row: Row) => `${c.x.pos(row[m.x])}|${c.y.pos(row[m.y])}`;
+  const group = (rows: readonly Row[], key: (row: Row) => string) => [...rollup(placed(rows), (g) => ({ v: reduce(g), row: g[0] }), key)];
+  const cells = group(c.rows, at).flatMap(([id, { v, row }]) => (v === null ? [] : [{ id, v, row }]));
+  // Panels share the ends of the colours: those of the cells of every panel.
+  const inPanel = (row: Row) => `${keyText(row[c.facet!])}|${at(row)}`;
+  const values = c.facet === null ? cells.map((d) => d.v) : group(c.all, inPanel).flatMap(([, { v }]) => (v === null ? [] : [v]));
   const { lo, hi, look, ends } = tones(values, m.palette);
   const extra = m.reduce === "mean" ? 1 : 0;
   const decimals = m.reduce === "count" ? 0 : decimalsIn(c.rows, m.value) + extra;
@@ -765,8 +771,9 @@ function cellLayer(c: Ctx, m: MarkOf<"cell">): { shapes: Shape[]; phrase: string
     const tip = { title: `${c.x.text(row[m.x])} · ${c.y.text(row[m.y])}`, lines: [{ label: m.value, value: num(v, decimals) }] };
     return { kind: "poly", id, rings: [[[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]], line: false, color: null, tip, ...look(v) };
   });
+  const texts = m.label ? capped(c, cells, MAX_TEXTS, "textos").map(({ v, row }): Shape => ({ kind: "text", x: c.x.pos(row[m.x])!, y: c.y.pos(row[m.y])!, text: num(v, decimals), dot: null })) : [];
   const ramp = cells.length ? { label: m.value, ...ends, decimals } : null;
-  return { shapes, phrase: `${num(cells.length)} celdas de ${m.value} por ${m.x} y ${m.y}, de ${num(lo, decimals)} a ${num(hi, decimals)}`, ramp };
+  return { shapes: [...shapes, ...texts], phrase: `${num(cells.length)} celdas de ${m.value} por ${m.x} y ${m.y}, de ${num(lo, decimals)} a ${num(hi, decimals)}`, ramp };
 }
 
 function arrowLayer(c: Ctx, m: MarkOf<"arrow">): { shapes: Shape[]; phrase: string } {
@@ -1111,7 +1118,7 @@ function shape(prev: PlotModel | null, rows: readonly Row[], all: Reading, s: Pl
   const x = scaleOf(xType, all.rows, xUses, order("x"));
   const y = scaleOf(yType, all.rows, yUses, order("y"));
   const several = s.marks.filter(coloured).length > 1;
-  const c: Ctx = { rows, all: all.rows, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
+  const c: Ctx = { rows, all: all.rows, facet: rows === all.rows ? null : s.facet, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
   c.notes.push(...capNotes(x, y));
   const built = s.marks.map((m) => layerOf(c, m));
   const kept = !!prev && !prev.missing && !prev.problem && !prev.panels.length;
@@ -1146,15 +1153,21 @@ function settle(b: Built, reach: { x: Reach; y: Reach }, s: PlotSpec, t: number)
 
 const together = (a: Reach, b: Reach): Reach => ({ values: [...a.values, ...b.values], zero: a.zero || b.zero, tight: a.tight || b.tight });
 
+/** Panels named by numbers or dates go in the order of their values; others by name when asked, else as their rows come. */
+function panelOrder(keys: string[], byName: boolean): string[] {
+  if (keys.every((k) => toNumber(k) !== null)) return keys.toSorted((a, b) => toNumber(a)! - toNumber(b)!);
+  if (keys.every((k) => toTime(k) !== null)) return keys.toSorted((a, b) => toTime(a)! - toTime(b)!);
+  const ordered = keys.every((k) => toNumber(k) !== null || toTime(k) !== null);
+  return ordered || byName ? keys.toSorted(natural) : keys;
+}
+
 function facets(prev: PlotModel | null, r: Reading, s: PlotSpec, column: string, t: number): PlotModel {
   const groups = new Map<string, Row[]>();
   for (const row of r.rows) {
     const name = keyText(row[column]);
     groups.set(name, [...(groups.get(name) ?? []), row]);
   }
-  // Panels named by numbers or dates go in their order; others as their rows come.
-  const ordered = [...groups.keys()].every((k) => toNumber(k) !== null || toTime(k) !== null);
-  const names = (ordered || s.sort === "name" ? [...groups.keys()].sort(natural) : [...groups.keys()]).slice(0, MAX_PANELS);
+  const names = panelOrder([...groups.keys()], s.sort === "name").slice(0, MAX_PANELS);
   const old = new Map(prev?.panels.map((p) => [p.name, p.model]) ?? []);
   const shaped: Shaped[] = [];
   for (const name of names) {
