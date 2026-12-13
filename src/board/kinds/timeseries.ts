@@ -3,10 +3,11 @@ import { scaleLinear, scaleTime, type ScaleLinear, type ScaleTime } from "d3-sca
 import { line } from "d3-shape";
 import { z } from "zod";
 import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
-import { approach, clamp, easeOutCubic } from "../motion";
+import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox as boxIn, tickAt, titleRoom, type TitleRoom } from "./axes";
 import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
+import { FLOW_MAX_S, Glide } from "./marks";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -46,20 +47,17 @@ interface Series {
   gap: number;
 }
 
-interface Domain {
-  lo: number;
-  hi: number;
-  tlo: number;
-  thi: number;
-}
-
 export interface TimeSeriesModel {
   series: Series[];
-  x: Domain;
-  y: Domain;
+  x: Glide;
+  y: Glide;
   decimals: number;
   missing: string | null;
   rows: number;
+  /** Seconds when the latest reading came. */
+  readAt: number;
+  /** Seconds when the latest points started to enter. */
+  enteredAt: number;
 }
 
 const ENTER_S = 0.5;
@@ -85,61 +83,82 @@ function groups(r: Reading, s: TimeSeriesSpec): Map<string, { t: number; v: numb
   return new Map([...out].map(([k, g]) => [k, [...g].map(([t, v]) => ({ t, v })).sort((a, b) => a.t - b.t)]));
 }
 
-function domain(prev: Domain | undefined, lo: number, hi: number): Domain {
-  return prev ? { ...prev, tlo: lo, thi: hi } : { lo, hi, tlo: lo, thi: hi };
+/** The height of a series at `t` on the line between its two neighbouring points; null outside its range or next to a gap. */
+function heightAt(points: Point[], t: number): number | null {
+  const i = byTime(points, t);
+  const p = points[i - 1];
+  const q = points[i];
+  if (!p || !q || p.v === null || q.v === null) return null;
+  return p.v + ((q.v - p.v) * (t - p.t)) / (q.t - p.t);
+}
+
+/** A point the last reading did not have: after its last point it grows from `carry`, inside its range from the old line. */
+function arrival(p: { t: number; v: number | null }, before: Series | undefined, now: number, carry: number): Point {
+  if (!before) return { ...p, born: -Infinity, from: carry };
+  if (p.t > (before.points.at(-1)?.t ?? Infinity)) return { ...p, born: now, from: carry };
+  const from = heightAt(before.points, p.t);
+  return { ...p, born: from === null ? -Infinity : now, from: from ?? carry };
+}
+
+function pointsOf(raw: { t: number; v: number | null }[], before: Series | undefined, now: number): Point[] {
+  const known = new Map(before?.points.map((p) => [p.t, p]) ?? []);
+  let carry = raw.find((p) => p.v !== null)?.v ?? 0;
+  return raw.map((p) => {
+    const seen = known.get(p.t);
+    const point: Point = seen ? { ...seen, v: p.v } : arrival(p, before, now, carry);
+    if (p.v !== null) carry = p.v;
+    return point;
+  });
+}
+
+/** The points of the last reading before `first`, back to one past the axis start `lo`, kept while the axis scrolls past them. */
+function tailOf(before: Series | undefined, first: number, lo: number): Point[] {
+  const older = before?.points.filter((p) => p.t < first) ?? [];
+  return older.slice(Math.max(0, older.findLastIndex((p) => p.t < lo)));
+}
+
+function seriesOf(r: Reading, s: TimeSeriesSpec, live: TimeSeriesModel | null, now: number): { series: Series[]; own: Point[] } {
+  const old = new Map(live?.series.map((x) => [x.key, x]) ?? []);
+  const series: Series[] = [];
+  const own: Point[] = [];
+  for (const [key, raw] of groups(r, s)) {
+    const before = old.get(key);
+    const fresh = pointsOf(raw, before, now);
+    own.push(...fresh);
+    const tail = live && Number.isFinite(now) ? tailOf(before, fresh[0].t, live.x.lo) : [];
+    const points = [...tail, ...fresh];
+    const steps = points.slice(1).map((p, i) => p.t - points[i].t);
+    series.push({ key, points, gap: 3 * median(steps) });
+  }
+  series.sort((a, b) => a.key.localeCompare(b.key, "es"));
+  return { series, own };
 }
 
 function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now: number): TimeSeriesModel {
   const missing = [s.time, s.value, s.series].find((c) => c && !r.columns.includes(c));
   if (missing) {
-    return { series: [], x: domain(undefined, 0, 1), y: domain(undefined, 0, 1), decimals: 0, missing, rows: r.rows.length };
+    return { series: [], x: new Glide(0, 1), y: new Glide(0, 1), decimals: 0, missing, rows: r.rows.length, readAt: now, enteredAt: -Infinity };
   }
-  const old = new Map(prev?.series.map((x) => [x.key, x]) ?? []);
+  const live = prev && !prev.missing ? prev : null;
   let decimals = 0;
   for (const row of r.rows.slice(-50)) decimals = Math.max(decimals, decimalsOf(row[s.value]));
-  const series: Series[] = [];
-  for (const [key, raw] of groups(r, s)) {
-    const before = old.get(key);
-    const known = new Map(before?.points.map((p) => [p.t, p]) ?? []);
-    const lastT = before?.points.at(-1)?.t ?? Infinity;
-    let carry = raw.find((p) => p.v !== null)?.v ?? 0;
-    const points = raw.map((p) => {
-      const seen = known.get(p.t);
-      const entering = !seen && !!prev && p.t > lastT;
-      const point: Point = seen ? { ...seen, v: p.v } : { t: p.t, v: p.v, born: entering ? now : -Infinity, from: carry };
-      if (p.v !== null) carry = p.v;
-      return point;
-    });
-    const steps = points.slice(1).map((p, i) => p.t - points[i].t);
-    series.push({ key, points, gap: 3 * median(steps) });
-  }
-  series.sort((a, b) => a.key.localeCompare(b.key, "es"));
-  const all = series.flatMap((x) => x.points);
-  let [tlo, thi] = extent(all, (p) => p.t) as [number | undefined, number | undefined];
+  const { series, own } = seriesOf(r, s, live, now);
+  let [tlo, thi] = extent(own, (p) => p.t) as [number | undefined, number | undefined];
   if (tlo === undefined || thi === undefined) tlo = thi = Date.now();
   if (tlo === thi) { tlo -= 30_000; thi += 30_000; }
-  let [vlo, vhi] = extent(all, (p) => p.v ?? undefined) as [number | undefined, number | undefined];
+  let [vlo, vhi] = extent(own, (p) => p.v ?? undefined) as [number | undefined, number | undefined];
   if (vlo === undefined || vhi === undefined) { vlo = 0; vhi = 1; }
   if (vlo === vhi) { vlo -= 1; vhi += 1; }
   const [ylo, yhi] = scaleLinear().domain([vlo, vhi]).nice(4).domain();
-  return { series, x: domain(prev?.x, tlo, thi), y: domain(prev?.y, ylo, yhi), decimals, missing: null, rows: r.rows.length };
-}
-
-function stepDomain(d: Domain, f: Frame): boolean {
-  if (f.reduced) {
-    d.lo = d.tlo;
-    d.hi = d.thi;
-    return false;
-  }
-  d.lo = approach(d.lo, d.tlo, 7, f.dt);
-  d.hi = approach(d.hi, d.thi, 7, f.dt);
-  const eps = (d.thi - d.tlo) * 0.0005;
-  if (Math.abs(d.lo - d.tlo) < eps && Math.abs(d.hi - d.thi) < eps) {
-    d.lo = d.tlo;
-    d.hi = d.thi;
-    return false;
-  }
-  return true;
+  const x = live?.x ?? new Glide(tlo, thi);
+  const y = live?.y ?? new Glide(ylo, yhi);
+  const since = live && Number.isFinite(now) ? now - live.readAt : null;
+  const snap = !live?.series.length || since === null;
+  const advanced = tlo > x.tlo && thi > x.thi;
+  x.to(tlo, thi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
+  y.to(ylo, yhi, snap);
+  const entered = Number.isFinite(now) && own.some((p) => p.born === now);
+  return { series, x, y, decimals, missing: null, rows: r.rows.length, readAt: now, enteredAt: entered ? now : (live?.enteredAt ?? -Infinity) };
 }
 
 const shown = (p: Point, f: Frame) => {
@@ -353,9 +372,9 @@ function draw(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSp
     message(ctx, "Sin datos", f.body.x, f.body.y, f.body.w, f.body.h, f.lod === "far" ? clamp(f.h * 0.12, 12, 40) : 12);
     return false;
   }
-  const movingX = stepDomain(m.x, f);
-  const moving = stepDomain(m.y, f) || movingX;
-  const entering = !f.reduced && m.series.some((sr) => f.t - (sr.points.at(-1)?.born ?? -Infinity) < ENTER_S);
+  const movingX = m.x.step(f);
+  const moving = m.y.step(f) || movingX;
+  const entering = !f.reduced && f.t - m.enteredAt < ENTER_S;
   if (f.lod === "far") drawFar(ctx, m, s, f);
   else drawNear(ctx, m, s, f);
   return moving || entering;
@@ -390,7 +409,7 @@ export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
   summary(m, s) {
     const name = `Serie de tiempo «${kind.title(s)}»`;
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
-    const points = m.series.reduce((n, sr) => n + sr.points.length, 0);
+    const points = m.series.reduce((n, sr) => n + sr.points.filter((p) => p.t >= m.x.tlo).length, 0);
     if (!points) return `${name}: sin datos.`;
     const range = `de ${formatTime(m.x.tlo)} a ${formatTime(m.x.thi)}`;
     const lasts = m.series.slice(0, 3).flatMap((sr) => {

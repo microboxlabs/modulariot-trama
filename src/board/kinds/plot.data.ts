@@ -4,7 +4,7 @@ import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/d
 import { KeyColors, OTHERS } from "./color";
 import { Motion } from "./plot.motion";
 import { bucketLabel, dateTime, num, periodLabel, periodOf, sig } from "./format";
-import { Glide } from "./marks";
+import { FLOW_MAX_S, Glide } from "./marks";
 import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
 import { decimalsIn, keyText } from "./rows";
 import { fold } from "./stream";
@@ -519,9 +519,6 @@ function keepTail(sh: Curve, old: Curve, lo: number) {
   const all = [...tail, ...own].sort((a, b) => a[0][0] - b[0][0]);
   Object.assign(sh, { points: all.map(([p]) => p), tips: all.map(([, tip]) => tip) });
 }
-
-/** A time axis that advanced scrolls to its new range in the time between the two readings, up to this many seconds. */
-const FLOW_MAX_S = 30;
 
 function move(m: PlotModel, kept: boolean, x: Scale, y: Scale, t: number) {
   const scales = [[m.x, x], [m.y, y]] as const;
