@@ -447,7 +447,7 @@ function boxLayer(c: Ctx, m: MarkOf<"box">): { shapes: Shape[]; phrase: string }
   const boxes: Shape[] = [];
   const far: Shape[] = [];
   for (const g of groups.values()) {
-    const values = g.values.sort((a, b) => a - b);
+    const values = g.values.toSorted((a, b) => a - b);
     const [q1, mid, q3] = [0.25, 0.5, 0.75].map((q) => quantileSorted(values, q)!);
     const reach = (q3 - q1) * 1.5;
     const inside = values.filter((v) => v >= q1 - reach && v <= q3 + reach);
@@ -616,32 +616,35 @@ function toLog(layers: Shape[][], side: "x" | "y") {
   for (const sh of layers.flat()) logShape(sh, side, log);
 }
 
-function logShape(sh: Shape, side: "x" | "y", log: (v: number) => number) {
+/** The number fields of a shape that are positions on axis `side`; the points of paths and areas are apart. */
+function fieldsOf(sh: Shape, side: "x" | "y"): readonly string[] {
   switch (sh.kind) {
     case "rect":
-      if (sh.horizontal === (side === "x")) Object.assign(sh, { v0: log(sh.v0), v1: log(sh.v1) });
-      else Object.assign(sh, { a0: log(sh.a0), a1: log(sh.a1) });
-      return;
+      return sh.horizontal === (side === "x") ? ["v0", "v1"] : ["a0", "a1"];
+    case "box":
+      return sh.horizontal === (side === "x") ? ["lo", "q1", "mid", "q3", "hi"] : ["a0", "a1"];
+    case "arrow":
+      return side === "x" ? ["x", "x2"] : ["y", "y2"];
     case "path":
     case "area":
-      for (const p of sh.points as number[][]) {
-        if (side === "x") p[0] = log(p[0]);
-        else p.splice(1, p.length - 1, ...p.slice(1).map(log));
-      }
-      return;
-    case "rule":
-      if (sh[side] !== null) sh[side] = log(sh[side]);
-      return;
-    case "box": {
-      const fields = sh.horizontal === (side === "x") ? (["lo", "q1", "mid", "q3", "hi"] as const) : (["a0", "a1"] as const);
-      for (const k of fields) sh[k] = log(sh[k]);
-      return;
-    }
-    case "arrow":
-      for (const k of side === "x" ? (["x", "x2"] as const) : (["y", "y2"] as const)) sh[k] = log(sh[k]);
-      return;
+      return [];
     default:
-      sh[side] = log(sh[side]);
+      return [side];
+  }
+}
+
+function logShape(sh: Shape, side: "x" | "y", log: (v: number) => number) {
+  if (sh.kind === "path" || sh.kind === "area") {
+    for (const p of sh.points as number[][]) {
+      if (side === "x") p[0] = log(p[0]);
+      else p.splice(1, p.length - 1, ...p.slice(1).map(log));
+    }
+    return;
+  }
+  const values = sh as unknown as Record<string, number | null>;
+  for (const k of fieldsOf(sh, side)) {
+    const v = values[k];
+    if (v !== null) values[k] = log(v);
   }
 }
 
@@ -683,11 +686,12 @@ const valueColumn = (m: MarkSpec, yBand: boolean): string => {
   return yBand ? m.x : m.y;
 };
 
+const NAMED = new Set(["x", "y", "x2", "y2", "series", "size", "text", "open", "close", "high", "low"]);
+
 /** Every column a mark reads; null where it takes none. */
 function columnsOf(m: Exclude<MarkSpec, { type: "rule" }>): (string | null)[] {
   const { type: _, ...fields } = m;
-  const named = ["x", "y", "x2", "y2", "series", "size", "text", "open", "close", "high", "low"];
-  return Object.entries(fields).flatMap(([k, v]) => (named.includes(k) && (typeof v === "string" || v === null) ? [v] : []));
+  return Object.entries(fields).flatMap(([k, v]) => (NAMED.has(k) && (typeof v === "string" || v === null) ? [v] : []));
 }
 
 const coloured = (m: MarkSpec) => m.type !== "rule" && m.type !== "text" && m.type !== "candle";

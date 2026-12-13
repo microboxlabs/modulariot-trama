@@ -91,19 +91,19 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                 {m.type === "candle" && (["open", "close"] as const).map((k) => (
                   <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
                 ))}
-                {m.type === "candle" ? null : m.type === "bins" ? (
+                {m.type === "bins" && (
                   <select aria-label="Tramos" value={m.count} onChange={(e) => set(i, { ...m, count: e.target.value as typeof m.count })}>
                     <option value="auto">Automáticos</option>
                     <option value="10">Cerca de 10</option>
                     <option value="20">Cerca de 20</option>
                     <option value="40">Cerca de 40</option>
                   </select>
-                ) : (
+                )}
+                {m.type !== "bins" && m.type !== "candle" && (
                   <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
                 )}
-                {m.type === "candle" ? null : m.type === "text" ? (
-                  <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />
-                ) : (
+                {m.type === "text" && <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />}
+                {m.type !== "text" && m.type !== "candle" && (
                   <ColumnSelect label="Series (color)" value={m.series} columns={columns} none="Sin series" onChange={(v) => set(i, { ...m, series: v })} />
                 )}
               </>
