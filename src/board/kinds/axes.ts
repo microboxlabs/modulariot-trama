@@ -93,17 +93,19 @@ export const LINEAR: Declared = { scale: "linear", min: null, max: null };
  */
 export function numberDomain(d: Declared, own: [number, number], values: readonly number[]): [number, number] {
   const ends = (lo: number, hi: number, min: number | null, max: number | null): [number, number] => {
+    // A maximum alone under everything drawn keeps its place; the low end goes under it.
+    if (min === null && max !== null && max <= lo) return [max - (hi - lo || 1), max];
     const from = min ?? lo;
     const to = max ?? hi;
     return to > from ? [from, to] : [from, Math.max(hi, from + 1)];
   };
   if (d.scale === "linear") return ends(own[0], own[1], d.min, d.max);
+  const unit = (v: number | null) => (v !== null && v > 0 ? Math.log10(v) : null);
   const logs = values.filter((v) => v > 0).map(Math.log10);
-  if (!logs.length) return [0, 1];
+  if (!logs.length) return ends(0, 1, unit(d.min), unit(d.max));
   const [least, most] = [Math.min(...logs), Math.max(...logs)];
   const pad = (most - least || 1) * 0.06;
   const lo = values.some((v) => v <= 0) ? Math.ceil(least) - 1 : least - pad;
-  const unit = (v: number | null) => (v !== null && v > 0 ? Math.log10(v) : null);
   return ends(lo, most + pad, unit(d.min), unit(d.max));
 }
 
@@ -117,7 +119,8 @@ export interface NumberScale {
 export function numberScale(scale: Declared["scale"], lo: number, hi: number, range: [number, number]): NumberScale {
   const units = scaleLinear().domain([lo, hi]).range(range);
   const log = scale === "log";
-  return Object.assign((v: number) => units(log ? (v > 0 ? Math.log10(v) : lo) : v), { units, log });
+  const unit = (v: number) => (v > 0 ? Math.log10(v) : lo);
+  return Object.assign((v: number) => units(log ? unit(v) : v), { units, log });
 }
 
 const TICKS = 18;
@@ -194,20 +197,22 @@ export function linearAxis(ctx: CanvasRenderingContext2D, o: LinearAxis) {
   ctx.textAlign = "left";
 }
 
-/** Ticks of a scale over log10 of the values on one side of the plot, named by the values. */
-export function logAxis(ctx: CanvasRenderingContext2D, o: Omit<LinearAxis, "ticks" | "text" | "zero">) {
+/** Ticks of a scale over log10 of the values on one side of the plot, named by the values; `text` gets the values. */
+export function logAxis(ctx: CanvasRenderingContext2D, o: Omit<LinearAxis, "ticks" | "zero">) {
   const [lo, hi] = o.scale.domain();
   const across = o.side === "top" || o.side === "bottom";
   const count = across ? Math.max(2, Math.floor(o.box.w / 80)) : 4;
   const log = scaleLog().domain([10 ** lo, 10 ** hi]);
   const named = log.tickFormat(count);
-  const names = new Map(log.ticks(count).map((v) => [Math.log10(v), named(v) === "" ? "" : sig(v)]));
+  const values = log.ticks(count);
+  const text = (v: number) => (o.text ? o.text(v, values) : sig(v));
+  const names = new Map(values.map((v) => [Math.log10(v), named(v) === "" ? "" : text(v)]));
   linearAxis(ctx, { ...o, ticks: [...names.keys()], text: (v) => names.get(v) ?? "" });
 }
 
 /** The ticks of an axis of numbers of either scale. */
 export function numberAxis(ctx: CanvasRenderingContext2D, scale: NumberScale, o: Omit<LinearAxis, "scale">) {
-  if (scale.log) logAxis(ctx, { side: o.side, box: o.box, px: o.px, grid: o.grid, scale: scale.units });
+  if (scale.log) logAxis(ctx, { side: o.side, box: o.box, px: o.px, grid: o.grid, text: o.text, scale: scale.units });
   else linearAxis(ctx, { ...o, scale: scale.units });
 }
 

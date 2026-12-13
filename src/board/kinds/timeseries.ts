@@ -81,7 +81,9 @@ function groups(r: Reading, s: TimeSeriesSpec): Map<string, { t: number; v: numb
     const key = s.series ? cellText(row[s.series]) || "—" : "";
     const g = out.get(key) ?? new Map<number, number | null>();
     out.set(key, g);
-    g.set(t, toNumber(row[s.value]));
+    const v = toNumber(row[s.value]);
+    // A log axis has no place for zero or less: the point is a gap in the line.
+    g.set(t, s.yScale === "log" && v !== null && v <= 0 ? null : v);
   }
   return new Map([...out].map(([k, g]) => [k, [...g].map(([t, v]) => ({ t, v })).sort((a, b) => a.t - b.t)]));
 }

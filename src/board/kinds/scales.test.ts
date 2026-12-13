@@ -16,6 +16,8 @@ describe("declared scales of an axis of numbers", () => {
     expect(numberDomain(LINEAR, [0, 80], [])).toEqual([0, 80]);
     expect(numberDomain({ scale: "linear", min: 10, max: 200 }, [0, 80], [])).toEqual([10, 200]);
     expect(numberDomain({ scale: "linear", min: 100, max: 50 }, [0, 80], [])).toEqual([100, 101]);
+    expect(numberDomain({ scale: "linear", min: null, max: 50 }, [100, 200], [])).toEqual([-50, 50]);
+    expect(numberDomain({ scale: "log", min: 1, max: 1000 }, [0, 1], [0, -2])).toEqual([0, 3]);
   });
 
   it("measures a log axis in powers of ten, from the one under the smallest value when it draws from zero", () => {
@@ -52,7 +54,12 @@ describe("kinds with declared scales", () => {
     expect(bars.update(null, reading(rows), flat, 0).v.thi).toBe(9000);
     const shares = bars.schema.parse({ category: "c", value: "v", mode: "expand", yScale: "log", yMax: 7 });
     expect(bars.update(null, reading(rows), shares, 0).v.thi).toBeLessThanOrEqual(1.1);
-    bars.draw(fakeCtx(), bars.update(null, reading(rows), vertical, 0), vertical, frame);
+    const percent = bars.schema.parse({ category: "c", value: "v", yScale: "log", percent: true });
+    const ctx = fakeCtx();
+    const seen: string[] = [];
+    ctx.fillText = (text: string) => void seen.push(text);
+    bars.draw(ctx, bars.update(null, reading([{ c: "a", v: 0.01 }, { c: "b", v: 1 }]), percent, 0), percent, frame);
+    expect(seen.filter((t) => t.endsWith(" %")).length).toBeGreaterThan(1);
   });
 
   it("histogram bins only the rows inside the limits and counts on a log axis", () => {
@@ -63,6 +70,10 @@ describe("kinds with declared scales", () => {
     expect(m.count).toBe(51);
     expect(m.y.tlo).toBe(-1);
     histogram.draw(fakeCtx(), m, spec, frame);
+    const under = histogram.update(null, reading([{ v: 0 }, { v: 0 }]), histogram.schema.parse({ value: "v", xMin: 20 }), 0);
+    expect(under.peak).toBeNull();
+    const one = histogram.update(null, reading([{ v: 1 }, { v: 2 }]), histogram.schema.parse({ value: "v", xMin: 1, xMax: 1 }), 0);
+    expect(one.peak?.count).toBe(1);
   });
 
   it("timeseries takes a log scale and limits on the vertical axis", () => {
@@ -71,6 +82,8 @@ describe("kinds with declared scales", () => {
     const m = timeseries.update(null, reading(rows), log, 0);
     expect(m.y.thi).toBeLessThan(3.5);
     timeseries.draw(fakeCtx(), m, log, frame);
+    const gap = timeseries.update(null, reading([{ ts: "2026-11-29T10:00:00Z", v: 1 }, { ts: "2026-11-29T10:01:00Z", v: -1 }, { ts: "2026-11-29T10:02:00Z", v: 10 }]), log, 0);
+    expect(gap.series[0].points.map((p) => p.v)).toEqual([1, null, 10]);
     const fixed = timeseries.schema.parse({ time: "ts", value: "v", yMin: -50, yMax: 5000 });
     const f = timeseries.update(null, reading(rows), fixed, 0);
     expect([f.y.tlo, f.y.thi]).toEqual([-50, 5000]);

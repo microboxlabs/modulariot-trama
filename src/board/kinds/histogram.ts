@@ -91,9 +91,12 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   const binner = bin<{ v: number; series: string }, number>().value((d) => d.v);
   if (s.bins !== "auto") binner.thresholds(Number(s.bins));
   // Rows outside the declared limits are left out of the bins; the summary still counts them.
-  if (s.xMin !== null || s.xMax !== null) binner.domain((all) => [s.xMin ?? min(all)!, s.xMax ?? max(all)!]);
-  const bins = binner(rows).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
-  const single = rows.length && !bins.length ? [{ x0: rows[0].v - 0.5, x1: rows[0].v + 0.5, items: rows }] : bins.map((b) => ({ x0: b.x0!, x1: b.x1!, items: [...b] }));
+  const [from, to] = [s.xMin ?? -Infinity, s.xMax ?? Infinity];
+  const inside = rows.filter((d) => d.v >= from && d.v <= to);
+  const ends = [s.xMin ?? min(inside, (d) => d.v), s.xMax ?? max(inside, (d) => d.v)];
+  if ((s.xMin !== null || s.xMax !== null) && ends[1]! > ends[0]!) binner.domain(ends as [number, number]);
+  const bins = binner(inside).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
+  const single = inside.length && !bins.length ? [{ x0: inside[0].v - 0.5, x1: inside[0].v + 0.5, items: inside }] : bins.map((b) => ({ x0: b.x0!, x1: b.x1!, items: [...b] }));
   m.bars.set(
     single.map((b, i) => {
       const counts = Object.fromEntries(keys.map((k) => [field(k), 0]));
