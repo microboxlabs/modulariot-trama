@@ -133,6 +133,26 @@ describe("bars periods", () => {
   });
 });
 
+describe("bars totals", () => {
+  it("writes no total over a period without rows, and writes the total of a period whose rows sum to zero", () => {
+    const rows = [
+      { c: "2026-01-01", s: "a", v: 1 },
+      { c: "2026-02-01", s: "a", v: 0 },
+      { c: "2026-04-01", s: "a", v: 3 },
+    ];
+    const spec = sp({ period: "month", series: null });
+    const m = bars.update(null, reading(rows), spec, 0);
+    expect(m.cats.map((c) => [c.label, c.hasRows])).toEqual([["ene 26", true], ["feb 26", true], ["mar 26", false], ["abr 26", true]]);
+    const ctx = fakeCtx();
+    const texts: { text: string; x: number }[] = [];
+    ctx.fillText = (text: string, x: number) => void texts.push({ text, x });
+    bars.draw(ctx, m, spec, frame());
+    const at = (label: string) => texts.filter((t) => t.x === texts.find((u) => u.text === label)!.x).map((t) => t.text);
+    expect(at("mar 26")).toEqual(["mar 26"]);
+    expect(at("feb 26").toSorted()).toEqual(["0", "feb 26"]);
+  });
+});
+
 describe("bars summary", () => {
   it("names the bar count, the total, the biggest bar and the latest period", () => {
     const rows = [{ c: "2026-01-01", s: "a", v: 30 }, { c: "2026-02-01", s: "a", v: 60 }, { c: "2026-03-01", s: "b", v: 40 }];

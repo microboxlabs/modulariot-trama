@@ -194,34 +194,56 @@ function middleOf(sh: Poly, g: Geometry): { x: number; y: number; r: number } {
   return { x: Math.min(...xs) + w / 2, y: Math.min(...ys) + h / 2, r: Math.min(w, h) * 0.43 };
 }
 
-/** The text of a bar: in the middle of a part when it fits; at the end of a whole bar, inside when it fits and past it when not. */
-function rectLabel(ctx: CanvasRenderingContext2D, sh: Extract<Shape, { kind: "rect" }>, r: Box) {
+/**
+ * The text of a bar: in the middle of a part when it fits; at the end of a whole bar, inside when it fits and past it when not.
+ * Without `outer` it draws the texts inside the bars; with it, the texts past their end, kept inside `outer`.
+ */
+function rectLabel(ctx: CanvasRenderingContext2D, sh: Extract<Shape, { kind: "rect" }>, r: Box, outer: Box | null = null) {
   const { text, at } = sh.label!;
   ctx.font = font(10.5, 550);
   const w = ctx.measureText(text).width;
   const [along, thick] = sh.horizontal ? [r.w, r.h] : [r.h, r.w];
   const inside = sh.horizontal ? along >= w + 10 && thick >= 12 : thick >= w + 4 && along >= 16;
+  if (inside === (outer !== null)) return;
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
   ctx.fillStyle = inside ? THEME.card : THEME.muted;
   if (at === "middle") {
     if (inside) ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2);
   } else if (sh.horizontal) {
-    if (thick >= 12) endLabelAcross(ctx, text, sh.v1 >= sh.v0, inside, r);
+    if (thick >= 12) endLabelAcross(ctx, text, sh.v1 >= sh.v0, inside, r, outer);
   } else if (inside || thick >= w + 2) {
-    endLabelUp(ctx, text, sh.v1 >= sh.v0, inside, r);
+    endLabelUp(ctx, text, sh.v1 >= sh.v0, inside, r, outer);
   }
   ctx.textAlign = "left";
 }
 
-function endLabelAcross(ctx: CanvasRenderingContext2D, text: string, up: boolean, inside: boolean, r: Box) {
+const within = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+function endLabelAcross(ctx: CanvasRenderingContext2D, text: string, up: boolean, inside: boolean, r: Box, outer: Box | null) {
   const out = up === inside ? -1 : 1;
   ctx.textAlign = out < 0 ? "right" : "left";
-  ctx.fillText(text, (up ? r.x + r.w : r.x) + out * 5, r.y + r.h / 2);
+  const x = (up ? r.x + r.w : r.x) + out * 5;
+  const w = ctx.measureText(text).width;
+  const [lo, hi] = out < 0 ? [w + 2, Infinity] : [-Infinity, -w - 2];
+  ctx.fillText(text, outer ? within(x, outer.x + lo, outer.x + outer.w + hi) : x, r.y + r.h / 2);
 }
 
-function endLabelUp(ctx: CanvasRenderingContext2D, text: string, up: boolean, inside: boolean, r: Box) {
-  ctx.fillText(text, r.x + r.w / 2, (up ? r.y : r.y + r.h) + (up === inside ? 9 : -8));
+function endLabelUp(ctx: CanvasRenderingContext2D, text: string, up: boolean, inside: boolean, r: Box, outer: Box | null) {
+  const y = (up ? r.y : r.y + r.h) + (up === inside ? 9 : -8);
+  ctx.fillText(text, r.x + r.w / 2, outer ? within(y, outer.y + 6, outer.y + outer.h - 6) : y);
+}
+
+/** The texts past the end of bars, drawn after the clip of the marks so a bar at the edge of the plot keeps its text. */
+function drawOuterLabels(ctx: CanvasRenderingContext2D, m: PlotModel, g: Geometry, f: Frame) {
+  if (detail(f) === "far") return;
+  const dim = ctx.globalAlpha;
+  for (const { shape, alpha } of m.motion.drawn(f)) {
+    if (shape.kind !== "rect" || !shape.label) continue;
+    ctx.globalAlpha = dim * alpha;
+    rectLabel(ctx, shape, rectOf(shape, g), f.body);
+  }
+  ctx.globalAlpha = dim;
 }
 
 function drawRect(ctx: CanvasRenderingContext2D, color: string, sh: Extract<Shape, { kind: "rect" }>, g: Geometry, f: Frame) {
@@ -389,8 +411,8 @@ function blank(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Fram
   return true;
 }
 
-/** What the opacity of the cells means: a strip from the low end to the high one, at the right of the line under `top`. */
-function drawRamp(ctx: CanvasRenderingContext2D, ramp: Ramp, f: Frame, top: number, right = 0) {
+/** What the opacity of the cells means: a strip from the low end to the high one, at the right of the line under `top`; returns where its text starts. */
+function drawRamp(ctx: CanvasRenderingContext2D, ramp: Ramp, f: Frame, top: number, right = 0): number {
   const text = (v: number) => num(v, Math.min(ramp.decimals, 2));
   ctx.font = font(10, 500);
   const [lo, hi] = [text(ramp.lo), text(ramp.hi)];
@@ -412,13 +434,21 @@ function drawRamp(ctx: CanvasRenderingContext2D, ramp: Ramp, f: Frame, top: numb
   ctx.textAlign = "right";
   ctx.fillText(`${ramp.label}  ${lo}`, x0 - 6, top + 10);
   ctx.textAlign = "left";
+  return x0 - 6 - ctx.measureText(`${ramp.label}  ${lo}`).width;
+}
+
+/** The legend at the left of the line under `top`, ending before `end`. */
+function drawLegend(ctx: CanvasRenderingContext2D, m: PlotModel, f: Frame, top: number, used: { left: number; right: number }, end: number) {
+  const x = f.body.x + 12 + used.left;
+  legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), x, top + 4, Math.min(f.body.w - 24 - used.left - used.right, end - 12 - x));
 }
 
 function drawAround(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, g: Geometry, f: Frame, top: number) {
   const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: numbers(m.x), yNumbers: numbers(m.y) });
-  if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
-  if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
-  else if (m.ramp && detail(f) === "near") drawRamp(ctx, m.ramp, f, top, used.right);
+  const near = detail(f) === "near";
+  if (m.notes.length && near) cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
+  const end = !m.notes.length && m.ramp && near ? drawRamp(ctx, m.ramp, f, top, used.right) : Infinity;
+  if (m.legend.length) drawLegend(ctx, m, f, top, used, end);
 }
 
 /** One plot inside the body of `f`, from `top` down; true while it is still moving. */
@@ -446,6 +476,7 @@ function drawPanel(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: 
   ctx.globalAlpha = dim;
   if (hover) drawHover(ctx, layers[hover.layer][hover.shape], hover, g, f);
   ctx.restore();
+  drawOuterLabels(ctx, m, g, f);
   if (level !== "far") drawAround(ctx, m, s, g, f, top);
   if (hover && f.hover) tooltip(ctx, tipOf(m, hover), f.hover, f.body);
   return glidingX || glidingY || moving;
@@ -484,9 +515,9 @@ function drawAroundGrid(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec
   const box = { x: f.body.x + 12, y: top + 26 + (s.xAxis === "top" ? 13 : 0), w: f.body.w - 24, h: 0 };
   box.h = area.y + area.h - 19 - box.y;
   const used = axisTitles(ctx, box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: numbers(first.model.x), yNumbers: numbers(first.model.y) });
-  if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   if (m.notes.length) cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
-  else if (m.ramp) drawRamp(ctx, m.ramp, f, top, used.right);
+  const end = !m.notes.length && m.ramp ? drawRamp(ctx, m.ramp, f, top, used.right) : Infinity;
+  if (m.legend.length) drawLegend(ctx, m, f, top, used, end);
 }
 
 function drawFacets(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number): boolean {
