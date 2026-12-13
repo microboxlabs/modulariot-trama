@@ -187,6 +187,18 @@ describe("plot update", () => {
     expect(ys(11)).toEqual([50, 7]);
   });
 
+  it("scrolls a time axis that advanced at constant speed over the time between readings", () => {
+    const spec = sp([{ type: "line", x: "ts", y: "v" }]);
+    const at = (s: number) => reading([0, 60].map((d) => ({ ts: new Date(Date.UTC(2026, 0, 1, 0, 0, s + d)).toISOString(), v: 1 })));
+    const m = plot.update(null, at(0), spec, 0);
+    const start = m.x.glide.lo;
+    plot.update(m, at(10), spec, 10);
+    for (let i = 0; i < 5; i++) m.x.glide.step({ dt: 1, reduced: false });
+    expect(m.x.glide.lo - start).toBeCloseTo(5000);
+    for (let i = 0; i < 5; i++) m.x.glide.step({ dt: 1, reduced: false });
+    expect(m.x.glide.lo - start).toBeCloseTo(10000);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);

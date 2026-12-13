@@ -43,6 +43,8 @@ export interface PlotModel {
   /** The shapes of each mark of the spec, in its order. */
   layers: Shape[][];
   motion: Motion;
+  /** Seconds when the latest reading came. */
+  readAt: number;
   colors: KeyColors;
   /** Names the legend lists; empty when one colour says it all. */
   legend: string[];
@@ -65,7 +67,7 @@ const GAP = (1 - BAND) / 2;
 const axis = (): PlotAxis => ({ type: "linear", glide: new Glide(0, 1), labels: [], zero: false });
 
 export function emptyPlot(over: Partial<PlotModel> = {}): PlotModel {
-  return { x: axis(), y: axis(), layers: [], motion: new Motion(), colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
+  return { x: axis(), y: axis(), layers: [], motion: new Motion(), readAt: -Infinity, colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
 }
 
 type ColType = "number" | "time" | "text";
@@ -489,6 +491,9 @@ function colourNames(layers: Shape[][]): string[] {
   return [...names];
 }
 
+/** A time axis that advanced scrolls to its new range in the time between the two readings, up to this many seconds. */
+const FLOW_MAX_S = 30;
+
 function move(m: PlotModel, kept: boolean, x: Scale, y: Scale, t: number) {
   const scales = [[m.x, x], [m.y, y]] as const;
   const same = kept && scales.every(([a, s]) => a.type === s.type);
@@ -532,7 +537,10 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
     a.type = scale.type;
     a.labels = scale.labels;
     a.zero = reach[side].zero;
-    a.glide.to(...domainOf(scale, reach[side]), snap);
+    const [lo, hi] = domainOf(scale, reach[side]);
+    const advanced = scale.type === "time" && lo > a.glide.tlo && hi > a.glide.thi;
+    a.glide.to(lo, hi, snap, advanced ? Math.min(t - m.readAt, FLOW_MAX_S) : 0);
   }
+  m.readAt = t;
   return m;
 }
