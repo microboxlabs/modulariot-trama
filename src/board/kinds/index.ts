@@ -12,7 +12,7 @@ import { kind as heatmap } from "./heatmap";
 import { kind as histogram } from "./histogram";
 import { kind as indicator } from "./indicator";
 import { kind as plot } from "./plot";
-import { arrow, box, candle, density, hexbin } from "./plot.presets";
+import { arrow, box, candle, cells, density, hexbin } from "./plot.presets";
 import { kind as ranking } from "./ranking";
 import { kind as scatter } from "./scatter";
 import { info as sankey } from "./sankey.info";
@@ -55,6 +55,7 @@ const SLOTS: Slot[] = [
   eager(arrow),
   eager(hexbin),
   eager(density),
+  eager(cells),
   lazy(horizon, () => import("./horizon")),
   lazy(treemap, () => import("./treemap")),
   lazy(sankey, () => import("./sankey")),

@@ -22,7 +22,8 @@ function preset<S extends Common>(info: Omit<KindInfo<S>, "title"> & Pick<LiveKi
   const title = (s: S) => s.label || info.label;
   const toPlot = (s: S): PlotSpec => {
     const { facet, xAxis, yAxis, xTitle, yTitle, xScale, yScale, xMin, xMax, yMin, yMax } = s;
-    return { marks: marks(s), label: title(s), facet, sort: "data", xAxis, yAxis, xTitle, yTitle, xScale, yScale, xMin, xMax, yMin, yMax };
+    const sort = "sort" in s ? (s.sort as PlotSpec["sort"]) : "data";
+    return { marks: marks(s), label: title(s), facet, sort, xAxis, yAxis, xTitle, yTitle, xScale, yScale, xMin, xMax, yMin, yMax };
   };
   return {
     ...info,
@@ -172,5 +173,46 @@ export const density = preset(
   (s) => [
     { type: "density", x: s.x, y: s.y, series: s.series },
     ...(s.points ? [{ type: "dot" as const, x: s.x, y: s.y, series: s.series, size: null }] : []),
+  ],
+);
+
+const cellsSpec = z.strictObject({
+  x: column,
+  y: column,
+  value: column,
+  reduce: z.enum(["sum", "mean", "max", "min", "count"]).default("sum"),
+  palette: z.enum(["auto", "sequential", "diverging"]).default("auto"),
+  labels: z.boolean().default(false),
+  sort: z.enum(["data", "value", "name"]).default("data"),
+  ...common,
+});
+
+export const cells = preset(
+  {
+    id: "cells",
+    label: "Celdas",
+    category: "Estado",
+    description: "Un valor por cada cruce de dos categorías, como color: días por mes, hora por lugar, una matriz de correlaciones",
+    icon: "M2.5 2.5h3v3h-3zM6.5 2.5h3v3h-3zM10.5 2.5h3v3h-3zM2.5 6.5h3v3h-3zM6.5 6.5h3v3h-3zM10.5 6.5h3v3h-3zM2.5 10.5h3v3h-3zM6.5 10.5h3v3h-3zM10.5 10.5h3v3h-3z",
+    roles: [need("x", "Columnas", "text"), need("y", "Filas", "text"), need("value", "Valor (color)"), FACET],
+    options: [
+      { id: "reduce", label: "Varias filas en una celda", type: "choice", choices: [{ value: "sum", label: "Suma" }, { value: "mean", label: "Promedio" }, { value: "max", label: "Máximo" }, { value: "min", label: "Mínimo" }, { value: "count", label: "Cuenta" }] },
+      { id: "palette", label: "Colores", type: "choice", choices: [{ value: "auto", label: "Automáticos" }, { value: "sequential", label: "De menos a más" }, { value: "diverging", label: "Dos colores desde el cero" }] },
+      { id: "labels", label: "Escribir el valor en cada celda", type: "boolean" },
+      { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Filas de mayor a menor" }, { value: "name", label: "Por nombre" }] },
+      ...axesOptions,
+    ],
+    schema: cellsSpec,
+    migrate: (raw) => raw,
+    size: { w: 560, h: 320 },
+    sample: (step = 0) => {
+      const days = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+      const rows = days.flatMap((dia, d) => Array.from({ length: 12 }, (_, h) => ({ hora: `${String(h * 2).padStart(2, "0")}h`, dia, viajes: Math.round(40 + 30 * Math.sin((h + step) / 2) * (d < 5 ? 1 : 0.4) + 12 * noise(d * 13 + h)) })));
+      return { reading: sampleReading(rows), spec: { x: "hora", y: "dia", value: "viajes", reduce: "sum" as const, palette: "auto" as const, labels: false, sort: "data" as const, ...COMMON, label: "Viajes por hora y día" } };
+    },
+  },
+  (s) => [
+    { type: "cell", x: s.x, y: s.y, value: s.value, reduce: s.reduce, palette: s.palette },
+    ...(s.labels ? [{ type: "text" as const, x: s.x, y: s.y, text: s.value }] : []),
   ],
 );

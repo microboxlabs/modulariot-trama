@@ -24,6 +24,14 @@ const arrow = z.strictObject({ type: z.literal("arrow"), x: column, y: column, x
 const candle = z.strictObject({ type: z.literal("candle"), x: column, open: column, close: column, high: column, low: column });
 const hex = z.strictObject({ type: z.literal("hex"), x: column, y: column, count: z.enum(["auto", "10", "20", "40"]).default("auto") });
 const density = z.strictObject({ type: z.literal("density"), x: column, y: column, series });
+const cell = z.strictObject({
+  type: z.literal("cell"),
+  x: column,
+  y: column,
+  value: column,
+  reduce: z.enum(["sum", "mean", "max", "min", "count"]).default("sum"),
+  palette: z.enum(["auto", "sequential", "diverging"]).default("auto"),
+});
 const rule = z.strictObject({
   type: z.literal("rule"),
   x: z.number().nullable().default(null),
@@ -31,7 +39,7 @@ const rule = z.strictObject({
   label: z.string().trim().max(40).default(""),
 });
 
-const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, box, arrow, candle, hex, density, rule]);
+const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, box, arrow, candle, hex, density, cell, rule]);
 
 export const MAX_MARKS = 8;
 
@@ -48,7 +56,7 @@ export const spec = z.strictObject({
   label: z.string().max(80).default(""),
   /** One panel per value of this column, all on the same axes. */
   facet: column.nullable().default(null),
-  sort: z.enum(["data", "value"]).default("data"),
+  sort: z.enum(["data", "value", "name"]).default("data"),
   ...axesShape,
   ...scalesShape,
 });
@@ -70,5 +78,6 @@ export const MARK_LABEL: Record<MarkSpec["type"], string> = {
   candle: "Velas",
   hex: "Hexágonos",
   density: "Densidad",
+  cell: "Celdas",
   rule: "Regla",
 };

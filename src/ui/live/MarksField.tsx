@@ -32,6 +32,8 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
       return { type, x, y, count: "auto" };
     case "density":
       return { type, x, y, series };
+    case "cell":
+      return { type, x, y: series ?? x, value: y, reduce: "sum", palette: "auto" };
     case "rule":
       return { type, x: null, y: 0, label: "" };
   }
@@ -107,7 +109,8 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                   <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
                 )}
                 {m.type === "text" && <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />}
-                {m.type !== "text" && m.type !== "candle" && m.type !== "hex" && (
+                {m.type === "cell" && <ColumnSelect label="Valor (color)" value={m.value} columns={columns} onChange={(v) => v && set(i, { ...m, value: v })} />}
+                {m.type !== "text" && m.type !== "candle" && m.type !== "hex" && m.type !== "cell" && (
                   <ColumnSelect label="Series (color)" value={m.series} columns={columns} none="Sin series" onChange={(v) => set(i, { ...m, series: v })} />
                 )}
               </>

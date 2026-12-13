@@ -5,7 +5,7 @@ import { AXES, SCALES } from "./axes";
 import { fakeCtx } from "./fakectx";
 import { kind as plot } from "./plot";
 import type { Shape } from "./plot.data";
-import { arrow, box, candle, density, hexbin } from "./plot.presets";
+import { arrow, box, candle, cells, density, hexbin } from "./plot.presets";
 import type { PlotSpec } from "./plot.schema";
 import type { Frame } from "./types";
 
@@ -419,8 +419,58 @@ describe("plot update", () => {
     plot.draw(fakeCtx(), d, levels, frame);
   });
 
+  it("draws one cell per pair of categories, coloured by its value", () => {
+    const rows = [
+      { dia: "lun", hora: "08", v: 2 },
+      { dia: "lun", hora: "08", v: 4 },
+      { dia: "lun", hora: "09", v: 10 },
+      { dia: "mar", hora: "08", v: 0 },
+    ];
+    const spec = sp([{ type: "cell", x: "hora", y: "dia", value: "v" }, { type: "text", x: "hora", y: "dia", text: "v" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    type Poly = Extract<Shape, { kind: "poly" }>;
+    const drawn = m.layers[0] as Poly[];
+    expect([m.x.type, m.y.type]).toEqual(["band", "band"]);
+    expect(drawn.map((c) => c.tip!.lines[0].value)).toEqual(["6", "10", "0"]);
+    expect(drawn[0].rings[0]).toEqual([[0, 0], [1, 0], [1, 1], [0, 1]]);
+    expect(drawn.map((c) => +c.fill.toFixed(2))).toEqual([0.59, 0.94, 0.06]);
+    expect(m.ramp).toMatchObject({ label: "v", lo: 0, hi: 10, diverging: false });
+    expect(m.legend).toEqual([]);
+    expect(plot.hit(m, spec, frame, { x: 150, y: 120 })).not.toBeNull();
+    plot.draw(fakeCtx(), m, spec, { ...frame, hover: { x: 150, y: 120 } });
+
+    const mean = plot.update(null, reading(rows), sp([{ type: "cell", x: "hora", y: "dia", value: "v", reduce: "mean" }]), 0);
+    expect((mean.layers[0] as Poly[])[0].tip!.lines[0].value).toBe("3,0");
+
+    const signed = plot.update(null, reading([{ a: "x", b: "y", v: -5 }, { a: "x", b: "z", v: 10 }]), sp([{ type: "cell", x: "a", y: "b", value: "v" }]), 0);
+    expect((signed.layers[0] as Poly[]).map((c) => c.cell!.tone)).toEqual(["down", "up"]);
+    expect(signed.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true });
+
+    const many = Array.from({ length: 150 }, (_, i) => ({ anio: `${1880 + i}-01-01`, fila: "global", v: i }));
+    const stripes = plot.update(null, reading(many), sp([{ type: "cell", x: "anio", y: "fila", value: "v" }]), 0);
+    expect(stripes.layers[0]).toHaveLength(150);
+    expect(stripes.notes).toEqual([]);
+
+    const faceted = plot.update(null, reading([{ f: "a", x: "p", y: "q", v: 1 }, { f: "b", x: "p", y: "q", v: 9 }]), sp([{ type: "cell", x: "x", y: "y", value: "v" }], { facet: "f" }), 0);
+    expect(faceted.ramp).toMatchObject({ lo: 1, hi: 9 });
+    expect(faceted.panels.map((p) => +(p.model.layers[0][0] as Poly).fill.toFixed(2))).toEqual([0.06, 0.94]);
+
+    const k = cells.schema.parse({ x: "hora", y: "dia", value: "v", labels: true, sort: "value" });
+    const viaKind = cells.update(null, reading(rows), k, 0);
+    expect(viaKind.layers.map((l) => l[0].kind)).toEqual(["poly", "text"]);
+    expect(viaKind.x.labels).toEqual(["08", "09"]);
+    const rowsFirst = cells.update(null, reading([{ hora: "08", dia: "lun", v: 1 }, { hora: "08", dia: "mar", v: 9 }]), k, 0);
+    expect(rowsFirst.y.labels).toEqual(["mar", "lun"]);
+    expect(viaKind.layers[1].map((t) => (t as Extract<Shape, { kind: "text" }>).text)).toEqual(["2", "4", "10", "0"]);
+    const named = plot.update(null, reading([{ a: "10", b: "x", v: 1 }, { a: "9", b: "x", v: 1 }, { a: "1.5", b: "x", v: 1.2345 }]), sp([{ type: "cell", x: "a", y: "b", value: "v" }, { type: "text", x: "a", y: "b", text: "v" }], { sort: "name" }), 0);
+    expect(named.x.labels).toEqual(["1.5", "9", "10"]);
+    expect((named.layers[1][2] as Extract<Shape, { kind: "text" }>).text).toBe("1,23");
+    const years = plot.update(null, reading([{ f: "2023", x: "p", y: "q", v: 1 }, { f: "2022", x: "p", y: "q", v: 9 }]), sp([{ type: "cell", x: "x", y: "y", value: "v" }], { facet: "f" }), 0);
+    expect(years.panels.map((p) => p.name)).toEqual(["2022", "2023"]);
+  });
+
   it("offers boxes, candles and arrows as kinds that draw a plot with that mark", () => {
-    for (const k of [box, candle, arrow, hexbin, density]) {
+    for (const k of [box, candle, arrow, hexbin, density, cells]) {
       expect(kindOf(k.id)).toBe(k);
       const { reading: r, spec } = k.sample();
       const m = k.update(null, r, k.schema.parse(spec) as never, 0);

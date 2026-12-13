@@ -1,11 +1,11 @@
 import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
-import { withAlpha } from "./color";
+import { categorical, withAlpha } from "./color";
 import { cornerNote, farTitle, fit, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
-import { sig } from "./format";
+import { num, sig } from "./format";
 import { detail } from "./marks";
-import { updatePlot, type PlotAxis, type PlotModel, type Shape, type TipData } from "./plot.data";
+import { updatePlot, type PlotAxis, type PlotModel, type Ramp, type Shape, type TipData } from "./plot.data";
 import { MARK_LABEL, spec, type PlotSpec } from "./plot.schema";
 import type { Frame, LiveKind } from "./types";
 
@@ -20,7 +20,7 @@ function geometry(m: PlotModel, s: PlotSpec, f: Frame, top: number): Geometry {
   const end = f.body.y + f.body.h;
   const far = detail(f) === "far";
   const side = Math.max(10, f.h * 0.06);
-  const legendRoom = m.legend.length ? 24 : 12;
+  const legendRoom = m.legend.length || m.ramp ? 24 : 12;
   const y = top + (far ? 4 : Math.max(legendRoom, titleRoom(s)));
   const yRoom = m.y.type === "band" ? namesRoom(m.y.labels, f.body.w) : 48;
   const box = far
@@ -171,7 +171,11 @@ function outline(ctx: CanvasRenderingContext2D, sh: Poly, g: Geometry) {
 }
 
 /** A cell is set apart from its neighbours by a line of the card's colour; a level shows its edge. */
-function drawPoly(ctx: CanvasRenderingContext2D, color: string, sh: Poly, g: Geometry, f: Frame) {
+const SIDE = { down: 0, up: 1 };
+const toneColor = (sh: Poly, color: string) => (sh.cell?.tone ? categorical(SIDE[sh.cell.tone]) : color);
+
+function drawPoly(ctx: CanvasRenderingContext2D, base: string, sh: Poly, g: Geometry, f: Frame) {
+  const color = toneColor(sh, base);
   outline(ctx, sh, g);
   ctx.fillStyle = withAlpha(color, sh.fill);
   ctx.fill("evenodd");
@@ -286,6 +290,15 @@ function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y
     let best: Hover | null = null;
     let bestD = Infinity;
     layers[layer].forEach((sh, shape) => {
+      if (sh.kind === "poly" && sh.cell && sh.tip) {
+        const [[x0, y0], , [x1, y1]] = sh.rings[0];
+        const [ax, ay, bx, by] = [g.sx(x0), g.sy(y0), g.sx(x1), g.sy(y1)];
+        if (bestD > 0 && p.x >= Math.min(ax, bx) && p.x <= Math.max(ax, bx) && p.y >= Math.min(ay, by) && p.y <= Math.max(ay, by)) {
+          best = { layer, shape, point: 0, x: p.x, y: p.y, tip: sh.tip, color: null };
+          bestD = 0;
+        }
+        return;
+      }
       if (sh.kind === "rect" || sh.kind === "box") {
         const r = sh.kind === "box" ? thick(rectOf(spanOf(sh), g)) : rectOf(spanOf(sh), g);
         if (bestD > 0 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
@@ -339,10 +352,36 @@ function blank(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Fram
   return true;
 }
 
+/** What the opacity of the cells means: a strip from the low end to the high one, at the right of the line under `top`. */
+function drawRamp(ctx: CanvasRenderingContext2D, ramp: Ramp, f: Frame, top: number, right = 0) {
+  const text = (v: number) => num(v, Math.min(ramp.decimals, 2));
+  ctx.font = font(10, 500);
+  const [lo, hi] = [text(ramp.lo), text(ramp.hi)];
+  const x1 = f.body.x + f.body.w - right - 12 - ctx.measureText(hi).width - 6;
+  const x0 = x1 - 72;
+  const strip = ctx.createLinearGradient(x0, 0, x1, 0);
+  const stops: [number, string][] = ramp.diverging
+    ? [[0, withAlpha(categorical(0), 0.94)], [0.5, withAlpha(categorical(0), 0.06)], [0.5, withAlpha(categorical(1), 0.06)], [1, withAlpha(categorical(1), 0.94)]]
+    : [[0, withAlpha(THEME.brandInk, 0.06)], [1, withAlpha(THEME.brandInk, 0.94)]];
+  for (const [at, color] of stops) strip.addColorStop(at, color);
+  ctx.fillStyle = strip;
+  ctx.beginPath();
+  ctx.roundRect(x0, top + 7, 72, 6, 3);
+  ctx.fill();
+  ctx.fillStyle = THEME.faint;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText(hi, x1 + 6, top + 10);
+  ctx.textAlign = "right";
+  ctx.fillText(`${ramp.label}  ${lo}`, x0 - 6, top + 10);
+  ctx.textAlign = "left";
+}
+
 function drawAround(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, g: Geometry, f: Frame, top: number) {
   const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: numbers(m.x), yNumbers: numbers(m.y) });
   if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
+  else if (m.ramp && detail(f) === "near") drawRamp(ctx, m.ramp, f, top, used.right);
 }
 
 /** One plot inside the body of `f`, from `top` down; true while it is still moving. */
@@ -380,7 +419,7 @@ const NAME = 15;
 /** Where the grid of panels goes under `top`: below the legend, the note and the titles drawn above, over the title drawn below. */
 function gridOf(m: PlotModel, s: PlotSpec, f: Frame, top: number): Box {
   const near = detail(f) !== "far";
-  const above = m.legend.length || m.notes.length || s.yTitle || (s.xTitle && s.xAxis === "top");
+  const above = m.legend.length || m.notes.length || m.ramp || s.yTitle || (s.xTitle && s.xAxis === "top");
   const y = top + (near && above ? 22 : 0);
   const foot = near && s.xTitle && s.xAxis === "bottom" ? 16 : 0;
   return { x: f.body.x, y, w: f.body.w, h: f.body.y + f.body.h - foot - y };
@@ -410,6 +449,7 @@ function drawAroundGrid(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec
   const used = axisTitles(ctx, box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: numbers(first.model.x), yNumbers: numbers(first.model.y) });
   if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   if (m.notes.length) cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
+  else if (m.ramp) drawRamp(ctx, m.ramp, f, top, used.right);
 }
 
 function drawFacets(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number): boolean {
@@ -472,7 +512,7 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
   icon: "M2 13.5h12M3.5 13.5v-4h2v4M7 13.5v-6.5h2v6.5M10.5 13.5v-3h2v3M2.5 6.5l3.5-2.5 3 1.5 4.5-3",
   roles: [{ id: "facet", label: "Un panel por cada valor de", type: "text", required: false }],
   options: [
-    { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
+    { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }, { value: "name", label: "Por nombre" }] },
     ...axesOptions,
     ...scalesOptions,
   ],
