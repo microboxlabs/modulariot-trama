@@ -1,4 +1,6 @@
-import { bin, extent, greatest, min, pairs, quantileSorted } from "d3-array";
+import { bin, extent, greatest, max, min, pairs, quantileSorted } from "d3-array";
+import { contourDensity } from "d3-contour";
+import { hexbin } from "d3-hexbin";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
@@ -42,6 +44,11 @@ export type Shape =
    */
   | { kind: "box"; horizontal: boolean; a0: number; a1: number; lo: number; q1: number; mid: number; q3: number; hi: number; color: string | null; tone?: "up" | "down"; tip: TipData }
   | { kind: "arrow"; x: number; y: number; x2: number; y2: number; color: string | null; tip: TipData }
+  /**
+   * A filled outline in axis units: a cell of a grid or a level of a density. `id` says which one it is between readings,
+   * `fill` is its opacity, `line` draws its edge in its colour.
+   */
+  | { kind: "poly"; id: string; rings: [number, number][][]; fill: number; line: boolean; color: string | null; tip: TipData | null }
   | { kind: "rule"; x: number | null; y: number | null; label: string };
 
 export interface PlotModel {
@@ -228,7 +235,7 @@ interface Ctx {
 }
 
 /** The series name of each row of a mark, with the small ones folded into "Otros", biggest first. */
-function seriesOf(c: Ctx, m: Exclude<MarkSpec, { type: "rule" | "text" | "candle" }>, weight: (row: Row) => number) {
+function seriesOf(c: Ctx, m: Exclude<MarkSpec, { type: "rule" | "text" | "candle" | "hex" }>, weight: (row: Row) => number) {
   if (!m.series) {
     const name = c.solo(m);
     return { keys: [name], nameOf: () => name };
@@ -493,6 +500,82 @@ function candleLayer(c: Ctx, m: MarkOf<"candle">): { shapes: Shape[]; phrase: st
   return { shapes, phrase: `velas de ${m.close} según ${m.x} (${num(shapes.length)} períodos, ${num(ups)} cierran al alza)` };
 }
 
+const GRID = { w: 320, h: 200, pad: 24 };
+
+interface GridPoint {
+  gx: number;
+  gy: number;
+  row: Row;
+}
+
+/**
+ * The rows of a mark on a grid of 320 by 200 that covers both columns in every panel, and the way back to axis
+ * units. A log axis is laid out by powers of ten, so the cells keep their form on it.
+ */
+function gridOf(c: Ctx, m: { x: string; y: string }) {
+  const side = (scale: Scale, column: string, size: number) => {
+    const unit = (row: Row) => {
+      const v = scale.pos(row[column]);
+      if (scale.type !== "log" || v === null) return v;
+      return v > 0 ? Math.log10(v) : null;
+    };
+    const [lo = 0, hi = 0] = extent(c.all, (row) => unit(row) ?? undefined);
+    const k = (hi - lo || 1) / (size - GRID.pad * 2);
+    return { to: (row: Row) => { const v = unit(row); return v === null ? null : GRID.pad + (v - lo) / k; }, back: (g: number) => { const v = lo + (g - GRID.pad) * k; return scale.type === "log" ? 10 ** v : v; } };
+  };
+  const [x, y] = [side(c.x, m.x, GRID.w), side(c.y, m.y, GRID.h)];
+  const points = c.rows.flatMap((row): GridPoint[] => {
+    const [gx, gy] = [x.to(row), y.to(row)];
+    return gx === null || gy === null ? [] : [{ gx, gy, row }];
+  });
+  return { points, back: ([gx, gy]: number[]): [number, number] => [x.back(gx), y.back(gy)] };
+}
+
+/** The values of `column` in `rows` as one text, or as the lowest and the highest. */
+function rangeText(scale: Scale, column: string, rows: readonly Row[]): string {
+  const [lo, hi] = [min, max].map((pick) => {
+    const at = pick(rows, (row) => scale.pos(row[column]) ?? undefined);
+    return scale.text(rows.find((row) => scale.pos(row[column]) === at)?.[column]);
+  });
+  return lo === hi ? lo : `${lo} – ${hi}`;
+}
+
+const HEX = Array.from({ length: 6 }, (_, i) => [Math.sin((i * Math.PI) / 3), -Math.cos((i * Math.PI) / 3)]);
+
+/** How many rows fall in each cell of a grid of hexagons; a fuller cell is more opaque. */
+function hexLayer(c: Ctx, m: MarkOf<"hex">): { shapes: Shape[]; phrase: string } {
+  const g = gridOf(c, m);
+  const columns = m.count === "auto" ? Math.max(8, Math.min(30, Math.round(Math.sqrt(c.all.length) / 1.5))) : Number(m.count);
+  const radius = GRID.w / (columns * Math.sqrt(3));
+  const cells = hexbin<GridPoint>().x((p) => p.gx).y((p) => p.gy).radius(radius)(g.points);
+  const most = max(cells, (cell) => cell.length) ?? 1;
+  const shapes = cells.map((cell): Shape => {
+    const rows = cell.map((p) => p.row);
+    const lines = [{ label: m.x, value: rangeText(c.x, m.x, rows) }, { label: m.y, value: rangeText(c.y, m.y, rows) }];
+    const ring = HEX.map(([dx, dy]) => g.back([cell.x + dx * radius, cell.y + dy * radius]));
+    return { kind: "poly", id: `${cell.x.toFixed(2)}|${cell.y.toFixed(2)}`, rings: [ring], fill: 0.14 + 0.8 * (cell.length / most), line: false, color: null, tip: { title: `${num(cell.length)} ${cell.length === 1 ? "fila" : "filas"}`, lines } };
+  });
+  return { shapes, phrase: `${num(g.points.length)} filas de ${m.y} según ${m.x} en ${num(cells.length)} hexágonos; el más lleno tiene ${num(most)}` };
+}
+
+const LEVELS = 6;
+
+/** Where the rows concentrate: nested outlines of equal density, one set per series. */
+function densityLayer(c: Ctx, m: MarkOf<"density">): { shapes: Shape[]; phrase: string } {
+  const { nameOf } = seriesOf(c, m, () => 1);
+  const g = gridOf(c, m);
+  const groups = new Map<string | null, GridPoint[]>();
+  for (const p of g.points) groups.set(nameOf(p.row), [...(groups.get(nameOf(p.row)) ?? []), p]);
+  const estimate = contourDensity<GridPoint>().x((p) => p.gx).y((p) => p.gy).size([GRID.w, GRID.h]).bandwidth(14).thresholds(LEVELS);
+  const shapes = [...groups].flatMap(([key, points]) =>
+    (points.length < 3 ? [] : estimate(points)).flatMap((level, i): Shape[] => {
+      const rings = level.coordinates.flat().map((ring) => ring.map(g.back));
+      return rings.length ? [{ kind: "poly", id: `${key}|${i}`, rings, fill: 0.09, line: true, color: key, tip: null }] : [];
+    }),
+  );
+  return { shapes, phrase: `densidad de ${num(g.points.length)} filas de ${m.y} según ${m.x}` };
+}
+
 function arrowLayer(c: Ctx, m: MarkOf<"arrow">): { shapes: Shape[]; phrase: string } {
   const { nameOf } = seriesOf(c, m, () => 1);
   const all: Shape[] = [];
@@ -542,6 +625,10 @@ function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string } {
       return arrowLayer(c, m);
     case "candle":
       return candleLayer(c, m);
+    case "hex":
+      return hexLayer(c, m);
+    case "density":
+      return densityLayer(c, m);
     case "rule": {
       const name = m.label ? ` («${m.label}»)` : "";
       return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${sig((m.x ?? m.y)!)}${name}` };
@@ -595,6 +682,14 @@ function reachShape(s: Shape, x: Reach, y: Reach) {
       x.values.push(s.x, s.x2);
       y.values.push(s.y, s.y2);
       return;
+    case "poly":
+      for (const [px, py] of s.rings.flat()) {
+        x.values.push(px);
+        y.values.push(py);
+      }
+      x.tight = true;
+      y.tight = true;
+      return;
     default:
       x.values.push(s.x);
       y.values.push(s.y);
@@ -637,6 +732,7 @@ function fieldsOf(sh: Shape, side: "x" | "y"): readonly string[] {
       return side === "x" ? ["x", "x2"] : ["y", "y2"];
     case "path":
     case "area":
+    case "poly":
       return [];
     default:
       return [side];
@@ -649,6 +745,10 @@ function logShape(sh: Shape, side: "x" | "y", log: (v: number) => number) {
       if (side === "x") p[0] = log(p[0]);
       else p.splice(1, p.length - 1, ...p.slice(1).map(log));
     }
+    return;
+  }
+  if (sh.kind === "poly") {
+    for (const p of sh.rings.flat()) p[side === "x" ? 0 : 1] = log(p[side === "x" ? 0 : 1]);
     return;
   }
   const values = sh as unknown as Record<string, number | null>;
@@ -704,7 +804,7 @@ function columnsOf(m: Exclude<MarkSpec, { type: "rule" }>): (string | null)[] {
   return Object.entries(fields).flatMap(([k, v]) => (NAMED.has(k) && (typeof v === "string" || v === null) ? [v] : []));
 }
 
-const coloured = (m: MarkSpec) => m.type !== "rule" && m.type !== "text" && m.type !== "candle";
+const coloured = (m: MarkSpec) => !["rule", "text", "candle", "hex"].includes(m.type);
 
 function colourNames(layers: Shape[][]): string[] {
   const names = new Set<string>();

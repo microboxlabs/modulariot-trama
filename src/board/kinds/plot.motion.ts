@@ -34,6 +34,8 @@ function nameOf(sh: Shape): string {
       return `b|${sh.tip.title}|${sh.color}`;
     case "arrow":
       return `a|${sh.color}`;
+    case "poly":
+      return `g|${sh.id}`;
     default:
       return `p|${sh.color}`;
   }
