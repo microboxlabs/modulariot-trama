@@ -208,10 +208,10 @@ class Planner {
         return this.addEdge(before);
       case "remove_edge":
         return this.removeEdge();
-      default:
-        return this.setTitle();
       case "set_palette":
         return this.setPalette();
+      default:
+        return this.setTitle();
     }
   }
 
