@@ -126,7 +126,7 @@ function collect(r: Reading, s: BarsSpec): { cats: Cat[]; temporal: boolean } {
   };
   if (temporal) {
     const keys = [...byKey.keys()] as number[];
-    const all = unit ? withGaps(keys, unit, utc, MAX_PERIODS) : keys.sort((a, b) => a - b);
+    const all = unit ? withGaps(keys, unit, utc, MAX_PERIODS) : keys.toSorted((a, b) => a - b);
     return { cats: all.map((t) => cat(t, byKey.get(t) ?? new Map())), temporal };
   }
   const cats = [...byKey].map(([key, values]) => cat(key, values));

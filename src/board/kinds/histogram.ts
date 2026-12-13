@@ -75,6 +75,9 @@ function empty(missing: string | null): HistogramModel {
   };
 }
 
+/** The highest bar: every row when the bins accumulate, else the fullest bin. */
+const topOf = (m: HistogramModel, s: HistogramSpec, rows: number) => (s.cumulative ? Math.max(1, rows) : (m.peak?.count ?? 1));
+
 function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: number): HistogramModel {
   const missing = missingColumn(r, [s.value, s.series]);
   if (missing) return empty(missing);
@@ -98,10 +101,11 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   if ((s.xMin !== null || s.xMax !== null) && ends[1]! > ends[0]!) binner.domain(ends as [number, number]);
   const bins = binner(inside).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
   const single = inside.length && !bins.length ? [{ x0: inside[0].v - 0.5, x1: inside[0].v + 0.5, items: inside }] : bins.map((b) => ({ x0: b.x0!, x1: b.x1!, items: [...b] }));
-  const running = Object.fromEntries(keys.map((k) => [field(k), 0]));
+  const zero = () => Object.fromEntries(keys.map((k) => [field(k), 0]));
+  let counts = zero();
   m.bars.set(
     single.map((b, i) => {
-      const counts = s.cumulative ? running : Object.fromEntries(keys.map((k) => [field(k), 0]));
+      if (!s.cumulative) counts = zero();
       for (const d of b.items) counts[field(names.has(d.series) ? d.series : OTHERS)]++;
       return [String(i), { x0: b.x0, x1: b.x1, ...counts }] as const;
     }),
@@ -117,7 +121,7 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   m.unit = measure.unit;
   const snap = !prev || !!prev.missing || !Number.isFinite(t);
   m.x.to(single[0]?.x0 ?? 0, single.at(-1)?.x1 ?? 1, snap);
-  const peak = s.cumulative ? Math.max(1, inside.length) : (m.peak?.count ?? 1);
+  const peak = topOf(m, s, inside.length);
   m.y.to(...numberDomain(declaredY(s), [0, peak * 1.08], [0, 1, peak]), snap);
   return m;
 }

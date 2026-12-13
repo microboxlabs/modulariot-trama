@@ -199,23 +199,40 @@ function rectLabel(ctx: CanvasRenderingContext2D, sh: Extract<Shape, { kind: "re
   const { text, at } = sh.label!;
   ctx.font = font(10.5, 550);
   const w = ctx.measureText(text).width;
-  const inside = sh.horizontal ? r.w >= w + 10 && r.h >= 12 : r.w >= w + 4 && r.h >= 16;
-  const up = sh.v1 >= sh.v0;
+  const [along, thick] = sh.horizontal ? [r.w, r.h] : [r.h, r.w];
+  const inside = sh.horizontal ? along >= w + 10 && thick >= 12 : thick >= w + 4 && along >= 16;
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
   ctx.fillStyle = inside ? THEME.card : THEME.muted;
   if (at === "middle") {
     if (inside) ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2);
   } else if (sh.horizontal) {
-    const end = up ? r.x + r.w : r.x;
-    const out = up === inside ? -1 : 1;
-    ctx.textAlign = out < 0 ? "right" : "left";
-    if (r.h >= 12) ctx.fillText(text, end + out * 5, r.y + r.h / 2);
-  } else if (inside || r.w >= w + 2) {
-    const end = up ? r.y : r.y + r.h;
-    ctx.fillText(text, r.x + r.w / 2, end + (up === inside ? 9 : -8));
+    if (thick >= 12) endLabelAcross(ctx, text, sh.v1 >= sh.v0, inside, r);
+  } else if (inside || thick >= w + 2) {
+    endLabelUp(ctx, text, sh.v1 >= sh.v0, inside, r);
   }
   ctx.textAlign = "left";
+}
+
+function endLabelAcross(ctx: CanvasRenderingContext2D, text: string, up: boolean, inside: boolean, r: Box) {
+  const out = up === inside ? -1 : 1;
+  ctx.textAlign = out < 0 ? "right" : "left";
+  ctx.fillText(text, (up ? r.x + r.w : r.x) + out * 5, r.y + r.h / 2);
+}
+
+function endLabelUp(ctx: CanvasRenderingContext2D, text: string, up: boolean, inside: boolean, r: Box) {
+  ctx.fillText(text, r.x + r.w / 2, (up ? r.y : r.y + r.h) + (up === inside ? 9 : -8));
+}
+
+function drawRect(ctx: CanvasRenderingContext2D, color: string, sh: Extract<Shape, { kind: "rect" }>, g: Geometry, f: Frame) {
+  const r = rectOf(sh, g);
+  const plain = sh.color === null ? 0.78 : 0.9;
+  ctx.fillStyle = sh.accent ? THEME.accent : withAlpha(color, sh.fill ?? plain);
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = THEME.card;
+  ctx.lineWidth = Math.max(0.75, f.px);
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  if (sh.label && detail(f) !== "far") rectLabel(ctx, sh, r);
 }
 
 function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow | Poly>, g: Geometry, f: Frame) {
@@ -234,13 +251,7 @@ function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shap
   ctx.strokeStyle = color;
   ctx.lineJoin = "round";
   if (sh.kind === "rect") {
-    const r = rectOf(sh, g);
-    ctx.fillStyle = sh.accent ? THEME.accent : withAlpha(color, sh.fill ?? (sh.color === null ? 0.78 : 0.9));
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    ctx.strokeStyle = THEME.card;
-    ctx.lineWidth = Math.max(0.75, f.px);
-    ctx.strokeRect(r.x, r.y, r.w, r.h);
-    if (sh.label && detail(f) !== "far") rectLabel(ctx, sh, r);
+    drawRect(ctx, color, sh, g, f);
   } else if (sh.kind === "dot") {
     ctx.fillStyle = withAlpha(color, 0.62);
     ctx.lineWidth = 0.75 * f.px;
