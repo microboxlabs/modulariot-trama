@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use trama_prep::{Capabilities, NoQueries, OnState, Prep, PrepState, QuerySource, Recipe, RunOptions};
+use trama_prep::{Approvals, Capabilities, NoQueries, OnState, Prep, PrepState, QuerySource, Recipe, RunOptions};
 
 pub fn cache() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/prep-test-cache")
@@ -43,7 +43,9 @@ pub async fn prep() -> Prep {
 }
 
 pub async fn prep_with(queries: Arc<dyn QuerySource>) -> Prep {
-    Prep::new(capabilities().await, queries)
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Prep::new(capabilities().await, queries, Arc::new(Approvals::new(cache().join("aprobaciones").join(format!("{}-{n}.json", std::process::id())))))
 }
 
 /// An empty project folder unique to the test.

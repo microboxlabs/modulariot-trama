@@ -4,6 +4,7 @@
 pub use dashboard_core::{Actor, CredentialSummary, DataSource, Error, ErrorKind};
 use super::platform::{Platform, SessionView};
 use crate::prep::connection::{ProjectData, ProjectResult};
+use dashboard_core::export::{ExportLimits, Exported};
 use dashboard_core::platform::{self as miot, CONNECTION_ID};
 use dashboard_core::project::CONNECTION_ID as PROJECT_ID;
 use dashboard_core::{ConnectionTest, Event, Health, Operation, PoolState, QueryResult, RunLimits, Schema, Store, Subject};
@@ -211,6 +212,11 @@ impl DashboardClient {
             return self.run_project_query(query, limits).await.map(|r| r.result);
         }
         self.store.run_query(&self.tenant, connection, query, parameters, limits, actor).await
+    }
+
+    /// Exports a query body on a stored SQL connection to an NDJSON file, for a query source.
+    pub async fn export_query(&self, connection: &str, query: &Value, parameters: &Value, target: &std::path::Path, limits: ExportLimits, actor: &Actor) -> Result<Exported, Error> {
+        self.store.export_query(&self.tenant, connection, query, parameters, target, limits, actor).await
     }
 
     /// Tables, views and columns of a SQL connection; cached unless `refresh`.

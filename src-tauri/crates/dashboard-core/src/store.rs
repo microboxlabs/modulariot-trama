@@ -8,6 +8,7 @@ use crate::cipher::{Cipher, VERSION};
 use crate::credentials::{self, CredentialInput, CredentialKind, CredentialSummary, Resolved};
 use crate::datasources::{self, normalize_settings, DataSource, DataSourceKind};
 use crate::error::{Error, ErrorKind, Result, Stage};
+use crate::export::{ExportLimits, Exported, Ndjson};
 use crate::oauth::{self, TokenCache};
 use crate::operations::{self, Operation, OperationInput, OperationKind};
 use crate::parse::is_operation_id;
@@ -1080,6 +1081,59 @@ impl Store {
 }
 
 impl Store {
+    /// Exports a query body on a SQL connection to `target` as NDJSON within `limits`, with
+    /// the same checks, credentials, read-only transaction and records as `run_query`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn export_query(&self, tenant: &str, datasource_id: &str, query: &Value, parameters: &Value, target: &Path, limits: ExportLimits, actor: &Actor) -> Result<Exported> {
+        let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
+        let ds = self.datasource_or_404(tenant, datasource_id)?;
+        if ds.kind.spec().operation != Some("SQL") {
+            return Err(Error::new(ErrorKind::Unsupported, format!("{} connections cannot export rows; only SQL connections can", ds.kind.spec().label)));
+        }
+        let op = operations::parse_query(query)?;
+        let cred_ref = ds.credential_ref.clone();
+        let result = async {
+            Self::operation_fits(&ds, op.kind)?;
+            if !ds.is_active {
+                return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
+            }
+            let cred = self.credential_for(tenant, &ds)?;
+            self.check_reach(&ds, cred.as_ref(), limits.timeout).await?;
+            let mut out = Ndjson::create(target, limits.max_rows)?;
+            let (columns, cut) = match ds.kind {
+                DataSourceKind::Bigquery => {
+                    let params = operations::resolve_values(&op, parameters)?.into_iter().map(|(p, v)| (p.name.clone(), p.kind, v)).collect();
+                    let st = bigquery::Named { text: op.statement.clone().unwrap_or_default(), params };
+                    let bq = self.bigquery_target(tenant, &ds, cred.as_ref(), false).await?;
+                    self.bigquery.export(&self.http, &bq, &st, &mut out, limits.timeout).await?
+                }
+                DataSourceKind::Sqlite => {
+                    let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
+                    let st = Statement { text: op.statement.clone().unwrap_or_default(), values: values(&op, parameters)? };
+                    let (written, columns, cut) = sql::export_sqlite(path, st, out, limits.timeout).await?;
+                    out = written;
+                    (columns, cut)
+                }
+                kind => {
+                    let engine = Self::engine(kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", kind.spec().label)))?;
+                    let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;
+                    let (username, password) = Self::login(cred.as_ref().map(|(_, c)| c))?;
+                    let st = Statement { text: op.statement.clone().unwrap_or_default(), values: values(&op, parameters)? };
+                    let (pool, waiting) = self.pools.checkout(tenant, &ds.id, engine, &ep, &Login { username: &username, password: &password }, &ds.pool_settings())?;
+                    let result = sql::export_pooled(&pool, &waiting, &ep, &password, &st, &mut out, limits.timeout).await;
+                    self.forget_pool_after(tenant, &ds.id, &waiting, result.as_ref().err());
+                    result?
+                }
+            };
+            out.finish(columns, cut)
+        }
+        .await;
+        if !result.as_ref().is_err_and(|e| e.kind == ErrorKind::Busy) {
+            self.record_both(tenant, &ds, cred_ref.as_deref(), EventKind::Run, actor, Some(&op.name), result.as_ref().err(), true)?;
+        }
+        result
+    }
+
     /// Up to `rows` catalog rows of a SQL connection.
     async fn read_catalog(&self, tenant: &str, ds: &DataSource, rows: usize) -> Result<sql::Catalog> {
         if ds.kind == DataSourceKind::Sqlite {

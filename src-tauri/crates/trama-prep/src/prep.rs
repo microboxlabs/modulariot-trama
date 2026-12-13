@@ -1,6 +1,7 @@
 //! The executor's entry points for one app: state of a board, file loads and
 //! profiles, runs (one per board at a time) and their cancel handles.
 
+use crate::approvals::Approvals;
 use crate::capability::Capabilities;
 use crate::engine::{Cancel, Engine};
 use crate::error::{Error, Result};
@@ -54,6 +55,7 @@ impl RunHandle {
 pub struct Prep {
     pub(crate) caps: Arc<Capabilities>,
     pub(crate) queries: Arc<dyn QuerySource>,
+    pub(crate) approvals: Arc<Approvals>,
     pub(crate) active: Registry,
 }
 
@@ -62,8 +64,13 @@ pub(crate) fn key(project: &Path, board: &str) -> (PathBuf, String) {
 }
 
 impl Prep {
-    pub fn new(caps: Arc<Capabilities>, queries: Arc<dyn QuerySource>) -> Self {
-        Self { caps, queries, active: Registry::default() }
+    pub fn new(caps: Arc<Capabilities>, queries: Arc<dyn QuerySource>, approvals: Arc<Approvals>) -> Self {
+        Self { caps, queries, approvals, active: Registry::default() }
+    }
+
+    /// Records that the person approved the Python program of `node` whose SHA-256 is `code_hash`.
+    pub fn approve(&self, project: &Path, board: &str, node: &str, code_hash: &str) -> Result<()> {
+        self.approvals.approve(project, board, node, code_hash)
     }
 
     pub fn capabilities(&self) -> &Capabilities {
@@ -88,7 +95,7 @@ impl Prep {
             return Ok(a.state.clone());
         }
         segment(&recipe.board)?;
-        Ok(stored_state(&Layout::new(project), recipe, self.engine_status()))
+        Ok(stored_state(&Layout::new(project), recipe, self.engine_status(), &self.approvals))
     }
 
     /// Profiles a file without loading it.
@@ -119,7 +126,7 @@ impl Prep {
             if active.contains_key(&k) {
                 return Err(Error::new("busy", format!("Board {} is running; load the file when the run ends", recipe.board)));
             }
-            let mut state = stored_state(&layout, recipe, EngineStatus::Ready);
+            let mut state = stored_state(&layout, recipe, EngineStatus::Ready, &self.approvals);
             let mut reading = NodeState::new(NodeStatus::Running);
             reading.load = Some(crate::types::LoadInfo { id: String::new(), file: Some(crate::files::file_name(file)), sheet: sheet.clone(), bytes: Some(layout::file_size(file)) });
             state.nodes.insert(node.to_string(), reading);
@@ -194,8 +201,9 @@ pub(crate) fn published(layout: &Layout) -> Vec<Manifest> {
 }
 
 /// The state from the files on disk: stored results whose fingerprint still matches are
-/// `done` (or `error`), everything else `stale`, sources with nothing `waiting_file`.
-pub(crate) fn stored_state(layout: &Layout, recipe: &Recipe, engine: EngineStatus) -> PrepState {
+/// `done` (or `error`), everything else `stale`, sources with nothing `waiting_file`, Python
+/// steps whose program the person has not approved `needs_review`.
+pub(crate) fn stored_state(layout: &Layout, recipe: &Recipe, engine: EngineStatus, approvals: &Approvals) -> PrepState {
     let fps = recipe.fingerprints(&current_loads(layout, recipe));
     let tables = published(layout);
     let mut nodes = BTreeMap::new();
@@ -211,7 +219,7 @@ pub(crate) fn stored_state(layout: &Layout, recipe: &Recipe, engine: EngineStatu
                     _ => NodeState::new(NodeStatus::WaitingFile),
                 }
             }
-            Spec::Step(s) if s.language == Language::Python => NodeState::new(NodeStatus::NeedsReview),
+            Spec::Step(s) if s.language == Language::Python && !approvals.approved(layout.project(), &recipe.board, &n.id, &s.code) => NodeState::new(NodeStatus::NeedsReview),
             Spec::Step(_) | Spec::Table(_) => {
                 let rec = read_record(layout, &recipe.board, &n.id, false);
                 let published_ok = match &n.spec {

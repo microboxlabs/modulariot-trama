@@ -3,6 +3,7 @@
 //! and the built-in connection `proyecto`.
 
 pub mod connection;
+pub mod queries;
 #[cfg(test)]
 mod tests;
 
@@ -14,12 +15,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Runtime};
-use trama_prep::{Capabilities, Capability, ColumnProfile, Error, FileOptions, FileProfile, Manifest, NoQueries, OnState, Prep, PrepState, Recipe, RowsPage, RunOptions, Tab};
+use trama_prep::{Approvals, Capabilities, Capability, ColumnProfile, Error, FileOptions, FileProfile, Manifest, OnState, QuerySource, Prep, PrepState, Recipe, RowsPage, RunOptions, Tab};
 
 pub const UPDATE_EVENT: &str = "prep-update";
 pub const PROGRESS_EVENT: &str = "capability-progress";
 /// Folder of the downloaded capabilities inside the app data folder.
 pub const CAPABILITIES_DIR: &str = "capacidades";
+/// The approved Python programs, in the app data folder so work in a project folder cannot add one.
+pub const APPROVALS_FILE: &str = "aprobaciones.json";
 pub const MAX_PAGE: u64 = trama_prep::read::MAX_PAGE;
 
 pub struct PrepApp {
@@ -29,8 +32,8 @@ pub struct PrepApp {
 }
 
 impl PrepApp {
-    pub fn new(capabilities: PathBuf) -> Self {
-        Self { prep: Prep::new(Arc::new(Capabilities::new(capabilities)), Arc::new(NoQueries)), runs: Arc::default() }
+    pub fn new(capabilities: PathBuf, approvals: PathBuf, queries: Arc<dyn QuerySource>) -> Self {
+        Self { prep: Prep::new(Arc::new(Capabilities::new(capabilities)), queries, Arc::new(Approvals::new(approvals))), runs: Arc::default() }
     }
 
     /// Cancels every run, which kills its engine, and waits up to `wait` for them to end.
@@ -169,6 +172,17 @@ pub async fn prep_profile(state: St<'_>, reg: Reg<'_>, project: String, board: S
 #[tauri::command]
 pub async fn prep_tables(state: St<'_>, reg: Reg<'_>, project: String) -> Result<Vec<Manifest>, String> {
     Ok(state.prep.tables(&root(&reg, &project)?))
+}
+
+/// Records that the person approved the Python program of a step, by the SHA-256 of its code.
+/// Only the app's own window may call it; no MCP tool reaches it.
+#[tauri::command]
+pub async fn prep_approve(state: St<'_>, reg: Reg<'_>, webview: tauri::Webview, project: String, board: String, node: String, code_hash: String) -> Result<(), String> {
+    let page = webview.url().map_err(|e| e.to_string())?;
+    if webview.label() != "main" || !crate::dashboard::app_page(&page) {
+        return Err(coded(Error::new("not_allowed", "Only the Trama window can approve a program")));
+    }
+    state.prep.approve(&root(&reg, &project)?, &board, &node, &code_hash).map_err(coded)
 }
 
 #[tauri::command]

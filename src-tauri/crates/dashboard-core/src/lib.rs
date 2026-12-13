@@ -9,6 +9,7 @@ mod cipher;
 pub mod credentials;
 pub mod datasources;
 mod error;
+pub mod export;
 pub mod mapbox;
 pub mod net;
 mod oauth;

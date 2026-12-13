@@ -57,7 +57,7 @@ impl Collect {
     }
 }
 
-fn temp(name: &str) -> PathBuf {
+pub(crate) fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("trama-live-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -82,12 +82,12 @@ fn rows(u: &Update) -> usize {
     u.reading.as_ref().map_or(0, |r| r.rows.len())
 }
 
-fn store(dir: &Path) -> Arc<Dashboard> {
+pub(crate) fn store(dir: &Path) -> Arc<Dashboard> {
     std::fs::create_dir_all(dir.join("store")).unwrap();
     Arc::new(Dashboard { local: Local::for_test(dir.join("store"), "k".repeat(44)), ..Default::default() })
 }
 
-fn connection(state: &Dashboard, kind: &str, settings: Value, credential: CredentialChange) -> String {
+pub(crate) fn connection(state: &Dashboard, kind: &str, settings: Value, credential: CredentialChange) -> String {
     let client = state.client("local").unwrap();
     let input = SaveInput {
         id: None,
@@ -240,17 +240,17 @@ fn cache_stays_within_its_limits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn tool(name: &str) -> Option<PathBuf> {
+pub(crate) fn tool(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
 }
 
-struct Cluster {
+pub(crate) struct Cluster {
     dir: PathBuf,
-    port: u16,
+    pub port: u16,
 }
 
 impl Cluster {
-    fn start(dir: &Path) -> Self {
+    pub fn start(dir: &Path) -> Self {
         let data = dir.join("pg");
         let ok = std::process::Command::new(tool("initdb").unwrap())
             .args(["-D", data.to_str().unwrap(), "-U", "trama_test", "--auth=trust", "-E", "UTF8", "--no-instructions"])
@@ -271,7 +271,7 @@ impl Cluster {
         assert!(std::process::Command::new(tool("pg_ctl").unwrap()).args(all).stdout(std::process::Stdio::null()).status().unwrap().success());
     }
 
-    fn sql(&self, statement: &str) {
+    pub fn sql(&self, statement: &str) {
         self.sql_on("postgres", statement);
     }
 
@@ -283,7 +283,7 @@ impl Cluster {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
-    fn value(&self, statement: &str) -> String {
+    pub fn value(&self, statement: &str) -> String {
         let out = std::process::Command::new(tool("psql").unwrap())
             .args(["-h", "127.0.0.1", "-p", &self.port.to_string(), "-U", "trama_test", "-d", "postgres", "-tAq", "-c", statement])
             .output()
@@ -312,7 +312,7 @@ fn number(v: &Value) -> f64 {
     v.as_str().and_then(|s| s.parse().ok()).unwrap_or(f64::NAN)
 }
 
-fn live_pg() -> bool {
+pub(crate) fn live_pg() -> bool {
     let on = std::env::var("TRAMA_TEST_LIVE_PG").as_deref() == Ok("1") && ["initdb", "pg_ctl", "psql"].iter().all(|t| tool(t).is_some());
     if !on {
         eprintln!("skipped: set TRAMA_TEST_LIVE_PG=1 with initdb, pg_ctl and psql on PATH");

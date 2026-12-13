@@ -53,7 +53,9 @@ pub fn run() {
             }
             app.manage(sessions::Sessions::default());
             app.manage(attachments::Attachments::default());
-            let prep = prep::PrepApp::new(data.join(prep::CAPABILITIES_DIR));
+            let handle = app.handle().clone();
+            let queries = prep::queries::Queries::new(move || handle.try_state::<dashboard::Dashboard>().ok_or("Trama is starting")?.client(dashboard::LOCAL));
+            let prep = prep::PrepApp::new(data.join(prep::CAPABILITIES_DIR), data.join(prep::APPROVALS_FILE), std::sync::Arc::new(queries));
             let dashboard = dashboard::Dashboard::default();
             let _ = dashboard.prep.set(prep.prep.clone());
             app.manage(dashboard);
@@ -156,6 +158,7 @@ pub fn run() {
             prep::prep_rows,
             prep::prep_profile,
             prep::prep_tables,
+            prep::prep_approve,
             prep::capability_status,
             prep::capability_install
         ])

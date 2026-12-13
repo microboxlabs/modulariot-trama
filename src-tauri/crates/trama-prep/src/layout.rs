@@ -33,6 +33,9 @@ impl Layout {
     pub fn tmp(&self) -> PathBuf {
         self.datos.join(".tmp")
     }
+    pub fn project(&self) -> &Path {
+        self.datos.parent().unwrap_or(&self.datos)
+    }
     pub fn sources(&self, board: &str) -> PathBuf {
         self.datos.join("fuentes").join(board)
     }

@@ -3,7 +3,7 @@
 //! sends updates to the webview.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::dashboard::{Dashboard, LOCAL};
 use crate::projects::Projects;

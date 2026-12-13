@@ -1,13 +1,16 @@
-//! A run of a board: sources, SQL steps with their row accounting and checks,
-//! tables with their manifest, quality, the sample pass, cleanup of removed
+//! A run of a board: sources, SQL and Python steps with their row accounting and
+//! checks, tables with their manifest, quality, the sample pass, cleanup of removed
 //! nodes and the run log. Every change is reported through `OnState`.
 
+use crate::approvals::Approvals;
+use crate::capability::Capabilities;
 use crate::checks;
 use crate::engine::{translate, Cancel, Engine, Script, DEFAULT_TIMEOUT};
 use crate::error::{Error, Result};
-use crate::layout::{self, segment, Layout, Record};
+use crate::layout::{self, segment, Layout, Record, Scratch};
 use crate::prep::{self, key, Active, OnState, Prep, Registry, RunHandle, RunOptions};
 use crate::recipe::{Check, Kind, Language, Node, Origin, Recipe, Spec, StepSpec, TableSpec};
+use crate::python;
 use crate::source::{self, measure, positional, read_measure, QuerySource};
 use crate::sqltext;
 use crate::types::{CheckResult, ColumnType, EngineStatus, Manifest, ManifestCheck, ManifestColumn, NodeState, NodeStatus, Pass, PrepState, Quality, RunInfo, RunStatus};
@@ -92,6 +95,8 @@ struct Runner {
     engine: Engine,
     engine_version: String,
     queries: Arc<dyn QuerySource>,
+    caps: Arc<Capabilities>,
+    approvals: Arc<Approvals>,
     cancel: Cancel,
     on_state: OnState,
     registry: Registry,
@@ -127,7 +132,7 @@ impl Prep {
         let n = RUNS.fetch_add(1, Ordering::Relaxed);
         let id = format!("{}-{}{n}", layout::stamp(chrono::Utc::now()), std::process::id() % 10_000);
         let cancel = Cancel::default();
-        let mut state = prep::stored_state(&layout, &recipe, EngineStatus::Ready);
+        let mut state = prep::stored_state(&layout, &recipe, EngineStatus::Ready, &self.approvals);
         state.run = Some(RunInfo { id: id.clone(), status: RunStatus::Running, pass: Pass::Complete, order: vec![], current: None, started_at: layout::now_iso(), finished_at: None });
         {
             let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
@@ -143,6 +148,8 @@ impl Prep {
             engine,
             engine_version: String::new(),
             queries: self.queries.clone(),
+            caps: self.caps.clone(),
+            approvals: self.approvals.clone(),
             cancel,
             on_state,
             registry: self.active.clone(),
@@ -252,7 +259,7 @@ impl Runner {
         self.cleanup()?;
         layout::write_json(&self.layout.recipe(&self.recipe.board), &self.recipe)?;
         let order = self.recipe.order()?;
-        let stored = prep::stored_state(&self.layout, &self.recipe, EngineStatus::Ready);
+        let stored = prep::stored_state(&self.layout, &self.recipe, EngineStatus::Ready, &self.approvals);
         let candidates = self.candidates();
         let forced: HashSet<String> = self.options.nodes.iter().flatten().cloned().collect();
         let reload: HashSet<String> = self.options.reload.iter().flatten().cloned().collect();
@@ -274,7 +281,7 @@ impl Runner {
                         sources.push(n.id.clone());
                     }
                 }
-                Spec::Step(s) if s.language == Language::Python => {}
+                Spec::Step(s) if s.language == Language::Python && !self.approvals.approved(self.layout.project(), &self.recipe.board, &n.id, &s.code) => {}
                 _ => {
                     let fed = sources.iter().any(|s| self.recipe.ancestors(&n.id).contains(s));
                     if is_stale(&n.id) || forced.contains(&n.id) || fed {
@@ -342,7 +349,7 @@ impl Runner {
 
     /// Outputs of nodes that are not executed now and hold a current result.
     fn collect_outputs(&mut self, work: &[String]) {
-        let stored = prep::stored_state(&self.layout, &self.recipe, EngineStatus::Ready);
+        let stored = prep::stored_state(&self.layout, &self.recipe, EngineStatus::Ready, &self.approvals);
         let board = self.recipe.board.clone();
         for n in &self.recipe.nodes {
             if work.contains(&n.id) {
@@ -547,9 +554,34 @@ impl Runner {
         }
     }
 
+    /// Runs the step's Python program on its inputs. The returned scratch folder holds `salida.parquet` until it is dropped.
+    async fn python(&self, node: &Node, spec: &StepSpec, inputs: &[(String, Output)], pass: Pass) -> Result<(Scratch, PathBuf)> {
+        let bin = self.caps.binary("python").ok_or_else(|| Error::new("python_missing", format!("Python is not installed, so step \"{}\" cannot run; install the python capability", node.name)))?;
+        let header = python::header(&spec.code, &node.name)?;
+        let deadline = tokio::time::Instant::now() + python::TIMEOUT;
+        let work = Scratch::new(&self.layout.tmp(), "py")?;
+        let entrada = work.path().join(python::INPUTS);
+        std::fs::create_dir_all(&entrada).map_err(|e| Error::io("The working folder of the step cannot be created", e))?;
+        std::fs::write(work.path().join(python::PROGRAM), &spec.code).map_err(|e| Error::io("The program cannot be written", e))?;
+        let mut script = Script::default();
+        let mut names: Vec<String> = vec![];
+        for (name, o) in inputs {
+            if names.contains(name) {
+                continue;
+            }
+            let limit = if pass == Pass::Sample && o.source { format!(" LIMIT {SAMPLE_ROWS}") } else { String::new() };
+            script.exec(format!("COPY (SELECT * FROM read_parquet({}){limit}) TO {} (FORMAT parquet)", sqltext::path(&o.path), sqltext::path(&entrada.join(format!("{name}.parquet")))));
+            names.push(name.clone());
+        }
+        self.engine.run(&self.layout.datos, script, &self.cancel, DEFAULT_TIMEOUT).await.map_err(|e| translate(e, &names, &format!("Step \"{}\"", node.name)))?;
+        let uv = python::Uv::new(bin);
+        let interpreter = uv.environment(&header, &node.name, &self.cancel, deadline).await?;
+        let output = python::run(&uv, &interpreter, work.path(), &node.name, &names, &self.cancel, deadline).await?;
+        Ok((work, output))
+    }
+
     async fn step(&self, node: &Node, spec: &StepSpec, inputs: &[(String, Output)], pass: Pass) -> Result<(NodeState, PathBuf, Option<String>)> {
         let subject = format!("Step \"{}\"", node.name);
-        let code = sqltext::one_statement(&spec.code, &format!("The code of step \"{}\"", node.name))?;
         let names: Vec<String> = inputs.iter().map(|(n, _)| n.clone()).collect();
         let main = spec.main.clone().or_else(|| (inputs.len() == 1).then(|| names[0].clone()));
         let dir = self.layout.step(&self.recipe.board, &node.id);
@@ -557,9 +589,20 @@ impl Runner {
         let result = dir.join("resultado.parquet");
         let out = dir.join("fuera.parquet");
         let (result_tmp, out_tmp) = (layout::temp_name(&result), layout::temp_name(&out));
+        let program = match spec.language {
+            Language::Sql => None,
+            Language::Python => Some(self.python(node, spec, inputs, pass).await?),
+        };
+        let produce = match &program {
+            None => {
+                let code = sqltext::one_statement(&spec.code, &format!("The code of step \"{}\"", node.name))?;
+                format!("COPY (SELECT * FROM (\n{code}\n)) TO {} (FORMAT parquet)", sqltext::path(&result_tmp))
+            }
+            Some((_, output)) => format!("COPY (SELECT * FROM read_parquet({})) TO {} (FORMAT parquet)", sqltext::path(output), sqltext::path(&result_tmp)),
+        };
         let mut script = Script::default();
         Self::views(&mut script, inputs, pass);
-        script.exec(format!("COPY (SELECT * FROM (\n{code}\n)) TO {} (FORMAT parquet)", sqltext::path(&result_tmp)));
+        script.exec(produce);
         script.exec(format!("CREATE VIEW _prep_result AS SELECT * FROM read_parquet({})", sqltext::path(&result_tmp)));
         let rows_in = main.as_ref().map(|m| script.rows(format!("SELECT count(*) AS n FROM {}", sqltext::ident(m))));
         let keyed = match (&spec.key, &main) {
@@ -587,6 +630,12 @@ impl Runner {
             }
         };
         let (rows_out, cols) = read_measure(&outputs, count, columns);
+        drop(program);
+        if spec.language == Language::Python && rows_out > python::MAX_ROWS {
+            let _ = std::fs::remove_file(&result_tmp);
+            let _ = std::fs::remove_file(&out_tmp);
+            return Err(Error::new("too_many_rows", format!("Step \"{}\" wrote {rows_out} rows; a Python step may write at most {}", node.name, python::MAX_ROWS)));
+        }
         let mut state = NodeState::new(NodeStatus::Done);
         state.rows_out = Some(rows_out);
         state.rows_in = rows_in.map(|i| source::first_u64(&outputs[i]));
