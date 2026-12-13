@@ -22,6 +22,7 @@ pub const DISCOVERY_URI: &str = "trama://discovery";
 pub const METHODS: &[(&str, &str)] = &[
     ("material-flow", include_str!("methods/material-flow.md")),
     ("financial-flow", include_str!("methods/financial-flow.md")),
+    ("data-preparation", include_str!("methods/data-preparation.md")),
 ];
 
 /// The conduct text without a method, the method's text with one.
@@ -100,7 +101,7 @@ fn check_schema() -> Value {
             "oneOf": [
                 { "type": "object", "properties": { "type": { "const": "unique" }, "columns": columns }, "required": ["type", "columns"], "additionalProperties": false },
                 { "type": "object", "properties": { "type": { "const": "complete" }, "columns": columns }, "required": ["type", "columns"], "additionalProperties": false },
-                { "type": "object", "description": "A SQL condition every row must hold.", "properties": { "type": { "const": "condition" }, "sql": { "type": "string" }, "says": { "type": "string", "maxLength": 200 } }, "required": ["type", "sql", "says"], "additionalProperties": false }
+                { "type": "object", "description": "A SQL expression every row must hold, such as toneladas between 0 and 40; a row where it is empty fails. In a step it may read the inputs by name.", "properties": { "type": { "const": "condition" }, "sql": { "type": "string" }, "says": { "type": "string", "maxLength": 200 } }, "required": ["type", "sql", "says"], "additionalProperties": false }
             ]
         }
     })
@@ -108,7 +109,7 @@ fn check_schema() -> Value {
 
 /// The spec of a source, step or table node; names are unique among the board's prep nodes.
 fn prep_spec_schema(kind: &str) -> Value {
-    let name = json!({ "type": "string", "pattern": PREP_NAME, "description": "Unique among the prep nodes of the board. A step's SQL reads each input as a view of this name; a table is published under it." });
+    let name = json!({ "type": "string", "pattern": PREP_NAME, "description": "Unique among the prep nodes of the board. A step's SQL reads each input as a view of this name; a table is published under it. Renaming breaks the steps and board queries that use the old name." });
     let title = json!({ "type": "string", "maxLength": 200, "description": "Name shown on the node." });
     let column_type = json!({ "enum": ["text", "number", "integer", "date", "datetime", "boolean"] });
     match kind {
@@ -119,13 +120,13 @@ fn prep_spec_schema(kind: &str) -> Value {
                 "title": title,
                 "origin": {
                     "oneOf": [
-                        { "type": "object", "description": "A file loaded with prep_load_file or dropped on the node.", "properties": { "type": { "const": "file" }, "sheet": { "type": "string" }, "headerRow": { "type": "integer", "minimum": 0 }, "delimiter": { "type": "string" }, "encoding": { "type": "string" } }, "required": ["type"], "additionalProperties": false },
+                        { "type": "object", "description": "A file loaded with prep_load_file or dropped on the node. A changed option takes effect when the file is loaded again (prep_run with reload).", "properties": { "type": { "const": "file" }, "sheet": { "type": "string", "description": "Excel: sheet name. Default the first sheet." }, "headerRow": { "type": "integer", "minimum": 1, "description": "Row of the column names, counted from 1 as a spreadsheet shows it." }, "delimiter": { "type": "string", "description": "CSV: the column separator, 1 to 4 characters. Default: detected." }, "encoding": { "type": "string", "description": "utf-8, utf-16 or latin-1. Default: detected." } }, "required": ["type"], "additionalProperties": false },
                         { "type": "object", "description": "The rows of the query node an edge connects to this source (add_edge from the query node).", "properties": { "type": { "const": "query" } }, "required": ["type"], "additionalProperties": false }
                     ]
                 },
                 "expects": {
                     "type": "object",
-                    "description": "The columns the source should have, before the data exists.",
+                    "description": "The columns the source should have, before the data exists, with the type the file will have when it arrives (a date in a local format arrives as text).",
                     "properties": {
                         "columns": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": column_type }, "required": ["name", "type"], "additionalProperties": false } },
                         "note": { "type": "string" }
@@ -133,7 +134,7 @@ fn prep_spec_schema(kind: &str) -> Value {
                     "required": ["columns"],
                     "additionalProperties": false
                 },
-                "example": { "type": "object", "description": "Example rows used until a file or query loads, one value per expected column.", "properties": { "rows": { "type": "array", "maxItems": 50, "items": { "type": "array" } } }, "required": ["rows"], "additionalProperties": false }
+                "example": { "type": "object", "description": "At most 50 example rows, used until a file is loaded: one value per expects column, in order; dates YYYY-MM-DD, datetimes YYYY-MM-DD HH:MM:SS, null for empty. Everything computed from them has quality example.", "properties": { "rows": { "type": "array", "maxItems": 50, "items": { "type": "array" } } }, "required": ["rows"], "additionalProperties": false }
             },
             "required": ["name", "title", "origin"],
             "additionalProperties": false
@@ -143,12 +144,12 @@ fn prep_spec_schema(kind: &str) -> Value {
             "properties": {
                 "name": name,
                 "title": title,
-                "technique": { "enum": ["clean", "join", "stack", "group", "compute", "filter", "reshape", "map", "program"] },
+                "technique": { "enum": ["clean", "join", "stack", "group", "compute", "filter", "reshape", "map", "program"], "description": "One technique per step; sets the card's icon and label. program is a Python step." },
                 "says": { "type": "string", "maxLength": 200, "description": "One sentence: what the step does." },
                 "language": { "enum": ["sql", "python"] },
-                "code": { "type": "string", "description": "One SELECT over the inputs, each a view named by the input node's name; or a Python program." },
+                "code": { "type": "string", "description": "sql: one SELECT in DuckDB SQL over the inputs, each a view named by the input node's name, at most 100,000 characters. python: a program that waits for the person's approval in Trama." },
                 "main": { "type": "string", "pattern": PREP_NAME, "description": "The input whose rows are counted in and left out. Default: the only input." },
-                "key": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Columns that identify a row of main in the result; with it the step lists the rows it left out." },
+                "key": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Columns that identify a row of main in the result, with the same names in both; with it the step counts and lists the rows of main it left out, and the duplicated keys." },
                 "checks": check_schema()
             },
             "required": ["name", "title", "technique", "says", "language", "code"],
@@ -441,7 +442,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "discovery_guide",
-            "Call this when the person asks a question about their data or their operation, or starts a new subject, before you propose or build anything. Without method: the rules of the discovery conversation, the plan board and the list of methods. With method: that method's opening questions, data roles, probing order, analyses, boards and pitfalls. Same text as the trama://discovery resources.",
+            "Call this when the person asks a question about their data or their operation, or starts a new subject, before you propose or build anything. Without method: the rules of the discovery conversation, the plan board and the list of methods. With method: that method's opening questions, data roles or sources, analyses or steps, boards, SQL patterns and pitfalls; data-preparation goes together with the method of the question when the plan needs files or several systems. Same text as the trama://discovery resources.",
             json!({
                 "type": "object",
                 "properties": {
@@ -866,7 +867,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_file_profile",
-            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV), row count, and per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and up to 5 sample values. Nothing is loaded. Pass the options you would give the source to see their effect.",
+            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV), row count, per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and up to 5 sample values, and 5 preview rows. Nothing is loaded. Call it before prep_load_file, and pass the options you would give the source to see their effect. A date or number typed text has a format the reader did not recognise.",
             json!({
                 "type": "object",
                 "properties": {
@@ -880,7 +881,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_load_file",
-            "Load a data file inside the project folder into a source node of a board (CSV, TSV, JSON, NDJSON, Parquet, Excel). The file is copied into the project data with a typed copy; the source's origin options (sheet, headerRow, delimiter, encoding) apply. Its descendants become stale: call prep_run next. Returns the source's state.",
+            "Load a data file inside the project folder into a source node of a board (CSV, TSV, JSON, NDJSON, Parquet, Excel). The file is copied into the project data with a typed copy; the source's origin options (sheet, headerRow, delimiter, encoding) apply. Its descendants become stale: call prep_run next. Returns the prep_status answer for the board. Fails with busy while the board runs.",
             json!({
                 "type": "object",
                 "properties": {
@@ -895,7 +896,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_run",
-            "Start a run of a board's preparation: every stale source, step and table, or the given nodes and the stale nodes they need. Returns at once with the run id; follow it with prep_status. A board runs one run at a time (busy otherwise). A Python step waits for the person to approve it in Trama.",
+            "Start a run of a board's preparation: every stale source, step and table, or the given nodes and the stale nodes they need. Returns at once with the run id; follow it with prep_status. A board runs one run at a time (busy otherwise). A board that breaks a rule is refused with that rule's code (prep_status lists them all); engine_missing means the person must download the engine from a source card. A Python step waits for the person to approve it in Trama; you cannot approve it.",
             json!({
                 "type": "object",
                 "properties": {
@@ -911,7 +912,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_status",
-            "State of a board's preparation: per source, step and table its id, name, title, kind, status (waiting_file, stale, queued, running, done, error, needs_review), quality (example, sample, complete), rows in and out, rows left out, duplicates, failed checks and error; and the run in progress or the last one with its status.",
+            "State of a board's preparation: per source, step and table its id, name, title, kind, status (waiting_file, stale, queued, running, done, error, needs_review), quality (example, sample, complete), rows in and out, rows left out, duplicates, failed checks and error; the run in progress or the last one with its status (running, done, error, cancelled) and pass (sample, complete); engine ready or missing; and problems, the rules the board breaks. Call it after prep_run until the run is no longer running.",
             json!({
                 "type": "object",
                 "properties": {
@@ -955,7 +956,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_tables",
-            "Tables the project published, with their manifests: name, title, description, the board and node that publish it, columns (type, description, completeness, distinct count), rows, quality and check results. Boards read them through the connection proyecto with SQL such as select * from <name>.",
+            "Tables the project published, with their manifests: name, title, description, the board and node that publish it, columns (type, description, completeness, distinct count), rows, quality and check results. Boards read them through the connection proyecto with DuckDB SQL such as select * from <name>. A table whose quality is example or sample gives no finding.",
             json!({
                 "type": "object",
                 "properties": {},

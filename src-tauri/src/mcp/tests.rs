@@ -73,7 +73,7 @@ async fn lists_the_board_tools_and_the_reference_resource() {
         .await
         .unwrap();
     let text = serde_json::to_string(&res).unwrap();
-    assert!(text.contains("Coordinates and sizing") && text.contains("Live nodes"));
+    assert!(text.contains("Coordinates and sizing") && text.contains("Live nodes") && text.contains("## Data preparation"));
 }
 
 #[tokio::test]
@@ -114,10 +114,20 @@ async fn answers_the_discovery_guide_without_the_app() {
     let error = &unknown.structured_content.unwrap()["error"];
     assert_eq!(error["code"], "invalid_arguments");
     assert!(error["message"].as_str().unwrap().contains("material-flow"));
-    assert_eq!(error["methods"], json!(["material-flow", "financial-flow"]));
+    assert_eq!(error["methods"], json!(["material-flow", "financial-flow", "data-preparation"]));
 
     let financial = guide(&client, json!({ "method": "financial-flow" })).await;
     assert!(text_of(&financial).starts_with("# Method: financial flow"));
+
+    let prep = guide(&client, json!({ "method": "data-preparation" })).await;
+    assert!(text_of(&prep).starts_with("# Method: data preparation"));
+    let res = client
+        .read_resource(ReadResourceRequestParams::new("trama://discovery/data-preparation"))
+        .await
+        .unwrap();
+    assert!(serde_json::to_string(&res).unwrap().contains("Method: data preparation"));
+    let listed = client.list_all_resources().await.unwrap();
+    assert!(listed.iter().any(|r| r.uri == "trama://discovery/data-preparation"));
 
     let res = client
         .read_resource(ReadResourceRequestParams::new("trama://discovery/material-flow"))
