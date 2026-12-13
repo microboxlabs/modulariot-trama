@@ -1,8 +1,8 @@
-import { scaleTime, type ScaleLinear } from "d3-scale";
+import { scaleLog, scaleTime, type ScaleLinear } from "d3-scale";
 import { z } from "zod";
 import { THEME } from "../../theme";
 import { fit, font } from "./draw";
-import { bucketLabel, tickText } from "./format";
+import { bucketLabel, sig, tickText } from "./format";
 import { choice } from "./options";
 import type { OptionDef } from "./types";
 
@@ -37,6 +37,39 @@ export const axesOptions: OptionDef[] = [
   choice("yAxis", "Posición del eje vertical", [["left", "A la izquierda"], ["right", "A la derecha"]]),
   { id: "xTitle", label: "Título del eje horizontal", type: "text", max: 40 },
   { id: "yTitle", label: "Título del eje vertical", type: "text", max: 40 },
+];
+
+/** Spec fields of a kind whose axes of numbers take a declared scale and limits. */
+export const scalesShape = {
+  xScale: z.enum(["linear", "log"]).default("linear"),
+  yScale: z.enum(["linear", "log"]).default("linear"),
+  xMin: z.number().nullable().default(null),
+  xMax: z.number().nullable().default(null),
+  yMin: z.number().nullable().default(null),
+  yMax: z.number().nullable().default(null),
+};
+
+export interface ScalesSpec {
+  xScale: "linear" | "log";
+  yScale: "linear" | "log";
+  xMin: number | null;
+  xMax: number | null;
+  yMin: number | null;
+  yMax: number | null;
+}
+
+export const SCALES: ScalesSpec = { xScale: "linear", yScale: "linear", xMin: null, xMax: null, yMin: null, yMax: null };
+
+const KINDS: [string, string][] = [["linear", "Lineal"], ["log", "Logarítmica"]];
+const limit = (id: string, label: string): OptionDef => ({ id, label, type: "number", min: -1e12, max: 1e12 });
+
+export const scalesOptions: OptionDef[] = [
+  choice("xScale", "Escala del eje horizontal", KINDS),
+  limit("xMin", "Mínimo del eje horizontal"),
+  limit("xMax", "Máximo del eje horizontal"),
+  choice("yScale", "Escala del eje vertical", KINDS),
+  limit("yMin", "Mínimo del eje vertical"),
+  limit("yMax", "Máximo del eje vertical"),
 ];
 
 const TICKS = 18;
@@ -111,6 +144,17 @@ export function linearAxis(ctx: CanvasRenderingContext2D, o: LinearAxis) {
     ctx.fillText((o.text ?? tickText)(v, ticks), ...tickAt(ctx, box, side, at));
   }
   ctx.textAlign = "left";
+}
+
+/** Ticks of a scale over log10 of the values on one side of the plot, named by the values. */
+export function logAxis(ctx: CanvasRenderingContext2D, o: Omit<LinearAxis, "ticks" | "text" | "zero">) {
+  const [lo, hi] = o.scale.domain();
+  const across = o.side === "top" || o.side === "bottom";
+  const count = across ? Math.max(2, Math.floor(o.box.w / 80)) : 4;
+  const log = scaleLog().domain([10 ** lo, 10 ** hi]);
+  const named = log.tickFormat(count);
+  const names = new Map(log.ticks(count).map((v) => [Math.log10(v), named(v) === "" ? "" : sig(v)]));
+  linearAxis(ctx, { ...o, ticks: [...names.keys()], text: (v) => names.get(v) ?? "" });
 }
 
 /** Ticks of a scale over epoch ms on one side of the plot: a number scale with time ticks and their labels. */
