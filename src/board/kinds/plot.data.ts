@@ -2,6 +2,7 @@ import { bin } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
+import { Motion } from "./plot.motion";
 import { bucketLabel, dateTime, num, periodLabel, periodOf, sig } from "./format";
 import { Glide } from "./marks";
 import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
@@ -41,6 +42,7 @@ export interface PlotModel {
   y: PlotAxis;
   /** The shapes of each mark of the spec, in its order. */
   layers: Shape[][];
+  motion: Motion;
   colors: KeyColors;
   /** Names the legend lists; empty when one colour says it all. */
   legend: string[];
@@ -63,7 +65,7 @@ const GAP = (1 - BAND) / 2;
 const axis = (): PlotAxis => ({ type: "linear", glide: new Glide(0, 1), labels: [], zero: false });
 
 export function emptyPlot(over: Partial<PlotModel> = {}): PlotModel {
-  return { x: axis(), y: axis(), layers: [], colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
+  return { x: axis(), y: axis(), layers: [], motion: new Motion(), colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
 }
 
 type ColType = "number" | "time" | "text";
@@ -487,6 +489,15 @@ function colourNames(layers: Shape[][]): string[] {
   return [...names];
 }
 
+function move(m: PlotModel, kept: boolean, x: Scale, y: Scale, t: number) {
+  const scales = [[m.x, x], [m.y, y]] as const;
+  const same = kept && scales.every(([a, s]) => a.type === s.type);
+  if (!same) m.motion = new Motion();
+  const bands = scales.some(([, s]) => s.type === "band");
+  const lines = scales.every(([a, s]) => s.type !== "band" || a.labels.join("\n") === s.labels.join("\n"));
+  m.motion.set(m.layers, same ? t : -Infinity, { leaving: !bands, lines });
+}
+
 export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
   const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : [m.x, "y" in m ? m.y : null, "series" in m ? m.series : null, "size" in m ? m.size : null, "text" in m ? m.text : null]));
   const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
@@ -514,6 +525,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   for (const k of m.legend) m.colors.slot(k);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
   const reach = reachOf(m.layers);
+  move(m, m === prev, x, y, t);
   for (const [side, scale] of [["x", x], ["y", y]] as const) {
     const a = m[side];
     const snap = !prev || m !== prev || a.type !== scale.type || scale.type === "band" || !Number.isFinite(t);

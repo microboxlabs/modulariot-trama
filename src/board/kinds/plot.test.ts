@@ -110,6 +110,71 @@ describe("plot update", () => {
     expect(m.layers[0].map((sh) => sh.kind === "area" && sh.tips.filter(Boolean).length)).toEqual([2, 2]);
   });
 
+  it("moves a bar to its new value, grows a new one from its base and drops one that left", () => {
+    const one = (v: number, extra: Record<string, unknown>[] = []) => reading([{ mes: "ene", ventas: v }, ...extra]);
+    const spec = sp([{ type: "bar", x: "mes", y: "ventas" }]);
+    const m = plot.update(null, one(10, [{ mes: "feb", ventas: 4 }]), spec, 0);
+    const at = (t: number) => {
+      m.motion.step({ t, reduced: false });
+      return [...m.motion.drawn({ t, reduced: false })].map((d) => [d.shape.kind === "rect" && d.shape.tip.title, d.shape.kind === "rect" && d.shape.v1, d.alpha]);
+    };
+    expect(at(0)).toEqual([["ene", 10, 1], ["feb", 4, 1]]);
+    plot.update(m, one(30, [{ mes: "mar", ventas: 8 }]), spec, 10);
+    const mid = at(10.375);
+    expect(mid[0]).toEqual(["ene", 20, 1]);
+    expect(mid[1][1]).toBeGreaterThan(0);
+    expect(mid[1][1]).toBeLessThan(8);
+    expect(mid).toHaveLength(2);
+    expect(at(11)).toEqual([["ene", 30, 1], ["mar", 8, 1]]);
+  });
+
+  it("moves a line where both readings have the position", () => {
+    const spec = sp([{ type: "line", x: "x", y: "v" }]);
+    const m = plot.update(null, reading([{ x: 0, v: 0 }, { x: 1, v: 10 }]), spec, 0);
+    plot.update(m, reading([{ x: 1, v: 20 }, { x: 2, v: 7 }]), spec, 10);
+    const [mid] = [...m.motion.drawn({ t: 10.2, reduced: false })];
+    const ys = mid.shape.kind === "path" ? mid.shape.points.map((p) => p[1]) : [];
+    expect(ys[0]).toBeGreaterThan(10);
+    expect(ys[0]).toBeLessThan(20);
+    expect(ys[1]).toBe(7);
+    const [done] = [...m.motion.drawn({ t: 10.2, reduced: true })];
+    expect(done.shape).toBe(m.layers[0][0]);
+  });
+
+  it("moves a dot to its new place and grows a bar added to a category from its base", () => {
+    const dots = sp([{ type: "dot", x: "x", y: "v" }]);
+    const d = plot.update(null, reading([{ x: 1, v: 10 }]), dots, 0);
+    plot.update(d, reading([{ x: 1, v: 20 }]), dots, 10);
+    d.motion.step({ t: 10.375, reduced: false });
+    const [dot] = [...d.motion.drawn({ t: 10.375, reduced: false })];
+    expect(dot).toMatchObject({ alpha: 1, shape: { kind: "dot", y: 15 } });
+
+    const bars = sp([{ type: "bar", x: "mes", y: "ventas", series: "canal" }]);
+    const b = plot.update(null, reading([{ mes: "ene", canal: "a", ventas: 10 }]), bars, 0);
+    plot.update(b, reading([{ mes: "ene", canal: "a", ventas: 10 }, { mes: "ene", canal: "b", ventas: 6 }]), bars, 10);
+    b.motion.step({ t: 10.1, reduced: false });
+    const added = [...b.motion.drawn({ t: 10.1, reduced: false })][1].shape;
+    expect(added.kind === "rect" && added.v0).toBe(10);
+    expect(added.kind === "rect" && added.v1).toBeLessThan(16);
+  });
+
+  it("starts a second move of a line from where it is, and does not move it when the categories change", () => {
+    const spec = sp([{ type: "line", x: "x", y: "v" }]);
+    const yAt = (m: ReturnType<typeof plot.update>, t: number) => {
+      const [d] = [...m.motion.drawn({ t, reduced: false })];
+      return d.shape.kind === "path" ? d.shape.points[0][1] : null;
+    };
+    const m = plot.update(null, reading([{ x: 0, v: 0 }, { x: 1, v: 0 }]), spec, 0);
+    plot.update(m, reading([{ x: 0, v: 10 }, { x: 1, v: 0 }]), spec, 10);
+    const before = yAt(m, 10.2)!;
+    plot.update(m, reading([{ x: 0, v: 20 }, { x: 1, v: 0 }]), spec, 10.2);
+    expect(yAt(m, 10.2)).toBeCloseTo(before);
+
+    const c = plot.update(null, reading([{ x: "A", v: 1 }, { x: "B", v: 5 }]), spec, 0);
+    plot.update(c, reading([{ x: "B", v: 5 }, { x: "C", v: 9 }]), spec, 10);
+    expect(yAt(c, 10.1)).toBe(5);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);
