@@ -29,7 +29,9 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
     case "candle":
       return { type, x, open: y, close: y, high: y, low: y };
     case "hex":
-      return { type, x, y, count: "auto" };
+      return { type, x, y, count: "auto", shape: "hex" };
+    case "rect":
+      return { type, x, x2: x, y, y2: null, value: null, palette: "auto", series };
     case "density":
       return { type, x, y, series };
     case "cell":
@@ -105,6 +107,12 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                     <option value="40">Cerca de 40</option>
                   </select>
                 )}
+                {m.type === "hex" && (
+                  <select aria-label="Forma de las zonas" value={m.shape} onChange={(e) => set(i, { ...m, shape: e.target.value as typeof m.shape })}>
+                    <option value="hex">Hexágonos</option>
+                    <option value="rect">Cuadros</option>
+                  </select>
+                )}
                 {m.type !== "bins" && m.type !== "candle" && (
                   <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
                 )}
@@ -122,6 +130,13 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
               {(["high", "low"] as const).map((k) => (
                 <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
               ))}
+            </div>
+          )}
+          {m.type === "rect" && (
+            <div className="rule plot-mark">
+              <ColumnSelect label="Hasta, eje horizontal" value={m.x2} columns={columns} onChange={(v) => v && set(i, { ...m, x2: v })} />
+              <ColumnSelect label="Desde, eje vertical" value={m.y2} columns={columns} none="Desde cero" onChange={(v) => set(i, { ...m, y2: v })} />
+              <ColumnSelect label="Valor (color)" value={m.value} columns={columns.filter((c) => c.type === "number")} none="Color por serie" onChange={(v) => set(i, { ...m, value: v })} />
             </div>
           )}
           {m.type === "arrow" && (

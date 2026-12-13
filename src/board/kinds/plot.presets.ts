@@ -131,7 +131,7 @@ function clusters(step: number, n: number) {
 }
 
 const COUNT = z.enum(["auto", "10", "20", "40"]).default("auto");
-const hexSpec = z.strictObject({ x: column, y: column, count: COUNT, ...common });
+const hexSpec = z.strictObject({ x: column, y: column, count: COUNT, shape: z.enum(["hex", "rect"]).default("hex"), ...common });
 
 export const hexbin = preset(
   {
@@ -143,15 +143,16 @@ export const hexbin = preset(
     roles: [need("x", "Eje horizontal"), need("y", "Eje vertical"), FACET],
     options: [
       { id: "count", label: "Hexágonos a lo ancho", type: "choice", choices: [{ value: "auto", label: "Automáticos" }, { value: "10", label: "Cerca de 10" }, { value: "20", label: "Cerca de 20" }, { value: "40", label: "Cerca de 40" }] },
+      { id: "shape", label: "Forma de las zonas", type: "choice", choices: [{ value: "hex", label: "Hexágonos" }, { value: "rect", label: "Cuadros" }] },
       ...axesOptions,
       ...scalesOptions,
     ],
     schema: hexSpec,
     migrate: (raw) => raw,
     size: { w: 520, h: 340 },
-    sample: (step = 0) => ({ reading: sampleReading(clusters(step, 600)), spec: { x: "carga", y: "minutos", count: "auto" as const, ...COMMON, label: "Carga y minutos" } }),
+    sample: (step = 0) => ({ reading: sampleReading(clusters(step, 600)), spec: { x: "carga", y: "minutos", count: "auto" as const, shape: "hex" as const, ...COMMON, label: "Carga y minutos" } }),
   },
-  (s) => [{ type: "hex", x: s.x, y: s.y, count: s.count }],
+  (s) => [{ type: "hex", x: s.x, y: s.y, count: s.count, shape: s.shape }],
 );
 
 const densitySpec = z.strictObject({ x: column, y: column, series: optional, points: z.boolean().default(true), ...common });

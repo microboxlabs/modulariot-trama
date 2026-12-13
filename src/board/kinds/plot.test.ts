@@ -448,6 +448,36 @@ describe("plot update", () => {
     expect((across.layers[0] as Rect[]).map((r) => [r.v0, r.v1])).toEqual([[-3, -5], [0, -3], [0, 4]]);
   });
 
+  it("draws rectangles between two values on each axis, coloured by series or by a value", () => {
+    type Poly = Extract<Shape, { kind: "poly" }>;
+    const rows = [{ desde: 0, hasta: 10, alto: 4, g: "a", v: 1 }, { desde: 10, hasta: 40, alto: 2, g: "b", v: 5 }];
+    const spec = sp([{ type: "rect", x: "desde", x2: "hasta", y: "alto", series: "g" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    const [a, b] = m.layers[0] as Poly[];
+    expect(a.rings[0]).toEqual([[0, 0], [10, 0], [10, 4], [0, 4]]);
+    expect([a.color, b.color]).toEqual(["a", "b"]);
+    expect(m.legend).toEqual(["a", "b"]);
+    expect(m.y.zero).toBe(true);
+    expect([m.x.glide.lo, m.x.glide.hi]).toEqual([0, 40]);
+    expect(a.tip).toEqual({ title: "0 – 10", lines: [{ label: "alto", value: "4" }, { label: "g", value: "a" }] });
+    expect(plot.hit(m, spec, frame, { x: 60, y: 200 })).not.toBeNull();
+    plot.draw(fakeCtx(), m, spec, frame);
+
+    const toned = plot.update(null, reading(rows.map((r) => ({ ...r, base: 1 }))), sp([{ type: "rect", x: "desde", x2: "hasta", y: "alto", y2: "base", value: "v" }]), 0);
+    expect((toned.layers[0] as Poly[]).map((p) => [p.rings[0][0][1], +p.fill.toFixed(2), p.color])).toEqual([[1, 0.06, null], [1, 0.94, null]]);
+    expect(toned.ramp).toMatchObject({ label: "v", lo: 1, hi: 5 });
+    expect(toned.y.zero).toBe(false);
+  });
+
+  it("counts rows in squares when the hex mark asks for them", () => {
+    type Poly = Extract<Shape, { kind: "poly" }>;
+    const rows = Array.from({ length: 200 }, (_, i) => ({ a: (i * 37) % 100, b: (i * 53) % 60 }));
+    const m = plot.update(null, reading(rows), sp([{ type: "hex", x: "a", y: "b", count: "10", shape: "rect" }]), 0);
+    const drawn = m.layers[0] as Poly[];
+    expect(drawn.every((p) => p.rings[0].length === 4 && p.cell)).toBe(true);
+    expect(drawn.reduce((n, p) => n + Number(p.tip!.title.split(" ")[0]), 0)).toBe(200);
+  });
+
   it("bins overlap, accumulate and mark the bin of a value", () => {
     type Rect = Extract<Shape, { kind: "rect" }>;
     const rows = Array.from({ length: 40 }, (_, i) => ({ v: i % 20, g: i < 20 ? "a" : "b" }));

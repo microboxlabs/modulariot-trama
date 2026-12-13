@@ -34,7 +34,17 @@ const orientation = z.enum(["vertical", "horizontal"]).default("vertical");
 const box = z.strictObject({ type: z.literal("box"), x: column, y: column, series, orientation });
 const arrow = z.strictObject({ type: z.literal("arrow"), x: column, y: column, x2: column, y2: column, series });
 const candle = z.strictObject({ type: z.literal("candle"), x: column, open: column, close: column, high: column, low: column });
-const hex = z.strictObject({ type: z.literal("hex"), x: column, y: column, count: z.enum(["auto", "10", "20", "40"]).default("auto") });
+const hex = z.strictObject({ type: z.literal("hex"), x: column, y: column, count: z.enum(["auto", "10", "20", "40"]).default("auto"), shape: z.enum(["hex", "rect"]).default("hex") });
+const rect = z.strictObject({
+  type: z.literal("rect"),
+  x: column,
+  x2: column,
+  y: column,
+  y2: column.nullable().default(null),
+  value: column.nullable().default(null),
+  palette: z.enum(["auto", "sequential", "diverging"]).default("auto"),
+  series,
+});
 const density = z.strictObject({ type: z.literal("density"), x: column, y: column, series });
 const cell = z.strictObject({
   type: z.literal("cell"),
@@ -51,7 +61,7 @@ const rule = z.strictObject({
   label: z.string().trim().max(40).default(""),
 });
 
-const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, box, arrow, candle, hex, density, cell, rule]);
+const mark = z.discriminatedUnion("type", [bar, bins, dot, line, area, tick, text, box, arrow, candle, hex, density, cell, rect, rule]);
 
 export const MAX_MARKS = 8;
 
@@ -91,5 +101,6 @@ export const MARK_LABEL: Record<MarkSpec["type"], string> = {
   hex: "Hexágonos",
   density: "Densidad",
   cell: "Celdas",
+  rect: "Rectángulos",
   rule: "Regla",
 };

@@ -50,7 +50,7 @@ export type Shape =
    * A filled outline in axis units: a cell of a grid or a level of a density. `id` says which one it is between readings,
    * `fill` is its opacity, `line` draws its edge in its colour.
    */
-  | { kind: "poly"; id: string; rings: [number, number][][]; fill: number; line: boolean; color: string | null; tip: TipData | null; cell?: Cell }
+  | { kind: "poly"; id: string; rings: [number, number][][]; fill: number; line: boolean; color: string | null; tip: TipData | null; cell?: Cell; zero?: boolean }
   | { kind: "rule"; x: number | null; y: number | null; label: string };
 
 /** A poly that is a rectangle of a grid: `tone` is the side of zero its value is on when the colours diverge. */
@@ -155,6 +155,8 @@ function usesOf(m: MarkSpec): { x: Use[]; y: Use[] } {
     }
     case "arrow":
       return { x: [use(m.x), use(m.x2)], y: [use(m.y), use(m.y2)] };
+    case "rect":
+      return { x: [use(m.x), use(m.x2)], y: [use(m.y), ...(m.y2 === null ? [] : [use(m.y2)])] };
     case "candle":
       return { x: [use(m.x)], y: [m.open, m.close, m.high, m.low].map((c) => use(c)) };
     default:
@@ -633,15 +635,26 @@ function hexLayer(c: Ctx, m: MarkOf<"hex">): { shapes: Shape[]; phrase: string }
   const g = gridOf(c, m);
   const columns = m.count === "auto" ? Math.max(8, Math.min(30, Math.round(Math.sqrt(c.all.length) / 1.5))) : Number(m.count);
   const radius = GRID.w / (columns * Math.sqrt(3));
-  const cells = hexbin<GridPoint>().x((p) => p.gx).y((p) => p.gy).radius(radius)(g.points);
-  const most = max(cells, (cell) => cell.length) ?? 1;
+  const cells = m.shape === "rect" ? squares(g.points, GRID.w / columns) : hexbin<GridPoint>().x((p) => p.gx).y((p) => p.gy).radius(radius)(g.points).map((cell) => ({ points: [...cell], ring: HEX.map(([dx, dy]) => [cell.x + dx * radius, cell.y + dy * radius]) }));
+  const most = max(cells, (cell) => cell.points.length) ?? 1;
   const shapes = cells.map((cell): Shape => {
-    const rows = cell.map((p) => p.row);
+    const rows = cell.points.map((p) => p.row);
+    const n = rows.length;
     const lines = [{ label: m.x, value: rangeText(c.x, m.x, rows) }, { label: m.y, value: rangeText(c.y, m.y, rows) }];
-    const ring = HEX.map(([dx, dy]) => g.back([cell.x + dx * radius, cell.y + dy * radius]));
-    return { kind: "poly", id: `${cell.x.toFixed(2)}|${cell.y.toFixed(2)}`, rings: [ring], fill: 0.14 + 0.8 * (cell.length / most), line: false, color: null, tip: { title: `${num(cell.length)} ${cell.length === 1 ? "fila" : "filas"}`, lines } };
+    const [gx, gy] = cell.ring[0];
+    return { kind: "poly", id: `${gx.toFixed(2)}|${gy.toFixed(2)}`, rings: [cell.ring.map(g.back)], fill: 0.14 + 0.8 * (n / most), line: false, color: null, tip: { title: `${num(n)} ${n === 1 ? "fila" : "filas"}`, lines }, ...(m.shape === "rect" ? { cell: { tone: null } } : {}) };
   });
-  return { shapes, phrase: `${num(g.points.length)} filas de ${m.y} según ${m.x} en ${num(cells.length)} hexágonos; el más lleno tiene ${num(most)}` };
+  const form = m.shape === "rect" ? "cuadros" : "hexágonos";
+  return { shapes, phrase: `${num(g.points.length)} filas de ${m.y} según ${m.x} en ${num(cells.length)} ${form}; el más lleno tiene ${num(most)}` };
+}
+
+/** The points of a grid in squares `side` wide, each with its corners. */
+function squares(points: GridPoint[], side: number): { points: GridPoint[]; ring: number[][] }[] {
+  const groups = rollup(points, (list) => list, (p) => `${Math.floor(p.gx / side)}|${Math.floor(p.gy / side)}`);
+  return [...groups.values()].map((list) => {
+    const [i, j] = [Math.floor(list[0].gx / side), Math.floor(list[0].gy / side)];
+    return { points: list, ring: [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => [a * side, b * side]) };
+  });
 }
 
 const LEVELS = 6;
@@ -662,6 +675,44 @@ function densityLayer(c: Ctx, m: MarkOf<"density">): { shapes: Shape[]; phrase: 
   return { shapes, phrase: `densidad de ${num(g.points.length)} filas de ${m.y} según ${m.x}` };
 }
 
+/** How values become colour: more opaque the further from the low end, or from zero in two colours when they have both signs. */
+function tones(values: number[], palette: "auto" | "sequential" | "diverging") {
+  const [lo = 0, hi = 1] = extent(values);
+  const diverging = palette === "diverging" || (palette === "auto" && lo < 0 && hi > 0);
+  const far = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
+  const share = (v: number) => (diverging ? Math.abs(v) / far : (v - lo) / (hi - lo || 1));
+  const side = (v: number) => (v < 0 ? ("down" as const) : ("up" as const));
+  return {
+    lo,
+    hi,
+    look: (v: number) => ({ fill: 0.06 + 0.88 * Math.max(0, Math.min(1, share(v))), cell: { tone: diverging ? side(v) : null } }),
+    ends: { lo: diverging ? -far : lo, hi: diverging ? far : hi, diverging },
+  };
+}
+
+/** One rectangle per row, between two values on each axis: bars of any width, spans, the parts of a whole in two measures. */
+function rectLayer(c: Ctx, m: MarkOf<"rect">): { shapes: Shape[]; phrase: string; ramp: Ramp | null } {
+  const { nameOf } = seriesOf(c, m, () => 1);
+  const number = (rows: readonly Row[]) => (m.value === null ? [] : rows.flatMap((row) => toNumber(row[m.value!]) ?? []));
+  const { look, ends } = tones(number(c.all), m.palette);
+  const decimals = m.value === null ? 0 : decimalsIn(c.rows, m.value);
+  const shapes = c.rows.flatMap((row, i): Shape[] => {
+    const [x0, x1, y1] = [c.x.pos(row[m.x]), c.x.pos(row[m.x2]), c.y.pos(row[m.y])];
+    const y0 = m.y2 === null ? 0 : c.y.pos(row[m.y2]);
+    const v = m.value === null ? null : toNumber(row[m.value]);
+    if (x0 === null || x1 === null || y0 === null || y1 === null || (m.value !== null && v === null)) return [];
+    const key = nameOf(row);
+    const lines = [lineOf(null, m.y, m.y2 === null ? c.y.text(row[m.y]) : `${c.y.text(row[m.y2])} – ${c.y.text(row[m.y])}`)];
+    if (v !== null) lines.push({ label: m.value!, value: num(v, decimals) });
+    if (m.series) lines.push({ label: m.series, value: key ?? "" });
+    const tip = { title: `${c.x.text(row[m.x])} – ${c.x.text(row[m.x2])}`, lines };
+    const paint = v === null ? { fill: 0.82, cell: { tone: null } } : look(v);
+    return [{ kind: "poly", id: `${i}|${x0}|${x1}`, rings: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]], line: false, color: v === null ? key : null, tip, ...paint, ...(m.y2 === null ? { zero: true } : {}) }];
+  });
+  const ramp = m.value !== null && shapes.length ? { label: m.value, ...ends, decimals } : null;
+  return { shapes, phrase: `${num(shapes.length)} rectángulos de ${m.y} entre ${m.x} y ${m.x2}`, ramp };
+}
+
 const REDUCE: Record<MarkOf<"cell">["reduce"], (values: number[]) => number | undefined> = { sum, mean, max, min, count: (values) => values.length };
 
 /** One rectangle per pair of categories, more opaque the further its value is from the low end, or from zero when the colours diverge. */
@@ -672,18 +723,14 @@ function cellLayer(c: Ctx, m: MarkOf<"cell">): { shapes: Shape[]; phrase: string
   const cells = group(c.rows).flatMap(([id, { v, row }]) => (v === null ? [] : [{ id, v, row }]));
   // Panels share the ends of the colours: those of the values of every row, which are the cells' own with one row per cell.
   const values = c.all === c.rows ? cells.map((d) => d.v) : c.all.flatMap((row) => toNumber(row[m.value]) ?? []);
-  const [lo = 0, hi = 1] = extent(values);
-  const diverging = m.palette === "diverging" || (m.palette === "auto" && lo < 0 && hi > 0);
-  const far = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
-  const share = (v: number) => (diverging ? Math.abs(v) / far : (v - lo) / (hi - lo || 1));
+  const { lo, hi, look, ends } = tones(values, m.palette);
   const decimals = m.reduce === "count" ? 0 : decimalsIn(c.rows, m.value) + (m.reduce === "mean" ? 1 : 0);
   const shapes = cells.map(({ id, v, row }): Shape => {
     const [i, j] = [Math.floor(c.x.pos(row[m.x])!), Math.floor(c.y.pos(row[m.y])!)];
-    const tone = diverging ? (v < 0 ? "down" : "up") : null;
     const tip = { title: `${c.x.text(row[m.x])} · ${c.y.text(row[m.y])}`, lines: [{ label: m.value, value: num(v, decimals) }] };
-    return { kind: "poly", id, rings: [[[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]], fill: 0.06 + 0.88 * Math.min(1, share(v)), line: false, color: null, tip, cell: { tone } };
+    return { kind: "poly", id, rings: [[[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]], line: false, color: null, tip, ...look(v) };
   });
-  const ramp = cells.length ? { label: m.value, lo: diverging ? -far : lo, hi: diverging ? far : hi, diverging, decimals } : null;
+  const ramp = cells.length ? { label: m.value, ...ends, decimals } : null;
   return { shapes, phrase: `${num(cells.length)} celdas de ${m.value} por ${m.x} y ${m.y}, de ${num(lo, decimals)} a ${num(hi, decimals)}`, ramp };
 }
 
@@ -742,6 +789,8 @@ function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string; ramp?:
       return densityLayer(c, m);
     case "cell":
       return cellLayer(c, m);
+    case "rect":
+      return rectLayer(c, m);
     case "rule": {
       const name = m.label ? ` («${m.label}»)` : "";
       return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${sig((m.x ?? m.y)!)}${name}` };
@@ -801,7 +850,8 @@ function reachShape(s: Shape, x: Reach, y: Reach) {
         y.values.push(py);
       }
       x.tight = true;
-      y.tight = true;
+      if (s.zero) y.zero = true;
+      else y.tight = true;
       return;
     default:
       x.values.push(s.x);
