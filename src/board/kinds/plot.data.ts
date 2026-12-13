@@ -1,4 +1,4 @@
-import { bin, min } from "d3-array";
+import { bin, greatest, min } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
@@ -241,8 +241,14 @@ function barLayer(c: Ctx, m: MarkOf<"bar">): { shapes: Shape[]; phrase: string }
     if (!biggest || total > biggest.total) biggest = { name: names.get(i)!, total };
   }
   const series = m.series ? `, ${keys.length} series` : "";
-  const top = biggest ? `, mayor ${biggest.name} ${num(biggest.total, decimals)}` : "";
-  return { shapes, phrase: `barras de ${valueCol} por ${catCol} (${sums.size} categorías${series}${top})` };
+  const top = m.series && !m.stack ? tallestBar(shapes, decimals) : biggest && `, mayor ${biggest.name} ${num(biggest.total, decimals)}`;
+  return { shapes, phrase: `barras de ${valueCol} por ${catCol} (${sums.size} categorías${series}${top ?? ""})` };
+}
+
+/** ", mayor <category> (<series>) <value>" for the tallest of bars set side by side. */
+function tallestBar(shapes: Shape[], decimals: number): string | null {
+  const bar = greatest(shapes, (sh) => (sh.kind === "rect" ? sh.v1 : -Infinity));
+  return bar?.kind === "rect" ? `, mayor ${bar.tip.title} (${bar.color}) ${num(bar.v1, decimals)}` : null;
 }
 
 function binsLayer(c: Ctx, m: MarkOf<"bins">): { shapes: Shape[]; phrase: string } {

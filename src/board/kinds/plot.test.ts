@@ -61,6 +61,13 @@ describe("plot update", () => {
     expect(grouped.legend).toEqual(["tienda", "web"]);
   });
 
+  it("names the category with the biggest total for stacked bars and the tallest bar for grouped ones", () => {
+    const stacked = sp([{ type: "bar", x: "mes", y: "ventas", series: "canal" }]);
+    expect(plot.summary(plot.update(null, reading(sales), stacked, 0), stacked)).toContain("mayor ene 40");
+    const grouped = sp([{ type: "bar", x: "mes", y: "ventas", series: "canal", stack: false }]);
+    expect(plot.summary(plot.update(null, reading(sales), grouped, 0), grouped)).toContain("mayor ene (tienda) 30");
+  });
+
   it("orders the categories by the bars' totals when asked", () => {
     const m = plot.update(null, reading(sales), sp([{ type: "bar", x: "ventas", y: "mes", orientation: "horizontal" }], { sort: "value" }), 0);
     expect(m.y.type).toBe("band");
