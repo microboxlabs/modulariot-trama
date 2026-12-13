@@ -280,6 +280,34 @@ describe("plot update", () => {
     expect(texts.get("a")).toBeLessThan(dots[0] - 2);
   });
 
+  it("draws a box per category from its quartiles, with a dot for a row far from the box", () => {
+    const rows = [1, 2, 3, 4, 5, 6, 7, 8, 30].map((v) => ({ c: "a", v }));
+    const spec = sp([{ type: "box", x: "c", y: "v" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    const [box, far] = m.layers[0];
+    expect(box).toMatchObject({ kind: "box", horizontal: false, lo: 1, q1: 3, mid: 5, q3: 7, hi: 8 });
+    expect(far).toMatchObject({ kind: "dot", y: 30 });
+    expect([m.x.type, m.y.type]).toEqual(["band", "linear"]);
+    expect(m.y.glide.thi).toBeGreaterThanOrEqual(30);
+    expect(plot.summary(m, spec)).toContain("cajas de v por c (1 categorías)");
+    const flat = plot.update(null, reading(rows), sp([{ type: "box", x: "v", y: "c", orientation: "horizontal" }]), 0);
+    expect([flat.x.type, flat.y.type]).toEqual(["linear", "band"]);
+    plot.draw(fakeCtx(), m, spec, { ...frame, hover: { x: 280, y: 200 } });
+  });
+
+  it("draws an arrow per row between two points and moves it with the reading", () => {
+    const spec = sp([{ type: "arrow", x: "x1", y: "y1", x2: "x2", y2: "y2" }]);
+    const m = plot.update(null, reading([{ x1: 0, y1: 0, x2: 10, y2: 5 }]), spec, 0);
+    expect(m.layers[0][0]).toMatchObject({ kind: "arrow", x: 0, y: 0, x2: 10, y2: 5 });
+    expect(m.x.glide.thi).toBeGreaterThanOrEqual(10);
+    plot.update(m, reading([{ x1: 0, y1: 0, x2: 20, y2: 5 }]), spec, 10);
+    m.motion.step({ t: 10.375, reduced: false });
+    const [mid] = m.motion.layersAt({ t: 10.375, reduced: false })[0];
+    expect(mid).toMatchObject({ kind: "arrow", x2: 15 });
+    plot.draw(fakeCtx(), m, spec, frame);
+    expect(plot.schema.safeParse({ marks: [{ type: "arrow", x: "a", y: "b" }] }).success).toBe(false);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);

@@ -14,6 +14,8 @@ function valuesOf(sh: Shape, known: boolean): Nums {
   if (sh.kind === "rect") return { a0: sh.a0, a1: sh.a1, v0: sh.v0, v1: sh.v1, known: Number(known) };
   if (sh.kind === "dot") return { x: sh.x, y: sh.y, size: sh.size };
   if (sh.kind === "tick" || sh.kind === "text") return { x: sh.x, y: sh.y };
+  if (sh.kind === "box") return { a0: sh.a0, a1: sh.a1, lo: sh.lo, q1: sh.q1, mid: sh.mid, q3: sh.q3, hi: sh.hi };
+  if (sh.kind === "arrow") return { x: sh.x, y: sh.y, x2: sh.x2, y2: sh.y2 };
   return {};
 }
 
@@ -28,6 +30,10 @@ function nameOf(sh: Shape): string {
       return `t|${sh.text}`;
     case "rule":
       return `u|${sh.x}|${sh.y}`;
+    case "box":
+      return `b|${sh.tip.title}|${sh.color}`;
+    case "arrow":
+      return `a|${sh.color}`;
     default:
       return `p|${sh.color}`;
   }

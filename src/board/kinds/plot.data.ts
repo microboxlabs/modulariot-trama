@@ -1,4 +1,4 @@
-import { bin, extent, greatest, min } from "d3-array";
+import { bin, extent, greatest, min, quantileSorted } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
@@ -36,6 +36,9 @@ export type Shape =
   | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: (TipData | null)[]; color: string | null }
   /** `dot`: size of a dot at the same position, which the text is drawn above; null without one. */
   | { kind: "text"; x: number; y: number; text: string; dot: number | null }
+  /** Quartiles of the rows of a category: the box from `q1` to `q3`, the whiskers out to `lo` and `hi`. */
+  | { kind: "box"; horizontal: boolean; a0: number; a1: number; lo: number; q1: number; mid: number; q3: number; hi: number; color: string | null; tip: TipData }
+  | { kind: "arrow"; x: number; y: number; x2: number; y2: number; color: string | null; tip: TipData }
   | { kind: "rule"; x: number | null; y: number | null; label: string };
 
 export interface PlotModel {
@@ -93,14 +96,23 @@ interface Use {
   band: boolean;
 }
 
-function usesOf(m: MarkSpec): { x?: Use; y?: Use } {
-  if (m.type === "rule") return {};
-  if (m.type === "bins") return { x: { column: m.x, band: false } };
-  if (m.type === "bar") {
-    const flat = m.orientation === "horizontal";
-    return { x: { column: m.x, band: !flat }, y: { column: m.y, band: flat } };
+function usesOf(m: MarkSpec): { x: Use[]; y: Use[] } {
+  const use = (column: string, band = false): Use => ({ column, band });
+  switch (m.type) {
+    case "rule":
+      return { x: [], y: [] };
+    case "bins":
+      return { x: [use(m.x)], y: [] };
+    case "bar":
+    case "box": {
+      const flat = m.orientation === "horizontal";
+      return { x: [use(m.x, !flat)], y: [use(m.y, flat)] };
+    }
+    case "arrow":
+      return { x: [use(m.x), use(m.x2)], y: [use(m.y), use(m.y2)] };
+    default:
+      return { x: [use(m.x)], y: [use(m.y)] };
   }
-  return { x: { column: m.x, band: false }, y: { column: m.y, band: false } };
 }
 
 function axisType(rows: readonly Row[], uses: Use[]): AxisType | null {
@@ -401,11 +413,70 @@ function textLayer(c: Ctx, m: MarkOf<"text">): { shapes: Shape[]; phrase: string
   return { shapes, phrase: `${num(shapes.length)} textos de ${m.text}` };
 }
 
-/** Gives each text the size of the biggest dot at its position. */
+/** Quartiles of the rows of each category and series; a row further than 1.5 boxes from its box is a dot of its own. */
+function boxLayer(c: Ctx, m: MarkOf<"box">): { shapes: Shape[]; phrase: string } {
+  const flat = m.orientation === "horizontal";
+  const [catCol, valueCol, base] = flat ? [m.y, m.x, c.y] : [m.x, m.y, c.x];
+  const decimals = decimalsIn(c.rows, valueCol) + 1;
+  const { keys, nameOf } = seriesOf(c, m, () => 1);
+  const groups = new Map<string, { i: number; key: string | null; name: string; values: number[] }>();
+  for (const row of c.rows) {
+    const at = base.pos(row[catCol]);
+    const v = toNumber(row[valueCol]);
+    if (at === null || v === null) continue;
+    const key = nameOf(row);
+    const id = `${Math.floor(at)}|${key}`;
+    const g = groups.get(id) ?? { i: Math.floor(at), key, name: base.text(row[catCol]), values: [] };
+    groups.set(id, g);
+    g.values.push(v);
+  }
+  const boxes: Shape[] = [];
+  const far: Shape[] = [];
+  for (const g of groups.values()) {
+    const values = g.values.sort((a, b) => a - b);
+    const [q1, mid, q3] = [0.25, 0.5, 0.75].map((q) => quantileSorted(values, q)!);
+    const reach = (q3 - q1) * 1.5;
+    const inside = values.filter((v) => v >= q1 - reach && v <= q3 + reach);
+    const a0 = g.i + GAP + (keys.indexOf(g.key) / keys.length) * BAND;
+    const a1 = a0 + (BAND / keys.length) * 0.92;
+    const text = (v: number) => num(v, decimals);
+    const title = g.name;
+    const lines = [lineOf(g.key, valueCol, `mediana ${text(mid)}`), { label: "Mitad central", value: `${text(q1)} a ${text(q3)}` }, { label: "Filas", value: num(values.length) }];
+    boxes.push({ kind: "box", horizontal: flat, a0, a1, lo: inside[0], q1, mid, q3, hi: inside.at(-1)!, color: g.key, tip: { title, lines } });
+    for (const v of values.filter((x) => x < q1 - reach || x > q3 + reach)) {
+      const [x, y] = flat ? [v, (a0 + a1) / 2] : [(a0 + a1) / 2, v];
+      far.push({ kind: "dot", x, y, size: 0, color: g.key, tip: { title, lines: [lineOf(g.key, valueCol, text(v))] } });
+    }
+  }
+  const series = m.series ? `, ${keys.length} series` : "";
+  const cats = new Set([...groups.values()].map((g) => g.i)).size;
+  return { shapes: [...boxes, ...capped(c, far, MAX_POINTS, "puntos")], phrase: `cajas de ${valueCol} por ${catCol} (${cats} categorías${series})` };
+}
+
+function arrowLayer(c: Ctx, m: MarkOf<"arrow">): { shapes: Shape[]; phrase: string } {
+  const { nameOf } = seriesOf(c, m, () => 1);
+  const all: Shape[] = [];
+  for (const row of c.rows) {
+    const [x, y, x2, y2] = [c.x.pos(row[m.x]), c.y.pos(row[m.y]), c.x.pos(row[m.x2]), c.y.pos(row[m.y2])];
+    if (x === null || y === null || x2 === null || y2 === null) continue;
+    const key = nameOf(row);
+    const lines = [
+      { label: "Desde", value: `${c.x.text(row[m.x])}, ${c.y.text(row[m.y])}` },
+      { label: "Hasta", value: `${c.x.text(row[m.x2])}, ${c.y.text(row[m.y2])}` },
+    ];
+    all.push({ kind: "arrow", x, y, x2, y2, color: key, tip: { title: key ?? `${m.y} → ${m.y2}`, lines } });
+  }
+  const shapes = capped(c, all, MAX_POINTS, "flechas");
+  return { shapes, phrase: `${num(shapes.length)} flechas de (${m.x}, ${m.y}) a (${m.x2}, ${m.y2})` };
+}
+
+/** Gives each text the size of the biggest dot at its position; the end of an arrow counts as a dot of no size. */
 function aboveDots(layers: Shape[][]) {
   const dots = new Map<string, number>();
+  const put = (x: number, y: number, size: number) => dots.set(`${x}|${y}`, Math.max(size, dots.get(`${x}|${y}`) ?? -Infinity));
   for (const sh of layers.flat()) {
-    if (sh.kind === "dot") dots.set(`${sh.x}|${sh.y}`, Math.max(sh.size, dots.get(`${sh.x}|${sh.y}`) ?? -Infinity));
+    if (sh.kind === "dot") put(sh.x, sh.y, sh.size);
+    if (sh.kind === "arrow") put(sh.x2, sh.y2, 0);
   }
   for (const sh of layers.flat()) if (sh.kind === "text") sh.dot = dots.get(`${sh.x}|${sh.y}`) ?? null;
 }
@@ -425,6 +496,10 @@ function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string } {
       return areaLayer(c, m);
     case "text":
       return textLayer(c, m);
+    case "box":
+      return boxLayer(c, m);
+    case "arrow":
+      return arrowLayer(c, m);
     case "rule": {
       const name = m.label ? ` («${m.label}»)` : "";
       return { shapes: [{ kind: "rule", x: m.x, y: m.y, label: m.label }], phrase: `regla en ${m.x === null ? "y" : "x"} = ${sig((m.x ?? m.y)!)}${name}` };
@@ -466,6 +541,17 @@ function reachShape(s: Shape, x: Reach, y: Reach) {
     case "rule":
       if (s.x !== null) x.values.push(s.x);
       if (s.y !== null) y.values.push(s.y);
+      return;
+    case "box": {
+      const [along, across] = s.horizontal ? [y, x] : [x, y];
+      along.values.push(s.a0, s.a1);
+      along.tight = true;
+      across.values.push(s.lo, s.hi);
+      return;
+    }
+    case "arrow":
+      x.values.push(s.x, s.x2);
+      y.values.push(s.y, s.y2);
       return;
     default:
       x.values.push(s.x);
@@ -509,6 +595,14 @@ function logShape(sh: Shape, side: "x" | "y", log: (v: number) => number) {
       return;
     case "rule":
       if (sh[side] !== null) sh[side] = log(sh[side]);
+      return;
+    case "box": {
+      const fields = sh.horizontal === (side === "x") ? (["lo", "q1", "mid", "q3", "hi"] as const) : (["a0", "a1"] as const);
+      for (const k of fields) sh[k] = log(sh[k]);
+      return;
+    }
+    case "arrow":
+      for (const k of side === "x" ? (["x", "x2"] as const) : (["y", "y2"] as const)) sh[k] = log(sh[k]);
       return;
     default:
       sh[side] = log(sh[side]);
@@ -626,8 +720,8 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
   if (missing) return emptyPlot({ missing });
   const uses = s.marks.map(usesOf);
-  const xUses = uses.flatMap((u) => (u.x ? [u.x] : []));
-  const yUses = uses.flatMap((u) => (u.y ? [u.y] : []));
+  const xUses = uses.flatMap((u) => u.x);
+  const yUses = uses.flatMap((u) => u.y);
   const xType = declared(axisType(r.rows, xUses), s.xScale);
   const yType = declared(axisType(r.rows, yUses), s.yScale);
   if (!xType || !yType) return emptyPlot({ problem: `Las marcas mezclan fechas y números en el eje ${xType ? "vertical" : "horizontal"}.` });

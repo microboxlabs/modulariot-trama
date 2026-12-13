@@ -48,7 +48,14 @@ function drawAxis(ctx: CanvasRenderingContext2D, a: PlotAxis, scale: ScaleLinear
   else bandAxis(ctx, { labels: a.labels, at: (i) => scale(i + 0.5), step: Math.abs(scale(1) - scale(0)), side, box: g.box, room: namesRoom(a.labels, f.body.w) });
 }
 
-function rectOf(sh: Extract<Shape, { kind: "rect" }>, g: Geometry): Box {
+type Span = Pick<Extract<Shape, { kind: "rect" }>, "horizontal" | "a0" | "a1" | "v0" | "v1">;
+type BoxShape = Extract<Shape, { kind: "box" }>;
+type Arrow = Extract<Shape, { kind: "arrow" }>;
+
+/** The rectangle of a bar, or of a box from end to end of its whiskers. */
+const spanOf = (sh: Extract<Shape, { kind: "rect" }> | BoxShape): Span => (sh.kind === "rect" ? sh : { ...sh, v0: sh.lo, v1: sh.hi });
+
+function rectOf(sh: Span, g: Geometry): Box {
   const [ax, vx] = sh.horizontal ? [g.sy, g.sx] : [g.sx, g.sy];
   const a = [ax(sh.a0), ax(sh.a1)];
   const v = [vx(sh.v0), vx(sh.v1)];
@@ -102,7 +109,54 @@ function drawPath(ctx: CanvasRenderingContext2D, points: readonly (readonly [num
   points.forEach(([x, y], i) => (i ? ctx.lineTo(g.sx(x), g.sy(y)) : ctx.moveTo(g.sx(x), g.sy(y))));
 }
 
+function drawBox(ctx: CanvasRenderingContext2D, color: string, sh: BoxShape, g: Geometry, f: Frame) {
+  const centre = (sh.a0 + sh.a1) / 2;
+  const at = (a: number, v: number): [number, number] => (sh.horizontal ? [g.sx(v), g.sy(a)] : [g.sx(a), g.sy(v)]);
+  const line = (from: [number, number], to: [number, number]) => {
+    ctx.beginPath();
+    ctx.moveTo(...from);
+    ctx.lineTo(...to);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.25 * Math.max(1, f.px);
+  line(at(centre, sh.lo), at(centre, sh.q1));
+  line(at(centre, sh.q3), at(centre, sh.hi));
+  const r = rectOf({ ...sh, v0: sh.q1, v1: sh.q3 }, g);
+  ctx.fillStyle = withAlpha(color, 0.3);
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  ctx.lineWidth = 2.5 * Math.max(1, f.px);
+  line(at(sh.a0, sh.mid), at(sh.a1, sh.mid));
+}
+
+const HEAD = 7;
+
+function drawArrow(ctx: CanvasRenderingContext2D, color: string, sh: Arrow, g: Geometry, f: Frame) {
+  const [x, y, x2, y2] = [g.sx(sh.x), g.sy(sh.y), g.sx(sh.x2), g.sy(sh.y2)];
+  const turn = Math.atan2(y2 - y, x2 - x);
+  const size = Math.min(HEAD * Math.max(1, f.px), Math.hypot(x2 - x, y2 - y));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5 * Math.max(1, f.px);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x2, y2);
+  for (const side of [-0.45, 0.45]) {
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - size * Math.cos(turn + side), y2 - size * Math.sin(turn + side));
+  }
+  ctx.stroke();
+  ctx.lineCap = "butt";
+}
+
 function drawShape(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Shape, g: Geometry, f: Frame) {
+  if (sh.kind === "box") return drawBox(ctx, colorOf(m, sh.color), sh, g, f);
+  if (sh.kind === "arrow") return drawArrow(ctx, colorOf(m, sh.color), sh, g, f);
+  drawBasic(ctx, m, sh, g, f);
+}
+
+function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow>, g: Geometry, f: Frame) {
   if (sh.kind === "rule") return drawRule(ctx, sh, g, f);
   if (sh.kind === "text") {
     ctx.font = font(10.5, 550);
@@ -174,6 +228,10 @@ function targets(m: PlotModel, sh: Shape, g: Geometry): { x: number; y: number; 
     return [{ x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.hypot(x1 - x0, y1 - y0) / 2, tip: sh.tip }];
   }
   if (sh.kind === "path") return sh.points.map((p, i) => ({ x: g.sx(p[0]), y: g.sy(p[1]), r: 0, tip: sh.tips[i] }));
+  if (sh.kind === "arrow") {
+    const [x, y, x2, y2] = [g.sx(sh.x), g.sy(sh.y), g.sx(sh.x2), g.sy(sh.y2)];
+    return [{ x: x2, y: y2, r: 0, tip: sh.tip }, { x: (x + x2) / 2, y: (y + y2) / 2, r: 0, tip: sh.tip }];
+  }
   if (sh.kind === "area") return sh.points.flatMap((p, i) => (sh.tips[i] ? [{ x: g.sx(p[0]), y: g.sy(p[2]), r: 0, tip: sh.tips[i] }] : []));
   return [];
 }
@@ -186,8 +244,8 @@ function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y
     let best: Hover | null = null;
     let bestD = Infinity;
     layers[layer].forEach((sh, shape) => {
-      if (sh.kind === "rect") {
-        const r = rectOf(sh, g);
+      if (sh.kind === "rect" || sh.kind === "box") {
+        const r = rectOf(spanOf(sh), g);
         if (bestD > 0 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
           best = { layer, shape, point: 0, x: p.x, y: p.y, tip: sh.tip, color: sh.color };
           bestD = 0;
@@ -210,8 +268,8 @@ function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y
 function drawHover(ctx: CanvasRenderingContext2D, sh: Shape, h: Hover, g: Geometry, f: Frame) {
   ctx.strokeStyle = THEME.ink;
   ctx.lineWidth = 1.5 * f.px;
-  if (sh.kind === "rect") {
-    const r = rectOf(sh, g);
+  if (sh.kind === "rect" || sh.kind === "box") {
+    const r = rectOf(sh.kind === "rect" ? sh : { ...sh, v0: sh.q1, v1: sh.q3 }, g);
     ctx.strokeRect(r.x, r.y, r.w, r.h);
   } else {
     ctx.beginPath();
