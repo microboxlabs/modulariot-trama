@@ -1,11 +1,11 @@
 import { bisector, extent, group } from "d3-array";
-import { scaleLinear, scaleTime, type ScaleLinear, type ScaleTime } from "d3-scale";
+import { scaleLinear, scaleTime, type ScaleTime } from "d3-scale";
 import { line } from "d3-shape";
 import { z } from "zod";
 import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, linearAxis, plotBox as boxIn, tickAt, titleRoom, type TitleRoom } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, type NumberScale, type TitleRoom } from "./axes";
 import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
 import type { Frame, LiveKind } from "./types";
@@ -27,6 +27,9 @@ const spec = z.strictObject({
   label: z.string().max(80).default(""),
   unit: z.string().max(16).default(""),
   ...axesShape,
+  yScale: scalesShape.yScale,
+  yMin: scalesShape.yMin,
+  yMax: scalesShape.yMax,
 });
 
 export type TimeSeriesSpec = z.output<typeof spec>;
@@ -149,7 +152,8 @@ function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now
   let [vlo, vhi] = extent(own, (p) => p.v ?? undefined) as [number | undefined, number | undefined];
   if (vlo === undefined || vhi === undefined) { vlo = 0; vhi = 1; }
   if (vlo === vhi) { vlo -= 1; vhi += 1; }
-  const [ylo, yhi] = scaleLinear().domain([vlo, vhi]).nice(4).domain();
+  const nice = scaleLinear().domain([vlo, vhi]).nice(4).domain() as [number, number];
+  const [ylo, yhi] = numberDomain(declaredY(s), nice, own.flatMap((p) => p.v ?? []));
   const x = live?.x ?? new Glide(tlo, thi);
   const y = live?.y ?? new Glide(ylo, yhi);
   const since = live && Number.isFinite(now) ? now - live.readAt : null;
@@ -251,19 +255,19 @@ function hovered(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
   return { t, values, box, x };
 }
 
-type Scales = { box: { x: number; y: number; w: number; h: number }; x: ScaleTime<number, number>; y: ScaleLinear<number, number> };
+type Scales = { box: { x: number; y: number; w: number; h: number }; x: ScaleTime<number, number>; y: NumberScale };
 
 function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
   const box = plotBox(f, m.series.length > 1, s);
   return {
     box,
     x: scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]),
-    y: scaleLinear().domain([m.y.lo, m.y.hi]).range([box.y + box.h, box.y]),
+    y: numberScale(s.yScale, m.y.lo, m.y.hi, [box.y + box.h, box.y]),
   };
 }
 
 function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, { box, x, y }: Scales, px: number) {
-  linearAxis(ctx, { scale: y, side: s.yAxis, box, px, text: (v) => (Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2))) });
+  numberAxis(ctx, y, { side: s.yAxis, box, px, text: (v) => (Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2))) });
   for (const tk of x.ticks(Math.max(2, Math.floor(box.w / 90)))) {
     const text = tickLabel(tk);
     const half = ctx.measureText(text).width / 2;
@@ -387,7 +391,7 @@ export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
   description: "Líneas en el tiempo, una por serie",
   sample: () => ({
     reading: sampleRows(40, (i) => 21 + 2.5 * Math.sin(i / 5) + 0.8 * Math.sin(i * 1.7)),
-    spec: { time: "ts", value: "valor", series: null, label: "Temperatura", unit: "°C", ...AXES },
+    spec: { time: "ts", value: "valor", series: null, label: "Temperatura", unit: "°C", ...AXES, yScale: "linear" as const, yMin: null, yMax: null },
   }),
   icon: "M2 12.5 5.5 8l3 2.5L14 3.5M2 14.5h12",
   roles: [
@@ -395,7 +399,7 @@ export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
     { id: "value", label: "Valor", type: "number", required: true },
     { id: "series", label: "Series", type: "text", required: false },
   ],
-  options: axesOptions,
+  options: [...axesOptions, ...scaleOptions("yScale", "yMin", "yMax")],
   schema: spec,
   migrate: (raw) => raw,
   size: { w: 420, h: 240 },

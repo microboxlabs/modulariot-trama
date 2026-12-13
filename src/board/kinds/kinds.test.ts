@@ -43,7 +43,7 @@ describe("cell values", () => {
 describe("kind registry", () => {
   it("has unique ids and specs with defaults", () => {
     expect(new Set(KINDS.map((k) => k.id)).size).toBe(KINDS.length);
-    expect(parseSpec("timeseries", { time: "ts", value: "v" })).toEqual({ spec: { time: "ts", value: "v", series: null, label: "", unit: "", ...AXES } });
+    expect(parseSpec("timeseries", { time: "ts", value: "v" })).toEqual({ spec: { time: "ts", value: "v", series: null, label: "", unit: "", ...AXES, yScale: "linear", yMin: null, yMax: null } });
     expect(parseSpec("indicator", { value: "v" })).toMatchObject({ spec: { value: "v", time: null, sparkline: true, decimals: null } });
   });
 
@@ -63,7 +63,7 @@ describe("kind registry", () => {
   });
 });
 
-const tsSpec = (over: Partial<TimeSeriesSpec> = {}): TimeSeriesSpec => ({ time: "ts", value: "v", series: null, label: "", unit: "", ...AXES, ...over });
+const tsSpec = (over: Partial<TimeSeriesSpec> = {}): TimeSeriesSpec => ({ time: "ts", value: "v", series: null, label: "", unit: "", ...AXES, yScale: "linear", yMin: null, yMax: null, ...over });
 
 describe("time series", () => {
   it("handles empty results, a single point and a missing column", () => {

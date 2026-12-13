@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
 import { kindOf } from ".";
-import { AXES } from "./axes";
+import { AXES, SCALES } from "./axes";
 import { kind as bars, type BarsSpec } from "./bars";
 import { OTHERS } from "./color";
 import { fakeCtx } from "./fakectx";
@@ -9,7 +9,7 @@ import type { Frame } from "./types";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-11-29T10:00:00Z", rowCount: rows.length, truncated: false });
 
-const sp = (over: Partial<BarsSpec> = {}): BarsSpec => ({ category: "c", value: "v", series: "s", label: "", unit: "", decimals: null, period: "none", mode: "stacked", orientation: "vertical", sort: "data", percent: false, ...AXES, ...over });
+const sp = (over: Partial<BarsSpec> = {}): BarsSpec => ({ category: "c", value: "v", series: "s", label: "", unit: "", decimals: null, period: "none", mode: "stacked", orientation: "vertical", sort: "data", percent: false, ...AXES, ...SCALES, ...over });
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: false, hover: null, ...over });
 
