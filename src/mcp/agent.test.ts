@@ -351,9 +351,9 @@ describe("prep tools", () => {
       engine: "ready",
       nodes: {
         n_src: { status: "done", quality: "complete", rowsOut: 120, load: { id: "l1", file: "viajes.csv" } },
-        n_tab: { status: "error", rowsIn: 120, rowsOut: 118, rowsLeftOut: 2, checks: [{ ok: true, failing: 0 }, { ok: false, failing: 3 }], error: { code: "check_failed", message: "A check failed" } },
+        n_tab: { status: "error", rowsIn: 120, rowsOut: 120, rowsLeftOut: 0, duplicates: 0, checks: [{ ok: true, failing: 0 }, { ok: false, failing: 3 }], error: { code: "check_failed", message: "A check failed" } },
       },
-      run: { id: "r1", status: "done", pass: "complete", order: ["n_src", "n_tab"], startedAt: "" },
+      run: { id: "r1", status: "done", pass: "complete", order: ["n_src", "n_tab"], startedAt: "2026-12-13T10:00:00Z", finishedAt: "2026-12-13T10:00:06.42Z" },
     });
     const transport = {
       listen: async () => () => {},
@@ -378,9 +378,9 @@ describe("prep tools", () => {
       engine: "ready",
       nodes: [
         { id: "n_src", name: "viajes_tms", title: "Viajes del TMS", kind: "source", status: "done", quality: "complete", rowsOut: 120 },
-        { id: "n_tab", name: "viajes", kind: "table", status: "error", rowsIn: 120, rowsOut: 118, leftOut: 2, failedChecks: [{ index: 1, failing: 3 }], error: { code: "check_failed", message: "A check failed" } },
+        { id: "n_tab", name: "viajes", kind: "table", status: "error", rowsIn: 120, rowsOut: 120, leftOut: 0, duplicates: 0, failedChecks: [{ index: 1, failing: 3 }], error: { code: "check_failed", message: "A check failed" } },
       ],
-      run: { id: "r1", status: "done", pass: "complete" },
+      run: { id: "r1", status: "done", pass: "complete", seconds: 6.4 },
     });
   });
 

@@ -38,6 +38,7 @@ describe("detail fields", () => {
     const list = f({ column: "s", format: "list", item: "symptom_name", values: [{ value: "Speed Limit", text: "Exceso de límite de velocidad" }] });
     expect(fieldRow(list, { s: JSON.stringify([{ symptom_name: "Speed Limit", icu_condition: 3 }, { symptom_name: "Night Driving", icu_condition: 1 }]) }, undefined, now)!.value).toBe("Exceso de límite de velocidad, Night Driving");
     expect(fieldRow(f({ column: "t", format: "datetime" }), { t: "2026-11-30T11:05:00Z" }, undefined, now)!.value).toMatch(/^30\/11\/2026 \d\d:05$/);
+    expect(fieldRow(f({ column: "t", format: "datetime" }), { t: "2026-11-30" }, undefined, now)!.value).toBe("30/11/2026");
     expect(fieldRow(f({ column: "t", format: "relative" }), { t: "2026-11-30T11:48:00Z" }, undefined, now)!.value).toBe("hace 12 min");
     expect(fieldRow(f({ column: "d", format: "duration" }), { d: 7500 }, undefined, now)!.value).toBe("2 h 5 min");
     expect(fieldRow(f({ column: "p", format: "words" }), { p: "GPS_Norte-sur" }, undefined, now)!.value).toBe("GPS Norte sur");

@@ -375,6 +375,17 @@ async fn csv_profile_reports_columns_samples_and_preview() {
     assert!(code.samples.contains(&"00000".to_string()) && code.samples.len() <= 5);
     assert_eq!(profile.preview[0][1], json!("00000"));
     assert!(!p.join("datos/fuentes").exists(), "profiling does not load");
+
+    let mut late = String::from("id,camion,salida\n");
+    for i in 0..60 {
+        let (camion, salida) = if i < 30 { ("", "") } else { (["CAM-03", "CAM-01", "CAM-03", "CAM-07", "CAM-02", "CAM-05", "CAM-09"][i % 7], "2026-03-01 08:30:00") };
+        late.push_str(&format!("{i},{camion},{salida}\n"));
+    }
+    let profile = prep.file_profile(&p, &write(&p, "trabajo/late.csv", &late), &Default::default()).await.unwrap();
+    let column = |name: &str| profile.columns.iter().find(|c| c.name == name).unwrap().clone();
+    assert_eq!((column("camion").complete, column("camion").samples), (0.5, vec!["CAM-03".to_string(), "CAM-07".into(), "CAM-02".into(), "CAM-05".into(), "CAM-09".into()]));
+    assert_eq!(column("salida").samples, vec!["2026-03-01T08:30:00".to_string()]);
+    assert_eq!(column("id").samples, ["0", "1", "2", "3", "4"]);
 }
 
 fn two_sources_recipe(extra_step: Value, checks: Value) -> trama_prep::Recipe {
@@ -624,6 +635,42 @@ async fn a_run_can_be_cancelled_and_a_second_run_is_busy() {
     let leftovers: Vec<_> = std::fs::read_dir(p.join("datos/pasos/b_test/n2")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert!(leftovers.is_empty(), "partial files are removed: {leftovers:?}");
     assert!(!prep.cancel(&p, "b_test"));
+    let after = prep.state(&p, &r).unwrap().run.unwrap();
+    assert_eq!((after.status, after.finished_at.is_some(), after.current), (RunStatus::Cancelled, true, None));
+}
+
+#[tokio::test]
+async fn the_last_run_stays_in_the_state_until_the_next_one_starts() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("last-run");
+    let good = recipe(vec![
+        file_source("n1", "trips"),
+        step("n2", "keyed", &["n1"], "SELECT * FROM trips", json!({ "key": ["trip_id"] })),
+        step("n3", "plain", &["n1"], "SELECT * FROM trips", json!({})),
+    ]);
+    prep.load_file(&p, &good, "n1", &write(&p, "trabajo/trips.csv", &trips_csv(10)), common::quiet()).await.unwrap();
+    assert_eq!(prep.state(&p, &good).unwrap().run, None);
+    let ended = run_all(&prep, &p, &good).await.run.unwrap();
+    let state = prep.state(&p, &good).unwrap();
+    let run = state.run.clone().unwrap();
+    assert_eq!(run, ended);
+    assert_eq!((run.status, run.current.as_deref(), run.order.clone()), (RunStatus::Done, None, vec!["n2".to_string(), "n3".into()]));
+    assert!(run.finished_at.as_deref().unwrap() >= run.started_at.as_str());
+    let json = serde_json::to_value(&state).unwrap();
+    assert_eq!((json["nodes"]["n2"]["rowsLeftOut"].clone(), json["nodes"]["n2"]["duplicates"].clone()), (json!(0), json!(0)));
+    assert!(json["nodes"]["n3"].get("rowsLeftOut").is_none() && json["nodes"]["n3"].get("duplicates").is_none());
+
+    let failing = recipe(vec![file_source("n1", "trips"), step("n2", "keyed", &["n1"], "SELECT nothing FROM trips", json!({ "key": ["trip_id"] }))]);
+    let (on, _) = recorder();
+    let handle = prep.run(&p, failing.clone(), RunOptions::default(), on).unwrap();
+    let id = handle.id.clone();
+    handle.wait().await.unwrap();
+    let run = prep.state(&p, &failing).unwrap().run.unwrap();
+    assert_eq!((run.id, run.status), (id, RunStatus::Error));
+    assert_eq!(prep.state(&p, &good).unwrap().run.unwrap().status, RunStatus::Error, "one board, one last run");
 }
 
 #[tokio::test]
@@ -740,6 +787,15 @@ async fn column_profile_has_top_values_bins_and_is_cached() {
     assert!(fleet.bins.is_none());
     assert!(p.join("datos/fuentes/b_test/n1/perfil.json").is_file());
     assert_eq!(prep.profile(&p, "b_test", "n1").await.unwrap(), profile);
+
+    let r = recipe(vec![file_source("n1", "trips"), file_source("n2", "codes"), table("n3", "codes_table", "n2", json!({}))]);
+    let codes: String = std::iter::once("code,half\n".to_string()).chain((0..1716).map(|i| format!("V{i:04},{}\n", i % 858))).collect();
+    prep.load_file(&p, &r, "n2", &write(&p, "trabajo/codes.csv", &codes), common::quiet()).await.unwrap();
+    run_all(&prep, &p, &r).await;
+    let distinct: Vec<u64> = prep.profile(&p, "b_test", "n2").await.unwrap().iter().map(|c| c.distinct).collect();
+    assert_eq!(distinct, [1716, 858], "distinct is exact");
+    let manifest = prep.tables(&p).into_iter().find(|m| m.name == "codes_table").unwrap();
+    assert_eq!(manifest.columns.iter().map(|c| c.distinct).collect::<Vec<_>>(), [1716, 858]);
 }
 
 #[tokio::test]

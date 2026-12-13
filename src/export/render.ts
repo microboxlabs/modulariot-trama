@@ -238,7 +238,7 @@ export async function renderBoard(src: BoardSource, opts: RenderOptions = {}): P
   };
 
   const prepState = (id: string) => src.prep?.nodeState(full.id, id);
-  const prepMax = maxRows(nodes.filter(isPrepNode).map((n) => prepState(n.id)));
+  const prepMax = maxRows(Object.values(full.nodes).filter(isPrepNode).map((n) => prepState(n.id)));
   const now = Date.now();
 
   const paintNode = (ctx: CanvasRenderingContext2D, n: BoardNode, px: number, dark: boolean) => {

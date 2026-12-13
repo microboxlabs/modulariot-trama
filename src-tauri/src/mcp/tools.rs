@@ -541,7 +541,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "board_snapshot",
-            "Render a board (or a region of it) to a PNG image so you can check your layout and what each view draws. Views are drawn as the board shows them at the zoom of the image: a large board shows each view small with its title, so pass the region of one or a few views to read their marks and labels. Maps come without their base map. Returns the image, the world rectangle it shows and `problems`, what could not be drawn.",
+            "Render a board (or a region of it) to a PNG image so you can check your layout and what each view draws. Views are drawn as the board shows them at the zoom of the image. A whole board draws views in a compact form: a title and a summary, at most two columns of a table, or grey bars. To read a table or a chart, pass the region of one or a few views. Maps come without their base map. Returns the image, the world rectangle it shows and `problems`, what could not be drawn.",
             json!({
                 "type": "object",
                 "properties": {
@@ -867,7 +867,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_file_profile",
-            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV), row count, per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and up to 5 sample values, and 5 preview rows. Nothing is loaded. Call it before prep_load_file, and pass the options you would give the source to see their effect. A date or number typed text has a format the reader did not recognise.",
+            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV), row count, per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and its first 5 distinct non-empty values in file order, and 5 preview rows. A workbook is profiled one sheet at a time: the first, or options.sheet; a file with several sheets needs one source per sheet. Nothing is loaded. Call it before prep_load_file, and pass the options you would give the source to see their effect. A date or number typed text has a format the reader did not recognise.",
             json!({
                 "type": "object",
                 "properties": {
@@ -912,7 +912,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_status",
-            "State of a board's preparation: per source, step and table its id, name, title, kind, status (waiting_file, stale, queued, running, done, error, needs_review), quality (example, sample, complete), rows in and out, rows left out, duplicates, failed checks and error; the run in progress or the last one with its status (running, done, error, cancelled) and pass (sample, complete); engine ready or missing; and problems, the rules the board breaks. Call it after prep_run until the run is no longer running.",
+            "State of a board's preparation: per source, step and table its id, name, title, kind, status (waiting_file, stale, queued, running, done, error, needs_review), quality (example, sample, complete), rows in and out, rows left out and duplicates (numbers on a step with a key, 0 when none), failed checks and error; the run in progress or the board's last run since Trama started, with its status (running, done, error, cancelled), pass (sample, complete) and, once finished, seconds; null before the first run; engine ready or missing; and problems, the rules the board breaks. After prep_run, call it every few seconds until run.id is the returned runId and run.status is not running.",
             json!({
                 "type": "object",
                 "properties": {
@@ -942,7 +942,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_profile",
-            "Column profile of a node's result: per column its type, rows, share with a value, distinct count, minimum, maximum, the ten most frequent values and, for numbers and dates, seven histogram bins. Use it to find empty columns, wrong types and outliers before writing a step.",
+            "Column profile of a node's result: per column its type, rows, share with a value, exact count of distinct non-empty values, minimum, maximum, the ten most frequent values and, for numbers and dates, seven histogram bins. Use it to find empty columns, wrong types and outliers before writing a step.",
             json!({
                 "type": "object",
                 "properties": {

@@ -129,7 +129,7 @@ impl Prep {
         let mut script = Script::default();
         let count = script.rows(format!("SELECT count(*) AS n FROM {rel}"));
         let filled = script.rows(format!("SELECT count(COLUMNS(*)) FROM {rel}"));
-        let distinct = script.rows(format!("SELECT approx_count_distinct(COLUMNS(*)) FROM {rel}"));
+        let distinct = script.rows(format!("SELECT count(DISTINCT COLUMNS(*)) FROM {rel}"));
         let min = script.rows(format!("SELECT min(COLUMNS(*)) FROM {rel}"));
         let max = script.rows(format!("SELECT max(COLUMNS(*)) FROM {rel}"));
         let mut tops = vec![];

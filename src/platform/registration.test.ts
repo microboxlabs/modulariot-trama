@@ -244,8 +244,8 @@ describe("usage", () => {
       prepRuns: 0,
       prepRunSeconds: 0,
       prepRowsRead: 0,
-      prepBytesRead: 0,
-      prepBytesStored: 0,
+      prepReadMb: 0,
+      prepStoredMb: 0,
       "views.table": 1,
       "views.map": 0,
     });
@@ -255,7 +255,8 @@ describe("usage", () => {
   it("counts prep nodes and boards reading the project on boards that are not archived, and the day's runs", () => {
     const runs = { runs: 3, seconds: 41.7, rowsRead: 18_486, bytesRead: 824_690, bytesStored: 5e12 };
     const c = usageCounters([board({ prep: true }), board({ prep: true, archived: true }), board()], { ...extras, prep: runs }, kinds);
-    expect(c).toMatchObject({ prepSources: 1, prepSteps: 2, prepTables: 1, boardsReadingProject: 1, prepRuns: 3, prepRunSeconds: 41, prepRowsRead: 18_486, prepBytesRead: 824_690, prepBytesStored: 1_000_000_000 });
+    expect(c).toMatchObject({ prepSources: 1, prepSteps: 2, prepTables: 1, boardsReadingProject: 1, prepRuns: 3, prepRunSeconds: 41, prepRowsRead: 18_486, prepReadMb: 1, prepStoredMb: 5_000_000 });
+    expect(usageCounters([], { ...extras, prep: { ...runs, bytesRead: 1_000_000, bytesStored: 1_000_001 } }, kinds)).toMatchObject({ prepReadMb: 1, prepStoredMb: 2 });
     expect(c.boardsWithQueries).toBe(2);
     expect(Object.values(c).every((n) => Number.isInteger(n) && n >= 0)).toBe(true);
   });

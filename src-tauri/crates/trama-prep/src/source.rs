@@ -144,10 +144,12 @@ async fn profile_in(engine: &Engine, layout: &Layout, file: &Path, options: &Fil
     let preview = script.typed(&format!("SELECT * FROM {rel} LIMIT {PREVIEW_ROWS}"));
     let count = script.rows(format!("SELECT count(*) AS n FROM {rel}"));
     let filled = script.rows(format!("SELECT count(COLUMNS(*)) FROM {rel}"));
+    let samples = script.rows(samples_sql(rel));
     let out = engine.run(&layout.datos, script, cancel, DEFAULT_TIMEOUT).await.map_err(|e| file_error(e, &name))?;
     let rows = typed(&out, preview)?;
     let total = first_u64(&out[count]);
     let filled = positional(&out[filled]);
+    let samples = &out[samples];
     let columns = rows
         .columns
         .iter()
@@ -156,7 +158,12 @@ async fn profile_in(engine: &Engine, layout: &Layout, file: &Path, options: &Fil
             name: c.name.clone(),
             kind: c.kind,
             complete: share(filled.get(i).and_then(Value::as_u64).unwrap_or(0), total),
-            samples: samples(&rows, &c.name),
+            samples: samples
+                .iter()
+                .filter(|r| r.get("col").and_then(Value::as_str) == Some(c.name.as_str()))
+                .filter_map(|r| r.get("v").and_then(Value::as_str))
+                .map(|v| if c.kind == ColumnType::Datetime { crate::engine::iso_datetime(v) } else { v.to_string() })
+                .collect(),
         })
         .collect();
     let preview = as_arrays(&rows);
@@ -170,23 +177,13 @@ async fn profile_in(engine: &Engine, layout: &Layout, file: &Path, options: &Fil
     Ok(FileProfile { format, sheets: read.sheets, header_row: read.header_row, encoding: read.encoding, delimiter: read.delimiter, columns, rows: total, preview })
 }
 
-/// The first distinct values of a column in the preview, as text.
-fn samples(rows: &Rows, column: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for v in rows.rows.iter().filter_map(|r| r.get(column)) {
-        let text = match v {
-            Value::Null => continue,
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
-        if !out.contains(&text) {
-            out.push(text);
-        }
-        if out.len() == SAMPLES {
-            break;
-        }
-    }
-    out
+/// Per column, its first `SAMPLES` distinct non-empty values in file order, as text: rows `{col, v}`.
+fn samples_sql(rel: &str) -> String {
+    format!(
+        "SELECT col, v FROM (SELECT col, v, min(_trama_fila) AS f FROM (UNPIVOT (SELECT row_number() OVER () AS _trama_fila, COLUMNS(*)::VARCHAR FROM {rel}) \
+         ON COLUMNS(* EXCLUDE _trama_fila) INTO NAME col VALUE v) WHERE trim(v) <> '' GROUP BY ALL) \
+         QUALIFY row_number() OVER (PARTITION BY col ORDER BY f) <= {SAMPLES} ORDER BY col, f"
+    )
 }
 
 pub(crate) fn as_arrays(rows: &Rows) -> Vec<Vec<Value>> {

@@ -2,10 +2,10 @@ import { bin, extent, greatest, max, mean, min, pairs, quantileSorted, rollup, s
 import { contourDensity } from "d3-contour";
 import { hexbin } from "d3-hexbin";
 import { scaleLinear } from "d3-scale";
-import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
+import { cellText, isDateOnly, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
 import { Motion } from "./plot.motion";
-import { bucketLabel, dateTime, num, periodLabel, periodOf, sig, withGaps } from "./format";
+import { bucketLabel, dateOnly, dateTime, num, periodLabel, periodOf, sig, withGaps } from "./format";
 import { FLOW_MAX_S, Glide } from "./marks";
 import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
 import { decimalsIn, keyText } from "./rows";
@@ -255,7 +255,7 @@ const positive = (v: unknown) => {
 function scaleOf(type: AxisType, rows: readonly Row[], uses: Use[], order: BandOrder): Scale {
   const columns = uses.map((u) => u.column);
   if (type === "band") return bandScale(rows, columns, order, Math.max(MAX_CATS, ...uses.map((u) => u.cap ?? 0)));
-  if (type === "time") return { type, cap: 0, pos: toTime, text: (v) => dateTime(new Date(toTime(v) ?? 0)), labels: [], count: 0 };
+  if (type === "time") return { type, cap: 0, pos: toTime, text: (v) => (isDateOnly(v) ? dateOnly : dateTime)(new Date(toTime(v) ?? 0)), labels: [], count: 0 };
   const decimals = columns.reduce((a, c) => Math.max(a, decimalsIn(rows, c)), 0);
   const pos = type === "log" ? positive : toNumber;
   return { type, cap: 0, pos, text: (v) => num(toNumber(v) ?? 0, decimals), labels: [], count: 0 };

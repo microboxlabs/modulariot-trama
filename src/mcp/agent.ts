@@ -187,13 +187,15 @@ function prepStatus(doc: BoardDoc, recipe: Recipe, state: PrepState) {
       ...(s?.quality ? { quality: s.quality } : {}),
       ...(s?.rowsIn === undefined ? {} : { rowsIn: s.rowsIn }),
       ...(s?.rowsOut === undefined ? {} : { rowsOut: s.rowsOut }),
-      ...(s?.rowsLeftOut ? { leftOut: s.rowsLeftOut } : {}),
-      ...(s?.duplicates ? { duplicates: s.duplicates } : {}),
+      ...(s?.rowsLeftOut === undefined ? {} : { leftOut: s.rowsLeftOut }),
+      ...(s?.duplicates === undefined ? {} : { duplicates: s.duplicates }),
       ...(failed.length ? { failedChecks: failed } : {}),
       ...(s?.error ? { error: s.error } : {}),
     };
   });
-  const run = state.run ? { id: state.run.id, status: state.run.status, pass: state.run.pass, ...(state.run.current ? { current: state.run.current } : {}) } : null;
+  const r = state.run;
+  const seconds = r?.finishedAt ? Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 100) / 10 : undefined;
+  const run = r ? { id: r.id, status: r.status, pass: r.pass, ...(r.current ? { current: r.current } : {}), ...(seconds === undefined ? {} : { seconds }) } : null;
   return { boardId: recipe.board, engine: state.engine, nodes, run };
 }
 

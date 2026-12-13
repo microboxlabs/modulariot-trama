@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use crate::layout::{self, segment, Layout, Record};
 use crate::recipe::{Language, Origin, Recipe, Spec};
 use crate::source::{self, QuerySource};
-use crate::types::{EngineStatus, FileOptions, FileProfile, Manifest, NodeState, NodeStatus, PrepState, Quality};
+use crate::types::{EngineStatus, FileOptions, FileProfile, Manifest, NodeState, NodeStatus, PrepState, Quality, RunInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -38,6 +38,8 @@ pub(crate) struct Active {
 }
 
 pub(crate) type Registry = Arc<Mutex<HashMap<(PathBuf, String), Active>>>;
+/// The last finished run of each board since the app started.
+pub(crate) type LastRuns = Arc<Mutex<HashMap<(PathBuf, String), RunInfo>>>;
 
 /// A started run: its id, and the final state once it ends.
 pub struct RunHandle {
@@ -57,6 +59,7 @@ pub struct Prep {
     pub(crate) queries: Arc<dyn QuerySource>,
     pub(crate) approvals: Arc<Approvals>,
     pub(crate) active: Registry,
+    pub(crate) last: LastRuns,
 }
 
 pub(crate) fn key(project: &Path, board: &str) -> (PathBuf, String) {
@@ -65,7 +68,7 @@ pub(crate) fn key(project: &Path, board: &str) -> (PathBuf, String) {
 
 impl Prep {
     pub fn new(caps: Arc<Capabilities>, queries: Arc<dyn QuerySource>, approvals: Arc<Approvals>) -> Self {
-        Self { caps, queries, approvals, active: Registry::default() }
+        Self { caps, queries, approvals, active: Registry::default(), last: LastRuns::default() }
     }
 
     /// Records that the person approved the Python program of `node` whose SHA-256 is `code_hash`.
@@ -89,13 +92,17 @@ impl Prep {
         }
     }
 
-    /// The state of every node; while a run of the board is active, its live state.
+    /// The state of every node; while a run of the board is active, its live state. Otherwise
+    /// `run` is the board's last finished run since the app started.
     pub fn state(&self, project: &Path, recipe: &Recipe) -> Result<PrepState> {
-        if let Some(a) = self.active.lock().unwrap_or_else(PoisonError::into_inner).get(&key(project, &recipe.board)) {
+        let k = key(project, &recipe.board);
+        if let Some(a) = self.active.lock().unwrap_or_else(PoisonError::into_inner).get(&k) {
             return Ok(a.state.clone());
         }
         segment(&recipe.board)?;
-        Ok(stored_state(&Layout::new(project), recipe, self.engine_status(), &self.approvals))
+        let mut state = stored_state(&Layout::new(project), recipe, self.engine_status(), &self.approvals);
+        state.run = self.last.lock().unwrap_or_else(PoisonError::into_inner).get(&k).cloned();
+        Ok(state)
     }
 
     /// Profiles a file without loading it.
@@ -127,6 +134,7 @@ impl Prep {
                 return Err(Error::new("busy", format!("Board {} is running; load the file when the run ends", recipe.board)));
             }
             let mut state = stored_state(&layout, recipe, EngineStatus::Ready, &self.approvals);
+            state.run = self.last.lock().unwrap_or_else(PoisonError::into_inner).get(&k).cloned();
             let mut reading = NodeState::new(NodeStatus::Running);
             reading.load = Some(crate::types::LoadInfo { id: String::new(), file: Some(crate::files::file_name(file)), sheet: sheet.clone(), bytes: Some(layout::file_size(file)) });
             state.nodes.insert(node.to_string(), reading);

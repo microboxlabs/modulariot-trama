@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { cellText, toNumber, toTime, type Row } from "../../live/data";
+import { cellText, isDateOnly, toNumber, toTime, type Row } from "../../live/data";
 import { stateColor, STATES } from "./color";
 import { cellRow, ago, type CellCol } from "./cells";
-import { dateTime, full, num, withUnit } from "./format";
+import { dateOnly, dateTime, full, num, withUnit } from "./format";
 import type { DetailRow } from "./types";
 
 const column = z.string().min(1);
@@ -93,7 +93,8 @@ function plain(f: DetailField, v: unknown, col: CellCol | undefined, now: number
       const t = toTime(v);
       if (t === null) break;
       const relative = t <= now ? sinceText(t, now) : ago(t, now);
-      return { label, value: f.format === "datetime" ? dateTime(new Date(t)) : relative, title: full(new Date(t)) };
+      const day = isDateOnly(v);
+      return { label, value: f.format === "datetime" ? (day ? dateOnly : dateTime)(new Date(t)) : relative, title: (day ? dateOnly : full)(new Date(t)) };
     }
     case "duration":
       if (n !== null) return { label, value: durationText(n) };

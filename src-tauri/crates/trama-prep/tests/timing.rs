@@ -42,4 +42,37 @@ async fn million_rows() {
         }
     }
     println!("load of 1,000,000 rows ({} bytes): {load:.2} s", std::fs::metadata(&trips).unwrap().len());
+    let t = Instant::now();
+    let profile = prep.profile(&p, "b_test", "n3").await.unwrap();
+    println!("profile of 1,000,000 rows, {} columns: {:.2} s", profile.len(), t.elapsed().as_secs_f64());
+}
+
+/// Profile of a 5,000,000-row, 20-column step result: five integer, five number, five text and five date columns.
+#[tokio::test]
+#[ignore]
+async fn profile_of_five_million_rows() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("timing-profile");
+    let seed = write(&p, "trabajo/seed.csv", "x\n1\n");
+    let columns: Vec<String> = (0..5)
+        .flat_map(|k| {
+            [
+                format!("(i * {m}) % {n} AS entero_{k}", m = 7 + k, n = 1_000_003 + k * 10_000),
+                format!("((i * {m}) % 100_000) / 7.0 AS numero_{k}", m = 13 + k),
+                format!("'cod_' || ((i * {m}) % {n}) AS texto_{k}", m = 31 + k, n = 50_000 * (k + 1)),
+                format!("DATE '2020-01-01' + CAST((i * {m}) % 2_000 AS INTEGER) AS dia_{k}", m = 3 + k),
+            ]
+        })
+        .collect();
+    let code = format!("SELECT {} FROM range(5_000_000) t(i), (SELECT count(*) FROM seed)", columns.join(", "));
+    let r = recipe(vec![file_source("n1", "seed"), step("n2", "grande", &["n1"], &code, json!({}))]);
+    prep.load_file(&p, &r, "n1", &seed, common::quiet()).await.unwrap();
+    let state = run_all(&prep, &p, &r).await;
+    assert_eq!(state.nodes["n2"].rows_out, Some(5_000_000), "{:?}", state.nodes["n2"].error);
+    let t = Instant::now();
+    let profile = prep.profile(&p, "b_test", "n2").await.unwrap();
+    println!("profile of 5,000,000 rows, {} columns: {:.2} s", profile.len(), t.elapsed().as_secs_f64());
 }

@@ -14,6 +14,8 @@ A step of the plan needs data that no single connection can give:
 
 Use the person's words for sources, steps and tables. Say "preparación de datos", "fuente", "paso", "tabla". Do not say ETL, pipeline or dataset.
 
+Sources, steps and tables of a board share one name space. Name a source after its system and the file's content (`viajes_tms`, `recepciones_erp`), and keep the person's word for the table (`viajes`, `recepciones`).
+
 Opening questions, at most three in a turn:
 
 | # | Question | What the answer gives |
@@ -44,12 +46,32 @@ Profile a file before you build on it: `prep_file_profile`. Read in the answer:
 
 | Look at | What to do |
 | --- | --- |
-| Header row | Reports carry title rows above the column names: set `origin.headerRow` (counted from 1). Filter totals rows at the bottom in a step. |
+| Header row | Reports carry title rows above the column names: set `origin.headerRow` (counted from 1). Filter totals rows at the bottom in a step. A header on two rows: see below. |
+| Sheets | A workbook is profiled one sheet at a time: the first, or `options.sheet`. A file with several sheets needs one source per sheet, each with its `origin.sheet`. |
 | Types | A date or a number read as `text` has a format the reader did not recognise (`13-01-2026 08:30`, `1.234,5`). Convert it in a `clean` step. |
 | Dates read as `date` | The reader takes `01/02/2026` as 1 February. Check a few dates with the person when the source may write month first. |
 | Completeness | A key column that is not complete cannot be a key. |
-| Samples of code columns | Leading zeros, dashes, case, accents and trailing spaces show here: they are the differences between systems. |
+| Samples of code columns | The first five distinct non-empty values in file order. Leading zeros, dashes, case, accents and trailing spaces show here: they are the differences between systems. |
 | Rows | Compare with what the person expects for the period. |
+
+After loading, `prep_profile` gives the exact count of distinct values per column; a key column has as many as rows.
+
+A header on two rows has a group name on the first row over the first column of each group, and sub-columns that repeat on the second row:
+
+```
+;Harina;;Azúcar;
+Día;Plan;Real;Plan;Real
+```
+
+1. `prep_file_profile` with `headerRow: 1` gives the group names in order: `column_1`, `Harina`, `column_3`, `Azúcar`, `column_5`. An empty cell becomes `column_<position>`.
+2. Set `headerRow: 2` on the source. The repeated names get `_2`, `_3` in order: `Día`, `Plan`, `Real`, `Plan_2`, `Real_2`.
+3. In a `reshape` step, give each group its name by position:
+
+```sql
+select "Día" as dia, 'Harina' as material, Plan as plan, Real as real from plan_consumo
+union all
+select "Día", 'Azúcar', Plan_2, Real_2 from plan_consumo
+```
 
 A file reaches a source in two ways. The person drops it on the waiting source in Trama. Or you call `prep_load_file` with the path of a file inside the project folder, relative to that folder. Do not ask the person to type paths: when they say the file is in the project folder, find it yourself. When the person gives a short mapping or list in the chat, write it as a CSV file in the project folder and load it into its own source.
 
@@ -111,6 +133,13 @@ Rules for mappings and joins:
 
 Remove repeated records with `qualify row_number() over (partition by <key> order by <newest first>) = 1`, and say in `says` which record stays.
 
+## Layout
+
+- Put each chain (a source, its steps, its table) on its own row, left to right.
+- Place each input to the left of the step that reads it.
+- Place a step that reads many nodes to the right of all of them and below the rows it reads from, so its bands do not cross other cards.
+- Check the bands with `board_snapshot` on the region of the preparation.
+
 ## Checks
 
 Add checks where a wrong result would change a finding:
@@ -125,8 +154,8 @@ A row where the condition is empty fails it. A failed check does not stop the ru
 
 ## After every run
 
-1. `prep_status` until `run.status` is no longer `running`. Each node is `done`, or has the error of what failed; errors name the column, value or input involved. Fix that and run again.
-2. For each step with `leftOut`: `prep_rows` with tab `out`. Group the rows by the likely cause. Then fix the step, ask the person for the missing mapping, or record the count as a limit.
+1. Call `prep_status` every few seconds until `run.id` is the `runId` of `prep_run` and `run.status` is `done`, `error` or `cancelled`. The run stays in `prep_status` until the next run starts. Each node is `done`, or has the error of what failed; errors name the column, value or input involved. Fix that and run again.
+2. For each step with `leftOut` above 0: `prep_rows` with tab `out`. A step with `key` always has `leftOut`; 0 means no row was left out. Group the rows by the likely cause. Then fix the step, ask the person for the missing mapping, or record the count as a limit.
 3. Compare control totals with the source system when the person gave one.
 4. Write on the data confidence board of the question: each source with its period, rows and date of load; each join with its match rate (rows out of rows in); each failed check with its count; the quality of each table.
 
@@ -172,3 +201,4 @@ The result counts rows in, left out and duplicates, and runs checks, as a SQL st
 - Preparation runs on the person's computer while Trama is open.
 - A source changes only when it is loaded again.
 - A shared board shows the rows this computer last read from project tables; they change only while Trama is open here.
+- A step's result cannot be read on `proyecto`. To count or aggregate it, publish a table from it; `prep_rows` pages through it 200 rows at a time.

@@ -8,7 +8,7 @@ use crate::checks;
 use crate::engine::{translate, Cancel, Engine, Script, DEFAULT_TIMEOUT};
 use crate::error::{Error, Result};
 use crate::layout::{self, segment, Layout, Record, Scratch};
-use crate::prep::{self, key, Active, OnState, Prep, Registry, RunHandle, RunOptions};
+use crate::prep::{self, key, Active, LastRuns, OnState, Prep, Registry, RunHandle, RunOptions};
 use crate::recipe::{Check, Kind, Language, Node, Origin, Recipe, Spec, StepSpec, TableSpec};
 use crate::python;
 use crate::source::{self, measure, positional, read_measure, QuerySource};
@@ -100,6 +100,7 @@ struct Runner {
     cancel: Cancel,
     on_state: OnState,
     registry: Registry,
+    last: LastRuns,
     key: (PathBuf, String),
     state: PrepState,
     fps: HashMap<String, String>,
@@ -153,6 +154,7 @@ impl Prep {
             cancel,
             on_state,
             registry: self.active.clone(),
+            last: self.last.clone(),
             key: k,
             state,
             fps: HashMap::new(),
@@ -220,7 +222,13 @@ impl Runner {
         info.finished_at = Some(finished.clone());
         self.write_log(status, &finished);
         layout::remove_temporaries(&self.layout.tmp());
-        self.registry.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.key);
+        {
+            let mut active = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(run) = self.state.run.clone() {
+                self.last.lock().unwrap_or_else(PoisonError::into_inner).insert(self.key.clone(), run);
+            }
+            active.remove(&self.key);
+        }
         (self.on_state)(&self.state);
         self.state
     }
@@ -667,7 +675,7 @@ impl Runner {
         script.exec(format!("CREATE VIEW _prep_result AS SELECT * FROM read_parquet({})", sqltext::path(&tmp)));
         let check_at = checks::add_counts(&mut script, &spec.checks, "_prep_result", &node.name)?;
         let (count, columns) = measure(&mut script, "_prep_result");
-        let distinct = script.rows("SELECT approx_count_distinct(COLUMNS(*)) FROM _prep_result");
+        let distinct = script.rows("SELECT count(DISTINCT COLUMNS(*)) FROM _prep_result");
         let out = match self.engine.run(&self.layout.datos, script, &self.cancel, DEFAULT_TIMEOUT).await {
             Ok(o) => o,
             Err(e) => {

@@ -37,6 +37,9 @@ export const MAX_VIEW_KINDS = 32;
 export const MAX_COUNTER = 1_000_000_000;
 export const MAX_BODY_BYTES = 8192;
 
+/** Whole megabytes (1,000,000 bytes), rounded up. */
+const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
+
 /** The app version as the platform accepts it: other characters become `-`, at most 32. */
 export function appVersionOf(raw: string): string {
   const v = raw.replace(/[^A-Za-z0-9.+-]/g, "-").slice(0, 32);
@@ -129,8 +132,8 @@ export function usageCounters(boards: readonly BoardDoc[], extras: UsageExtras, 
     prepRuns: count(runs.runs),
     prepRunSeconds: count(runs.seconds),
     prepRowsRead: count(runs.rowsRead),
-    prepBytesRead: count(runs.bytesRead),
-    prepBytesStored: count(runs.bytesStored),
+    prepReadMb: count(megabytes(runs.bytesRead)),
+    prepStoredMb: count(megabytes(runs.bytesStored)),
     ...Object.fromEntries([...views].map(([k, n]) => [`views.${k}`, count(n)])),
   };
 }

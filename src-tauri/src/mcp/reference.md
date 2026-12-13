@@ -10,7 +10,7 @@ When the person asks a question about their data or their operation, or starts a
 2. `board_open` to show an existing board in the window before you edit it.
 3. `board_get` to read the board and its `revision`.
 4. `board_patch` in small, coherent steps (for example: one column of notes and its edges). Pass the latest `revision` as `ifMatch`. Each call returns the new `revision` and the ids it created.
-5. `board_snapshot` to look at the result: fix overlaps and unreadable notes, and check that each view draws what you meant. Pass the `region` of one view (its `x`, `y`, `w`, `h`) to read its marks and labels; the whole of a large board shows each view small.
+5. `board_snapshot` to look at the result: fix overlaps and unreadable notes, and check that each view draws what you meant. A snapshot of a whole board draws views in a compact form: a title and a summary, at most two columns of a table, or grey bars. To read a table or a chart, pass the `region` of one or a few views (their `x`, `y`, `w`, `h`).
 6. If `board_patch` fails with `revision_conflict`, the person changed the board: call `board_get` again, re-plan with the current content, and retry. Do not undo their changes.
 
 The person sees your cursor on the board: it moves to each node you read or change, and Trama plays each `board_patch` back as a short sequence. Work in small steps so they can follow. Before a larger change you may call `board_focus` with the nodes (or a region) and a short `note` in their language, for example "Reviso la serie de viajes"; it changes nothing.
@@ -148,7 +148,12 @@ Each query sits in one query node (`kind: "query"`). Live nodes (`kind: "live"`)
 
 Trama runs a query while its node or one of its live nodes is on screen and the window is open. `live_node_read` and `board_snapshot` run a query of the open board once when it has not run yet. Equal queries (same connection, text and parameters) run once. A connection runs as many board queries at once as its `poolMaxConnections` (default 2; BigQuery 4), and Trama runs at most six in all; the others wait. A query that needs more than 20 seconds needs a higher `timeoutSeconds`; until then it fails with stage `timeout`.
 
-Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`; most take `unit` and `decimals` (0 to 6 or null).
+Each view kind takes column roles (column names of the query's rows) and options. Required roles are marked with *. Every kind also takes `label`. Every kind takes `unit` and `decimals` (0 to 6 or null), except:
+
+| Kinds | Take |
+| --- | --- |
+| `timeseries` | `unit`, not `decimals` |
+| `scatter`, `plot`, `box`, `candle`, `arrow`, `hexbin`, `density`, `cells` | neither |
 
 | view.kind | Use it when | Roles | Options | Default size |
 |---|---|---|---|---|
@@ -342,7 +347,7 @@ Sources, steps and tables prepare data on the person's computer. A source holds 
 
 ### Specs
 
-Every spec has `name`: `^[a-z][a-z0-9_]{0,62}$`, unique among the board's sources, steps and tables. A step reads each input as a view of this name, and a table is published under it. Renaming a node breaks the steps and board queries that use the old name. `title` (at most 200 characters) is the name on the card. Unknown spec fields are refused.
+Every spec has `name`: `^[a-z][a-z0-9_]{0,62}$`. Sources, steps and tables of a board share one name space: a second node with a name already used fails with `duplicate_name`. Name a source after its system and the file's content (`viajes_tms`), and keep the person's word for the table (`viajes`). A step reads each input as a view of this name, and a table is published under it. Renaming a node breaks the steps and board queries that use the old name. `title` (at most 200 characters) is the name on the card. Unknown spec fields are refused.
 
 | Source field | Value |
 | --- | --- |
@@ -384,6 +389,8 @@ Add a source with example rows:
 ```json
 { "op": "add_node", "ref": "src", "kind": "source", "x": 0, "y": 0, "spec": { "name": "viajes_tms", "title": "Viajes del TMS", "origin": { "type": "file", "headerRow": 3 }, "expects": { "columns": [{ "name": "viaje_id", "type": "text" }, { "name": "llegada", "type": "text" }, { "name": "toneladas", "type": "number" }] }, "example": { "rows": [["V001", "13-01-2026 08:30", 24.3], ["V002", "13-01-2026 14:10", 22.1]] } } }
 ```
+
+In `add_node`, `queryId` may be the `ref` of an `add_query` earlier in the same patch.
 
 Add a step, a table and their edges:
 
@@ -440,15 +447,28 @@ Quality of a node: `example` when a source behind it holds example rows, else `s
 
 | Tool | Arguments | Answer |
 | --- | --- | --- |
-| `prep_file_profile` | `path` (relative to the project folder), `options` (`sheet`, `headerRow`, `delimiter`, `encoding`) | `format`, `sheets`, `headerRow`, `encoding`, `delimiter`, `rows`, `columns` [`name`, `type`, `complete` 0 to 1, `samples` up to 5], `preview` (5 rows). Loads nothing. |
+| `prep_file_profile` | `path` (relative to the project folder), `options` (`sheet`, `headerRow`, `delimiter`, `encoding`) | `format`, `sheets`, `headerRow`, `encoding`, `delimiter`, `rows`, `columns` [`name`, `type`, `complete` 0 to 1, `samples`: the first 5 distinct non-empty values in file order], `preview` (5 rows). A workbook answers for one sheet: the first, or `options.sheet`. Loads nothing. |
 | `prep_load_file` | `boardId`, `nodeId` (a file source), `path` | The `prep_status` answer. Descendants become stale; call `prep_run`. |
 | `prep_run` | `boardId`, `nodes`, `reload` (sources to load again), `sample` | `{boardId, runId}` at once. |
-| `prep_status` | `boardId` | `engine` (`ready`, `missing`); `nodes` [`id`, `name`, `title`, `kind`, `status`, `quality`, `rowsIn`, `rowsOut`, `leftOut`, `duplicates`, `failedChecks` [`index`, `failing`], `error`]; `run` [`id`, `status` (`running`, `done`, `error`, `cancelled`), `pass` (`sample`, `complete`), `current`]; `problems` [`node`, `code`, `message`] when the board breaks a rule. |
+| `prep_status` | `boardId` | `engine` (`ready`, `missing`); `nodes` [`id`, `name`, `title`, `kind`, `status`, `quality`, `rowsIn`, `rowsOut`, `leftOut`, `duplicates`, `failedChecks` [`index`, `failing`], `error`]; `run`; `problems` [`node`, `code`, `message`] when the board breaks a rule. |
 | `prep_rows` | `boardId`, `nodeId`, `tab` (`result`, `in`, `out`, `check:<i>` from 0), `offset`, `limit` (default 50, max 200) | `columns` [`name`, `type`], `rows` (objects), `offset`, `total`. |
-| `prep_profile` | `boardId`, `nodeId` | `columns` [`name`, `type`, `rows`, `complete`, `distinct`, `min`, `max`, `top` (10 values with counts), `bins` (7, numbers and dates)]. |
+| `prep_profile` | `boardId`, `nodeId` | `columns` [`name`, `type`, `rows`, `complete`, `distinct` (exact count of non-empty values), `min`, `max`, `top` (10 values with counts), `bins` (7, numbers and dates)]. |
 | `prep_tables` | none | `tables` [`name`, `title`, `description`, `board`, `node`, `columns` (`type`, `description`, `complete`, `distinct`), `rows`, `quality`, `publishedAt`, `checks` with `ok` and `failing`]. |
 
 Rows come as in `live_node_read`: dates `YYYY-MM-DD`, datetimes ISO-8601, decimals and 128-bit integers as text.
+
+In `prep_status`:
+
+| Field | Value |
+| --- | --- |
+| `leftOut`, `duplicates` | On a step with `key`: numbers, 0 when none. Absent on other nodes. |
+| `run` | The running run, or the board's last run since Trama started, which stays until the next run starts. `null` before the first run. |
+| `run.status` | `running`, `done`, `error` (a node failed) or `cancelled`. |
+| `run.pass` | `sample` or `complete`. |
+| `run.current` | The node running now. |
+| `run.seconds` | Duration of a finished run. |
+
+To wait for a run, call `prep_status` every few seconds until `run.id` is the `runId` that `prep_run` returned and `run.status` is not `running`.
 
 ### Errors
 
@@ -521,6 +541,7 @@ Refer to them by these words, for example "la banda rayada son datos de ejemplo"
 | Python step | 30 minutes, 5,000,000 rows |
 | Engine statement | 30 minutes |
 | `prep_rows` | 200 rows per call |
+| Step results | Not readable on `proyecto`. To count or aggregate a step's rows, publish a table from it. |
 | Loads kept | The two most recent per source |
 
 ## Attached nodes

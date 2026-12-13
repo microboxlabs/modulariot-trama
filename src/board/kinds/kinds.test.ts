@@ -74,6 +74,25 @@ describe("time series", () => {
     expect(timeseries.update(null, reading([{ ts: minute(0) }]), tsSpec(), 0).missing).toBe("v");
   });
 
+  it("draws dates as dates and datetimes with their time", () => {
+    const texts = (m: ReturnType<typeof timeseries.update>) => {
+      const out: string[] = [];
+      const ctx = fakeCtx();
+      (ctx as unknown as { fillText: (t: string) => void }).fillText = (t: string) => void out.push(t);
+      timeseries.draw(ctx, m, tsSpec(), { w: 420, h: 240, body: { x: 0, y: 24, w: 420, h: 216 }, px: 1, lod: "near", t: 0, dt: 0.016, reduced: true, hover: { x: 230, y: 120 } });
+      return out;
+    };
+    const days = timeseries.update(null, reading([{ ts: "2026-06-15", v: 1 }, { ts: "2026-06-16", v: 2 }, { ts: "2026-06-17", v: 3 }]), tsSpec(), 0);
+    expect(days.dates).toBe(true);
+    expect(timeseries.summary(days, tsSpec())).toContain("de 15/06/2026 a 17/06/2026");
+    const drawn = texts(days);
+    expect(drawn).toContain("16/06/2026");
+    expect(drawn.filter((t) => /^\d{2}:\d{2}/.test(t))).toEqual([]);
+    const stamps = timeseries.update(null, reading([{ ts: "2026-06-15T06:00:00", v: 1 }, { ts: "2026-06-15T12:00:00", v: 2 }, { ts: "2026-06-15T18:00:00", v: 3 }]), tsSpec(), 0);
+    expect(stamps.dates).toBe(false);
+    expect(texts(stamps).some((t) => t.includes("12:00:00"))).toBe(true);
+  });
+
   it("keeps nulls as gaps and reads decimals from text", () => {
     const m = timeseries.update(null, reading([{ ts: minute(0), v: "1.50" }, { ts: minute(1), v: null }, { ts: minute(2), v: "2.00" }]), tsSpec(), 0);
     expect(m.series[0].points.map((p) => p.v)).toEqual([1.5, null, 2]);

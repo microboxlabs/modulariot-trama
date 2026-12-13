@@ -54,6 +54,8 @@ export const dayMonth = TIME.format("%e %b");
 export const weekday = TIME.format("%a %e");
 export const full = TIME.format("%e %b, %H:%M:%S");
 export const dateTime = TIME.format("%d/%m/%Y %H:%M");
+/** A date without its time: 15/06/2026. */
+export const dateOnly = TIME.format("%d/%m/%Y");
 
 /** Short label of a time bucket of `stepMs`. */
 export function bucketLabel(ms: number, stepMs: number): string {

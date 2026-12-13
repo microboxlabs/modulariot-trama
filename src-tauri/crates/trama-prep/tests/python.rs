@@ -93,6 +93,31 @@ async fn a_python_step_runs_only_with_its_program_approved() {
     assert_eq!((state.nodes["n2"].status, state.nodes["n3"].status), (NodeStatus::NeedsReview, NodeStatus::Stale));
 }
 
+/// An Apple event to Finder without asking for consent (outside the sandbox: 0, or -1744
+/// without consent; denied: -600), and opening a URL of a scheme no app handles (outside the
+/// sandbox: -10814; denied: -54).
+#[cfg(target_os = "macos")]
+const MAC_PROBES: &str = r#"import ctypes
+cs = ctypes.cdll.LoadLibrary('/System/Library/Frameworks/CoreServices.framework/CoreServices')
+cf = ctypes.cdll.LoadLibrary('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+def fcc(s):
+    return int.from_bytes(s.encode(), 'big')
+class AEDesc(ctypes.Structure):
+    _fields_ = [('descriptorType', ctypes.c_uint32), ('dataHandle', ctypes.c_void_p)]
+def appleevent():
+    target, event, reply = AEDesc(), AEDesc(), AEDesc()
+    bundle = b'com.apple.finder'
+    cs.AECreateDesc(fcc('bund'), bundle, len(bundle), ctypes.byref(target))
+    cs.AECreateAppleEvent(fcc('aevt'), fcc('ping'), ctypes.byref(target), ctypes.c_int16(-1), ctypes.c_int32(0), ctypes.byref(event))
+    return str(cs.AESendMessage(ctypes.byref(event), ctypes.byref(reply), ctypes.c_int32(3 | 0x20000), ctypes.c_long(120)))
+def lsopen():
+    cf.CFURLCreateWithBytes.restype = ctypes.c_void_p
+    cf.CFURLCreateWithBytes.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32, ctypes.c_void_p]
+    cs.LSOpenCFURLRef.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    url = b'esquemainventado://x'
+    return str(cs.LSOpenCFURLRef(cf.CFURLCreateWithBytes(None, url, len(url), 0x08000100, None), None))
+"#;
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_program_runs_without_network_or_access_outside_its_folder() {
@@ -107,12 +132,16 @@ async fn the_program_runs_without_network_or_access_outside_its_folder() {
     let outside = p.join("trabajo").join("escrito-por-el-programa.txt");
     let secret = write(&p, "trabajo/privado.txt", "contenido inventado");
     let code = format!(
-        "{PYARROW}import os, socket, pyarrow as pa, pyarrow.parquet as pq\n\
+        "{PYARROW}import os, socket, subprocess, pyarrow as pa, pyarrow.parquet as pq\n\
          def probe(f):\n    try:\n        f()\n        return 'ok'\n    except Exception as e:\n        return type(e).__name__\n\
+         {MAC_PROBES}\
          res = {{\n\
          'socket': probe(lambda: socket.create_connection(('127.0.0.1', {port}), timeout=3)),\n\
          'write': probe(lambda: open({outside:?}, 'w').write('x')),\n\
          'read': probe(lambda: open({secret:?}).read()),\n\
+         'exec': probe(lambda: subprocess.run(['/usr/bin/true'], check=True)),\n\
+         'appleevent': appleevent(),\n\
+         'lsopen': lsopen(),\n\
          'env': str(len(os.environ)),\n\
          'cwd': str(os.path.isfile('paso.py')),\n\
          'input': str(pq.read_table('entrada/a.parquet').num_rows),\n\
@@ -132,6 +161,8 @@ async fn the_program_runs_without_network_or_access_outside_its_folder() {
     assert_eq!(got["socket"], "PermissionError");
     assert_eq!(got["write"], "PermissionError");
     assert_eq!(got["read"], "PermissionError");
+    assert_eq!(got["exec"], "PermissionError");
+    assert_eq!((got["appleevent"].as_str(), got["lsopen"].as_str()), ("-600", "-54"));
     assert_eq!((got["input"].as_str(), got["cwd"].as_str()), ("2", "True"));
     assert!(got["env"].parse::<u32>().unwrap() <= 3, "the environment is nearly empty: {}", got["env"]);
     assert!(!outside.exists());

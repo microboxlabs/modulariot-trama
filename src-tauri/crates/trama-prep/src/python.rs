@@ -22,11 +22,17 @@ pub const OUTPUT: &str = "salida.parquet";
 const STDERR_TAIL: usize = 64 * 1024;
 const TRACEBACK_LINES: usize = 6;
 
-/// No network; writes only in the scratch folder; no reads in the home folder but the scratch folder and `uv`'s folder.
+/// No network; no programs started but the interpreter in `uv`'s folder; no Apple events or
+/// opening apps; writes only in the scratch folder; no reads in the home folder but the scratch
+/// folder and `uv`'s folder.
 #[cfg(target_os = "macos")]
 const PROFILE: &str = r#"(version 1)
 (allow default)
 (deny network*)
+(deny process-exec*)
+(allow process-exec* (subpath (param "UV")))
+(deny appleevent-send)
+(deny lsopen)
 (deny file-write*)
 (allow file-write* (subpath (param "WORK")) (literal "/dev/null"))
 (deny file-read* (subpath (param "HOME")))

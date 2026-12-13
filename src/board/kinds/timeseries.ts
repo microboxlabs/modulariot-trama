@@ -2,12 +2,13 @@ import { bisector, extent, group } from "d3-array";
 import { scaleLinear, scaleTime, type ScaleTime } from "d3-scale";
 import { line } from "d3-shape";
 import { z } from "zod";
-import { cellText, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
+import { cellText, datesOnly, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, type NumberScale, type TitleRoom } from "./axes";
 import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
+import { dateOnly } from "./format";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -55,6 +56,8 @@ export interface TimeSeriesModel {
   x: Glide;
   y: Glide;
   decimals: number;
+  /** The time column holds dates without a time of day. */
+  dates: boolean;
   missing: string | null;
   rows: number;
   /** Seconds when the latest reading came. */
@@ -64,6 +67,8 @@ export interface TimeSeriesModel {
 }
 
 const ENTER_S = 0.5;
+
+const timeText = (t: number, m: TimeSeriesModel) => (m.dates ? dateOnly(new Date(t)) : formatTime(t));
 const PAD = { left: 40, top: 6 };
 const byTime = bisector((p: Point) => p.t).left;
 
@@ -142,7 +147,7 @@ function seriesOf(r: Reading, s: TimeSeriesSpec, live: TimeSeriesModel | null, n
 function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now: number): TimeSeriesModel {
   const missing = [s.time, s.value, s.series].find((c) => c && !r.columns.includes(c));
   if (missing) {
-    return { series: [], x: new Glide(0, 1), y: new Glide(0, 1), decimals: 0, missing, rows: r.rows.length, readAt: now, enteredAt: -Infinity };
+    return { series: [], x: new Glide(0, 1), y: new Glide(0, 1), decimals: 0, dates: false, missing, rows: r.rows.length, readAt: now, enteredAt: -Infinity };
   }
   const live = prev && !prev.missing ? prev : null;
   let decimals = 0;
@@ -164,7 +169,7 @@ function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now
   x.to(tlo, thi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
   y.to(ylo, yhi, snap);
   const entered = Number.isFinite(now) && own.some((p) => p.born === now);
-  return { series, x, y, decimals, missing: null, rows: r.rows.length, readAt: now, enteredAt: entered ? now : (live?.enteredAt ?? -Infinity) };
+  return { series, x, y, decimals, dates: datesOnly(r.rows, s.time), missing: null, rows: r.rows.length, readAt: now, enteredAt: entered ? now : (live?.enteredAt ?? -Infinity) };
 }
 
 const shown = (p: Point, f: Frame) => {
@@ -270,7 +275,8 @@ function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
 
 function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, { box, x, y }: Scales, px: number) {
   numberAxis(ctx, y, { side: s.yAxis, box, px, text: (v) => (Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2))) });
-  for (const tk of x.ticks(Math.max(2, Math.floor(box.w / 90)))) {
+  const midnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0;
+  for (const tk of x.ticks(Math.max(2, Math.floor(box.w / 90))).filter((d) => !m.dates || midnight(d))) {
     const text = tickLabel(tk);
     const half = ctx.measureText(text).width / 2;
     ctx.fillText(text, ...tickAt(ctx, box, s.xAxis, clamp(x(tk), box.x + half, box.x + box.w + 12 - half)));
@@ -351,7 +357,7 @@ function drawHover(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSer
     ctx.fill();
     lines.push({ label: v.key || undefined, value: valueText(value, m, s), color: m.series.length > 1 ? v.color : undefined });
   }
-  tooltip(ctx, { title: formatTime(h.t), lines }, { x: cx, y: f.hover!.y }, box);
+  tooltip(ctx, { title: timeText(h.t, m), lines }, { x: cx, y: f.hover!.y }, box);
 }
 
 function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
@@ -417,7 +423,9 @@ export const kind: LiveKind<TimeSeriesSpec, TimeSeriesModel> = {
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     const points = m.series.reduce((n, sr) => n + sr.points.filter((p) => p.t >= m.x.tlo).length, 0);
     if (!points) return `${name}: sin datos.`;
-    const range = `de ${formatTime(m.x.tlo)} a ${formatTime(m.x.thi)}`;
+    const shownAt = m.series.flatMap((sr) => sr.points.filter((p) => p.t >= m.x.tlo).map((p) => p.t));
+    const [lo, hi] = m.dates ? [Math.min(...shownAt), Math.max(...shownAt)] : [m.x.tlo, m.x.thi];
+    const range = `de ${timeText(lo, m)} a ${timeText(hi, m)}`;
     const lasts = m.series.slice(0, 3).flatMap((sr) => {
       const p = [...sr.points].reverse().find((q) => q.v !== null);
       return p ? [keyed(sr.key, " ") + valueText(p.v!, m, s)] : [];
