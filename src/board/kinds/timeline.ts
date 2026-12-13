@@ -139,7 +139,7 @@ function groupByKey(raws: readonly Raw[]): Map<string, Raw[]> {
 
 /** Names that are not states get a categorical slot in order of appearance. */
 function slotNames(m: TimelineModel, lanes: readonly Lane[]) {
-  for (const lane of lanes) for (const sp of lane.spans) if (sp.text && !sp.state) m.colors.slot(sp.text);
+  m.colors.keep(lanes.flatMap((lane) => lane.spans.flatMap((sp) => (sp.text && !sp.state ? [sp.text] : []))));
 }
 
 function update(prev: TimelineModel | null, r: Reading, s: TimelineSpec, t: number): TimelineModel {

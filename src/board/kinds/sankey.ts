@@ -174,7 +174,7 @@ function update(prev: SankeyModel | null, r: Reading, s: SankeySpec, t: number):
   m.flows = flows;
   m.order = order;
   m.nodes = nodesOf(flows);
-  for (const n of m.nodes.values()) if (n.root) m.colors.slot(n.name);
+  m.colors.keep([...m.nodes.values()].filter((n) => n.root).map((n) => n.name));
   m.total = [...m.nodes.values()].filter((n) => n.root).reduce((a, n) => a + n.outflow, 0);
   m.cycles = cycles;
   m.dropped = dropped;

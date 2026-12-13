@@ -89,6 +89,20 @@ describe("states and colours", () => {
     expect(c.slot("b")).toBe(0);
     expect(c.slot(OTHERS)).toBe(CATEGORY_SLOTS);
   });
+
+  it("frees the slot of a key a reading no longer has without moving the others", () => {
+    const c = new KeyColors();
+    c.keep(["a", "b", "c"]);
+    c.keep(["b", "c"]);
+    expect([c.slot("b"), c.slot("c")]).toEqual([1, 2]);
+    expect(c.slot("a")).toBe(0);
+    c.keep(["b", "c", "d"]);
+    expect([c.slot("b"), c.slot("c"), c.slot("d")]).toEqual([1, 2, 0]);
+    c.keep(["c", "d", "e", "f"]);
+    expect([c.slot("c"), c.slot("d"), c.slot("e"), c.slot("f")]).toEqual([2, 0, 1, 3]);
+    c.keep(["c", "a"]);
+    expect([c.slot("c"), c.slot("a")]).toEqual([2, 0]);
+  });
 });
 
 describe("Spanish formats", () => {

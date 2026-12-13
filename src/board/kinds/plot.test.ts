@@ -61,6 +61,13 @@ describe("plot update", () => {
     expect(grouped.legend).toEqual(["tienda", "web"]);
   });
 
+  it("names the category with the biggest total for stacked bars and the tallest bar for grouped ones", () => {
+    const stacked = sp([{ type: "bar", x: "mes", y: "ventas", series: "canal" }]);
+    expect(plot.summary(plot.update(null, reading(sales), stacked, 0), stacked)).toContain("mayor ene 40");
+    const grouped = sp([{ type: "bar", x: "mes", y: "ventas", series: "canal", stack: false }]);
+    expect(plot.summary(plot.update(null, reading(sales), grouped, 0), grouped)).toContain("mayor ene (tienda) 30");
+  });
+
   it("orders the categories by the bars' totals when asked", () => {
     const m = plot.update(null, reading(sales), sp([{ type: "bar", x: "ventas", y: "mes", orientation: "horizontal" }], { sort: "value" }), 0);
     expect(m.y.type).toBe("band");
@@ -218,6 +225,32 @@ describe("plot update", () => {
     expect(ys()).toEqual([10, 20, 30, 40, 50]);
   });
 
+  it("gives the colour of a series that left to the next new one and keeps the others", () => {
+    const spec = sp([{ type: "line", x: "x", y: "v", series: "s" }]);
+    const rows = (names: string[]) => reading(names.map((s, i) => ({ x: i, s, v: i })));
+    const m = plot.update(null, rows(["a", "b"]), spec, 0);
+    const b = m.colors.color("b");
+    plot.update(m, rows(["b"]), spec, 1);
+    plot.update(m, rows(["b", "c"]), spec, 2);
+    expect(m.colors.color("b")).toBe(b);
+    expect(m.colors.slot("c")).toBe(0);
+  });
+
+  it("draws a text that sits on a dot above it", () => {
+    const rows = [{ x: 1, y: 2, n: "a" }, { x: 3, y: 4, n: "b" }];
+    const spec = sp([{ type: "dot", x: "x", y: "y" }, { type: "text", x: "x", y: "y", text: "n" }, { type: "text", x: "y", y: "x", text: "n" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    expect(m.layers[1].map((sh) => sh.kind === "text" && sh.dot)).toEqual([0, 0]);
+    expect(m.layers[2].map((sh) => sh.kind === "text" && sh.dot)).toEqual([null, null]);
+    const dots: number[] = [];
+    const texts = new Map<string, number>();
+    const ctx = fakeCtx();
+    ctx.arc = (_x: number, y: number) => void dots.push(y);
+    ctx.fillText = (text: string, _x: number, y: number) => void (texts.has(text) || texts.set(text, y));
+    plot.draw(ctx, m, spec, frame);
+    expect(texts.get("a")).toBeLessThan(dots[0] - 2);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);
@@ -251,6 +284,22 @@ describe("plot draw", () => {
     const hits = new Set<string | null>();
     for (let y = 60; y < 300; y += 4) hits.add(plot.hit(m, s, frame, { x: 428, y }));
     expect([...hits].some((h) => h?.startsWith("1:0:"))).toBe(true);
+  });
+
+  it("finds a moving dot where it is drawn", () => {
+    const dots = sp([{ type: "dot", x: "x", y: "v" }]);
+    const d = plot.update(null, reading([{ x: 1, v: 0 }, { x: 2, v: 100 }]), dots, 0);
+    plot.update(d, reading([{ x: 1, v: 100 }, { x: 2, v: 0 }]), dots, 10);
+    const rowsHit = (t: number) => {
+      const f = { ...frame, t, reduced: false };
+      d.motion.step(f);
+      const ys: number[] = [];
+      for (let y = 40; y < 340; y += 2) for (let x = 0; x < 560; x += 4) if (plot.hit(d, dots, f, { x, y }) === "0:0:0") ys.push(y);
+      return ys.reduce((a, y) => a + y, 0) / ys.length;
+    };
+    const mid = rowsHit(10.375);
+    const end = rowsHit(11);
+    expect(end - mid).toBeLessThan(-60);
   });
 
   it("asks for marks when it has none", () => {

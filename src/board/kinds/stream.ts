@@ -177,7 +177,7 @@ function update(prev: StreamModel | null, r: Reading, s: StreamSpec, t: number):
   const built = points(byTime, new Set(kept));
   const keys = withLeaving(orderOf(kept, totals, built.rows, s), m.keys.filter((k) => m.totals.has(k) && !kept.includes(k)));
   const rows = built.rows.map(([pt, p]) => [pt, fill(p, keys)] as [number, PointV]);
-  for (const k of kept) m.colors.slot(k);
+  m.colors.keep(kept);
   enterPoints(m, rows, keys);
   m.points.set(rows.map(([pt, p]) => [String(pt), p] as const), t);
   m.keys = keys;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { detectRoles, profile, toNumber, toTime, type Reading } from "../../live/data";
 import { KINDS, kindOf, loadKind, mapSpec, parseSpec } from ".";
 import { AXES } from "./axes";
+import { fakeCtx } from "./fakectx";
 import { kind as indicator, type IndicatorSpec } from "./indicator";
 import { kind as timeseries, type TimeSeriesSpec } from "./timeseries";
 
@@ -84,10 +85,51 @@ describe("time series", () => {
     const first = timeseries.update(null, reading([{ ts: minute(0), v: 1 }, { ts: minute(1), v: 2 }]), tsSpec(), 5);
     expect(first.series[0].points.every((p) => p.born === -Infinity)).toBe(true);
     const next = timeseries.update(first, reading([{ ts: minute(1), v: 2 }, { ts: minute(2), v: 3 }]), tsSpec(), 9);
-    expect(next.series[0].points.map((p) => p.born)).toEqual([-Infinity, 9]);
-    expect(next.series[0].points[1].from).toBe(2);
-    expect(next.x.lo).toBe(first.x.lo);
+    expect(next.series[0].points.map((p) => p.born)).toEqual([-Infinity, -Infinity, 9]);
+    expect(next.series[0].points[2].from).toBe(2);
+    expect(next.x.lo).toBe(Date.parse(minute(0)));
     expect(next.x.thi).toBe(Date.parse(minute(2)));
+  });
+
+  it("scrolls an advanced time axis at constant speed over the time between readings", () => {
+    const at = (s: number) => reading([0, 60].map((d) => ({ ts: new Date(Date.UTC(2026, 0, 1, 0, 0, s + d)).toISOString(), v: 1 })));
+    const m = timeseries.update(null, at(0), tsSpec(), 0);
+    const start = m.x.lo;
+    timeseries.update(m, at(10), tsSpec(), 10);
+    m.x.step({ dt: 0, t: 10, reduced: false });
+    m.x.step({ dt: 0.05, t: 15, reduced: false });
+    expect(m.x.lo - start).toBeCloseTo(5000);
+    m.x.step({ dt: 0.05, t: 20, reduced: false });
+    expect(m.x.lo - start).toBeCloseTo(10_000);
+    const late = timeseries.update(m, at(20), tsSpec(), 100);
+    late.x.step({ dt: 0, t: 100, reduced: false });
+    late.x.step({ dt: 0.05, t: 115, reduced: false });
+    expect(late.x.lo - start).toBeCloseTo(15_000);
+  });
+
+  it("keeps the older points while the axis scrolls past them", () => {
+    const at = (s: number) => reading([0, 10, 20].map((d) => ({ ts: new Date(Date.UTC(2026, 0, 1, 0, 0, s + d)).toISOString(), v: s + d })));
+    let m = timeseries.update(null, at(0), tsSpec(), 0);
+    const values = () => m.series[0].points.map((p) => p.v);
+    m = timeseries.update(m, at(10), tsSpec(), 10);
+    expect(values()).toEqual([0, 10, 20, 30]);
+    m.x.step({ dt: 0, t: 10, reduced: false });
+    m.x.step({ dt: 0.05, t: 20, reduced: false });
+    m = timeseries.update(m, at(20), tsSpec(), 20);
+    expect(values()).toEqual([0, 10, 20, 30, 40]);
+    m.x.step({ dt: 0, t: 20, reduced: false });
+    m.x.step({ dt: 0.05, t: 30, reduced: false });
+    m = timeseries.update(m, at(30), tsSpec(), 30);
+    expect(values()).toEqual([10, 20, 30, 40, 50]);
+    expect(timeseries.summary(m, tsSpec())).toContain("3 puntos");
+  });
+
+  it("grows a new point inside the last range from the height the old line had there", () => {
+    const first = timeseries.update(null, reading([{ ts: minute(0), v: 0 }, { ts: minute(2), v: 20 }]), tsSpec(), 0);
+    const next = timeseries.update(first, reading([{ ts: minute(0), v: 0 }, { ts: minute(1), v: 50 }, { ts: minute(2), v: 20 }, { ts: minute(3), v: 7 }]), tsSpec(), 10);
+    expect(next.series[0].points.map((p) => [p.born, p.from])).toEqual([[-Infinity, 0], [10, 10], [-Infinity, 0], [10, 20]]);
+    const f = { w: 420, h: 240, body: { x: 0, y: 24, w: 420, h: 216 }, px: 1, lod: "near" as const, dt: 0.016, reduced: false, hover: null };
+    expect(timeseries.draw(fakeCtx(), next, tsSpec(), { ...f, t: 10.2 })).toBe(true);
   });
 
   it("splits rows by the series column", () => {

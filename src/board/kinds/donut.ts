@@ -199,7 +199,7 @@ function update(prev: DonutModel | null, r: Reading, s: DonutSpec, t: number): D
   m.root = capped.length ? root : null;
   m.nodes = new Map(root.descendants().map((n) => [n.data.path, n]));
   m.strength = strengths(root);
-  for (const n of root.children ?? []) m.colors.slot(n.data.name);
+  m.colors.keep((root.children ?? []).map((n) => n.data.name));
   m.total = root.value ?? 0;
   m.count = folded.count;
   m.leaves = folded.leaves.size;
