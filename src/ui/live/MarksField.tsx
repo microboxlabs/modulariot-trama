@@ -10,9 +10,9 @@ const CANDLE = { open: "Apertura", close: "Cierre", high: "Máximo", low: "Míni
 function fresh(type: Type, x: string, y: string, series: string | null): MarkSpec {
   switch (type) {
     case "bar":
-      return { type, x, y, series, stack: true, orientation: "vertical" };
+      return { type, x, y, series, stack: true, orientation: "vertical", base: null, width: 1, label: "none", order: "value" };
     case "bins":
-      return { type, x: y, series, count: "auto" };
+      return { type, x: y, series, count: "auto", stack: true, cumulative: false, highlight: null };
     case "dot":
       return { type, x, y, series, size: null };
     case "line":
@@ -29,9 +29,13 @@ function fresh(type: Type, x: string, y: string, series: string | null): MarkSpe
     case "candle":
       return { type, x, open: y, close: y, high: y, low: y };
     case "hex":
-      return { type, x, y, count: "auto" };
+      return { type, x, y, count: "auto", shape: "hex" };
+    case "rect":
+      return { type, x, x2: x, y, y2: null, value: null, palette: "auto", series };
     case "density":
       return { type, x, y, series };
+    case "cell":
+      return { type, x, y: series ?? x, value: y, reduce: "sum", palette: "auto", label: false };
     case "rule":
       return { type, x: null, y: 0, label: "" };
   }
@@ -103,11 +107,18 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                     <option value="40">Cerca de 40</option>
                   </select>
                 )}
+                {m.type === "hex" && (
+                  <select aria-label="Forma de las zonas" value={m.shape} onChange={(e) => set(i, { ...m, shape: e.target.value as typeof m.shape })}>
+                    <option value="hex">Hexágonos</option>
+                    <option value="rect">Cuadros</option>
+                  </select>
+                )}
                 {m.type !== "bins" && m.type !== "candle" && (
                   <ColumnSelect label="Eje vertical" value={m.y} columns={columns} onChange={(v) => v && set(i, { ...m, y: v })} />
                 )}
                 {m.type === "text" && <ColumnSelect label="Texto" value={m.text} columns={columns} onChange={(v) => v && set(i, { ...m, text: v })} />}
-                {m.type !== "text" && m.type !== "candle" && m.type !== "hex" && (
+                {m.type === "cell" && <ColumnSelect label="Valor (color)" value={m.value} columns={columns} onChange={(v) => v && set(i, { ...m, value: v })} />}
+                {m.type !== "text" && m.type !== "candle" && m.type !== "hex" && m.type !== "cell" && (
                   <ColumnSelect label="Series (color)" value={m.series} columns={columns} none="Sin series" onChange={(v) => set(i, { ...m, series: v })} />
                 )}
               </>
@@ -119,6 +130,13 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
               {(["high", "low"] as const).map((k) => (
                 <ColumnSelect key={k} label={CANDLE[k]} value={m[k]} columns={columns} onChange={(v) => v && set(i, { ...m, [k]: v })} />
               ))}
+            </div>
+          )}
+          {m.type === "rect" && (
+            <div className="rule plot-mark">
+              <ColumnSelect label="Hasta, eje horizontal" value={m.x2} columns={columns} onChange={(v) => v && set(i, { ...m, x2: v })} />
+              <ColumnSelect label="Desde, eje vertical" value={m.y2} columns={columns} none="Desde cero" onChange={(v) => set(i, { ...m, y2: v })} />
+              <ColumnSelect label="Valor (color)" value={m.value} columns={columns.filter((c) => c.type === "number")} none="Color por serie" onChange={(v) => set(i, { ...m, value: v })} />
             </div>
           )}
           {m.type === "arrow" && (
@@ -133,6 +151,18 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                 <option value="vertical">Verticales</option>
                 <option value="horizontal">Horizontales</option>
               </select>
+            </div>
+          )}
+          {m.type === "bins" && (
+            <div className="rule plot-mark">
+              <label className="check">
+                <input type="checkbox" checked={m.stack} onChange={(e) => set(i, { ...m, stack: e.target.checked })} />
+                <span>Apilar las series</span>
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={m.cumulative} onChange={(e) => set(i, { ...m, cumulative: e.target.checked })} />
+                <span>Acumular los tramos</span>
+              </label>
             </div>
           )}
           {(m.type === "bar" || m.type === "area" || m.type === "dot") && (
@@ -150,6 +180,25 @@ export function MarksField({ marks, columns, onChange }: Readonly<{ marks: MarkS
                   <input type="checkbox" checked={m.stack} onChange={(e) => set(i, { ...m, stack: e.target.checked })} />
                   <span>Apilar las series</span>
                 </label>
+              )}
+              {m.type === "bar" && (
+                <>
+                  <ColumnSelect label="Inicio de la barra" value={m.base} columns={columns.filter((c) => c.type === "number")} none="Desde cero" onChange={(v) => set(i, { ...m, base: v })} />
+                  <select aria-label="Texto en la barra" value={m.label} onChange={(e) => set(i, { ...m, label: e.target.value as typeof m.label })}>
+                    <option value="none">Sin texto</option>
+                    <option value="value">Escribir el valor</option>
+                    <option value="series">Escribir la serie</option>
+                  </select>
+                  <select aria-label="Orden de las series" value={m.order} onChange={(e) => set(i, { ...m, order: e.target.value as typeof m.order })}>
+                    <option value="value">Series de mayor a menor</option>
+                    <option value="data">Series como llegan</option>
+                  </select>
+                  <select aria-label="Ancho" value={String(m.width)} onChange={(e) => set(i, { ...m, width: Number(e.target.value) })}>
+                    <option value="1">Ancho completo</option>
+                    <option value="0.6">Ancho medio</option>
+                    <option value="0.3">Delgada</option>
+                  </select>
+                </>
               )}
             </div>
           )}

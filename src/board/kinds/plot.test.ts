@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
 import { kindOf } from ".";
 import { AXES, SCALES } from "./axes";
+import { OTHERS } from "./color";
 import { fakeCtx } from "./fakectx";
 import { kind as plot } from "./plot";
 import type { Shape } from "./plot.data";
-import { arrow, box, candle, density, hexbin } from "./plot.presets";
+import { arrow, box, candle, cells, density, hexbin } from "./plot.presets";
 import type { PlotSpec } from "./plot.schema";
 import type { Frame } from "./types";
 
@@ -25,7 +26,7 @@ const sales = [
 describe("plot spec", () => {
   it("fills defaults, refuses unknown fields and is registered", () => {
     expect(parse({})).toEqual({ marks: [], label: "", facet: null, sort: "data", ...AXES, ...SCALES });
-    expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical" });
+    expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical", base: null, width: 1, label: "none", order: "value" });
     expect(plot.schema.safeParse({ marks: [{ type: "bar", x: "a", y: "b", color: "red" }] }).success).toBe(false);
     expect(plot.schema.safeParse({ marks: [{ type: "pie", x: "a", y: "b" }] }).success).toBe(false);
     expect(kindOf("plot")).toBe(plot);
@@ -419,8 +420,201 @@ describe("plot update", () => {
     plot.draw(fakeCtx(), d, levels, frame);
   });
 
+  it("draws bars from a start, thinner, with a text, and with series in the order of the rows", () => {
+    type Rect = Extract<Shape, { kind: "rect" }>;
+    const spans = [{ c: "a", desde: 1500, hasta: 1900 }, { c: "b", desde: 1700, hasta: 2000 }];
+    const range = plot.update(null, reading(spans), sp([{ type: "bar", x: "hasta", y: "c", base: "desde", orientation: "horizontal", width: 0.5, label: "value" }]), 0);
+    const [a, b] = range.layers[0] as Rect[];
+    expect([a.v0, a.v1, b.v0, b.v1]).toEqual([1500, 1900, 1700, 2000]);
+    expect(+(a.a1 - a.a0).toFixed(2)).toBe(0.39);
+    expect(a.tip.lines[0].value).toBe("1.500 – 1.900");
+    expect(a.label).toEqual({ text: "1.900", at: "end" });
+    expect(range.x.zero).toBe(false);
+    expect(range.x.glide.lo).toBeGreaterThan(1000);
+    plot.draw(fakeCtx(), range, sp([{ type: "bar", x: "hasta", y: "c", base: "desde", orientation: "horizontal", label: "value" }]), frame);
+
+    const parts = Array.from({ length: 26 }, (_, i) => ({ fila: "texto", letra: String.fromCodePoint(90 - i), n: i + 1 }));
+    const named = plot.update(null, reading(parts), sp([{ type: "bar", x: "n", y: "fila", series: "letra", orientation: "horizontal", label: "series" }]), 0);
+    expect(named.layers[0]).toHaveLength(26);
+    expect(named.legend).toEqual([]);
+    expect((named.layers[0] as Rect[]).slice(0, 2).map((r) => r.label)).toEqual([{ text: "Z", at: "middle" }, { text: "Y", at: "middle" }]);
+
+    const likert = [{ q: "p1", r: "mal", n: -3 }, { q: "p1", r: "regular", n: 1 }, { q: "p1", r: "bien", n: 9 }];
+    const bySize = plot.update(null, reading(likert), sp([{ type: "bar", x: "q", y: "n", series: "r" }]), 0);
+    const byRows = plot.update(null, reading(likert), sp([{ type: "bar", x: "q", y: "n", series: "r", order: "data" }]), 0);
+    expect((bySize.layers[0] as Rect[]).map((r) => r.color)).toEqual(["bien", "mal", "regular"]);
+    expect((byRows.layers[0] as Rect[]).map((r) => r.color)).toEqual(["mal", "regular", "bien"]);
+    const scale = [{ q: "p1", r: "muy mal", n: -2 }, { q: "p1", r: "mal", n: -3 }, { q: "p1", r: "bien", n: 4 }];
+    const across = plot.update(null, reading(scale), sp([{ type: "bar", x: "q", y: "n", series: "r", order: "data" }]), 0);
+    expect((across.layers[0] as Rect[]).map((r) => [r.v0, r.v1])).toEqual([[-3, -5], [0, -3], [0, 4]]);
+  });
+
+  it("draws rectangles between two values on each axis, coloured by series or by a value", () => {
+    type Poly = Extract<Shape, { kind: "poly" }>;
+    const rows = [{ desde: 0, hasta: 10, alto: 4, g: "a", v: 1 }, { desde: 10, hasta: 40, alto: 2, g: "b", v: 5 }];
+    const spec = sp([{ type: "rect", x: "desde", x2: "hasta", y: "alto", series: "g" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    const [a, b] = m.layers[0] as Poly[];
+    expect(a.rings[0]).toEqual([[0, 0], [10, 0], [10, 4], [0, 4]]);
+    expect([a.color, b.color]).toEqual(["a", "b"]);
+    expect(m.legend).toEqual(["a", "b"]);
+    expect(m.y.zero).toBe(true);
+    expect([m.x.glide.lo, m.x.glide.hi]).toEqual([0, 40]);
+    expect(a.tip).toEqual({ title: "0 – 10", lines: [{ label: "alto", value: "4" }, { label: "g", value: "a" }] });
+    expect(plot.hit(m, spec, frame, { x: 60, y: 200 })).not.toBeNull();
+    plot.draw(fakeCtx(), m, spec, frame);
+
+    const toned = plot.update(null, reading(rows.map((r) => ({ ...r, base: 1 }))), sp([{ type: "rect", x: "desde", x2: "hasta", y: "alto", y2: "base", value: "v" }]), 0);
+    expect((toned.layers[0] as Poly[]).map((p) => [p.rings[0][0][1], +p.fill.toFixed(2), p.color])).toEqual([[1, 0.06, null], [1, 0.94, null]]);
+    expect(toned.ramp).toMatchObject({ label: "v", lo: 1, hi: 5 });
+    expect(toned.y.zero).toBe(false);
+  });
+
+  it("counts rows in squares when the hex mark asks for them", () => {
+    type Poly = Extract<Shape, { kind: "poly" }>;
+    const rows = Array.from({ length: 200 }, (_, i) => ({ a: (i * 37) % 100, b: (i * 53) % 60 }));
+    const m = plot.update(null, reading(rows), sp([{ type: "hex", x: "a", y: "b", count: "10", shape: "rect" }]), 0);
+    const drawn = m.layers[0] as Poly[];
+    expect(drawn.every((p) => p.rings[0].length === 4 && p.cell)).toBe(true);
+    expect(drawn.reduce((n, p) => n + Number(p.tip!.title.split(" ")[0]), 0)).toBe(200);
+  });
+
+  it("bins overlap, accumulate and mark the bin of a value", () => {
+    type Rect = Extract<Shape, { kind: "rect" }>;
+    const rows = Array.from({ length: 40 }, (_, i) => ({ v: i % 20, g: i < 20 ? "a" : "b" }));
+    const stacked = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", series: "g", count: "10" }]), 0).layers[0] as Rect[];
+    const over = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", series: "g", count: "10", stack: false }]), 0).layers[0] as Rect[];
+    expect(stacked.some((r) => r.v0 > 0)).toBe(true);
+    expect(over.every((r) => r.v0 === 0 && r.fill === 0.5)).toBe(true);
+    const sum = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", count: "10", cumulative: true }]), 0).layers[0] as Rect[];
+    expect(sum.map((r) => r.v1)).toEqual([...sum.map((r) => r.v1)].sort((a, b) => a - b));
+    expect(sum.at(-1)!.v1).toBe(40);
+    const marked = plot.update(null, reading(rows), sp([{ type: "bins", x: "v", count: "10", highlight: 7 }]), 0).layers[0] as Rect[];
+    expect(marked.filter((r) => r.accent).map((r) => [r.a0, r.a1])).toEqual([[6, 8]]);
+  });
+
+  it("leaves a gap for a period without rows and names quarters", () => {
+    const years = [2019, 2020, 2022, 2023].map((y) => ({ anio: `${y}-01-01`, n: y - 2000 }));
+    const gaps = plot.update(null, reading(years), sp([{ type: "bar", x: "anio", y: "n" }]), 0);
+    expect(gaps.x.labels).toEqual(["2019", "2020", "2021", "2022", "2023"]);
+    expect(gaps.layers[0]).toHaveLength(4);
+    const quarters = ["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01", "2025-01-01"].map((t, i) => ({ t, n: i }));
+    expect(plot.update(null, reading(quarters), sp([{ type: "bar", x: "t", y: "n" }]), 0).x.labels).toEqual(["T1 24", "T2 24", "T3 24", "T4 24", "T1 25"]);
+    const sparse = ["2020-01-01", "2020-01-02", "2020-01-03", "2020-03-01"].map((t, i) => ({ t, n: i }));
+    expect(plot.update(null, reading(sparse), sp([{ type: "bar", x: "t", y: "n" }]), 0).x.labels).toHaveLength(4);
+  });
+
+  it("draws one cell per pair of categories, coloured by its value", () => {
+    const rows = [
+      { dia: "lun", hora: "08", v: 2 },
+      { dia: "lun", hora: "08", v: 4 },
+      { dia: "lun", hora: "09", v: 10 },
+      { dia: "mar", hora: "08", v: 0 },
+    ];
+    const spec = sp([{ type: "cell", x: "hora", y: "dia", value: "v" }, { type: "text", x: "hora", y: "dia", text: "v" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    type Poly = Extract<Shape, { kind: "poly" }>;
+    const drawn = m.layers[0] as Poly[];
+    expect([m.x.type, m.y.type]).toEqual(["band", "band"]);
+    expect(drawn.map((c) => c.tip!.lines[0].value)).toEqual(["6", "10", "0"]);
+    expect(drawn[0].rings[0]).toEqual([[0, 0], [1, 0], [1, 1], [0, 1]]);
+    expect(drawn.map((c) => +c.fill.toFixed(2))).toEqual([0.59, 0.94, 0.06]);
+    expect(m.ramp).toMatchObject({ label: "v", lo: 0, hi: 10, diverging: false });
+    expect(m.legend).toEqual([]);
+    expect(plot.hit(m, spec, frame, { x: 150, y: 120 })).not.toBeNull();
+    plot.draw(fakeCtx(), m, spec, { ...frame, hover: { x: 150, y: 120 } });
+
+    const mean = plot.update(null, reading(rows), sp([{ type: "cell", x: "hora", y: "dia", value: "v", reduce: "mean" }]), 0);
+    expect((mean.layers[0] as Poly[])[0].tip!.lines[0].value).toBe("3,0");
+
+    const signed = plot.update(null, reading([{ a: "x", b: "y", v: -5 }, { a: "x", b: "z", v: 10 }]), sp([{ type: "cell", x: "a", y: "b", value: "v" }]), 0);
+    expect((signed.layers[0] as Poly[]).map((c) => c.cell!.tone)).toEqual(["down", "up"]);
+    expect(signed.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true });
+
+    const many = Array.from({ length: 150 }, (_, i) => ({ anio: `${1880 + i}-01-01`, fila: "global", v: i }));
+    const stripes = plot.update(null, reading(many), sp([{ type: "cell", x: "anio", y: "fila", value: "v" }]), 0);
+    expect(stripes.layers[0]).toHaveLength(150);
+    expect(stripes.notes).toEqual([]);
+
+    const faceted = plot.update(null, reading([{ f: "a", x: "p", y: "q", v: 1 }, { f: "b", x: "p", y: "q", v: 9 }]), sp([{ type: "cell", x: "x", y: "y", value: "v" }], { facet: "f" }), 0);
+    expect(faceted.ramp).toMatchObject({ lo: 1, hi: 9 });
+    expect(faceted.panels.map((p) => +(p.model.layers[0][0] as Poly).fill.toFixed(2))).toEqual([0.06, 0.94]);
+
+    const k = cells.schema.parse({ x: "hora", y: "dia", value: "v", labels: true, sort: "value" });
+    const viaKind = cells.update(null, reading(rows), k, 0);
+    type Text = Extract<Shape, { kind: "text" }>;
+    const texts = (layer: Shape[]) => layer.filter((sh): sh is Text => sh.kind === "text");
+    expect(viaKind.layers).toHaveLength(1);
+    expect(viaKind.x.labels).toEqual(["08", "09"]);
+    const rowsFirst = cells.update(null, reading([{ hora: "08", dia: "lun", v: 1 }, { hora: "08", dia: "mar", v: 9 }]), k, 0);
+    expect(rowsFirst.y.labels).toEqual(["mar", "lun"]);
+    expect(texts(viaKind.layers[0]).map((t) => [t.text, t.x, t.y])).toEqual([["6", 0.5, 0.5], ["10", 1.5, 0.5], ["0", 0.5, 1.5]]);
+    const counted = cells.update(null, reading(rows), { ...k, reduce: "count" }, 0);
+    expect(texts(counted.layers[0]).map((t) => t.text)).toEqual(["2", "1", "1"]);
+    expect(texts(cells.update(null, reading(rows), { ...k, labels: false }, 0).layers[0])).toEqual([]);
+    const named = plot.update(null, reading([{ a: "10", b: "x", v: 1 }, { a: "9", b: "x", v: 1 }, { a: "1.5", b: "x", v: 1.2345 }]), sp([{ type: "cell", x: "a", y: "b", value: "v" }, { type: "text", x: "a", y: "b", text: "v" }], { sort: "name" }), 0);
+    expect(named.x.labels).toEqual(["1.5", "9", "10"]);
+    expect((named.layers[1][2] as Extract<Shape, { kind: "text" }>).text).toBe("1,23");
+    const years = plot.update(null, reading([{ f: "2023", x: "p", y: "q", v: 1 }, { f: "2022", x: "p", y: "q", v: 9 }]), sp([{ type: "cell", x: "x", y: "y", value: "v" }], { facet: "f" }), 0);
+    expect(years.panels.map((p) => p.name)).toEqual(["2022", "2023"]);
+  });
+
+  it("colours the cells of panels from the reduced value of each cell", () => {
+    type Poly = Extract<Shape, { kind: "poly" }>;
+    const rows = [{ f: "a", x: "p", y: "q", v: 10 }, { f: "a", x: "p", y: "q", v: 10 }, { f: "b", x: "p", y: "q", v: 15 }];
+    const m = plot.update(null, reading(rows), sp([{ type: "cell", x: "x", y: "y", value: "v" }], { facet: "f" }), 0);
+    expect(m.ramp).toMatchObject({ lo: 15, hi: 20 });
+    expect(m.panels.map((p) => +(p.model.layers[0][0] as Poly).fill.toFixed(2))).toEqual([0.94, 0.06]);
+  });
+
+  it("orders panels named by signed or decimal numbers, and by dates, by their values", () => {
+    const panels = (names: string[]) => plot.update(null, reading(names.map((f) => ({ f, x: "p", y: 1 }))), sp([{ type: "dot", x: "x", y: "y" }], { facet: "f" }), 0).panels.map((p) => p.name);
+    expect(panels(["-2", "-10", "1.2", "1.11"])).toEqual(["-10", "-2", "1.11", "1.2"]);
+    expect(panels(["2026-01-01T05:00:00+03:00", "2026-01-01T03:00:00Z"])).toEqual(["2026-01-01T05:00:00+03:00", "2026-01-01T03:00:00Z"]);
+  });
+
+  it("names a series \"Otros\" once when the parts of a bar named by series pass the limit", () => {
+    type Rect = Extract<Shape, { kind: "rect" }>;
+    const rows = [OTHERS, ...Array.from({ length: 60 }, (_, i) => `s${i}`)].map((s) => ({ c: "a", s, n: 1 }));
+    const m = plot.update(null, reading(rows), sp([{ type: "bar", x: "c", y: "n", series: "s", label: "series" }]), 0);
+    const parts = m.layers[0] as Rect[];
+    expect(parts).toHaveLength(60);
+    expect(Math.max(...parts.map((r) => r.v1))).toBe(61);
+  });
+
+  it("writes the text past the end of a bar at the edge of the plot after the clip, inside the card", () => {
+    const spec = sp([{ type: "bar", x: "hasta", y: "c", base: "desde", orientation: "horizontal", label: "value" }], { xMin: 0, xMax: 1000 });
+    const m = plot.update(null, reading([{ c: "a", desde: 999, hasta: 1000 }]), spec, 0);
+    const ctx = fakeCtx();
+    const events: string[] = [];
+    let at = Infinity;
+    ctx.clip = () => void events.push("clip");
+    ctx.restore = () => void events.push("restore");
+    ctx.fillText = (text: string, x: number) => {
+      events.push(text);
+      if (text === "1.000" && ctx.textAlign === "left") at = x;
+    };
+    plot.draw(ctx, m, spec, frame);
+    expect(events.lastIndexOf("1.000")).toBeGreaterThan(events.indexOf("restore", events.indexOf("clip")));
+    expect(at + 6 * "1.000".length).toBeLessThanOrEqual(frame.body.x + frame.body.w);
+  });
+
+  it("keeps the legend clear of the strip of the colours on the same line", () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({ a: i, b: i + 1, h: 2, v: i, g: `serie de nombre largo ${i}` }));
+    const spec = sp([{ type: "rect", x: "a", x2: "b", y: "h", value: "v" }, { type: "dot", x: "a", y: "h", series: "g" }]);
+    const m = plot.update(null, reading(rows), spec, 0);
+    expect(m.ramp).not.toBeNull();
+    const ctx = fakeCtx();
+    const drawn: { text: string; x: number; align: string }[] = [];
+    ctx.fillText = (text: string, x: number) => void drawn.push({ text, x, align: ctx.textAlign });
+    plot.draw(ctx, m, spec, frame);
+    const legendEnd = Math.max(...drawn.filter((d) => d.text.startsWith("serie")).map((d) => d.x + 6 * d.text.length));
+    const ramp = drawn.find((d) => d.text.startsWith("v "))!;
+    expect(legendEnd).toBeLessThan(ramp.x - 6 * ramp.text.length);
+  });
+
   it("offers boxes, candles and arrows as kinds that draw a plot with that mark", () => {
-    for (const k of [box, candle, arrow, hexbin, density]) {
+    for (const k of [box, candle, arrow, hexbin, density, cells]) {
       expect(kindOf(k.id)).toBe(k);
       const { reading: r, spec } = k.sample();
       const m = k.update(null, r, k.schema.parse(spec) as never, 0);

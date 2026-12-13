@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
 import { kindOf } from ".";
-import { AXES, SCALES } from "./axes";
+import { AXES, SCALES, slantRoom } from "./axes";
 import { kind as bars, type BarsSpec } from "./bars";
 import { OTHERS } from "./color";
 import { fakeCtx } from "./fakectx";
@@ -109,6 +109,47 @@ describe("bars update", () => {
   it("handles empty rows and a missing column", () => {
     expect(bars.summary(bars.update(null, reading([], ["c", "v", "s"]), sp(), 0), sp())).toMatch(/sin datos/);
     expect(bars.update(null, reading([{ c: "x", v: 1 }]), sp(), 0).missing).toBe("s");
+  });
+});
+
+describe("bars periods", () => {
+  it("leaves a gap for a period without rows, groups by quarter and slants long names", () => {
+    const rows = [
+      { c: "2026-01-05T12:00:00Z", s: "a", v: 1 },
+      { c: "2026-02-10T12:00:00Z", s: "a", v: 5 },
+      { c: "2026-05-11T12:00:00Z", s: "a", v: 7 },
+    ];
+    const months = bars.update(null, reading(rows), sp({ period: "month" }), 0);
+    expect(months.cats.map((c) => [c.label, c.total])).toEqual([["ene 26", 1], ["feb 26", 5], ["mar 26", 0], ["abr 26", 0], ["may 26", 7]]);
+    const quarters = bars.update(null, reading(rows), sp({ period: "quarter" }), 0);
+    expect(quarters.cats.map((c) => [c.label, c.total])).toEqual([["T1 26", 6], ["T2 26", 7]]);
+    bars.draw(fakeCtx(), months, sp({ period: "month" }), frame());
+
+    const long = Array.from({ length: 20 }, (_, i) => ({ c: `Marca con nombre largo ${i}`, s: "a", v: i }));
+    const spec = sp({});
+    expect(slantRoom(long.map((r) => r.c), 480)).toBeGreaterThan(40);
+    expect(slantRoom(["a", "b"], 480)).toBe(0);
+    bars.draw(fakeCtx(), bars.update(null, reading(long), spec, 0), spec, frame());
+  });
+});
+
+describe("bars totals", () => {
+  it("writes no total over a period without rows, and writes the total of a period whose rows sum to zero", () => {
+    const rows = [
+      { c: "2026-01-01", s: "a", v: 1 },
+      { c: "2026-02-01", s: "a", v: 0 },
+      { c: "2026-04-01", s: "a", v: 3 },
+    ];
+    const spec = sp({ period: "month", series: null });
+    const m = bars.update(null, reading(rows), spec, 0);
+    expect(m.cats.map((c) => [c.label, c.hasRows])).toEqual([["ene 26", true], ["feb 26", true], ["mar 26", false], ["abr 26", true]]);
+    const ctx = fakeCtx();
+    const texts: { text: string; x: number }[] = [];
+    ctx.fillText = (text: string, x: number) => void texts.push({ text, x });
+    bars.draw(ctx, m, spec, frame());
+    const at = (label: string) => texts.filter((t) => t.x === texts.find((u) => u.text === label)!.x).map((t) => t.text);
+    expect(at("mar 26")).toEqual(["mar 26"]);
+    expect(at("feb 26").toSorted()).toEqual(["0", "feb 26"]);
   });
 });
 
