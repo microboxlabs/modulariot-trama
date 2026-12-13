@@ -183,7 +183,7 @@ impl Uv {
     /// are keyed by the script path, so the header is written at a path named by its hash.
     pub async fn environment(&self, header: &str, step: &str, cancel: &Cancel, deadline: Instant) -> Result<PathBuf> {
         let dir = self.home.join("scripts").join(short_hash(header));
-        std::fs::create_dir_all(&dir).map_err(|e| Error::io("The Python environments folder cannot be created", e))?;
+        tokio::fs::create_dir_all(&dir).await.map_err(|e| Error::io("The Python environments folder cannot be created", e))?;
         let script = dir.join(PROGRAM);
         let text: String = header.lines().map(|l| if l.is_empty() { "#\n".to_string() } else { format!("# {l}\n") }).collect();
         crate::layout::write_atomic(&script, format!("# /// script\n{text}# ///\n").as_bytes())?;

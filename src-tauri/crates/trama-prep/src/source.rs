@@ -69,8 +69,9 @@ struct Reading {
 async fn reading(engine: &Engine, datos: &Path, file: &Path, options: &FileOptions, scratch: &Path, cancel: &Cancel) -> Result<Reading> {
     let format = files::format_of(file)?;
     files::check_text_file(file, format)?;
-    let inside = std::fs::canonicalize(file).ok().zip(std::fs::canonicalize(datos).ok()).is_some_and(|(f, d)| f.starts_with(d));
-    let read_files = if inside { vec![] } else { vec![std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())] };
+    let (canonical_file, canonical_datos) = (tokio::fs::canonicalize(file).await.ok(), tokio::fs::canonicalize(datos).await.ok());
+    let inside = canonical_file.as_ref().zip(canonical_datos).is_some_and(|(f, d)| f.starts_with(d));
+    let read_files = if inside { vec![] } else { vec![canonical_file.unwrap_or_else(|| file.to_path_buf())] };
     let name = files::file_name(file);
     match format {
         Format::Excel => {
@@ -269,21 +270,21 @@ pub async fn load_file(engine: &Engine, layout: &Layout, board: &str, node: &str
     let loads = layout.loads(board, node);
     let id = new_load_id(&loads);
     let staging = layout::temp_name(&loads.join(&id));
-    std::fs::create_dir_all(&staging).map_err(|e| Error::io("The load folder cannot be created", e))?;
+    tokio::fs::create_dir_all(&staging).await.map_err(|e| Error::io("The load folder cannot be created", e))?;
     let result = async {
         let original = staging.join(format!("original.{}", files::extension(file)));
-        std::fs::copy(file, &original).map_err(|e| Error::io(&format!("File {name} cannot be copied into the project data"), e))?;
+        tokio::fs::copy(file, &original).await.map_err(|e| Error::io(&format!("File {name} cannot be copied into the project data"), e))?;
         let read = reading(engine, &layout.datos, &original, options, &staging, cancel).await?;
         let target = staging.join("datos.parquet");
         let (rows, columns) = write_parquet(engine, &layout.datos, &read.relation, vec![], &target, cancel, DEFAULT_TIMEOUT).await.map_err(|e| file_error(e, &name))?;
-        let _ = std::fs::remove_file(staging.join("hoja.ndjson"));
+        let _ = tokio::fs::remove_file(staging.join("hoja.ndjson")).await;
         Ok::<_, Error>((rows, columns, read))
     }
     .await;
     let (rows, columns, read) = match result {
         Ok(r) => r,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging);
+            let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(e.at(node));
         }
     };
@@ -300,7 +301,7 @@ pub async fn load_query(engine: &Engine, layout: &Layout, board: &str, node: &st
     let loads = layout.loads(board, node);
     let id = new_load_id(&loads);
     let staging = layout::temp_name(&loads.join(&id));
-    std::fs::create_dir_all(&staging).map_err(|e| Error::io("The load folder cannot be created", e))?;
+    tokio::fs::create_dir_all(&staging).await.map_err(|e| Error::io("The load folder cannot be created", e))?;
     let result = async {
         let ndjson = staging.join("datos.ndjson");
         let export = tokio::select! {
@@ -315,14 +316,14 @@ pub async fn load_query(engine: &Engine, layout: &Layout, board: &str, node: &st
         let target = staging.join("datos.parquet");
         let rel = files::ndjson_relation(&ndjson, &export.columns);
         let (rows, columns) = write_parquet(engine, &layout.datos, &rel, vec![], &target, cancel, QUERY_TIMEOUT).await.map_err(|e| crate::engine::translate(e, &[], "The query result"))?;
-        let _ = std::fs::remove_file(&ndjson);
+        let _ = tokio::fs::remove_file(&ndjson).await;
         Ok::<_, Error>((rows, columns, export.cut))
     }
     .await;
     let (rows, columns, cut) = match result {
         Ok(r) => r,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging);
+            let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(e.at(node));
         }
     };
@@ -341,7 +342,7 @@ pub async fn write_example(engine: &Engine, layout: &Layout, rows: &[Vec<Value>]
         files::rows_to_ndjson(rows, columns, &ndjson)?;
         let tmp = layout::temp_name(target);
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::io("The source folder cannot be created", e))?;
+            tokio::fs::create_dir_all(parent).await.map_err(|e| Error::io("The source folder cannot be created", e))?;
         }
         let out = write_parquet(engine, &layout.datos, &files::ndjson_relation(&ndjson, columns), vec![], &tmp, cancel, DEFAULT_TIMEOUT).await;
         match out {
@@ -350,7 +351,7 @@ pub async fn write_example(engine: &Engine, layout: &Layout, rows: &[Vec<Value>]
                 Ok(m)
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
+                let _ = tokio::fs::remove_file(&tmp).await;
                 Err(example_error(e, name))
             }
         }

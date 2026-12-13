@@ -267,37 +267,8 @@ impl Runner {
         self.cleanup()?;
         layout::write_json(&self.layout.recipe(&self.recipe.board), &self.recipe)?;
         let order = self.recipe.order()?;
-        let stored = prep::stored_state(&self.layout, &self.recipe, EngineStatus::Ready, &self.approvals);
-        let candidates = self.candidates();
-        let forced: HashSet<String> = self.options.nodes.iter().flatten().cloned().collect();
         let reload: HashSet<String> = self.options.reload.iter().flatten().cloned().collect();
-        let is_stale = |id: &str| stored.nodes.get(id).is_some_and(|s| matches!(s.status, NodeStatus::Stale | NodeStatus::Error));
-
-        let mut sources = vec![];
-        let mut work = vec![];
-        for &i in &order {
-            let n = &self.recipe.nodes[i];
-            if !candidates.contains(&n.id) {
-                continue;
-            }
-            match &n.spec {
-                Spec::Source(s) => {
-                    let rec = prep::read_record(&self.layout, &self.recipe.board, &n.id, true);
-                    let has_load = rec.as_ref().is_some_and(|r| r.load.is_some());
-                    let query = matches!(s.origin, Origin::Query { .. });
-                    if reload.contains(&n.id) || (query && !has_load) || (!has_load && s.example.is_some() && is_stale(&n.id)) {
-                        sources.push(n.id.clone());
-                    }
-                }
-                Spec::Step(s) if s.language == Language::Python && !self.approvals.approved(self.layout.project(), &self.recipe.board, &n.id, &s.code) => {}
-                _ => {
-                    let fed = sources.iter().any(|s| self.recipe.ancestors(&n.id).contains(s));
-                    if is_stale(&n.id) || forced.contains(&n.id) || fed {
-                        work.push(n.id.clone());
-                    }
-                }
-            }
-        }
+        let (sources, work) = self.plan(&order, &reload);
         let mut all = sources.clone();
         all.extend(work.iter().cloned());
         self.run_info().order = all.clone();
@@ -337,6 +308,40 @@ impl Runner {
             }
         }
         Ok(())
+    }
+
+    /// The sources to load and the other nodes to execute, in `order`.
+    fn plan(&self, order: &[usize], reload: &HashSet<String>) -> (Vec<String>, Vec<String>) {
+        let stored = prep::stored_state(&self.layout, &self.recipe, EngineStatus::Ready, &self.approvals);
+        let candidates = self.candidates();
+        let forced: HashSet<String> = self.options.nodes.iter().flatten().cloned().collect();
+        let is_stale = |id: &str| stored.nodes.get(id).is_some_and(|s| matches!(s.status, NodeStatus::Stale | NodeStatus::Error));
+        let mut sources = vec![];
+        let mut work = vec![];
+        for &i in order {
+            let n = &self.recipe.nodes[i];
+            if !candidates.contains(&n.id) {
+                continue;
+            }
+            match &n.spec {
+                Spec::Source(s) => {
+                    let rec = prep::read_record(&self.layout, &self.recipe.board, &n.id, true);
+                    let has_load = rec.as_ref().is_some_and(|r| r.load.is_some());
+                    let query = matches!(s.origin, Origin::Query { .. });
+                    if reload.contains(&n.id) || (query && !has_load) || (!has_load && s.example.is_some() && is_stale(&n.id)) {
+                        sources.push(n.id.clone());
+                    }
+                }
+                Spec::Step(s) if s.language == Language::Python && !self.approvals.approved(self.layout.project(), &self.recipe.board, &n.id, &s.code) => {}
+                _ => {
+                    let fed = sources.iter().any(|s| self.recipe.ancestors(&n.id).contains(s));
+                    if is_stale(&n.id) || forced.contains(&n.id) || fed {
+                        work.push(n.id.clone());
+                    }
+                }
+            }
+        }
+        (sources, work)
     }
 
     /// Nodes the run may execute: all, or the requested ones with their ancestors and descendants.
@@ -432,7 +437,7 @@ impl Runner {
                 let options = crate::types::FileOptions { sheet: sheet.clone(), header_row: *header_row, delimiter: delimiter.clone(), encoding: encoding.clone() };
                 let work = Scratch::new(&self.layout.tmp(), "r")?;
                 let tmp = work.path().join(original.file_name().unwrap_or_default());
-                let copied = std::fs::copy(&original, &tmp).map_err(|e| Error::io("The current file of the source cannot be read", e));
+                let copied = tokio::fs::copy(&original, &tmp).await.map_err(|e| Error::io("The current file of the source cannot be read", e));
                 let loaded = match copied {
                     Ok(_) => source::load_file(&self.engine, &self.layout, &board, id, &tmp, &options, &self.cancel).await,
                     Err(e) => Err(e),
@@ -569,8 +574,8 @@ impl Runner {
         let deadline = tokio::time::Instant::now() + python::TIMEOUT;
         let work = Scratch::new(&self.layout.tmp(), "py")?;
         let entrada = work.path().join(python::INPUTS);
-        std::fs::create_dir_all(&entrada).map_err(|e| Error::io("The working folder of the step cannot be created", e))?;
-        std::fs::write(work.path().join(python::PROGRAM), &spec.code).map_err(|e| Error::io("The program cannot be written", e))?;
+        tokio::fs::create_dir_all(&entrada).await.map_err(|e| Error::io("The working folder of the step cannot be created", e))?;
+        tokio::fs::write(work.path().join(python::PROGRAM), &spec.code).await.map_err(|e| Error::io("The program cannot be written", e))?;
         let mut script = Script::default();
         let mut names: Vec<String> = vec![];
         for (name, o) in inputs {
@@ -593,7 +598,7 @@ impl Runner {
         let names: Vec<String> = inputs.iter().map(|(n, _)| n.clone()).collect();
         let main = spec.main.clone().or_else(|| (inputs.len() == 1).then(|| names[0].clone()));
         let dir = self.layout.step(&self.recipe.board, &node.id);
-        std::fs::create_dir_all(&dir).map_err(|e| Error::io("The step folder cannot be created", e))?;
+        tokio::fs::create_dir_all(&dir).await.map_err(|e| Error::io("The step folder cannot be created", e))?;
         let result = dir.join("resultado.parquet");
         let out = dir.join("fuera.parquet");
         let (result_tmp, out_tmp) = (layout::temp_name(&result), layout::temp_name(&out));
@@ -632,16 +637,16 @@ impl Runner {
         let outputs = match ran {
             Ok(o) => o,
             Err(e) => {
-                let _ = std::fs::remove_file(&result_tmp);
-                let _ = std::fs::remove_file(&out_tmp);
+                let _ = tokio::fs::remove_file(&result_tmp).await;
+                let _ = tokio::fs::remove_file(&out_tmp).await;
                 return Err(translate(e, &names, &subject));
             }
         };
         let (rows_out, cols) = read_measure(&outputs, count, columns);
         drop(program);
         if spec.language == Language::Python && rows_out > python::MAX_ROWS {
-            let _ = std::fs::remove_file(&result_tmp);
-            let _ = std::fs::remove_file(&out_tmp);
+            let _ = tokio::fs::remove_file(&result_tmp).await;
+            let _ = tokio::fs::remove_file(&out_tmp).await;
             return Err(Error::new("too_many_rows", format!("Step \"{}\" wrote {rows_out} rows; a Python step may write at most {}", node.name, python::MAX_ROWS)));
         }
         let mut state = NodeState::new(NodeStatus::Done);
@@ -658,7 +663,7 @@ impl Runner {
         if keyed.is_some() {
             layout::replace(&out_tmp, &out)?;
         } else {
-            let _ = std::fs::remove_file(&out);
+            let _ = tokio::fs::remove_file(&out).await;
         }
         let main_path = main.and_then(|m| inputs.iter().find(|(n, _)| *n == m)).map(|(_, o)| self.layout.relative(&o.path));
         Ok((state, result, main_path))
@@ -666,7 +671,7 @@ impl Runner {
 
     async fn table(&self, node: &Node, spec: &TableSpec, input: &Output, pass: Pass, quality: Quality, fp: &str) -> Result<(NodeState, PathBuf, Option<String>)> {
         let dir = self.layout.table(&node.name);
-        std::fs::create_dir_all(&dir).map_err(|e| Error::io("The table folder cannot be created", e))?;
+        tokio::fs::create_dir_all(&dir).await.map_err(|e| Error::io("The table folder cannot be created", e))?;
         let data = dir.join("datos.parquet");
         let tmp = layout::temp_name(&data);
         let limit = if pass == Pass::Sample && input.source { format!(" LIMIT {SAMPLE_ROWS}") } else { String::new() };
@@ -679,7 +684,7 @@ impl Runner {
         let out = match self.engine.run(&self.layout.datos, script, &self.cancel, DEFAULT_TIMEOUT).await {
             Ok(o) => o,
             Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
+                let _ = tokio::fs::remove_file(&tmp).await;
                 return Err(translate(e, &[], &format!("Table \"{}\"", node.name)));
             }
         };

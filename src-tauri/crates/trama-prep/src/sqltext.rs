@@ -32,80 +32,27 @@ fn tokens(text: &str) -> Vec<(usize, Token<'_>)> {
         let start = i;
         match c {
             _ if c.is_ascii_whitespace() => i += 1,
-            b'-' if b.get(i + 1) == Some(&b'-') => {
-                while i < b.len() && b[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if b.get(i + 1) == Some(&b'*') => {
-                i += 2;
-                while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
-                    i += 1;
-                }
-                i = (i + 2).min(b.len());
-            }
+            b'-' if b.get(i + 1) == Some(&b'-') => i = line_comment_end(b, i),
+            b'/' if b.get(i + 1) == Some(&b'*') => i = block_comment_end(b, i),
             b'\'' => {
-                let backslash = start > 0 && matches!(b[start - 1], b'e' | b'E') && (start < 2 || !is_word(b[start - 2]));
-                i += 1;
-                while i < b.len() {
-                    if backslash && b[i] == b'\\' {
-                        i += 2;
-                        continue;
-                    }
-                    if b[i] == b'\'' {
-                        if b.get(i + 1) == Some(&b'\'') {
-                            i += 2;
-                            continue;
-                        }
-                        break;
-                    }
-                    i += 1;
-                }
-                i = (i + 1).min(b.len());
+                i = string_end(b, start);
                 out.push((start, Token::Other));
             }
             b'"' => {
-                i += 1;
-                let mut name = String::new();
-                while i < b.len() {
-                    if b[i] == b'"' {
-                        if b.get(i + 1) == Some(&b'"') {
-                            name.push('"');
-                            i += 2;
-                            continue;
-                        }
-                        break;
-                    }
-                    let ch = text[i..].chars().next().unwrap_or('\0');
-                    name.push(ch);
-                    i += ch.len_utf8().max(1);
-                }
-                i = (i + 1).min(b.len());
+                let (end, name) = quoted_ident(text, start);
+                i = end;
                 out.push((start, Token::Quoted(name)));
             }
             b'$' => {
-                let tag_end = text[i + 1..].find('$').map(|p| i + 1 + p);
-                let tag = tag_end.map(|e| &text[i..=e]).filter(|t| t[1..t.len() - 1].bytes().all(is_word));
-                match tag {
-                    Some(tag) => {
-                        let body = i + tag.len();
-                        i = text[body..].find(tag).map_or(b.len(), |p| body + p + tag.len());
-                        out.push((start, Token::Other));
-                    }
-                    None => {
-                        i += 1;
-                        out.push((start, Token::Other));
-                    }
-                }
+                i = dollar_end(text, start);
+                out.push((start, Token::Other));
             }
             b';' => {
                 i += 1;
                 out.push((start, Token::Semicolon));
             }
             _ if is_word(c) || c >= 0x80 => {
-                while i < b.len() && (is_word(b[i]) || b[i] >= 0x80) {
-                    i += 1;
-                }
+                i = word_end(b, start);
                 out.push((start, Token::Word(&text[start..i])));
             }
             _ => {
@@ -115,6 +62,80 @@ fn tokens(text: &str) -> Vec<(usize, Token<'_>)> {
         }
     }
     out
+}
+
+fn line_comment_end(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i] != b'\n' {
+        i += 1;
+    }
+    i
+}
+
+fn block_comment_end(b: &[u8], mut i: usize) -> usize {
+    i += 2;
+    while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
+        i += 1;
+    }
+    (i + 2).min(b.len())
+}
+
+fn string_end(b: &[u8], start: usize) -> usize {
+    let backslash = start > 0 && matches!(b[start - 1], b'e' | b'E') && (start < 2 || !is_word(b[start - 2]));
+    let mut i = start + 1;
+    while i < b.len() {
+        if backslash && b[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if b[i] == b'\'' {
+            if b.get(i + 1) == Some(&b'\'') {
+                i += 2;
+                continue;
+            }
+            break;
+        }
+        i += 1;
+    }
+    (i + 1).min(b.len())
+}
+
+fn quoted_ident(text: &str, start: usize) -> (usize, String) {
+    let b = text.as_bytes();
+    let mut i = start + 1;
+    let mut name = String::new();
+    while i < b.len() {
+        if b[i] == b'"' {
+            if b.get(i + 1) == Some(&b'"') {
+                name.push('"');
+                i += 2;
+                continue;
+            }
+            break;
+        }
+        let ch = text[i..].chars().next().unwrap_or('\0');
+        name.push(ch);
+        i += ch.len_utf8().max(1);
+    }
+    ((i + 1).min(b.len()), name)
+}
+
+fn dollar_end(text: &str, i: usize) -> usize {
+    let tag_end = text[i + 1..].find('$').map(|p| i + 1 + p);
+    let tag = tag_end.map(|e| &text[i..=e]).filter(|t| t[1..t.len() - 1].bytes().all(is_word));
+    match tag {
+        Some(tag) => {
+            let body = i + tag.len();
+            text[body..].find(tag).map_or(text.len(), |p| body + p + tag.len())
+        }
+        None => i + 1,
+    }
+}
+
+fn word_end(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && (is_word(b[i]) || b[i] >= 0x80) {
+        i += 1;
+    }
+    i
 }
 
 fn is_word(c: u8) -> bool {

@@ -245,14 +245,15 @@ async fn cancelling_a_run_kills_the_program() {
     assert_eq!((state.run.unwrap().status, state.nodes["n2"].status), (RunStatus::Cancelled, NodeStatus::Stale));
     #[cfg(unix)]
     {
-        let alive = || std::process::Command::new("kill").args(["-0", pid.trim()]).stderr(std::process::Stdio::null()).status().unwrap().success();
+        let pid = pid.trim();
+        let alive = || async move { tokio::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().await.unwrap().success() };
         for _ in 0..50 {
-            if !alive() {
+            if !alive().await {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert!(!alive(), "the program was killed");
+        assert!(!alive().await, "the program was killed");
     }
 }
 

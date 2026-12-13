@@ -72,7 +72,7 @@ async fn a_wrong_digest_installs_nothing_and_a_right_one_installs_with_a_marker(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&bin).unwrap().permissions().mode() & 0o111, 0o111);
+        assert_eq!(std::fs::metadata(&bin).unwrap().permissions().mode() & 0o777, 0o700);
     }
     assert_eq!(*phases.lock().unwrap(), [Phase::Download, Phase::Verify, Phase::Extract, Phase::Done]);
     let _ = std::fs::remove_dir_all(&d);
