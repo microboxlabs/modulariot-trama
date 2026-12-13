@@ -175,6 +175,18 @@ describe("plot update", () => {
     expect(yAt(c, 10.1)).toBe(5);
   });
 
+  it("moves a line whose positions shifted from the height the last reading had there", () => {
+    const spec = sp([{ type: "line", x: "x", y: "v" }]);
+    const m = plot.update(null, reading([{ x: 0, v: 0 }, { x: 2, v: 20 }]), spec, 0);
+    plot.update(m, reading([{ x: 1, v: 50 }, { x: 3, v: 7 }]), spec, 10);
+    const ys = (t: number) => {
+      const [d] = [...m.motion.drawn({ t, reduced: false })];
+      return d.shape.kind === "path" ? d.shape.points.map((p) => p[1]) : [];
+    };
+    expect(ys(10)).toEqual([10, 7]);
+    expect(ys(11)).toEqual([50, 7]);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);

@@ -1,3 +1,4 @@
+import { bisector } from "d3-array";
 import { Marks, MOVE_S, progress } from "./marks";
 import type { Shape } from "./plot.data";
 import type { Frame } from "./types";
@@ -32,18 +33,33 @@ function nameOf(sh: Shape): string {
   }
 }
 
-/** The values of a line or an area at each position, to move from. */
-const heights = (sh: Line): Map<number, number[]> => new Map(sh.points.map((p) => [p[0], p.slice(1)]));
+type Curve = (x: number) => number[] | null;
+
+/** The values of a line or an area at any position inside its range, to move from; null outside it. */
+function curveOf(sh: Line): Curve {
+  const points = [...sh.points].sort((a, b) => a[0] - b[0]);
+  const at = bisector((p: number[]) => p[0]).left;
+  return (x) => {
+    const i = at(points, x);
+    const q = points[i];
+    if (!q) return null;
+    if (q[0] === x) return q.slice(1);
+    const p = points[i - 1];
+    if (!p) return null;
+    const k = (x - p[0]) / (q[0] - p[0]);
+    return p.slice(1).map((v, n) => v + (q[n + 1] - v) * k);
+  };
+}
 
 /**
  * The shapes of a plot between two readings. Bars keep their identity by
  * category and series, dots and ticks by series and row order, texts by their
- * text; lines and areas move at the positions both readings have.
+ * text; lines and areas move from the height the last reading had at each position.
  */
 export class Motion {
   private readonly marks = new Marks<Nums>({ enter, exit });
   private shapes = new Map<string, Shape>();
-  private lines = new Map<string, { from: Map<number, number[]>; since: number }>();
+  private lines = new Map<string, { from: Curve; since: number }>();
   private cats = new Set<string>();
   private leaving = true;
 
@@ -55,7 +71,7 @@ export class Motion {
     this.leaving = o.leaving;
     const cats = new Set<string>();
     const next = new Map<string, Shape>();
-    const lines = new Map<string, { from: Map<number, number[]>; since: number }>();
+    const lines = new Map<string, { from: Curve; since: number }>();
     const targets: [string, Nums][] = [];
     layers.forEach((layer, i) => {
       for (const sh of layer) {
@@ -69,7 +85,7 @@ export class Motion {
         targets.push([key, valuesOf(sh, cat !== null && this.cats.has(cat))]);
         const old = this.shapes.get(key);
         if (o.lines && (sh.kind === "path" || sh.kind === "area") && old?.kind === sh.kind && Number.isFinite(t)) {
-          lines.set(key, { from: heights(this.lineAt(key, old, { t, reduced: false })), since: t });
+          lines.set(key, { from: curveOf(this.lineAt(key, old, { t, reduced: false })), since: t });
         }
       }
     });
@@ -103,7 +119,7 @@ export class Motion {
     const k = l ? progress(f, l.since, MOVE_S) : 1;
     if (!l || k >= 1) return sh;
     const points = sh.points.map((p) => {
-      const from = l.from.get(p[0]);
+      const from = l.from(p[0]);
       return from ? [p[0], ...p.slice(1).map((v, i) => from[i] + (v - from[i]) * k)] : p;
     });
     return { ...sh, points } as Line;
