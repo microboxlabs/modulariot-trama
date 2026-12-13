@@ -1,10 +1,10 @@
-import { bin, min } from "d3-array";
+import { bin, greatest, min } from "d3-array";
 import { scaleLinear } from "d3-scale";
 import { cellText, toNumber, toTime, type Reading, type Row } from "../../live/data";
 import { KeyColors, OTHERS } from "./color";
 import { Motion } from "./plot.motion";
 import { bucketLabel, dateTime, num, periodLabel, periodOf, sig } from "./format";
-import { Glide } from "./marks";
+import { FLOW_MAX_S, Glide } from "./marks";
 import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.schema";
 import { decimalsIn, keyText } from "./rows";
 import { fold } from "./stream";
@@ -34,7 +34,8 @@ export type Shape =
   | { kind: "path"; points: [number, number][]; tips: TipData[]; color: string | null }
   /** `tips` has null at a position the series has no row for. */
   | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: (TipData | null)[]; color: string | null }
-  | { kind: "text"; x: number; y: number; text: string }
+  /** `dot`: size of a dot at the same position, which the text is drawn above; null without one. */
+  | { kind: "text"; x: number; y: number; text: string; dot: number | null }
   | { kind: "rule"; x: number | null; y: number | null; label: string };
 
 export interface PlotModel {
@@ -249,8 +250,14 @@ function barLayer(c: Ctx, m: MarkOf<"bar">): { shapes: Shape[]; phrase: string }
     if (!biggest || total > biggest.total) biggest = { name: names.get(i)!, total };
   }
   const series = m.series ? `, ${keys.length} series` : "";
-  const top = biggest ? `, mayor ${biggest.name} ${num(biggest.total, decimals)}` : "";
-  return { shapes, phrase: `barras de ${valueCol} por ${catCol} (${sums.size} categorías${series}${top})` };
+  const top = m.series && !m.stack ? tallestBar(shapes, decimals) : biggest && `, mayor ${biggest.name} ${num(biggest.total, decimals)}`;
+  return { shapes, phrase: `barras de ${valueCol} por ${catCol} (${sums.size} categorías${series}${top ?? ""})` };
+}
+
+/** ", mayor <category> (<series>) <value>" for the tallest of bars set side by side. */
+function tallestBar(shapes: Shape[], decimals: number): string | null {
+  const bar = greatest(shapes, (sh) => (sh.kind === "rect" ? sh.v1 : -Infinity));
+  return bar?.kind === "rect" ? `, mayor ${bar.tip.title} (${bar.color}) ${num(bar.v1, decimals)}` : null;
 }
 
 function binsLayer(c: Ctx, m: MarkOf<"bins">): { shapes: Shape[]; phrase: string } {
@@ -388,10 +395,19 @@ function textLayer(c: Ctx, m: MarkOf<"text">): { shapes: Shape[]; phrase: string
     const x = c.x.pos(row[m.x]);
     const y = c.y.pos(row[m.y]);
     const text = cellText(row[m.text]).trim();
-    if (x !== null && y !== null && text) all.push({ kind: "text", x, y, text });
+    if (x !== null && y !== null && text) all.push({ kind: "text", x, y, text, dot: null });
   }
   const shapes = capped(c, all, MAX_TEXTS, "textos");
   return { shapes, phrase: `${num(shapes.length)} textos de ${m.text}` };
+}
+
+/** Gives each text the size of the biggest dot at its position. */
+function aboveDots(layers: Shape[][]) {
+  const dots = new Map<string, number>();
+  for (const sh of layers.flat()) {
+    if (sh.kind === "dot") dots.set(`${sh.x}|${sh.y}`, Math.max(sh.size, dots.get(`${sh.x}|${sh.y}`) ?? -Infinity));
+  }
+  for (const sh of layers.flat()) if (sh.kind === "text") sh.dot = dots.get(`${sh.x}|${sh.y}`) ?? null;
 }
 
 function layerOf(c: Ctx, m: MarkSpec): { shapes: Shape[]; phrase: string } {
@@ -576,9 +592,6 @@ function keepTail(sh: Curve, old: Curve, lo: number) {
   Object.assign(sh, { points: all.map(([p]) => p), tips: all.map(([, tip]) => tip) });
 }
 
-/** A time axis that advanced scrolls to its new range in the time between the two readings, up to this many seconds. */
-const FLOW_MAX_S = 30;
-
 function move(m: PlotModel, kept: boolean, x: Scale, y: Scale, t: number) {
   const scales = [[m.x, x], [m.y, y]] as const;
   const same = kept && scales.every(([a, s]) => a.type === s.type);
@@ -621,10 +634,11 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   const m = prev && !prev.missing && !prev.problem ? prev : emptyPlot();
   const before = m.layers;
   m.layers = built.map((b) => b.shapes);
+  aboveDots(m.layers);
   m.phrases = built.map((b) => b.phrase);
   m.notes = c.notes;
   m.legend = colourNames(m.layers);
-  for (const k of m.legend) m.colors.slot(k);
+  m.colors.keep(m.legend);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
   if (x.type === "log") toLog(m.layers, "x");
   if (y.type === "log") toLog(m.layers, "y");

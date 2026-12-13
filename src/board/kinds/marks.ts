@@ -40,6 +40,9 @@ export interface MarksOptions<V extends MarkValues> {
 
 export const MOVE_S = 0.75;
 
+/** A time axis that advanced scrolls to its new range in the time between the two readings, up to this many seconds. */
+export const FLOW_MAX_S = 30;
+
 /**
  * Keyed marks that keep their identity between readings: new keys enter,
  * known keys move from where they are now, missing keys leave and are dropped
@@ -160,21 +163,21 @@ export class Glide {
   }
 
   private left = 0;
+  private seen: number | null = null;
 
   /** New target; the first one is taken at once when `snap`. With `seconds` it gets there at constant speed in that time. */
   to(lo: number, hi: number, snap = false, seconds = 0) {
     this.tlo = lo;
     this.thi = hi;
     this.left = snap ? 0 : seconds;
+    this.seen = null;
     if (snap) {
       this.lo = lo;
       this.hi = hi;
     }
   }
 
-  private seen: number | null = null;
-
-  /** A timed move counts the seconds since the last step when the frame has `t`: the board caps `dt`. */
+  /** A timed move counts the seconds since the previous step of the same target when the frame has `t`: the board caps `dt`. */
   step(f: Pick<Frame, "dt" | "reduced"> & { t?: number }, rate = 6): boolean {
     const dt = f.t !== undefined && this.seen !== null ? f.t - this.seen : f.dt;
     this.seen = f.t ?? null;

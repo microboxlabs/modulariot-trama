@@ -1,5 +1,5 @@
 import { bisector } from "d3-array";
-import { Marks, MOVE_S, progress } from "./marks";
+import { Marks, MOVE_S, progress, type Mark } from "./marks";
 import type { Shape } from "./plot.data";
 import type { Frame } from "./types";
 
@@ -68,6 +68,8 @@ export class Motion {
   private lines = new Map<string, { from: Curve; since: number }>();
   private cats = new Set<string>();
   private leaving = true;
+  /** Keys of the latest reading's shapes, by layer and position. */
+  private keys: string[][] = [];
 
   /**
    * `leaving` false drops the shapes that left at once: on an axis of categories their position now belongs to another one.
@@ -79,8 +81,8 @@ export class Motion {
     const next = new Map<string, Shape>();
     const lines = new Map<string, { from: Curve; since: number }>();
     const targets: [string, Nums][] = [];
-    layers.forEach((layer, i) => {
-      for (const sh of layer) {
+    this.keys = layers.map((layer, i) =>
+      layer.map((sh) => {
         const name = `${i}|${nameOf(sh)}`;
         let key = name;
         let n = 1;
@@ -93,8 +95,9 @@ export class Motion {
         if (o.lines && (sh.kind === "path" || sh.kind === "area") && old?.kind === sh.kind && Number.isFinite(t)) {
           lines.set(key, { from: curveOf(this.lineAt(key, old, { t, reduced: false })), since: t });
         }
-      }
-    });
+        return key;
+      }),
+    );
     this.cats = cats;
     this.marks.set(targets, t);
     for (const mk of this.marks.all()) if (!next.has(mk.key)) next.set(mk.key, this.shapes.get(mk.key)!);
@@ -113,11 +116,20 @@ export class Motion {
   /** The shapes as they are now, in drawing order, with the opacity of each. */
   *drawn(f: Pick<Frame, "t" | "reduced">): Generator<{ shape: Shape; alpha: number }> {
     for (const mk of this.marks.all()) {
-      const sh = this.shapes.get(mk.key)!;
       if (mk.phase === "exit" && !this.leaving) continue;
-      if (sh.kind === "path" || sh.kind === "area") yield { shape: this.lineAt(mk.key, sh, f), alpha: mk.alpha };
-      else yield { shape: mk.v === mk.to && mk.phase !== "exit" ? sh : ({ ...sh, ...mk.v } as Shape), alpha: mk.alpha };
+      yield { shape: this.shapeAt(mk, f), alpha: mk.alpha };
     }
+  }
+
+  /** The shapes of the latest reading as they are drawn now, by layer and position like the layers given to `set`. */
+  layersAt(f: Pick<Frame, "t" | "reduced">): Shape[][] {
+    return this.keys.map((keys) => keys.map((k) => this.shapeAt(this.marks.get(k)!, f)));
+  }
+
+  private shapeAt(mk: Mark<Nums>, f: Pick<Frame, "t" | "reduced">): Shape {
+    const sh = this.shapes.get(mk.key)!;
+    if (sh.kind === "path" || sh.kind === "area") return this.lineAt(mk.key, sh, f);
+    return mk.v === mk.to && mk.phase !== "exit" ? sh : ({ ...sh, ...mk.v } as Shape);
   }
 
   private lineAt(key: string, sh: Line, f: Pick<Frame, "t" | "reduced">): Line {

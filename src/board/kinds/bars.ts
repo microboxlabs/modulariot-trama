@@ -171,7 +171,7 @@ function update(prev: BarsModel | null, r: Reading, s: BarsSpec, t: number): Bar
     }
     return { ...c, values };
   });
-  for (const k of kept) m.colors.slot(k);
+  m.colors.keep(kept);
   m.bars.set(cats.map((c, i) => [c.key, { i, ...Object.fromEntries(kept.map((k) => [field(k), c.values.get(k)!])) }] as const), t);
   m.keys = kept;
   m.cats = cats;

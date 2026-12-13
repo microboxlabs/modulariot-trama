@@ -82,7 +82,7 @@ function update(prev: HistogramModel | null, r: Reading, s: HistogramSpec, t: nu
   const folded = fold(new Map(rows.map((d, i) => [i, new Map([[d.series, 1]])])));
   const keys = [...new Set(folded.kept)];
   const names = new Set(keys);
-  for (const k of keys) m.colors.slot(k);
+  m.colors.keep(keys);
   const binner = bin<{ v: number; series: string }, number>().value((d) => d.v);
   if (s.bins !== "auto") binner.thresholds(Number(s.bins));
   const bins = binner(rows).filter((b) => b.x0 !== undefined && b.x1 !== undefined && b.x1 > b.x0);
