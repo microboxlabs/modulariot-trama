@@ -56,6 +56,12 @@ function curveOf(sh: Line): Curve {
  * category and series, dots and ticks by series and row order, texts by their
  * text; lines and areas move from the height the last reading had at each position.
  */
+interface MotionOptions {
+  leaving: boolean;
+  lines: boolean;
+}
+const ALL: MotionOptions = { leaving: true, lines: true };
+
 export class Motion {
   private readonly marks = new Marks<Nums>({ enter, exit });
   private shapes = new Map<string, Shape>();
@@ -67,7 +73,7 @@ export class Motion {
    * `leaving` false drops the shapes that left at once: on an axis of categories their position now belongs to another one.
    * `lines` false redraws lines and areas without moving them, for when a position no longer means the same category.
    */
-  set(layers: readonly Shape[][], t: number, o: { leaving: boolean; lines: boolean } = { leaving: true, lines: true }) {
+  set(layers: readonly Shape[][], t: number, o: MotionOptions = ALL) {
     this.leaving = o.leaving;
     const cats = new Set<string>();
     const next = new Map<string, Shape>();
