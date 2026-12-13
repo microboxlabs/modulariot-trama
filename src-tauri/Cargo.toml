@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/dashboard-core", "crates/trama-board", "crates/trama-server"]
+members = ["crates/dashboard-core", "crates/trama-board", "crates/trama-prep", "crates/trama-server"]
 
 [package]
 name = "trama"
