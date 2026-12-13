@@ -739,18 +739,17 @@ function fieldsOf(sh: Shape, side: "x" | "y"): readonly string[] {
   }
 }
 
+/** The points of a line or an area, or the vertices of an outline, on a log axis. */
+function logPoints(points: number[][], side: "x" | "y", all: boolean, log: (v: number) => number) {
+  for (const p of points) {
+    if (side === "x") p[0] = log(p[0]);
+    else p.splice(1, all ? p.length - 1 : 1, ...p.slice(1, all ? undefined : 2).map(log));
+  }
+}
+
 function logShape(sh: Shape, side: "x" | "y", log: (v: number) => number) {
-  if (sh.kind === "path" || sh.kind === "area") {
-    for (const p of sh.points as number[][]) {
-      if (side === "x") p[0] = log(p[0]);
-      else p.splice(1, p.length - 1, ...p.slice(1).map(log));
-    }
-    return;
-  }
-  if (sh.kind === "poly") {
-    for (const p of sh.rings.flat()) p[side === "x" ? 0 : 1] = log(p[side === "x" ? 0 : 1]);
-    return;
-  }
+  if (sh.kind === "path" || sh.kind === "area") return logPoints(sh.points as number[][], side, true, log);
+  if (sh.kind === "poly") return logPoints(sh.rings.flat(), side, false, log);
   const values = sh as unknown as Record<string, number | null>;
   for (const k of fieldsOf(sh, side)) {
     const v = values[k];
