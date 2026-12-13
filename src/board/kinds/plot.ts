@@ -2,7 +2,7 @@ import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
 import { withAlpha } from "./color";
-import { cornerNote, farTitle, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
+import { cornerNote, farTitle, fit, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { sig } from "./format";
 import { detail } from "./marks";
 import { updatePlot, type PlotAxis, type PlotModel, type Shape, type TipData } from "./plot.data";
@@ -286,12 +286,14 @@ function tipOf(m: PlotModel, h: Hover): Tip {
   return { title: h.tip.title, lines: h.tip.lines.map((l, i) => ({ ...l, color: i === 0 && h.color !== null ? colorOf(m, h.color) : undefined })) };
 }
 
+const shapesOf = (m: PlotModel) => (m.panels.length ? m.panels.flatMap((p) => p.model.layers) : m.layers);
+
 function blank(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
   const { x, y, w, h } = f.body;
   if (m.missing) missingMessage(ctx, m.missing, x, y, w, h);
   else if (!s.marks.length) message(ctx, "Agrega marcas en el menú del nodo", x, y, w, h);
   else if (m.problem) message(ctx, m.problem, x, y, w, h);
-  else if (!m.layers.some((l) => l.some((sh) => sh.kind !== "rule"))) message(ctx, "Sin datos", x, y, w, h);
+  else if (!shapesOf(m).some((l) => l.some((sh) => sh.kind !== "rule"))) message(ctx, "Sin datos", x, y, w, h);
   else return false;
   return true;
 }
@@ -302,12 +304,11 @@ function drawAround(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, g:
   if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
 
-function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
-  if (blank(ctx, m, s, f)) return false;
+/** One plot inside the body of `f`, from `top` down; true while it is still moving. */
+function drawPanel(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number): boolean {
   const level = detail(f);
   const glidingX = m.x.glide.step(f);
   const glidingY = m.y.glide.step(f);
-  const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
   const moving = m.motion.step(f);
   const layers = m.motion.layersAt(f);
@@ -333,6 +334,60 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   return glidingX || glidingY || moving;
 }
 
+const NAME = 15;
+
+/** The frame of each panel in a grid under `top`, with the pointer only in the one it is over. */
+function cells(m: PlotModel, f: Frame, top: number): Frame[] {
+  const n = m.panels.length;
+  const area = { x: f.body.x, y: top, w: f.body.w, h: f.body.y + f.body.h - top };
+  const rows = Math.ceil(n / Math.max(1, Math.min(n, Math.ceil(Math.sqrt((n * area.w) / (area.h * 1.3))))));
+  const cols = Math.ceil(n / rows);
+  const [w, h] = [area.w / cols, area.h / rows];
+  return m.panels.map((_, i) => {
+    const body = { x: area.x + (i % cols) * w, y: area.y + Math.floor(i / cols) * h, w, h };
+    const over = f.hover && f.hover.x >= body.x && f.hover.x < body.x + w && f.hover.y >= body.y && f.hover.y < body.y + h;
+    return { ...f, body, hover: over ? f.hover : null };
+  });
+}
+
+const panelSpec = (s: PlotSpec): PlotSpec => ({ ...s, xTitle: "", yTitle: "" });
+
+function drawFacets(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame, top: number): boolean {
+  const near = detail(f) !== "far";
+  if (near && m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12, top + 4, f.body.w - 24);
+  if (near && m.notes.length) cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20 } });
+  const under = top + (near && (m.legend.length || m.notes.length) ? 22 : 0);
+  let busy = false;
+  cells(m, f, under).forEach((cell, i) => {
+    if (near) {
+      ctx.font = font(10.5, 600);
+      ctx.fillStyle = THEME.muted;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(fit(ctx, m.panels[i].name, cell.body.w - 20), cell.body.x + 12, cell.body.y + 2);
+    }
+    busy = drawPanel(ctx, m.panels[i].model, panelSpec(s), cell, cell.body.y + (near ? NAME : 0)) || busy;
+  });
+  return busy;
+}
+
+function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame): boolean {
+  if (blank(ctx, m, s, f)) return false;
+  const top = detail(f) === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
+  return m.panels.length ? drawFacets(ctx, m, s, f, top) : drawPanel(ctx, m, s, f, top);
+}
+
+/** What the pointer is on in a plot with panels: the panel's index before the mark's. */
+function hitFacets(m: PlotModel, s: PlotSpec, f: Frame, p: { x: number; y: number }): string | null {
+  const under = f.body.y + (m.legend.length || m.notes.length ? 22 : 0);
+  const frames = cells(m, { ...f, hover: p }, under);
+  const i = frames.findIndex((c) => c.hover);
+  if (i < 0) return null;
+  const sub = m.panels[i].model;
+  const h = hoverOf(sub, sub.motion.layersAt(f), geometry(sub, panelSpec(s), frames[i], frames[i].body.y + NAME), p);
+  return h ? `${i}/${h.layer}:${h.shape}:${h.point}` : null;
+}
+
 const rangeOf = (name: string, a: PlotAxis) => {
   if (!numbers(a)) return "";
   const value = (v: number) => sig(a.type === "log" ? 10 ** v : v);
@@ -354,10 +409,10 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
       { type: "line", x: "mes", y: "meta", series: null },
       { type: "rule", x: null, y: 100, label: "Récord" },
     ];
-    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", sort: "data", ...AXES, ...SCALES } };
+    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", facet: null, sort: "data", ...AXES, ...SCALES } };
   },
   icon: "M2 13.5h12M3.5 13.5v-4h2v4M7 13.5v-6.5h2v6.5M10.5 13.5v-3h2v3M2.5 6.5l3.5-2.5 3 1.5 4.5-3",
-  roles: [],
+  roles: [{ id: "facet", label: "Un panel por cada valor de", type: "text", required: false }],
   options: [
     { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
     ...axesOptions,
@@ -370,7 +425,9 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
   update: updatePlot,
   draw,
   hit(m, s, f, p) {
-    if (m.missing || m.problem || !m.layers.length) return null;
+    if (m.missing || m.problem) return null;
+    if (m.panels.length) return hitFacets(m, s, f, p);
+    if (!m.layers.length) return null;
     const h = hoverOf(m, m.motion.layersAt(f), geometry(m, s, f, f.body.y), p);
     return h ? `${h.layer}:${h.shape}:${h.point}` : null;
   },
@@ -379,6 +436,11 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (!s.marks.length) return `${name}: sin marcas.`;
     if (m.problem) return `${name}: ${m.problem}`;
+    if (m.panels.length) {
+      const [first] = m.panels;
+      const names = m.panels.map((p) => p.name).join(", ");
+      return `${name}: ${m.panels.length} paneles por ${s.facet} (${names}) con los mismos ejes; en «${first.name}»: ${first.model.phrases.join("; ")}${rangeOf("horizontal", first.model.x)}${rangeOf("vertical", first.model.y)}.`;
+    }
     return `${name}: ${m.phrases.join("; ")}${rangeOf("horizontal", m.x)}${rangeOf("vertical", m.y)}.`;
   },
 };

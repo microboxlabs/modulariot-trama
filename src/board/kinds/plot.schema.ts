@@ -44,6 +44,8 @@ export const spec = z.strictObject({
       });
     }),
   label: z.string().max(80).default(""),
+  /** One panel per value of this column, all on the same axes. */
+  facet: column.nullable().default(null),
   sort: z.enum(["data", "value"]).default("data"),
   ...axesShape,
   ...scalesShape,

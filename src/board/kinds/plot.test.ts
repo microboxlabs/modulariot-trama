@@ -23,7 +23,7 @@ const sales = [
 
 describe("plot spec", () => {
   it("fills defaults, refuses unknown fields and is registered", () => {
-    expect(parse({})).toEqual({ marks: [], label: "", sort: "data", ...AXES, ...SCALES });
+    expect(parse({})).toEqual({ marks: [], label: "", facet: null, sort: "data", ...AXES, ...SCALES });
     expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical" });
     expect(plot.schema.safeParse({ marks: [{ type: "bar", x: "a", y: "b", color: "red" }] }).success).toBe(false);
     expect(plot.schema.safeParse({ marks: [{ type: "pie", x: "a", y: "b" }] }).success).toBe(false);
@@ -321,6 +321,31 @@ describe("plot update", () => {
     expect(plot.summary(m, spec)).toContain("velas de c según d (2 períodos, 1 cierran al alza)");
     expect(plot.update(null, reading(rows, ["d", "o", "c", "h"]), spec, 0).missing).toBe("l");
     plot.draw(fakeCtx(), m, spec, frame);
+  });
+
+  it("draws one panel per value of the facet column on the same axes and colours", () => {
+    const rows = [
+      { zona: "norte", mes: "ene", canal: "web", v: 10 },
+      { zona: "norte", mes: "feb", canal: "tienda", v: 20 },
+      { zona: "sur", mes: "feb", canal: "web", v: 80 },
+    ];
+    const spec = sp([{ type: "bar", x: "mes", y: "v", series: "canal" }], { facet: "zona" });
+    const m = plot.update(null, reading(rows), spec, 0);
+    expect(m.panels.map((p) => p.name)).toEqual(["norte", "sur"]);
+    const [norte, sur] = m.panels.map((p) => p.model);
+    expect(norte.x.labels).toEqual(["ene", "feb"]);
+    expect(sur.x.labels).toEqual(["ene", "feb"]);
+    expect(norte.y.glide.thi).toBe(sur.y.glide.thi);
+    expect(norte.y.glide.thi).toBeGreaterThanOrEqual(80);
+    expect(m.legend).toEqual(["web", "tienda"]);
+    expect(norte.legend).toEqual([]);
+    expect(norte.colors).toBe(m.colors);
+    expect(plot.summary(m, spec)).toContain("2 paneles por zona (norte, sur) con los mismos ejes");
+    const again = plot.update(m, reading(rows), spec, 10);
+    expect(again.panels[0].model).toBe(norte);
+    plot.draw(fakeCtx(), m, spec, { ...frame, hover: { x: 100, y: 200 } });
+    expect(plot.update(m, reading(rows), sp([{ type: "bar", x: "mes", y: "v" }]), 20).panels).toEqual([]);
+    expect(plot.update(null, reading(rows), sp([{ type: "bar", x: "mes", y: "v" }], { facet: "pais" }), 0).missing).toBe("pais");
   });
 
   it("says which column is missing and when the marks cannot share an axis", () => {

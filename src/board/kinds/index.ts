@@ -136,7 +136,7 @@ export function mapSpec(from: Record<string, unknown>, toKind: string, reading?:
   if (!to) return parseSpec(toKind, from);
   const keys = new Set(keysOf(to));
   const kept = Object.fromEntries(Object.entries(from).filter(([k, v]) => keys.has(k) && v !== null));
-  const roles = reading ? detectRoles(reading) : {};
+  const roles: Record<string, string | undefined> = reading ? { ...detectRoles(reading) } : {};
   for (const role of to.roles) {
     if (kept[role.id] === undefined && (role.required || role.auto) && roles[role.id]) kept[role.id] = roles[role.id];
   }

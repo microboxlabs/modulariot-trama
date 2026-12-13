@@ -62,7 +62,16 @@ export interface PlotModel {
   /** Why the marks cannot share the axes; nothing is drawn. */
   problem: string | null;
   missing: string | null;
+  /** With a facet column: one plot per value, on shared axes. This model then holds the legend and no shapes. */
+  panels: Panel[];
 }
+
+export interface Panel {
+  name: string;
+  model: PlotModel;
+}
+
+export const MAX_PANELS = 12;
 
 const MAX_CATS = 60;
 const MAX_POINTS = 2000;
@@ -74,7 +83,7 @@ const GAP = (1 - BAND) / 2;
 const axis = (): PlotAxis => ({ type: "linear", glide: new Glide(0, 1), labels: [], zero: false });
 
 export function emptyPlot(over: Partial<PlotModel> = {}): PlotModel {
-  return { x: axis(), y: axis(), layers: [], motion: new Motion(), readAt: -Infinity, colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, ...over };
+  return { x: axis(), y: axis(), layers: [], motion: new Motion(), readAt: -Infinity, colors: new KeyColors(), legend: [], maxSize: 0, notes: [], phrases: [], problem: null, missing: null, panels: [], ...over };
 }
 
 type ColType = "number" | "time" | "text";
@@ -750,39 +759,91 @@ function logAxes(layers: Shape[][], x: Scale, y: Scale) {
 
 const scrolls = (m: PlotModel, x: Scale, y: Scale, t: number) => x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t);
 
-export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
-  const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : columnsOf(m)));
-  const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
+interface Built {
+  m: PlotModel;
+  x: Scale;
+  y: Scale;
+  reach: { x: Reach; y: Reach };
+  kept: boolean;
+}
+
+/** The shapes of `rows` on scales taken from `all`; a model with `missing` or `problem` when they cannot be drawn. */
+function build(prev: PlotModel | null, rows: readonly Row[], all: Reading, s: PlotSpec, t: number): Built | PlotModel {
+  const columns = [s.facet, ...s.marks.flatMap((m) => (m.type === "rule" ? [] : columnsOf(m)))];
+  const missing = columns.find((c): c is string => !!c && !all.columns.includes(c)) ?? null;
   if (missing) return emptyPlot({ missing });
   const uses = s.marks.map(usesOf);
   const xUses = uses.flatMap((u) => u.x);
   const yUses = uses.flatMap((u) => u.y);
-  const xType = declared(axisType(r.rows, xUses), s.xScale);
-  const yType = declared(axisType(r.rows, yUses), s.yScale);
+  const xType = declared(axisType(all.rows, xUses), s.xScale);
+  const yType = declared(axisType(all.rows, yUses), s.yScale);
   if (!xType || !yType) return emptyPlot({ problem: `Las marcas mezclan fechas y números en el eje ${xType ? "vertical" : "horizontal"}.` });
   const order = s.sort === "value";
-  const x = scaleOf(xType, r.rows, xUses.map((u) => u.column), order ? totalsOf(r.rows, s.marks, "x") : null);
-  const y = scaleOf(yType, r.rows, yUses.map((u) => u.column), order ? totalsOf(r.rows, s.marks, "y") : null);
+  const x = scaleOf(xType, all.rows, xUses.map((u) => u.column), order ? totalsOf(all.rows, s.marks, "x") : null);
+  const y = scaleOf(yType, all.rows, yUses.map((u) => u.column), order ? totalsOf(all.rows, s.marks, "y") : null);
   const several = s.marks.filter(coloured).length > 1;
-  const c: Ctx = { rows: r.rows, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
+  const c: Ctx = { rows, x, y, solo: (m) => (several ? valueColumn(m, y.type === "band") : null), notes: [] };
   c.notes.push(...capNotes(x, y));
   const built = s.marks.map((m) => layerOf(c, m));
-  const m = prev && !prev.missing && !prev.problem ? prev : emptyPlot();
+  const kept = !!prev && !prev.missing && !prev.problem && !prev.panels.length;
+  const m = kept ? prev : emptyPlot();
   const before = m.layers;
   m.layers = built.map((b) => b.shapes);
   aboveDots(m.layers);
   m.phrases = built.map((b) => b.phrase);
   m.notes = c.notes;
   m.legend = colourNames(m.layers);
-  m.colors.keep(m.legend);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
   logAxes(m.layers, x, y);
   const reach = reachOf(m.layers);
-  if (m === prev && scrolls(m, x, y, t)) keepTails(m.layers, before, m.x.glide.lo);
-  move(m, m === prev, x, y, t);
-  const since = Number.isFinite(t) ? t - m.readAt : null;
-  aim(m.x, x, reach.x, m === prev, since, { min: s.xMin, max: s.xMax });
-  aim(m.y, y, reach.y, m === prev, since, { min: s.yMin, max: s.yMax });
-  m.readAt = t;
-  return m;
+  if (kept && scrolls(m, x, y, t)) keepTails(m.layers, before, m.x.glide.lo);
+  move(m, kept, x, y, t);
+  return { m, x, y, reach, kept };
+}
+
+/** Points the axes of a built plot at `reach`: its own, or the one its panels share. */
+function settle(b: Built, reach: { x: Reach; y: Reach }, s: PlotSpec, t: number): PlotModel {
+  const since = Number.isFinite(t) ? t - b.m.readAt : null;
+  aim(b.m.x, b.x, reach.x, b.kept, since, { min: s.xMin, max: s.xMax });
+  aim(b.m.y, b.y, reach.y, b.kept, since, { min: s.yMin, max: s.yMax });
+  b.m.readAt = t;
+  return b.m;
+}
+
+const together = (a: Reach, b: Reach): Reach => ({ values: [...a.values, ...b.values], zero: a.zero || b.zero, tight: a.tight || b.tight });
+
+function facets(prev: PlotModel | null, r: Reading, s: PlotSpec, column: string, t: number): PlotModel {
+  const groups = new Map<string, Row[]>();
+  for (const row of r.rows) {
+    const name = keyText(row[column]);
+    groups.set(name, [...(groups.get(name) ?? []), row]);
+  }
+  const names = [...groups.keys()].slice(0, MAX_PANELS);
+  const old = new Map(prev?.panels.map((p) => [p.name, p.model]) ?? []);
+  const built: { name: string; b: Built }[] = [];
+  for (const name of names) {
+    const b = build(old.get(name) ?? null, groups.get(name)!, r, s, t);
+    if (!("m" in b)) return b;
+    built.push({ name, b });
+  }
+  const top = prev?.panels.length ? prev : emptyPlot();
+  const empty: Reach = { values: [], zero: false, tight: false };
+  const reach = built.reduce((a, { b }) => ({ x: together(a.x, b.reach.x), y: together(a.y, b.reach.y) }), { x: empty, y: empty });
+  top.legend = [...new Set(built.flatMap(({ b }) => b.m.legend))];
+  top.colors.keep(top.legend);
+  top.maxSize = Math.max(0, ...built.map(({ b }) => b.m.maxSize));
+  top.notes = groups.size > MAX_PANELS ? [`${MAX_PANELS} de ${num(groups.size)} paneles`] : [];
+  top.panels = built.map(({ name, b }) => {
+    Object.assign(b.m, { colors: top.colors, legend: [], maxSize: top.maxSize });
+    return { name, model: settle(b, reach, s, t) };
+  });
+  return top;
+}
+
+export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
+  if (s.facet && r.columns.includes(s.facet)) return facets(prev, r, s, s.facet, t);
+  const b = build(prev, r.rows, r, s, t);
+  if (!("m" in b)) return b;
+  b.m.colors.keep(b.m.legend);
+  return settle(b, b.reach, s, t);
 }
