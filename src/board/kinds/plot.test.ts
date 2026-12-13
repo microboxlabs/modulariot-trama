@@ -286,6 +286,22 @@ describe("plot draw", () => {
     expect([...hits].some((h) => h?.startsWith("1:0:"))).toBe(true);
   });
 
+  it("finds a moving dot where it is drawn", () => {
+    const dots = sp([{ type: "dot", x: "x", y: "v" }]);
+    const d = plot.update(null, reading([{ x: 1, v: 0 }, { x: 2, v: 100 }]), dots, 0);
+    plot.update(d, reading([{ x: 1, v: 100 }, { x: 2, v: 0 }]), dots, 10);
+    const rowsHit = (t: number) => {
+      const f = { ...frame, t, reduced: false };
+      d.motion.step(f);
+      const ys: number[] = [];
+      for (let y = 40; y < 340; y += 2) for (let x = 0; x < 560; x += 4) if (plot.hit(d, dots, f, { x, y }) === "0:0:0") ys.push(y);
+      return ys.reduce((a, y) => a + y, 0) / ys.length;
+    };
+    const mid = rowsHit(10.375);
+    const end = rowsHit(11);
+    expect(end - mid).toBeLessThan(-60);
+  });
+
   it("asks for marks when it has none", () => {
     const empty = sp([]);
     const out: string[] = [];

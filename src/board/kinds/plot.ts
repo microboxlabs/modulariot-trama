@@ -176,13 +176,13 @@ function targets(m: PlotModel, sh: Shape, g: Geometry): { x: number; y: number; 
 }
 
 /** What the pointer is on: the last mark drawn first; inside a mark, the nearest point. */
-function hoverOf(m: PlotModel, g: Geometry, p: { x: number; y: number } | null): Hover | null {
+function hoverOf(m: PlotModel, layers: Shape[][], g: Geometry, p: { x: number; y: number } | null): Hover | null {
   const { box } = g;
   if (!p || p.x < box.x - 4 || p.x > box.x + box.w + 4 || p.y < box.y - 4 || p.y > box.y + box.h + 4) return null;
-  for (let layer = m.layers.length - 1; layer >= 0; layer--) {
+  for (let layer = layers.length - 1; layer >= 0; layer--) {
     let best: Hover | null = null;
     let bestD = Infinity;
-    m.layers[layer].forEach((sh, shape) => {
+    layers[layer].forEach((sh, shape) => {
       if (sh.kind === "rect") {
         const r = rectOf(sh, g);
         if (bestD > 0 && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
@@ -204,8 +204,7 @@ function hoverOf(m: PlotModel, g: Geometry, p: { x: number; y: number } | null):
   return null;
 }
 
-function drawHover(ctx: CanvasRenderingContext2D, m: PlotModel, h: Hover, g: Geometry, f: Frame) {
-  const sh = m.layers[h.layer][h.shape];
+function drawHover(ctx: CanvasRenderingContext2D, sh: Shape, h: Hover, g: Geometry, f: Frame) {
   ctx.strokeStyle = THEME.ink;
   ctx.lineWidth = 1.5 * f.px;
   if (sh.kind === "rect") {
@@ -245,7 +244,9 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   const glidingY = m.y.glide.step(f);
   const top = level === "far" ? farTitle(ctx, kind.title(s), f) : f.body.y;
   const g = geometry(m, s, f, top);
-  const hover = level === "far" ? null : hoverOf(m, g, f.hover);
+  const moving = m.motion.step(f);
+  const layers = m.motion.layersAt(f);
+  const hover = level === "far" ? null : hoverOf(m, layers, g, f.hover);
   if (level !== "far") {
     drawAxis(ctx, m.y, g.sy, s.yAxis, g, f);
     drawAxis(ctx, m.x, g.sx, s.xAxis, g, f);
@@ -254,14 +255,13 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   ctx.beginPath();
   ctx.rect(g.box.x - 2, g.box.y - 2, g.box.w + 4, g.box.h + 4);
   ctx.clip();
-  const moving = m.motion.step(f);
   const dim = ctx.globalAlpha;
   for (const { shape, alpha } of m.motion.drawn(f)) {
     ctx.globalAlpha = dim * alpha;
     drawShape(ctx, m, shape, g, f);
   }
   ctx.globalAlpha = dim;
-  if (hover) drawHover(ctx, m, hover, g, f);
+  if (hover) drawHover(ctx, layers[hover.layer][hover.shape], hover, g, f);
   ctx.restore();
   if (level !== "far") drawAround(ctx, m, s, g, f, top);
   if (hover && f.hover) tooltip(ctx, tipOf(m, hover), f.hover, f.body);
@@ -301,7 +301,7 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
   draw,
   hit(m, s, f, p) {
     if (m.missing || m.problem || !m.layers.length) return null;
-    const h = hoverOf(m, geometry(m, s, f, f.body.y), p);
+    const h = hoverOf(m, m.motion.layersAt(f), geometry(m, s, f, f.body.y), p);
     return h ? `${h.layer}:${h.shape}:${h.point}` : null;
   },
   summary(m, s) {
