@@ -107,7 +107,10 @@ async fn answers_the_discovery_guide_without_the_app() {
     let error = &unknown.structured_content.unwrap()["error"];
     assert_eq!(error["code"], "invalid_arguments");
     assert!(error["message"].as_str().unwrap().contains("material-flow"));
-    assert_eq!(error["methods"], json!(["material-flow"]));
+    assert_eq!(error["methods"], json!(["material-flow", "financial-flow"]));
+
+    let financial = guide(&client, json!({ "method": "financial-flow" })).await;
+    assert!(text_of(&financial).starts_with("# Method: financial flow"));
 
     let res = client
         .read_resource(ReadResourceRequestParams::new("trama://discovery/material-flow"))

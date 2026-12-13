@@ -19,7 +19,10 @@ pub const REFERENCE_URI: &str = "trama://reference";
 pub const DISCOVERY: &str = include_str!("discovery.md");
 pub const DISCOVERY_URI: &str = "trama://discovery";
 /// Methods of `discovery_guide`, by name; `trama://discovery/<name>` serves each.
-pub const METHODS: &[(&str, &str)] = &[("material-flow", include_str!("methods/material-flow.md"))];
+pub const METHODS: &[(&str, &str)] = &[
+    ("material-flow", include_str!("methods/material-flow.md")),
+    ("financial-flow", include_str!("methods/financial-flow.md")),
+];
 
 /// The conduct text without a method, the method's text with one.
 pub fn discovery(method: Option<&str>) -> Result<&'static str, String> {

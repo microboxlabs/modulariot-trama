@@ -116,3 +116,4 @@ Call `discovery_guide` with `method` set to one of these names.
 | Method | Applies when |
 | --- | --- |
 | `material-flow` | The question is about goods that move between places: stock, warehouse stages, shipments, transport, delivery promise, losses, lead times or logistics cost. |
+| `financial-flow` | The question is about the money that follows goods or services: time to bill and to collect, what is delivered and not billed, amounts against the agreed tariff, margin by lane, client or service, what is owed to carriers and suppliers, or money held in stock. |
