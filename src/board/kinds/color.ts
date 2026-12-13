@@ -25,14 +25,35 @@ export function categorical(i: number): string {
 /** Slots given to keys in the order they first appear, so a colour follows its entity across readings and re-sorts. */
 export class KeyColors {
   private readonly slots = new Map<string, number>();
+  /** Keys of the latest reading; null until `keep` is called, and then every slot stays taken. */
+  private live: Set<string> | null = null;
+
+  /**
+   * The keys of a reading: new ones get a slot, the others give theirs up to later keys.
+   * A key that left keeps its colour until a new key takes its slot.
+   */
+  keep(keys: Iterable<string>): void {
+    this.live = new Set(keys);
+    for (const k of this.live) this.slot(k);
+  }
 
   slot(key: string): number {
     let s = this.slots.get(key);
     if (s === undefined) {
-      s = key === OTHERS ? CATEGORY_SLOTS : this.slots.size;
+      s = key === OTHERS ? CATEGORY_SLOTS : this.free();
       this.slots.set(key, s);
     }
     return s;
+  }
+
+  /** The lowest slot no live key has; a key that left and still had it loses it. */
+  private free(): number {
+    const taken = new Set<number>();
+    for (const [k, s] of this.slots) if (this.live?.has(k) ?? true) taken.add(s);
+    let i = 0;
+    while (taken.has(i)) i++;
+    for (const [k, s] of this.slots) if (s === i) this.slots.delete(k);
+    return i;
   }
 
   color(key: string): string {

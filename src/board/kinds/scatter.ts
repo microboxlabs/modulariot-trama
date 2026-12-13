@@ -117,7 +117,7 @@ function update(prev: ScatterModel | null, r: Reading, s: ScatterSpec, t: number
   const { kept, count } = s.series ? fold(new Map(points.map((p) => [p.key, new Map([[p.series!, 1]])]))) : { kept: [], count: 0 };
   const names = new Set(kept);
   for (const p of points) if (p.series !== null && !names.has(p.series)) p.series = OTHERS;
-  for (const k of kept) m.colors.slot(k);
+  m.colors.keep(kept);
   m.dots.set(points.map((p) => [p.key, { x: p.x, y: p.y, size: p.size }] as const), t);
   m.points = new Map(points.map((p) => [p.key, p]));
   m.keys = [...new Set(kept)];

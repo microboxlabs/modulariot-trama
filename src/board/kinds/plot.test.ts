@@ -218,6 +218,17 @@ describe("plot update", () => {
     expect(ys()).toEqual([10, 20, 30, 40, 50]);
   });
 
+  it("gives the colour of a series that left to the next new one and keeps the others", () => {
+    const spec = sp([{ type: "line", x: "x", y: "v", series: "s" }]);
+    const rows = (names: string[]) => reading(names.map((s, i) => ({ x: i, s, v: i })));
+    const m = plot.update(null, rows(["a", "b"]), spec, 0);
+    const b = m.colors.color("b");
+    plot.update(m, rows(["b"]), spec, 1);
+    plot.update(m, rows(["b", "c"]), spec, 2);
+    expect(m.colors.color("b")).toBe(b);
+    expect(m.colors.slot("c")).toBe(0);
+  });
+
   it("says which column is missing and when the marks cannot share an axis", () => {
     const rows = [{ t: "2026-12-01T10:00:00Z", v: 1 }];
     const missing = sp([{ type: "line", x: "t", y: "nope" }]);

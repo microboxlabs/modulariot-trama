@@ -414,7 +414,7 @@ function toneColumns(m: MapModel, r: Reading, s: MapSpec) {
       tones = new KeyColors();
       m.tones.set(f.column, tones);
     }
-    for (const v of [...new Set(r.rows.map((row) => cellText(row[f.column])))].sort((a, b) => a.localeCompare(b, "es"))) tones.slot(v);
+    tones.keep([...new Set(r.rows.map((row) => cellText(row[f.column])))].sort((a, b) => a.localeCompare(b, "es")));
   }
 }
 

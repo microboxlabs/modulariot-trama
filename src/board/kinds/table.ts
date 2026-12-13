@@ -261,7 +261,7 @@ function update(prev: TableModel | null, r: Reading, s: TableSpec, t: number): T
       tones = new KeyColors();
       m.tones.set(f.column, tones);
     }
-    for (const v of [...new Set(rows.map((row) => cellText(row[f.column])))].sort((a, b) => a.localeCompare(b, "es"))) tones.slot(v);
+    tones.keep([...new Set(rows.map((row) => cellText(row[f.column])))].sort((a, b) => a.localeCompare(b, "es")));
   }
   m.lastChange = lastChange;
   if (!m.userSort) {

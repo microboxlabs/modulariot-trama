@@ -565,7 +565,7 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   m.phrases = built.map((b) => b.phrase);
   m.notes = c.notes;
   m.legend = colourNames(m.layers);
-  for (const k of m.legend) m.colors.slot(k);
+  m.colors.keep(m.legend);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
   const reach = reachOf(m.layers);
   if (m === prev && x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t)) keepTails(m.layers, before, m.x.glide.lo);
