@@ -3,6 +3,7 @@ import { detectRoles, type Reading } from "../../live/data";
 import { kind as bars } from "./bars";
 import { info as beeswarm } from "./beeswarm.info";
 import { kind as donut } from "./donut";
+import { kind as waffle } from "./waffle";
 import { info as graph } from "./graph.info";
 import { info as horizon } from "./horizon.info";
 import { info as map } from "./map.info";
@@ -49,6 +50,7 @@ const SLOTS: Slot[] = [
   eager(scatter),
   eager(histogram),
   eager(donut),
+  eager(waffle),
   eager(plot),
   eager(box),
   eager(candle),

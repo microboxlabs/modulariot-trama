@@ -52,7 +52,9 @@ import { RefreshFloor } from "./planContext";
 import { trialText } from "./planText";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
-import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
+import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PaletteIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
+import { PaletteDialog } from "./PaletteField";
+import { setProjectPalette } from "../board/kinds/color";
 import { Sharing } from "../sharing/session";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { ExportDialog, type ExportScope } from "./ExportDialog";
@@ -211,6 +213,7 @@ export function App() {
       onImportProject={importProject}
       onExportProject={api.exportBundle.bind(api)}
       onRemoveProject={removeProject}
+      onProjectPalette={(id, palette) => void run(api.setPalette(id, palette), state.initialBoard, state.initialNote)}
     />
   );
 }
@@ -233,12 +236,13 @@ interface WorkspaceProps {
   onImportProject: (source?: string) => Promise<void>;
   onExportProject: (project: Project) => Promise<boolean>;
   onRemoveProject: (id: string) => Promise<void>;
+  onProjectPalette: (id: string, palette: string | null) => void;
 }
 
 function EmptyWorkspace({
   projects, desktop, collapsedFolders, setFolderExpanded, onCreateProject, onAddFolder, onImportProject,
   onRevealProject, onExportProject, onRemoveProject, error, onError,
-}: Readonly<Omit<WorkspaceProps, "auth" | "project" | "initialBoard" | "initialNote" | "onOpenProject"> & {
+}: Readonly<Omit<WorkspaceProps, "auth" | "project" | "initialBoard" | "initialNote" | "onOpenProject" | "onProjectPalette"> & {
   error: string | null;
   onError: (message: string) => void;
 }>) {
@@ -309,7 +313,7 @@ function knownApp(value: string | null): AppId | null {
 
 function Workspace({
   auth, project, projects, collapsedFolders, setFolderExpanded, initialBoard, initialNote, created,
-  desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject,
+  desktop: projectsDesktop, onOpenProject, onRevealProject, onCreateProject, onAddFolder, onImportProject, onExportProject, onRemoveProject, onProjectPalette,
 }: Readonly<WorkspaceProps>) {
   const storage = useMemo(() => createStorage(project.id), [project.id]);
   const assets = useMemo(() => createAssets(project.id, isDesktop()), [project.id]);
@@ -1144,6 +1148,12 @@ function Workspace({
     return () => clearInterval(id);
   }, [stats !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [colorsOpen, setColorsOpen] = useState(false);
+  useLayoutEffect(() => {
+    setProjectPalette(project.palette ?? null);
+    viewRef.current?.redraw();
+  }, [project.palette]);
+
   const commitTitle = () => {
     const next = title.trim() || "Sin título";
     setTitle(next);
@@ -1382,6 +1392,11 @@ function Workspace({
               aria-label="Compartir" title="Compartir">
               <ShareIcon />
             </button>
+            {!viewing && (
+              <button className="icon" onClick={() => setColorsOpen(true)} aria-haspopup="dialog" aria-label="Colores" title="Colores">
+                <PaletteIcon />
+              </button>
+            )}
             <button className="icon" onClick={toggleMode} aria-pressed={viewing} aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
               aria-label={viewing ? "Editar" : "Modo vista"} title={viewing ? `Editar (${SHORTCUT_MODE})` : `Modo vista (${SHORTCUT_MODE})`}>
               {viewing ? <PencilIcon /> : <EyeIcon />}
@@ -1648,6 +1663,14 @@ function Workspace({
       {exporting && (
         <ExportDialog start={exporting} view={viewRef.current} folder={project} live={live} onClose={() => setExporting(null)}
           folderBoards={(folder) => ({ list: () => createStorage(folder.id).list(), load: async (id) => migrate(await createStorage(folder.id).load(id)) })} />
+      )}
+      {colorsOpen && doc && (
+        <PaletteDialog board={doc.palette ?? null} project={project.palette ?? null} projectName={project.name}
+          onBoard={(id) => store?.edit((d) => {
+            if (id) d.palette = id;
+            else delete d.palette;
+          })}
+          onProject={(id) => onProjectPalette(project.id, id)} onClose={() => setColorsOpen(false)} />
       )}
       {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
       <UpdatePrompt updater={updater} save={() => flushRef.current()}

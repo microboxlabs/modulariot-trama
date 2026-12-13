@@ -57,6 +57,18 @@ A board is a JSON document:
 - `frames` is reserved; leave it empty.
 - `queries` are held by query nodes; see Live nodes.
 
+## Colours
+
+Series, scales and map layers take their colours from a palette: `trama` (default), `mar`, `tierra`, `bosque`, `atardecer`, `viva`. Each has five series colours for the day and the night theme; one-hue and two-colour scales are built from them.
+
+| Level | Where | Absent or null |
+|---|---|---|
+| View | `palette` in `add_node` / `update_node` of a live node (stored in the node's `spec.palette`) | the board's |
+| Board | `{ "op": "set_palette", "palette": "mar" }` (stored in the document's `palette`) | the project's |
+| Project | the person sets it in the app | `trama` |
+
+State colours (normal, aviso, critico) and the amber of the selection are the same in every palette. Change a palette only when the person asks for other colours.
+
 ## Node kinds
 
 | kind | Fields | Notes |
@@ -149,7 +161,8 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `scatter` | how two numbers relate across many entities: clusters, outliers, a trend | `x`*, `y`* (numbers), `key` (name of each point; latest row per key), `series` (colour), `value` (dot size) | `trend` (least-squares line, default false), axes and scales (see below; the titles default to the column names) | 480 × 360 |
 | `histogram` | how the values of one number column spread: where most fall, the tails, outliers | `value`* (one row per observation), `series` (colour, stacked) | `bins` (`auto`, `10`, `20`, `40`: about that many ranges), `marker` (`median` default, `mean`, `none`: a reference line), `cumulative` (default false; true adds each range to the ones before it), `percent` (default false), axes, count scale and limits (see below) | 480 × 300 |
 | `donut` | what share of a total each category is, in one to three rings; click a group to zoom in (use `bars` to compare many parts or over time) | `category`*, `value`* (summed; rows at or below zero are left out), `parent` (ring inside `category`), `key` (ring outside it) | `shape` (`donut` with the total in the hole, `pie`), `labels` (`around` with a line to each part, `list`, `none`), `figure` (`share`, `value`), `perspective` (`flat`, `tilted`; tilted is for display, its near parts look bigger), `pull` (name of a first-ring part to draw apart) | 420 × 260 |
-| `plot` | a chart no other kind draws: several marks on the same two axes (bars with a target line, a band behind points, a reference rule) | none; the columns go in `marks` | `marks` and `facet` (see Composed plots), `sort` (`data`, `value` biggest first by the first bar mark, `name` by name with numbers in order), axes and scales (see below) | 560 × 340 |
+| `waffle` | one total split into a grid of equal squares, to show how small or large each part is (a few people out of a population, a budget by destination); better than `donut` when a part is under 5 % or the reader should count | `category`*, `value`* (summed; rows at or below zero are left out) | `side` (squares per side, 5 to 50, default 10: the whole is `side` × `side` squares; 50 for parts near 0.1 %), `order` (`value` default biggest first, `data` as the rows come), `colors` (`series` default, `ordinal` when the categories are steps of one scale). Every category gets at least one square; more than five categories fold into "Otros" | 480 × 320 |
+| `plot` | a chart no other kind draws: several marks on the same two axes (bars with a target line, a band behind points, a reference rule) | none; the columns go in `marks` | `marks` and `facet` (see Composed plots), `sort` (`data`, `value` biggest first by the first bar mark, `name` by name with numbers in order), `colors` (`series` default; `ordinal` when the series are steps of one scale such as an agreement scale: they take colours from the cool end to the warm one in the order they come, grey in the middle; use it with `order: data` on the bars), axes and scales (see below) | 560 × 340 |
 | `box` | how the rows of each category spread: median, middle half, ends and outliers; compare groups by more than their average | `category`*, `value`* (one row per observation), `series` (boxes side by side), `facet` | `orientation` (`vertical` default, `horizontal`), axes and scales (see below) | 480 × 320 |
 | `candle` | a price or a balance per period: open, close, high and low, green when it closed higher | `time`* (the period), `open`*, `close`*, `high`*, `low`* (one row per period), `facet` | axes and scales (see below) | 600 × 320 |
 | `arrow` | the change of each row between two moments in two measures at once | `x`*, `y`* (before), `x2`*, `y2`* (after), `name` (text at the tip), `series`, `facet` | axes and scales (see below) | 520 × 340 |

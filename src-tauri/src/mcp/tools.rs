@@ -66,7 +66,7 @@ fn view_schema() -> Value {
         "type": "object",
         "description": "How the node shows its query. Each kind takes its own spec: column roles (column names) plus options; board_reference lists the fields and when to use each kind. Unknown spec fields are refused.",
         "properties": {
-            "kind": { "enum": ["timeseries", "heatmap", "indicator", "ranking", "beeswarm", "stream", "bars", "scatter", "histogram", "donut", "plot", "box", "candle", "arrow", "hexbin", "density", "cells", "horizon", "treemap", "sankey", "graph", "table", "matrix", "map", "timeline"] },
+            "kind": { "enum": ["timeseries", "heatmap", "indicator", "ranking", "beeswarm", "stream", "bars", "scatter", "histogram", "donut", "waffle", "plot", "box", "candle", "arrow", "hexbin", "density", "cells", "horizon", "treemap", "sankey", "graph", "table", "matrix", "map", "timeline"] },
             "spec": { "type": "object" }
         },
         "additionalProperties": false
@@ -174,7 +174,8 @@ fn op_schema() -> Value {
                     "y": num("Top edge in world units."),
                     "w": num("Width, 96 to 4000."),
                     "h": num("Height, 64 to 4000."),
-                    "view": view_schema()
+                    "view": view_schema(),
+                    "palette": { "type": ["string", "null"], "description": "Colour palette of this view: trama, mar, tierra, bosque, atardecer or viva. Omit to take the board's." }
                 },
                 "required": ["op", "kind", "x", "y", "view"],
                 "additionalProperties": false
@@ -207,6 +208,7 @@ fn op_schema() -> Value {
                     "h": num("New height, 64 to 4000."),
                     "text": { "type": "string", "description": "New Markdown text (notes only)." },
                     "view": view_schema(),
+                    "palette": { "type": ["string", "null"], "description": "Live nodes: colour palette of this view (trama, mar, tierra, bosque, atardecer, viva); null takes the board's." },
                     "filter": filter_schema(),
                     "expanded": { "type": "boolean", "description": "Query nodes: open or fold." }
                 },
@@ -304,6 +306,16 @@ fn op_schema() -> Value {
                     "title": { "type": "string", "description": "New title, 1 to 200 characters." }
                 },
                 "required": ["op", "title"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "description": "Set the colour palette of the board's views. A view with its own palette keeps it.",
+                "properties": {
+                    "op": { "const": "set_palette" },
+                    "palette": { "type": ["string", "null"], "description": "trama, mar, tierra, bosque, atardecer or viva; null takes the project's." }
+                },
+                "required": ["op", "palette"],
                 "additionalProperties": false
             }
         ]

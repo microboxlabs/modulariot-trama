@@ -2,7 +2,8 @@ import { failureLines, isTimeout, runText, shownStatus, STATUS_LABEL, type LiveS
 import { ago, type Reading } from "../live/data";
 import { readAtText } from "../sharing/snapshot";
 import { THEME } from "../theme";
-import { ORGANIZATION_SCOPED, type LiveNode, type LiveView } from "./document";
+import { ORGANIZATION_SCOPED, type BoardDoc, type BoardNode, type LiveNode, type LiveView } from "./document";
+import { paletteOf, withPalette, type Palette } from "./kinds/color";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
 import { farTitleH, fit, font, message } from "./kinds/draw";
 import type { Frame, Lod, Underlay } from "./kinds/types";
@@ -35,6 +36,8 @@ export interface LiveEntry {
   changedAt: number;
   /** Level drawn last, for hysteresis. */
   level?: Level;
+  /** The palette the model was built with. */
+  palette?: Palette;
   /** The layer feeds the model last took, and the model they went to. */
   layers?: { feeds: LayerFeed[]; model: unknown };
 }
@@ -58,23 +61,30 @@ function freshEntry(prev: LiveEntry | undefined, n: LiveNode): LiveEntry {
 }
 
 /** `feeds`: a map's inputs after the first, which it draws as layers. */
-export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number, feeds?: LayerFeed[]): LiveEntry {
+export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Reading | undefined, t: number, feeds?: LayerFeed[], palette: Palette = paletteOf()): LiveEntry {
   let e = prev;
   if (e?.view !== n.view || (e.loading && implOf(n.view.kind))) {
     e = freshEntry(prev, n);
     if (e.model && prev?.reading && !reading) reading = prev.reading;
   }
-  if (reading && e.reading !== reading && e.kind && e.spec) {
-    e.model = e.kind.update(e.model, reading, e.spec, t);
-    if (e.reading) e.changedAt = t;
-    e.reading = reading;
+  const recolor = !!e.palette && e.palette !== palette;
+  e.palette = palette;
+  const { kind, spec } = e;
+  const rows = reading ?? e.reading;
+  if (rows && (e.reading !== rows || recolor) && kind && spec) {
+    e.model = withPalette(palette, () => kind.update(e.model, rows, spec, t));
+    if (e.reading && e.reading !== rows) e.changedAt = t;
+    e.reading = rows;
   }
-  if (feeds && e.kind?.layers && e.spec && e.model && (e.layers?.model !== e.model || !sameFeeds(e.layers.feeds, feeds))) {
-    e.kind.layers(e.model, e.spec, feeds);
+  if (feeds && kind?.layers && spec && e.model && (e.layers?.model !== e.model || !sameFeeds(e.layers.feeds, feeds))) {
+    withPalette(palette, () => kind.layers!(e.model, spec, feeds));
     e.layers = { feeds, model: e.model };
   }
   return e;
 }
+
+/** The palette of a view: its own, else the board's, else the project's. */
+export const viewPalette = (doc: BoardDoc, n: BoardNode): Palette => paletteOf(n.spec.palette as string | undefined, doc.palette);
 
 const SEVERITY: Record<LiveStatus, number> = { vivo: 0, cargando: 1, sin_definir: 1, sin_conexion: 2, atrasado: 3, falta_conexion: 4, falta_credencial: 4, error: 4 };
 
@@ -335,7 +345,8 @@ function drawBody(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveStatu
   ctx.clip();
   if (f.underlay?.kind === "tiles") (f.underlay.image ? paintTiles : punch)(ctx, f);
   if (dim) ctx.globalAlpha *= 0.55;
-  const busy = e.kind.draw(ctx, e.model, e.spec, f);
+  const { kind, spec } = e;
+  const busy = withPalette(e.palette ?? paletteOf(), () => kind.draw(ctx, e.model, spec, f));
   ctx.restore();
   return busy;
 }

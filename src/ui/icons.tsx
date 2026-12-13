@@ -242,6 +242,13 @@ export const ShrinkIcon = () => (
   </svg>
 );
 
+export const PaletteIcon = () => (
+  <svg {...line}>
+    <path d="M8 2.5a5.5 5.5 0 1 0 0 11c.9 0 1.3-.6 1.3-1.2 0-.9-.7-1.1-.7-1.9 0-.6.5-1.1 1.2-1.1h1.4a2.3 2.3 0 0 0 2.3-2.3C13.5 4.5 11 2.5 8 2.5Z" />
+    <path d="M5.3 7.8h.01M7 5.3h.01M9.800 5.500h.01" />
+  </svg>
+);
+
 export const ShareIcon = () => (
   <svg {...line}>
     <path d="M8 10V2.5M5 5.2 8 2.3l3 2.9M3.5 8.5v4.5h9V8.5" />

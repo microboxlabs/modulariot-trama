@@ -1182,7 +1182,7 @@ function facets(prev: PlotModel | null, r: Reading, s: PlotSpec, column: string,
   const reach = built.reduce((a, { b }) => ({ x: together(a.x, b.reach.x), y: together(a.y, b.reach.y) }), { x: empty, y: empty });
   top.ramp = null;
   top.legend = [...new Set(built.flatMap(({ b }) => b.m.legend))];
-  top.colors.keep(top.legend);
+  top.colors.keep(top.legend, s.colors === "ordinal");
   top.maxSize = Math.max(0, ...built.map(({ b }) => b.m.maxSize));
   top.notes = groups.size > MAX_PANELS ? [`${MAX_PANELS} de ${num(groups.size)} paneles`] : [];
   top.panels = built.map(({ name, b }) => {
@@ -1199,6 +1199,6 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   if (!("m" in shaped)) return shaped;
   logAxes([shaped.m.layers], shaped.x, shaped.y);
   const b = finish(shaped, t);
-  b.m.colors.keep(b.m.legend);
+  b.m.colors.keep(b.m.legend, s.colors === "ordinal");
   return settle(b, b.reach, s, t);
 }

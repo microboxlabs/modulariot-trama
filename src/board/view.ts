@@ -3,7 +3,8 @@ import { can, keyAction, type BoardAction, type BoardMode } from "./access";
 import { copySelection, instantiate, type Clip } from "./clipboard";
 import { shownStatus, type LiveClient, type QueryState } from "../live/client";
 import { dropUnusedQueries, isLive, isQueryNode, newId, noteNode, OPEN, topZ, VIEW_GAP, type BoardDoc, type BoardEdge, type BoardNode, type BoardQuery, type LiveNode, type LiveView, type Rect } from "./document";
-import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, type LiveEntry } from "./live";
+import { drawLive, frameOf, layoutScale, levelOf, syncEntry, tileBox, viewPalette, type LiveEntry } from "./live";
+import { paletteOf, withPalette } from "./kinds/color";
 import { missingOf, type DataLayer, type LayerFeed } from "./kinds/geo/layer";
 import { kindOf, loadAllKinds, onKindLoaded, parseSpec } from "./kinds";
 import { defaultLayer } from "./kinds/map.info";
@@ -2296,7 +2297,8 @@ export class BoardView {
 
   /** The legend rows of map `id`: its channels and facets, from the rows before the legend's own conditions. */
   legendOf(id: string): LegendRow[] {
-    return legendOf(this.store.get(), id, this.entries.get(id), this.feeds, this.live);
+    const e = this.entries.get(id);
+    return withPalette(e?.palette ?? paletteOf(), () => legendOf(this.store.get(), id, e, this.feeds, this.live));
   }
 
   /** Where a legend row writes and the conditions it reads there. */
@@ -2418,7 +2420,7 @@ export class BoardView {
     const source = sourceOf(doc, n.id);
     const { state, own, fed, dot } = liveInputs(doc, n, this.feeds, this.live, (m, src) => this.layerVisible(m, src));
     const t = now();
-    const entry = syncEntry(this.entries.get(n.id), n, own, t, fed);
+    const entry = syncEntry(this.entries.get(n.id), n, own, t, fed, viewPalette(doc, n));
     this.entries.set(n.id, entry);
     const a = this.anim.get(n.id);
     const hover = this.pointer && a && this.hovered === n.id ? { x: this.pointer.x - a.x.p, y: this.pointer.y - a.y.p } : null;

@@ -24,6 +24,9 @@ pub struct Project {
     pub name: String,
     pub path: PathBuf,
     pub last_opened: u64,
+    /// Colour palette of its boards; absent for the app's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -228,7 +231,7 @@ impl Projects {
                     let name = name.map(str::to_string).unwrap_or_else(|| {
                         path.file_name().map_or_else(|| "Proyecto".into(), |file| file.to_string_lossy().into_owned())
                     });
-                    Project { id: new_id(), name, path, last_opened: 0 }
+                    Project { id: new_id(), name, path, last_opened: 0, palette: None }
                 };
                 let id = project.id.clone();
                 next.projects.push(project);
@@ -259,6 +262,15 @@ impl Projects {
         self.save(&next)?;
         *registry = next;
         Ok(project)
+    }
+
+    pub fn set_palette(&self, id: &str, palette: Option<String>) -> Result<(), String> {
+        let mut registry = self.state.lock().unwrap();
+        let mut next = registry.clone();
+        next.projects.iter_mut().find(|p| p.id == id).ok_or("Proyecto desconocido.")?.palette = palette;
+        self.save(&next)?;
+        *registry = next;
+        Ok(())
     }
 
     pub fn remove(&self, id: &str) -> Result<(), String> {
@@ -375,6 +387,12 @@ pub fn project_add_folder(reg: Reg, path: String) -> Result<ProjectsState, Strin
 #[tauri::command]
 pub fn project_open(reg: Reg, id: String) -> Result<ProjectsState, String> {
     reg.open(&id)?;
+    Ok(state_of(&reg))
+}
+
+#[tauri::command]
+pub fn project_set_palette(reg: Reg, id: String, palette: Option<String>) -> Result<ProjectsState, String> {
+    reg.set_palette(&id, palette)?;
     Ok(state_of(&reg))
 }
 

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { isLive, type BoardDoc, type LiveNode } from "../../board/document";
 import { KINDS, keysOf, kindOf, mapSpec, parseSpec } from "../../board/kinds";
-import { STATE_LABEL, STATES, type Rule, type StateMap } from "../../board/kinds/color";
+import { paletteOf, STATE_LABEL, STATES, type Rule, type StateMap } from "../../board/kinds/color";
 import type { MapDetail } from "../../board/kinds/map.info";
 import type { ColumnFormat, RowAction } from "../../board/kinds/actions";
 import type { OptionDef, RoleDef } from "../../board/kinds/types";
@@ -11,6 +11,7 @@ import type { LiveClient } from "../../live/client";
 import { cellText, profile, type ColumnProfile, type Reading } from "../../live/data";
 import type { MarkSpec } from "../../board/kinds/plot.schema";
 import { Modal } from "../Modal";
+import { PaletteField } from "../PaletteField";
 import { MarksField } from "./MarksField";
 
 interface Props {
@@ -311,6 +312,7 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
   const [kindId, setKindId] = useState(n?.view.kind ?? "timeseries");
   const [values, setValues] = useState<Values>(() => ({ ...n?.view.spec }));
   const [problem, setProblem] = useState("");
+  const [palette, setPalette] = useState<string | null>(typeof n?.spec.palette === "string" ? n.spec.palette : null);
   if (!n) return null;
 
   const kind = kindOf(kindId)!;
@@ -340,7 +342,10 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
     }
     store.edit((d) => {
       const v = d.nodes[n.id];
-      if (v) v.view = { kind: kindId, spec: parsed.spec };
+      if (!v) return;
+      v.view = { kind: kindId, spec: parsed.spec };
+      if (palette) v.spec.palette = palette;
+      else delete v.spec.palette;
     });
     onClose();
   };
@@ -393,6 +398,7 @@ export function ViewDialog({ store, live, nodeId, onClose }: Readonly<Props>) {
             </label>
           )}
         </div>
+        <PaletteField legend="Colores" value={palette} inherit={{ label: "Los de la pizarra", palette: paletteOf(doc.palette) }} onChange={setPalette} />
         {problem && <p className="live-probe bad" role="alert">{problem}</p>}
         <button className="signin" type="submit" disabled={!kind.roles.every((r) => !r.required || values[r.id])}>Guardar</button>
       </form>

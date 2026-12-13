@@ -25,7 +25,7 @@ const sales = [
 
 describe("plot spec", () => {
   it("fills defaults, refuses unknown fields and is registered", () => {
-    expect(parse({})).toEqual({ marks: [], label: "", facet: null, sort: "data", ...AXES, ...SCALES });
+    expect(parse({})).toEqual({ marks: [], label: "", facet: null, sort: "data", colors: "series", ...AXES, ...SCALES });
     expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical", base: null, width: 1, label: "none", order: "value" });
     expect(plot.schema.safeParse({ marks: [{ type: "bar", x: "a", y: "b", color: "red" }] }).success).toBe(false);
     expect(plot.schema.safeParse({ marks: [{ type: "pie", x: "a", y: "b" }] }).success).toBe(false);

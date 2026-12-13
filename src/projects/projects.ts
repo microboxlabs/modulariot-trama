@@ -6,6 +6,8 @@ export interface Project {
   name: string;
   path: string;
   lastOpened: number;
+  /** Colour palette of its boards; absent for the app's. */
+  palette?: string;
 }
 
 export interface ProjectsState {
@@ -23,6 +25,7 @@ export interface ProjectsApi {
   exportBundle(project: Project): Promise<boolean>;
   open(id: string): Promise<ProjectsState>;
   remove(id: string): Promise<ProjectsState>;
+  setPalette(id: string, palette: string | null): Promise<ProjectsState>;
   reveal(id: string, board?: string): Promise<void>;
 }
 
@@ -37,6 +40,7 @@ class DesktopProjects implements ProjectsApi {
   create = (name: string) => invoke<ProjectsState>("project_create", { name });
   open = (id: string) => invoke<ProjectsState>("project_open", { id });
   remove = (id: string) => invoke<ProjectsState>("project_remove", { id });
+  setPalette = (id: string, palette: string | null) => invoke<ProjectsState>("project_set_palette", { id, palette });
   reveal = (id: string, board?: string) => invoke<void>("project_reveal", { id, board });
   async addFolder() {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -66,9 +70,19 @@ class DesktopProjects implements ProjectsApi {
 /** Browser dev build: a single pseudo-project whose boards live in localStorage. */
 const BROWSER: Project = { id: "browser", name: "Pizarras del navegador", path: "localStorage", lastOpened: 0 };
 
+const BROWSER_PALETTE = "trama.palette";
+
 class BrowserProjects implements ProjectsApi {
   readonly desktop = false;
-  state = async () => ({ projects: [BROWSER], current: BROWSER });
+  state = () => {
+    const project = { ...BROWSER, palette: localStorage.getItem(BROWSER_PALETTE) ?? undefined };
+    return Promise.resolve({ projects: [project], current: project });
+  };
+  setPalette = (_: string, palette: string | null) => {
+    if (palette) localStorage.setItem(BROWSER_PALETTE, palette);
+    else localStorage.removeItem(BROWSER_PALETTE);
+    return this.state();
+  };
   create = async () => this.state();
   addFolder = async () => null;
   importBundle = () => Promise.resolve(null);

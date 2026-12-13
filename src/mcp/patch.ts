@@ -23,6 +23,7 @@ import {
   type QueryParameter,
 } from "../board/document";
 import { MIN_H, MIN_W } from "../board/geometry";
+import { PALETTES } from "../board/kinds/color";
 import { keysOf, KINDS, kindOf, mapSpec, parseSpec } from "../board/kinds";
 import { isExpanded, keepOneSource, queryNodeOf, setExpanded } from "../board/query";
 import { FILTER_SIZE, filterSpecOf, filterSpecSchema, type FilterSpec } from "../board/filter";
@@ -44,7 +45,7 @@ export interface Problem {
   message: string;
 }
 
-type NodeFields = Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "view">> & { filter?: FilterSpec };
+type NodeFields = Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "view">> & { filter?: FilterSpec; palette?: string | null };
 
 type Resolved =
   | { op: "add_node"; node: Omit<BoardNode, "z"> }
@@ -55,7 +56,8 @@ type Resolved =
   | { op: "remove_node"; id: string }
   | { op: "add_edge"; edge: BoardEdge }
   | { op: "remove_edge"; id: string }
-  | { op: "set_title"; title: string };
+  | { op: "set_title"; title: string }
+  | { op: "set_palette"; palette: string | null };
 
 export interface Plan {
   steps: Resolved[];
@@ -75,8 +77,8 @@ export interface RefreshFloor {
 const QUERY_FIELDS = ["connectionId", "statement", "path", "rows", "paging", "parameters", "everySeconds", "timeoutSeconds", "title", "paused"];
 
 const FIELDS: Record<string, string[]> = {
-  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "expanded", "filter", ...STYLE_FIELDS],
-  update_node: ["op", "id", "x", "y", "w", "h", "text", "view", "expanded", "filter", ...STYLE_FIELDS],
+  add_node: ["op", "ref", "kind", "x", "y", "w", "h", "text", "queryId", "view", "palette", "expanded", "filter", ...STYLE_FIELDS],
+  update_node: ["op", "id", "x", "y", "w", "h", "text", "view", "palette", "expanded", "filter", ...STYLE_FIELDS],
   add_query: ["op", "ref", "kind", ...QUERY_FIELDS],
   update_query: ["op", "id", ...QUERY_FIELDS],
   remove_query: ["op", "id"],
@@ -84,6 +86,7 @@ const FIELDS: Record<string, string[]> = {
   add_edge: ["op", "ref", "from", "to"],
   remove_edge: ["op", "id"],
   set_title: ["op", "title"],
+  set_palette: ["op", "palette"],
 };
 
 const NODE_KINDS = new Set(["note", "query", "live", "filter"]);
@@ -205,6 +208,8 @@ class Planner {
         return this.addEdge(before);
       case "remove_edge":
         return this.removeEdge();
+      case "set_palette":
+        return this.setPalette();
       default:
         return this.setTitle();
     }
@@ -510,6 +515,7 @@ class Planner {
   }
 
   private nodeOfKind(kind: string): Omit<BoardNode, "id" | "x" | "y" | "z"> | undefined {
+    if (kind !== "live") this.refuse(["palette"], "only live nodes have a palette.");
     if (kind === "filter") {
       this.refuse(["text", "queryId", "view", "expanded", ...STYLE_FIELDS], "a filter node takes rows through an edge from a query or filter node.");
       const spec = this.filter({ conditions: [], text: "" });
@@ -525,7 +531,8 @@ class Planner {
       this.refuse(["text", "queryId", "expanded", "filter", ...STYLE_FIELDS], "a live node shows the query node an edge connects it to.");
       const view = this.view(undefined);
       const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };
-      return view && { kind, w: this.size("w") ?? def.w, h: this.size("h") ?? def.h, spec: {}, view };
+      const palette = this.palette();
+      return view && { kind, w: this.size("w") ?? def.w, h: this.size("h") ?? def.h, spec: palette ? { palette } : {}, view };
     }
     this.refuse(["text", "view", "filter", ...STYLE_FIELDS], "a query node shows its query.");
     const queryId = this.query("queryId");
@@ -551,10 +558,10 @@ class Planner {
     if (this.problems.length > before || !n) return;
     const styled = Object.keys(style).length > 0;
     if (!Object.keys(fields).length && t === undefined && expanded === undefined && !styled) {
-      this.fail("nothing_to_update", "Give at least one of x, y, w, h, text, view, filter, expanded, background, font, size, align.");
+      this.fail("nothing_to_update", "Give at least one of x, y, w, h, text, view, palette, filter, expanded, background, font, size, align.");
       return;
     }
-    const { filter, ...rect } = fields;
+    const { filter, palette: _, ...rect } = fields;
     this.nodes.set(n.id, { ...n, ...rect, ...(filter ? { spec: filter } : {}) });
     this.steps.push({ op: "update_node", id: n.id, fields, text: t, expanded, ...(styled ? { style } : {}) });
   }
@@ -575,8 +582,11 @@ class Planner {
 
   /** Refuses the fields this kind of node does not have, and reads the view of a live node into `fields`. */
   private refuseFieldsOf(n: BoardNode, fields: NodeFields) {
-    if (!isLive(n)) this.refuse(["view"], "only live nodes have a view.");
-    else if (this.raw.view !== undefined) fields.view = this.view(n.view);
+    if (!isLive(n)) this.refuse(["view", "palette"], "only live nodes have a view and a palette.");
+    else {
+      if (this.raw.view !== undefined) fields.view = this.view(n.view);
+      if (this.raw.palette !== undefined) fields.palette = this.palette();
+    }
     if (n.kind !== "filter") this.refuse(["filter"], "only filter nodes have conditions.");
     else if (this.raw.filter !== undefined) fields.filter = this.filter(filterSpecOf(n));
     if (n.kind !== "query") this.refuse(["expanded"], "only query nodes fold.");
@@ -707,6 +717,21 @@ class Planner {
     this.steps.push({ op: "remove_edge", id });
   }
 
+  /** The palette an operation names: an id, null for the one the level above gives, undefined when absent or wrong. */
+  private palette(): string | null | undefined {
+    const v = this.raw.palette;
+    if (v === undefined || v === null) return v;
+    if (typeof v === "string" && PALETTES.some((p) => p.id === v)) return v;
+    this.fail("invalid_palette", `palette must be null or one of: ${PALETTES.map((p) => p.id).join(", ")}.`);
+    return undefined;
+  }
+
+  private setPalette() {
+    const palette = this.palette();
+    if (palette !== undefined) this.steps.push({ op: "set_palette", palette });
+    else if (this.raw.palette === undefined) this.fail("invalid_palette", "set_palette takes palette: an id, or null for the project's.");
+  }
+
   private setTitle() {
     const title = typeof this.raw.title === "string" ? this.raw.title.trim() : "";
     if (!title || title.length > MAX_TITLE) {
@@ -744,8 +769,10 @@ export function planPatch(
 function updateNode(draft: BoardDoc, s: Extract<Resolved, { op: "update_node" }>) {
   const n = draft.nodes[s.id];
   if (s.expanded !== undefined) setExpanded(n, s.expanded);
-  const { filter, ...rect } = s.fields;
+  const { filter, palette, ...rect } = s.fields;
   Object.assign(n, rect);
+  if (palette) n.spec.palette = palette;
+  else if (palette === null) delete n.spec.palette;
   if (filter) n.spec = structuredClone(filter) as unknown as Record<string, unknown>;
   if (s.text !== undefined) n.spec.text = s.text;
   for (const [k, v] of Object.entries(s.style ?? {})) {
@@ -782,6 +809,10 @@ function applyStep(draft: BoardDoc, s: Resolved, nextZ: () => number) {
       break;
     case "set_title":
       draft.title = s.title;
+      break;
+    case "set_palette":
+      if (s.palette) draft.palette = s.palette;
+      else delete draft.palette;
       break;
   }
 }
@@ -838,7 +869,7 @@ function stable(v: unknown): string {
 
 /** Content hash of the parts an agent can see and change; independent of key order and save time. */
 export function revision(doc: BoardDoc): string {
-  const s = stable({ title: doc.title, nodes: doc.nodes, edges: doc.edges, frames: doc.frames, queries: doc.queries });
+  const s = stable({ title: doc.title, nodes: doc.nodes, edges: doc.edges, frames: doc.frames, queries: doc.queries, ...(doc.palette ? { palette: doc.palette } : {}) });
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {
