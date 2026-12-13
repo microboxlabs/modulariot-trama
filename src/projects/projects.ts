@@ -74,11 +74,11 @@ const BROWSER_PALETTE = "trama.palette";
 
 class BrowserProjects implements ProjectsApi {
   readonly desktop = false;
-  state = async () => {
+  state = () => {
     const project = { ...BROWSER, palette: localStorage.getItem(BROWSER_PALETTE) ?? undefined };
-    return { projects: [project], current: project };
+    return Promise.resolve({ projects: [project], current: project });
   };
-  setPalette = async (_: string, palette: string | null) => {
+  setPalette = (_: string, palette: string | null) => {
     if (palette) localStorage.setItem(BROWSER_PALETTE, palette);
     else localStorage.removeItem(BROWSER_PALETTE);
     return this.state();
