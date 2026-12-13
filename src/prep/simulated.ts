@@ -303,7 +303,7 @@ export function simulatedPrepTransport(): PrepTransport {
     },
     async run(project, recipe, options) {
       const b = boardOf(project, recipe);
-      if (b.run?.status === "running") throw Object.assign(new Error(`Board ${recipe.board} is already running.`), { code: "busy" }) satisfies PrepError;
+      if (b.run?.status === "running") throw Object.assign(new Error(`Board ${recipe.board} is already running.`), { code: "busy" });
       for (const id of options.reload ?? []) b.loads.set(id, { ...(b.loads.get(id) ?? { id: "" }), id: nowIso() });
       const current = snapshot(b).nodes;
       const wanted = new Set(options.nodes ?? recipe.nodes.filter((n) => current[n.id].status !== "done").map((n) => n.id));

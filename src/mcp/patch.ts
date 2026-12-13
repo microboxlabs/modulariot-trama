@@ -46,6 +46,7 @@ export interface Problem {
   message: string;
 }
 
+type NewNode = Omit<BoardNode, "id" | "x" | "y" | "z">;
 type NodeFields = Partial<Pick<BoardNode, "x" | "y" | "w" | "h" | "view">> & { filter?: FilterSpec; palette?: string | null; prep?: PrepSpec };
 
 type Resolved =
@@ -546,7 +547,7 @@ class Planner {
     return r.spec;
   }
 
-  private nodeOfKind(kind: string): Omit<BoardNode, "id" | "x" | "y" | "z"> | undefined {
+  private nodeOfKind(kind: string): NewNode | undefined {
     if (kind !== "live") this.refuse(["palette"], "only live nodes have a palette.");
     if (isPrepKind(kind)) return this.newPrepNode(kind);
     this.refuse(["spec"], "only source, step and table nodes take a spec.");
@@ -565,7 +566,7 @@ class Planner {
     return queryId ? { kind, ...size, spec: { expanded }, queryId } : undefined;
   }
 
-  private newPrepNode(kind: PrepKind): Omit<BoardNode, "id" | "x" | "y" | "z"> | undefined {
+  private newPrepNode(kind: PrepKind): NewNode | undefined {
     this.refuse(["text", "queryId", "view", "filter", ...STYLE_FIELDS], `a ${kind} node takes its spec.`);
     if (this.raw.spec === undefined) {
       this.fail("missing_field", `spec is required for a ${kind} node.`);
@@ -578,20 +579,20 @@ class Planner {
     return spec && { kind, ...size, spec: { ...spec, expanded } };
   }
 
-  private newFilterNode(): Omit<BoardNode, "id" | "x" | "y" | "z"> | undefined {
+  private newFilterNode(): NewNode | undefined {
     this.refuse(["text", "queryId", "view", "expanded", ...STYLE_FIELDS], "a filter node takes rows through an edge from a query or filter node.");
     const spec = this.filter({ conditions: [], text: "" });
     return spec && { kind: "filter", w: this.size("w") ?? FILTER_SIZE.w, h: this.size("h") ?? FILTER_SIZE.h, spec };
   }
 
-  private newNoteNode(): Omit<BoardNode, "id" | "x" | "y" | "z"> {
+  private newNoteNode(): NewNode {
     this.refuse(["queryId", "view", "expanded", "filter"], "only for query, live and filter nodes.");
     const t = this.text(true);
     const style = Object.fromEntries(Object.entries(this.style()).filter(([k, v]) => DEFAULT_STYLE[k as keyof NoteStyle] !== v));
     return { kind: "note", w: this.size("w") ?? NOTE_W, h: this.size("h") ?? NOTE_H, spec: { text: t ?? "", ...style } };
   }
 
-  private newLiveNode(): Omit<BoardNode, "id" | "x" | "y" | "z"> | undefined {
+  private newLiveNode(): NewNode | undefined {
     this.refuse(["text", "queryId", "expanded", "filter", ...STYLE_FIELDS], "a live node shows the query node an edge connects it to.");
     const view = this.view(undefined);
     const def = view ? kindOf(view.kind)!.size : { w: NOTE_W, h: NOTE_H };

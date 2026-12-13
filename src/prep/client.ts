@@ -215,7 +215,7 @@ export class PrepClient {
 
   private open(): Recipe {
     const recipe = this.recipe();
-    if (!recipe) throw Object.assign(new Error("The open board has no prep nodes."), { code: "no_recipe" }) satisfies PrepError;
+    if (!recipe) throw Object.assign(new Error("The open board has no prep nodes."), { code: "no_recipe" });
     return recipe;
   }
 
