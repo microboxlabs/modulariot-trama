@@ -532,6 +532,17 @@ function move(m: PlotModel, kept: boolean, x: Scale, y: Scale, t: number) {
   m.motion.set(m.layers, same ? t : -Infinity, { leaving: !bands, lines });
 }
 
+/** Points an axis at the range of a new reading, `since` seconds after the last one; null when it must not move. */
+function aim(a: PlotAxis, scale: Scale, reach: Reach, kept: boolean, since: number | null) {
+  const snap = !kept || a.type !== scale.type || scale.type === "band" || since === null;
+  a.type = scale.type;
+  a.labels = scale.labels;
+  a.zero = reach.zero;
+  const [lo, hi] = domainOf(scale, reach);
+  const advanced = scale.type === "time" && lo > a.glide.tlo && hi > a.glide.thi;
+  a.glide.to(lo, hi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
+}
+
 export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: number): PlotModel {
   const columns = s.marks.flatMap((m) => (m.type === "rule" ? [] : [m.x, "y" in m ? m.y : null, "series" in m ? m.series : null, "size" in m ? m.size : null, "text" in m ? m.text : null]));
   const missing = columns.find((c): c is string => !!c && !r.columns.includes(c)) ?? null;
@@ -562,16 +573,9 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   const reach = reachOf(m.layers);
   if (m === prev && x.type === "time" && m.x.type === "time" && Number.isFinite(t)) keepTails(m.layers, before, m.x.glide.lo);
   move(m, m === prev, x, y, t);
-  for (const [side, scale] of [["x", x], ["y", y]] as const) {
-    const a = m[side];
-    const snap = !prev || m !== prev || a.type !== scale.type || scale.type === "band" || !Number.isFinite(t);
-    a.type = scale.type;
-    a.labels = scale.labels;
-    a.zero = reach[side].zero;
-    const [lo, hi] = domainOf(scale, reach[side]);
-    const advanced = scale.type === "time" && lo > a.glide.tlo && hi > a.glide.thi;
-    a.glide.to(lo, hi, snap, advanced ? Math.min(t - m.readAt, FLOW_MAX_S) : 0);
-  }
+  const since = Number.isFinite(t) ? t - m.readAt : null;
+  aim(m.x, x, reach.x, m === prev, since);
+  aim(m.y, y, reach.y, m === prev, since);
   m.readAt = t;
   return m;
 }
