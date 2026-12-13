@@ -1,6 +1,6 @@
 import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, namesRoom, plotBox, timeAxis, titleRoom, type Box, type Side } from "./axes";
+import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
 import { withAlpha } from "./color";
 import { cornerNote, farTitle, font, haloText, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip } from "./draw";
 import { sig } from "./format";
@@ -39,8 +39,11 @@ function geometry(m: PlotModel, s: PlotSpec, f: Frame, top: number): Geometry {
 
 const colorOf = (m: PlotModel, key: string | null) => (key === null ? THEME.brandInk : m.colors.color(key));
 
+const numbers = (a: PlotAxis) => a.type === "linear" || a.type === "log";
+
 function drawAxis(ctx: CanvasRenderingContext2D, a: PlotAxis, scale: ScaleLinear<number, number>, side: Side, g: Geometry, f: Frame) {
   if (a.type === "linear") linearAxis(ctx, { scale, side, box: g.box, px: f.px, zero: a.zero });
+  else if (a.type === "log") logAxis(ctx, { scale, side, box: g.box, px: f.px });
   else if (a.type === "time") timeAxis(ctx, { scale, side, box: g.box, px: f.px, grid: false });
   else bandAxis(ctx, { labels: a.labels, at: (i) => scale(i + 0.5), step: Math.abs(scale(1) - scale(0)), side, box: g.box, room: namesRoom(a.labels, f.body.w) });
 }
@@ -232,7 +235,7 @@ function blank(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Fram
 }
 
 function drawAround(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, g: Geometry, f: Frame, top: number) {
-  const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: m.x.type === "linear", yNumbers: m.y.type === "linear" });
+  const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: numbers(m.x), yNumbers: numbers(m.y) });
   if (m.legend.length) legend(ctx, m.legend.map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   if (m.notes.length && detail(f) === "near") cornerNote(ctx, m.notes.join(" · "), { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
@@ -267,7 +270,11 @@ function draw(ctx: CanvasRenderingContext2D, m: PlotModel, s: PlotSpec, f: Frame
   return glidingX || glidingY || moving;
 }
 
-const rangeOf = (name: string, a: PlotAxis) => (a.type === "linear" ? `; eje ${name} de ${sig(a.glide.tlo)} a ${sig(a.glide.thi)}` : "");
+const rangeOf = (name: string, a: PlotAxis) => {
+  if (!numbers(a)) return "";
+  const value = (v: number) => sig(a.type === "log" ? 10 ** v : v);
+  return `; eje ${name}${a.type === "log" ? " logarítmico" : ""} de ${value(a.glide.tlo)} a ${value(a.glide.thi)}`;
+};
 
 export const kind: LiveKind<PlotSpec, PlotModel> = {
   id: "plot",
@@ -284,13 +291,14 @@ export const kind: LiveKind<PlotSpec, PlotModel> = {
       { type: "line", x: "mes", y: "meta", series: null },
       { type: "rule", x: null, y: 100, label: "Récord" },
     ];
-    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", sort: "data", ...AXES } };
+    return { reading: sampleReading(rows), spec: { marks, label: "Ventas y meta", sort: "data", ...AXES, ...SCALES } };
   },
   icon: "M2 13.5h12M3.5 13.5v-4h2v4M7 13.5v-6.5h2v6.5M10.5 13.5v-3h2v3M2.5 6.5l3.5-2.5 3 1.5 4.5-3",
   roles: [],
   options: [
     { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Mayor primero" }] },
     ...axesOptions,
+    ...scalesOptions,
   ],
   schema: spec,
   migrate: (raw) => raw,

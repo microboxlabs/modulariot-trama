@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { axesShape } from "./axes";
+import { axesShape, scalesShape } from "./axes";
 
 const column = z.string().min(1);
 const series = column.nullable().default(null);
@@ -42,6 +42,7 @@ export const spec = z.strictObject({
   label: z.string().max(80).default(""),
   sort: z.enum(["data", "value"]).default("data"),
   ...axesShape,
+  ...scalesShape,
 });
 
 export type PlotSpec = z.output<typeof spec>;

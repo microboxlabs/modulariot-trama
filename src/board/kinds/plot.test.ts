@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../live/data";
 import { kindOf } from ".";
-import { AXES } from "./axes";
+import { AXES, SCALES } from "./axes";
 import { fakeCtx } from "./fakectx";
 import { kind as plot } from "./plot";
 import type { Shape } from "./plot.data";
@@ -23,7 +23,7 @@ const sales = [
 
 describe("plot spec", () => {
   it("fills defaults, refuses unknown fields and is registered", () => {
-    expect(parse({})).toEqual({ marks: [], label: "", sort: "data", ...AXES });
+    expect(parse({})).toEqual({ marks: [], label: "", sort: "data", ...AXES, ...SCALES });
     expect(parse({ marks: [{ type: "bar", x: "a", y: "b" }] }).marks[0]).toEqual({ type: "bar", x: "a", y: "b", series: null, stack: true, orientation: "vertical" });
     expect(plot.schema.safeParse({ marks: [{ type: "bar", x: "a", y: "b", color: "red" }] }).success).toBe(false);
     expect(plot.schema.safeParse({ marks: [{ type: "pie", x: "a", y: "b" }] }).success).toBe(false);
@@ -216,6 +216,35 @@ describe("plot update", () => {
     for (let i = 0; i < 10; i++) m.x.glide.step({ dt: 1, reduced: false });
     plot.update(m, at(30), spec, 30);
     expect(ys()).toEqual([10, 20, 30, 40, 50]);
+  });
+
+  it("puts an axis of numbers on a log scale: values by their power of ten, zero and less at the power under the smallest", () => {
+    const rows = [{ x: 1, v: 100 }, { x: 2, v: 1000 }, { x: 3, v: 0 }];
+    const dots = plot.update(null, reading(rows), sp([{ type: "dot", x: "x", y: "v" }], { yScale: "log" }), 0);
+    expect(dots.y.type).toBe("log");
+    expect(dots.layers[0].map((sh) => sh.kind === "dot" && sh.y)).toEqual([2, 3]);
+    const bars = plot.update(null, reading([{ c: "a", v: 100 }, { c: "b", v: 5000 }]), sp([{ type: "bar", x: "c", y: "v" }], { yScale: "log" }), 0);
+    expect(rects(bars.layers[0]).map((sh) => sh.kind === "rect" && [sh.v0, sh.v1])).toEqual([[1, 2], [1, Math.log10(5000)]]);
+    expect(bars.y.glide.tlo).toBe(1);
+    expect(plot.summary(bars, sp([{ type: "bar", x: "c", y: "v" }], { yScale: "log" }))).toContain("eje vertical logarítmico de 10 a");
+    const text = plot.update(null, reading(rows), sp([{ type: "dot", x: "x", y: "v" }], { xScale: "log" }), 0);
+    expect(text.x.type).toBe("log");
+    const ctx = fakeCtx();
+    const seen: string[] = [];
+    ctx.fillText = (t: string) => void seen.push(t);
+    plot.draw(ctx, bars, sp([{ type: "bar", x: "c", y: "v" }], { yScale: "log" }), frame);
+    expect(seen).toEqual(expect.arrayContaining(["100", "1.000"]));
+  });
+
+  it("takes the declared limits of an axis of numbers in place of its own ends", () => {
+    const rows = [{ x: 1, v: 10 }, { x: 2, v: 30 }];
+    const marks = [{ type: "dot", x: "x", y: "v" }];
+    const m = plot.update(null, reading(rows), sp(marks, { yMin: 0, yMax: 100, xMax: 5 }), 0);
+    expect([m.y.glide.tlo, m.y.glide.thi, m.x.glide.thi]).toEqual([0, 100, 5]);
+    const log = plot.update(null, reading(rows), sp(marks, { yScale: "log", yMin: 1, yMax: 1000 }), 0);
+    expect([log.y.glide.tlo, log.y.glide.thi]).toEqual([0, 3]);
+    const cats = plot.update(null, reading([{ c: "a", v: 1 }]), sp([{ type: "bar", x: "c", y: "v" }], { xMin: 3 }), 0);
+    expect(cats.x.glide.tlo).toBe(0);
   });
 
   it("says which column is missing and when the marks cannot share an axis", () => {

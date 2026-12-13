@@ -9,7 +9,7 @@ import { MARK_LABEL, type MarkOf, type MarkSpec, type PlotSpec } from "./plot.sc
 import { decimalsIn, keyText } from "./rows";
 import { fold } from "./stream";
 
-export type AxisType = "band" | "time" | "linear";
+export type AxisType = "band" | "time" | "linear" | "log";
 
 export interface PlotAxis {
   type: AxisType;
@@ -110,6 +110,8 @@ function axisType(rows: readonly Row[], uses: Use[]): AxisType | null {
   return "linear";
 }
 
+const declared = (type: AxisType | null, scale: "linear" | "log"): AxisType | null => (type === "linear" && scale === "log" ? "log" : type);
+
 /** Key of a cell on a band axis: the epoch ms of a date, so dates sort and get short names; else its text. */
 const bandKey = (v: unknown) => {
   const t = toTime(v);
@@ -161,11 +163,17 @@ function bandScale(rows: readonly Row[], columns: string[], order: Map<string, n
   };
 }
 
+const positive = (v: unknown) => {
+  const n = toNumber(v);
+  return n !== null && n > 0 ? n : null;
+};
+
 function scaleOf(type: AxisType, rows: readonly Row[], columns: string[], order: Map<string, number> | null): Scale {
   if (type === "band") return bandScale(rows, columns, order);
   if (type === "time") return { type, pos: toTime, text: (v) => dateTime(new Date(toTime(v) ?? 0)), labels: [], count: 0 };
   const decimals = columns.reduce((a, c) => Math.max(a, decimalsIn(rows, c)), 0);
-  return { type, pos: toNumber, text: (v) => num(toNumber(v) ?? 0, decimals), labels: [], count: 0 };
+  const pos = type === "log" ? positive : toNumber;
+  return { type, pos, text: (v) => num(toNumber(v) ?? 0, decimals), labels: [], count: 0 };
 }
 
 /** Totals of the first bar mark per category of its band axis, to order the categories by. */
@@ -456,6 +464,50 @@ function reachOf(layers: Shape[][]): { x: Reach; y: Reach } {
   return { x, y };
 }
 
+/** Limits the spec declares for an axis, in the values of its column. */
+interface Limits {
+  min: number | null;
+  max: number | null;
+}
+
+/** Moves the coordinates of `side` to log10; what is zero or less goes to the power of ten under the smallest value. */
+function toLog(layers: Shape[][], side: "x" | "y") {
+  const least = min(reachOf(layers)[side].values.filter((v) => v > 0));
+  const floor = least === undefined ? 0 : Math.ceil(Math.log10(least)) - 1;
+  const log = (v: number) => (v > 0 ? Math.log10(v) : floor);
+  for (const sh of layers.flat()) logShape(sh, side, log);
+}
+
+function logShape(sh: Shape, side: "x" | "y", log: (v: number) => number) {
+  switch (sh.kind) {
+    case "rect":
+      if (sh.horizontal === (side === "x")) Object.assign(sh, { v0: log(sh.v0), v1: log(sh.v1) });
+      else Object.assign(sh, { a0: log(sh.a0), a1: log(sh.a1) });
+      return;
+    case "path":
+    case "area":
+      for (const p of sh.points as number[][]) {
+        if (side === "x") p[0] = log(p[0]);
+        else p.splice(1, p.length - 1, ...p.slice(1).map(log));
+      }
+      return;
+    case "rule":
+      if (sh[side] !== null) sh[side] = log(sh[side]);
+      return;
+    default:
+      sh[side] = log(sh[side]);
+  }
+}
+
+/** The range of an axis of numbers with the declared limits in place of its own ends; a maximum under the minimum is left out. */
+function limited(type: AxisType, [lo, hi]: [number, number], l: Limits): [number, number] {
+  if (type !== "linear" && type !== "log") return [lo, hi];
+  const unit = (v: number | null) => (v === null || type === "linear" ? v : positive(v) && Math.log10(v));
+  const from = unit(l.min) ?? lo;
+  const to = unit(l.max) ?? hi;
+  return to > from ? [from, to] : [from, Math.max(hi, from + 1)];
+}
+
 function domainOf(scale: Scale, reach: Reach): [number, number] {
   if (scale.type === "band") return [0, Math.max(1, scale.labels.length)];
   if (!reach.values.length) return [0, 1];
@@ -466,6 +518,10 @@ function domainOf(scale: Scale, reach: Reach): [number, number] {
     hi = Math.max(hi, v);
   }
   if (scale.type === "time") return hi > lo ? [lo, hi] : [lo - 60_000, hi + 60_000];
+  if (scale.type === "log") {
+    const pad = (hi - lo || 1) * 0.06;
+    return [reach.zero ? lo : lo - pad, hi + pad];
+  }
   if (reach.zero) {
     const span = Math.max(hi, 0) - Math.min(lo, 0) || 1;
     return [lo < 0 ? lo - span * 0.08 : 0, hi > 0 ? hi + span * 0.08 : 0];
@@ -533,12 +589,12 @@ function move(m: PlotModel, kept: boolean, x: Scale, y: Scale, t: number) {
 }
 
 /** Points an axis at the range of a new reading, `since` seconds after the last one; null when it must not move. */
-function aim(a: PlotAxis, scale: Scale, reach: Reach, kept: boolean, since: number | null) {
+function aim(a: PlotAxis, scale: Scale, reach: Reach, kept: boolean, since: number | null, limits: Limits) {
   const snap = !kept || a.type !== scale.type || scale.type === "band" || since === null;
   a.type = scale.type;
   a.labels = scale.labels;
-  a.zero = reach.zero;
-  const [lo, hi] = domainOf(scale, reach);
+  a.zero = reach.zero && scale.type === "linear";
+  const [lo, hi] = limited(scale.type, domainOf(scale, reach), limits);
   const advanced = scale.type === "time" && lo > a.glide.tlo && hi > a.glide.thi;
   a.glide.to(lo, hi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
 }
@@ -550,8 +606,8 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   const uses = s.marks.map(usesOf);
   const xUses = uses.flatMap((u) => (u.x ? [u.x] : []));
   const yUses = uses.flatMap((u) => (u.y ? [u.y] : []));
-  const xType = axisType(r.rows, xUses);
-  const yType = axisType(r.rows, yUses);
+  const xType = declared(axisType(r.rows, xUses), s.xScale);
+  const yType = declared(axisType(r.rows, yUses), s.yScale);
   if (!xType || !yType) return emptyPlot({ problem: `Las marcas mezclan fechas y números en el eje ${xType ? "vertical" : "horizontal"}.` });
   const order = s.sort === "value";
   const x = scaleOf(xType, r.rows, xUses.map((u) => u.column), order ? totalsOf(r.rows, s.marks, "x") : null);
@@ -570,12 +626,14 @@ export function updatePlot(prev: PlotModel | null, r: Reading, s: PlotSpec, t: n
   m.legend = colourNames(m.layers);
   for (const k of m.legend) m.colors.slot(k);
   m.maxSize = m.layers.flat().reduce((a, sh) => (sh.kind === "dot" ? Math.max(a, sh.size) : a), 0);
+  if (x.type === "log") toLog(m.layers, "x");
+  if (y.type === "log") toLog(m.layers, "y");
   const reach = reachOf(m.layers);
   if (m === prev && x.type === "time" && m.x.type === "time" && y.type !== "band" && Number.isFinite(t)) keepTails(m.layers, before, m.x.glide.lo);
   move(m, m === prev, x, y, t);
   const since = Number.isFinite(t) ? t - m.readAt : null;
-  aim(m.x, x, reach.x, m === prev, since);
-  aim(m.y, y, reach.y, m === prev, since);
+  aim(m.x, x, reach.x, m === prev, since, { min: s.xMin, max: s.xMax });
+  aim(m.y, y, reach.y, m === prev, since, { min: s.yMin, max: s.yMax });
   m.readAt = t;
   return m;
 }
