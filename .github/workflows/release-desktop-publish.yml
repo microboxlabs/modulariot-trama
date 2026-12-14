@@ -65,3 +65,67 @@ jobs:
         run: |
           echo "::error::TRAMA_UPDATES_TARGET=$TARGET is not supported. See RELEASING.md, section Update hosting."
           exit 1
+
+  # After the draft is published by hand: close TRAMA-X.Y.Z and open TRAMA-X.Y.(Z+1).
+  # Independent of TRAMA_UPDATES_TARGET, and safe to run again.
+  milestones:
+    name: Close the released milestone and open the next one
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'desktop-v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Close TRAMA-X.Y.Z and create TRAMA-X.Y.(Z+1)
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^desktop-v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Tag $TAG is not desktop-vX.Y.Z"
+            exit 1
+          fi
+          major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+          released="TRAMA-$major.$minor.$patch"
+          next="TRAMA-$major.$minor.$((patch + 1))"
+          repo="repos/$GITHUB_REPOSITORY"
+
+          milestones="$(gh api --paginate --slurp "$repo/milestones?state=all&per_page=100" | jq -c 'add // []')"
+          find_ms() { jq -c --arg t "$1" '[.[] | select(.title == $t)] | first // empty' <<<"$milestones"; }
+
+          # The next milestone first, so open issues of the released one have somewhere to go.
+          next_ms="$(find_ms "$next")"
+          if [[ -z "$next_ms" ]]; then
+            next_ms="$(gh api -X POST "$repo/milestones" -f title="$next" -f state=open)"
+            echo "Created milestone $next"
+          else
+            echo "Milestone $next already exists ($(jq -r .state <<<"$next_ms"))"
+          fi
+          next_number="$(jq -r .number <<<"$next_ms")"
+          next_state="$(jq -r .state <<<"$next_ms")"
+
+          ms="$(find_ms "$released")"
+          if [[ -z "$ms" ]]; then
+            echo "Milestone $released does not exist; nothing to close"
+            exit 0
+          fi
+          number="$(jq -r .number <<<"$ms")"
+
+          open_issues="$(gh api --paginate "$repo/issues?milestone=$number&state=open&per_page=100" --jq '.[] | select(.pull_request == null) | .number')"
+          if [[ -n "$open_issues" ]]; then
+            if [[ "$next_state" == "open" ]]; then
+              for n in $open_issues; do
+                gh api -X PATCH "$repo/issues/$n" -F milestone="$next_number" >/dev/null
+                echo "Moved open issue #$n from $released to $next"
+              done
+            else
+              echo "::warning::$released has open issues ($(echo $open_issues | tr '\n' ' ')) but $next is closed; not moved"
+            fi
+          fi
+
+          if [[ "$(jq -r .state <<<"$ms")" == "open" ]]; then
+            gh api -X PATCH "$repo/milestones/$number" -f state=closed >/dev/null
+            echo "Closed milestone $released"
+          else
+            echo "Milestone $released is already closed"
+          fi
