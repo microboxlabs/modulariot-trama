@@ -88,7 +88,7 @@ function drawPrep(kind: PrepKind, ctx: CanvasRenderingContext2D, scale: number) 
 }
 
 const prepEntry = (kind: PrepKind, label: string, description: string, keywords: string): PaletteEntry => ({
-  id: `prep-${kind}`, label, description, category: "Preparación de datos", keywords, view: false, size: PREP_SIZE[kind], prep: kind, draw: (ctx, scale) => drawPrep(kind, ctx, scale),
+  id: `prep-${kind}`, label, description, category: "Datos", keywords, view: false, size: PREP_SIZE[kind], prep: kind, draw: (ctx, scale) => drawPrep(kind, ctx, scale),
 });
 
 const FILTER_SAMPLE: FilterSpec = { conditions: [{ op: "contains", column: "unidad", value: "C-2", label: "Unidad" }, { op: "state", states: ["critico", "aviso"] }], text: "" };
@@ -196,12 +196,12 @@ const TEMPLATES: PaletteEntry[] = platformConfigured() && mapKind
 
 export const PALETTE: PaletteEntry[] = [
   ...TEMPLATES,
-  { id: QUERY_ID, label: "Consulta", description: "Una consulta sola, sin vista", category: "Consulta", keywords: "sql query consulta datos", view: false, size: { w: 280, h: 56 }, draw: drawQuery },
-  { id: FILTER_ID, label: "Filtro", description: "Deja pasar a las vistas solo las filas que cumplen sus condiciones", category: "Consulta", keywords: "filtro filtrar buscar patente condición", view: false, size: FILTER_SIZE, fill: drawFilter, advance: () => filterStep++ },
-  ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, fill: (ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }) => drawKind(k, ctx, area, t), advance: (t: number) => advanceKind(k, t) })),
-  prepEntry("source", "Fuente", "Un archivo o una consulta que entra a la preparación", "fuente archivo excel csv hoja preparación datos"),
+  { id: QUERY_ID, label: "Consulta", description: "Lee una conexión en vivo, en cada refresco", category: "Datos", keywords: "sql query consulta datos", view: false, size: { w: 280, h: 56 }, draw: drawQuery },
+  prepEntry("source", "Fuente", "Un archivo o una consulta que se carga para prepararla", "fuente archivo excel csv hoja preparación datos"),
   prepEntry("step", "Paso", "Limpia, une, agrupa o calcula las filas que recibe", "paso limpiar unir agrupar calcular preparación"),
   prepEntry("table", "Tabla", "El resultado de la preparación, que las pizarras leen", "tabla resultado publicar preparación"),
+  { id: FILTER_ID, label: "Filtro", description: "Deja pasar a las vistas solo las filas que cumplen sus condiciones", category: "Datos", keywords: "filtro filtrar buscar patente condición", view: false, size: FILTER_SIZE, fill: drawFilter, advance: () => filterStep++ },
+  ...KINDS.map((k) => ({ id: k.id, label: k.label, description: k.description, category: k.category, keywords: `${k.id} ${k.category}`, view: true, size: k.size, fill: (ctx: CanvasRenderingContext2D, area: { w: number; h: number }, t?: { t: number; dt: number }) => drawKind(k, ctx, area, t), advance: (t: number) => advanceKind(k, t) })),
   { id: NOTE_ID, label: "Nota", description: "Texto libre en una tarjeta", category: "Texto", keywords: "nota texto note", view: false, size: { w: 220, h: 140 }, draw: drawNote },
 ];
 
