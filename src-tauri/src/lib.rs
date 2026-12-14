@@ -69,7 +69,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(drag) = event {
-                attachments::on_drag_drop(window.app_handle(), drag, window.scale_factor().unwrap_or(1.0));
+                // Only WebView2 reports physical pixels; WKWebView and WebKitGTK report CSS pixels.
+                let scale = if cfg!(target_os = "windows") { window.scale_factor().unwrap_or(1.0) } else { 1.0 };
+                attachments::on_drag_drop(window.app_handle(), drag, scale);
             }
         })
         .invoke_handler(tauri::generate_handler![
