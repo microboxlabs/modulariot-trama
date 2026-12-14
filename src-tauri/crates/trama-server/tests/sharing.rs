@@ -1472,6 +1472,7 @@ async fn id_tokens_of_every_configured_client_are_accepted() {
     let running = server_with(&dir, false, |c| {
         c.oidc_audience = vec![AUDIENCE.into(), " visor-web ".into()];
         c.viewer_client_id = Some("visor-web".into());
+        c.viewer_connections = vec!["Google:google-oauth2".into(), " GitHub : github ".into(), "sin-etiqueta".into(), "Otro:a b".into()];
     })
     .await;
     let c = Client::new(&running);
@@ -1485,7 +1486,13 @@ async fn id_tokens_of_every_configured_client_are_accepted() {
         assert_eq!(c.get("/api/me", Some(&token(json!({ "aud": aud.clone() })))).await.0, want, "{aud}");
     }
     let (_, info) = c.get("/api/info", None).await;
-    assert_eq!(info["login"], json!({ "issuer": iss.url, "clientId": "visor-web", "scope": "openid profile email" }));
+    assert_eq!(
+        info["login"],
+        json!({
+            "issuer": iss.url, "clientId": "visor-web", "scope": "openid profile email",
+            "connections": [{ "label": "Google", "connection": "google-oauth2" }, { "label": "GitHub", "connection": "github" }],
+        })
+    );
     running.stop().await;
 
     let strict = server_with(&dir, false, |c| {

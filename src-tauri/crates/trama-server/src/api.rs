@@ -261,10 +261,25 @@ pub async fn health() -> Json<Value> {
     Json(json!({ "status": "ok" }))
 }
 
+/// `Label:connection` pairs as the viewer reads them; a pair without a label or with an odd connection name is left out.
+fn connections(pairs: &[String]) -> Vec<Value> {
+    pairs
+        .iter()
+        .filter_map(|pair| pair.rsplit_once(':'))
+        .map(|(label, connection)| (label.trim(), connection.trim()))
+        .filter(|(label, connection)| {
+            !label.is_empty() && !connection.is_empty() && connection.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
+        .map(|(label, connection)| json!({ "label": label, "connection": connection }))
+        .collect()
+}
+
 pub async fn info(State(app): S) -> Json<Value> {
     let c = &app.config;
     let login = match (&c.oidc_issuer, &c.viewer_client_id) {
-        (Some(issuer), Some(client_id)) if app.dev.is_none() => json!({ "issuer": issuer, "clientId": client_id, "scope": c.viewer_scope }),
+        (Some(issuer), Some(client_id)) if app.dev.is_none() => {
+            json!({ "issuer": issuer, "clientId": client_id, "scope": c.viewer_scope, "connections": connections(&c.viewer_connections) })
+        }
         _ => Value::Null,
     };
     Json(json!({

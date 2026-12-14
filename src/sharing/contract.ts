@@ -131,6 +131,8 @@ export interface LoginConfig {
   issuer: string;
   clientId: string;
   scope: string;
+  /** Sign-in providers, one button each. Empty: the issuer's own sign-in page. */
+  connections?: { label: string; connection: string }[];
 }
 
 export interface Info {

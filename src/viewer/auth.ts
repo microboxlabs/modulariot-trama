@@ -83,7 +83,7 @@ async function server(login: LoginConfig): Promise<oauth.AuthorizationServer> {
 }
 
 /** The authorization request URL: code flow, S256 challenge, state, nonce; `prompt=none` when silent. */
-export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorization_endpoint">, login: LoginConfig, redirectUri: string, p: { challenge: string; state: string; nonce: string; silent: boolean }): URL {
+export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorization_endpoint">, login: LoginConfig, redirectUri: string, p: { challenge: string; state: string; nonce: string; silent: boolean; connection?: string }): URL {
   if (!as.authorization_endpoint) throw new Error("El proveedor de identidad no publica su dirección de inicio de sesión.");
   const url = new URL(as.authorization_endpoint);
   url.searchParams.set("client_id", login.clientId);
@@ -94,17 +94,19 @@ export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorizat
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("state", p.state);
   url.searchParams.set("nonce", p.nonce);
+  url.searchParams.set("ui_locales", "es");
+  if (p.connection) url.searchParams.set("connection", p.connection);
   if (p.silent) url.searchParams.set("prompt", "none");
   return url;
 }
 
-export async function beginLogin(login: LoginConfig, returnTo: string, { silent = false } = {}) {
+export async function beginLogin(login: LoginConfig, returnTo: string, { silent = false, connection }: { silent?: boolean; connection?: string } = {}) {
   const oauth = await lib();
   const as = await server(login);
   const verifier = oauth.generateRandomCodeVerifier();
   const state = oauth.generateRandomState();
   const nonce = oauth.generateRandomNonce();
-  const url = authorizationUrl(as, login, location.origin + CALLBACK_PATH, { challenge: await oauth.calculatePKCECodeChallenge(verifier), state, nonce, silent });
+  const url = authorizationUrl(as, login, location.origin + CALLBACK_PATH, { challenge: await oauth.calculatePKCECodeChallenge(verifier), state, nonce, silent, connection });
   write(PENDING, JSON.stringify({ verifier, state, nonce, returnTo, silent } satisfies Pending));
   if (silent) write(SILENT_AT, String(Date.now()));
   else write(SIGNED_OUT, null);
