@@ -60,17 +60,17 @@ function drawQuery(ctx: CanvasRenderingContext2D, scale: number) {
 
 const PREP_SAMPLES: Record<PrepKind, { spec: PrepSpec; state: NodeState; inputs: number }> = {
   source: {
-    spec: { name: "viajes", title: "Viajes del mes", origin: { type: "file", sheet: "Viajes" } },
-    state: { status: "done", quality: "complete", rowsOut: 9243, load: { id: "l", file: "viajes.xlsx" }, columns: [1, 0.97, 1, 1, 0.99, 1, 0.96, 1, 0.88, 1, 0.41, 1].map((complete, i) => ({ name: `c${i}`, type: "text" as const, complete })) },
+    spec: { name: "muestra", title: "Dataset de muestra", origin: { type: "file", sheet: "Datos" } },
+    state: { status: "done", quality: "complete", rowsOut: 9243, load: { id: "l", file: "muestra.xlsx" }, columns: [1, 0.97, 1, 1, 0.99, 1, 0.96, 1, 0.88, 1, 0.41, 1].map((complete, i) => ({ name: `c${i}`, type: "text" as const, complete })) },
     inputs: 0,
   },
   step: {
-    spec: { name: "viajes_unidos", title: "Unir viajes con recepciones", technique: "join", says: "A cada viaje le agrega la recepción del mismo camión en las 12 horas siguientes.", language: "sql", code: "" },
+    spec: { name: "muestra_unida", title: "Unir muestra con referencia", technique: "join", says: "A cada fila de la muestra le agrega la fila de la referencia con la misma clave.", language: "sql", code: "" },
     state: { status: "done", rowsOut: 8931, checks: [{ ok: true, failing: 0 }, { ok: true, failing: 0 }] },
     inputs: 2,
   },
   table: {
-    spec: { name: "viajes_con_retorno", description: "Un viaje por fila, con su recepción y las horas que pasaron hasta ella." },
+    spec: { name: "tabla_muestra", description: "Una fila por registro de la muestra, con los datos de la referencia." },
     state: { status: "done", quality: "complete", rowsOut: 8931, columns: Array.from({ length: 14 }, (_, i) => ({ name: `c${i}`, type: "text" as const, complete: 1 })) },
     inputs: 1,
   },
