@@ -17,12 +17,16 @@ export type UpdateState =
   | { status: "checking"; manual: boolean }
   | { status: "current"; manual: boolean }
   | { status: "available"; update: PendingUpdate }
+  | { status: "download" }
   | { status: "installing"; update: PendingUpdate; received: number; total: number | null }
   | { status: "error"; manual: boolean; message: string };
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The updater plugin's error when a newer version exists and the manifest has no file for this system. */
+const noInstaller = (error: unknown) => message(error).includes("in the response `platforms` object");
 
 export class Updater {
   private state: UpdateState = { status: "idle" };
@@ -45,7 +49,7 @@ export class Updater {
     return !!this.backend;
   }
 
-  /** A start-up check stays silent unless an update exists; a manual one always answers. */
+  /** A start-up check stays silent unless a newer version exists; a manual one always answers. */
   async check(manual: boolean) {
     if (!this.backend || this.state.status === "checking" || this.state.status === "installing") return;
     this.set({ status: "checking", manual });
@@ -54,7 +58,8 @@ export class Updater {
       if (update) this.set({ status: "available", update });
       else this.set(manual ? { status: "current", manual } : { status: "idle" });
     } catch (e) {
-      this.set(manual ? { status: "error", manual, message: message(e) } : { status: "idle" });
+      if (noInstaller(e)) this.set({ status: "download" });
+      else this.set(manual ? { status: "error", manual, message: message(e) } : { status: "idle" });
     }
   }
 
