@@ -91,7 +91,10 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
 
           milestones="$(gh api --paginate --slurp "$repo/milestones?state=all&per_page=100" | jq -c 'add // []')"
-          find_ms() { jq -c --arg t "$1" '[.[] | select(.title == $t)] | first // empty' <<<"$milestones"; }
+          find_ms() {
+            local title="$1"
+            jq -c --arg t "$title" '[.[] | select(.title == $t)] | first // empty' <<<"$milestones"
+          }
 
           # The next milestone first, so open issues of the released one have somewhere to go.
           next_ms="$(find_ms "$next")"
