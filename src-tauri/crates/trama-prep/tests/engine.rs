@@ -203,6 +203,10 @@ async fn csv_tsv_json_and_parquet_load_typed() {
     assert_eq!(page.rows[0]["name"], "José");
     let page = load_and_read(&prep, &p, &latin, json!({ "type": "file" })).await;
     assert_eq!(page.rows[0]["name"], "José", "latin-1 is detected");
+    let cp1252 = p.join("trabajo/cp1252.csv");
+    std::fs::write(&cp1252, b"name,n\nO\x92Brien \x8aibenik,1\n").unwrap();
+    let page = load_and_read(&prep, &p, &cp1252, json!({ "type": "file" })).await;
+    assert_eq!(page.rows[0]["name"], "O\u{2019}Brien \u{160}ibenik", "Windows-1252 bytes the engine's latin-1 rejects");
     let profile = prep.file_profile(&p, &latin, &Default::default()).await.unwrap();
     assert_eq!((profile.encoding.as_deref(), profile.delimiter.as_deref()), (Some("latin-1"), Some(",")));
     let profile = prep.file_profile(&p, &semi, &Default::default()).await.unwrap();

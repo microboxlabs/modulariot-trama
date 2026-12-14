@@ -65,6 +65,9 @@ struct Reading {
     delimiter: Option<String>,
 }
 
+/// The UTF-8 copy of a Latin-1 text file, written next to the load.
+const TEXT_COPY: &str = "texto.csv";
+
 /// Prepares the engine relation of a file; Excel sheets are converted into `scratch`.
 async fn reading(engine: &Engine, datos: &Path, file: &Path, options: &FileOptions, scratch: &Path, cancel: &Cancel) -> Result<Reading> {
     let format = files::format_of(file)?;
@@ -89,6 +92,17 @@ async fn reading(engine: &Engine, datos: &Path, file: &Path, options: &FileOptio
             if options.encoding.is_none() {
                 options.encoding = Some(files::detect_encoding(file)?.to_string());
             }
+            let encoding = options.encoding.clone();
+            let (file, read_files) = if files::encoding(&options)?.as_deref() == Some("latin-1") {
+                let target = scratch.join(TEXT_COPY);
+                let (f, t) = (file.to_path_buf(), target.clone());
+                tokio::task::spawn_blocking(move || files::latin1_to_utf8(&f, &t)).await.map_err(|e| Error::new("io", format!("Converting the file stopped: {e}")))??;
+                options.encoding = Some("utf-8".into());
+                (target, vec![])
+            } else {
+                (file.to_path_buf(), read_files)
+            };
+            let file = file.as_path();
             if options.delimiter.is_none() && format == Format::Tsv {
                 options.delimiter = Some("\t".into());
             }
@@ -103,7 +117,7 @@ async fn reading(engine: &Engine, datos: &Path, file: &Path, options: &FileOptio
             let out = engine.run(datos, script, cancel, DEFAULT_TIMEOUT).await.map_err(|e| file_error(e, &name))?;
             let header = out.first().and_then(|r| r.first()).ok_or_else(|| Error::new("empty_file", format!("File {name} has no row {} to read names from", skip + 1)))?;
             let names = files::unique_names(&header.values().map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>());
-            Ok(Reading { relation: files::relation(file, format, &options, &names)?, read_files, sheets: None, header_row: skip + 1, sheet: None, encoding: options.encoding, delimiter: options.delimiter })
+            Ok(Reading { relation: files::relation(file, format, &options, &names)?, read_files, sheets: None, header_row: skip + 1, sheet: None, encoding, delimiter: options.delimiter })
         }
         Format::Json | Format::Parquet => {
             let rel = files::relation(file, format, options, &[])?;
@@ -278,6 +292,7 @@ pub async fn load_file(engine: &Engine, layout: &Layout, board: &str, node: &str
         let target = staging.join("datos.parquet");
         let (rows, columns) = write_parquet(engine, &layout.datos, &read.relation, vec![], &target, cancel, DEFAULT_TIMEOUT).await.map_err(|e| file_error(e, &name))?;
         let _ = tokio::fs::remove_file(staging.join("hoja.ndjson")).await;
+        let _ = tokio::fs::remove_file(staging.join(TEXT_COPY)).await;
         Ok::<_, Error>((rows, columns, read))
     }
     .await;

@@ -112,6 +112,29 @@ pub fn detect_encoding(path: &Path) -> Result<&'static str> {
     }
 }
 
+/// Writes `path`, read as Windows-1252 (a superset of Latin-1), to `target` as UTF-8.
+/// The engine's `latin-1` reader rejects the bytes 0x80–0x9F that Windows-1252 uses
+/// for characters such as ’, Š and €.
+pub fn latin1_to_utf8(path: &Path, target: &Path) -> Result<()> {
+    let read_err = |e| Error::io(&format!("File {} cannot be read", file_name(path)), e);
+    let write_err = |e| Error::io("The converted copy of the file cannot be written", e);
+    let mut input = std::fs::File::open(path).map_err(read_err)?;
+    let mut out = BufWriter::new(std::fs::File::create(target).map_err(write_err)?);
+    let mut decoder = encoding_rs::WINDOWS_1252.new_decoder_without_bom_handling();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut text = String::with_capacity(buf.len() * 2);
+    loop {
+        let n = input.read(&mut buf).map_err(read_err)?;
+        text.clear();
+        let (_, _, _) = decoder.decode_to_string(&buf[..n], &mut text, n == 0);
+        out.write_all(text.as_bytes()).map_err(write_err)?;
+        if n == 0 {
+            break;
+        }
+    }
+    out.flush().map_err(write_err)
+}
+
 /// Rows above the header: `headerRow` counts from 1, as a spreadsheet shows it.
 pub fn skip_rows(options: &FileOptions) -> Result<u32> {
     match options.header_row {
@@ -121,7 +144,7 @@ pub fn skip_rows(options: &FileOptions) -> Result<u32> {
     }
 }
 
-fn encoding(options: &FileOptions) -> Result<Option<String>> {
+pub(crate) fn encoding(options: &FileOptions) -> Result<Option<String>> {
     let Some(enc) = &options.encoding else { return Ok(None) };
     let e = enc.trim().to_ascii_lowercase().replace('_', "-");
     let e = match e.as_str() {

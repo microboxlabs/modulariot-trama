@@ -6901,6 +6901,7 @@ version = "0.1.0"
 dependencies = [
  "calamine",
  "chrono",
+ "encoding_rs",
  "flate2",
  "futures-util",
  "reqwest 0.12.28",
