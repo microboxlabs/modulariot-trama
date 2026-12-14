@@ -161,7 +161,7 @@ Open issues are left out. The script lists them, the left-out issues, and merged
    | Linux (Ubuntu 22.04 or later, GNOME or KDE) | Install the `.deb` or run the AppImage. Sign in, open a board, connect an AI app |
 
    The workflow already checks on Windows and Linux that the installed app stays up for 20 s and that `trama mcp` answers. The Linux job keeps a screenshot in the `smoke-linux` artifact.
-9. Publish the draft release. If `TRAMA_UPDATES_TARGET` is set, **Publish desktop update** copies the files to the update location and installed apps see the version on their next check. Publishing the draft is the only step that reaches users.
+9. Publish the draft release. If `TRAMA_UPDATES_TARGET` is set, **Publish desktop update** copies the files to the update location and installed apps see the version on their next check. Publishing the draft is the only step that reaches users. Publishing also closes the milestone `TRAMA-X.Y.Z`. It does not create the next milestone or move open issues; do that by hand.
 10. Check the run's last line: `ok: …/downloads/latest.json is X.Y.Z`. Open `https://trama.modulariot.com/downloads/Trama-latest.dmg`; it downloads the new DMG.
 
 ## Unsigned release

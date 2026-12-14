@@ -65,3 +65,35 @@ jobs:
         run: |
           echo "::error::TRAMA_UPDATES_TARGET=$TARGET is not supported. See RELEASING.md, section Update hosting."
           exit 1
+
+  milestone:
+    name: Close the released milestone
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'desktop-v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Close TRAMA-X.Y.Z
+        run: |
+          set -euo pipefail
+          released="TRAMA-${TAG#desktop-v}"
+          repo="repos/$GITHUB_REPOSITORY"
+          ms="$(gh api --paginate --slurp "$repo/milestones?state=all&per_page=100" \
+            | jq -c --arg t "$released" '[add // [] | .[] | select(.title == $t)] | first // empty')"
+          if [[ -z "$ms" ]]; then
+            echo "Milestone $released does not exist; nothing to close"
+            exit 0
+          fi
+          open_issues="$(jq -r .open_issues <<<"$ms")"
+          if [[ "$open_issues" != 0 ]]; then
+            echo "::warning::$released has $open_issues open issues; they stay in the closed milestone"
+          fi
+          if [[ "$(jq -r .state <<<"$ms")" == "open" ]]; then
+            gh api -X PATCH "$repo/milestones/$(jq -r .number <<<"$ms")" -f state=closed >/dev/null
+            echo "Closed milestone $released"
+          else
+            echo "Milestone $released is already closed"
+          fi
