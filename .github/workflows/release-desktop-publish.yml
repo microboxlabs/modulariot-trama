@@ -165,7 +165,7 @@ jobs:
         run: |
           set -euo pipefail
           since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run deploy-trama.yml -R "$DEPLOY_REPO" \
+          gh workflow run deploy-trama.yml -R "$DEPLOY_REPO" --ref trunk \
             -f target_environment="$ENVIRONMENT" -f image_tag="$VERSION" -f dry_run=false
           title="Deploy Trama $VERSION to $ENVIRONMENT"
           for _ in $(seq 1 30); do
