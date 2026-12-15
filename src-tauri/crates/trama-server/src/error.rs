@@ -33,6 +33,7 @@ pub const CODES: &[(&str, u16)] = &[
     ("internal", 500),
     ("lookup_failed", 502),
     ("directory_unavailable", 503),
+    ("newsletter_unavailable", 503),
 ];
 
 #[derive(Debug)]

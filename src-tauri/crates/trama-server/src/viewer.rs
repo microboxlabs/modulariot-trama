@@ -74,8 +74,9 @@ async fn index(app: &App, mapbox: bool) -> Response {
 pub async fn home(State(app): S, method: Method, headers: HeaderMap) -> Response {
     if let Some(dir) = &app.config.site_dir {
         if let Ok(html) = tokio::fs::read(dir.join("index.html")).await {
+            let html = if app.blog.as_ref().is_some_and(|b| b.available_now()) { show_blog_links(html) } else { html };
             let mut res = page(&app, html, false);
-            web_stats::page_view(&app, &method, &headers, Page::Home, &mut res);
+            web_stats::page_view(&app, &method, &headers, Page::Home, None, &mut res);
             return res;
         }
     }
@@ -130,9 +131,19 @@ pub async fn file(State(app): S, req: Request) -> Response {
     if let Some((p, method, headers)) = site_page {
         // Without it a browser may reuse the page from its cache, and the view is not counted.
         res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-        web_stats::page_view(&app, &method, &headers, p, &mut res);
+        web_stats::page_view(&app, &method, &headers, p, None, &mut res);
     }
     res
+}
+
+/// The site marks its blog links `data-blog hidden`; the homepage shows them while the blog has a release.
+const HIDDEN_BLOG_LINK: &str = "data-blog hidden";
+
+fn show_blog_links(html: Vec<u8>) -> Vec<u8> {
+    match String::from_utf8(html) {
+        Ok(text) => text.replace(HIDDEN_BLOG_LINK, "data-blog").into_bytes(),
+        Err(e) => e.into_bytes(),
+    }
 }
 
 /// The relative path of `path` when every segment is a plain, visible file name.

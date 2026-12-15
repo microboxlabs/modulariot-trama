@@ -154,6 +154,18 @@ CREATE TABLE IF NOT EXISTS beta_requests (
   confirmed_at TEXT,
   attempts     INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS newsletter_subscriptions (
+  email        TEXT PRIMARY KEY,
+  token_hash   TEXT UNIQUE,
+  expires_at   TEXT,
+  requested_at TEXT NOT NULL,
+  last_sent_at TEXT NOT NULL,
+  window_start TEXT NOT NULL,
+  sends        INTEGER NOT NULL,
+  origin       TEXT,
+  article      TEXT,
+  confirmed_at TEXT
+);
 CREATE TABLE IF NOT EXISTS telemetry_events (
   id           INTEGER PRIMARY KEY,
   received_at  TEXT NOT NULL,
@@ -180,6 +192,34 @@ pub struct BetaRequest {
     pub notified_at: Option<String>,
     pub confirmed_at: Option<String>,
     pub attempts: i64,
+}
+
+pub struct NewsletterRequest<'a> {
+    pub email: &'a str,
+    pub token_hash: &'a str,
+    pub expires_at: &'a str,
+    pub now: &'a str,
+    pub origin: Option<&'a str>,
+    pub article: Option<&'a str>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum NewsletterOutcome {
+    /// First request of the address: mail the token.
+    New,
+    /// A pending address asked again: mail the new token.
+    Again,
+    /// Confirmed, or mailed too recently or too often: nothing to send.
+    Skip,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewsletterRow {
+    pub email: String,
+    pub expires_at: Option<String>,
+    pub confirmed_at: Option<String>,
+    pub origin: Option<String>,
+    pub article: Option<String>,
 }
 
 const BETA_COLUMNS: &str = "email, name, company, use, created_at, notified_at, confirmed_at, attempts";
@@ -736,6 +776,66 @@ impl Db {
             params![email, notified, confirmed, failed, at],
         )?;
         Ok(())
+    }
+
+    /// Records a request to subscribe `r.email`. Answers whether to mail the new token, which then
+    /// replaces the previous one: never for a confirmed address, nor within `cooldown_since`, nor past
+    /// `max_sends` mails since `window_since`.
+    pub fn newsletter_request(&self, r: &NewsletterRequest<'_>, cooldown_since: &str, window_since: &str, max_sends: i64) -> rusqlite::Result<NewsletterOutcome> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(Option<String>, String, String, i64)> = tx
+            .query_row("SELECT confirmed_at, last_sent_at, window_start, sends FROM newsletter_subscriptions WHERE email = ?1", [r.email], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .optional()?;
+        let outcome = match row {
+            None => {
+                tx.execute(
+                    "INSERT INTO newsletter_subscriptions (email, token_hash, expires_at, requested_at, last_sent_at, window_start, sends, origin, article) VALUES (?1, ?2, ?3, ?4, ?4, ?4, 1, ?5, ?6)",
+                    params![r.email, r.token_hash, r.expires_at, r.now, r.origin, r.article],
+                )?;
+                NewsletterOutcome::New
+            }
+            Some((Some(_), ..)) => NewsletterOutcome::Skip,
+            Some((None, last, _, _)) if last.as_str() > cooldown_since => NewsletterOutcome::Skip,
+            Some((None, _, window, sends)) => {
+                let (window, sends) = if window.as_str() > window_since { (window, sends) } else { (r.now.to_string(), 0) };
+                if sends >= max_sends {
+                    NewsletterOutcome::Skip
+                } else {
+                    tx.execute(
+                        "UPDATE newsletter_subscriptions SET token_hash = ?2, expires_at = ?3, last_sent_at = ?4, window_start = ?5, sends = ?6 WHERE email = ?1",
+                        params![r.email, r.token_hash, r.expires_at, r.now, window, sends + 1],
+                    )?;
+                    NewsletterOutcome::Again
+                }
+            }
+        };
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn newsletter_by_token(&self, token_hash: &str) -> rusqlite::Result<Option<NewsletterRow>> {
+        self.db()
+            .query_row("SELECT email, expires_at, confirmed_at, origin, article FROM newsletter_subscriptions WHERE token_hash = ?1", [token_hash], |row| {
+                Ok(NewsletterRow { email: row.get(0)?, expires_at: row.get(1)?, confirmed_at: row.get(2)?, origin: row.get(3)?, article: row.get(4)? })
+            })
+            .optional()
+    }
+
+    /// Marks the address confirmed; false when another request confirmed it first.
+    pub fn newsletter_confirmed(&self, email: &str, at: &str) -> rusqlite::Result<bool> {
+        Ok(self.db().execute("UPDATE newsletter_subscriptions SET confirmed_at = ?2 WHERE email = ?1 AND confirmed_at IS NULL", params![email, at])? == 1)
+    }
+
+    pub fn newsletter_row(&self, email: &str) -> rusqlite::Result<Option<(Option<String>, i64)>> {
+        self.db().query_row("SELECT confirmed_at, sends FROM newsletter_subscriptions WHERE email = ?1", [email], |row| Ok((row.get(0)?, row.get(1)?))).optional()
+    }
+
+    /// Deletes requests never confirmed whose link expired before `before`.
+    pub fn newsletter_forget(&self, before: &str) -> rusqlite::Result<usize> {
+        self.db().execute("DELETE FROM newsletter_subscriptions WHERE confirmed_at IS NULL AND expires_at < ?1", [before])
     }
 
     pub fn add_telemetry(&self, from: &TelemetrySource, rows: &[TelemetryRow]) -> rusqlite::Result<()> {

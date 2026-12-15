@@ -9,7 +9,7 @@ name = "trama-server"
 path = "src/main.rs"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "tower-log"] }
+axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio", "tower-log"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.6", features = ["derive", "env"] }

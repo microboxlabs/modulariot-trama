@@ -1,0 +1,448 @@
+//! The static blog under `/blog/`, read from `TRAMA_BLOG_DIR`: `current.txt` holds the id of the
+//! active folder in `releases/`, and only that folder is served. See SHARING.md, Blog.
+//!
+//! The folder may be a network mount. File access is async and bounded by `IO_TIMEOUT`; the active
+//! release is cached and refreshed in the background, and a failed refresh keeps the last good one.
+
+use crate::api::S;
+use crate::viewer::{bundle_path, unknown_path};
+use crate::web_stats::{self, Page};
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+
+pub const PREFIX: &str = "/blog/";
+
+/// Hugo pages and Pagefind's search, which runs WebAssembly and reads its index from the blog.
+const PAGE_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const FILE_POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
+/// A worker runs under its own response's policy: Pagefind's fetches the index and compiles WebAssembly.
+const WORKER: &str = "pagefind/pagefind-worker.js";
+const WORKER_POLICY: &str = "default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'";
+
+fn policy(rel: &str) -> &'static str {
+    if rel.ends_with(".html") {
+        PAGE_POLICY
+    } else if rel == WORKER {
+        WORKER_POLICY
+    } else {
+        FILE_POLICY
+    }
+}
+
+/// First path segments under `/blog/` that are lists or tools, never articles.
+const NOT_ARTICLES: [&str; 9] = ["archive", "tags", "categories", "authors", "series", "page", "search", "pagefind", "newsletter"];
+const MAX_SLUG: usize = 80;
+const MAX_ARTICLES: usize = 10_000;
+const IO_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The release id in `current.txt`: 64 lowercase hex characters, with at most one final line break.
+pub fn release_id(text: &str) -> Option<&str> {
+    let id = text.strip_suffix('\n').map_or(text, |t| t.strip_suffix('\r').unwrap_or(t));
+    (id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some(id)
+}
+
+/// An article slug: lowercase ASCII letters, digits and hyphens, up to 80, not a list or tool folder.
+pub fn article_slug(s: &str) -> bool {
+    let plain = !s.is_empty() && s.len() <= MAX_SLUG && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    plain && !s.starts_with('-') && !NOT_ARTICLES.contains(&s)
+}
+
+#[derive(Clone, Debug)]
+pub struct Release {
+    pub id: String,
+    dir: PathBuf,
+    /// Top-level folders named as article slugs.
+    articles: Arc<HashSet<String>>,
+}
+
+/// What a refresh learned from `current.txt`.
+enum Read {
+    /// The file is gone: the blog is off.
+    Off,
+    /// The same release as before.
+    Same,
+    New(Release),
+    /// A network error, a timeout or an invalid file: keep the last good release.
+    Keep,
+}
+
+pub enum Lookup {
+    Found {
+        path: PathBuf,
+        release: String,
+    },
+    Missing,
+    /// The mount did not answer in time.
+    Unavailable,
+}
+
+pub struct Blog {
+    root: PathBuf,
+    refresh: Duration,
+    state: Mutex<(Option<Instant>, Option<Release>)>,
+    refreshing: AtomicBool,
+}
+
+impl Blog {
+    pub fn new(root: PathBuf, refresh: Duration) -> Arc<Self> {
+        Arc::new(Self { root, refresh, state: Mutex::new((None, None)), refreshing: AtomicBool::new(false) })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Option<Release>)> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The cached release, without touching the mount.
+    pub fn cached(&self) -> Option<Release> {
+        self.state().1.clone()
+    }
+
+    fn stale(&self) -> bool {
+        self.state().0.is_none_or(|at| at.elapsed() >= self.refresh)
+    }
+
+    /// Whether the cached release has an index page. Never waits for the mount; starts a refresh when the cache is old.
+    pub fn available_now(self: &Arc<Self>) -> bool {
+        self.refresh_in_background();
+        self.cached().is_some()
+    }
+
+    pub fn refresh_in_background(self: &Arc<Self>) {
+        if self.stale() && !self.refreshing.swap(true, Ordering::AcqRel) {
+            let blog = self.clone();
+            tokio::spawn(async move {
+                blog.refresh().await;
+                blog.refreshing.store(false, Ordering::Release);
+            });
+        }
+    }
+
+    /// The active release. A stale cache answers at once and refreshes in the background; only the first call waits.
+    pub async fn release(self: &Arc<Self>) -> Option<Release> {
+        let (checked, release) = self.state().clone();
+        if checked.is_some() {
+            self.refresh_in_background();
+            return release;
+        }
+        self.refresh().await;
+        self.cached()
+    }
+
+    /// Reads `current.txt` and, for a new release, lists it. Never holds the lock during I/O.
+    pub async fn refresh(&self) {
+        let known = self.cached().map(|r| r.id);
+        let read = tokio::time::timeout(IO_TIMEOUT, self.read(known.as_deref())).await.unwrap_or_else(|_| {
+            tracing::warn!("blog: the mount did not answer in time; keeping the last release");
+            Read::Keep
+        });
+        let mut state = self.state();
+        state.0 = Some(Instant::now());
+        match read {
+            Read::Off => state.1 = None,
+            Read::New(r) => {
+                tracing::info!(release = %r.id, articles = r.articles.len(), "blog: serving a new release");
+                state.1 = Some(r);
+            }
+            Read::Same | Read::Keep => {}
+        }
+    }
+
+    async fn read(&self, known: Option<&str>) -> Read {
+        let text = match tokio::fs::read_to_string(self.root.join("current.txt")).await {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if known.is_some() {
+                    tracing::warn!("blog: current.txt was removed; /blog/ is off");
+                }
+                return Read::Off;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "blog: current.txt not readable; keeping the last release");
+                return Read::Keep;
+            }
+        };
+        let Some(id) = release_id(&text) else {
+            tracing::warn!("blog: current.txt does not hold a release id; keeping the last release");
+            return Read::Keep;
+        };
+        if known == Some(id) {
+            return Read::Same;
+        }
+        let dir = match tokio::fs::canonicalize(self.root.join("releases").join(id)).await {
+            Ok(d) if tokio::fs::metadata(&d).await.is_ok_and(|m| m.is_dir()) => d,
+            _ => {
+                tracing::warn!(release = id, "blog: the release folder is missing; keeping the last release");
+                return Read::Keep;
+            }
+        };
+        if !tokio::fs::metadata(dir.join("index.html")).await.is_ok_and(|m| m.is_file()) {
+            tracing::warn!(release = id, "blog: the release has no index.html; keeping the last release");
+            return Read::Keep;
+        }
+        let mut articles = HashSet::new();
+        if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+                if articles.len() < MAX_ARTICLES && article_slug(&name) && entry.file_type().await.is_ok_and(|t| t.is_dir()) {
+                    articles.insert(name);
+                }
+            }
+        }
+        Read::New(Release { id: id.to_string(), dir, articles: Arc::new(articles) })
+    }
+
+    /// A regular file at `rel` inside the active release, never outside it through a link.
+    pub async fn file(self: &Arc<Self>, rel: &str) -> Lookup {
+        let Some(release) = self.release().await else { return Lookup::Missing };
+        let found = tokio::time::timeout(IO_TIMEOUT, async {
+            let path = tokio::fs::canonicalize(release.dir.join(rel)).await.ok()?;
+            let file = path.starts_with(&release.dir) && tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file());
+            file.then_some(path)
+        })
+        .await;
+        match found {
+            Ok(Some(path)) => Lookup::Found { path, release: release.id },
+            Ok(None) => Lookup::Missing,
+            Err(_) => {
+                tracing::warn!("blog: the mount did not answer in time");
+                Lookup::Unavailable
+            }
+        }
+    }
+
+    /// Whether `slug` is an article folder of the cached release. No I/O.
+    pub fn article_exists(&self, slug: &str) -> bool {
+        article_slug(slug) && self.cached().is_some_and(|r| r.articles.contains(slug))
+    }
+}
+
+fn redirect(to: &str, query: Option<&str>, permanent: bool) -> Response {
+    let to = match query {
+        Some(q) => format!("{to}?{q}"),
+        None => to.to_string(),
+    };
+    if permanent {
+        Redirect::permanent(&to).into_response()
+    } else {
+        Redirect::temporary(&to).into_response()
+    }
+}
+
+fn unavailable() -> Response {
+    let mut res = (StatusCode::SERVICE_UNAVAILABLE, "El blog no está disponible en este momento.\n").into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(FILE_POLICY));
+    res
+}
+
+/// `/blog`: the blog's index with its trailing slash.
+pub async fn root(State(app): S, req: Request) -> Response {
+    let Some(blog) = app.blog.as_ref() else { return unknown_path() };
+    match blog.release().await {
+        Some(_) => redirect(PREFIX, req.uri().query(), true),
+        None => unknown_path(),
+    }
+}
+
+/// `/newsletter` and `/newsletter/`: the blog's newsletter page when the active release has one.
+pub async fn newsletter(State(app): S, req: Request) -> Response {
+    let Some(blog) = app.blog.as_ref() else { return unknown_path() };
+    match blog.file("newsletter/index.html").await {
+        Lookup::Found { .. } => redirect("/blog/newsletter/", req.uri().query(), false),
+        Lookup::Missing => unknown_path(),
+        Lookup::Unavailable => unavailable(),
+    }
+}
+
+fn content_type(rel: &str) -> Option<&'static str> {
+    let ext = rel.rsplit_once('.').map(|(_, e)| e)?;
+    Some(match ext {
+        "html" => "text/html; charset=utf-8",
+        "xml" => "application/xml; charset=utf-8",
+        "pf_fragment" | "pf_index" | "pf_meta" | "pagefind" => "application/octet-stream",
+        "wasm" => "application/wasm",
+        _ => return None,
+    })
+}
+
+/// Pages, feeds and Pagefind's entry files change with each release; other files may be kept five minutes.
+fn cache_control(rel: &str) -> &'static str {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let fresh = [".html", ".xml", ".json", ".txt"].iter().any(|e| name.ends_with(e)) || name.starts_with("pagefind");
+    if fresh {
+        "no-cache"
+    } else {
+        "public, max-age=300"
+    }
+}
+
+/// The page a blog path counts as, with the article's slug.
+fn page_of(rel: &str) -> (Page, Option<&str>) {
+    match rel.strip_suffix("/index.html").filter(|s| !s.contains('/')) {
+        Some("newsletter") => (Page::Newsletter, None),
+        Some(slug) if article_slug(slug) => (Page::Article, Some(slug)),
+        _ => (Page::Blog, None),
+    }
+}
+
+/// The validator of a file: its release, size and modification time. A rollback to an older
+/// release changes it, where `Last-Modified` would go back in time and keep the newer copy cached.
+async fn etag(path: &PathBuf, release: &str) -> Option<String> {
+    let meta = tokio::time::timeout(IO_TIMEOUT, tokio::fs::metadata(path)).await.ok()?.ok()?;
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("\"{}-{modified:x}-{:x}\"", &release[..16], meta.len()))
+}
+
+fn matches(req: &Request, etag: &str) -> bool {
+    req.headers().get_all(header::IF_NONE_MATCH).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).any(|t| {
+        let t = t.trim();
+        t == "*" || t.strip_prefix("W/").unwrap_or(t) == etag
+    })
+}
+
+async fn send(path: PathBuf, release: &str, mut req: Request) -> Response {
+    let Some(etag) = etag(&path, release).await else { return unavailable() };
+    let tag = HeaderValue::from_str(&etag).unwrap_or(HeaderValue::from_static("\"\""));
+    if matches(&req, &etag) {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response();
+    }
+    for h in [header::IF_MODIFIED_SINCE, header::IF_UNMODIFIED_SINCE, header::IF_NONE_MATCH, header::IF_RANGE] {
+        req.headers_mut().remove(h);
+    }
+    let mut res = ServeFile::new(path).oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
+    res.headers_mut().remove(header::LAST_MODIFIED);
+    res.headers_mut().insert(header::ETAG, tag);
+    res
+}
+
+async fn not_found(blog: &Arc<Blog>, method: &Method) -> Response {
+    let (path, release) = match blog.file("404.html").await {
+        Lookup::Found { path, release } => (path, release),
+        Lookup::Missing => return unknown_path(),
+        Lookup::Unavailable => return unavailable(),
+    };
+    let mut req = Request::new(axum::body::Body::empty());
+    *req.method_mut() = method.clone();
+    let mut res = send(path, &release, req).await;
+    if res.status() != StatusCode::OK {
+        return unknown_path();
+    }
+    *res.status_mut() = StatusCode::NOT_FOUND;
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(PAGE_POLICY));
+    h.remove(header::ETAG);
+    h.remove(header::ACCEPT_RANGES);
+    res
+}
+
+/// `/blog/` and everything under it. A folder answers its `index.html`; a folder without the slash redirects to it.
+pub async fn serve(State(app): S, req: Request) -> Response {
+    let Some(blog) = app.blog.as_ref() else { return unknown_path() };
+    let Some(rest) = req.uri().path().strip_prefix(PREFIX) else { return unknown_path() };
+    let rel = match rest {
+        "" => "index.html".to_string(),
+        r if r.ends_with('/') => format!("{r}index.html"),
+        r => r.to_string(),
+    };
+    let method = req.method().clone();
+    if bundle_path(&format!("/{rel}")).is_none() {
+        return not_found(blog, &method).await;
+    }
+    let (path, release) = match blog.file(&rel).await {
+        Lookup::Found { path, release } => (path, release),
+        Lookup::Unavailable => return unavailable(),
+        Lookup::Missing => {
+            if !rest.is_empty() && !rest.ends_with('/') && matches!(blog.file(&format!("{rest}/index.html")).await, Lookup::Found { .. }) {
+                return redirect(&format!("{PREFIX}{rest}/"), req.uri().query(), true);
+            }
+            return not_found(blog, &method).await;
+        }
+    };
+    let headers = req.headers().clone();
+    let mut res = send(path, &release, req).await;
+    if res.status() == StatusCode::NOT_FOUND {
+        return not_found(blog, &method).await;
+    }
+    let html = rel.ends_with(".html");
+    let h = res.headers_mut();
+    if let Some(t) = content_type(&rel) {
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static(t));
+    }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control(&rel)));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(policy(&rel)));
+    if html {
+        let (page, article) = page_of(&rel);
+        web_stats::page_view(&app, &method, &headers, page, article, &mut res);
+    }
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_ids_are_64_lowercase_hex_characters() {
+        let id = "a".repeat(63) + "0";
+        assert_eq!(release_id(&id), Some(id.as_str()));
+        assert_eq!(release_id(&format!("{id}\n")), Some(id.as_str()));
+        assert_eq!(release_id(&format!("{id}\r\n")), Some(id.as_str()));
+        for bad in [String::new(), "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64), format!("{id}\n\n"), format!(" {id}"), format!("../{}", &id[3..]), format!("{}/x", &id[2..])] {
+            assert_eq!(release_id(&bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn article_slugs_are_short_lowercase_ascii() {
+        for ok in ["hola", "tableros-de-flota-2026", "a1"] {
+            assert!(article_slug(ok), "{ok}");
+        }
+        let long = "a".repeat(81);
+        for bad in ["", "Hola", "con espacio", "ñandu", "-x", "a_b", "a.b", "archive", "tags", "categories", "authors", "page", "search", "newsletter", "pagefind", long.as_str()] {
+            assert!(!article_slug(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn pages_are_classified_by_their_first_folder() {
+        assert_eq!(page_of("index.html"), (Page::Blog, None));
+        assert_eq!(page_of("mi-articulo/index.html"), (Page::Article, Some("mi-articulo")));
+        assert_eq!(page_of("newsletter/index.html"), (Page::Newsletter, None));
+        assert_eq!(page_of("tags/index.html"), (Page::Blog, None));
+        assert_eq!(page_of("archive/index.html"), (Page::Blog, None));
+        assert_eq!(page_of("tags/mapas/index.html"), (Page::Blog, None));
+        assert_eq!(page_of("Mayus/index.html"), (Page::Blog, None));
+    }
+
+    #[test]
+    fn only_pagefinds_worker_may_fetch_and_compile_webassembly() {
+        assert_eq!(policy("pagefind/pagefind-worker.js"), "default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'");
+        for other in ["pagefind/pagefind.js", "pagefind-worker.js", "x/pagefind/pagefind-worker.js", "pagefind/pagefind-worker.js.map", "pagefind/pagefind-entry.json", "img/a.svg"] {
+            assert_eq!(policy(other), FILE_POLICY, "{other}");
+        }
+        assert_eq!(policy("first-post/index.html"), PAGE_POLICY);
+    }
+
+    #[test]
+    fn entry_files_are_revalidated_and_assets_kept_briefly() {
+        for fresh in ["index.html", "sitemap.xml", "index.xml", "pagefind/pagefind.js", "pagefind/pagefind-entry.json", "pagefind/pagefind-ui.css"] {
+            assert_eq!(cache_control(fresh), "no-cache", "{fresh}");
+        }
+        for kept in ["css/main.css", "pagefind/fragment/es_1a2b.pf_fragment", "img/a.webp", "fonts/x.woff2"] {
+            assert_eq!(cache_control(kept), "public, max-age=300", "{kept}");
+        }
+    }
+}

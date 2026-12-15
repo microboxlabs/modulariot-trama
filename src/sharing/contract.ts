@@ -51,6 +51,7 @@ export const ERRORS = {
   internal: 500,
   lookup_failed: 502,
   directory_unavailable: 503,
+  newsletter_unavailable: 503,
 } as const;
 export type ErrorCode = keyof typeof ERRORS;
 

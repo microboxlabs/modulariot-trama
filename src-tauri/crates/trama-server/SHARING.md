@@ -306,6 +306,7 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | `internal` | 500 |
 | `lookup_failed` | 502 |
 | `directory_unavailable` | 503 |
+| `newsletter_unavailable` | 503 |
 
 Publish errors about one connection or credential carry `details.connectionId` or `details.credentialRef`.
 

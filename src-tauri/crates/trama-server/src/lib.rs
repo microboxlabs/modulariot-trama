@@ -6,6 +6,7 @@ pub mod api;
 pub mod auth;
 pub mod beta;
 pub mod blobs;
+pub mod blog;
 pub mod client_ip;
 pub mod config;
 pub mod contract;
@@ -17,6 +18,7 @@ pub mod error;
 pub mod hub;
 pub mod ids;
 pub mod mail;
+pub mod newsletter;
 pub mod platform;
 pub mod publish;
 pub mod readings;
@@ -73,7 +75,9 @@ pub struct App {
     pub pushes: DefaultKeyedRateLimiter<String>,
     pub beta: DefaultKeyedRateLimiter<String>,
     pub telemetry: DefaultKeyedRateLimiter<String>,
+    pub newsletter: DefaultKeyedRateLimiter<String>,
     pub mailer: Option<Mailer>,
+    pub blog: Option<Arc<blog::Blog>>,
     pub shutdown: watch::Receiver<bool>,
 }
 
@@ -156,7 +160,9 @@ impl App {
         Ok(Arc::new(Self {
             beta: RateLimiter::keyed(Quota::per_hour(NonZeroU32::new(beta::PER_HOUR).unwrap_or(NonZeroU32::MIN))),
             telemetry: RateLimiter::keyed(Quota::per_hour(NonZeroU32::new(telemetry::PER_HOUR).unwrap_or(NonZeroU32::MIN))),
+            newsletter: RateLimiter::keyed(Quota::per_hour(NonZeroU32::new(newsletter::PER_HOUR).unwrap_or(NonZeroU32::MIN))),
             mailer,
+            blog: config.blog_dir.clone().map(|dir| blog::Blog::new(dir, Duration::from_secs(config.blog_refresh_seconds))),
             writes: RateLimiter::keyed(Quota::per_minute(per_minute)),
             lookups: RateLimiter::keyed(Quota::per_minute(lookups)),
             pushes: RateLimiter::keyed(Quota::with_period(PUSH_PERIOD).expect("non-zero period").allow_burst(NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN))),
@@ -263,6 +269,9 @@ pub fn router(app: Arc<App>) -> Router {
     if config.site_dir.is_some() {
         api = api.route("/api/beta-requests", post(beta::request));
     }
+    if config.site_dir.is_some() || config.blog_dir.is_some() {
+        api = api.route("/api/newsletter/subscribe", post(newsletter::subscribe)).route("/newsletter/confirm", get(newsletter::confirm_page).post(newsletter::confirm));
+    }
     let api = api
         .route("/api/{*rest}", any(|| async { error::ApiError::not_found() }))
         .layer(DefaultBodyLimit::max(contract::MAX_REQUEST_BYTES))
@@ -281,6 +290,15 @@ pub fn router(app: Arc<App>) -> Router {
             pages.fallback(viewer::file)
         }
         None => api.fallback(|| async { error::ApiError::not_found() }),
+    };
+    let api = if config.blog_dir.is_some() {
+        api.route("/blog", get(blog::root))
+            .route("/blog/", get(blog::serve))
+            .route("/blog/{*path}", get(blog::serve))
+            .route("/newsletter", get(blog::newsletter))
+            .route("/newsletter/", get(blog::newsletter))
+    } else {
+        api
     };
 
     let mut cors = CorsLayer::new()
@@ -353,8 +371,11 @@ pub async fn start(config: Config, verifier: Option<Verifier>) -> Result<Running
     if app.dev.is_some() {
         tracing::warn!("--dev-auth: tokens come from POST /dev/token on this server; never use this mode outside one computer");
     }
-    if app.config.site_dir.is_some() {
+    if app.config.site_dir.is_some() || app.config.blog_dir.is_some() {
         mail::spawn_retries(app.clone(), shutdown.clone());
+    }
+    if let Some(blog) = &app.blog {
+        blog.refresh_in_background();
     }
     let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let (hub, store, mut quit) = (app.hub.clone(), app.store.clone(), shutdown.clone());
