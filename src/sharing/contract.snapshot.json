@@ -51,7 +51,8 @@
     "rate_limited": 429,
     "internal": 500,
     "lookup_failed": 502,
-    "directory_unavailable": 503
+    "directory_unavailable": 503,
+    "newsletter_unavailable": 503
   },
   "endpoints": [
     {

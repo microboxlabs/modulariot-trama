@@ -227,6 +227,18 @@ pub struct Config {
 
     #[arg(long, env = "TRAMA_RESEND_URL", default_value = "https://api.resend.com")]
     pub resend_url: String,
+
+    /// Resend segment that confirmed newsletter subscribers join. Subscriptions are off without it or without mail.
+    #[arg(long, env = "TRAMA_NEWSLETTER_SEGMENT_ID")]
+    pub newsletter_segment_id: Option<String>,
+
+    /// Folder of the blog: `current.txt` names the active folder in `releases/`. Without it `/blog/` answers 404.
+    #[arg(long, env = "TRAMA_BLOG_DIR")]
+    pub blog_dir: Option<PathBuf>,
+
+    /// Seconds the active blog release read from `current.txt` is kept.
+    #[arg(long, env = "TRAMA_BLOG_REFRESH_SECONDS", default_value_t = 5)]
+    pub blog_refresh_seconds: u64,
 }
 
 /// A value kept out of `Debug` output.

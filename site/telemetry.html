@@ -63,22 +63,24 @@
           <h2>Cómo apagarlas</h2>
           <p>En Trama, abre <b>Configuración › Cuenta</b> y apaga <b>Compartir estadísticas de uso</b>. Desde ese momento la app no envía eventos ni cantidades y descarta los que tenía pendientes.</p>
           <h2 id="sitio">Estadísticas de este sitio</h2>
-          <p>El servidor de este sitio cuenta visitas, descargas y solicitudes de la beta. No usa servicios de analítica externos ni código en tu navegador. Cada cuenta es una línea en el registro del servidor, sin datos sobre ti.</p>
+          <p>El servidor de este sitio cuenta visitas, descargas, solicitudes de la beta y suscripciones al boletín del blog. No usa servicios de analítica externos ni código en tu navegador. Cada cuenta es una línea en el registro del servidor, sin datos sobre ti.</p>
           <div class="compare-scroll">
             <table class="files">
               <thead>
                 <tr><th scope="col">Evento</th><th scope="col">Cuándo</th><th scope="col">Dato</th></tr>
               </thead>
               <tbody>
-                <tr><td>Visita</td><td>Al abrir la portada, la página de descargas o esta página</td><td>La página y el origen</td></tr>
-                <tr><td>Descarga iniciada</td><td>Al empezar a descargar un instalador completo</td><td>El sistema, el tipo de paquete y el origen</td></tr>
-                <tr><td>Solicitud de beta</td><td>Al registrar una solicitud nueva</td><td>El origen</td></tr>
+                <tr><td>Visita</td><td>Al abrir la portada, la página de descargas, esta página o una página del blog</td><td>La página, el origen y, en un artículo, su nombre</td></tr>
+                <tr><td>Descarga iniciada</td><td>Al empezar a descargar un instalador completo</td><td>El sistema, el tipo de paquete, el origen y el artículo leído antes</td></tr>
+                <tr><td>Solicitud de beta</td><td>Al registrar una solicitud nueva</td><td>El origen y el artículo leído antes</td></tr>
+                <tr><td>Suscripción al boletín</td><td>Al pedirla por primera vez y al confirmarla desde el correo</td><td>El origen y el artículo leído antes</td></tr>
               </tbody>
             </table>
           </div>
           <p>El origen es uno de cuatro valores: Google, Bing, otro sitio o directo. Sale del sitio desde el que llegaste, sin la dirección de la página. Si llegas desde fuera, una cookie guarda solo ese valor durante 30 minutos, para contar la descarga o la solicitud con el mismo origen.</p>
+          <p>Al leer un artículo del blog, otra cookie guarda solo su nombre durante 30 minutos, para contar la descarga, la solicitud o la suscripción que sigue. El correo que escribes para el boletín no aparece en estas líneas.</p>
           <p>Una descarga iniciada no es una instalación. No se cuentan las actualizaciones automáticas, las descargas reanudadas, las firmas ni los buscadores y otros programas automáticos.</p>
-          <p>Estas líneas no guardan tu dirección IP, tu navegador, la página de la que vienes, tus búsquedas ni los datos del formulario. Si tu navegador envía <b>Do Not Track</b> o <b>Global Privacy Control</b>, el servidor no cuenta tus visitas ni guarda la cookie.</p>
+          <p>Estas líneas no guardan tu dirección IP, tu navegador, la página de la que vienes, tus búsquedas ni los datos del formulario. Si tu navegador envía <b>Do Not Track</b> o <b>Global Privacy Control</b>, el servidor no cuenta tus visitas ni guarda las cookies.</p>
         </div>
       </section>
     </main>

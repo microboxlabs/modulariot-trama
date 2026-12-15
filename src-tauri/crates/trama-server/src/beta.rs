@@ -30,7 +30,7 @@ struct Form {
     website: Option<String>,
 }
 
-fn email(raw: &str) -> Option<String> {
+pub(crate) fn email(raw: &str) -> Option<String> {
     let e = raw.trim().to_lowercase();
     if e.is_empty() || e.chars().count() > MAX_EMAIL || e.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;

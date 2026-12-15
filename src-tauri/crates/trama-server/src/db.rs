@@ -154,6 +154,20 @@ CREATE TABLE IF NOT EXISTS beta_requests (
   confirmed_at TEXT,
   attempts     INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS newsletter_subscriptions (
+  email              TEXT PRIMARY KEY,
+  token_hash         TEXT UNIQUE,
+  expires_at         TEXT NOT NULL,
+  pending_hash       TEXT UNIQUE,
+  pending_until      TEXT,
+  last_sent_at       TEXT,
+  previous_sent_at   TEXT,
+  third_sent_at      TEXT,
+  confirming_until   TEXT,
+  origin             TEXT,
+  article            TEXT,
+  confirmed_at       TEXT
+);
 CREATE TABLE IF NOT EXISTS telemetry_events (
   id           INTEGER PRIMARY KEY,
   received_at  TEXT NOT NULL,
@@ -180,6 +194,36 @@ pub struct BetaRequest {
     pub notified_at: Option<String>,
     pub confirmed_at: Option<String>,
     pub attempts: i64,
+}
+
+pub struct NewsletterRequest<'a> {
+    pub email: &'a str,
+    pub token_hash: &'a str,
+    pub expires_at: &'a str,
+    pub now: &'a str,
+    pub pending_until: &'a str,
+    pub origin: Option<&'a str>,
+    pub article: Option<&'a str>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum NewsletterOutcome {
+    /// First request of the address: mail the token.
+    New,
+    /// A pending address asked again: mail the new token.
+    Again,
+    /// Confirmed, or mailed too recently or too often: nothing to send.
+    Skip,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewsletterRow {
+    pub email: String,
+    pub expires_at: String,
+    pub confirmed_at: Option<String>,
+    pub pending: bool,
+    pub origin: Option<String>,
+    pub article: Option<String>,
 }
 
 const BETA_COLUMNS: &str = "email, name, company, use, created_at, notified_at, confirmed_at, attempts";
@@ -736,6 +780,90 @@ impl Db {
             params![email, notified, confirmed, failed, at],
         )?;
         Ok(())
+    }
+
+    pub fn newsletter_request(&self, r: &NewsletterRequest<'_>, cooldown_since: &str, window_since: &str) -> rusqlite::Result<NewsletterOutcome> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let new = tx.execute(
+            "INSERT INTO newsletter_subscriptions (email, expires_at, pending_hash, pending_until, origin, article) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(email) DO NOTHING",
+            params![r.email, r.expires_at, r.token_hash, r.pending_until, r.origin, r.article],
+        )?;
+        let outcome = if new == 1 {
+            NewsletterOutcome::New
+        } else {
+            let updated = tx.execute(
+                "UPDATE newsletter_subscriptions SET pending_hash = ?2, pending_until = ?3
+                 WHERE email = ?1 AND confirmed_at IS NULL
+                   AND (pending_until IS NULL OR pending_until <= ?4)
+                   AND (confirming_until IS NULL OR confirming_until <= ?4)
+                   AND (last_sent_at IS NULL OR last_sent_at <= ?5)
+                   AND (third_sent_at IS NULL OR third_sent_at <= ?6)",
+                params![r.email, r.token_hash, r.pending_until, r.now, cooldown_since, window_since],
+            )?;
+            if updated == 1 { NewsletterOutcome::Again } else { NewsletterOutcome::Skip }
+        };
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn newsletter_by_token(&self, hash: &str, at: &str) -> rusqlite::Result<Option<NewsletterRow>> {
+        self.db().query_row(
+            "SELECT email, expires_at, confirmed_at, IFNULL(pending_hash = ?1, 0), origin, article FROM newsletter_subscriptions
+             WHERE token_hash = ?1 OR (pending_hash = ?1 AND pending_until > ?2)",
+            params![hash, at],
+            |row| Ok(NewsletterRow { email: row.get(0)?, expires_at: row.get(1)?, confirmed_at: row.get(2)?, pending: row.get(3)?, origin: row.get(4)?, article: row.get(5)? }),
+        ).optional()
+    }
+
+    pub fn newsletter_send_finished(&self, hash: &str, expires_at: &str, sent_at: Option<&str>) -> rusqlite::Result<()> {
+        let db = self.db();
+        if let Some(sent_at) = sent_at {
+            db.execute(
+                "UPDATE newsletter_subscriptions SET token_hash = pending_hash, expires_at = ?2, pending_hash = NULL, pending_until = NULL,
+                 third_sent_at = previous_sent_at, previous_sent_at = last_sent_at, last_sent_at = ?3 WHERE pending_hash = ?1",
+                params![hash, expires_at, sent_at],
+            )?;
+        } else {
+            db.execute("UPDATE newsletter_subscriptions SET pending_hash = NULL, pending_until = NULL WHERE pending_hash = ?1", [hash])?;
+        }
+        Ok(())
+    }
+
+    pub fn newsletter_reserve_confirmation(&self, hash: &str, at: &str, until: &str) -> rusqlite::Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE newsletter_subscriptions SET confirming_until = ?3, pending_hash = NULL, pending_until = NULL
+             WHERE token_hash = ?1 AND confirmed_at IS NULL AND expires_at > ?2
+               AND (pending_until IS NULL OR pending_until <= ?2)
+               AND (confirming_until IS NULL OR confirming_until <= ?2)",
+            params![hash, at, until],
+        )? == 1)
+    }
+
+    pub fn newsletter_finish_confirmation(&self, hash: &str, until: &str, confirmed_at: Option<&str>) -> rusqlite::Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE newsletter_subscriptions SET confirming_until = NULL, confirmed_at = ?3
+             WHERE token_hash = ?1 AND confirming_until = ?2",
+            params![hash, until, confirmed_at],
+        )? == 1)
+    }
+
+    pub fn newsletter_row(&self, email: &str) -> rusqlite::Result<Option<(Option<String>, i64)>> {
+        self.db().query_row(
+            "SELECT confirmed_at, (last_sent_at IS NOT NULL) + (previous_sent_at IS NOT NULL) + (third_sent_at IS NOT NULL)
+             FROM newsletter_subscriptions WHERE email = ?1",
+            [email],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()
+    }
+
+    pub fn newsletter_forget(&self, before: &str, at: &str) -> rusqlite::Result<usize> {
+        self.db().execute(
+            "DELETE FROM newsletter_subscriptions WHERE confirmed_at IS NULL AND expires_at < ?1
+             AND (pending_until IS NULL OR pending_until <= ?2)",
+            params![before, at],
+        )
     }
 
     pub fn add_telemetry(&self, from: &TelemetrySource, rows: &[TelemetryRow]) -> rusqlite::Result<()> {

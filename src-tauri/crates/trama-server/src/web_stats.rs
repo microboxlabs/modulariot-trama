@@ -1,6 +1,7 @@
 //! Counts of the public site, written as log lines with target `trama_web`: page views, installer
-//! downloads and new beta requests. Each line carries the event, a closed origin and, for downloads,
-//! the system and package. Nothing about the visitor is written. See SHARING.md, Site statistics.
+//! downloads, new beta requests and newsletter subscriptions. Each line carries the event, a closed
+//! origin, the blog article that led to it and, for downloads, the system and package. Nothing about
+//! the visitor is written. See SHARING.md, Site statistics.
 
 use crate::App;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -8,6 +9,8 @@ use axum::response::Response;
 
 /// Keeps a search or referral origin from the landing page to the download or the beta form.
 pub const COOKIE: &str = "trama_origin";
+/// Keeps the last blog article read, for the download, beta request or subscription that follows.
+pub const ARTICLE_COOKIE: &str = "trama_article";
 const COOKIE_SECONDS: u32 = 1800;
 
 /// Words in the user agent of crawlers, link previews, monitors and scripted clients.
@@ -31,7 +34,7 @@ impl Origin {
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "google" => Some(Origin::Google),
             "bing" => Some(Origin::Bing),
@@ -46,6 +49,9 @@ pub enum Page {
     Home,
     Download,
     Telemetry,
+    Blog,
+    Article,
+    Newsletter,
 }
 
 impl Page {
@@ -63,6 +69,9 @@ impl Page {
             Page::Home => "home",
             Page::Download => "download",
             Page::Telemetry => "telemetry",
+            Page::Blog => "blog",
+            Page::Article => "article",
+            Page::Newsletter => "newsletter",
         }
     }
 }
@@ -80,11 +89,17 @@ pub fn installer(name: &str) -> Option<(&'static str, &'static str)> {
     INSTALLERS.iter().find(|(ending, _, _)| name.ends_with(ending)).map(|(_, system, package)| (*system, *package))
 }
 
-/// A browser request that allows tracking: not a prefetch, a crawler, a scripted client such as the
-/// app's updater, or a browser that sends `DNT: 1` or `Sec-GPC: 1`.
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("").trim()
+}
+
+pub(crate) fn allows_tracking(headers: &HeaderMap) -> bool {
+    header_text(headers, "dnt") != "1" && header_text(headers, "sec-gpc") != "1"
+}
+
 fn browser(headers: &HeaderMap) -> bool {
-    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
-    if text("dnt") == "1" || text("sec-gpc") == "1" {
+    let text = |name: &str| header_text(headers, name).to_ascii_lowercase();
+    if !allows_tracking(headers) {
         return false;
     }
     if ["sec-purpose", "purpose", "x-moz"].iter().any(|h| text(h).contains("prefetch")) {
@@ -137,37 +152,54 @@ fn google(host: &str) -> bool {
     }
 }
 
-fn from_cookie(headers: &HeaderMap) -> Option<Origin> {
+fn cookie<'a>(headers: &'a HeaderMap, wanted: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == COOKIE)
-        .and_then(|(_, value)| Origin::parse(value))
+        .find(|(name, _)| *name == wanted)
+        .map(|(_, value)| value)
+}
+
+fn from_cookie(headers: &HeaderMap) -> Option<Origin> {
+    cookie(headers, COOKIE).and_then(Origin::parse)
+}
+
+/// The article the attribution cookie names, when it is an article of the active blog release.
+pub fn article(app: &App, headers: &HeaderMap) -> Option<String> {
+    let slug = cookie(headers, ARTICLE_COOKIE)?;
+    app.blog.as_ref().filter(|b| b.article_exists(slug)).map(|_| slug.to_string())
+}
+
+fn set_cookie(app: &App, res: &mut Response, name: &str, value: &str) {
+    let secure = if app.config.public_base_url.starts_with("https://") { "; Secure" } else { "" };
+    if let Ok(v) = HeaderValue::from_str(&format!("{name}={value}; Max-Age={COOKIE_SECONDS}; Path=/; HttpOnly; SameSite=Lax{secure}")) {
+        let h = res.headers_mut();
+        h.append(header::SET_COOKIE, v);
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    }
 }
 
 pub fn origin(app: &App, headers: &HeaderMap) -> Origin {
     from_referer(app, headers).or_else(|| from_cookie(headers)).unwrap_or(Origin::Direct)
 }
 
-/// Logs a view of a site page and, when the visit comes from outside the site, sets the origin cookie.
-pub fn page_view(app: &App, method: &Method, headers: &HeaderMap, page: Page, res: &mut Response) {
+/// Logs a view of a site page. A visit from outside the site sets the origin cookie; an article sets the article cookie.
+pub fn page_view(app: &App, method: &Method, headers: &HeaderMap, page: Page, article: Option<&str>, res: &mut Response) {
     let status = res.status();
     if !(status == StatusCode::OK || status == StatusCode::NOT_MODIFIED) || !visitor(method, headers) {
         return;
     }
     let external = from_referer(app, headers);
     let origin = external.or_else(|| from_cookie(headers)).unwrap_or(Origin::Direct);
-    tracing::info!(target: "trama_web", web_event = "page_view", origin = origin.as_str(), page = page.as_str(), "web event");
+    tracing::info!(target: "trama_web", web_event = "page_view", origin = origin.as_str(), page = page.as_str(), article, "web event");
     if let Some(o) = external {
-        let secure = if app.config.public_base_url.starts_with("https://") { "; Secure" } else { "" };
-        if let Ok(v) = HeaderValue::from_str(&format!("{COOKIE}={}; Max-Age={COOKIE_SECONDS}; Path=/; HttpOnly; SameSite=Lax{secure}", o.as_str())) {
-            let h = res.headers_mut();
-            h.append(header::SET_COOKIE, v);
-            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
-        }
+        set_cookie(app, res, COOKIE, o.as_str());
+    }
+    if let Some(slug) = article {
+        set_cookie(app, res, ARTICLE_COOKIE, slug);
     }
 }
 
@@ -178,7 +210,8 @@ pub fn download_start(app: &App, method: &Method, headers: &HeaderMap, name: &st
         return;
     }
     let origin = origin(app, headers);
-    tracing::info!(target: "trama_web", web_event = "download_start", origin = origin.as_str(), platform = system, package, "web event");
+    let article = article(app, headers);
+    tracing::info!(target: "trama_web", web_event = "download_start", origin = origin.as_str(), platform = system, package, article, "web event");
 }
 
 /// Logs a beta request that was stored for the first time.
@@ -187,7 +220,19 @@ pub fn beta_request(app: &App, headers: &HeaderMap) {
         return;
     }
     let origin = origin(app, headers);
-    tracing::info!(target: "trama_web", web_event = "beta_request", origin = origin.as_str(), "web event");
+    let article = article(app, headers);
+    tracing::info!(target: "trama_web", web_event = "beta_request", origin = origin.as_str(), article, "web event");
+}
+
+/// Where a newsletter request came from, kept with the pending subscription until it is confirmed.
+/// `None` when the browser does not allow counting.
+pub fn attribution(app: &App, headers: &HeaderMap) -> Option<(Origin, Option<String>)> {
+    browser(headers).then(|| (origin(app, headers), article(app, headers)))
+}
+
+/// Logs a newsletter address asked for the first time, or confirmed, with the attribution of its request.
+pub fn newsletter(event: &'static str, origin: &str, article: Option<&str>) {
+    tracing::info!(target: "trama_web", web_event = event, origin, article, "web event");
 }
 
 #[cfg(test)]
