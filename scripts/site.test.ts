@@ -40,7 +40,7 @@ it("allows crawling of public pages and lists them in the sitemap", () => {
 
 it.each(paths)("keeps the blog links on %s hidden until the server shows them", (path) => {
   const links = [...pages.get(path)!.querySelectorAll('a[href="/blog/"]')];
-  expect(links.length).toBe(2);
+  expect(links).toHaveLength(2);
   for (const link of links) {
     expect(link.hasAttribute("data-blog")).toBe(true);
     expect(link.hasAttribute("hidden")).toBe(true);
