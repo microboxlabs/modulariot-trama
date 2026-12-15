@@ -1247,6 +1247,11 @@ html:not(.js) .enterprise {
   gap: 8px;
 }
 
+/* The server shows the blog links on the homepage while the blog has a release. */
+[data-blog][hidden] {
+  display: none;
+}
+
 .star svg {
   fill: var(--accent);
 }

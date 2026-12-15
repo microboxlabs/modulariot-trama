@@ -89,10 +89,13 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_DOWNLOADS_MAX_FILE_MB`, `TRAMA_DOWNLOADS_MAX_VERSION_MB` | `200`, `600` | Upload size caps. |
 | `TRAMA_DOWNLOADS_KEEP_VERSIONS` | `5` | Published versions kept. Size the volume for this many versions. |
 | `TRAMA_DOWNLOADS_PER_MINUTE`, `TRAMA_RELEASE_REQUESTS_PER_MINUTE` | `60`, `20` | Rate limits per client address for downloads and for the release API. |
-| `TRAMA_RESEND_API_KEY` | none | Resend API key for beta request mail. Mail is off unless this and `TRAMA_MAIL_FROM` are set; requests are stored either way. See SHARING.md, Beta requests. |
-| `TRAMA_MAIL_FROM` | none | Sender of beta request mail, such as `Trama <no-reply@example.com>`. |
+| `TRAMA_RESEND_API_KEY` | none | Resend API key for beta request and newsletter mail. Mail is off unless this and `TRAMA_MAIL_FROM` are set; beta requests are stored either way. See SHARING.md, Beta requests. |
+| `TRAMA_MAIL_FROM` | none | Sender of beta request and newsletter mail, such as `Trama <no-reply@example.com>`. |
 | `TRAMA_BETA_NOTIFY_TO` | none | Team addresses, comma separated, that receive each new beta request. |
 | `TRAMA_RESEND_URL` | `https://api.resend.com` | Base URL of the Resend API. |
+| `TRAMA_NEWSLETTER_SEGMENT_ID` | none | Resend segment of confirmed newsletter subscribers. Subscriptions are off without it and mail. See SHARING.md, Newsletter. |
+| `TRAMA_BLOG_DIR` | none | Blog folder: `current.txt` and `releases/`. Without it `/blog/` answers 404. See SHARING.md, Blog. |
+| `TRAMA_BLOG_REFRESH_SECONDS` | `5` | How long the active blog release is kept before `current.txt` is read again. |
 | `TRAMA_LOG_FORMAT` | `text` | `json` for structured logs. `RUST_LOG` sets the level. |
 
 Tests: `cargo test --manifest-path src-tauri/Cargo.toml -p trama-server`. Set `TRAMA_TEST_LIVE_PG=1` with `initdb`, `pg_ctl` and `psql` on `PATH` to run the tests that read rows from a temporary PostgreSQL.
@@ -150,7 +153,7 @@ See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
 | `site/figures/` | Drawings written into the page at build time. |
 | `site/public/site/media/` | Recordings of the app. |
 
-`trama-server` serves the build with `TRAMA_SITE_DIR`. The page offers the installer once the server has a published version (`/downloads/latest.json`); until then it links to the contact form.
+`trama-server` serves the build with `TRAMA_SITE_DIR`. The page offers the installer once the server has a published version (`/downloads/latest.json`); until then it links to the contact form. The blog at `/blog/` is built in `microboxlabs/trama-content` and served from `TRAMA_BLOG_DIR`; the homepage links it while a release is loaded. See SHARING.md, Blog.
 
 ## License
 

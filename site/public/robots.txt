@@ -5,6 +5,8 @@ Allow: /download.html$
 Allow: /telemetria.html$
 Allow: /telemetry.html$
 Allow: /sitemap.xml$
+Allow: /blog/
 Disallow: /
 
 Sitemap: https://trama.modulariot.com/sitemap.xml
+Sitemap: https://trama.modulariot.com/blog/sitemap.xml

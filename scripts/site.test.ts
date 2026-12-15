@@ -10,6 +10,7 @@ const paths = ["/", "/download.html", "/telemetry.html"];
 const window = new Window();
 const parser = new window.DOMParser();
 const pages = new Map<string, ReturnType<typeof parser.parseFromString>>();
+const sources = new Map<string, string>();
 
 beforeAll(async () => {
   const result = await build({ configFile: "vite.site.config.ts", logLevel: "silent", build: { write: false } });
@@ -17,6 +18,7 @@ beforeAll(async () => {
   for (const file of result.output) {
     if (file.type === "asset" && file.fileName.endsWith(".html")) {
       const path = file.fileName === "index.html" ? "/" : `/${file.fileName}`;
+      sources.set(path, String(file.source));
       pages.set(path, parser.parseFromString(String(file.source), "text/html"));
     }
   }
@@ -31,9 +33,19 @@ it("allows crawling of public pages and lists them in the sitemap", () => {
   expect(urls.sort()).toEqual(paths.map((path) => origin + path));
   const allowed = [...paths, "/telemetria.html", "/sitemap.xml"].map((path) => `Allow: ${path}$`);
   expect(robots).toContain("User-agent: *");
-  expect(robots).toContain(`Sitemap: ${origin}/sitemap.xml`);
+  expect(robots.filter((line) => line.startsWith("Sitemap:"))).toEqual([`Sitemap: ${origin}/sitemap.xml`, `Sitemap: ${origin}/blog/sitemap.xml`]);
   expect(robots).toContain("Disallow: /");
-  expect(robots.filter((line) => line.startsWith("Allow:")).sort()).toEqual([...allowed, "Allow: /site/"].sort());
+  expect(robots.filter((line) => line.startsWith("Allow:")).sort()).toEqual([...allowed, "Allow: /site/", "Allow: /blog/"].sort());
+});
+
+it.each(paths)("keeps the blog links on %s hidden until the server shows them", (path) => {
+  const links = [...pages.get(path)!.querySelectorAll('a[href="/blog/"]')];
+  expect(links.length).toBe(2);
+  for (const link of links) {
+    expect(link.hasAttribute("data-blog")).toBe(true);
+    expect(link.hasAttribute("hidden")).toBe(true);
+  }
+  expect(sources.get(path)!.split("data-blog hidden").length - 1).toBe(2);
 });
 
 it.each(paths)("links to %s and declares its canonical URL", (path) => {

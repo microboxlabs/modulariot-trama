@@ -474,6 +474,100 @@ Requests are stored in `sharing.db`, table `beta_requests`, without the client a
 
 A mail that Resend does not accept adds one to `attempts`. Every 5 minutes the server sends again the missing mails of rows with fewer than 5 attempts, including rows stored while mail was off.
 
+## Blog
+
+A static Hugo and Pagefind build, served at `/blog/` from `TRAMA_BLOG_DIR`. The build and its upload belong to `microboxlabs/trama-content`. In GKE the folder is a read-only GCS mount.
+
+```
+<TRAMA_BLOG_DIR>/
+  current.txt          64 lowercase hex characters, optional final line break
+  releases/<id>/       one Hugo output per release; <id> is the SHA-256 the release is named by
+    index.html
+    <slug>/index.html
+    404.html           optional
+    pagefind/...
+```
+
+**Publish:** upload `releases/<id>/` completely, then write `<id>` to `current.txt`. **Roll back:** write the previous `<id>`. The server reads `current.txt` again after `TRAMA_BLOG_REFRESH_SECONDS` (5): the first request after that period gets the cached release and starts the read, later requests get the new one.
+
+| Request | Answer |
+| --- | --- |
+| `GET /blog` | `308` to `/blog/`, query kept |
+| `GET /blog/` | `index.html` of the active release |
+| `GET /blog/<path>/` | `<path>/index.html` |
+| `GET /blog/<path>` | The file; `308` to `/blog/<path>/` (query kept) when it is a folder with `index.html` |
+| `GET /newsletter`, `/newsletter/` | `307` to `/blog/newsletter/` when that page exists; else `404` |
+| `HEAD` | As `GET`, without the body. Other methods: `405`. |
+| Not found | `404` with the release's `404.html`, or a plain `404` without one. `Cache-Control: no-store`. |
+| Mount timeout (3 s) | `503`, `Retry-After: 30` |
+
+| Rule | Value |
+| --- | --- |
+| Paths | Every segment is ASCII letters, digits, `.`, `-` or `_`, and does not start with `.`. Others answer `404` without file access. Links that resolve outside the release answer `404`. Folders are never listed. |
+| Releases | Only the release named in `current.txt` is reachable. `/blog/releases/...` and `/blog/<id>/...` answer `404`. |
+| Last good release | A `current.txt` that cannot be read (except when it does not exist), an invalid id, a missing folder or a release without `index.html` keep the release served before. A missing `current.txt` turns the blog off. |
+| Homepage | Links marked `data-blog hidden` lose `hidden` while a release is loaded. The homepage uses the cached state and never waits for the mount. |
+| Validators | `ETag` from the release id, size and modification time; no `Last-Modified`. A rollback changes the `ETag`. |
+| `Cache-Control` | `no-cache` for `.html`, `.xml`, `.json`, `.txt` and `pagefind*` files; `public, max-age=300` for the rest |
+| Types | `.html` `text/html; charset=utf-8`, `.xml` `application/xml; charset=utf-8`, `.wasm` `application/wasm`, Pagefind `.pf_fragment`, `.pf_index`, `.pf_meta`, `.pagefind` `application/octet-stream`; others by extension |
+
+| Response | `Content-Security-Policy` |
+| --- | --- |
+| HTML pages | `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` |
+| `pagefind/pagefind-worker.js` | `default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'` |
+| Other files | `default-src 'none'; frame-ancestors 'none'; sandbox` |
+
+Pages must load scripts, styles, fonts and images from the blog itself; inline scripts are blocked.
+
+**Local test:**
+
+```sh
+id=$(printf 'local' | shasum -a 256 | cut -d' ' -f1)
+mkdir -p /tmp/trama-blog/releases/$id && cp -R <hugo public folder>/. /tmp/trama-blog/releases/$id/
+printf '%s\n' "$id" > /tmp/trama-blog/current.txt
+TRAMA_BLOG_DIR=/tmp/trama-blog TRAMA_BLOG_REFRESH_SECONDS=1 TRAMA_STATIC_DIR=dist-viewer TRAMA_SITE_DIR=dist-site \
+  TRAMA_SECRET_KEY="$(openssl rand -base64 32)" cargo run --manifest-path src-tauri/Cargo.toml -p trama-server -- --dev-auth --data-dir /tmp/trama-server
+```
+
+Then open `http://127.0.0.1:8787/blog/`.
+
+## Newsletter
+
+Voluntary subscription to the blog's newsletter, with confirmation by mail. The form is on `/blog/newsletter/`. The mail and the confirmation pages are in English. Routed when `TRAMA_SITE_DIR` or `TRAMA_BLOG_DIR` is set; otherwise `404 not_found`. Not part of the sharing contract snapshot.
+
+| Method and path | Success |
+| --- | --- |
+| `POST /api/newsletter/subscribe` | `202 {"status":"received"}`. Body `{"email","website"?}`. |
+| `GET /newsletter/confirm?token=` | `200` page with a button; changes nothing, so mail scanners that open links do not confirm |
+| `POST /newsletter/confirm` | Form field `token`. Adds the address to the segment and answers `200`. |
+
+| Variable | Purpose |
+| --- | --- |
+| `TRAMA_NEWSLETTER_SEGMENT_ID` | Resend segment of confirmed subscribers |
+| `TRAMA_RESEND_API_KEY`, `TRAMA_MAIL_FROM` | As for beta requests |
+| `TRAMA_RESEND_URL` | Base URL of the Resend API; point it at a fake server in tests |
+| `TRAMA_PUBLIC_BASE_URL` | Base of the link in the mail |
+
+Without the segment, the key or the sender, subscribe answers `503 newsletter_unavailable`. Beta requests and the blog work as before.
+
+| Rule | Value |
+| --- | --- |
+| `email` | As for beta requests |
+| `website` | Honeypot: when not empty, `202` and nothing is stored or sent |
+| Same answer | `202` for new, pending, confirmed and unsubscribed addresses. The link is mailed in the background. |
+| Link | 44 random letters and digits, valid 24 hours. `sharing.db` keeps only its SHA-256. A new link replaces the previous one. |
+| Repeats | A pending address gets a new link at most every 10 minutes and 3 times in 24 hours. A confirmed address gets nothing. |
+| Before mailing | `GET /contacts/{email}`. An unsubscribed contact gets no mail. A lookup error sends no mail. |
+| Confirm | `GET /contacts/{email}`; not found: `POST /contacts` with `unsubscribed: false` and the segment; found and subscribed: `POST /contacts/{email}/segments/{segment}`; found and unsubscribed: nothing changes |
+| Beta requests | Never subscribed |
+| Errors (subscribe) | `400 invalid_request`, `413 body_too_large`, `429 rate_limited`, `503 newsletter_unavailable` |
+| Confirm pages | `200` confirmed (also when used again); `404` unknown or replaced link; `409` unsubscribed contact, left unsubscribed; `410` expired; `503` Resend error, the link stays valid |
+| Rate | 5 subscribe requests per hour per client address, besides `TRAMA_RATE_PER_IP` |
+| Retention | Requests never confirmed are deleted 7 days after the link expires. Confirmed rows keep the address, the confirmation time and the attribution. |
+| Logs | Only the mail domain; never the address or the link |
+
+Unsubscribing happens in Resend, through the link in each newsletter. To subscribe an address that unsubscribed, change the contact in Resend.
+
 ## Telemetry
 
 Product events from the desktop app, sent while its usage statistics switch is on. Always routed. Not part of the sharing contract snapshot; `src/telemetry/events.snapshot.json` mirrors the event list.
@@ -497,24 +591,30 @@ Events are stored in `sharing.db`, table `telemetry_events`, one row per event, 
 
 ## Site statistics
 
-The server writes one log line per counted event of the public site, with target `trama_web` and message `web event`. Nothing is stored. Page views and beta requests need `TRAMA_SITE_DIR`; downloads are counted whenever `/downloads` serves files. With `TRAMA_LOG_FORMAT=json` the fields are under `fields`, which Cloud Logging shows as `jsonPayload.fields.*`. A `RUST_LOG` filter must keep target `trama_web` at `info`.
+The server writes one log line per counted event of the public site, with target `trama_web` and message `web event`. Nothing is stored. Page views and beta requests need `TRAMA_SITE_DIR`, blog views need `TRAMA_BLOG_DIR`; downloads are counted whenever `/downloads` serves files. With `TRAMA_LOG_FORMAT=json` the fields are under `fields`, which Cloud Logging shows as `jsonPayload.fields.*`. A `RUST_LOG` filter must keep target `trama_web` at `info`.
 
 | Event (`web_event`) | Written when | Other fields |
 | --- | --- | --- |
-| `page_view` | `200` or `304` for `GET /`, `/download.html` or `/telemetry.html` | `origin`, `page`: `home`, `download` or `telemetry` |
-| `download_start` | Full `200` for `GET /downloads/{version}/{file}` of an installer, without `Range` | `origin`, `platform`: `macos`, `windows` or `linux`; `package`: `dmg`, `exe`, `msi`, `appimage`, `deb` or `rpm` |
-| `beta_request` | `POST /api/beta-requests` stores a new address | `origin` |
+| `page_view` | `200` or `304` for `GET /`, `/download.html`, `/telemetry.html` or an HTML page under `/blog/` | `origin`; `page`: `home`, `download`, `telemetry`, `blog`, `article` or `newsletter`; `article` on article pages |
+| `download_start` | Full `200` for `GET /downloads/{version}/{file}` of an installer, without `Range` | `origin`, `platform`: `macos`, `windows` or `linux`; `package`: `dmg`, `exe`, `msi`, `appimage`, `deb` or `rpm`; `article` |
+| `beta_request` | `POST /api/beta-requests` stores a new address | `origin`, `article` |
+| `newsletter_request` | `POST /api/newsletter/subscribe` stores a new address | `origin`, `article` |
+| `newsletter_confirm` | `POST /newsletter/confirm` adds the address to the segment | `origin` and `article` of the request, not of the confirming browser |
+
+`article` appears only when known.
 
 | Rule | Value |
 | --- | --- |
 | `origin` | `google` (`google.<tld>`, `google.com.<cc>`, `google.co.<cc>` and their subdomains, the Google Android app), `bing` (`bing.com` and subdomains), `referral` (another host) or `direct` |
 | Origin source | The `Referer` host when it is not this server; else the `trama_origin` cookie; else `direct`. Legacy page redirects use `Referrer-Policy: strict-origin`. |
 | Cookie | `trama_origin=<google\|bing\|referral>; Max-Age=1800; Path=/; HttpOnly; SameSite=Lax` (`Secure` with an `https` base URL), set on a page view with an outside `Referer`. That response gets `Cache-Control: private, no-cache`. |
-| Not counted | `HEAD`; user agents that do not start with `Mozilla/` or name a robot, preview, monitor or script (this includes the app's updater); prefetches (`Sec-Purpose`, `Purpose`, `X-Moz`); `DNT: 1` or `Sec-GPC: 1`, which also set no cookie; redirects, `206`, `304` downloads, errors, updater archives, signatures, `latest.json`, `SHA256SUMS.txt`; repeated and honeypot beta requests |
+| Article | `/blog/<slug>/` with `<slug>` of 1 to 80 lowercase ASCII letters, digits and hyphens, not starting with a hyphen, and not `archive`, `tags`, `categories`, `authors`, `series`, `page`, `search`, `pagefind` or `newsletter` |
+| Article cookie | `trama_article=<slug>`, same attributes as `trama_origin`, set on each counted article view. Conversions log it only when the slug is a top-level folder of the active release (listed when the release is loaded, no file access per event). |
+| Not counted | `HEAD`; user agents that do not start with `Mozilla/` or name a robot, preview, monitor or script (this includes the app's updater); prefetches (`Sec-Purpose`, `Purpose`, `X-Moz`); `DNT: 1` or `Sec-GPC: 1`, which also set no cookie; redirects, `206`, `304` downloads, errors, updater archives, signatures, `latest.json`, `SHA256SUMS.txt`; repeated and honeypot beta and newsletter requests |
 | Request span | The line also carries the request span of the server log: `method` and `path`, without the query |
-| Never written | Client address, user agent, `Referer` URL, query strings, cookies other than the origin, form fields |
+| Never written | Client address, user agent, `Referer` URL, query strings, cookies other than the origin and article, form fields, email addresses, newsletter tokens |
 
-Count the events of a GCP project's logs: `scripts/web-stats.sh <project> [freshness, default 30d]`. It prints `count,event,origin,page,platform`.
+Count the events of a GCP project's logs: `scripts/web-stats.sh <project> [freshness, default 30d]`. It prints `count,event,origin,page,platform,article`.
 
 ## Platform changes required
 
