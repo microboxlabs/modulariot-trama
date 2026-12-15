@@ -23,8 +23,8 @@ describe("app version", () => {
     const root = copy();
     set(root, "0.4.2");
     expect(new Set(Object.values(versions(root)))).toEqual(new Set(["0.4.2", "(package.json)"]));
-    expect(check(root, "desktop-v0.4.2")).toEqual([]);
-    expect(check(root, "desktop-v0.4.3")).toEqual([expect.stringMatching(/does not match/)]);
+    expect(check(root, "v0.4.2")).toEqual([]);
+    expect(check(root, "v0.4.3")).toEqual([expect.stringMatching(/does not match/)]);
     expect(readFileSync(join(root, "src-tauri/Cargo.lock"), "utf8")).toContain('name = "trama"\nversion = "0.4.2"');
   });
 
