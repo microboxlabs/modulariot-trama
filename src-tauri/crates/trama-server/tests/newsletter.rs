@@ -24,12 +24,14 @@ fn temp(name: &str) -> PathBuf {
     dir
 }
 
+/// Contacts by email: unsubscribed, segments.
+type Contacts = HashMap<String, (bool, Vec<String>)>;
+
 #[derive(Clone, Default)]
 struct Resend {
     /// Method, path and body of every call.
     calls: Arc<Mutex<Vec<(String, String, Value)>>>,
-    /// Contacts by email: unsubscribed, segments.
-    contacts: Arc<Mutex<HashMap<String, (bool, Vec<String>)>>>,
+    contacts: Arc<Mutex<Contacts>>,
     contacts_status: Arc<AtomicU16>,
     url: String,
 }
@@ -371,6 +373,12 @@ async fn a_resend_failure_keeps_the_link_usable() {
     assert_eq!(s.subscribe(json!({ "email": "otra@example.com" })).await, received());
     settle().await;
     assert_eq!(resend.mails().len(), 1, "no link when Resend cannot say whether the address unsubscribed");
+    resend.contacts_status.store(200, Ordering::SeqCst);
+    assert_eq!(s.subscribe(json!({ "email": "otra@example.com" })).await, received());
+    let token = resend.token(1).await;
+    assert_eq!(resend.mails()[1]["to"], json!(["otra@example.com"]), "a failed send leaves no cooldown");
+    assert_eq!(s.running.app.db.newsletter_row("otra@example.com").unwrap().unwrap().1, 1, "nor counts against the daily limit");
+    assert_eq!(s.confirm(&token).await.0, StatusCode::OK);
     s.running.stop().await;
 }
 

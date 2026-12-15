@@ -824,6 +824,15 @@ impl Db {
             .optional()
     }
 
+    /// Gives back the send and the cooldown of a link that Resend did not take, so the address may ask again at once.
+    pub fn newsletter_send_failed(&self, email: &str, token_hash: &str) -> rusqlite::Result<()> {
+        self.db().execute(
+            "UPDATE newsletter_subscriptions SET last_sent_at = '1970-01-01T00:00:00.000Z', sends = MAX(sends - 1, 0) WHERE email = ?1 AND token_hash = ?2 AND confirmed_at IS NULL",
+            params![email, token_hash],
+        )?;
+        Ok(())
+    }
+
     /// Marks the address confirmed; false when another request confirmed it first.
     pub fn newsletter_confirmed(&self, email: &str, at: &str) -> rusqlite::Result<bool> {
         Ok(self.db().execute("UPDATE newsletter_subscriptions SET confirmed_at = ?2 WHERE email = ?1 AND confirmed_at IS NULL", params![email, at])? == 1)

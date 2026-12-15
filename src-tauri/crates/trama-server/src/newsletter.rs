@@ -107,27 +107,33 @@ pub async fn subscribe(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>
     }
     if outcome != NewsletterOutcome::Skip {
         let app = app.clone();
-        tokio::spawn(async move { send_link(&app, &email, &token).await });
+        tokio::spawn(async move {
+            if !send_link(&app, &email, &token).await {
+                if let Err(e) = app.db.newsletter_send_failed(&email, &digest(&token)) {
+                    tracing::error!(error = %e, "newsletter: could not record the failed send");
+                }
+            }
+        });
     }
     Ok(received())
 }
 
-/// Mails the confirmation link, unless Resend lists the address as unsubscribed.
-async fn send_link(app: &App, email: &str, token: &str) {
-    let Some((mailer, _)) = enabled(app) else { return };
+/// Mails the confirmation link, unless Resend lists the address as unsubscribed. False when Resend could not be reached.
+async fn send_link(app: &App, email: &str, token: &str) -> bool {
+    let Some((mailer, _)) = enabled(app) else { return false };
     match mailer.api(Method::GET, &["contacts", email], None).await {
         Ok((status, contact)) if status.is_success() && contact["unsubscribed"] == true => {
             tracing::info!(domain = domain(email), "newsletter: the address unsubscribed before; no link sent");
-            return;
+            return true;
         }
         Ok((status, _)) if status.is_success() || status == reqwest::StatusCode::NOT_FOUND => {}
         Ok((status, _)) => {
             tracing::warn!(domain = domain(email), status = status.as_u16(), "newsletter: contact lookup failed; no link sent");
-            return;
+            return false;
         }
         Err(e) => {
             tracing::warn!(domain = domain(email), error = %e, "newsletter: contact lookup failed; no link sent");
-            return;
+            return false;
         }
     }
     let link = format!("{}/newsletter/confirm?token={token}", mailer.site());
@@ -139,8 +145,12 @@ async fn send_link(app: &App, email: &str, token: &str) {
         link = escape(&link)
     );
     let mail = Email { from: mailer.sender(), to: vec![email], subject: "Confirm your subscription to the Trama blog", text, html, reply_to: None };
-    if let Err(e) = mailer.send_keyed(&format!("newsletter-confirm-{}", &digest(token)[..32]), &mail).await {
-        tracing::warn!(domain = domain(email), error = %e, "newsletter: confirmation link not sent");
+    match mailer.send_keyed(&format!("newsletter-confirm-{}", &digest(token)[..32]), &mail).await {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(domain = domain(email), error = %e, "newsletter: confirmation link not sent");
+            false
+        }
     }
 }
 

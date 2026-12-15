@@ -499,7 +499,7 @@ A static Hugo and Pagefind build, served at `/blog/` from `TRAMA_BLOG_DIR`. The 
 | `GET /newsletter`, `/newsletter/` | `307` to `/blog/newsletter/` when that page exists; else `404` |
 | `HEAD` | As `GET`, without the body. Other methods: `405`. |
 | Not found | `404` with the release's `404.html`, or a plain `404` without one. `Cache-Control: no-store`. |
-| Mount timeout (3 s) | `503`, `Retry-After: 30` |
+| Mount timeout (3 s), or no release loaded because the mount failed | `503`, `Retry-After: 30` |
 
 | Rule | Value |
 | --- | --- |
@@ -557,7 +557,7 @@ Without the segment, the key or the sender, subscribe answers `503 newsletter_un
 | `website` | Honeypot: when not empty, `202` and nothing is stored or sent |
 | Same answer | `202` for new, pending, confirmed and unsubscribed addresses. The link is mailed in the background. |
 | Link | 44 random letters and digits, valid 24 hours. `sharing.db` keeps only its SHA-256. A new link replaces the previous one. |
-| Repeats | A pending address gets a new link at most every 10 minutes and 3 times in 24 hours. A confirmed address gets nothing. |
+| Repeats | A pending address gets a new link at most every 10 minutes and 3 times in 24 hours. A confirmed address gets nothing. A link Resend does not take does not count. |
 | Before mailing | `GET /contacts/{email}`. An unsubscribed contact gets no mail. A lookup error sends no mail. |
 | Confirm | `GET /contacts/{email}`; not found: `POST /contacts` with `unsubscribed: false` and the segment; found and subscribed: `POST /contacts/{email}/segments/{segment}`; found and unsubscribed: nothing changes |
 | Beta requests | Never subscribed |

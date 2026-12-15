@@ -70,8 +70,10 @@ enum Read {
     /// The same release as before.
     Same,
     New(Release),
-    /// A network error, a timeout or an invalid file: keep the last good release.
+    /// An invalid file or release folder: keep the last good release.
     Keep,
+    /// A read error or a timeout: keep the last good release; without one the blog is unavailable.
+    Unreachable,
 }
 
 pub enum Lookup {
@@ -89,11 +91,12 @@ pub struct Blog {
     refresh: Duration,
     state: Mutex<(Option<Instant>, Option<Release>)>,
     refreshing: AtomicBool,
+    unreachable: AtomicBool,
 }
 
 impl Blog {
     pub fn new(root: PathBuf, refresh: Duration) -> Arc<Self> {
-        Arc::new(Self { root, refresh, state: Mutex::new((None, None)), refreshing: AtomicBool::new(false) })
+        Arc::new(Self { root, refresh, state: Mutex::new((None, None)), refreshing: AtomicBool::new(false), unreachable: AtomicBool::new(false) })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Option<Release>)> {
@@ -141,8 +144,9 @@ impl Blog {
         let known = self.cached().map(|r| r.id);
         let read = tokio::time::timeout(IO_TIMEOUT, self.read(known.as_deref())).await.unwrap_or_else(|_| {
             tracing::warn!("blog: the mount did not answer in time; keeping the last release");
-            Read::Keep
+            Read::Unreachable
         });
+        self.unreachable.store(matches!(read, Read::Unreachable), Ordering::Release);
         let mut state = self.state();
         state.0 = Some(Instant::now());
         match read {
@@ -151,7 +155,7 @@ impl Blog {
                 tracing::info!(release = %r.id, articles = r.articles.len(), "blog: serving a new release");
                 state.1 = Some(r);
             }
-            Read::Same | Read::Keep => {}
+            Read::Same | Read::Keep | Read::Unreachable => {}
         }
     }
 
@@ -166,7 +170,7 @@ impl Blog {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "blog: current.txt not readable; keeping the last release");
-                return Read::Keep;
+                return Read::Unreachable;
             }
         };
         let Some(id) = release_id(&text) else {
@@ -199,9 +203,21 @@ impl Blog {
         Read::New(Release { id: id.to_string(), dir, articles: Arc::new(articles) })
     }
 
+    /// `Unavailable` when there is no release because the mount did not answer.
+    async fn active(self: &Arc<Self>) -> Result<Option<Release>, ()> {
+        match self.release().await {
+            None if self.unreachable.load(Ordering::Acquire) => Err(()),
+            r => Ok(r),
+        }
+    }
+
     /// A regular file at `rel` inside the active release, never outside it through a link.
     pub async fn file(self: &Arc<Self>, rel: &str) -> Lookup {
-        let Some(release) = self.release().await else { return Lookup::Missing };
+        let release = match self.active().await {
+            Ok(Some(r)) => r,
+            Ok(None) => return Lookup::Missing,
+            Err(()) => return Lookup::Unavailable,
+        };
         let found = tokio::time::timeout(IO_TIMEOUT, async {
             let path = tokio::fs::canonicalize(release.dir.join(rel)).await.ok()?;
             let file = path.starts_with(&release.dir) && tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file());
@@ -249,9 +265,10 @@ fn unavailable() -> Response {
 /// `/blog`: the blog's index with its trailing slash.
 pub async fn root(State(app): S, req: Request) -> Response {
     let Some(blog) = app.blog.as_ref() else { return unknown_path() };
-    match blog.release().await {
-        Some(_) => redirect(PREFIX, req.uri().query(), true),
-        None => unknown_path(),
+    match blog.active().await {
+        Ok(Some(_)) => redirect(PREFIX, req.uri().query(), true),
+        Ok(None) => unknown_path(),
+        Err(()) => unavailable(),
     }
 }
 
@@ -317,10 +334,18 @@ async fn send(path: PathBuf, release: &str, mut req: Request) -> Response {
     if matches(&req, &etag) {
         return (StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response();
     }
+    let stale_range = req.headers().get(header::IF_RANGE).is_some_and(|v| v.as_bytes() != etag.as_bytes());
+    if stale_range {
+        req.headers_mut().remove(header::RANGE);
+    }
     for h in [header::IF_MODIFIED_SINCE, header::IF_UNMODIFIED_SINCE, header::IF_NONE_MATCH, header::IF_RANGE] {
         req.headers_mut().remove(h);
     }
-    let mut res = ServeFile::new(path).oneshot(req).await.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
+    let Ok(res) = tokio::time::timeout(IO_TIMEOUT, ServeFile::new(path).oneshot(req)).await else {
+        tracing::warn!("blog: the mount did not answer in time");
+        return unavailable();
+    };
+    let mut res = res.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
     res.headers_mut().remove(header::LAST_MODIFIED);
     res.headers_mut().insert(header::ETAG, tag);
     res
