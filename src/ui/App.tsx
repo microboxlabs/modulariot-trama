@@ -52,7 +52,7 @@ import { RefreshFloor } from "./planContext";
 import { trialText } from "./planText";
 import { Spotlight } from "./Spotlight";
 import { Shortcuts } from "./Shortcuts";
-import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PaletteIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
+import { ExpandIcon, EyeIcon, FolderIcon, HomeIcon, PencilIcon, PlusIcon, SearchIcon, ShareIcon } from "./icons";
 import { PaletteDialog } from "./PaletteField";
 import { setProjectPalette } from "../board/kinds/color";
 import { Sharing } from "../sharing/session";
@@ -1194,7 +1194,7 @@ function Workspace({
     return () => clearInterval(id);
   }, [stats !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [colorsOpen, setColorsOpen] = useState(false);
+  const [colors, setColors] = useState<Project | "board" | null>(null);
   useLayoutEffect(() => {
     setProjectPalette(project.palette ?? null);
     viewRef.current?.redraw();
@@ -1364,7 +1364,8 @@ function Workspace({
               onCreateBoard={(folder) => void createInFolder(folder)}
               onReveal={(folder) => void onRevealProject(folder.id).catch(fail)}
               onExport={(folder) => void exportProject(folder)} onRemove={removeProject}
-              onExportImages={(folder) => void flushRef.current().then((saved) => saved && setExporting({ kind: "folder", folder }), fail)} />
+              onExportImages={(folder) => void flushRef.current().then((saved) => saved && setExporting({ kind: "folder", folder }), fail)}
+              onColors={setColors} />
             {favoriteBoards.length > 0 && (
               <section className="board-folder favorite-boards" aria-label="Favoritas">
                 <h3 className="sidebar-section-title">Favoritas</h3>
@@ -1417,7 +1418,7 @@ function Workspace({
           onReleaseNotes={() => setReleaseNotes(true)} onCheckUpdates={updater.available ? () => void updater.check(true) : undefined} />
       </aside>
       <main className="stage">
-        {store && <BoardCanvas store={store} live={live} prep={prep} miniatures={miniatures} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} onOpenBoard={open} />}
+        {store && <BoardCanvas store={store} live={live} prep={prep} miniatures={miniatures} assets={assets} presence={presence} mode={mode} following={following} onFollowChange={setFollowing} onZoom={setZoom} viewRef={viewRef} onEditLive={setViewDialog} onToast={setToast} onPalette={setPalette} onAttach={attach} onOpenConnections={openConnections} onExport={setExporting} onColors={() => setColors("board")} onOpenBoard={open} />}
 
         <div className="title-bar">
           <div className="title">
@@ -1439,11 +1440,6 @@ function Workspace({
                 aria-label="Compartir" title="Compartir">
                 <ShareIcon />
               </button>
-              {!viewing && (
-                <button className="icon" onClick={() => setColorsOpen(true)} aria-haspopup="dialog" aria-label="Colores" title="Colores">
-                  <PaletteIcon />
-                </button>
-              )}
               <button className="icon" onClick={toggleMode} aria-pressed={viewing} aria-keyshortcuts="Meta+Shift+E Control+Shift+E"
                 aria-label={viewing ? "Editar" : "Modo vista"} title={viewing ? `Editar (${SHORTCUT_MODE})` : `Modo vista (${SHORTCUT_MODE})`}>
                 {viewing ? <PencilIcon /> : <EyeIcon />}
@@ -1719,13 +1715,17 @@ function Workspace({
         <ExportDialog start={exporting} view={viewRef.current} folder={project} live={live} onClose={() => setExporting(null)}
           folderBoards={(folder) => ({ list: () => createStorage(folder.id).list(), load: async (id) => migrate(await createStorage(folder.id).load(id)) })} />
       )}
-      {colorsOpen && doc && (
-        <PaletteDialog board={doc.palette ?? null} project={project.palette ?? null} projectName={project.name}
-          onBoard={(id) => store?.edit((d) => {
+      {colors === "board" && doc && (
+        <PaletteDialog project={project.palette ?? null} projectName={project.name}
+          board={{ value: doc.palette ?? null, onChange: (id) => store?.edit((d) => {
             if (id) d.palette = id;
             else delete d.palette;
-          })}
-          onProject={(id) => onProjectPalette(project.id, id)} onClose={() => setColorsOpen(false)} />
+          }) }}
+          onProject={(id) => onProjectPalette(project.id, id)} onClose={() => setColors(null)} />
+      )}
+      {colors && colors !== "board" && (
+        <PaletteDialog project={projects.find((p) => p.id === colors.id)?.palette ?? null} projectName={colors.name}
+          onProject={(id) => onProjectPalette(colors.id, id)} onClose={() => setColors(null)} />
       )}
       {releaseNotes && <ReleaseNotes installed={__APP_VERSION__} onClose={() => setReleaseNotes(false)} />}
       <UpdatePrompt updater={updater} save={() => flushRef.current()}
