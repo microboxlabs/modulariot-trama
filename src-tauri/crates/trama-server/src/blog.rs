@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
+use tower_http::timeout::TimeoutBody;
 
 pub const PREFIX: &str = "/blog/";
 
@@ -90,13 +91,14 @@ pub struct Blog {
     root: PathBuf,
     refresh: Duration,
     state: Mutex<(Option<Instant>, Option<Release>)>,
+    load: tokio::sync::Mutex<()>,
     refreshing: AtomicBool,
     unreachable: AtomicBool,
 }
 
 impl Blog {
     pub fn new(root: PathBuf, refresh: Duration) -> Arc<Self> {
-        Arc::new(Self { root, refresh, state: Mutex::new((None, None)), refreshing: AtomicBool::new(false), unreachable: AtomicBool::new(false) })
+        Arc::new(Self { root, refresh, state: Mutex::new((None, None)), load: tokio::sync::Mutex::new(()), refreshing: AtomicBool::new(false), unreachable: AtomicBool::new(false) })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, Option<Release>)> {
@@ -122,7 +124,10 @@ impl Blog {
         if self.stale() && !self.refreshing.swap(true, Ordering::AcqRel) {
             let blog = self.clone();
             tokio::spawn(async move {
-                blog.refresh().await;
+                let _load = blog.load.lock().await;
+                if blog.stale() {
+                    blog.read_and_apply().await;
+                }
                 blog.refreshing.store(false, Ordering::Release);
             });
         }
@@ -135,12 +140,19 @@ impl Blog {
             self.refresh_in_background();
             return release;
         }
-        self.refresh().await;
+        let _load = self.load.lock().await;
+        if self.state().0.is_none() {
+            self.read_and_apply().await;
+        }
         self.cached()
     }
 
-    /// Reads `current.txt` and, for a new release, lists it. Never holds the lock during I/O.
     pub async fn refresh(&self) {
+        let _load = self.load.lock().await;
+        self.read_and_apply().await;
+    }
+
+    async fn read_and_apply(&self) {
         let known = self.cached().map(|r| r.id);
         let read = tokio::time::timeout(IO_TIMEOUT, self.read(known.as_deref())).await.unwrap_or_else(|_| {
             tracing::warn!("blog: the mount did not answer in time; keeping the last release");
@@ -180,23 +192,40 @@ impl Blog {
         if known == Some(id) {
             return Read::Same;
         }
-        let dir = match tokio::fs::canonicalize(self.root.join("releases").join(id)).await {
-            Ok(d) if tokio::fs::metadata(&d).await.is_ok_and(|m| m.is_dir()) => d,
-            _ => {
-                tracing::warn!(release = id, "blog: the release folder is missing; keeping the last release");
-                return Read::Keep;
-            }
+        let root = match tokio::fs::canonicalize(&self.root).await {
+            Ok(root) => root,
+            Err(error) => return failed_read(error),
         };
-        if !tokio::fs::metadata(dir.join("index.html")).await.is_ok_and(|m| m.is_file()) {
-            tracing::warn!(release = id, "blog: the release has no index.html; keeping the last release");
-            return Read::Keep;
+        let expected = root.join("releases").join(id);
+        let dir = match tokio::fs::canonicalize(&expected).await {
+            Ok(dir) if dir == expected => dir,
+            Ok(_) => return Read::Keep,
+            Err(error) => return failed_read(error),
+        };
+        match in_release(&dir, "index.html").await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Read::Keep,
+            Err(error) => return failed_read(error),
         }
+        let mut entries = match tokio::fs::read_dir(&dir).await {
+            Ok(entries) => entries,
+            Err(error) => return failed_read(error),
+        };
         let mut articles = HashSet::new();
-        if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
-                if articles.len() < MAX_ARTICLES && article_slug(&name) && entry.file_type().await.is_ok_and(|t| t.is_dir()) {
-                    articles.insert(name);
+        while articles.len() < MAX_ARTICLES {
+            let entry = match entries.next_entry().await {
+                Ok(Some(entry)) => entry,
+                Ok(None) => break,
+                Err(error) => return failed_read(error),
+            };
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+            if article_slug(&name) {
+                match entry.file_type().await {
+                    Ok(kind) if kind.is_dir() => {
+                        articles.insert(name);
+                    }
+                    Ok(_) => {}
+                    Err(error) => return failed_read(error),
                 }
             }
         }
@@ -218,15 +247,14 @@ impl Blog {
             Ok(None) => return Lookup::Missing,
             Err(()) => return Lookup::Unavailable,
         };
-        let found = tokio::time::timeout(IO_TIMEOUT, async {
-            let path = tokio::fs::canonicalize(release.dir.join(rel)).await.ok()?;
-            let file = path.starts_with(&release.dir) && tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file());
-            file.then_some(path)
-        })
-        .await;
-        match found {
-            Ok(Some(path)) => Lookup::Found { path, release: release.id },
-            Ok(None) => Lookup::Missing,
+        match tokio::time::timeout(IO_TIMEOUT, in_release(&release.dir, rel)).await {
+            Ok(Ok(Some(path))) => Lookup::Found { path, release: release.id },
+            Ok(Ok(None)) => Lookup::Missing,
+            Ok(Err(error)) if missing(&error) => Lookup::Missing,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "blog: file could not be read");
+                Lookup::Unavailable
+            }
             Err(_) => {
                 tracing::warn!("blog: the mount did not answer in time");
                 Lookup::Unavailable
@@ -238,6 +266,27 @@ impl Blog {
     pub fn article_exists(&self, slug: &str) -> bool {
         article_slug(slug) && self.cached().is_some_and(|r| r.articles.contains(slug))
     }
+}
+
+fn missing(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
+
+fn failed_read(error: std::io::Error) -> Read {
+    if missing(&error) {
+        Read::Keep
+    } else {
+        tracing::warn!(%error, "blog: release could not be read");
+        Read::Unreachable
+    }
+}
+
+async fn in_release(dir: &std::path::Path, rel: &str) -> std::io::Result<Option<PathBuf>> {
+    let path = tokio::fs::canonicalize(dir.join(rel)).await?;
+    if !path.starts_with(dir) || !tokio::fs::metadata(&path).await?.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(path))
 }
 
 fn redirect(to: &str, query: Option<&str>, permanent: bool) -> Response {
@@ -345,7 +394,7 @@ async fn send(path: PathBuf, release: &str, mut req: Request) -> Response {
         tracing::warn!("blog: the mount did not answer in time");
         return unavailable();
     };
-    let mut res = res.map(IntoResponse::into_response).unwrap_or_else(|e| match e {});
+    let mut res = res.map(|res| res.map(|body| axum::body::Body::new(TimeoutBody::new(IO_TIMEOUT, body)))).unwrap_or_else(|e| match e {});
     res.headers_mut().remove(header::LAST_MODIFIED);
     res.headers_mut().insert(header::ETAG, tag);
     res
@@ -360,6 +409,9 @@ async fn not_found(blog: &Arc<Blog>, method: &Method) -> Response {
     let mut req = Request::new(axum::body::Body::empty());
     *req.method_mut() = method.clone();
     let mut res = send(path, &release, req).await;
+    if res.status().is_server_error() {
+        return unavailable();
+    }
     if res.status() != StatusCode::OK {
         return unknown_path();
     }
@@ -383,15 +435,20 @@ pub async fn serve(State(app): S, req: Request) -> Response {
         r => r.to_string(),
     };
     let method = req.method().clone();
-    if bundle_path(&format!("/{rel}")).is_none() {
+    let first = rest.split('/').next().unwrap_or("");
+    if first == "releases" || release_id(first).is_some() || bundle_path(&format!("/{rel}")).is_none() {
         return not_found(blog, &method).await;
     }
     let (path, release) = match blog.file(&rel).await {
         Lookup::Found { path, release } => (path, release),
         Lookup::Unavailable => return unavailable(),
         Lookup::Missing => {
-            if !rest.is_empty() && !rest.ends_with('/') && matches!(blog.file(&format!("{rest}/index.html")).await, Lookup::Found { .. }) {
-                return redirect(&format!("{PREFIX}{rest}/"), req.uri().query(), true);
+            if !rest.is_empty() && !rest.ends_with('/') {
+                match blog.file(&format!("{rest}/index.html")).await {
+                    Lookup::Found { .. } => return redirect(&format!("{PREFIX}{rest}/"), req.uri().query(), true),
+                    Lookup::Unavailable => return unavailable(),
+                    Lookup::Missing => {}
+                }
             }
             return not_found(blog, &method).await;
         }
@@ -400,6 +457,9 @@ pub async fn serve(State(app): S, req: Request) -> Response {
     let mut res = send(path, &release, req).await;
     if res.status() == StatusCode::NOT_FOUND {
         return not_found(blog, &method).await;
+    }
+    if res.status().is_server_error() {
+        return unavailable();
     }
     let html = rel.ends_with(".html");
     let h = res.headers_mut();

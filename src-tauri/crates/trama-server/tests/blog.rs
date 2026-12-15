@@ -178,6 +178,9 @@ async fn paths_redirect_to_folders_and_never_leave_the_release() {
     write(blog.join("outside.txt"), "outside");
     #[cfg(unix)]
     std::os::unix::fs::symlink(blog.join("outside.txt"), blog.join("releases").join(A).join("link.txt")).unwrap();
+    let active = blog.join("releases").join(A);
+    write(active.join("releases/index.html"), "reserved");
+    write(active.join(B).join("index.html"), "reserved");
     point(&blog, A);
     let s = Server::start(&dir, Some(blog.clone())).await;
 
@@ -218,6 +221,7 @@ async fn paths_redirect_to_folders_and_never_leave_the_release() {
         "/blog/css/",
         "/blog/..%2f..%2fcurrent.txt",
         "/blog/releases/",
+        &format!("/blog/{B}/"),
         &format!("/blog/releases/{B}/index.html"),
         &format!("/blog/{B}/index.html"),
         "/blog/link.txt",
@@ -241,6 +245,28 @@ async fn paths_redirect_to_folders_and_never_leave_the_release() {
     let res = s.get("/newsletter/?ref=footer").await;
     assert_eq!((res.status(), header(&res, "location")), (StatusCode::TEMPORARY_REDIRECT, "/blog/newsletter/?ref=footer".to_string()));
     assert_eq!(s.get("/newsletter").await.status(), StatusCode::TEMPORARY_REDIRECT);
+    s.running.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_indirect_release_root_or_index_keeps_the_last_good_release() {
+    let dir = temp("indirect");
+    let blog = dir.join("blog");
+    release(&blog, A, "A");
+    let alternate = dir.join("other");
+    write(alternate.join("index.html"), "Other");
+    std::os::unix::fs::symlink(&alternate, blog.join("releases").join(B)).unwrap();
+    std::fs::create_dir(blog.join("releases").join(C)).unwrap();
+    std::os::unix::fs::symlink(alternate.join("index.html"), blog.join("releases").join(C).join("index.html")).unwrap();
+    point(&blog, A);
+    let s = Server::start(&dir, Some(blog.clone())).await;
+    assert!(s.text("/blog/").await.1.contains("Blog A"));
+    for release in [B, C] {
+        point(&blog, release);
+        s.refresh().await;
+        assert!(s.text("/blog/").await.1.contains("Blog A"));
+    }
     s.running.stop().await;
 }
 
