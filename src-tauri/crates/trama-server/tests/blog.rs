@@ -8,6 +8,8 @@ use trama_server::Running;
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+/// The site's real robots.txt.
+const ROBOTS: &str = include_str!("../../../../site/public/robots.txt");
 
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("trama-blog-{name}-{}", std::process::id()));
@@ -49,6 +51,7 @@ fn config(dir: &Path, blog: Option<PathBuf>) -> Config {
     let (viewer, site) = (dir.join("viewer"), dir.join("site"));
     write(viewer.join("index.html"), "<!doctype html><div id=\"root\">viewer</div>");
     write(site.join("index.html"), "<!doctype html><nav><a href=\"/blog/\" data-blog hidden>Blog</a></nav>");
+    write(site.join("robots.txt"), ROBOTS);
     let mut c = Config::defaults(dir.join("data"));
     c.bind = "127.0.0.1:0".parse().unwrap();
     c.secret_key = Some("k".repeat(40));
@@ -258,6 +261,44 @@ async fn the_homepage_links_the_blog_only_while_it_has_a_release() {
     s.refresh().await;
     let home = s.text("/").await.1;
     assert!(home.contains("<a href=\"/blog/\" data-blog>Blog</a>"), "{home}");
+    s.running.stop().await;
+}
+
+const BLOG_LINES: [&str; 2] = ["Allow: /blog/", "Sitemap: https://trama.modulariot.com/blog/sitemap.xml"];
+
+async fn robots(s: &Server) -> Vec<String> {
+    let res = s.get("/robots.txt").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(header(&res, "content-type"), "text/plain; charset=utf-8");
+    assert_eq!(header(&res, "last-modified"), "");
+    res.text().await.unwrap().lines().map(str::to_string).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn robots_txt_names_the_blog_only_while_it_has_a_release() {
+    let site_lines: Vec<String> = ROBOTS.lines().filter(|l| !l.contains("/blog/")).map(str::to_string).collect();
+    assert!(BLOG_LINES.iter().all(|l| ROBOTS.lines().any(|r| r == *l)), "the site's robots.txt names the blog");
+
+    let s = Server::start(&temp("robots-none"), None).await;
+    assert_eq!(robots(&s).await, site_lines, "without TRAMA_BLOG_DIR");
+    assert_eq!(s.get("/blog/sitemap.xml").await.status(), StatusCode::NOT_FOUND);
+    s.running.stop().await;
+
+    let dir = temp("robots-blog");
+    let blog = dir.join("blog");
+    std::fs::create_dir_all(&blog).unwrap();
+    let s = Server::start(&dir, Some(blog.clone())).await;
+    assert_eq!(robots(&s).await, site_lines, "without a release");
+
+    release(&blog, A, "A");
+    point(&blog, A);
+    s.refresh().await;
+    assert_eq!(robots(&s).await, ROBOTS.lines().map(str::to_string).collect::<Vec<_>>(), "with a release");
+    assert_eq!(s.get("/blog/sitemap.xml").await.status(), StatusCode::OK);
+
+    std::fs::remove_file(blog.join("current.txt")).unwrap();
+    s.refresh().await;
+    assert_eq!(robots(&s).await, site_lines, "after the blog is turned off");
     s.running.stop().await;
 }
 

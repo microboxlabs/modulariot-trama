@@ -507,6 +507,7 @@ A static Hugo and Pagefind build, served at `/blog/` from `TRAMA_BLOG_DIR`. The 
 | Releases | Only the release named in `current.txt` is reachable. `/blog/releases/...` and `/blog/<id>/...` answer `404`. |
 | Last good release | A `current.txt` that cannot be read (except when it does not exist), an invalid id, a missing folder or a release without `index.html` keep the release served before. A missing `current.txt` turns the blog off. |
 | Homepage | Links marked `data-blog hidden` lose `hidden` while a release is loaded. The homepage uses the cached state and never waits for the mount. |
+| `/robots.txt` | The site's file. Lines containing `/blog/` are removed while no release is loaded or `TRAMA_BLOG_DIR` is unset. `Cache-Control: no-cache`, no validators. |
 | Validators | `ETag` from the release id, size and modification time; no `Last-Modified`. A rollback changes the `ETag`. |
 | `Cache-Control` | `no-cache` for `.html`, `.xml`, `.json`, `.txt` and `pagefind*` files; `public, max-age=300` for the rest |
 | Types | `.html` `text/html; charset=utf-8`, `.xml` `application/xml; charset=utf-8`, `.wasm` `application/wasm`, Pagefind `.pf_fragment`, `.pf_index`, `.pf_meta`, `.pagefind` `application/octet-stream`; others by extension |

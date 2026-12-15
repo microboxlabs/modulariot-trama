@@ -284,7 +284,7 @@ pub fn router(app: Arc<App>) -> Router {
                 .fold(api.route("/", get(viewer::home)), |r, path| r.route(path, get(viewer::app_page)))
                 .route("/{id}", get(viewer::share_page));
             let pages = match config.site_dir {
-                Some(_) => viewer::MOVED_PAGES.iter().fold(pages, |r, &(from, to)| r.route(from, get(move |req: axum::extract::Request| async move { viewer::moved(&req, to) }))),
+                Some(_) => viewer::MOVED_PAGES.iter().fold(pages.route("/robots.txt", get(viewer::robots)), |r, &(from, to)| r.route(from, get(move |req: axum::extract::Request| async move { viewer::moved(&req, to) }))),
                 None => pages,
             };
             pages.fallback(viewer::file)

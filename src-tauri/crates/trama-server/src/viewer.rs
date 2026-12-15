@@ -136,6 +136,22 @@ pub async fn file(State(app): S, req: Request) -> Response {
     res
 }
 
+/// `/robots.txt` of the site, without its `/blog/` lines while the blog has no release.
+pub async fn robots(State(app): S) -> Response {
+    let Some(dir) = &app.config.site_dir else { return unknown_path() };
+    let Ok(text) = tokio::fs::read_to_string(dir.join("robots.txt")).await else { return unknown_path() };
+    let blog = match &app.blog {
+        Some(b) => b.release().await.is_some(),
+        None => false,
+    };
+    let text: String = text.lines().filter(|l| blog || !l.contains("/blog/")).map(|l| format!("{l}\n")).collect();
+    let mut res = text.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
+}
+
 /// The site marks its blog links `data-blog hidden`; the homepage shows them while the blog has a release.
 const HIDDEN_BLOG_LINK: &str = "data-blog hidden";
 

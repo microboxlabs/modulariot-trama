@@ -148,7 +148,7 @@ See [RELEASING.md](RELEASING.md) to build and publish a macOS release.
 | --- | --- |
 | `site/index.html` | Homepage content and search metadata. |
 | `site/seo.ts` | Structured data for Trama, ModularIoT and the monthly plans. |
-| `site/public/robots.txt`, `site/public/sitemap.xml` | Allow crawling of each public page and list its canonical URL in the sitemap. |
+| `site/public/robots.txt`, `site/public/sitemap.xml` | Allow crawling of each public page and list its canonical URL in the sitemap. The server removes the `/blog/` lines of `robots.txt` while the blog has no release. |
 | `site/offers.json` | The plans shown: the response of the platform's `GET /api/v1/products/trama/offers`. Save it again when the catalog changes. |
 | `site/figures/` | Drawings written into the page at build time. |
 | `site/public/site/media/` | Recordings of the app. |
