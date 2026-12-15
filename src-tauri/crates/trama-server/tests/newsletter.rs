@@ -33,6 +33,10 @@ struct Resend {
     calls: Arc<Mutex<Vec<(String, String, Value)>>>,
     contacts: Arc<Mutex<Contacts>>,
     contacts_status: Arc<AtomicU16>,
+    create_status: Arc<AtomicU16>,
+    lookup_status: Arc<AtomicU16>,
+    pause_create: Arc<tokio::sync::Notify>,
+    resume_create: Arc<tokio::sync::Notify>,
     url: String,
 }
 
@@ -55,6 +59,14 @@ impl Resend {
                 "/contacts",
                 post(|State(f): State<Resend>, Json(body): Json<Value>| async move {
                     f.record("POST", "/contacts", body.clone());
+                    match f.create_status.load(Ordering::SeqCst) {
+                        0 => {}
+                        200 => {
+                            f.pause_create.notify_one();
+                            f.resume_create.notified().await;
+                        }
+                        status => return (AxumStatus::from_u16(status).unwrap(), Json(json!({}))),
+                    }
                     if let Some(s) = f.failing() {
                         return (s, Json(json!({})));
                     }
@@ -68,6 +80,9 @@ impl Resend {
                 "/contacts/{email}",
                 get(|State(f): State<Resend>, UrlPath(email): UrlPath<String>| async move {
                     f.record("GET", &format!("/contacts/{email}"), Value::Null);
+                    if f.lookup_status.load(Ordering::SeqCst) == 200 {
+                        return (AxumStatus::OK, Json(json!({"id": "c1"})));
+                    }
                     if let Some(s) = f.failing() {
                         return (s, Json(json!({})));
                     }
@@ -86,7 +101,9 @@ impl Resend {
                     }
                     match f.contacts.lock().unwrap().get_mut(&email) {
                         Some((_, segments)) => {
-                            segments.push(segment.clone());
+                            if !segments.contains(&segment) {
+                                segments.push(segment.clone());
+                            }
                             (AxumStatus::OK, Json(json!({ "id": segment })))
                         }
                         None => (AxumStatus::NOT_FOUND, Json(json!({}))),
@@ -272,7 +289,7 @@ async fn a_pending_address_gets_a_new_link_only_after_the_cooldown_and_three_a_d
     settle().await;
     assert_eq!(resend.mails().len(), 1, "no second link within ten minutes");
 
-    let past = "UPDATE newsletter_subscriptions SET last_sent_at = '2000-01-01T00:00:00.000Z' WHERE email = ?1";
+    let past = "UPDATE newsletter_subscriptions SET last_sent_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-11 minutes') WHERE email = ?1";
     s.sql(past, "ana@example.com");
     assert_eq!(s.subscribe_from(&mut ip, ana.clone()).await, received());
     let second = resend.token(1).await;
@@ -287,10 +304,14 @@ async fn a_pending_address_gets_a_new_link_only_after_the_cooldown_and_three_a_d
     settle().await;
     assert_eq!(resend.mails().len(), 3, "three links a day at most");
 
-    s.sql("UPDATE newsletter_subscriptions SET last_sent_at = '2000-01-01T00:00:00.000Z', window_start = '2000-01-01T00:00:00.000Z' WHERE email = ?1", "ana@example.com");
-    assert_eq!(s.subscribe_from(&mut ip, ana).await, received());
+    s.sql("UPDATE newsletter_subscriptions SET third_sent_at = '2000-01-01T00:00:00.000Z' WHERE email = ?1", "ana@example.com");
+    assert_eq!(s.subscribe_from(&mut ip, ana.clone()).await, received());
     let fourth = resend.token(3).await;
-    assert_eq!(s.confirm(&fourth).await.0, StatusCode::OK, "the next day the count starts again");
+    s.sql(past, "ana@example.com");
+    assert_eq!(s.subscribe_from(&mut ip, ana).await, received());
+    settle().await;
+    assert_eq!(resend.mails().len(), 4, "only the oldest of the three sends left the 24-hour window");
+    assert_eq!(s.confirm(&fourth).await.0, StatusCode::OK);
     s.running.stop().await;
 }
 
@@ -380,6 +401,105 @@ async fn a_resend_failure_keeps_the_link_usable() {
     assert_eq!(s.running.app.db.newsletter_row("otra@example.com").unwrap().unwrap().1, 1, "nor counts against the daily limit");
     assert_eq!(s.confirm(&token).await.0, StatusCode::OK);
     s.running.stop().await;
+}
+
+#[tokio::test]
+async fn an_ambiguous_contact_is_not_mailed_or_added_and_a_failed_resend_keeps_the_old_link() {
+    let dir = temp("ambiguous-contact");
+    let resend = Resend::start().await;
+    let s = Server::start(config(&dir, &resend, true)).await;
+    let ana = json!({ "email": "ana@example.com" });
+    assert_eq!(s.subscribe(ana.clone()).await, received());
+    let token = resend.token(0).await;
+    s.sql("UPDATE newsletter_subscriptions SET last_sent_at = '2000-01-01T00:00:00.000Z' WHERE email = ?1", "ana@example.com");
+
+    resend.lookup_status.store(200, Ordering::SeqCst);
+    assert_eq!(s.subscribe(ana).await, received());
+    settle().await;
+    assert_eq!(resend.mails().len(), 1);
+    assert_eq!(s.confirm(&token).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(resend.contact("ana@example.com").is_none());
+
+    resend.lookup_status.store(0, Ordering::SeqCst);
+    resend.create_status.store(500, Ordering::SeqCst);
+    assert_eq!(s.confirm(&token).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!resend.contact_calls().iter().any(|(_, path)| path.contains("/segments/")));
+
+    resend.create_status.store(0, Ordering::SeqCst);
+    assert_eq!(s.confirm(&token).await.0, StatusCode::OK);
+    s.running.stop().await;
+}
+
+#[tokio::test]
+async fn a_confirmation_prevents_another_confirmation_and_token_rotation_in_flight() {
+    let dir = temp("confirm-in-flight");
+    let resend = Resend::start().await;
+    let s = Server::start(config(&dir, &resend, true)).await;
+    s.subscribe(json!({ "email": "ana@example.com" })).await;
+    let token = resend.token(0).await;
+    s.sql("UPDATE newsletter_subscriptions SET last_sent_at = '2000-01-01T00:00:00.000Z' WHERE email = ?1", "ana@example.com");
+    resend.create_status.store(200, Ordering::SeqCst);
+    let during = async {
+        tokio::time::timeout(Duration::from_secs(3), resend.pause_create.notified()).await.unwrap();
+        assert_eq!(s.confirm(&token).await.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(s.subscribe(json!({ "email": "ana@example.com" })).await, received());
+        resend.resume_create.notify_one();
+    };
+    let (first, ()) = tokio::join!(s.confirm(&token), during);
+    assert_eq!(first.0, StatusCode::OK);
+    assert_eq!(s.confirm(&token).await.0, StatusCode::OK);
+    assert_eq!(resend.mails().len(), 1);
+    assert_eq!(resend.contact_calls().iter().filter(|(_, path)| path == "/contacts").count(), 1);
+    s.running.stop().await;
+}
+
+#[tokio::test]
+async fn a_failed_local_confirmation_can_be_retried_after_resend_accepted() {
+    let dir = temp("confirm-storage");
+    let resend = Resend::start().await;
+    let s = Server::start(config(&dir, &resend, true)).await;
+    let email = "ana@example.com";
+    s.subscribe(json!({ "email": email })).await;
+    let token = resend.token(0).await;
+    let db = rusqlite::Connection::open(s.running.app.config.data_dir.join("sharing.db")).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_confirm BEFORE UPDATE OF confirmed_at ON newsletter_subscriptions
+        WHEN NEW.confirmed_at IS NOT NULL BEGIN SELECT RAISE(FAIL, 'write failed'); END;").unwrap();
+
+    assert_eq!(s.confirm(&token).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!s.confirmed(email));
+    assert_eq!(resend.contact(email), Some((false, vec![SEGMENT.to_string()])));
+
+    db.execute_batch("DROP TRIGGER fail_confirm").unwrap();
+    s.sql("UPDATE newsletter_subscriptions SET confirming_until = '2000-01-01T00:00:00.000Z' WHERE email = ?1", email);
+    assert_eq!(s.confirm(&token).await.0, StatusCode::OK);
+    assert!(s.confirmed(email));
+    assert_eq!(resend.contact(email), Some((false, vec![SEGMENT.to_string()])));
+    s.running.stop().await;
+}
+
+#[tokio::test]
+async fn old_pending_addresses_are_removed_after_turning_off_the_site() {
+    let dir = temp("retention");
+    let resend = Resend::start().await;
+    let mut cfg = config(&dir, &resend, true);
+    let s = Server::start(cfg.clone()).await;
+    let email = "ana@example.com";
+    s.subscribe(json!({ "email": email })).await;
+    resend.token(0).await;
+    s.sql("UPDATE newsletter_subscriptions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE email = ?1", email);
+    s.running.stop().await;
+
+    cfg.site_dir = None;
+    let off = Server::start(cfg).await;
+    for _ in 0..50 {
+        if off.running.app.db.newsletter_row(email).unwrap().is_none() {
+            off.running.stop().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    off.running.stop().await;
+    panic!("the server retained an expired newsletter request");
 }
 
 #[tokio::test]

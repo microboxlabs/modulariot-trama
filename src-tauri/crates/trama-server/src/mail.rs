@@ -192,7 +192,9 @@ pub fn spawn_retries(app: Arc<App>, mut shutdown: watch::Receiver<bool>) {
             app.telemetry.retain_recent();
             app.newsletter.retain_recent();
             crate::newsletter::forget(&app);
-            retry(&app).await;
+            if app.config.site_dir.is_some() || app.config.blog_dir.is_some() {
+                retry(&app).await;
+            }
         }
     });
 }

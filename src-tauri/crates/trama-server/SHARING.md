@@ -557,12 +557,12 @@ Without the segment, the key or the sender, subscribe answers `503 newsletter_un
 | `website` | Honeypot: when not empty, `202` and nothing is stored or sent |
 | Same answer | `202` for new, pending, confirmed and unsubscribed addresses. The link is mailed in the background. |
 | Link | 44 random letters and digits, valid 24 hours. `sharing.db` keeps only its SHA-256. A new link replaces the previous one. |
-| Repeats | A pending address gets a new link at most every 10 minutes and 3 times in 24 hours. A confirmed address gets nothing. A link Resend does not take does not count. |
-| Before mailing | `GET /contacts/{email}`. An unsubscribed contact gets no mail. A lookup error sends no mail. |
+| Repeats | A pending address gets at most one link every 10 minutes and three in any 24-hour period. A confirmed address gets no link. The previous link stays active until Resend accepts the replacement. |
+| Before mailing | `GET /contacts/{email}`. Email requires a missing contact or an explicit `unsubscribed: false` in the response. |
 | Confirm | `GET /contacts/{email}`; not found: `POST /contacts` with `unsubscribed: false` and the segment; found and subscribed: `POST /contacts/{email}/segments/{segment}`; found and unsubscribed: nothing changes |
 | Beta requests | Never subscribed |
 | Errors (subscribe) | `400 invalid_request`, `413 body_too_large`, `429 rate_limited`, `503 newsletter_unavailable` |
-| Confirm pages | `200` confirmed (also when used again); `404` unknown or replaced link; `409` unsubscribed contact, left unsubscribed; `410` expired; `503` Resend error, the link stays valid |
+| Confirm pages | `200` confirmed (also when used again); `404` unknown or replaced link; `409` unsubscribed contact, left unsubscribed; `410` expired; `503` temporary failure or a send or confirmation in progress. Retry the same link. |
 | Rate | 5 subscribe requests per hour per client address, besides `TRAMA_RATE_PER_IP` |
 | Retention | Requests never confirmed are deleted 7 days after the link expires. Confirmed rows keep the address, the confirmation time and the attribution. |
 | Logs | Only the mail domain; never the address or the link |

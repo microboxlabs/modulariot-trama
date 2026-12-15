@@ -432,27 +432,36 @@ async fn a_subscription_is_counted_with_its_article_and_no_address_or_token_is_l
     assert_eq!(subscribe("lector@example.com", reader).await.unwrap().status(), StatusCode::ACCEPTED);
     assert_eq!(subscribe("privado@example.com", vec![("dnt", "1"), ("cookie", "trama_article=first-post")]).await.unwrap().status(), StatusCode::ACCEPTED);
 
-    let mut token = String::new();
-    for _ in 0..200 {
-        if let Some(m) = mails.lock().unwrap().iter().find(|m| m["to"][0] == "lector@example.com") {
-            let text = m["text"].as_str().unwrap();
-            let at = text.find("token=").unwrap() + "token=".len();
-            token = text[at..at + 44].to_string();
+    let mailed_token = |email: &'static str| {
+        let mails = &mails;
+        async move {
+            for _ in 0..200 {
+                if let Some(m) = mails.lock().unwrap().iter().find(|m| m["to"][0] == email) {
+                    let text = m["text"].as_str().unwrap();
+                    let at = text.find("token=").unwrap() + "token=".len();
+                    return text[at..at + 44].to_string();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("no link from the simulated mailer");
         }
-        if !token.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    };
+    let token = mailed_token("lector@example.com").await;
     assert_eq!(reqwest::get(format!("{}/newsletter/confirm?token={token}", site.base)).await.unwrap().status(), StatusCode::OK);
     let res = site.http.post(format!("{}/newsletter/confirm", site.base)).form(&[("token", token.as_str())]).send().await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    for (email, header) in [("dnt@example.com", "dnt"), ("gpc@example.com", "sec-gpc")] {
+        assert_eq!(subscribe(email, vec![("cookie", "trama_origin=google; trama_article=first-post")]).await.unwrap().status(), StatusCode::ACCEPTED);
+        let opted_out = mailed_token(email).await;
+        let res = site.http.post(format!("{}/newsletter/confirm", site.base)).header(header, "1").form(&[("token", opted_out.as_str())]).send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
 
     let event = |name: &str| json!({ "web_event": name, "origin": "google", "article": "first-post" });
-    assert_eq!(log.events(), vec![event("newsletter_request"), event("newsletter_confirm")]);
+    assert_eq!(log.events(), vec![event("newsletter_request"), event("newsletter_confirm"), event("newsletter_request"), event("newsletter_request")]);
     let all = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    for private in ["lector@example.com", "privado@example.com", "lector", token.as_str(), "re_test_key"] {
+    for private in ["lector@example.com", "privado@example.com", "dnt@example.com", "gpc@example.com", "lector", token.as_str(), "re_test_key"] {
         assert!(!all.contains(private), "{private} in the log");
     }
     assert!(all.contains("/newsletter/confirm"), "the request span names the path without the query");

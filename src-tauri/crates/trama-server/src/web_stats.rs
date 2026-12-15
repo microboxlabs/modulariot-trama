@@ -89,11 +89,17 @@ pub fn installer(name: &str) -> Option<(&'static str, &'static str)> {
     INSTALLERS.iter().find(|(ending, _, _)| name.ends_with(ending)).map(|(_, system, package)| (*system, *package))
 }
 
-/// A browser request that allows tracking: not a prefetch, a crawler, a scripted client such as the
-/// app's updater, or a browser that sends `DNT: 1` or `Sec-GPC: 1`.
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("").trim()
+}
+
+pub(crate) fn allows_tracking(headers: &HeaderMap) -> bool {
+    header_text(headers, "dnt") != "1" && header_text(headers, "sec-gpc") != "1"
+}
+
 fn browser(headers: &HeaderMap) -> bool {
-    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
-    if text("dnt") == "1" || text("sec-gpc") == "1" {
+    let text = |name: &str| header_text(headers, name).to_ascii_lowercase();
+    if !allows_tracking(headers) {
         return false;
     }
     if ["sec-purpose", "purpose", "x-moz"].iter().any(|h| text(h).contains("prefetch")) {

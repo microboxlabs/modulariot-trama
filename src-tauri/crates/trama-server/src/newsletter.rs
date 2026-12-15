@@ -23,8 +23,7 @@ pub const PER_HOUR: u32 = 5;
 pub const TOKEN_HOURS: i64 = 24;
 /// A pending address gets a new link at most this often.
 pub const COOLDOWN_MINUTES: i64 = 10;
-/// Links mailed to one pending address per day.
-pub const MAX_SENDS: i64 = 3;
+const RESERVATION_SECONDS: i64 = 60;
 /// Requests never confirmed are deleted this long after their link expired.
 const FORGET_DAYS: i64 = 7;
 const TOKEN_LEN: usize = 44;
@@ -91,15 +90,17 @@ pub async fn subscribe(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>
     let token = new_token();
     let token_hash = digest(&token);
     let at = chrono::Utc::now();
+    let expires_at = stamp(at + chrono::Duration::hours(TOKEN_HOURS));
     let request = NewsletterRequest {
         email: &email,
         token_hash: &token_hash,
-        expires_at: &stamp(at + chrono::Duration::hours(TOKEN_HOURS)),
+        expires_at: &expires_at,
         now: &stamp(at),
+        pending_until: &stamp(at + chrono::Duration::seconds(RESERVATION_SECONDS)),
         origin: attribution.as_ref().map(|(o, _)| o.as_str()),
         article: attribution.as_ref().and_then(|(_, a)| a.as_deref()),
     };
-    let outcome = app.db.newsletter_request(&request, &stamp(at - chrono::Duration::minutes(COOLDOWN_MINUTES)), &stamp(at - chrono::Duration::hours(24)), MAX_SENDS)?;
+    let outcome = app.db.newsletter_request(&request, &stamp(at - chrono::Duration::minutes(COOLDOWN_MINUTES)), &stamp(at - chrono::Duration::hours(24)))?;
     if outcome == NewsletterOutcome::New {
         if let Some((origin, article)) = &attribution {
             crate::web_stats::newsletter("newsletter_request", origin.as_str(), article.as_deref());
@@ -108,29 +109,41 @@ pub async fn subscribe(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>
     if outcome != NewsletterOutcome::Skip {
         let app = app.clone();
         tokio::spawn(async move {
-            if !send_link(&app, &email, &token).await {
-                if let Err(e) = app.db.newsletter_send_failed(&email, &digest(&token)) {
-                    tracing::error!(error = %e, "newsletter: could not record the failed send");
-                }
+            let sent_at = send_link(&app, &email, &token).await.then(now);
+            if let Err(e) = app.db.newsletter_send_finished(&token_hash, &expires_at, sent_at.as_deref()) {
+                tracing::error!(error = %e, "newsletter: could not record the send");
             }
         });
     }
     Ok(received())
 }
 
-/// Mails the confirmation link, unless Resend lists the address as unsubscribed. False when Resend could not be reached.
+enum Contact {
+    Missing,
+    Subscribed,
+    Unsubscribed,
+}
+
+async fn contact(mailer: &Mailer, email: &str) -> Result<Contact, String> {
+    let (status, body) = mailer.api(Method::GET, &["contacts", email], None).await?;
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Contact::Missing);
+    }
+    if !status.is_success() {
+        return Err(format!("contact lookup answered {}", status.as_u16()));
+    }
+    match body["unsubscribed"].as_bool() {
+        Some(false) => Ok(Contact::Subscribed),
+        Some(true) => Ok(Contact::Unsubscribed),
+        None => Err("contact lookup did not include a subscription status".into()),
+    }
+}
+
 async fn send_link(app: &App, email: &str, token: &str) -> bool {
     let Some((mailer, _)) = enabled(app) else { return false };
-    match mailer.api(Method::GET, &["contacts", email], None).await {
-        Ok((status, contact)) if status.is_success() && contact["unsubscribed"] == true => {
-            tracing::info!(domain = domain(email), "newsletter: the address unsubscribed before; no link sent");
-            return true;
-        }
-        Ok((status, _)) if status.is_success() || status == reqwest::StatusCode::NOT_FOUND => {}
-        Ok((status, _)) => {
-            tracing::warn!(domain = domain(email), status = status.as_u16(), "newsletter: contact lookup failed; no link sent");
-            return false;
-        }
+    match contact(mailer, email).await {
+        Ok(Contact::Unsubscribed) => return false,
+        Ok(Contact::Missing | Contact::Subscribed) => {}
         Err(e) => {
             tracing::warn!(domain = domain(email), error = %e, "newsletter: contact lookup failed; no link sent");
             return false;
@@ -161,18 +174,17 @@ enum Joined {
 
 /// Adds the address to the segment, creating the contact when Resend has none. An unsubscribed contact is left as it is.
 async fn join(mailer: &Mailer, segment: &str, email: &str) -> Result<Joined, String> {
-    let (status, contact) = mailer.api(Method::GET, &["contacts", email], None).await?;
-    if status.is_success() {
-        if contact["unsubscribed"] == true {
-            return Ok(Joined::Unsubscribed);
+    match contact(mailer, email).await? {
+        Contact::Unsubscribed => return Ok(Joined::Unsubscribed),
+        Contact::Subscribed => {}
+        Contact::Missing => {
+            let (created, _) = mailer.api(Method::POST, &["contacts"], Some(json!({ "email": email, "unsubscribed": false, "segments": [{ "id": segment }] }))).await?;
+            return if created.is_success() {
+                Ok(Joined::Added)
+            } else {
+                Err(format!("contact creation answered {}", created.as_u16()))
+            };
         }
-    } else if status == reqwest::StatusCode::NOT_FOUND {
-        let (created, _) = mailer.api(Method::POST, &["contacts"], Some(json!({ "email": email, "unsubscribed": false, "segments": [{ "id": segment }] }))).await?;
-        if created.is_success() {
-            return Ok(Joined::Added);
-        }
-    } else {
-        return Err(format!("contact lookup answered {}", status.as_u16()));
     }
     let (added, _) = mailer.api(Method::POST, &["contacts", email, "segments", segment], None).await?;
     if added.is_success() {
@@ -218,13 +230,16 @@ pub async fn confirm_page(Query(q): Query<Token>) -> Response {
 }
 
 /// `POST /newsletter/confirm`: adds the address to the segment once. A link used again answers the same page.
-pub async fn confirm(State(app): S, form: Result<Form<Token>, axum::extract::rejection::FormRejection>) -> Response {
+pub async fn confirm(State(app): S, headers: HeaderMap, form: Result<Form<Token>, axum::extract::rejection::FormRejection>) -> Response {
     let token = form.map(|Form(t)| t.token).unwrap_or_default();
     if !valid_token(&token) {
         return invalid_link();
     }
     let Some((mailer, segment)) = enabled(&app) else { return unavailable() };
-    let row = match app.db.newsletter_by_token(&digest(&token)) {
+    let hash = digest(&token);
+    let at = chrono::Utc::now();
+    let checked_at = stamp(at);
+    let row = match app.db.newsletter_by_token(&hash, &checked_at) {
         Ok(Some(row)) => row,
         Ok(None) => return invalid_link(),
         Err(e) => {
@@ -236,10 +251,32 @@ pub async fn confirm(State(app): S, form: Result<Form<Token>, axum::extract::rej
     if row.confirmed_at.is_some() {
         return done();
     }
-    if row.expires_at.as_deref().is_none_or(|e| e < now().as_str()) {
+    if row.pending {
+        return unavailable();
+    }
+    if row.expires_at <= checked_at {
         return page(StatusCode::GONE, "Link expired", "<p>This link has expired. Enter your email on the blog again to get a new one.</p>");
     }
-    match join(mailer, segment, &row.email).await {
+    let until = stamp(at + chrono::Duration::seconds(RESERVATION_SECONDS));
+    match app.db.newsletter_reserve_confirmation(&hash, &checked_at, &until) {
+        Ok(true) => {}
+        Ok(false) => return unavailable(),
+        Err(e) => {
+            tracing::error!(error = %e, "newsletter: could not reserve the confirmation");
+            return unavailable();
+        }
+    }
+    let joined = join(mailer, segment, &row.email).await;
+    let confirmed_at = matches!(joined, Ok(Joined::Added)).then(now);
+    match app.db.newsletter_finish_confirmation(&hash, &until, confirmed_at.as_deref()) {
+        Ok(true) => {}
+        Ok(false) => return unavailable(),
+        Err(e) => {
+            tracing::error!(error = %e, "newsletter: could not record the confirmation");
+            return unavailable();
+        }
+    }
+    match joined {
         Ok(Joined::Added) => {}
         Ok(Joined::Unsubscribed) => {
             tracing::info!(domain = domain(&row.email), "newsletter: the address unsubscribed before; left unsubscribed");
@@ -254,22 +291,17 @@ pub async fn confirm(State(app): S, form: Result<Form<Token>, axum::extract::rej
             return unavailable();
         }
     }
-    match app.db.newsletter_confirmed(&row.email, &now()) {
-        Ok(true) => {
-            if let Some(origin) = row.origin.as_deref() {
-                crate::web_stats::newsletter("newsletter_confirm", origin, row.article.as_deref());
-            }
-        }
-        Ok(false) => {}
-        Err(e) => tracing::error!(error = %e, "newsletter: could not record the confirmation"),
+    if let Some(origin) = row.origin.as_deref().filter(|_| crate::web_stats::allows_tracking(&headers)) {
+        crate::web_stats::newsletter("newsletter_confirm", origin, row.article.as_deref());
     }
     done()
 }
 
 /// Deletes requests whose link expired more than a week ago.
 pub fn forget(app: &App) {
-    let before = stamp(chrono::Utc::now() - chrono::Duration::days(FORGET_DAYS));
-    if let Err(e) = app.db.newsletter_forget(&before) {
+    let at = chrono::Utc::now();
+    let before = stamp(at - chrono::Duration::days(FORGET_DAYS));
+    if let Err(e) = app.db.newsletter_forget(&before, &stamp(at)) {
         tracing::error!(error = %e, "newsletter: could not delete old requests");
     }
 }

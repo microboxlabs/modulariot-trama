@@ -371,9 +371,7 @@ pub async fn start(config: Config, verifier: Option<Verifier>) -> Result<Running
     if app.dev.is_some() {
         tracing::warn!("--dev-auth: tokens come from POST /dev/token on this server; never use this mode outside one computer");
     }
-    if app.config.site_dir.is_some() || app.config.blog_dir.is_some() {
-        mail::spawn_retries(app.clone(), shutdown.clone());
-    }
+    mail::spawn_retries(app.clone(), shutdown.clone());
     if let Some(blog) = &app.blog {
         blog.refresh_in_background();
     }
