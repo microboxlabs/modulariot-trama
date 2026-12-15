@@ -1,8 +1,8 @@
-name: Release desktop (macOS, Windows, Linux)
+name: Release (app and server)
 
 on:
   push:
-    tags: ["desktop-v*"]
+    tags: ["v[0-9]*"]
   # A manual run is a dry run: it builds and uploads workflow artifacts, never a release.
   workflow_dispatch:
 
@@ -89,7 +89,7 @@ jobs:
           delimiter="EOF_$(openssl rand -hex 8)"
           {
             echo "version=$version"
-            echo "tag=desktop-v$version"
+            echo "tag=v$version"
             echo "notes<<$delimiter"
             node scripts/release-notes.mjs body "$version"
             echo "$delimiter"

@@ -2,14 +2,14 @@ name: Server Image
 
 # Tags:
 #   trunk:            ghcr.io/microboxlabs/trama-server:latest
-#   server-v<semver>: ghcr.io/microboxlabs/trama-server:<semver>
+#   release tag vX.Y.Z: ghcr.io/microboxlabs/trama-server:X.Y.Z
 #   every push:       ghcr.io/microboxlabs/trama-server:sha-<short>
 # Pull requests build and smoke-test the image without pushing.
 
 on:
   push:
     branches: [trunk]
-    tags: ['server-v*']
+    tags: ['v[0-9]*']
     paths: &paths
       - 'src-tauri/Cargo.toml'
       - 'src-tauri/Cargo.lock'
@@ -64,7 +64,7 @@ jobs:
           images: ${{ env.GHCR_REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=match,pattern=server-v(\d+\.\d+\.\d+.*),group=1
+            type=match,pattern=v(\d+\.\d+\.\d+.*),group=1
             type=sha,prefix=sha-,format=short
           labels: |
             org.opencontainers.image.title=${{ env.IMAGE_NAME }}
