@@ -34,10 +34,11 @@ interface Props {
   onAttach: (refs: NodeRef[]) => void;
   onOpenConnections: () => void;
   onExport: (scope: ExportScope) => void;
+  onColors: () => void;
   onOpenBoard: (id: string) => void;
 }
 
-export function BoardCanvas({ store, live, prep, miniatures, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections, onExport, onOpenBoard }: Readonly<Props>) {
+export function BoardCanvas({ store, live, prep, miniatures, assets, presence, mode, following, onFollowChange, onZoom, viewRef, onEditLive, onToast, onPalette, onAttach, onOpenConnections, onExport, onColors, onOpenBoard }: Readonly<Props>) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const basemapRef = useRef<HTMLDivElement>(null);
@@ -125,7 +126,7 @@ export function BoardCanvas({ store, live, prep, miniatures, assets, presence, m
       <canvas ref={canvasRef} className="board" />
       <div ref={overlayRef} className="live-overlay" />
       {view && overlayRef.current && (
-        <LiveLayer view={view} store={store} live={live} prep={prep} miniatures={miniatures} onOpenBoard={onOpenBoard} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} onExport={onExport} />
+        <LiveLayer view={view} store={store} live={live} prep={prep} miniatures={miniatures} onOpenBoard={onOpenBoard} overlay={overlayRef.current} mode={mode} onEdit={onEditLive} onToast={onToast} onAttach={onAttach} onOpenConnections={onOpenConnections} onExport={onExport} onColors={onColors} />
       )}
       {view && <NoteEditing view={view} store={store} assets={assets} onToast={onToast} />}
       {view && <FileDrop view={view} store={store} prep={prep} mode={mode} onToast={onToast} />}

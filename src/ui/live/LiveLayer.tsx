@@ -48,6 +48,7 @@ interface Props {
   onAttach: (refs: NodeRef[]) => void;
   onOpenConnections: () => void;
   onExport: (scope: ExportScope) => void;
+  onColors: () => void;
 }
 
 const FoldIcon = () => (
@@ -120,7 +121,7 @@ function exportEntry(shownIds: string[], onExport: (scope: ExportScope) => void)
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport, onColors }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
@@ -294,13 +295,14 @@ export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, ov
         </div>
       )}
       {boardMenu && (
-        <div className="board-menu" style={{ left: Math.min(boardMenu.x, window.innerWidth - 248), top: Math.min(boardMenu.y, window.innerHeight - 120) }}>
+        <div className="board-menu" style={{ left: Math.min(boardMenu.x, window.innerWidth - 248), top: Math.min(boardMenu.y, window.innerHeight - 150) }}>
           <Menu
             label="Pizarra"
             items={[
               { label: "Agregar componente…", aside: PALETTE_KEYS, run: () => view.onPalette?.({ at: boardMenu.at }) },
               { label: "Nueva nota", run: () => view.addNoteAt(boardMenu.at) },
               "sep",
+              { label: "Colores de la pizarra…", run: onColors },
               { label: "Exportar como imagen…", run: () => onExport({ kind: "board" }) },
             ]}
             onClose={() => setBoardMenu(null)}
