@@ -1676,6 +1676,11 @@ export class BoardView {
         if (this.cam.k < READABLE_K) this.focusNode(one.id, true);
         this.onMapSearch(one.id);
       }
+    } else if ((key === "contextmenu" || (key === "f10" && e.shiftKey)) && !this.selected.size && this.can("add")) {
+      e.preventDefault();
+      const r = this.canvas.getBoundingClientRect();
+      const p = this.local({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+      this.onBoardMenu?.(this.toWorld(p.x, p.y), r.left + r.width / 2, r.top + r.height / 2);
     } else if (key === "escape") {
       this.selectOnly([]);
       this.invalidate();

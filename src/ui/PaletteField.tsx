@@ -20,7 +20,7 @@ interface FieldProps {
 }
 
 export function PaletteField({ legend, value, inherit, onChange }: Readonly<FieldProps>) {
-  const shown = inherit ? value : paletteOf(value).id;
+  const shown = inherit ? value : paletteOf(value ?? PALETTES[0].id).id;
   const options = [
     ...(inherit ? [{ id: null, label: inherit.label, palette: inherit.palette }] : []),
     ...PALETTES.map((palette) => ({ id: palette.id, label: palette.label, palette })),

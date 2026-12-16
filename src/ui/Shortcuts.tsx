@@ -11,6 +11,7 @@ const GROUPS: { title: string; rows: [string, string[]][] }[] = [
     rows: [
       ["Crear una nota", ["Doble clic en el lienzo"]],
       ["Agregar componente", [`${MOD} I`, "Clic derecho en el lienzo"]],
+      ["Menú de la pizarra", ["Clic derecho en el lienzo", `${SHIFT} F10`]],
       ["Editar el texto", ["Doble clic en la nota", "Enter"]],
       ["Terminar de editar", ["Esc", `${MOD} Enter`]],
       ["Duplicar", [`${MOD} D`]],
