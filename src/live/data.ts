@@ -171,7 +171,7 @@ const numberFormats = new Map<number, Intl.NumberFormat>();
 export function formatNumber(v: number, decimals: number): string {
   let f = numberFormats.get(decimals);
   if (!f) {
-    f = new Intl.NumberFormat("es", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    f = new Intl.NumberFormat("es-CL", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
     numberFormats.set(decimals, f);
   }
   return f.format(v);

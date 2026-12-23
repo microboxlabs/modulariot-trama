@@ -447,7 +447,7 @@ describe("queries, query nodes and live nodes in a patch", () => {
     const r = run(doc, [{ op: "update_node", id: "n1", view: { kind: "indicator" } }, { op: "update_node", id: "nq", expanded: false }]);
     if ("problems" in r) throw new Error(JSON.stringify(r.problems));
     const next = produce(doc, (d) => applyPlan(d, r.plan));
-    expect(next.nodes.n1.view).toEqual({ kind: "indicator", spec: { value: "v", time: "ts", label: "T", unit: "°C", sparkline: true, decimals: null } });
+    expect(next.nodes.n1.view).toEqual({ kind: "indicator", spec: { value: "v", time: "ts", label: "T", unit: "°C", sparkline: true, decimals: null, better: "higher" } });
     expect(next.nodes.nq).toMatchObject({ w: 280, h: 56, spec: { expanded: false } });
     expect(codes(next, [{ op: "update_node", id: "nq", w: 600 }])).toEqual(["unknown_field"]);
     expect(codes(next, [{ op: "update_node", id: "n1", expanded: true }])).toEqual(["unknown_field"]);
