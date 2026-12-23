@@ -1,0 +1,112 @@
+//! The island's connections: an in-memory `dashboard-core` store and the query source of
+//! the preparation, which exports through it as the desktop app does.
+
+use crate::config::Config;
+use dashboard_core::export::{ColumnKind, ExportLimits};
+use dashboard_core::{Actor, ErrorKind, Stage, Store};
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hasher};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use trama_board::live::Query;
+use trama_prep::{Cancel, ColumnType, Error, Export, ExportFuture, QuerySource, RecipeQuery};
+
+pub const TENANT: &str = "isla";
+const ACTOR: &str = "Isla Trama";
+
+/// What one query read from its connection.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Read {
+    pub rows: u64,
+    pub bytes: u64,
+}
+
+pub struct Connections {
+    store: Store,
+    /// By connection and statement, since the last `take_reads`.
+    reads: Mutex<BTreeMap<(String, String), Read>>,
+}
+
+fn random_key() -> String {
+    (0..4).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
+}
+
+impl Connections {
+    /// The store with every connection of `config`; secrets come from `env`.
+    pub fn open(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Result<Connections, String> {
+        let store = Store::open_in_memory(&random_key()).map_err(|e| e.message)?;
+        let actor = Actor::agent(ACTOR, None);
+        for (name, c) in &config.connections {
+            if let Some(body) = c.credential_body(name, env)? {
+                store.put_credential(TENANT, name, &body, &actor).map_err(|e| format!("connections.{name}.credential: {}", e.message))?;
+            }
+            store.put_datasource(TENANT, name, &c.datasource(name), &actor).map_err(|e| format!("connections.{name}: {}", e.message))?;
+        }
+        Ok(Connections { store, reads: Mutex::new(BTreeMap::new()) })
+    }
+
+    /// The query kind of a connection: SQL, ODATA, SOQL or ODOO.
+    pub fn kind(&self, name: &str) -> Option<&'static str> {
+        self.store.get_datasource(TENANT, name).ok()??.kind.spec().operation
+    }
+
+    pub fn take_reads(&self) -> BTreeMap<(String, String), Read> {
+        std::mem::take(&mut *self.reads.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    async fn export(&self, query: &RecipeQuery, target: &Path, max_rows: u64) -> Result<Export, Error> {
+        let id = query.connection_id.as_str();
+        let kind = self.kind(id).ok_or_else(|| Error::new("not_found", format!("La conexión {id} no está en la configuración o no lee filas")))?;
+        let board: Query = serde_json::from_value(json!({ "connectionId": id, "kind": kind, "statement": query.text, "parameters": query.parameters }))
+            .map_err(|e| Error::new("bad_recipe", format!("La consulta de la fuente no es válida: {e}")))?;
+        let (body, values) = board.body();
+        let limits = ExportLimits { max_rows, timeout: trama_prep::source::QUERY_TIMEOUT };
+        let done = self.store.export_query(TENANT, id, &body, &values, target, limits, &Actor::agent(ACTOR, None)).await.map_err(|e| coded(e, id))?;
+        let read = Read { rows: done.rows, bytes: std::fs::metadata(target).map(|m| m.len()).unwrap_or(0) };
+        self.reads.lock().unwrap_or_else(PoisonError::into_inner).insert((id.to_string(), query.text.clone()), read);
+        Ok(Export { columns: done.columns.into_iter().map(|(n, k)| (n, column_type(k))).collect(), rows: done.rows, cut: done.cut })
+    }
+}
+
+fn column_type(k: ColumnKind) -> ColumnType {
+    match k {
+        ColumnKind::Text => ColumnType::Text,
+        ColumnKind::Number => ColumnType::Number,
+        ColumnKind::Integer => ColumnType::Integer,
+        ColumnKind::Date => ColumnType::Date,
+        ColumnKind::Datetime => ColumnType::Datetime,
+        ColumnKind::Boolean => ColumnType::Boolean,
+    }
+}
+
+/// Same codes as the desktop app's query sources.
+fn coded(e: dashboard_core::Error, connection: &str) -> Error {
+    let code = match (e.kind, e.stage) {
+        (ErrorKind::Limit, Some(Stage::Timeout)) => "timeout",
+        (ErrorKind::Busy, _) => "busy",
+        (ErrorKind::NotFound, _) => "not_found",
+        (ErrorKind::Inactive, _) => "inactive",
+        (ErrorKind::Credential, _) | (_, Some(Stage::Auth | Stage::Credential)) => "credential",
+        (_, Some(Stage::Dns | Stage::Tcp | Stage::Tls | Stage::Config)) => "connection",
+        (ErrorKind::Upstream | ErrorKind::Limit, _) => "query",
+        (ErrorKind::Storage, _) => "io",
+        (ErrorKind::Unsupported, _) => "unsupported",
+        _ => "bad_option",
+    };
+    let message = match (&e.detail, &e.code) {
+        (Some(d), Some(c)) => format!("{connection}: {} ({c}): {d}", e.message),
+        (Some(d), None) => format!("{connection}: {}: {d}", e.message),
+        _ => format!("{connection}: {}", e.message),
+    };
+    Error::new(code, message)
+}
+
+/// The query source of `Prep`.
+pub struct Source(pub Arc<Connections>);
+
+impl QuerySource for Source {
+    fn export<'a>(&'a self, query: &'a RecipeQuery, target: &'a Path, max_rows: u64, _: &'a Cancel) -> ExportFuture<'a> {
+        Box::pin(self.0.export(query, target, max_rows))
+    }
+}

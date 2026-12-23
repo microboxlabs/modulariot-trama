@@ -1,0 +1,68 @@
+{
+  "format": 1,
+  "id": "isla-demo",
+  "version": "1.0.0",
+  "title": "Productos bajo su stock mínimo",
+  "summary": "Compara el stock de cada producto de una bodega con su mínimo y avisa los productos que no lo alcanzan.",
+  "questions": ["¿Qué productos de la bodega están bajo su stock mínimo?"],
+  "systems": [
+    { "role": "inventario", "type": "SQLITE", "label": "Base de inventario", "requires": ["Tabla stock"] },
+    { "role": "minimos", "type": "FILE", "label": "Planilla de mínimos", "requires": ["Columnas producto y minimo"] }
+  ],
+  "parameters": [
+    { "name": "bodega", "type": "text", "title": "Bodega", "default": "Central" }
+  ],
+  "sources": [
+    {
+      "name": "stock_bodega",
+      "title": "Stock de la bodega",
+      "system": "inventario",
+      "statement": "select producto, nombre, stock from stock where bodega = '{{bodega}}'",
+      "expects": [
+        { "name": "producto", "type": "text" },
+        { "name": "nombre", "type": "text" },
+        { "name": "stock", "type": "integer" }
+      ]
+    },
+    {
+      "name": "minimos",
+      "title": "Mínimo de cada producto",
+      "system": "minimos",
+      "expects": [
+        { "name": "producto", "type": "text" },
+        { "name": "minimo", "type": "integer" }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "stock_con_minimo",
+      "title": "Stock con su mínimo",
+      "technique": "join",
+      "says": "Une el stock de cada producto con su mínimo.",
+      "inputs": ["stock_bodega", "minimos"],
+      "code": "pasos/stock_con_minimo.sql",
+      "main": "stock_bodega",
+      "key": ["producto"]
+    }
+  ],
+  "tables": [
+    {
+      "name": "isla_stock",
+      "title": "Stock y mínimo por producto",
+      "input": "stock_con_minimo",
+      "description": "Un producto de la bodega por fila, con su stock y su mínimo."
+    }
+  ],
+  "controls": [
+    {
+      "id": "stock-bajo",
+      "title": "Productos bajo el mínimo",
+      "says": "Productos cuyo stock no alcanza su mínimo.",
+      "severity": "aviso",
+      "sql": "select producto, nombre, stock, minimo from isla_stock where stock < minimo",
+      "key": ["producto"],
+      "message": "{nombre} tiene {stock} unidades; el mínimo es {minimo}."
+    }
+  ]
+}

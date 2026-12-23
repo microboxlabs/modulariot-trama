@@ -1,0 +1,36 @@
+# The island against the local simulators of mocks/run.sh: SAP, Salesforce, Odoo and ModularIoT events.
+#   export SAP_PASSWORD=demo-secret SALESFORCE_SECRET=demo-secret ODOO_API_KEY=demo-secret MIOT_TOKEN=demo-m2m
+#   trama-island verify --config simuladores.toml
+project = "/tmp/trama-isla/simuladores"
+name = "Demo simuladores"
+duckdb = "~/Library/Application Support/com.microboxlabs.trama/capacidades/engine/2.0.1/duckdb"
+
+[connections.sap]
+type = "SAP_ODATA"
+target = "http://127.0.0.1:18082/sap/opu/odata/sap/"
+settings = { sapClient = "100", pageSize = 1000 }
+credential = { kind = "BASIC", username = "TRAMA_DEMO", password_env = "SAP_PASSWORD" }
+
+[connections.salesforce]
+type = "SALESFORCE"
+target = "http://127.0.0.1:18081"
+settings = { apiVersion = "62.0" }
+credential = { kind = "OAUTH2_CLIENT_CREDENTIALS", tokenUrl = "http://127.0.0.1:18081/services/oauth2/token", clientId = "trama-demo", clientSecret_env = "SALESFORCE_SECRET" }
+
+[connections.odoo]
+type = "ODOO"
+target = "http://127.0.0.1:18083"
+settings = { database = "demo", api = "json2" }
+credential = { kind = "USERNAME_PASSWORD", username = "demo@example.com", password_env = "ODOO_API_KEY" }
+
+# One block per recipe: bind each system role of its receta.json to a connection above.
+# [[recipes]]
+# id = "<recipe id>"
+# connections = { erp = "sap", crm = "salesforce", contabilidad = "odoo" }
+# parameters = { desde = "2026-01-01" }
+# files = { metas = "/tmp/trama-isla/metas.csv" }
+
+[modulariot]
+url = "http://127.0.0.1:18084"
+org = "demo"
+token_env = "MIOT_TOKEN"

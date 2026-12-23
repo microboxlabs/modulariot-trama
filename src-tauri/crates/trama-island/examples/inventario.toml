@@ -1,0 +1,22 @@
+# The island on the test recipe isla-demo: stock from a SQLite base, minimums from a CSV file.
+#   mkdir -p /tmp/trama-isla && sqlite3 /tmp/trama-isla/inventario.sqlite < ../tests/fixtures/inventario.sql
+#   MIOT_TOKEN=demo-m2m trama-island verify --config inventario.toml
+project = "/tmp/trama-isla/inventario"
+name = "Bodega de prueba"
+duckdb = "~/Library/Application Support/com.microboxlabs.trama/capacidades/engine/2.0.1/duckdb"
+
+[connections.inventario]
+type = "SQLITE"
+settings = { path = "/tmp/trama-isla/inventario.sqlite" }
+
+[[recipes]]
+id = "isla-demo"
+path = "../tests/fixtures/isla-demo"
+connections = { inventario = "inventario" }
+parameters = { bodega = "Central" }
+files = { minimos = "../tests/fixtures/minimos.csv" }
+
+[modulariot]
+url = "http://127.0.0.1:18084"
+org = "demo"
+token_env = "MIOT_TOKEN"

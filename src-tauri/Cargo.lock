@@ -6898,6 +6898,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "trama-island"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dashboard-core",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 0.8.2",
+ "trama-board",
+ "trama-prep",
+ "trama-recipes",
+]
+
+[[package]]
 name = "trama-prep"
 version = "0.1.0"
 dependencies = [
