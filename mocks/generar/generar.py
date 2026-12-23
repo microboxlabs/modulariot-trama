@@ -1508,23 +1508,25 @@ def quarter(d):
     return f"{d.year}-T{(d.month - 1) // 3 + 1}"
 
 
-def sap_facts(orders, bills, ar, pur, receipts, consumed, lots_left, sets):
-    ap = pur["ap"]
-    ends = [month_end(y, m) for y, m in MONTHS if month_end(y, m) < CUTOFF] + [CUTOFF]
-    price = pur["part_price"]
-    rec_by_date = sorted([(r[0], r[3] * MAT[r[2]].cost) for r in receipts] +
-                         [(p["gr"], it["qty"] * price[(it["material"], p["plant"])]) for p in pur["pos"] if p["kind"] == "part" and p["gr"]
-                          for it in p["items"]])
-    con_by_date = sorted([(dl["gi"], q * mat.cost) for dl, di, b, q, mat in consumed] +
-                         [(d, q * price[(code, plant)]) for d, plant, code, q in pur["consumption"]])
+class WorkingCapital:
+    """Receivables, payables, stock and the 90-day billing and cost of sales at a date."""
 
-    def window(rows, x, field):
+    def __init__(self, bills, ar, pur, receipts, consumed):
+        self.bills, self.ar, self.ap = bills, ar, pur["ap"]
+        price = pur["part_price"]
+        self.rec_by_date = sorted([(r[0], r[3] * MAT[r[2]].cost) for r in receipts] +
+                                  [(p["gr"], it["qty"] * price[(it["material"], p["plant"])]) for p in pur["pos"]
+                                   if p["kind"] == "part" and p["gr"] for it in p["items"]])
+        self.con_by_date = sorted([(dl["gi"], q * mat.cost) for dl, di, b, q, mat in consumed] +
+                                  [(d, q * price[(code, plant)]) for d, plant, code, q in pur["consumption"]])
+
+    def window(self, x, field):
         lo = x - timedelta(days=89)
-        return sum(field(r) for r in rows if lo <= r["gi"] <= x)
+        return sum(field(r) for r in self.bills if lo <= r["gi"] <= x)
 
-    def ar_open(x, cust=None, overdue_over=None):
+    def ar_open(self, x, cust=None, overdue_over=None):
         tot = 0
-        for a in ar:
+        for a in self.ar:
             if a["posted"] <= x and (a["paid"] is None or a["paid"] > x):
                 if cust and a["cust"].name != cust:
                     continue
@@ -1533,20 +1535,25 @@ def sap_facts(orders, bills, ar, pur, receipts, consumed, lots_left, sets):
                 tot += a["amount"]
         return tot
 
-    def ap_open(x):
-        return sum(a["amount"] for a in ap if a["posted"] <= x and (a["paid"] is None or a["paid"] > x))
+    def ap_open(self, x):
+        return sum(a["amount"] for a in self.ap if a["posted"] <= x and (a["paid"] is None or a["paid"] > x))
 
-    def inventory(x):
-        return sum(v for d, v in rec_by_date if d <= x) - sum(v for d, v in con_by_date if d <= x)
+    def inventory(self, x):
+        return sum(v for d, v in self.rec_by_date if d <= x) - sum(v for d, v in self.con_by_date if d <= x)
 
-    series = []
-    for x in ends:
-        sales = window(bills, x, lambda d: d["gross"])
-        cogs = window(bills, x, lambda d: d["cost"])
-        dso = ar_open(x) / sales * 90
-        dio = inventory(x) / cogs * 90
-        dpo = ap_open(x) / cogs * 90
-        series.append((x, ar_open(x), sales, inventory(x), ap_open(x), cogs, dso, dio, dpo))
+    def at(self, x):
+        """(x, receivables, billing 90 d, stock, payables, cost 90 d, DSO, DIO, DPO)."""
+        sales = self.window(x, lambda d: d["gross"])
+        cogs = self.window(x, lambda d: d["cost"])
+        return (x, self.ar_open(x), sales, self.inventory(x), self.ap_open(x), cogs,
+                self.ar_open(x) / sales * 90, self.inventory(x) / cogs * 90, self.ap_open(x) / cogs * 90)
+
+
+def sap_facts(orders, bills, ar, pur, receipts, consumed, lots_left, sets):
+    ends = [month_end(y, m) for y, m in MONTHS if month_end(y, m) < CUTOFF] + [CUTOFF]
+    wc = WorkingCapital(bills, ar, pur, receipts, consumed)
+    ar_open = wc.ar_open
+    series = [wc.at(x) for x in ends]
 
     lines = ["Rows per entity set:", "", "| Service / entity set | Rows |", "| --- | --- |"]
     lines += [f"| `{s}/{e}` | {len(rows)} |" for (s, e), rows in sorted(sets.items())]
@@ -2673,6 +2680,102 @@ def expected_pedido_a_cobro(sap):
     ])
 
 
+def expected_capital_de_trabajo(sap):
+    pur, sets, lots_left = sap["pur"], sap["sets"], sap["lots_left"]
+    since, old_days, short_days = date(2025, 1, 1), 120, 10
+    wc = WorkingCapital(sap["bills"], sap["ar"], pur, sap["receipts"], sap["consumed"])
+    month_ends = [month_end(y, m) for y, m in MONTHS if month_end(y, m) < CUTOFF]
+    cut = wc.at(CUTOFF)
+    before = wc.at(CUTOFF.replace(year=CUTOFF.year - 1))
+    capital = lambda r: r[1] + r[3] - r[4]
+    ccc = lambda r: r[6] + r[7] - r[8]
+
+    layers = []  # (plant, material, batch, received, quantity, unit cost)
+    for (plant, mc), lots in lots_left.items():
+        layers += [(plant, mc, b, d, q, MAT[mc].cost) for b, d, q in lots if q > 0]
+    part_grs = defaultdict(lambda: defaultdict(int))
+    for p in pur["pos"]:
+        if p["kind"] == "part" and p["gr"]:
+            for it in p["items"]:
+                part_grs[(p["plant"], it["material"])][p["gr"]] += it["qty"]
+    for (code, plant), left in pur["part_stock"].items():
+        for d in sorted(part_grs[(plant, code)], reverse=True):
+            if left <= 0:
+                break
+            q = min(left, part_grs[(plant, code)][d])
+            layers.append((plant, code, "", d, q, pur["part_price"][(code, plant)]))
+            left -= q
+    stock_pairs = {(p, m) for p, m, *_r in layers}
+    old = [l for l in layers if (CUTOFF - l[3]).days > old_days]
+    issued = defaultdict(int)
+    for dl, _di, _b, q, mat in sap["consumed"]:
+        if CUTOFF - timedelta(days=89) <= dl["gi"] <= CUTOFF:
+            issued[(dl["order"]["plant"], mat.code)] += q
+    cie = sum(l[4] for l in layers if l[:2] == ("1100", "MIR-CIE-01"))
+
+    open_ar = [a for a in sap["ar"] if a["posted"] <= CUTOFF and a["paid"] is None]
+    open_ap = [a for a in pur["ap"] if a["posted"] <= CUTOFF and a["paid"] is None]
+    terms = defaultdict(lambda: [0, 0])
+    for a in pur["ap"]:
+        if a["posted"] >= since:
+            t = terms[(a["vendor"], quarter(a["posted"]))]
+            t[0] += (a["due"] - a["posted"]).days * a["amount"]
+            t[1] += a["amount"]
+    last_q, year_q = quarter(CUTOFF), quarter(CUTOFF.replace(year=CUTOFF.year - 1))
+    shortened = [v for v, q in terms if q == last_q and (v, year_q) in terms
+                 and round(terms[(v, q)][0] / terms[(v, q)][1], 1) - round(terms[(v, year_q)][0] / terms[(v, year_q)][1], 1) <= -short_days]
+
+    read = [r for r in sets[("API_OPLACCTGDOCITEMCUBE_SRV", "A_OperationalAcctgDocItemCube")]
+            if r["FinancialAccountType"] in ("D", "K")
+            and (r["PostingDate"] >= since.isoformat() or not r["IsCleared"] or (r["ClearingDate"] or "") >= since.isoformat())]
+    headers = sets[("API_MATERIAL_DOCUMENT_SRV", "A_MaterialDocumentHeader")]
+    posted = {(h["MaterialDocumentYear"], h["MaterialDocument"]): h["PostingDate"][:7] for h in headers}
+    totals = (len({(r["FinancialAccountType"], r["AccountingDocumentType"], r["PostingDate"][:7]) for r in read}) +
+              len({h["PostingDate"][:7] for h in headers}) +
+              len({(i["GoodsMovementType"], posted[(i["MaterialDocumentYear"], i["MaterialDocument"])])
+                   for i in sets[("API_MATERIAL_DOCUMENT_SRV", "A_MaterialDocumentItem")]}) + 4)
+
+    write_expected("diagnostico-capital-de-trabajo", {
+        "ct_indicadores": len(month_ends) + 1,
+        "ct_variacion": 4,
+        "ct_stock_lotes": len(layers),
+        "ct_stock_material": len(stock_pairs),
+        "ct_cobrar": len({a["cust"].number for a in open_ar}),
+        "ct_pagar": len(open_ap),
+        "ct_plazos": len(terms),
+        "ct_totales": totals,
+    }, [
+        value("DSO al corte (días)", "select dso from ct_indicadores where es_corte", round(cut[6], 1), 0.05),
+        value("DIO al corte (días)", "select dio from ct_indicadores where es_corte", round(cut[7], 1), 0.05),
+        value("DPO al corte (días)", "select dpo from ct_indicadores where es_corte", round(cut[8], 1), 0.05),
+        value("Ciclo de caja al corte (días)", "select ccc from ct_indicadores where es_corte", round(ccc(cut), 1), 0.05),
+        value("Ciclo de caja al 30 de abril de 2025 (días)", "select ccc from ct_indicadores where fecha = date '2025-04-30'",
+              round(ccc(wc.at(date(2025, 4, 30))), 1), 0.05),
+        value("DIO al 30 de noviembre de 2026 (días)", "select dio from ct_indicadores where fecha = date '2026-11-30'",
+              round(wc.at(date(2026, 11, 30))[7], 1), 0.05),
+        value("Stock al corte", "select inventario from ct_indicadores where es_corte", money(cut[3]), 1),
+        value("Stock al corte, suma de las entradas", "select sum(valor) from ct_stock_lotes", money(sum(l[4] * l[5] for l in layers)), 1),
+        value("Vehículos en stock al corte", "select sum(cantidad) from ct_stock_lotes where lote is not null",
+              sum(q for ls in lots_left.values() for _b, _d, q in ls)),
+        value("Stock con más de 120 días", "select sum(valor) from ct_stock_lotes where antiguo", money(sum(l[4] * l[5] for l in old)), 1),
+        value("Centros y materiales con stock de más de 120 días", "select count(*) from ct_stock_material where stock_antiguo",
+              len({l[:2] for l in old})),
+        value("Cobertura de MIR-CIE-01 en el centro 1100 (días)",
+              "select cobertura_dias from ct_stock_material where centro = '1100' and material = 'MIR-CIE-01'",
+              round(cie / (issued[("1100", "MIR-CIE-01")] / 90)), 0.5),
+        value("Cuentas por cobrar al corte", "select sum(saldo) from ct_cobrar", money(sum(a["amount"] for a in open_ar)), 1),
+        value("Cuentas por cobrar vencidas hace más de 90 días", "select sum(vencido_mas_90) from ct_cobrar",
+              money(sum(a["amount"] for a in open_ar if (CUTOFF - a["due"]).days > 90)), 1),
+        value("Cuentas por pagar al corte", "select sum(saldo) from ct_pagar", money(sum(a["amount"] for a in open_ap)), 1),
+        value("Caja usada en 12 meses", "select uso_de_caja from ct_variacion where componente = 'Total'", money(capital(cut) - capital(before)), 1),
+        value("Caja usada por el inventario en 12 meses", "select uso_de_caja from ct_variacion where componente = 'Inventario'",
+              money(cut[3] - before[3]), 1),
+        value("Proveedores con plazo acortado", "select count(*) from ct_plazos where trimestre_actual and plazo_acortado", len(shortened)),
+        value("Plazo de Orvik Motor Works en 2026-T4 (días)", "select plazo_dias from ct_plazos where proveedor = '2000001' and trimestre = '2026-T4'",
+              round(terms[("2000001", "2026-T4")][0] / terms[("2000001", "2026-T4")][1], 1), 0.05),
+    ])
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -2690,6 +2793,7 @@ def main():
     build_salesforce(random.Random(SEED + 3), sap, ours_expected)
     build_odoo_all(random.Random(SEED + 4))
     expected_pedido_a_cobro(sap)
+    expected_capital_de_trabajo(sap)
     FACTS.write()
     print(f"wrote {DATOS} and {HECHOS}")
 

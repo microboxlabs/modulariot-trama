@@ -1,0 +1,407 @@
+{
+  "format": 1,
+  "id": "diagnostico-capital-de-trabajo",
+  "version": "1.0.0",
+  "title": "Diagnóstico de capital de trabajo en SAP S/4HANA",
+  "summary": "Calcula DSO, DIO, DPO y ciclo de caja al cierre de cada mes con las partidas de clientes y proveedores y los documentos de material de SAP. Muestra qué explica el cambio del último año, el stock antiguo y lo que se debe a cada proveedor.",
+  "questions": [
+    "¿Cuántos días dura el ciclo de caja y cómo cambió mes a mes?",
+    "¿Qué parte del cambio del último año viene de clientes, inventario o proveedores, y cuánta caja significa?",
+    "¿Qué stock lleva más de 120 días en bodega, en qué centro y cuánto vale?",
+    "¿Qué materiales tienen más días de cobertura con las salidas actuales?",
+    "¿Cuánto debemos a cada proveedor y en qué semanas vence?",
+    "¿Qué proveedores acortaron su plazo de pago?",
+    "¿Qué clientes concentran la cartera vencida?"
+  ],
+  "systems": [
+    {
+      "role": "sap",
+      "type": "SAP_ODATA",
+      "label": "SAP S/4HANA: partidas contables, documentos de material y productos",
+      "requires": [
+        "API_OPLACCTGDOCITEMCUBE_SRV/A_OperationalAcctgDocItemCube",
+        "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader",
+        "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentItem",
+        "API_PRODUCT_SRV/A_ProductValuation",
+        "API_PRODUCT_SRV/A_ProductDescription",
+        "API_BUSINESS_PARTNER/A_Customer",
+        "API_BUSINESS_PARTNER/A_Supplier"
+      ],
+      "notes": "Un usuario de comunicación con permiso de lectura en estos servicios. Trama lee SAP solo al preparar los datos: cuando usted ejecuta la preparación o, en la ejecución programada, una vez al día. Las pizarras leen las tablas publicadas, nunca SAP."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "sociedad",
+      "type": "text",
+      "title": "Sociedad",
+      "default": "CL10",
+      "help": "CompanyCode de las partidas de clientes y proveedores. Los saldos usan la moneda de esta sociedad."
+    },
+    {
+      "name": "desde",
+      "type": "date",
+      "title": "Primer mes de la serie",
+      "default": "2025-01-01",
+      "help": "La serie parte al cierre de este mes. Se leen las partidas contabilizadas desde esta fecha y las que seguían abiertas en ella."
+    },
+    {
+      "name": "dias_antiguedad",
+      "type": "number",
+      "title": "Días en bodega desde los que el stock es antiguo",
+      "default": 120
+    },
+    {
+      "name": "meta_ccc",
+      "type": "number",
+      "title": "Meta del ciclo de caja (días)",
+      "default": 60
+    },
+    {
+      "name": "meses_comparacion",
+      "type": "number",
+      "title": "Meses hacia atrás para la comparación",
+      "default": 12,
+      "help": "La variación compara la fecha de corte con la misma fecha este número de meses antes."
+    },
+    {
+      "name": "dias_cambio_plazo",
+      "type": "number",
+      "title": "Días menos de plazo que generan alerta",
+      "default": 10,
+      "help": "Un proveedor es hallazgo cuando el plazo de sus facturas del trimestre del corte baja al menos estos días contra el mismo trimestre un año antes."
+    }
+  ],
+  "sources": [
+    {
+      "name": "partidas_sap",
+      "title": "Partidas de clientes y proveedores",
+      "system": "sap",
+      "statement": "API_OPLACCTGDOCITEMCUBE_SRV/A_OperationalAcctgDocItemCube?$select=CompanyCode,FiscalYear,AccountingDocument,AccountingDocumentItem,AccountingDocumentType,FinancialAccountType,Customer,Supplier,PostingDate,NetDueDate,ClearingDate,AmountInCompanyCodeCurrency,ReferenceDocumentType&$filter=CompanyCode eq '{{sociedad}}' and (FinancialAccountType eq 'D' or FinancialAccountType eq 'K') and (PostingDate ge datetime'{{desde}}T00:00:00' or IsCleared eq false or ClearingDate ge datetime'{{desde}}T00:00:00')",
+      "expects": [
+        { "name": "CompanyCode", "type": "text" },
+        { "name": "FiscalYear", "type": "text" },
+        { "name": "AccountingDocument", "type": "text" },
+        { "name": "AccountingDocumentItem", "type": "text" },
+        { "name": "AccountingDocumentType", "type": "text" },
+        { "name": "FinancialAccountType", "type": "text" },
+        { "name": "Customer", "type": "text" },
+        { "name": "Supplier", "type": "text" },
+        { "name": "PostingDate", "type": "date" },
+        { "name": "NetDueDate", "type": "date" },
+        { "name": "ClearingDate", "type": "date" },
+        { "name": "AmountInCompanyCodeCurrency", "type": "number" },
+        { "name": "ReferenceDocumentType", "type": "text" }
+      ]
+    },
+    {
+      "name": "cabeceras_material_sap",
+      "title": "Documentos de material",
+      "system": "sap",
+      "statement": "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader?$select=MaterialDocumentYear,MaterialDocument,PostingDate",
+      "expects": [
+        { "name": "MaterialDocumentYear", "type": "text" },
+        { "name": "MaterialDocument", "type": "text" },
+        { "name": "PostingDate", "type": "date" }
+      ]
+    },
+    {
+      "name": "posiciones_material_sap",
+      "title": "Posiciones de los documentos de material",
+      "system": "sap",
+      "statement": "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentItem?$select=MaterialDocumentYear,MaterialDocument,MaterialDocumentItem,Material,Plant,Batch,GoodsMovementType,DebitCreditCode,QuantityInBaseUnit",
+      "expects": [
+        { "name": "MaterialDocumentYear", "type": "text" },
+        { "name": "MaterialDocument", "type": "text" },
+        { "name": "MaterialDocumentItem", "type": "text" },
+        { "name": "Material", "type": "text" },
+        { "name": "Plant", "type": "text" },
+        { "name": "Batch", "type": "text" },
+        { "name": "GoodsMovementType", "type": "text" },
+        { "name": "DebitCreditCode", "type": "text" },
+        { "name": "QuantityInBaseUnit", "type": "number" }
+      ]
+    },
+    {
+      "name": "valoracion_sap",
+      "title": "Valoración de los materiales",
+      "system": "sap",
+      "statement": "API_PRODUCT_SRV/A_ProductValuation?$select=Product,ValuationArea,ValuationType,InventoryValuationProcedure,StandardPrice,MovingAveragePrice,PriceUnitQty",
+      "expects": [
+        { "name": "Product", "type": "text" },
+        { "name": "ValuationArea", "type": "text" },
+        { "name": "ValuationType", "type": "text" },
+        { "name": "InventoryValuationProcedure", "type": "text" },
+        { "name": "StandardPrice", "type": "number" },
+        { "name": "MovingAveragePrice", "type": "number" },
+        { "name": "PriceUnitQty", "type": "number" }
+      ]
+    },
+    {
+      "name": "descripciones_sap",
+      "title": "Descripciones de los materiales",
+      "system": "sap",
+      "statement": "API_PRODUCT_SRV/A_ProductDescription?$select=Product,ProductDescription&$filter=Language eq 'ES'",
+      "expects": [
+        { "name": "Product", "type": "text" },
+        { "name": "ProductDescription", "type": "text" }
+      ]
+    },
+    {
+      "name": "clientes_sap",
+      "title": "Clientes",
+      "system": "sap",
+      "statement": "API_BUSINESS_PARTNER/A_Customer?$select=Customer,CustomerName",
+      "expects": [
+        { "name": "Customer", "type": "text" },
+        { "name": "CustomerName", "type": "text" }
+      ]
+    },
+    {
+      "name": "proveedores_sap",
+      "title": "Proveedores",
+      "system": "sap",
+      "statement": "API_BUSINESS_PARTNER/A_Supplier?$select=Supplier,SupplierName",
+      "expects": [
+        { "name": "Supplier", "type": "text" },
+        { "name": "SupplierName", "type": "text" }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "partidas",
+      "title": "Partidas con su saldo",
+      "technique": "clean",
+      "says": "Separa las partidas de clientes y de proveedores y deja el saldo en positivo: lo que nos deben y lo que debemos.",
+      "inputs": ["partidas_sap"],
+      "code": "pasos/partidas.sql"
+    },
+    {
+      "name": "movimientos",
+      "title": "Movimientos de material valorados",
+      "technique": "join",
+      "says": "Une cada posición de material con la fecha de su documento y el precio del material en su centro. Las entradas suman y las salidas restan.",
+      "inputs": ["posiciones_material_sap", "cabeceras_material_sap", "valoracion_sap"],
+      "code": "pasos/movimientos.sql",
+      "checks": [{ "type": "complete", "columns": ["precio"] }]
+    },
+    {
+      "name": "fecha_corte",
+      "title": "Fecha de corte",
+      "technique": "compute",
+      "says": "Toma el día más reciente con partidas o movimientos de material leídos.",
+      "inputs": ["partidas", "movimientos"],
+      "code": "pasos/fecha_corte.sql"
+    },
+    {
+      "name": "fechas_calculo",
+      "title": "Fechas del cálculo",
+      "technique": "compute",
+      "says": "Lista los cierres de mes desde el primer mes de la serie, la fecha de corte y la fecha de comparación.",
+      "inputs": ["fecha_corte"],
+      "code": "pasos/fechas_calculo.sql"
+    },
+    {
+      "name": "capital_por_fecha",
+      "title": "Capital de trabajo por fecha",
+      "technique": "compute",
+      "says": "Calcula en cada fecha las cuentas por cobrar, el stock, las cuentas por pagar, las ventas y el costo de 90 días, y los días de cada componente.",
+      "inputs": ["partidas", "movimientos", "fechas_calculo"],
+      "code": "pasos/capital_por_fecha.sql"
+    },
+    {
+      "name": "indicadores_mes",
+      "title": "Indicadores al cierre de cada mes",
+      "technique": "filter",
+      "says": "Deja los cierres de mes y la fecha de corte, y marca si el ciclo de caja supera la meta.",
+      "inputs": ["capital_por_fecha"],
+      "code": "pasos/indicadores_mes.sql"
+    },
+    {
+      "name": "variacion",
+      "title": "Variación contra la fecha de comparación",
+      "technique": "reshape",
+      "says": "Compara la fecha de corte con la fecha de comparación: días y saldos de clientes, inventario y proveedores, y la caja que usó cada uno.",
+      "inputs": ["capital_por_fecha"],
+      "code": "pasos/variacion.sql"
+    },
+    {
+      "name": "stock_lotes",
+      "title": "Stock por entrada",
+      "technique": "compute",
+      "says": "Asigna el stock de cada centro, material y lote a sus entradas más recientes y calcula los días en bodega al corte.",
+      "inputs": ["movimientos", "fecha_corte", "descripciones_sap"],
+      "code": "pasos/stock_lotes.sql"
+    },
+    {
+      "name": "stock_material",
+      "title": "Stock por centro y material",
+      "technique": "group",
+      "says": "Suma el stock por centro y material, su parte antigua y las salidas de 90 días que dan la cobertura.",
+      "inputs": ["stock_lotes", "movimientos", "fecha_corte"],
+      "code": "pasos/stock_material.sql"
+    },
+    {
+      "name": "cobrar_clientes",
+      "title": "Cuentas por cobrar por cliente",
+      "technique": "group",
+      "says": "Suma por cliente las partidas abiertas al corte, por tramo de atraso.",
+      "inputs": ["partidas", "clientes_sap", "fecha_corte"],
+      "code": "pasos/cobrar_clientes.sql"
+    },
+    {
+      "name": "pagar_abierto",
+      "title": "Cuentas por pagar abiertas",
+      "technique": "filter",
+      "says": "Deja las partidas de proveedores abiertas al corte con sus días de atraso y la semana en que vencen.",
+      "inputs": ["partidas", "proveedores_sap", "fecha_corte"],
+      "code": "pasos/pagar_abierto.sql"
+    },
+    {
+      "name": "plazos_proveedor",
+      "title": "Plazos de pago por proveedor",
+      "technique": "group",
+      "says": "Calcula por proveedor y trimestre el plazo y los días hasta el pago de sus facturas, y los compara con el mismo trimestre un año antes.",
+      "inputs": ["partidas", "proveedores_sap", "fecha_corte"],
+      "code": "pasos/plazos_proveedor.sql"
+    },
+    {
+      "name": "totales_lectura",
+      "title": "Totales de lo leído",
+      "technique": "stack",
+      "says": "Cuenta las filas y suma los montos y cantidades leídos de cada fuente por mes, para compararlos con SAP.",
+      "inputs": ["partidas_sap", "cabeceras_material_sap", "posiciones_material_sap", "valoracion_sap", "descripciones_sap", "clientes_sap", "proveedores_sap"],
+      "code": "pasos/totales_lectura.sql"
+    }
+  ],
+  "tables": [
+    {
+      "name": "ct_indicadores",
+      "title": "Capital de trabajo al cierre de cada mes",
+      "input": "indicadores_mes",
+      "description": "Un cierre de mes por fila, más la fecha de corte: saldos, ventas y costo de 90 días, DSO, DIO, DPO y ciclo de caja.",
+      "columns": {
+        "cuentas_por_cobrar": "Partidas de clientes abiertas a esa fecha, con IVA.",
+        "ventas_90d": "Facturas de ventas contabilizadas en los 90 días que terminan en esa fecha, con IVA.",
+        "inventario": "Stock a esa fecha: cantidades de los documentos de material por el precio actual de cada material y centro.",
+        "costo_ventas_90d": "Salidas de mercancía por entregas (601 menos 602) de los 90 días que terminan en esa fecha, al precio actual.",
+        "cuentas_por_pagar": "Partidas de proveedores abiertas a esa fecha.",
+        "capital_trabajo": "cuentas_por_cobrar + inventario − cuentas_por_pagar.",
+        "dso": "cuentas_por_cobrar / ventas_90d × 90.",
+        "dio": "inventario / costo_ventas_90d × 90.",
+        "dpo": "cuentas_por_pagar / costo_ventas_90d × 90.",
+        "ccc": "Ciclo de caja: dso + dio − dpo.",
+        "ventana_completa": "Falso cuando los 90 días empiezan antes del primer mes de la serie; las ventas de esa fecha salen incompletas."
+      },
+      "checks": [{ "type": "unique", "columns": ["fecha"] }]
+    },
+    {
+      "name": "ct_variacion",
+      "title": "Variación del capital de trabajo",
+      "input": "variacion",
+      "description": "Una fila por componente (clientes, inventario, proveedores y total) con sus días y saldos en la fecha de comparación y en el corte.",
+      "columns": {
+        "efecto_dias": "Días que el componente suma al cambio del ciclo de caja. En proveedores, un DPO menor suma días.",
+        "uso_de_caja": "Caja que el componente usó entre las dos fechas. Positivo: más cartera, más stock o menos deuda con proveedores."
+      },
+      "checks": [{ "type": "unique", "columns": ["componente"] }]
+    },
+    {
+      "name": "ct_stock_lotes",
+      "title": "Stock por entrada al corte",
+      "input": "stock_lotes",
+      "description": "Una entrada de mercancía con stock al corte por fila: centro, material, lote, fecha de entrada, días en bodega, cantidad y valor.",
+      "columns": {
+        "lote": "Lote del material; vacío si el material no se maneja por lotes.",
+        "fecha_entrada": "Fecha de contabilización de la entrada. Sin lote, el stock se asigna a las entradas más recientes.",
+        "antiguo": "Verdadero si lleva más días en bodega que el parámetro de antigüedad."
+      },
+      "checks": [{ "type": "unique", "columns": ["centro", "material", "lote", "fecha_entrada"] }]
+    },
+    {
+      "name": "ct_stock_material",
+      "title": "Stock por centro y material al corte",
+      "input": "stock_material",
+      "description": "Un centro y material con stock por fila: cantidad, valor, parte antigua, salidas de 90 días y días de cobertura.",
+      "columns": {
+        "salidas_90d": "Cantidad que salió del centro en los 90 días que terminan en el corte.",
+        "cobertura_dias": "Días que dura el stock al ritmo de salidas de los últimos 90 días; vacío si no hubo salidas."
+      },
+      "checks": [{ "type": "unique", "columns": ["centro", "material"] }]
+    },
+    {
+      "name": "ct_cobrar",
+      "title": "Cuentas por cobrar por cliente al corte",
+      "input": "cobrar_clientes",
+      "description": "Un cliente con partidas abiertas al corte por fila, con su saldo por tramo de días desde el vencimiento neto.",
+      "checks": [{ "type": "unique", "columns": ["cliente"] }]
+    },
+    {
+      "name": "ct_pagar",
+      "title": "Cuentas por pagar abiertas al corte",
+      "input": "pagar_abierto",
+      "description": "Una partida de proveedor abierta al corte por fila: facturas impagas, notas de crédito y pagos sin aplicar.",
+      "columns": {
+        "saldo": "Monto que se debe; los pagos y notas de crédito sin aplicar restan.",
+        "semana_pago": "Lunes de la semana del vencimiento; las partidas vencidas van a la semana del corte."
+      },
+      "checks": [{ "type": "unique", "columns": ["documento", "ejercicio", "posicion"] }]
+    },
+    {
+      "name": "ct_plazos",
+      "title": "Plazos de pago por proveedor y trimestre",
+      "input": "plazos_proveedor",
+      "description": "Un proveedor en un trimestre de contabilización por fila, con el plazo y los días hasta el pago de sus facturas, ponderados por monto.",
+      "columns": {
+        "plazo_dias": "Días desde la contabilización hasta el vencimiento neto.",
+        "dias_pago": "Días desde la contabilización hasta la compensación, solo facturas pagadas.",
+        "plazo_anio_anterior": "plazo_dias del mismo proveedor un año antes.",
+        "plazo_acortado": "Verdadero si el plazo bajó al menos los días del parámetro."
+      },
+      "checks": [{ "type": "unique", "columns": ["proveedor", "trimestre"] }]
+    },
+    {
+      "name": "ct_totales",
+      "title": "Totales para conciliar con el sistema",
+      "input": "totales_lectura",
+      "description": "Una fuente en un mes por fila: filas leídas y total del campo indicado, para compararlos con los informes de SAP.",
+      "checks": [{ "type": "unique", "columns": ["fuente", "mes"] }]
+    }
+  ],
+  "boards": [
+    "pizarras/1-resumen.json",
+    "pizarras/2-inventario.json",
+    "pizarras/3-proveedores.json",
+    "pizarras/4-clientes.json"
+  ],
+  "controls": [
+    {
+      "id": "stock-antiguo",
+      "title": "Stock con más días en bodega que el umbral",
+      "says": "Centros y materiales con unidades que entraron hace más días que el parámetro de antigüedad. Revise precios, traslados entre centros o la próxima compra.",
+      "severity": "aviso",
+      "sql": "select centro, material, descripcion, replace(format('{:,.0f}', cantidad_antigua), ',', '.') as unidades, umbral_dias, '$' || replace(format('{:,.0f}', valor_antiguo), ',', '.') as valor from ct_stock_material where stock_antiguo order by valor_antiguo desc",
+      "key": ["centro", "material"],
+      "message": "En el centro {centro}, {unidades} unidades de {material} ({descripcion}) llevan más de {umbral_dias} días en bodega, por {valor}."
+    },
+    {
+      "id": "ciclo-sobre-meta",
+      "title": "Ciclo de caja sobre la meta",
+      "says": "El ciclo de caja de la fecha de corte supera la meta del parámetro.",
+      "severity": "aviso",
+      "sql": "select 'ciclo de caja' as indicador, strftime(fecha, '%d/%m/%Y') as fecha, replace(format('{:.1f}', ccc), '.', ',') as dias, replace(format('{:g}', meta_ccc), '.', ',') as meta, replace(format('{:.1f}', dso), '.', ',') as dso, replace(format('{:.1f}', dio), '.', ',') as dio, replace(format('{:.1f}', dpo), '.', ',') as dpo from ct_indicadores where es_corte and sobre_meta",
+      "key": ["indicador"],
+      "message": "Al {fecha} el ciclo de caja es de {dias} días, sobre la meta de {meta}: DSO {dso}, DIO {dio} y DPO {dpo} días."
+    },
+    {
+      "id": "plazo-proveedor-acortado",
+      "title": "Proveedores que acortaron el plazo de pago",
+      "says": "Proveedores cuyas facturas del trimestre del corte vencen antes que las del mismo trimestre un año antes. Un plazo más corto baja el DPO y pide más caja.",
+      "severity": "aviso",
+      "sql": "select proveedor, proveedor_nombre, trimestre, replace(format('{:.1f}', plazo_dias), '.', ',') as plazo, replace(format('{:.1f}', plazo_anio_anterior), '.', ',') as plazo_antes from ct_plazos where trimestre_actual and plazo_acortado order by monto desc",
+      "key": ["proveedor"],
+      "message": "{proveedor_nombre} da {plazo} días de plazo en {trimestre}; un año antes daba {plazo_antes}."
+    }
+  ]
+}
