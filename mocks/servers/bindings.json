@@ -1,0 +1,15 @@
+{
+  "bindings": [
+    {
+      "id": "6b0f3c2e-8d41-4a7f-9c55-2f1e7a9d0b01",
+      "name": "Correo a cobranzas",
+      "eventType": "trama.hallazgo.abierto"
+    },
+    {
+      "id": "b7d9e4a1-3c62-4f08-8e1d-5a4c9f2b7e02",
+      "name": "Caso en Torre de Control",
+      "eventType": "trama.hallazgo.abierto",
+      "matchCondition": {"severidad": "critico"}
+    }
+  ]
+}
