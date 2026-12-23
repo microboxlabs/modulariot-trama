@@ -42,7 +42,7 @@
         "Todos los movimientos de los centros de la sociedad",
         "Columnas Material, Texto breve de material, Centro, Lote, Clase de movimiento, Documento material, Posición, Fecha de contabilización, Cantidad, Importe ML, Moneda"
       ],
-      "notes": "Desde la entrada más antigua del stock actual hasta la fecha de corte, con cantidades e importes con signo."
+      "notes": "Desde una fecha con stock cero en esos centros, o desde la puesta en marcha de SAP, hasta la fecha de corte. Cantidades e importes con signo."
     }
   ],
   "parameters": [
@@ -51,9 +51,9 @@
     { "name": "movimientos_costo_venta", "type": "text", "title": "Clases de movimiento del costo de ventas", "default": "601,602", "help": "Clases de movimiento de MB51 que suman el costo de ventas, separadas por coma: la salida por entrega y su anulación." },
     { "name": "dias_ventana", "type": "number", "title": "Días de la ventana de facturación y costo", "default": 90, "help": "El DSO usa la facturación y el DIO y el DPO el costo de ventas de los días que terminan en cada cierre." },
     { "name": "dias_stock_antiguo", "type": "number", "title": "Días en bodega desde los que el stock es antiguo", "default": 120 },
-    { "name": "alza_ccc_dias", "type": "number", "title": "Alza del ciclo de caja en tres meses que genera alerta (días)", "default": 10 },
-    { "name": "dio_maximo", "type": "number", "title": "Días de inventario sobre los que hay alerta", "default": 75 },
-    { "name": "baja_dpo_dias", "type": "number", "title": "Baja de los días de pago en doce meses que genera alerta (días)", "default": 10 }
+    { "name": "alza_ccc_dias", "type": "number", "title": "Alza del ciclo de caja en tres meses que genera hallazgo (días)", "default": 10 },
+    { "name": "dio_maximo", "type": "number", "title": "Días de inventario sobre los que hay hallazgo", "default": 75 },
+    { "name": "baja_dpo_dias", "type": "number", "title": "Baja de los días de pago en doce meses que genera hallazgo (días)", "default": 10 }
   ],
   "sources": [
     {

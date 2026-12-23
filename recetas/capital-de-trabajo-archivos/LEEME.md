@@ -18,11 +18,11 @@ Tres listas de SAP GUI, una por archivo. Las transacciones y sus columnas son la
 
 | Archivo | Transacción | Selección |
 | --- | --- | --- |
-| Partidas de clientes | FBL5N | Sociedad; todas las cuentas de deudor; **Todas las partidas** con fecha de contabilización desde un año antes del primer cierre que quiere analizar hasta la fecha de corte; tipo **Partidas normales** |
-| Partidas de proveedores | FBL1N | Sociedad; todas las cuentas de acreedor; **Todas las partidas** en el mismo período que FBL5N; tipo **Partidas normales** |
+| Partidas de clientes | FBL5N | Sociedad; todas las cuentas de deudor; **Todas las partidas** con fecha de contabilización desde la fecha inicial (ver abajo) hasta la fecha de corte; tipo **Partidas normales** |
+| Partidas de proveedores | FBL1N | Sociedad; todas las cuentas de acreedor; **Todas las partidas** desde su fecha inicial hasta la misma fecha de corte; tipo **Partidas normales** |
 | Documentos de material | MB51 | Los centros de la sociedad; todas las clases de movimiento; fecha de contabilización desde la puesta en marcha de SAP, o desde una fecha con stock cero en esos centros, hasta la fecha de corte |
 
-Columnas de la disposición de cada lista (Configuración → Disposición → Modificar). El orden no importa y puede haber columnas de más:
+Columnas de la disposición de cada lista (Configuración → Disposición → Modificar). El orden no importa y puede haber columnas de más. La receta busca cada columna por su nombre: si SAP exporta un encabezado abreviado, como «Venc.neto», cámbielo en la primera fila del archivo por el nombre de esta tabla.
 
 | Transacción | Columnas |
 | --- | --- |
@@ -30,9 +30,18 @@ Columnas de la disposición de cada lista (Configuración → Disposición → M
 | FBL1N | Sociedad, Proveedor, Nombre 1, Clase de documento, Nº documento, Ejercicio, Posición, Fecha de contabilización, Vencimiento neto, Importe en ML, Moneda local, Fecha de compensación, Referencia |
 | MB51 | Material, Texto breve de material, Centro, Lote, Clase de movimiento, Documento material, Posición, Fecha de contabilización, Cantidad, Importe ML, Moneda |
 
-Exporte cada lista con **Lista → Exportar → Hoja de cálculo** y elija Excel (.xlsx), o con **Lista → Exportar → Fichero local** como texto separado por `;` con extensión .csv. Trama lee los dos formatos. Acepta los importes como los escribe SAP con idioma de acceso español (`1.234.567-`, signo menos a la derecha) y las fechas `dd.mm.aaaa`.
+Si FBL5N o FBL1N no ofrecen Nombre 1, TI lo agrega como campo especial de la visualización de partidas: KNA1-NAME1 para clientes y LFA1-NAME1 para proveedores.
 
-Pida las tres listas con la misma fecha final. Para las pruebas, `mocks/generar/exportaciones_sap.py` escribe estas tres listas de la empresa simulada Velmora Automotriz en `mocks/datos/exportaciones/`.
+Exporte cada lista de una de estas formas:
+
+| Menú | Archivo |
+| --- | --- |
+| **Lista → Exportar → Hoja de cálculo**, formato Excel | .xlsx |
+| **Lista → Exportar → Fichero local**, formato Hoja de cálculo | Texto con tabuladores. Guárdelo con extensión .tsv: Trama no carga archivos .txt. |
+
+Trama también lee CSV separados por `;` o `,`, por ejemplo un Excel guardado como CSV. Acepta archivos en UTF-8, UTF-16 o Windows-1252, importes como los escribe SAP con idioma de acceso español (`1.234.567-`, signo menos a la derecha) y fechas `dd.mm.aaaa`.
+
+Fecha inicial de FBL5N y FBL1N: ejecute la lista con **Partidas abiertas** a la fecha del primer cierre que quiere analizar. La fecha de contabilización más antigua de esas partidas es la fecha inicial. Pida las tres listas con la misma fecha de corte. Para las pruebas, `mocks/generar/exportaciones_sap.py` escribe estas tres listas de la empresa simulada Velmora Automotriz en `mocks/datos/exportaciones/`.
 
 ## Parámetros
 
@@ -95,7 +104,7 @@ Cada término sale de un archivo:
 
 - La fecha de corte es el día más reciente con partidas o movimientos en los tres archivos.
 - La serie empieza en el mes de la primera partida de cliente. Las pizarras muestran los cierres cuya ventana de 90 días cae entera dentro de los archivos.
-- La cartera y la deuda de un cierre incluyen solo partidas contabilizadas dentro del período del archivo. Los primeros cierres del archivo pueden salir bajos; por eso FBL5N y FBL1N parten un año antes del primer cierre que se analiza.
+- La cartera y la deuda de un cierre incluyen solo partidas contabilizadas dentro del período del archivo. Los cierres anteriores al primer cierre analizado pueden salir bajos.
 - El stock de cada cierre es la suma de los movimientos de MB51 desde el primero del archivo. Si MB51 parte con stock, el stock y el DIO salen bajos en esa cantidad.
 - El costo de ventas son las salidas por entrega de MB51. Los consumos a centro de costo (201) bajan el stock pero no son costo de ventas.
 - Los anticipos y otras partidas de mayor especial quedan fuera si la lista se pide con tipo Partidas normales.
@@ -111,7 +120,13 @@ La tabla `cta_totales` y la parte inferior de la pizarra «Resumen» muestran, p
 | FBL1N | Total de Importe en ML de FBL1N con subtotales por clase de documento |
 | MB51 | Total de Importe ML y de Cantidad de MB51 con subtotales por clase de movimiento |
 
-Una diferencia indica una selección distinta o un archivo cortado. Al corte, el stock de la pizarra «Inventario» debe coincidir con MB52 valorizado para los mismos centros.
+Una diferencia indica una selección distinta o un archivo cortado. Al corte, compare también los saldos:
+
+| Pizarra | Debe coincidir con |
+| --- | --- |
+| Clientes, cartera abierta | FBL5N con Partidas abiertas a la fecha de corte |
+| Proveedores, deuda | FBL1N con Partidas abiertas a la fecha de corte |
+| Inventario, valor del stock | MB52 valorizado para los mismos centros |
 
 ## Datos personales
 
