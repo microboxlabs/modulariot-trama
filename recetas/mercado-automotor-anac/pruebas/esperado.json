@@ -33,9 +33,9 @@
       "tolerance": 0.0001
     },
     {
-      "title": "Cambio de BOLTERA en SUV frente a su promedio de 3 meses: 45 - 40,6667",
+      "title": "Cambio de BOLTERA en SUV frente a su promedio de 3 meses, con ambos redondeados a 1 decimal: 45,0 - 40,7",
       "sql": "select cambio_3m from anac_participacion where segmento = 'SUV' and marca = 'BOLTERA' and mes = date '2026-11-01'",
-      "expected": 4.3333,
+      "expected": 4.3,
       "tolerance": 0.0001
     },
     {
@@ -73,9 +73,9 @@
       "expected": 0
     },
     {
-      "title": "Competidores que ganan más de 1 punto en noviembre: BOLTERA SUV, DORAVI Camionetas, ARVENA y CALIXTA Pasajeros, DORAVI Comerciales",
-      "sql": "select count(*) from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m > 1",
-      "expected": 5
+      "title": "Competidores que ganan 2 puntos o más con 200 unidades o más en noviembre: BOLTERA SUV y DORAVI Camionetas",
+      "sql": "select count(*) from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m >= 2 and unidades >= 200",
+      "expected": 2
     },
     {
       "title": "Modelo más vendido de SUV en noviembre",

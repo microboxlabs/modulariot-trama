@@ -149,9 +149,9 @@
         "unidades": "Unidades vendidas de la marca en el segmento y el mes.",
         "unidades_segmento": "Unidades del segmento en el mes; en Total, del mercado.",
         "participacion": "unidades sobre unidades_segmento, en %.",
-        "cambio_mes": "participacion menos la del mes anterior, en puntos.",
+        "cambio_mes": "participacion menos la del mes anterior, ambas redondeadas a 1 decimal, en puntos.",
         "promedio_3m": "Participación promedio de los 3 meses anteriores, en %. Vacío si el archivo no tiene esos 3 meses.",
-        "cambio_3m": "participacion menos promedio_3m, en puntos."
+        "cambio_3m": "participacion menos promedio_3m, ambos redondeados a 1 decimal, en puntos."
       },
       "checks": [
         { "type": "unique", "columns": ["mes", "segmento", "marca"] },
@@ -169,7 +169,7 @@
         "segmento": "Segmento del ranking.",
         "puesto": "Puesto del modelo en su segmento según las unidades del mes.",
         "marca": "Marca en mayúsculas.",
-        "modelo": "Modelo en mayúsculas.",
+        "modelo": "Modelo en mayúsculas, sin la marca cuando el nombre la repite.",
         "marca_modelo": "Marca y modelo, para mostrar.",
         "es_propia": "Verdadero si la marca está en el parámetro marcas_propias.",
         "unidades": "Unidades del modelo en el mes."
@@ -191,20 +191,20 @@
       "title": "Marca propia pierde más de 1 punto en un segmento",
       "says": "En el último mes del archivo, una marca propia tiene en un segmento una participación más de 1 punto bajo su promedio de los 3 meses anteriores.",
       "severity": "critico",
-      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, replace(printf('%.1f', participacion), '.', ',') as participacion, replace(printf('%.1f', promedio_3m), '.', ',') as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio from anac_participacion where es_propia and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m < -1 order by cambio_3m",
+      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, replace(printf('%.1f', round(participacion, 1)), '.', ',') as participacion, replace(printf('%.1f', round(promedio_3m, 1)), '.', ',') as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio from anac_participacion where es_propia and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m < -1 order by cambio_3m",
       "key": ["segmento", "marca"],
       "message": "{marca} tiene {participacion} % de {segmento} en {informe}: {cambio} puntos frente a su promedio de 3 meses ({promedio_3m} %).",
       "labels": {"segmento": "Segmento", "marca": "Marca", "informe": "Mes del informe", "participacion": "Participación (%)", "promedio_3m": "Promedio 3 meses (%)", "cambio": "Cambio (puntos)"}
     },
     {
       "id": "competidor-gana",
-      "title": "Competidor gana más de 1 punto en un segmento",
-      "says": "En el último mes del archivo, una marca de la competencia tiene en un segmento una participación más de 1 punto sobre su promedio de los 3 meses anteriores. La fila OTROS no cuenta.",
+      "title": "Competidor gana 2 puntos o más en un segmento",
+      "says": "En el último mes del archivo, una marca de la competencia vende 200 unidades o más en un segmento y su participación queda 2 puntos o más sobre su promedio de los 3 meses anteriores. La fila OTROS no cuenta.",
       "severity": "aviso",
-      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, replace(printf('%.1f', participacion), '.', ',') as participacion, replace(printf('%.1f', promedio_3m), '.', ',') as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m > 1 order by cambio_3m desc",
+      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, unidades, replace(printf('%.1f', round(participacion, 1)), '.', ',') as participacion, replace(printf('%.1f', round(promedio_3m, 1)), '.', ',') as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio, replace(printf('%+.1f', -cambio_3m), '.', ',') as efecto from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m >= 2 and unidades >= 200 order by cambio_3m desc",
       "key": ["segmento", "marca"],
-      "message": "{marca} tiene {participacion} % de {segmento} en {informe}: {cambio} puntos frente a su promedio de 3 meses ({promedio_3m} %).",
-      "labels": {"segmento": "Segmento", "marca": "Marca", "informe": "Mes del informe", "participacion": "Participación (%)", "promedio_3m": "Promedio 3 meses (%)", "cambio": "Cambio (puntos)"}
+      "message": "{marca} vende {unidades} unidades y tiene {participacion} % de {segmento} en {informe}: {cambio} puntos frente a su promedio de 3 meses ({promedio_3m} %).",
+      "labels": {"segmento": "Segmento", "marca": "Marca", "informe": "Mes del informe", "unidades": "Unidades", "participacion": "Participación (%)", "promedio_3m": "Promedio 3 meses (%)", "cambio": "Cambio (puntos)", "efecto": "Efecto para las marcas propias (puntos)"}
     }
   ]
 }

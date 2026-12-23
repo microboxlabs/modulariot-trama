@@ -18,7 +18,7 @@ cuotas as (
 ),
 cambios as (
     select *,
-        participacion - lag(participacion) over w as cambio_mes,
+        lag(participacion) over w as participacion_anterior,
         case when count(*) over (w rows between 3 preceding and 1 preceding) = 3
             then avg(participacion) over (w rows between 3 preceding and 1 preceding) end as promedio_3m
     from cuotas
@@ -33,7 +33,8 @@ select
     unidades,
     unidades_segmento,
     participacion,
-    cambio_mes,
+    -- Differences of the shares rounded to 1 decimal: a shown change equals the difference of the shown shares.
+    round(round(participacion, 1) - round(participacion_anterior, 1), 1) as cambio_mes,
     promedio_3m,
-    participacion - promedio_3m as cambio_3m
+    round(round(participacion, 1) - round(promedio_3m, 1), 1) as cambio_3m
 from cambios

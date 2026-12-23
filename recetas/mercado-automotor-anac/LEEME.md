@@ -53,6 +53,10 @@ Mientras no cargue un archivo, la receta muestra datos de ejemplo con marcas fic
 | Cambio frente al mes anterior | Participación del mes − participación del mes anterior, en puntos. |
 | Promedio de 3 meses | Promedio de la participación de los 3 meses anteriores. Vacío si el archivo no tiene esos meses. |
 | Cambio frente al promedio de 3 meses | Participación del mes − promedio de 3 meses, en puntos. |
+| Participación de las marcas propias en el año | Unidades de las marcas propias de enero al último mes / unidades del mercado en esos meses × 100. |
+| Efecto para las marcas propias | El cambio de una marca propia, o el de un competidor con el signo cambiado. Negativo: va en contra de las marcas propias. |
+
+Los cambios se calculan con las participaciones redondeadas a 1 decimal, así que un cambio es la resta de las cifras que se muestran.
 
 Una marca sin fila en un mes vendió 0 unidades en ese segmento: su participación de ese mes es 0 %.
 
@@ -60,17 +64,19 @@ Una marca sin fila en un mes vendió 0 unidades en ese segmento: su participaci�
 
 | Pizarra | Muestra |
 | --- | --- |
-| Resumen | Unidades del mes y del año, participación de las marcas propias, unidades por segmento y la tabla de las marcas propias del último mes. |
-| Participación por segmento | Participación de las 15 marcas que más venden en cada segmento, el ranking de cada segmento y las marcas que cambian más de 1 punto. |
-| Tendencia por marca | Participación mes a mes de las marcas que más venden en el año, en el total y en cada segmento. |
+| Resumen | Unidades del mes y del año, participación de las marcas propias en el mes y en el año, unidades por segmento y la tabla de las marcas propias del último mes, de la mayor caída a la mayor subida. |
+| Participación por segmento | Participación de las 15 marcas que más venden en cada segmento, el ranking de cada segmento y las marcas que cambian más de 1 punto, con su efecto para las marcas propias. |
+| Tendencia por marca | Participación mes a mes de las 4 marcas que más venden en el año y de las marcas propias sumadas, en el total y en cada segmento. |
 | Modelos más vendidos | Ranking de modelos del último mes por segmento, con las unidades del mes anterior. |
+
+En los rankings, las marcas propias van en naranjo y la competencia en azul.
 
 ## Controles
 
 | Control | Severidad | Hallazgo |
 | --- | --- | --- |
 | Marca propia pierde más de 1 punto en un segmento | Crítico | En el último mes, una marca propia queda más de 1 punto bajo su promedio de 3 meses en un segmento |
-| Competidor gana más de 1 punto en un segmento | Aviso | En el último mes, una marca de la competencia queda más de 1 punto sobre su promedio de 3 meses en un segmento. La fila OTROS no cuenta. |
+| Competidor gana 2 puntos o más en un segmento | Aviso | En el último mes, una marca de la competencia vende 200 unidades o más en un segmento y queda 2 puntos o más sobre su promedio de 3 meses. La fila OTROS no cuenta. |
 
 ## Qué no puede concluir
 

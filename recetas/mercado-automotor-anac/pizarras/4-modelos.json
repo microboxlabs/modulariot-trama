@@ -8,8 +8,8 @@
       "x": 0,
       "y": 0,
       "w": 640,
-      "h": 150,
-      "text": "## Modelos más vendidos\n\nANAC publica cada mes los 20 modelos más vendidos del año en cada segmento, con sus unidades del mes. Un modelo fuera de ese ranking no aparece."
+      "h": 200,
+      "text": "## Modelos más vendidos\n\nANAC publica cada mes los 20 modelos más vendidos del año en cada segmento, con sus unidades del mes. Un modelo fuera de ese ranking no aparece.\n\nEn los rankings, los modelos de las marcas propias van en naranjo y la competencia en azul."
     },
     {
       "op": "add_query",
@@ -24,7 +24,7 @@
       "ref": "nq-modelos-suv",
       "kind": "query",
       "x": 0,
-      "y": 200,
+      "y": 250,
       "queryId": "q-modelos-suv"
     },
     {
@@ -32,7 +32,7 @@
       "ref": "v-modelos-suv",
       "kind": "live",
       "x": 0,
-      "y": 280,
+      "y": 330,
       "w": 350,
       "h": 340,
       "view": {
@@ -65,7 +65,7 @@
       "ref": "nq-modelos-camionetas",
       "kind": "query",
       "x": 390,
-      "y": 200,
+      "y": 250,
       "queryId": "q-modelos-camionetas"
     },
     {
@@ -73,7 +73,7 @@
       "ref": "v-modelos-camionetas",
       "kind": "live",
       "x": 390,
-      "y": 280,
+      "y": 330,
       "w": 350,
       "h": 340,
       "view": {
@@ -106,7 +106,7 @@
       "ref": "nq-modelos-pasajeros",
       "kind": "query",
       "x": 780,
-      "y": 200,
+      "y": 250,
       "queryId": "q-modelos-pasajeros"
     },
     {
@@ -114,7 +114,7 @@
       "ref": "v-modelos-pasajeros",
       "kind": "live",
       "x": 780,
-      "y": 280,
+      "y": 330,
       "w": 350,
       "h": 340,
       "view": {
@@ -147,7 +147,7 @@
       "ref": "nq-modelos-comerciales",
       "kind": "query",
       "x": 1170,
-      "y": 200,
+      "y": 250,
       "queryId": "q-modelos-comerciales"
     },
     {
@@ -155,7 +155,7 @@
       "ref": "v-modelos-comerciales",
       "kind": "live",
       "x": 1170,
-      "y": 280,
+      "y": 330,
       "w": 350,
       "h": 340,
       "view": {
@@ -188,7 +188,7 @@
       "ref": "nq-tabla",
       "kind": "query",
       "x": 0,
-      "y": 700,
+      "y": 730,
       "queryId": "q-tabla"
     },
     {
@@ -196,7 +196,7 @@
       "ref": "v-tabla",
       "kind": "live",
       "x": 0,
-      "y": 780,
+      "y": 810,
       "w": 1520,
       "h": 520,
       "view": {

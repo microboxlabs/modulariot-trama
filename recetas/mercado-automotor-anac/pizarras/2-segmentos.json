@@ -7,9 +7,9 @@
       "kind": "note",
       "x": 0,
       "y": 0,
-      "w": 600,
-      "h": 150,
-      "text": "## Participación por segmento\n\nÚltimo mes del archivo. Participación en %; cambios en puntos frente al mes anterior y al promedio de los 3 meses anteriores. Total es el mercado completo."
+      "w": 760,
+      "h": 240,
+      "text": "## Participación por segmento\n\nÚltimo mes del archivo. Participación en %; cambios en puntos frente al mes anterior y al promedio de los 3 meses anteriores. Total es el mercado completo.\n\nEfecto para las marcas propias: el cambio de una marca propia, o el de un competidor con el signo cambiado. En rojo, lo que va en contra de las marcas propias.\n\nEn los rankings, las marcas propias van en naranjo y la competencia en azul."
     },
     {
       "op": "add_query",
@@ -24,7 +24,7 @@
       "ref": "nq-mapa",
       "kind": "query",
       "x": 0,
-      "y": 200,
+      "y": 290,
       "queryId": "q-mapa"
     },
     {
@@ -32,7 +32,7 @@
       "ref": "v-mapa",
       "kind": "live",
       "x": 0,
-      "y": 280,
+      "y": 370,
       "w": 620,
       "h": 560,
       "view": {
@@ -58,7 +58,7 @@
       "ref": "q-cambios",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select segmento as \"Segmento\", marca as \"Marca\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\", unidades as \"Unidades\", round(participacion, 1) as \"Participación (%)\", round(cambio_mes, 1) as \"Cambio vs mes anterior (puntos)\", round(cambio_3m, 1) as \"Cambio vs promedio 3 meses (puntos)\" from anac_participacion where segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and abs(cambio_3m) > 1 order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), cambio_3m desc",
+      "statement": "select segmento as \"Segmento\", marca as \"Marca\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\", unidades as \"Unidades\", round(participacion, 1) as \"Participación (%)\", cambio_mes as \"Cambio vs mes anterior (puntos)\", cambio_3m as \"Cambio vs promedio 3 meses (puntos)\", case when es_propia then cambio_3m else -cambio_3m end as \"Efecto para las marcas propias (puntos)\" from anac_participacion where segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and abs(cambio_3m) > 1 order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), cambio_3m desc",
       "title": "Quién gana y quién pierde"
     },
     {
@@ -66,7 +66,7 @@
       "ref": "nq-cambios",
       "kind": "query",
       "x": 660,
-      "y": 200,
+      "y": 290,
       "queryId": "q-cambios"
     },
     {
@@ -74,8 +74,8 @@
       "ref": "v-cambios",
       "kind": "live",
       "x": 660,
-      "y": 280,
-      "w": 860,
+      "y": 370,
+      "w": 1000,
       "h": 560,
       "view": {
         "kind": "table",
@@ -83,19 +83,19 @@
           "label": "Marcas que cambian más de 1 punto frente a su promedio de 3 meses",
           "formats": [
             {
-              "column": "Cambio vs promedio 3 meses (puntos)",
+              "column": "Efecto para las marcas propias (puntos)",
               "rules": [
                 {
                   "min": null,
-                  "max": -1,
+                  "max": 0,
                   "state": "critico",
-                  "label": "Pierde"
+                  "label": "En contra"
                 },
                 {
-                  "min": 1,
+                  "min": 0,
                   "max": null,
                   "state": "ok",
-                  "label": "Gana"
+                  "label": "A favor"
                 }
               ]
             },
@@ -125,7 +125,7 @@
       "ref": "nq-ranking-suv",
       "kind": "query",
       "x": 0,
-      "y": 900,
+      "y": 990,
       "queryId": "q-ranking-suv"
     },
     {
@@ -133,7 +133,7 @@
       "ref": "v-ranking-suv",
       "kind": "live",
       "x": 0,
-      "y": 980,
+      "y": 1070,
       "w": 350,
       "h": 300,
       "view": {
@@ -167,7 +167,7 @@
       "ref": "nq-ranking-camionetas",
       "kind": "query",
       "x": 390,
-      "y": 900,
+      "y": 990,
       "queryId": "q-ranking-camionetas"
     },
     {
@@ -175,7 +175,7 @@
       "ref": "v-ranking-camionetas",
       "kind": "live",
       "x": 390,
-      "y": 980,
+      "y": 1070,
       "w": 350,
       "h": 300,
       "view": {
@@ -209,7 +209,7 @@
       "ref": "nq-ranking-pasajeros",
       "kind": "query",
       "x": 780,
-      "y": 900,
+      "y": 990,
       "queryId": "q-ranking-pasajeros"
     },
     {
@@ -217,7 +217,7 @@
       "ref": "v-ranking-pasajeros",
       "kind": "live",
       "x": 780,
-      "y": 980,
+      "y": 1070,
       "w": 350,
       "h": 300,
       "view": {
@@ -251,7 +251,7 @@
       "ref": "nq-ranking-comerciales",
       "kind": "query",
       "x": 1170,
-      "y": 900,
+      "y": 990,
       "queryId": "q-ranking-comerciales"
     },
     {
@@ -259,7 +259,7 @@
       "ref": "v-ranking-comerciales",
       "kind": "live",
       "x": 1170,
-      "y": 980,
+      "y": 1070,
       "w": 350,
       "h": 300,
       "view": {

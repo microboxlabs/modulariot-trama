@@ -9,14 +9,14 @@
       "y": 0,
       "w": 600,
       "h": 200,
-      "text": "## Tendencia de participación\n\nParticipación mensual (%) de las 5 marcas que más venden en el año y de las marcas propias. Con más de 3 marcas propias, la línea «Marcas propias» suma sus unidades.\n\nEn la grilla de cambios, las caídas frente al mes anterior van en rojo."
+      "text": "## Tendencia de participación\n\nParticipación mensual (%) de las 4 marcas que más venden en el año y de las marcas propias. La línea «Marcas propias» suma las unidades de todas ellas.\n\nEn la grilla de cambios, las caídas frente al mes anterior van en rojo."
     },
     {
       "op": "add_query",
       "ref": "q-total",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Total' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 5), propias as (select distinct marca from anac_participacion where segmento = 'Total' and es_propia), juntas as (select count(*) > 3 as si from propias) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Total' and (marca in (select marca from principales) or (marca in (select marca from propias) and not (select si from juntas))) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Total' and es_propia and (select si from juntas) group by mes order by 1, 2",
+      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Total' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 4) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Total' and marca in (select marca from principales) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Total' and es_propia group by mes order by 1, 2",
       "title": "Participación en el mercado total"
     },
     {
@@ -38,7 +38,7 @@
       "view": {
         "kind": "timeseries",
         "spec": {
-          "label": "Mercado total: las 5 marcas que más venden y las marcas propias (%)",
+          "label": "Mercado total: las 4 marcas que más venden y las marcas propias (%)",
           "time": "Mes",
           "value": "Participación (%)",
           "series": "Marca",
@@ -98,7 +98,7 @@
       "ref": "q-tendencia-suv",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'SUV' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 5), propias as (select distinct marca from anac_participacion where segmento = 'SUV' and es_propia), juntas as (select count(*) > 3 as si from propias) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'SUV' and (marca in (select marca from principales) or (marca in (select marca from propias) and not (select si from juntas))) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'SUV' and es_propia and (select si from juntas) group by mes order by 1, 2",
+      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'SUV' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 4) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'SUV' and marca in (select marca from principales) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'SUV' and es_propia group by mes order by 1, 2",
       "title": "Tendencia SUV"
     },
     {
@@ -115,12 +115,12 @@
       "kind": "live",
       "x": 0,
       "y": 1030,
-      "w": 350,
-      "h": 280,
+      "w": 740,
+      "h": 360,
       "view": {
         "kind": "timeseries",
         "spec": {
-          "label": "SUV: las 5 marcas que más venden y las marcas propias (%)",
+          "label": "SUV: las 4 marcas que más venden y las marcas propias (%)",
           "time": "Mes",
           "value": "Participación (%)",
           "series": "Marca",
@@ -138,14 +138,14 @@
       "ref": "q-tendencia-camionetas",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Camionetas' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 5), propias as (select distinct marca from anac_participacion where segmento = 'Camionetas' and es_propia), juntas as (select count(*) > 3 as si from propias) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Camionetas' and (marca in (select marca from principales) or (marca in (select marca from propias) and not (select si from juntas))) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Camionetas' and es_propia and (select si from juntas) group by mes order by 1, 2",
+      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Camionetas' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 4) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Camionetas' and marca in (select marca from principales) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Camionetas' and es_propia group by mes order by 1, 2",
       "title": "Tendencia Camionetas"
     },
     {
       "op": "add_node",
       "ref": "nq-tendencia-camionetas",
       "kind": "query",
-      "x": 390,
+      "x": 780,
       "y": 950,
       "queryId": "q-tendencia-camionetas"
     },
@@ -153,14 +153,14 @@
       "op": "add_node",
       "ref": "v-tendencia-camionetas",
       "kind": "live",
-      "x": 390,
+      "x": 780,
       "y": 1030,
-      "w": 350,
-      "h": 280,
+      "w": 740,
+      "h": 360,
       "view": {
         "kind": "timeseries",
         "spec": {
-          "label": "Camionetas: las 5 marcas que más venden y las marcas propias (%)",
+          "label": "Camionetas: las 4 marcas que más venden y las marcas propias (%)",
           "time": "Mes",
           "value": "Participación (%)",
           "series": "Marca",
@@ -178,29 +178,29 @@
       "ref": "q-tendencia-pasajeros",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Pasajeros' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 5), propias as (select distinct marca from anac_participacion where segmento = 'Pasajeros' and es_propia), juntas as (select count(*) > 3 as si from propias) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Pasajeros' and (marca in (select marca from principales) or (marca in (select marca from propias) and not (select si from juntas))) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Pasajeros' and es_propia and (select si from juntas) group by mes order by 1, 2",
+      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Pasajeros' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 4) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Pasajeros' and marca in (select marca from principales) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Pasajeros' and es_propia group by mes order by 1, 2",
       "title": "Tendencia Pasajeros"
     },
     {
       "op": "add_node",
       "ref": "nq-tendencia-pasajeros",
       "kind": "query",
-      "x": 780,
-      "y": 950,
+      "x": 0,
+      "y": 1450,
       "queryId": "q-tendencia-pasajeros"
     },
     {
       "op": "add_node",
       "ref": "v-tendencia-pasajeros",
       "kind": "live",
-      "x": 780,
-      "y": 1030,
-      "w": 350,
-      "h": 280,
+      "x": 0,
+      "y": 1530,
+      "w": 740,
+      "h": 360,
       "view": {
         "kind": "timeseries",
         "spec": {
-          "label": "Pasajeros: las 5 marcas que más venden y las marcas propias (%)",
+          "label": "Pasajeros: las 4 marcas que más venden y las marcas propias (%)",
           "time": "Mes",
           "value": "Participación (%)",
           "series": "Marca",
@@ -218,29 +218,29 @@
       "ref": "q-tendencia-comerciales",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Comerciales' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 5), propias as (select distinct marca from anac_participacion where segmento = 'Comerciales' and es_propia), juntas as (select count(*) > 3 as si from propias) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Comerciales' and (marca in (select marca from principales) or (marca in (select marca from propias) and not (select si from juntas))) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Comerciales' and es_propia and (select si from juntas) group by mes order by 1, 2",
+      "statement": "with anio as (select marca, sum(unidades) as unidades from anac_participacion where segmento = 'Comerciales' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca from anio order by unidades desc limit 4) select mes as \"Mes\", marca as \"Marca\", round(participacion, 1) as \"Participación (%)\" from anac_participacion where segmento = 'Comerciales' and marca in (select marca from principales) union all select mes, 'Marcas propias', round(100.0 * sum(unidades) / nullif(max(unidades_segmento), 0), 1) from anac_participacion where segmento = 'Comerciales' and es_propia group by mes order by 1, 2",
       "title": "Tendencia Comerciales"
     },
     {
       "op": "add_node",
       "ref": "nq-tendencia-comerciales",
       "kind": "query",
-      "x": 1170,
-      "y": 950,
+      "x": 780,
+      "y": 1450,
       "queryId": "q-tendencia-comerciales"
     },
     {
       "op": "add_node",
       "ref": "v-tendencia-comerciales",
       "kind": "live",
-      "x": 1170,
-      "y": 1030,
-      "w": 350,
-      "h": 280,
+      "x": 780,
+      "y": 1530,
+      "w": 740,
+      "h": 360,
       "view": {
         "kind": "timeseries",
         "spec": {
-          "label": "Comerciales: las 5 marcas que más venden y las marcas propias (%)",
+          "label": "Comerciales: las 4 marcas que más venden y las marcas propias (%)",
           "time": "Mes",
           "value": "Participación (%)",
           "series": "Marca",
@@ -266,7 +266,7 @@
       "ref": "nq-cambios",
       "kind": "query",
       "x": 0,
-      "y": 1370,
+      "y": 1950,
       "queryId": "q-cambios"
     },
     {
@@ -274,7 +274,7 @@
       "ref": "v-cambios",
       "kind": "live",
       "x": 0,
-      "y": 1450,
+      "y": 2030,
       "w": 1520,
       "h": 560,
       "view": {
