@@ -4,7 +4,7 @@ import { typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
 import type { Reading, Row } from "./data";
 
-/** `al_preparar`: the connection is read only by data preparation, so the query never runs live. */
+/** `al_preparar`: only data preparation reads the query, because of its connection or because its nodes feed only preparation sources, so it never runs live. */
 export type LiveStatus = "cargando" | "vivo" | "atrasado" | "sin_conexion" | "error" | "falta_credencial" | "falta_conexion" | "sin_definir" | "al_preparar";
 
 export interface LiveFailure {
@@ -166,6 +166,21 @@ export const STATUS_LABEL: Record<LiveStatus, string> = {
 export const isIdle = (s: LiveStatus) => s === "sin_definir" || s === "al_preparar";
 
 /** One line for a whole board: paused, failing, late, loading or live; null without queries. */
+/** Queries whose every node feeds preparation sources and nothing else. */
+export function preparedQueries(doc: BoardDoc): Set<string> {
+  const targets = new Map<string, string[]>();
+  for (const e of Object.values(doc.edges)) targets.set(e.from, [...(targets.get(e.from) ?? []), e.to]);
+  const prepared = new Set<string>();
+  const live = new Set<string>();
+  for (const n of Object.values(doc.nodes)) {
+    if (!isQueryNode(n)) continue;
+    const to = targets.get(n.id) ?? [];
+    (to.length && to.every((id) => doc.nodes[id]?.kind === "source") ? prepared : live).add(n.queryId);
+  }
+  for (const id of live) prepared.delete(id);
+  return prepared;
+}
+
 export function boardStatus(queries: readonly { status: LiveStatus; paused: boolean }[]): { label: string; tone: "ok" | "bad" | "idle" } | null {
   const running = queries.filter((q) => !q.paused && !isIdle(q.status));
   if (!queries.length) return null;
@@ -192,6 +207,7 @@ export class LiveClient {
   private readonly firstRuns = new Map<string, Promise<void>>();
   private readonly listeners = new Set<() => void>();
   private doc: BoardDoc | null = null;
+  private prepared: { doc: BoardDoc; ids: Set<string> } | null = null;
   private visible = new Set<string>();
   private known: Connection[] | null = null;
   private loading: Promise<void> | null = null;
@@ -296,7 +312,7 @@ export class LiveClient {
     const idle = (status: LiveStatus): QueryState => ({ key, status, paused: !!q.paused, everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), origin: "none" });
     if (!isDefined(q)) return idle("sin_definir");
     if (this.known && !this.known.some((c) => c.id === q.connectionId)) return idle("falta_conexion");
-    if (this.preparationOnly(q.connectionId)) return idle("al_preparar");
+    if (this.preparationOnly(q.connectionId) || this.feedsPreparation(queryId!)) return idle("al_preparar");
     const s = this.states.get(key);
     return s && { ...s, paused: !!q.paused };
   }
@@ -417,6 +433,13 @@ export class LiveClient {
     this.changed();
   }
 
+  private feedsPreparation(queryId: string): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    if (this.prepared?.doc !== doc) this.prepared = { doc, ids: preparedQueries(doc) };
+    return this.prepared.ids.has(queryId);
+  }
+
   /** The connection's type is read only by data preparation. */
   private preparationOnly(connectionId: string): boolean {
     const type = this.known?.find((c) => c.id === connectionId)?.type;
@@ -447,7 +470,7 @@ export class LiveClient {
     const out = new Map<string, WatchedQuery>();
     for (const n of Object.values(doc.nodes)) {
       const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
-      if (!isDefined(q) || !known.some((c) => c.id === q.connectionId) || this.preparationOnly(q.connectionId)) continue;
+      if (!isDefined(q) || !known.some((c) => c.id === q.connectionId) || this.preparationOnly(q.connectionId) || this.feedsPreparation(n.queryId!)) continue;
       const key = this.keyOf(q);
       const old = out.get(key);
       out.set(key, {

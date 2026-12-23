@@ -74,6 +74,23 @@ describe("LiveClient", () => {
     expect(boardStatus([{ status: "al_preparar", paused: false }, { status: "vivo", paused: false }])).toEqual({ label: "En vivo", tone: "ok" });
   });
 
+  it("leaves to data preparation a query whose nodes only feed preparation sources", async () => {
+    const f = fake();
+    const live = LiveClient.create(f.transport, async () => CONNECTIONS);
+    const doc = board();
+    doc.nodes.src = { id: "src", kind: "source", x: 400, y: 0, w: 280, h: 104, z: 1, spec: {} };
+    doc.edges.e1 = { id: "e1", from: "n_q1", to: "src" };
+    doc.queries.q1.statement = "select w from t";
+    live.setDoc(doc);
+    live.setVisible(["q1", "q2"]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(live.state("q1")?.status).toBe("al_preparar");
+    expect(f.requests[0].queries.map((q) => q.statement)).toEqual(["select v from t"]);
+    doc.nodes.n_q1b = { ...doc.nodes.n_q1, id: "n_q1b" };
+    live.setDoc({ ...doc });
+    expect(live.state("q1")?.status).not.toBe("al_preparar");
+  });
+
   it("sends the pause kept in the document and runs nothing before the connections are known", async () => {
     const f = fake();
     let release: (l: Connection[]) => void = () => {};
