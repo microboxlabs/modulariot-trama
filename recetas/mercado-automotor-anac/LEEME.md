@@ -53,7 +53,7 @@ Mientras no cargue un archivo, la receta muestra datos de ejemplo con marcas fic
 | Cambio frente al mes anterior | Participación del mes − participación del mes anterior, en puntos. |
 | Promedio de 3 meses | Promedio de la participación de los 3 meses anteriores. Vacío si el archivo no tiene esos meses. |
 | Cambio frente al promedio de 3 meses | Participación del mes − promedio de 3 meses, en puntos. |
-| Participación de las marcas propias en el año | Unidades de las marcas propias de enero al último mes / unidades del mercado en esos meses × 100. |
+| Participación propia en el año | Unidades de las marcas propias de enero al último mes / unidades del mercado en esos meses × 100. |
 | Efecto para las marcas propias | El cambio de una marca propia, o el de un competidor con el signo cambiado. Negativo: va en contra de las marcas propias. |
 
 Los cambios se calculan con las participaciones redondeadas a 1 decimal, así que un cambio es la resta de las cifras que se muestran.

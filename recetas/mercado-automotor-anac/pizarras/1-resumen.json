@@ -115,7 +115,7 @@
       "view": {
         "kind": "indicator",
         "spec": {
-          "label": "Participación de las marcas propias en el mes",
+          "label": "Participación propia en el mes",
           "value": "Participación (%)",
           "time": "Mes",
           "unit": "%",
@@ -155,7 +155,7 @@
       "view": {
         "kind": "indicator",
         "spec": {
-          "label": "Participación de las marcas propias en el año",
+          "label": "Participación propia en el año",
           "value": "Participación (%)",
           "unit": "%",
           "decimals": 1
@@ -194,7 +194,7 @@
       "view": {
         "kind": "indicator",
         "spec": {
-          "label": "Marcas propias que pierden más de 1 punto en un segmento",
+          "label": "Caídas de marcas propias", "unit": "caídas",
           "value": "Caídas",
           "time": "Mes",
           "decimals": 0,
