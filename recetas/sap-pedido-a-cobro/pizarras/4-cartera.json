@@ -16,7 +16,7 @@
     {"op": "add_edge", "from": "nq-tramos", "to": "tramos"},
     {"op": "add_query", "ref": "q-vencidos", "connectionId": "proyecto", "kind": "SQL", "statement": "select cliente_nombre, round(sum(monto) / 1e6, 1) as vencido_mm, arg_max(tramo, orden_tramo) as peor_tramo from pc_cartera where dias_vencido > 0 group by cliente_nombre having sum(monto) > 0 order by vencido_mm desc", "title": "Clientes con cartera vencida"},
     {"op": "add_node", "ref": "nq-vencidos", "kind": "query", "x": 0, "y": 630, "queryId": "q-vencidos"},
-    {"op": "add_node", "ref": "vencidos", "kind": "live", "x": 0, "y": 710, "w": 600, "h": 320, "view": {"kind": "ranking", "spec": {"key": "cliente_nombre", "value": "vencido_mm", "category": "peor_tramo", "label": "Clientes con más cartera vencida (MM$)", "unit": "MM$", "decimals": 1}}},
+    {"op": "add_node", "ref": "vencidos", "kind": "live", "x": 0, "y": 710, "w": 600, "h": 320, "view": {"kind": "ranking", "spec": {"key": "cliente_nombre", "value": "vencido_mm", "category": "peor_tramo", "label": "Clientes con más cartera vencida (MM$); color: su tramo más atrasado", "unit": "MM$", "decimals": 1}}},
     {"op": "add_edge", "from": "nq-vencidos", "to": "vencidos"},
     {"op": "add_query", "ref": "q-vencido_90", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, round(vencido_90 / 1e6, 1) as vencido_mm from pc_dso_mes order by fecha", "title": "Vencido a más de 90 días por mes"},
     {"op": "add_node", "ref": "nq-vencido_90", "kind": "query", "x": 640, "y": 630, "queryId": "q-vencido_90"},
