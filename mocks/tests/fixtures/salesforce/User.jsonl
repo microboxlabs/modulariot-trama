@@ -1,0 +1,3 @@
+{"Id": "0055f000000001TrmA", "Name": "Camila Soto", "Email": "camila.soto@example.com", "IsActive": true, "Title": "Ejecutiva"}
+{"Id": "0055f000000002TrmA", "Name": "Diego Muñoz", "Email": "diego.munoz@example.com", "IsActive": true, "Title": null}
+{"Id": "0055f000000003TrmA", "Name": "Elena Paz", "Email": "elena.paz@example.com", "IsActive": false, "Title": "Gerenta"}
