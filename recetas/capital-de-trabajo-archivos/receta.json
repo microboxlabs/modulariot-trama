@@ -337,27 +337,30 @@
       "title": "Ciclo de caja en alza",
       "says": "El ciclo de caja al corte subió más días que el parámetro respecto de tres cierres antes.",
       "severity": "critico",
-      "sql": "select 'ciclo de caja' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(ccc as varchar), '.', ',') as dias, replace(cast(ccc_hace_3m as varchar), '.', ',') as dias_antes, strftime(fecha_hace_3m, '%d-%m-%Y') as antes, replace(cast(alza_ccc_3m as varchar), '.', ',') as alza from cta_capital_mes where es_corte and ccc_en_alza",
+      "sql": "select 'CCC' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(ccc as varchar), '.', ',') as dias, replace(cast(ccc_hace_3m as varchar), '.', ',') as dias_antes, strftime(fecha_hace_3m, '%d-%m-%Y') as antes, replace(cast(alza_ccc_3m as varchar), '.', ',') as alza from cta_capital_mes where es_corte and ccc_en_alza",
       "key": ["indicador"],
-      "message": "El ciclo de caja subió {alza} días en tres meses: de {dias_antes} días al {antes} a {dias} días al {al}."
+      "message": "El ciclo de caja subió {alza} días en tres meses: de {dias_antes} días al {antes} a {dias} días al {al}.",
+      "labels": {"indicador": "Indicador", "al": "Fecha de corte", "dias": "Días al corte", "antes": "Cierre de comparación", "dias_antes": "Días en ese cierre", "alza": "Alza (días)"}
     },
     {
       "id": "inventario-sobre-maximo",
       "title": "Días de inventario sobre el máximo",
       "says": "El DIO al corte supera el máximo del parámetro.",
       "severity": "aviso",
-      "sql": "select 'dias de inventario' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(dio as varchar), '.', ',') as dias, cast(cast(dio_maximo as integer) as varchar) as maximo from cta_capital_mes where es_corte and dio_sobre_maximo",
+      "sql": "select 'DIO' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(dio as varchar), '.', ',') as dias, cast(cast(dio_maximo as integer) as varchar) as maximo from cta_capital_mes where es_corte and dio_sobre_maximo",
       "key": ["indicador"],
-      "message": "Los días de inventario llegan a {dias} al {al}, sobre el máximo de {maximo} días."
+      "message": "Los días de inventario llegan a {dias} al {al}, sobre el máximo de {maximo} días.",
+      "labels": {"indicador": "Indicador", "al": "Fecha de corte", "dias": "Días de inventario", "maximo": "Máximo (días)"}
     },
     {
       "id": "pago-a-proveedores-en-baja",
       "title": "Días de pago a proveedores en baja",
       "says": "El DPO al corte bajó más días que el parámetro respecto de doce cierres antes: los proveedores cobran antes.",
       "severity": "aviso",
-      "sql": "select 'dias de pago' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(dpo as varchar), '.', ',') as dias, replace(cast(dpo_hace_12m as varchar), '.', ',') as dias_antes, strftime(fecha_hace_12m, '%d-%m-%Y') as antes, replace(cast(baja_dpo_12m as varchar), '.', ',') as baja from cta_capital_mes where es_corte and dpo_en_baja",
+      "sql": "select 'DPO' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(dpo as varchar), '.', ',') as dias, replace(cast(dpo_hace_12m as varchar), '.', ',') as dias_antes, strftime(fecha_hace_12m, '%d-%m-%Y') as antes, replace(cast(baja_dpo_12m as varchar), '.', ',') as baja from cta_capital_mes where es_corte and dpo_en_baja",
       "key": ["indicador"],
-      "message": "Los días de pago a proveedores bajaron {baja} días en doce meses: de {dias_antes} al {antes} a {dias} al {al}."
+      "message": "Los días de pago a proveedores bajaron {baja} días en doce meses: de {dias_antes} al {antes} a {dias} al {al}.",
+      "labels": {"indicador": "Indicador", "al": "Fecha de corte", "dias": "Días al corte", "antes": "Cierre de comparación", "dias_antes": "Días en ese cierre", "baja": "Baja (días)"}
     },
     {
       "id": "cliente-vencido-90",
@@ -366,7 +369,8 @@
       "severity": "critico",
       "sql": "select cliente, cliente_nombre, count(*) as partidas, '$' || replace(format('{:,}', cast(round(sum(monto)) as bigint)), ',', '.') as vencido from cta_cartera where dias_vencido > 90 group by cliente, cliente_nombre having sum(monto) > 0",
       "key": ["cliente"],
-      "message": "{cliente_nombre} tiene {vencido} vencidos hace más de 90 días en {partidas} partidas."
+      "message": "{cliente_nombre} tiene {vencido} vencidos hace más de 90 días en {partidas} partidas.",
+      "labels": {"cliente": "Código de cliente", "cliente_nombre": "Cliente", "partidas": "Partidas", "vencido": "Vencido a más de 90 días"}
     }
   ]
 }
