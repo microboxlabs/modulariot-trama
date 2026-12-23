@@ -33,7 +33,7 @@
       "kind": "live",
       "x": 0,
       "y": 330,
-      "w": 350,
+      "w": 760,
       "h": 340,
       "view": {
         "kind": "ranking",
@@ -64,7 +64,7 @@
       "op": "add_node",
       "ref": "nq-modelos-camionetas",
       "kind": "query",
-      "x": 390,
+      "x": 800,
       "y": 250,
       "queryId": "q-modelos-camionetas"
     },
@@ -72,9 +72,9 @@
       "op": "add_node",
       "ref": "v-modelos-camionetas",
       "kind": "live",
-      "x": 390,
+      "x": 800,
       "y": 330,
-      "w": 350,
+      "w": 760,
       "h": 340,
       "view": {
         "kind": "ranking",
@@ -105,17 +105,17 @@
       "op": "add_node",
       "ref": "nq-modelos-pasajeros",
       "kind": "query",
-      "x": 780,
-      "y": 250,
+      "x": 0,
+      "y": 730,
       "queryId": "q-modelos-pasajeros"
     },
     {
       "op": "add_node",
       "ref": "v-modelos-pasajeros",
       "kind": "live",
-      "x": 780,
-      "y": 330,
-      "w": 350,
+      "x": 0,
+      "y": 810,
+      "w": 760,
       "h": 340,
       "view": {
         "kind": "ranking",
@@ -146,17 +146,17 @@
       "op": "add_node",
       "ref": "nq-modelos-comerciales",
       "kind": "query",
-      "x": 1170,
-      "y": 250,
+      "x": 800,
+      "y": 730,
       "queryId": "q-modelos-comerciales"
     },
     {
       "op": "add_node",
       "ref": "v-modelos-comerciales",
       "kind": "live",
-      "x": 1170,
-      "y": 330,
-      "w": 350,
+      "x": 800,
+      "y": 810,
+      "w": 760,
       "h": 340,
       "view": {
         "kind": "ranking",
@@ -188,7 +188,7 @@
       "ref": "nq-tabla",
       "kind": "query",
       "x": 0,
-      "y": 730,
+      "y": 1210,
       "queryId": "q-tabla"
     },
     {
@@ -196,8 +196,8 @@
       "ref": "v-tabla",
       "kind": "live",
       "x": 0,
-      "y": 810,
-      "w": 1520,
+      "y": 1290,
+      "w": 1560,
       "h": 520,
       "view": {
         "kind": "table",
