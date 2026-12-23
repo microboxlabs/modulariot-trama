@@ -263,10 +263,10 @@ impl Package {
                 spec["key"] = json!(header(key));
             }
             spec["formats"] = c.key.iter().map(|k| json!({ "column": header(k), "rules": [], "display": "code", "tone": false })).collect();
-            ops.push(json!({ "op": "add_node", "ref": format!("nota-{i}"), "kind": "note", "x": 0, "y": y, "w": 360, "h": 220, "text": text }));
+            ops.push(json!({ "op": "add_node", "ref": format!("nota-{i}"), "kind": "note", "x": 0, "y": y, "w": 360, "h": 320, "text": text }));
             ops.push(json!({ "op": "add_query", "ref": format!("q-{i}"), "connectionId": PROJECT, "kind": "SQL", "statement": board_statement(c), "title": c.title }));
             ops.push(json!({ "op": "add_node", "ref": format!("nq-{i}"), "kind": "query", "x": 400, "y": y + (320 - QUERY_H) / 2, "queryId": format!("q-{i}") }));
-            ops.push(json!({ "op": "add_node", "ref": format!("vista-{i}"), "kind": "live", "x": 720, "y": y, "w": 560, "h": 320, "view": { "kind": "table", "spec": spec } }));
+            ops.push(json!({ "op": "add_node", "ref": format!("vista-{i}"), "kind": "live", "x": 720, "y": y, "w": 960, "h": 320, "view": { "kind": "table", "spec": spec } }));
             ops.push(json!({ "op": "add_edge", "from": format!("nq-{i}"), "to": format!("vista-{i}") }));
         }
         Some(BoardTemplate { title: format!("Controles · {}", m.title), ops })
