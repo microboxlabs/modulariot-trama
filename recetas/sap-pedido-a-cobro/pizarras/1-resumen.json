@@ -8,7 +8,7 @@
     {"op": "add_edge", "from": "nq-otif", "to": "otif"},
     {"op": "add_query", "ref": "q-retenidos", "connectionId": "proyecto", "kind": "SQL", "statement": "select count(*) as pedidos from pc_pedidos where retenido", "title": "Pedidos retenidos"},
     {"op": "add_node", "ref": "nq-retenidos", "kind": "query", "x": 320, "y": 150, "queryId": "q-retenidos"},
-    {"op": "add_node", "ref": "retenidos", "kind": "live", "x": 320, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "pedidos", "label": "Pedidos retenidos por crédito", "decimals": 0}}},
+    {"op": "add_node", "ref": "retenidos", "kind": "live", "x": 320, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "pedidos", "label": "Pedidos retenidos por crédito", "decimals": 0, "unit": "pedidos"}}},
     {"op": "add_edge", "from": "nq-retenidos", "to": "retenidos"},
     {"op": "add_query", "ref": "q-dso", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, dso from pc_dso_mes where ventana_completa order by fecha", "title": "DSO por mes"},
     {"op": "add_node", "ref": "nq-dso", "kind": "query", "x": 640, "y": 150, "queryId": "q-dso"},
@@ -24,9 +24,9 @@
     {"op": "add_edge", "from": "nq-otif_planta", "to": "otif_planta"},
     {"op": "add_node", "ref": "donde", "kind": "note", "x": 840, "y": 530, "w": 400, "h": 230, "text": "### Dónde mirar\n\n- **Entregas**: OTIF por planta y por qué fallan los pedidos.\n- **Crédito**: pedidos retenidos y días hasta la liberación.\n- **Cartera**: tramos de atraso, clientes vencidos y DSO por mes.\n- **Controles**: hallazgos abiertos de cada control."},
     {"op": "add_node", "ref": "conciliar", "kind": "note", "x": 0, "y": 1050, "w": 1240, "h": 110, "text": "### Totales para conciliar con el sistema\n\nFilas y totales leídos de cada fuente, por mes de su fecha principal. Compárelos con los informes de SAP del mismo período: VA05 para pedidos, VL06O para entregas y FBL5N para partidas de clientes, o sus apps Fiori. Una diferencia indica un filtro de la lectura o un permiso que falta."},
-    {"op": "add_query", "ref": "q-totales", "connectionId": "proyecto", "kind": "SQL", "statement": "select fuente, mes, filas, total, campo_total, campo_fecha, entidad from pc_totales order by fuente, mes desc nulls first", "title": "Totales para conciliar con el sistema"},
+    {"op": "add_query", "ref": "q-totales", "connectionId": "proyecto", "kind": "SQL", "statement": "select fuente as \"Fuente\", strftime(mes, '%Y-%m') as \"Mes\", filas as \"Filas\", total as \"Total leído\", campo_total as \"Campo sumado\", entidad as \"Entidad SAP\" from pc_totales order by fuente, mes desc nulls first", "title": "Totales para conciliar con el sistema"},
     {"op": "add_node", "ref": "nq-totales", "kind": "query", "x": 0, "y": 1200, "queryId": "q-totales"},
-    {"op": "add_node", "ref": "totales", "kind": "live", "x": 0, "y": 1280, "w": 1240, "h": 420, "view": {"kind": "table", "spec": {"columns": ["fuente", "mes", "filas", "total", "campo_total", "campo_fecha", "entidad"], "label": "Totales para conciliar con el sistema"}}},
+    {"op": "add_node", "ref": "totales", "kind": "live", "x": 0, "y": 1280, "w": 1240, "h": 420, "view": {"kind": "table", "spec": {"columns": ["Fuente", "Mes", "Filas", "Total leído", "Campo sumado", "Entidad SAP"], "label": "Totales para conciliar con el sistema", "formats": [{"column": "Fuente", "rules": [], "display": "text", "tone": true}, {"column": "Mes", "rules": [], "display": "code", "tone": false}]}}},
     {"op": "add_edge", "from": "nq-totales", "to": "totales"}
   ]
 }
