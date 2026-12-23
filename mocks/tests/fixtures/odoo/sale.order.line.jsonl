@@ -1,0 +1,4 @@
+{"id": 1, "order_id": 1, "product_id": 10, "name": "Rodamiento 6200", "product_uom_qty": 100, "price_unit": 10000, "price_subtotal": 1000000}
+{"id": 2, "order_id": 2, "product_id": 10, "name": "Rodamiento 6200", "product_uom_qty": 40.5, "price_unit": 10345.69, "price_subtotal": 420000.45}
+{"id": 3, "order_id": 4, "product_id": 11, "name": "Rodamiento descontinuado", "product_uom_qty": 25, "price_unit": 8403.36, "price_subtotal": 210084}
+{"id": 4, "order_id": 1, "product_id": 11, "name": "Rodamiento descontinuado", "product_uom_qty": 0, "price_unit": 0, "price_subtotal": 0}

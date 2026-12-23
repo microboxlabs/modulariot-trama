@@ -5,7 +5,8 @@ set -euo pipefail
 
 MOCKS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="${MOCKS_STATE:-$MOCKS/.estado}"
-DATA="${MOCKS_DATA:-$MOCKS/datos}"
+DEFAULT_DATA="$MOCKS/datos"
+DATA="${MOCKS_DATA:-$DEFAULT_DATA}"
 PY="${PYTHON:-python3}"
 HOST=127.0.0.1
 NAMES=""
@@ -44,6 +45,21 @@ data_of() {
     echo "$DATA/$1"
   else
     echo "$MOCKS/tests/fixtures/$1"
+  fi
+}
+
+generate_data() {
+  local name missing=0
+  [ "$DATA" = "$DEFAULT_DATA" ] && [ -f "$MOCKS/generar/generar.py" ] || return 0
+  for name in $NAMES; do
+    [ "$name" = events ] || [ -f "$DATA/$name/schema.json" ] || missing=1
+  done
+  [ "$missing" -eq 1 ] || return 0
+  echo "Generando datos de prueba (una vez)…"
+  if ! "$PY" "$MOCKS/generar/generar.py" >"$STATE/generar.log" 2>&1; then
+    echo "run.sh: the data generator failed. Last lines of $STATE/generar.log:" >&2
+    tail -n 15 "$STATE/generar.log" >&2
+    exit 1
   fi
 }
 
@@ -120,6 +136,7 @@ start() {
     exit 1
   fi
   mkdir -p "$STATE"
+  generate_data
   local name failed=0
   for name in $NAMES; do
     start_one "$name"
