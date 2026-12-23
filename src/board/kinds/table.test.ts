@@ -197,6 +197,19 @@ describe("table draw", () => {
     expect(out.some((t) => t.startsWith("Efecto"))).toBe(true);
   });
 
+  it("keeps a tone pill's text whole", () => {
+    const rows = [
+      { Marca: "VALDEN", Tipo: "Competencia", "Cambio frente al mes anterior (puntos)": 1.3, "Efecto para las marcas propias (puntos)": -1.1 },
+      { Marca: "ORVIK", Tipo: "Propia", "Cambio frente al mes anterior (puntos)": -2.1, "Efecto para las marcas propias (puntos)": -1.3 },
+    ];
+    const s = spec({ key: "Marca", value: undefined, formats: [{ column: "Tipo", rules: [], display: "text", tone: true }] });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 500, body: { x: 0, y: 32, w: 500, h: 288 } }));
+    expect(out).toContain("Competencia");
+  });
+
   it("updates and draws 5,000 rows quickly", () => {
     const rows = Array.from({ length: 5000 }, (_, i) => ({ unidad: `U${i}`, zona: `Z${i % 7}`, temp: ((i * 37) % 1000 / 10).toFixed(1), ts: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString() }));
     const t0 = performance.now();

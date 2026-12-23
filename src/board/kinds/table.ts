@@ -341,11 +341,13 @@ function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpe
     const word = Math.max(...words.map(width)) + 12;
     const two = Math.min(head, ...words.slice(1).map((_, k) => Math.max(width(words.slice(0, k + 1).join(" ")), width(words.slice(k + 1).join(" "))) + 12));
     ctx.font = font(size, 500);
+    const fmt = formatOf(s, name);
+    const pill = fmt?.tone ? 10 : 0;
     let values = 0;
-    for (const row of sample) values = Math.max(values, ctx.measureText(cellLabel(m, s, row, i)).width);
+    for (const row of sample) values = Math.max(values, ctx.measureText(cellLabel(m, s, row, i)).width + pill + (row.cellStates[i] ? 5 : 0));
     const w = Math.min(MAX_COL_W, Math.max(head, values) + COL_PAD * 2);
     const soft = Math.min(w, Math.max(two, values) + COL_PAD * 2);
-    const whole = m.cols[i].type !== "text" || formatOf(s, m.cols[i].name)?.display === "code";
+    const whole = m.cols[i].type !== "text" || fmt?.display === "code" || fmt?.tone === true;
     widths.push(w);
     softs.push(soft);
     floors.push(Math.min(soft, Math.max(MIN_COL_W, word + COL_PAD * 2, whole ? values + COL_PAD * 2 : w * 0.4)));
