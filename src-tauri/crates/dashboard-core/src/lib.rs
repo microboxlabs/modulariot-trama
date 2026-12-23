@@ -15,6 +15,7 @@ pub mod export;
 pub mod mapbox;
 pub mod net;
 mod oauth;
+mod odoo;
 pub mod operations;
 mod parse;
 pub mod platform;

@@ -322,6 +322,9 @@ fn check_app(op: &mut OperationInput) -> Result<()> {
     if !op.parameters.is_empty() {
         return Err(Error::invalid(format!("A {kind} query takes no parameters; write the values in the statement")));
     }
+    if op.kind == OperationKind::Odoo {
+        crate::odoo::check(statement)?;
+    }
     if op.isolation.tenant_parameter.is_some() {
         return Err(Error::invalid(format!("{kind} operations take no tenantParameter; scope the data with the credential")));
     }

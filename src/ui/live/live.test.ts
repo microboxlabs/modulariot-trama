@@ -44,6 +44,13 @@ describe("query drafts", () => {
     expect(partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "" }] })).toMatch(/obligatorio/);
     expect(partsOf("SQL", { ...d, params: [d.params[0], { ...d.params[0], key: "x" }] })).toMatch(/dos veces/);
   });
+
+  it("checks the JSON of an Odoo query before running it", () => {
+    const d = { ...draftOf(q), params: [] };
+    expect(partsOf("ODOO", { ...d, text: '{"model": "sale.order", "fields": ["name"]' })).toMatch(/^El JSON no es válido: /);
+    expect(partsOf("ODOO", { ...d, text: '{"model": "sale.order"}' })).toMatch(/"model" y una lista "fields"/);
+    expect(partsOf("ODOO", { ...d, text: '{"model": "sale.order", "fields": ["name"], "domain": [["state", "=", "sale"]]}' })).toMatchObject({ statement: expect.stringContaining("sale.order") });
+  });
 });
 
 describe("query node header", () => {

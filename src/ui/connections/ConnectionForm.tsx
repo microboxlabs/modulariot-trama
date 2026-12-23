@@ -241,7 +241,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
         </span>
         <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
         {f.key === "tls" && TLS_HINT[values.tls] && <span className="conn-hint">{TLS_HINT[values.tls]}</span>}
-        {(f.section || f.type === "list") && f.hint && <span className="conn-hint">{f.hint}</span>}
+        {f.hint && <span className="conn-hint">{f.hint}</span>}
       </label>
     );
 
@@ -341,6 +341,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
             <>
               {accepted.length > 1 && <Gallery compact items={kindItems(accepted)} label="Tipo de credencial" selected={newKind} onPick={pickKind} />}
               {type.id === "MAPBOX" && <p className="conn-hint">Pega el token público (pk.…) de tu cuenta de Mapbox. Trama no acepta tokens secretos (sk.…). Los mapas de todas las pizarras usan esta conexión.</p>}
+              {type.id === "ODOO" && <p className="conn-hint">Usuario: el correo con que entras a Odoo. Contraseña: una clave de API, que creas en Odoo en Preferencias → Seguridad de la cuenta → Nueva clave API.</p>}
               <div ref={secretFields}>
                 <CredentialFields kind={newKind} fields={secret} onChange={setSecret} preset={type.preset?.[newKind]} />
               </div>

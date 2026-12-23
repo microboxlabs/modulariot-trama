@@ -231,7 +231,7 @@ fn with_style(mut schema: Value) -> Value {
 
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
-    let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters. SAP_ODATA: <service>/<entity set>?<options>, read only by data preparation. SALESFORCE: one SOQL SELECT." });
+    let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters. SAP_ODATA: <service>/<entity set>?<options>, read only by data preparation. SALESFORCE: one SOQL SELECT. ODOO: a JSON object {\"model\", \"fields\", \"domain\", \"order\", \"limit\", \"context\"}; a many2one field also gives <field>.name." });
     let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"; a whole segment {name} takes that parameter." });
     let rows = json!({ "type": ["string", "null"], "description": "HTTP_GET: dot path to the rows in the answer, such as \"data\"; null clears it." });
     let paging = json!({ "type": ["object", "null"], "description": "HTTP_GET on modulariot: read every page in one run. page and size are two query parameter names the query does not declare; Trama asks pages first, first+1, … until one has fewer than pageSize rows (at most 10 pages and 5,000 rows). null clears it.", "properties": { "page": { "type": "string" }, "size": { "type": "string" }, "pageSize": { "type": "integer", "minimum": 1, "maximum": 5000 }, "first": { "enum": [0, 1], "description": "First page number. Default 0." } }, "required": ["page", "size", "pageSize"], "additionalProperties": false });
@@ -365,7 +365,7 @@ fn op_schema() -> Value {
                     "op": { "const": "add_query" },
                     "ref": { "type": "string", "description": "Optional name, usable as queryId by later operations in this patch." },
                     "connectionId": { "type": "string", "description": "From connection_list." },
-                    "kind": { "enum": ["SQL", "HTTP_GET", "ODATA", "SOQL"], "description": "Default: the connection type's query kind; must match it." },
+                    "kind": { "enum": ["SQL", "HTTP_GET", "ODATA", "SOQL", "ODOO"], "description": "Default: the connection type's query kind; must match it." },
                     "statement": statement,
                     "path": path,
                     "rows": rows,
@@ -683,7 +683,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "connection_types",
-            "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested, its operation kind (HTTP_GET, SQL, ODATA or SOQL) and preparationOnly (rows read only by data preparation). Also lists credential kinds and their fields, secret fields marked.",
+            "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested, its operation kind (HTTP_GET, SQL, ODATA, SOQL or ODOO) and preparationOnly (rows read only by data preparation). Also lists credential kinds and their fields, secret fields marked.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             true,
         ),

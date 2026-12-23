@@ -7,6 +7,7 @@ use crate::error::{Error, ErrorKind, Result, Stage};
 use crate::export::{ColumnKind, Ndjson};
 use crate::operations::OperationInput;
 use crate::rest::{Auth, Cache, OAuth, Session, Sink};
+use crate::odoo;
 use crate::run::{QueryResult, RunLimits};
 use crate::salesforce;
 use crate::sap;
@@ -22,6 +23,8 @@ const RUN_PAGE_FACTOR: usize = 4;
 pub(super) struct Caches {
     sap: Cache<sap::Metadata>,
     salesforce: Cache<salesforce::Describe>,
+    odoo_fields: Cache<odoo::Fields>,
+    odoo_uids: Cache<i64>,
 }
 
 fn who(kind: DataSourceKind) -> &'static str {
@@ -30,6 +33,10 @@ fn who(kind: DataSourceKind) -> &'static str {
         DataSourceKind::Odoo => "Odoo",
         _ => "SAP",
     }
+}
+
+fn target(ds: &DataSource) -> Result<Url> {
+    Url::parse(&ds.target).map_err(|_| Error::invalid("The connection URL is not a URL").at(Stage::Config))
 }
 
 fn unsupported_credential(kind: DataSourceKind) -> Error {
@@ -53,6 +60,13 @@ impl Store {
         match input {
             CredentialInput::Basic { password, .. } if ds.kind == DataSourceKind::SapOdata => Ok(headers(password)),
             CredentialInput::Bearer { token } => Ok(headers(token)),
+            CredentialInput::UsernamePassword { password, .. } if ds.kind == DataSourceKind::Odoo => {
+                let headers = match odoo::Api::parse(ds.setting("api")) {
+                    odoo::Api::Json2 => vec![("Authorization".to_string(), format!("bearer {password}"))],
+                    odoo::Api::JsonRpc => Vec::new(),
+                };
+                Ok((Auth::Fixed(headers), vec![password.clone()]))
+            }
             CredentialInput::OAuth2ClientCredentials { token_url, client_id, client_secret, scope, client_auth } => {
                 let version = self.describe_credential(tenant, reference)?.map(|c| c.updated_at).unwrap_or_default();
                 let oauth = OAuth {
@@ -72,14 +86,14 @@ impl Store {
     }
 
     fn app_session(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, timeout: Duration, draft: bool) -> Result<Session<'_>> {
-        let target = Url::parse(&ds.target).map_err(|_| Error::invalid("The connection URL is not a URL").at(Stage::Config))?;
+        let target = target(ds)?;
         let (auth, secrets) = self.app_auth(tenant, ds, cred, draft)?;
         Ok(Session::new(&self.http, auth, who(ds.kind), &target, timeout, secrets))
     }
 
     fn sap_conn(&self, tenant: &str, ds: &DataSource) -> Result<sap::Conn<'_>> {
         Ok(sap::Conn {
-            target: Url::parse(&ds.target).map_err(|_| Error::invalid("The connection URL is not a URL").at(Stage::Config))?,
+            target: target(ds)?,
             client: ds.setting("sapClient").map(str::to_string),
             page_size: ds.page_size(),
             services: ds.list("services"),
@@ -90,18 +104,45 @@ impl Store {
 
     fn salesforce_conn(&self, tenant: &str, ds: &DataSource) -> Result<salesforce::Conn<'_>> {
         Ok(salesforce::Conn {
-            target: Url::parse(&ds.target).map_err(|_| Error::invalid("The connection URL is not a URL").at(Stage::Config))?,
+            target: target(ds)?,
             version: ds.setting("apiVersion").unwrap_or(crate::registry::SALESFORCE_API_VERSION).to_string(),
             cache: &self.apps.salesforce,
             key: format!("{tenant}\n{}\n{}", ds.id, ds.updated_at),
         })
     }
 
-    async fn app_read(&self, tenant: &str, ds: &DataSource, cx: &Session<'_>, op: &OperationInput, sink: &mut Sink<'_>, page_bytes: usize) -> Result<(Vec<(String, ColumnKind)>, bool)> {
+    /// `draft`: a connection being tested before it is saved, whose user id is not cached.
+    fn odoo_conn(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> Result<odoo::Conn<'_>> {
+        let Some((reference, CredentialInput::UsernamePassword { username, password })) = cred else {
+            return Err(unsupported_credential(ds.kind));
+        };
+        let key = format!("{tenant}\n{}\n{}", ds.id, ds.updated_at);
+        let uid_key = match draft {
+            true => None,
+            false => {
+                let version = self.describe_credential(tenant, reference)?.map(|c| c.updated_at).unwrap_or_default();
+                Some(format!("{key}\n{reference}\n{version}"))
+            }
+        };
+        Ok(odoo::Conn {
+            target: target(ds)?,
+            database: ds.setting("database").unwrap_or_default().to_string(),
+            api: odoo::Api::parse(ds.setting("api")),
+            login: username.clone(),
+            api_key: password.clone(),
+            fields: &self.apps.odoo_fields,
+            uids: &self.apps.odoo_uids,
+            key,
+            uid_key,
+        })
+    }
+
+    async fn app_read(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, cx: &Session<'_>, op: &OperationInput, sink: &mut Sink<'_>, page_bytes: usize) -> Result<(Vec<(String, ColumnKind)>, bool)> {
         let statement = op.statement.as_deref().unwrap_or_default();
         match ds.kind {
             DataSourceKind::SapOdata => sap::read(cx, &self.sap_conn(tenant, ds)?, statement, sink, page_bytes).await,
             DataSourceKind::Salesforce => salesforce::read(cx, &self.salesforce_conn(tenant, ds)?, statement, sink, page_bytes).await,
+            DataSourceKind::Odoo => odoo::read(cx, &self.odoo_conn(tenant, ds, cred, false)?, statement, sink, page_bytes).await,
             kind => Err(Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", kind.spec().label))),
         }
     }
@@ -109,14 +150,14 @@ impl Store {
     pub(super) async fn run_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: &OperationInput, limits: RunLimits) -> Result<QueryResult> {
         let cx = self.app_session(tenant, ds, cred, limits.timeout, false)?;
         let mut sink = Sink::run(limits);
-        self.app_read(tenant, ds, &cx, op, &mut sink, limits.max_bytes.saturating_mul(RUN_PAGE_FACTOR)).await?;
+        self.app_read(tenant, ds, cred, &cx, op, &mut sink, limits.max_bytes.saturating_mul(RUN_PAGE_FACTOR)).await?;
         sink.result()
     }
 
     pub(super) async fn export_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: &OperationInput, out: &mut Ndjson, timeout: Duration) -> Result<(Vec<(String, ColumnKind)>, bool)> {
         let cx = self.app_session(tenant, ds, cred, timeout, false)?;
         let mut sink = Sink::Export(out);
-        self.app_read(tenant, ds, &cx, op, &mut sink, crate::rest::EXPORT_PAGE_BYTES).await
+        self.app_read(tenant, ds, cred, &cx, op, &mut sink, crate::rest::EXPORT_PAGE_BYTES).await
     }
 
     pub(super) async fn test_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> ConnectionTest {
@@ -125,6 +166,7 @@ impl Store {
             match ds.kind {
                 DataSourceKind::SapOdata => sap::test(&cx, &self.sap_conn(tenant, ds)?).await,
                 DataSourceKind::Salesforce => salesforce::test(&cx, &self.salesforce_conn(tenant, ds)?).await,
+                DataSourceKind::Odoo => odoo::test(&cx, &self.odoo_conn(tenant, ds, cred, draft)?).await,
                 kind => Err(Error::new(ErrorKind::Unsupported, format!("{} cannot be tested here yet", kind.spec().label))),
             }
         };
@@ -141,6 +183,7 @@ impl Store {
         match ds.kind {
             DataSourceKind::SapOdata => sap::schema(&cx, &self.sap_conn(tenant, ds)?, caps).await,
             DataSourceKind::Salesforce => salesforce::schema(&cx, &self.salesforce_conn(tenant, ds)?, caps).await,
+            DataSourceKind::Odoo => odoo::schema(&cx, &self.odoo_conn(tenant, ds, cred.as_ref(), false)?, caps).await,
             kind => Err(Error::new(ErrorKind::Unsupported, format!("{} connections have no schema here yet", kind.spec().label))),
         }
     }

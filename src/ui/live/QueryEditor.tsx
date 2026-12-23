@@ -64,6 +64,7 @@ function StatementField({ kind, draft, onDraft, onRun }: Readonly<{ kind: QueryK
     <label className="qn-field">
       <span>{label}</span>
       <textarea className="mono qn-sql" data-scroll="" rows={5} value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder={placeholder} data-query-text="" />
+      {kind === "ODOO" && <span className="qn-hint">"model" y "fields" son obligatorios; "domain", "order", "limit" y "context", opcionales. Un campo many2one trae también la columna campo.name. ⌘↵ ejecuta.</span>}
     </label>
   );
 }

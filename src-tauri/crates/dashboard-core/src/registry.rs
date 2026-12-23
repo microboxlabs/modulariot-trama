@@ -272,7 +272,7 @@ pub const TYPES: &[TypeSpec] = &[
     TypeSpec {
         id: "ODOO",
         label: "Odoo",
-        available: false,
+        available: true,
         builtin: false,
         fields: &ODOO_FIELDS,
         credentials: LOGIN,

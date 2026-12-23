@@ -62,6 +62,21 @@ const EMPTY: Record<QueryKind, string> = {
   ODOO: "Escribe la consulta de Odoo en JSON.",
 };
 
+/** What is wrong with the JSON of an Odoo query, or null. Odoo checks the model, fields and domain. */
+function odooProblem(text: string): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (e) {
+    return `El JSON no es válido: ${e instanceof Error ? e.message : String(e)}.`;
+  }
+  const o = value as { model?: unknown; fields?: unknown };
+  if (typeof value !== "object" || value === null || Array.isArray(value) || typeof o.model !== "string" || !Array.isArray(o.fields) || !o.fields.length) {
+    return 'La consulta de Odoo es un objeto JSON con "model" y una lista "fields", como {"model": "sale.order", "fields": ["name"]}.';
+  }
+  return null;
+}
+
 /** The query parts of a draft, or the message about its first problem. */
 export function partsOf(kind: BoardQuery["kind"], d: Draft): Pick<BoardQuery, "statement" | "path" | "parameters" | "title"> | string {
   const parameters: QueryParameter[] = [];
@@ -73,6 +88,8 @@ export function partsOf(kind: BoardQuery["kind"], d: Draft): Pick<BoardQuery, "s
   }
   if (!d.text.trim()) return EMPTY[kind];
   if (parameters.length && kind !== "SQL" && kind !== "HTTP_GET") return "Esta consulta no lleva parámetros: escribe los valores en la consulta.";
+  const odoo = kind === "ODOO" ? odooProblem(d.text) : null;
+  if (odoo) return odoo;
   const text = takesStatement(kind) ? { statement: d.text } : { path: d.text.trim() };
   return { ...text, parameters, ...(d.title.trim() ? { title: d.title.trim() } : {}) };
 }

@@ -493,7 +493,7 @@ To wait for a run, call `prep_status` every few seconds until `run.id` is the `r
 | `timeout`, `cancelled` | A statement, query or program ran 30 minutes, or the run was cancelled. | Narrow the work, or ask the person. |
 | `no_prep` | The board has no sources, steps or tables. | Use the board that holds them. |
 | `unsupported` | Data preparation needs the desktop app. | Tell the person. |
-| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL, SAP or Salesforce connection, or ask the person for an export file. |
+| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL, SAP, Salesforce or Odoo connection, or ask the person for an export file. |
 | `project_source` | A query on `proyecto` feeds a source. | Build on the source or step behind that table, on the board that publishes it. |
 | `query` | The database refused the statement, or a column type cannot be exported. | Fix the statement; cast binary columns. |
 | `connection` | The database cannot be reached, or its settings are wrong. | `connection_test`, then tell the person. |
@@ -607,6 +607,7 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | `BIGQUERY` | `target`: `project.dataset`, or `dataset` when the service account names the project; `settings`: `maxBytesBilledGb` | `SQL`; see BigQuery |
 | `SAP_ODATA` | `target`: https URL of the OData root, such as `https://host/sap/opu/odata/sap/`; `settings`: `sapClient`, `services` (comma-separated, such as `API_SALES_ORDER_SRV`), `pageSize` | `ODATA`, only in data preparation; see SAP |
 | `SALESFORCE` | `target`: the org's My Domain URL, such as `https://example.my.salesforce.com`; `settings`: `apiVersion` (default `62.0`) | `SOQL`; see Salesforce |
+| `ODOO` | `target`: the Odoo URL, such as `https://example.odoo.com`; `settings`: `database` (required), `api` (`json2`, the default, for Odoo 19 and later; `jsonrpc` for Odoo 14 to 18) | `ODOO`; see Odoo |
 | `MAPBOX` | nothing; one per computer, holds the public map token | none: it gives `map` views their `basemap` tiles |
 
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
@@ -667,6 +668,19 @@ SAP is read only by the fixed queries of a data preparation or a recipe: a `sour
 | Refresh | At most every 60 seconds; each run uses the org's daily API requests. |
 | Schema | `connection_schema` lists the queryable objects (common sales objects first, then custom `__c` objects) with their fields, types and labels. A reference field names its relationship, such as `AccountId · Account → Account`: write `Account.Name`. |
 | Errors | `detail` holds Salesforce's message, `engineCode` its `errorCode`, `position` the place it points at. `REQUEST_LIMIT_EXCEEDED` answers `busy`. |
+
+### Odoo
+
+| Rule | Value |
+| --- | --- |
+| Credential | `USERNAME_PASSWORD`: the person's Odoo login and an API key (Preferences → Account Security → New API Key). |
+| Statement | JSON: `{"model": "sale.order", "fields": ["name", "partner_id", "amount_total"], "domain": [["state", "=", "sale"]], "order": "date_order desc", "limit": 500}`. `model` and `fields` are required; `domain`, `order`, `limit` and `context` are optional. No parameters: write values in the domain. |
+| Columns | `id`, then `fields` in order. A many2one field gives two columns: `partner_id` (the id) and `partner_id.name` (the display name). Do not list `partner_id.name` in `fields`. |
+| Types | From `fields_get`: `integer` as integers, `float` and `monetary` as numbers, booleans, dates, datetimes in UTC, `one2many` and `many2many` as JSON text of ids, everything else text. Odoo's `false` in a field that is not boolean is null. |
+| Paging | Trama reads every page, 2000 rows per request, and adds `id` to the order. A board query stops at the run limits; set `limit` or a narrow `domain` for boards. |
+| Refresh | At most every 60 seconds. |
+| Schema | `connection_schema` lists the models (common sales, stock and accounting models first) with their fields, Odoo types and labels; a relational field names its model, such as `Customer → res.partner`. |
+| Errors | `detail` holds Odoo's message, `engineCode` the exception name, such as `builtins.ValueError` for a wrong field or domain. |
 
 No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 

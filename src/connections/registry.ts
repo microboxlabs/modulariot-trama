@@ -206,12 +206,12 @@ export const TYPES: ConnectionType[] = [
   {
     id: "ODOO",
     label: "Odoo",
-    available: false,
+    available: true,
     blurb: "ERP: ventas, inventario y contabilidad",
     fields: [
       { key: "target", type: "url", required: true, label: "URL de Odoo", placeholder: "https://miempresa.odoo.com" },
       { key: "database", type: "text", required: true, label: "Base de datos", placeholder: "miempresa" },
-      { key: "api", type: "choice", required: false, default: "json2", choices: ["json2", "jsonrpc"], label: "API" },
+      { key: "api", type: "choice", required: false, default: "json2", choices: ["json2", "jsonrpc"], label: "API", hint: "json2 es la API de Odoo 19 en adelante. Para Odoo 14 a 18 elige jsonrpc." },
     ],
     credentials: LOGIN,
     credentialRequired: true,

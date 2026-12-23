@@ -247,6 +247,11 @@ fn api_version_ok(v: &str) -> bool {
     v.split_once('.').is_some_and(|(a, b)| !a.is_empty() && a.len() <= 3 && !b.is_empty() && b.len() <= 2 && a.bytes().chain(b.bytes()).all(|c| c.is_ascii_digit()))
 }
 
+/// Odoo's database name pattern; the name also goes in the X-Odoo-Database header.
+fn odoo_database_ok(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 63 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PoolSettings {
     pub max: u32,
@@ -409,6 +414,9 @@ pub fn parse_input(body: &Value) -> Result<DataSourceInput> {
             let settings = parse_fields(kind, raw.get("settings"))?;
             if kind == DataSourceKind::Salesforce && !settings.get("apiVersion").and_then(Value::as_str).is_some_and(api_version_ok) {
                 return Err(Error::invalid("\"apiVersion\" for Salesforce is a version such as 62.0"));
+            }
+            if kind == DataSourceKind::Odoo && !settings.get("database").and_then(Value::as_str).is_some_and(odoo_database_ok) {
+                return Err(Error::invalid("\"database\" for Odoo is the database name: letters, digits, _, . or -"));
             }
             (target, Some(settings))
         }

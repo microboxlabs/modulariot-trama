@@ -1,6 +1,6 @@
 //! Query sources: the board query that feeds a source, exported through the local
 //! dashboard store with the connection's credentials, pool, read-only transaction and
-//! audit record. SQL, SAP and Salesforce connections feed sources; ModularIoT, PostgREST
+//! audit record. SQL, SAP, Salesforce and Odoo connections feed sources; ModularIoT, PostgREST
 //! (HTTP) and project queries cannot.
 
 use crate::dashboard::client::{Actor, DashboardClient};
@@ -16,8 +16,8 @@ use trama_prep::{Cancel, ColumnType, Error, Export, ExportFuture, QuerySource, R
 const ACTOR: &str = "Preparación de datos";
 
 /// Query kinds whose rows `export_query` streams to a file.
-const EXPORT_KINDS: &[&str] = &["SQL", "ODATA", "SOQL"];
-const EXPORTING: &str = "SQL, SAP and Salesforce";
+const EXPORT_KINDS: &[&str] = &["SQL", "ODATA", "SOQL", "ODOO"];
+const EXPORTING: &str = "SQL, SAP, Salesforce and Odoo";
 
 type Client = Box<dyn Fn() -> Result<DashboardClient, String> + Send + Sync>;
 
@@ -161,6 +161,19 @@ mod tests {
         let done = export("SALESFORCE", "http://127.0.0.1:18081", json!({ "apiVersion": "62.0" }), credential, "SELECT Id, Amount, Account.Name FROM Opportunity LIMIT 2500").await;
         assert_eq!((done.rows, done.cut), (2500, false));
         let columns = [("Id", ColumnType::Text), ("Amount", ColumnType::Number), ("Account.Name", ColumnType::Text)].map(|(n, t)| (n.to_string(), t));
+        assert_eq!(done.columns, columns);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_odoo_query_feeds_a_source() {
+        if !mocks_on() {
+            return;
+        }
+        let credential = json!({ "kind": "USERNAME_PASSWORD", "username": "demo@example.com", "password": "demo-secret" });
+        let text = r#"{"model": "sale.order.line", "fields": ["order_id", "price_subtotal"], "limit": 2500}"#;
+        let done = export("ODOO", "http://127.0.0.1:18083", json!({ "database": "demo", "api": "json2" }), credential, text).await;
+        assert_eq!((done.rows, done.cut), (2500, false));
+        let columns = [("id", ColumnType::Integer), ("order_id", ColumnType::Integer), ("order_id.name", ColumnType::Text), ("price_subtotal", ColumnType::Number)].map(|(n, t)| (n.to_string(), t));
         assert_eq!(done.columns, columns);
     }
 }

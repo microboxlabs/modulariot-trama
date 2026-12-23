@@ -388,7 +388,7 @@
     {
       "id": "ODOO",
       "label": "Odoo",
-      "available": false,
+      "available": true,
       "fields": [
         {
           "key": "target",
