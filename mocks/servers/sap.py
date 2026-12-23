@@ -40,11 +40,15 @@ EPOCH = datetime(1970, 1, 1)
 
 
 class ODataError(Exception):
-    def __init__(self, status: int, code: str, message: str):
+    def __init__(self, status: int, code: str, message: str, v4_code: str | None = None,
+                 v4_message: str | None = None, parser: bool = False):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.v4_code = v4_code or code
+        self.v4_message = v4_message or message
+        self.parser = parser
 
 
 def bad_request(message: str) -> ODataError:
@@ -52,7 +56,18 @@ def bad_request(message: str) -> ODataError:
 
 
 def not_found(segment: str) -> ODataError:
-    return ODataError(404, "/IWBEP/CM_MGW_RT/021", f"Resource not found for segment '{segment}'")
+    return ODataError(404, "005056A509B11EE1B9A8FEC11C21D78E", f"Resource not found for the segment '{segment}'.",
+                      "/IWCOR/CX_OD_URI_NOT_MATCHING/005056A509B11EE38DCB75E2A43B5206",
+                      f"Resource not found for segment '{segment}'", parser=True)
+
+
+def filter_error(message: str) -> ODataError:
+    return ODataError(400, "005056A509B11EE1BB8AF4A65EC3CA20", message,
+                      "/IWCOR/CX_OD_EXPR_PARSER_ERROR/005056A509B11EE1BB8AF4A65EC3CA20", parser=True)
+
+
+SINGLE_ENTITY_OPTIONS = ("$orderby", "$skip", "$top", "$skiptoken", "$inlinecount")
+DATE_LITERAL = re.compile(rb'"/Date\((-?\d+(?:[+-]\d{4})?)\)/"')
 
 
 def _ms(value: datetime) -> int:
@@ -180,10 +195,14 @@ class Property:
             return _duration(value)
         return value
 
-    def v4_json(self, value):
+    def v4_json(self, value, ieee754: bool = False):
         if value is None:
             return None
         t = self.type
+        if ieee754 and t == "Edm.Decimal":
+            return _decimal_text(value, self.scale)
+        if ieee754 and t == "Edm.Int64":
+            return str(value)
         if t == "Edm.DateTimeOffset":
             return value.strftime("%Y-%m-%dT%H:%M:%S") + "Z"
         if t == "Edm.Date":
@@ -342,6 +361,11 @@ class SapApp(common.App):
     # -- entry point ------------------------------------------------------------------
 
     def handle(self, req: common.Request) -> common.Response:
+        resp = self.serve(req)
+        resp.headers.append(("sap-server", "true"))
+        return resp
+
+    def serve(self, req: common.Request) -> common.Response:
         lowered = req.raw_path.lower()
         on_root = lowered.startswith(ROOT) or lowered == ROOT.rstrip("/")
         on_catalog = lowered.startswith(CATALOG) or lowered == CATALOG.rstrip("/")
@@ -368,10 +392,10 @@ class SapApp(common.App):
             service = self.services.get(service_name.upper())
             if service is None:
                 version = matrix.partition("v=")[2] or "0001"
-                error = ODataError(404, "/IWFND/MED/170",
-                                   f"No service found for namespace '/SAP/', name '{service_name}', "
+                error = ODataError(403, "/IWFND/MED/170",
+                                   f"No service found for namespace '', name '{service_name}', "
                                    f"version '{version}'")
-                return self.error_response(req, error, None, extra)
+                return self.error_response(req, error, None, extra, (service_name, version))
         try:
             if req.method not in ("GET", "HEAD"):
                 raise ODataError(405, "/IWBEP/CM_MGW_RT/105", f"Method '{req.method}' not allowed")
@@ -395,6 +419,8 @@ class SapApp(common.App):
         resp = self.icf_page(401, "Logon failed", "Logon failed. Check your user name and password.")
         resp.headers.append(("WWW-Authenticate",
                              f'Basic realm="SAP NetWeaver Application Server [{self.sid}/{client}]"'))
+        resp.headers.append(("set-cookie", f"sap-usercontext=sap-client={client}; path=/"))
+        resp.headers.append(("sap-system", self.sid))
         return resp
 
     @staticmethod
@@ -430,6 +456,10 @@ class SapApp(common.App):
             if tail:
                 raise not_found(tail[0])
             return self.collection(req, es)
+        if service.version < 4 and any(name in SINGLE_ENTITY_OPTIONS for name, _ in req.query):
+            raise ODataError(400, "005056A509B11EE1B9A8FEC11C23378E",
+                             "System query options '$orderby,$skip,$top,$skiptoken,$inlinecount' are not "
+                             "allowed in the requested URI", parser=True)
         row = self.find(es, match.group(2))
         if not tail:
             return self.entry(req, es, row)
@@ -604,15 +634,21 @@ class SapApp(common.App):
             return cached
         rows = es.rows
         if filter_text:
+            if es.service.version < 4:
+                unquoted = re.sub(r"'(?:[^']|'')*'", "''", filter_text)
+                unsupported = re.search(r"\b(toupper|tolower)\s*\(", unquoted)
+                if unsupported:
+                    raise ODataError(400, "/IWBEP/CM_MGW_EXPR/000",
+                                     f"Function {unsupported.group(1)} is not supported")
             try:
                 predicate = of.compile_filter(filter_text, es.filter_props, es.service.version,
                                               es.qualified_type)
             except of.FilterError as error:
-                raise bad_request(str(error)) from None
+                raise filter_error(str(error)) from None
             try:
                 indices = [i for i, row in enumerate(rows) if predicate(row)]
             except (TypeError, ArithmeticError) as error:
-                raise bad_request(f"Invalid filter expression: {error}") from None
+                raise filter_error(f"Invalid filter expression: {error}") from None
         else:
             indices = list(range(len(rows)))
         if orderby_text:
@@ -643,11 +679,20 @@ class SapApp(common.App):
         indices = self.matching_rows(req, es)
         total = len(indices)
         start = skip + token
-        wanted = None if top is None else max(top - token, 0)
+        if service.version >= 4:
+            wanted = None if top is None else max(top - token, 0)
+        else:
+            wanted = top
         size = self.page_size if wanted is None else min(wanted, self.page_size)
         page = indices[start:start + size]
         more = start + len(page) < total and (wanted is None or len(page) < wanted)
-        next_link = self.next_link(req, es, token + len(page)) if more and page else None
+        next_link = None
+        if more and page:
+            if service.version >= 4:
+                next_link = self.next_link(req, es, token + len(page), None)
+            else:
+                next_link = self.next_link(req, es, start + len(page),
+                                           None if wanted is None else wanted - len(page))
         if service.version >= 4:
             return self.v4_collection(req, es, page, select, total if count else None, next_link)
         if not as_json:
@@ -673,8 +718,14 @@ class SapApp(common.App):
             raise bad_request(f"Invalid value '{value}' for system query option $inlinecount")
         return value == "allpages"
 
-    def next_link(self, req, es: EntitySet, token: int) -> str:
-        pairs = [(k, v) for k, v in req.query if k != "$skiptoken"]
+    def next_link(self, req, es: EntitySet, token: int, remaining: int | None) -> str:
+        """V4 keeps every option; V2 drops $skip and $top and asks for the remaining $top."""
+        if es.service.version >= 4:
+            pairs = [(k, v) for k, v in req.query if k != "$skiptoken"]
+        else:
+            pairs = [(k, v) for k, v in req.query if k not in ("$skiptoken", "$skip", "$top")]
+            if remaining is not None:
+                pairs.append(("$top", str(remaining)))
         pairs.append(("$skiptoken", str(token)))
         query = urlencode(pairs, quote_via=quote, safe="$'(),:")
         if es.service.version >= 4:
@@ -715,8 +766,8 @@ class SapApp(common.App):
             key.append(value)
         index = es.index.get(tuple(key))
         if index is None:
-            raise ODataError(404, "/IWBEP/CM_MGW_RT/020",
-                             f"Resource not found for segment '{es.type_name}'")
+            raise ODataError(404, "/IWBEP/CM_MGW_RT/020", f"Resource not found for segment '{es.type_name}'",
+                             "/IWBEP/CM_V4S_RUN/000", f"Resource not found for entity '{es.type_name}'")
         return es.rows[index]
 
     def entry(self, req, es: EntitySet, row) -> common.Response:
@@ -724,10 +775,11 @@ class SapApp(common.App):
         as_json = self.check_format(req, service)
         select = self.parse_select(req, es)
         if service.version >= 4:
+            ieee754 = self.ieee754(req)
             body = {"@odata.context": f"$metadata#{es.name}/$entity",
                     "@odata.metadataEtag": self.etag}
-            body.update(self.v4_entry(row, select))
-            return self.v4_json(body)
+            body.update(self.v4_entry(row, select, ieee754))
+            return self.v4_json(body, ieee754)
         base = self.service_url(req, service)
         if not as_json:
             xml = ['<?xml version="1.0" encoding="utf-8"?>',
@@ -742,8 +794,9 @@ class SapApp(common.App):
             text = "" if value is None else prop.xml_text(value)
             return common.Response(200, text, "text/plain; charset=utf-8")
         if es.service.version >= 4:
+            ieee754 = self.ieee754(req)
             return self.v4_json({"@odata.context": f"$metadata#{es.name}/{prop.name}",
-                                 "value": prop.v4_json(value)})
+                                 "value": prop.v4_json(value, ieee754)}, ieee754)
         return self.v2_json({"d": {prop.name: prop.v2_json(value)}})
 
     # -- wire formats ----------------------------------------------------------------------
@@ -756,20 +809,26 @@ class SapApp(common.App):
         return entry
 
     @staticmethod
-    def v4_entry(row, select) -> dict:
-        return {prop.name: prop.v4_json(row[prop.index]) for prop in select}
+    def v4_entry(row, select, ieee754: bool = False) -> dict:
+        return {prop.name: prop.v4_json(row[prop.index], ieee754) for prop in select}
+
+    @staticmethod
+    def ieee754(req) -> bool:
+        requested = f"{req.header('Accept') or ''};{req.arg('$format') or ''}".replace(" ", "").lower()
+        return "ieee754compatible=true" in requested
 
     def v4_collection(self, req, es: EntitySet, page, select, total, next_link) -> common.Response:
         context = f"$metadata#{es.name}"
         if req.arg("$select") and select is not es.properties:
             context += "(" + ",".join(p.name for p in select) + ")"
+        ieee754 = self.ieee754(req)
         body = {"@odata.context": context, "@odata.metadataEtag": self.etag}
         if total is not None:
-            body["@odata.count"] = total
-        body["value"] = [self.v4_entry(es.rows[i], select) for i in page]
+            body["@odata.count"] = str(total) if ieee754 else total
+        body["value"] = [self.v4_entry(es.rows[i], select, ieee754) for i in page]
         if next_link:
             body["@odata.nextLink"] = next_link
-        return self.v4_json(body)
+        return self.v4_json(body, ieee754)
 
     def atom_entry(self, es: EntitySet, row, select, base: str, root: bool = False) -> str:
         path = f"{es.name}({es.key_predicate(row, 2)})"
@@ -811,25 +870,32 @@ class SapApp(common.App):
 
     @staticmethod
     def v2_json(body) -> common.Response:
-        return common.json_response(200, body, [("dataserviceversion", "2.0")],
-                                    "application/json; charset=utf-8")
+        resp = common.json_response(200, body, [("dataserviceversion", "2.0")], "application/json; charset=utf-8")
+        resp.body = DATE_LITERAL.sub(rb'"\\/Date(\1)\\/"', resp.body)
+        return resp
 
     @staticmethod
-    def v4_json(body) -> common.Response:
-        return common.json_response(200, body, [("OData-Version", "4.0")],
-                                    "application/json; odata.metadata=minimal; charset=utf-8")
+    def v4_json(body, ieee754: bool = False) -> common.Response:
+        content_type = "application/json; odata.metadata=minimal; "
+        if ieee754:
+            content_type += "IEEE754Compatible=true; "
+        return common.json_response(200, body, [("OData-Version", "4.0")], content_type + "charset=utf-8")
 
     # -- errors ----------------------------------------------------------------------------
 
-    def error_response(self, req, error: ODataError, service: Service | None, extra) -> common.Response:
+    def error_response(self, req, error: ODataError, service: Service | None, extra,
+                       requested: tuple[str, str] | None = None) -> common.Response:
         version = service.version if service is not None else 2
-        service_id = service.base if service is not None else ""
-        service_version = service.service_version if service is not None else "0001"
+        if requested is not None:
+            service_id, service_version = requested
+        else:
+            service_id = service.base if service is not None else ""
+            service_version = service.service_version if service is not None else "0001"
         now = datetime.now(timezone.utc)
         transaction = uuid.uuid4().hex.upper()
         timestamp = now.strftime("%Y%m%d%H%M%S.") + f"{now.microsecond:06d}0"
         if version >= 4:
-            body = {"error": {"code": error.code, "message": error.message,
+            body = {"error": {"code": error.v4_code, "message": error.v4_message,
                               "@SAP__common.ExceptionCategory": "Client_Error"
                               if error.status < 500 else "Server_Error"}}
             return common.json_response(error.status, body, [("OData-Version", "4.0")] + extra,
@@ -848,6 +914,8 @@ class SapApp(common.App):
             },
             "errordetails": [],
         }
+        if error.parser:
+            del inner["application"], inner["errordetails"]
         if self.wants_json(req, service):
             body = {"error": {"code": error.code, "message": {"lang": "en", "value": error.message},
                               "innererror": inner}}
@@ -863,7 +931,7 @@ class SapApp(common.App):
 
     def internal_error(self, req) -> common.Response:
         return self.error_response(req, ODataError(500, "/IWBEP/CM_MGW_RT/004", "Internal server error"),
-                                   None, [])
+                                   None, [("sap-server", "true")])
 
     # -- catalog -----------------------------------------------------------------------------
 

@@ -125,13 +125,25 @@ class DocumentTest(SapTest):
         self.assertEqual(sets["A_SalesOrder"], "API_SALES_ORDER_SRV.A_SalesOrderType")
 
     def test_unknown_service(self):
-        error = self.error(ROOT + "API_NOPE_SRV/", 404)
+        error = self.error(ROOT + "API_NOPE_SRV/", 403)
         self.assertEqual(error["code"], "/IWFND/MED/170")
+        self.assertEqual(error["message"]["value"],
+                         "No service found for namespace '', name 'API_NOPE_SRV', version '0001'")
+        self.assertEqual(error["innererror"]["application"]["service_id"], "API_NOPE_SRV")
 
     def test_unknown_entity_set(self):
         error = self.error(SO + "A_Nope", 404)
-        self.assertEqual(error["message"]["lang"], "en")
-        self.assertIn("A_Nope", error["message"]["value"])
+        self.assertEqual(error["code"], "005056A509B11EE1B9A8FEC11C21D78E")
+        self.assertEqual(error["message"], {"lang": "en", "value": "Resource not found for the segment 'A_Nope'."})
+        self.assertNotIn("application", error["innererror"])
+        self.assertIn("transactionid", error["innererror"])
+
+    def test_sap_headers(self):
+        self.assertEqual(self.client.get(SO + "?$format=json", headers=AUTH).header("sap-server"), "true")
+        reply = self.client.get(SO)
+        self.assertEqual(reply.header("sap-server"), "true")
+        self.assertEqual(reply.header("set-cookie"), "sap-usercontext=sap-client=100; path=/")
+        self.assertEqual(reply.header("sap-system"), "S4H")
 
     def test_error_is_xml_without_json(self):
         reply = self.client.get(SO + "A_Nope", headers=AUTH)
@@ -195,6 +207,18 @@ class WireFormatTest(SapTest):
         self.assertTrue(entry["__metadata"]["uri"].endswith(
             "A_SalesOrderItem(SalesOrder='0000004711',SalesOrderItem='20')"))
 
+    def test_dates_are_written_with_escaped_slashes(self):
+        reply = self.client.get(SO + "A_SalesOrder('0000004711')?$format=json", headers=AUTH)
+        self.assertIn('"CreationDate":"\\/Date(1768435200000)\\/"', reply.text)
+        self.assertIn('"uri":"http://', reply.text)
+        self.assertEqual(reply.json()["d"]["CreationDate"], "/Date(1768435200000)/")
+
+    def test_paging_options_on_one_entity_are_rejected(self):
+        error = self.error(SO + "A_SalesOrder('0000004711')?$top=1", 400)
+        self.assertEqual(error["code"], "005056A509B11EE1B9A8FEC11C23378E")
+        self.assertEqual(error["message"]["value"], "System query options '$orderby,$skip,$top,$skiptoken,"
+                                                    "$inlinecount' are not allowed in the requested URI")
+
     def test_entry_not_found(self):
         self.error(SO + "A_SalesOrder('9999999999')", 404)
 
@@ -252,6 +276,13 @@ class FilterTest(SapTest):
         self.assertEqual(self.orders("substringof('0001', SoldToParty) eq true"), ["11", "13"])
         self.assertEqual(self.orders("startswith(SalesOrderType,'C')"), ["13"])
         self.assertEqual(self.orders("startswith(SalesOrderType,'c')"), [])
+        self.assertEqual(self.orders("substringof('cr', SalesOrderType)"), ["13"])
+
+    def test_case_functions_are_not_supported(self):
+        error = self.error(SO + "A_SalesOrder?" + q("$filter=toupper(SalesOrderType) eq 'CR'"), 400)
+        self.assertEqual(error["code"], "/IWBEP/CM_MGW_EXPR/000")
+        self.assertEqual(error["message"]["value"], "Function toupper is not supported")
+        self.assertEqual(self.orders("SalesOrderType eq 'tolower(x)'"), [])
 
     def test_quote_escaping(self):
         rows = self.results(ROOT + "API_BUSINESS_PARTNER/A_BusinessPartner?" +
@@ -283,8 +314,10 @@ class FilterTest(SapTest):
                            "Nope eq 'x'", "contains(SalesOrder,'4')", "SalesOrder eq 'x' and", "CreationDate ge 2026-01-01"):
             with self.subTest(expression=expression):
                 error = self.error(SO + "A_SalesOrder?" + q("$filter=" + expression), 400)
-                self.assertTrue(error["code"])
+                self.assertEqual(error["code"], "005056A509B11EE1BB8AF4A65EC3CA20")
                 self.assertTrue(error["message"]["value"])
+        error = self.error(SO + "A_SalesOrder?" + q("$filter=SalesOrder eq 4711"), 400)
+        self.assertEqual(error["message"]["value"], "Invalid parametertype used at function 'eq' (Position: 12)")
 
     def test_unknown_system_option(self):
         self.error(SO + "A_SalesOrder?$foo=1", 400)
@@ -320,6 +353,15 @@ class PagingTest(SapTest):
         self.assertEqual(len(seen), 5)
         self.assertEqual(len(set(seen)), 5)
 
+    def test_next_link_drops_skip_and_counts_from_the_start(self):
+        d = self.get_json(SO + "A_SalesOrder?$skip=1&$format=json&$inlinecount=allpages")["d"]
+        self.assertEqual([r["SalesOrder"][-2:] for r in d["results"]], ["12", "13"])
+        parts = urlsplit(d["__next"])
+        self.assertEqual(parts.query, "$format=json&$inlinecount=allpages&$skiptoken=3")
+        d = self.get_json(parts.path + "?" + parts.query)["d"]
+        self.assertEqual([r["SalesOrder"][-2:] for r in d["results"]], ["14", "15"])
+        self.assertEqual(d["__count"], "5")
+
     def test_top_within_page_size_has_no_next(self):
         d = self.get_json(SO + "A_SalesOrder?$top=2")["d"]
         self.assertNotIn("__next", d)
@@ -328,6 +370,7 @@ class PagingTest(SapTest):
         d = self.get_json(SO + "A_SalesOrder?$top=3")["d"]
         self.assertEqual(len(d["results"]), 2)
         parts = urlsplit(d["__next"])
+        self.assertEqual(parts.query, "$top=1&$skiptoken=2")
         d = self.get_json(parts.path + "?" + parts.query)["d"]
         self.assertEqual([r["SalesOrder"][-2:] for r in d["results"]], ["13"])
         self.assertNotIn("__next", d)
@@ -366,6 +409,18 @@ class V4Test(SapTest):
     def test_v4_error_format(self):
         body = self.get_json(self.V4 + "SalesOrder?" + q("$filter=substringof('1',SoldToParty)"), 400)
         self.assertIsInstance(body["error"]["message"], str)
+        self.assertTrue(body["error"]["code"].startswith("/IWCOR/CX_OD_EXPR_PARSER_ERROR/"))
+        body = self.get_json(self.V4 + "Nope", 404)
+        self.assertEqual(body["error"]["code"], "/IWCOR/CX_OD_URI_NOT_MATCHING/005056A509B11EE38DCB75E2A43B5206")
+        self.assertEqual(body["error"]["message"], "Resource not found for segment 'Nope'")
+
+    def test_ieee754_compatible(self):
+        reply = self.client.get(self.V4 + "SalesOrder?$count=true&$top=1",
+                                headers=dict(AUTH, Accept="application/json;IEEE754Compatible=true"))
+        body = reply.json()
+        self.assertEqual(body["@odata.count"], "3")
+        self.assertEqual(body["value"][0]["TotalNetAmount"], "1250000.000")
+        self.assertIn("IEEE754Compatible=true", reply.header("Content-Type"))
 
     def test_metadata_v4(self):
         reply = self.client.get(self.V4 + "$metadata", headers=AUTH)

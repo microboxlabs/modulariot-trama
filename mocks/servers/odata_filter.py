@@ -273,7 +273,7 @@ _TIMES = (DATETIME, DATETIMEOFFSET)
 
 # name: (implementation, allowed kinds per argument, required arguments, result kind, OData version or 0)
 _FUNCTIONS = {
-    "substringof": (lambda a, b: a in b, [(STRING,), (STRING,)], 2, BOOLEAN, 2),
+    "substringof": (lambda a, b: a.casefold() in b.casefold(), [(STRING,), (STRING,)], 2, BOOLEAN, 2),
     "contains": (lambda a, b: b in a, [(STRING,), (STRING,)], 2, BOOLEAN, 4),
     "startswith": (lambda a, b: a.startswith(b), [(STRING,), (STRING,)], 2, BOOLEAN, 0),
     "endswith": (lambda a, b: a.endswith(b), [(STRING,), (STRING,)], 2, BOOLEAN, 0),
