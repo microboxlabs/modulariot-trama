@@ -212,7 +212,7 @@ With `modulariot`, grey pins carry their label ("Sin señal · hace 12 min", "Mo
 
 | Field | Value |
 | --- | --- |
-| `formats` | Up to 12 `{ "column", "rules", "display", "tone" }`, one per column. `rules` (same shape as above) tints the cell and puts a state dot in it. `display`: `text` (default) or `bar`, a bar in the cell scaled from 0 to the column's largest value. `tone: true` gives each distinct value of a text column its own colour from the palette, as a pill. |
+| `formats` | Up to 12 `{ "column", "rules", "display", "tone" }`, one per column. `rules` (same shape as above) tints the cell and puts a state dot in it. `display`: `text` (default), `bar`, a bar in the cell scaled from 0 to the column's largest value, or `code`, for identifiers such as document numbers and plant codes: shown and sorted as written, never as a number. `tone: true` gives each distinct value of a text column its own colour from the palette, as a pill. |
 | `actions` | Up to 4 actions shown on the hovered row: `{ "label", "kind": "open_url", "url" }` opens a link, `{ "label", "kind": "copy", "text" }` copies a text. `{column}` in `url` or `text` takes that cell's value (URL-encoded in `url`). `url` must start with `https://` or `http://`. Labels are what the person reads; write them in their language. |
 
 Example: `"formats": [{"column": "temperatura", "rules": [{"min": 8, "max": null, "state": "critico"}], "display": "bar"}, {"column": "zona", "tone": true}], "actions": [{"label": "Abrir ficha", "kind": "open_url", "url": "https://example.com/unidades/{unidad}"}]`. While the board is in edit mode each row's menu also offers "Agregar fila a la conversación" when `key` is set; it attaches the node with that row (see Attached nodes).

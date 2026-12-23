@@ -20,6 +20,8 @@ export interface IndicatorModel {
   value: number | null;
   previous: number | null;
   at: number | null;
+  /** What the previous value is called: «el mes anterior» when the rows are a month apart. */
+  before: string;
   /** Value the number counts from after a change, and when the change arrived (seconds). */
   from: number | null;
   changedAt: number;
@@ -35,25 +37,44 @@ const SPARK_POINTS = 40;
 function update(prev: IndicatorModel | null, r: Reading, s: IndicatorSpec, now: number): IndicatorModel {
   const missing = [s.value, s.time].find((c) => c && !r.columns.includes(c)) ?? null;
   const base = { from: null, changedAt: -Infinity, decimals: 0, spark: [], missing };
-  if (missing) return { value: null, previous: null, at: null, ...base };
+  if (missing) return { value: null, previous: null, at: null, before: READING, ...base };
   let rows = r.rows.map((row) => ({ v: toNumber(row[s.value]), t: s.time ? toTime(row[s.time]) : null, raw: row[s.value] }));
   if (s.time) rows = rows.filter((x) => x.t !== null).sort((a, b) => a.t! - b.t!);
   const numeric = rows.filter((x) => x.v !== null);
   const last = numeric.at(-1);
   const value = last?.v ?? null;
   const previous = s.time ? (numeric.at(-2)?.v ?? null) : (prev?.value ?? null);
+  const gap = s.time && numeric.length > 1 ? numeric.at(-1)!.t! - numeric.at(-2)!.t! : null;
   const decimals = s.decimals ?? Math.max(0, ...numeric.slice(-20).map((x) => decimalsOf(x.raw)));
   const changed = !!prev && prev.value !== null && value !== null && value !== prev.value;
   return {
     value,
     previous,
     at: last?.t ?? null,
+    before: periodBefore(gap),
     from: changed ? prev.value : (prev?.from ?? null),
     changedAt: changed ? now : (prev?.changedAt ?? -Infinity),
     decimals,
     spark: s.time && s.sparkline ? rows.slice(-SPARK_POINTS).map((x) => x.v) : [],
     missing: null,
   };
+}
+
+const DAY = 86_400_000;
+const READING = "la lectura anterior";
+const PERIODS: [number, number, string][] = [
+  [0.5, 1.5, "el día anterior"],
+  [6, 8, "la semana anterior"],
+  [20, 40, "el mes anterior"],
+  [80, 100, "el trimestre anterior"],
+  [350, 380, "el año anterior"],
+];
+
+/** Name of the previous row from the days between the last two rows. */
+export function periodBefore(gapMs: number | null): string {
+  if (gapMs === null) return READING;
+  const days = gapMs / DAY;
+  return PERIODS.find(([lo, hi]) => days >= lo && days <= hi)?.[2] ?? READING;
 }
 
 const withUnit = (text: string, s: IndicatorSpec) => (s.unit ? `${text} ${s.unit}` : text);
@@ -119,7 +140,7 @@ function drawChange(ctx: CanvasRenderingContext2D, m: IndicatorModel, far: boole
   if (!c) return;
   ctx.font = font(far ? clamp(at.size * 0.28, 10, 48) : 11.5, 600);
   ctx.fillStyle = changeColor(c.sign);
-  ctx.fillText(fit(ctx, far ? c.text : c.text + " vs. lectura anterior", at.max), at.x, at.y);
+  ctx.fillText(fit(ctx, far ? c.text : `${c.text} vs. ${m.before.replace(/^(el|la) /, "")}`, at.max), at.x, at.y);
 }
 
 function drawSpark(ctx: CanvasRenderingContext2D, m: IndicatorModel, f: Frame, pad: number) {
@@ -181,7 +202,7 @@ export const kind: LiveKind<IndicatorSpec, IndicatorModel> = {
     if (m.value === null) return `${name}: sin datos.`;
     const c = change(m);
     const at = m.at !== null ? ` (${formatTime(m.at)})` : "";
-    const delta = c ? ", " + c.text + " frente a la lectura anterior" : "";
+    const delta = c ? `, ${c.text} frente ${m.before.startsWith("el ") ? "al " + m.before.slice(3) : "a " + m.before}` : "";
     return `${name}: ${withUnit(formatNumber(m.value, m.decimals), s)}${delta}${at}.`;
   },
 };

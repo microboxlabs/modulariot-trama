@@ -7,7 +7,7 @@ import type { NodeAction } from "./types";
 export const formatSchema = z.strictObject({
   column: z.string().min(1),
   rules: rulesSchema,
-  display: z.enum(["text", "bar"]).default("text"),
+  display: z.enum(["text", "bar", "code"]).default("text"),
   tone: z.boolean().default(false),
 });
 

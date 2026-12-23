@@ -14,10 +14,17 @@ import type { Frame, LiveKind } from "./types";
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const withSeconds = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const dayMonth = new Intl.DateTimeFormat("es", { day: "numeric", month: "short" });
+const monthOnly = new Intl.DateTimeFormat("es", { month: "short" });
+const LONG_SPAN_MS = 200 * 86_400_000;
 
-/** Axis label: the date at midnight, seconds only when the tick has them. */
-function tickLabel(d: Date): string {
-  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) return dayMonth.format(d);
+/** Axis label: the date at midnight, seconds only when the tick has them. Over long spans, month starts
+ *  read as the month, January and the first tick also give the year. */
+export function tickLabel(d: Date, spanMs = 0, first = false): string {
+  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) {
+    if (spanMs < LONG_SPAN_MS || d.getDate() !== 1) return dayMonth.format(d);
+    if (d.getMonth() === 0) return String(d.getFullYear());
+    return first ? `${monthOnly.format(d)} ${d.getFullYear()}` : monthOnly.format(d);
+  }
   return d.getSeconds() ? withSeconds.format(d) : hourMinute.format(d);
 }
 
@@ -276,8 +283,10 @@ function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
 function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, { box, x, y }: Scales, px: number) {
   numberAxis(ctx, y, { side: s.yAxis, box, px, text: (v) => (Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2))) });
   const midnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0;
-  for (const tk of x.ticks(Math.max(2, Math.floor(box.w / 90))).filter((d) => !m.dates || midnight(d))) {
-    const text = tickLabel(tk);
+  const span = m.x.hi - m.x.lo;
+  const ticks = x.ticks(Math.max(2, Math.floor(box.w / 90))).filter((d) => !m.dates || midnight(d));
+  for (const [i, tk] of ticks.entries()) {
+    const text = tickLabel(tk, span, i === 0);
     const half = ctx.measureText(text).width / 2;
     ctx.fillText(text, ...tickAt(ctx, box, s.xAxis, clamp(x(tk), box.x + half, box.x + box.w + 12 - half)));
   }

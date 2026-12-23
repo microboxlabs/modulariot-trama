@@ -57,6 +57,13 @@ describe("table update", () => {
     expect(m.cols.find((c) => c.name === "temp")).toMatchObject({ type: "number", decimals: 2 });
   });
 
+  it("keeps a code column as written", () => {
+    const r = reading([{ pedido: "2108475", monto: "295768000" }, { pedido: "2108500", monto: "38104000" }]);
+    const m = table.update(null, r, spec({ key: null, value: null, formats: [{ column: "pedido", rules: [], display: "code", tone: false }] }), 0);
+    expect(m.cols.find((c) => c.name === "pedido")).toMatchObject({ type: "text" });
+    expect(m.cols.find((c) => c.name === "monto")).toMatchObject({ type: "number" });
+  });
+
   it("shows a date as a date and a datetime with its time", () => {
     const r = reading([{ equipo: "MOV0001", desde: "2026-06-15", hasta: "2026-12-14T08:30:00" }]);
     const m = table.update(null, r, spec({ key: "desde", value: null }), 0);

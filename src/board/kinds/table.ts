@@ -116,7 +116,7 @@ function columnsOf(r: Reading, s: TableSpec): Col[] {
   const names = s.columns ?? r.columns.slice(0, 12);
   const types = new Map(profile(r).map((c) => [c.name, c.type]));
   return names.map((name) => {
-    const type = types.get(name) ?? "text";
+    const type = formatOf(s, name)?.display === "code" ? "text" : (types.get(name) ?? "text");
     const decimals = name === s.value && s.decimals !== null ? s.decimals : decimalsIn(r.rows, name, 3);
     return { name, type, decimals: type === "number" ? decimals : 0, dates: type === "time" && datesOnly(r.rows, name) };
   });

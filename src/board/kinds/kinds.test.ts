@@ -3,8 +3,8 @@ import { detectRoles, profile, toNumber, toTime, type Reading } from "../../live
 import { KINDS, kindOf, loadKind, mapSpec, parseSpec } from ".";
 import { AXES } from "./axes";
 import { fakeCtx } from "./fakectx";
-import { kind as indicator, type IndicatorSpec } from "./indicator";
-import { kind as timeseries, type TimeSeriesSpec } from "./timeseries";
+import { kind as indicator, periodBefore, type IndicatorSpec } from "./indicator";
+import { kind as timeseries, tickLabel, type TimeSeriesSpec } from "./timeseries";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({
   columns,
@@ -185,6 +185,17 @@ describe("indicator", () => {
     expect(m.spark).toEqual([1, 2, 3.5]);
   });
 
+  it("names the previous row by the time between the last two rows", () => {
+    const monthly = reading([{ t: "2026-10-31", v: "40" }, { t: "2026-11-30", v: "44" }]);
+    const m = indicator.update(null, monthly, indSpec({ time: "t" }), 0);
+    expect(indicator.summary(m, indSpec({ time: "t" }))).toContain("▲ +4 (10,0 %) frente al mes anterior");
+    expect(m.before).toBe("el mes anterior");
+    expect(periodBefore(91 * 86_400_000)).toBe("el trimestre anterior");
+    expect(periodBefore(22 * 86_400_000)).toBe("el mes anterior");
+    expect(periodBefore(3 * 86_400_000)).toBe("la lectura anterior");
+    expect(periodBefore(null)).toBe("la lectura anterior");
+  });
+
   it("is registered", () => {
     expect(kindOf("indicator")).toBe(indicator);
   });
@@ -202,5 +213,15 @@ describe("palette samples", () => {
       const model = k.update(null, reading, (parsed as { spec: Record<string, unknown> }).spec, 0) as { missing: string | null };
       expect(model.missing).toBeNull();
     }
+  });
+});
+
+describe("time axis labels", () => {
+  const day = 86_400_000;
+  it("gives the year on long spans and the day and month on short ones", () => {
+    expect(tickLabel(new Date(2026, 0, 1), 700 * day)).toBe("2026");
+    expect(tickLabel(new Date(2026, 3, 1), 700 * day)).toMatch(/^abr/);
+    expect(tickLabel(new Date(2025, 6, 1), 700 * day, true)).toMatch(/^jul.* 2025$/);
+    expect(tickLabel(new Date(2026, 3, 1), 30 * day)).toMatch(/^1 abr/);
   });
 });
