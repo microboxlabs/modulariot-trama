@@ -17,7 +17,7 @@
     {
       "role": "fbl5n",
       "type": "FILE",
-      "label": "FBL5N: partidas de clientes (CSV o Excel)",
+      "label": "FBL5N: partidas de clientes (Excel, CSV o TXT)",
       "requires": [
         "Todas las partidas de clientes de la sociedad, abiertas y compensadas",
         "Columnas Sociedad, Cliente, Nombre 1, Clase de documento, Nº documento, Ejercicio, Posición, Fecha de contabilización, Vencimiento neto, Importe en ML, Moneda local, Fecha de compensación, Referencia"
@@ -27,7 +27,7 @@
     {
       "role": "fbl1n",
       "type": "FILE",
-      "label": "FBL1N: partidas de proveedores (CSV o Excel)",
+      "label": "FBL1N: partidas de proveedores (Excel, CSV o TXT)",
       "requires": [
         "Todas las partidas de proveedores de la sociedad, abiertas y compensadas",
         "Columnas Sociedad, Proveedor, Nombre 1, Clase de documento, Nº documento, Ejercicio, Posición, Fecha de contabilización, Vencimiento neto, Importe en ML, Moneda local, Fecha de compensación, Referencia"
@@ -37,7 +37,7 @@
     {
       "role": "mb51",
       "type": "FILE",
-      "label": "MB51: documentos de material (CSV o Excel)",
+      "label": "MB51: documentos de material (Excel, CSV o TXT)",
       "requires": [
         "Todos los movimientos de los centros de la sociedad",
         "Columnas Material, Texto breve de material, Centro, Lote, Clase de movimiento, Documento material, Posición, Fecha de contabilización, Cantidad, Importe ML, Moneda"

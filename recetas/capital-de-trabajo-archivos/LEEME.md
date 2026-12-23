@@ -37,9 +37,9 @@ Exporte cada lista de una de estas formas:
 | Menú | Archivo |
 | --- | --- |
 | **Lista → Exportar → Hoja de cálculo**, formato Excel | .xlsx |
-| **Lista → Exportar → Fichero local**, formato Hoja de cálculo | Texto con tabuladores. Guárdelo con extensión .tsv: Trama no carga archivos .txt. |
+| **Lista → Exportar → Fichero local**, formato Hoja de cálculo | Texto con tabuladores, .txt |
 
-Trama también lee CSV separados por `;` o `,`, por ejemplo un Excel guardado como CSV. Acepta archivos en UTF-8, UTF-16 o Windows-1252, importes como los escribe SAP con idioma de acceso español (`1.234.567-`, signo menos a la derecha) y fechas `dd.mm.aaaa`.
+Trama también lee archivos .csv y .txt separados por tabulador, `;`, `,` o `|`, como un Excel guardado como CSV, y detecta el separador. Acepta archivos en UTF-8, UTF-16 o Windows-1252, importes como los escribe SAP con idioma de acceso español (`1.234.567-`, signo menos a la derecha) y fechas `dd.mm.aaaa`.
 
 Fecha inicial de FBL5N y FBL1N: ejecute la lista con **Partidas abiertas** a la fecha del primer cierre que quiere analizar. La fecha de contabilización más antigua de esas partidas es la fecha inicial. Pida las tres listas con la misma fecha de corte. Para las pruebas, `mocks/generar/exportaciones_sap.py` escribe estas tres listas de la empresa simulada Velmora Automotriz en `mocks/datos/exportaciones/`.
 
