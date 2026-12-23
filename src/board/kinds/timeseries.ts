@@ -238,11 +238,16 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSerie
   ctx.fillStyle = THEME.muted;
   ctx.textBaseline = "top";
   ctx.fillText(fit(ctx, kind.title(s), f.w - pad * 2 - labelSize), pad, pad);
-  const size = clamp(Math.min(f.h * 0.3, f.w * 0.15), 12, 160);
-  ctx.font = font(size, 650);
-  ctx.fillStyle = THEME.ink;
-  ctx.fillText(fit(ctx, last ? valueText(last.v, m, s) : "—", f.w - pad * 2), pad, pad + labelSize * 1.3);
-  const box = { x: pad, y: f.h * 0.62, w: f.w - pad * 2, h: f.h * 0.38 - pad };
+  // With several series one big number would not say whose it is.
+  const single = m.series.length <= 1;
+  if (single) {
+    const size = clamp(Math.min(f.h * 0.3, f.w * 0.15), 12, 160);
+    ctx.font = font(size, 650);
+    ctx.fillStyle = THEME.ink;
+    ctx.fillText(fit(ctx, last ? valueText(last.v, m, s) : "—", f.w - pad * 2), pad, pad + labelSize * 1.3);
+  }
+  const top = single ? f.h * 0.62 : pad + labelSize * 1.8;
+  const box = { x: pad, y: top, w: f.w - pad * 2, h: f.h - pad - top };
   m.series.forEach((x, i) => {
     const pts = visible(x.points, m.x.tlo, m.x.thi, 60);
     sparkline(ctx, pts.map((p) => shown(p, f)), box, seriesColor(i, m.series.length), Math.max(1.5, 2 * f.px));

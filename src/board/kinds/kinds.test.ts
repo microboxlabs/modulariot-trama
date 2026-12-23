@@ -94,6 +94,20 @@ describe("time series", () => {
     expect(texts(stamps).some((t) => t.includes("12:00:00"))).toBe(true);
   });
 
+  it("writes the last value from afar only for a single series", () => {
+    const far = (m: ReturnType<typeof timeseries.update>, spec: TimeSeriesSpec) => {
+      const out: string[] = [];
+      const ctx = fakeCtx();
+      (ctx as unknown as { fillText: (t: string) => void }).fillText = (t: string) => void out.push(t);
+      timeseries.draw(ctx, m, spec, { w: 420, h: 240, body: { x: 0, y: 0, w: 420, h: 240 }, px: 1, lod: "far", t: 0, dt: 0.016, reduced: true, hover: null });
+      return out;
+    };
+    const rows = [{ ts: minute(0), s: "a", v: 7 }, { ts: minute(1), s: "a", v: 8 }, { ts: minute(0), s: "b", v: 3 }, { ts: minute(1), s: "b", v: 4 }];
+    expect(far(timeseries.update(null, reading(rows.filter((r) => r.s === "a")), tsSpec(), 0), tsSpec())).toContain("8");
+    const two = tsSpec({ series: "s" });
+    expect(far(timeseries.update(null, reading(rows), two, 0), two).filter((t) => /^\d+$/.test(t))).toEqual([]);
+  });
+
   it("keeps nulls as gaps and reads decimals from text", () => {
     const m = timeseries.update(null, reading([{ ts: minute(0), v: "1.50" }, { ts: minute(1), v: null }, { ts: minute(2), v: "2.00" }]), tsSpec(), 0);
     expect(m.series[0].points.map((p) => p.v)).toEqual([1.5, null, 2]);
