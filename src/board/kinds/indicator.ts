@@ -12,6 +12,8 @@ const spec = z.strictObject({
   unit: z.string().max(16).default(""),
   sparkline: z.boolean().default(true),
   decimals: z.number().int().min(0).max(6).nullable().default(null),
+  /** Which way is good news: `lower` colours a rise red, for days of debt or stock. */
+  better: z.enum(["higher", "lower"]).default("higher"),
 });
 
 export type IndicatorSpec = z.output<typeof spec>;
@@ -81,9 +83,9 @@ const withUnit = (text: string, s: IndicatorSpec) => (s.unit ? `${text} ${s.unit
 
 const SIGNS: Record<string, [string, string]> = { "1": ["▲", "+"], "-1": ["▼", "−"], "0": ["=", "±"] };
 
-function changeColor(sign: number): string {
+export function changeColor(sign: number, better: IndicatorSpec["better"]): string {
   if (sign === 0) return THEME.faint;
-  return sign > 0 ? THEME.okText : THEME.danger;
+  return (better === "lower" ? -sign : sign) > 0 ? THEME.okText : THEME.danger;
 }
 
 function change(m: IndicatorModel): { text: string; sign: number } | null {
@@ -135,11 +137,11 @@ function tween(m: IndicatorModel, value: number, f: Frame): { k: number; shown: 
   return { k, shown: m.from + (value - m.from) * easeOutCubic(k) };
 }
 
-function drawChange(ctx: CanvasRenderingContext2D, m: IndicatorModel, far: boolean, at: { x: number; y: number; size: number; max: number }) {
+function drawChange(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec, far: boolean, at: { x: number; y: number; size: number; max: number }) {
   const c = change(m);
   if (!c) return;
   ctx.font = font(far ? clamp(at.size * 0.28, 10, 48) : 11.5, 600);
-  ctx.fillStyle = changeColor(c.sign);
+  ctx.fillStyle = changeColor(c.sign, s.better);
   ctx.fillText(fit(ctx, far ? c.text : `${c.text} vs. ${m.before.replace(/^(el|la) /, "")}`, at.max), at.x, at.y);
 }
 
@@ -170,7 +172,7 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
   const flash = f.reduced ? 0 : clamp(1 - (f.t - m.changedAt) / FLASH_S, 0, 1);
   drawValue(ctx, formatNumber(shown, m.decimals), s, { x: b.x + pad, y, size, max: b.w - pad * 2 }, flash);
   y += size * 1.12;
-  drawChange(ctx, m, far, { x: b.x + pad, y, size, max: b.w - pad * 2 });
+  drawChange(ctx, m, s, far, { x: b.x + pad, y, size, max: b.w - pad * 2 });
   if (spark) drawSpark(ctx, m, f, pad);
   return k < 1 || flash > 0;
 }
@@ -182,7 +184,7 @@ export const kind: LiveKind<IndicatorSpec, IndicatorModel> = {
   description: "El último valor y su cambio",
   sample: () => ({
     reading: sampleRows(24, (i) => 118 + 14 * Math.sin(i / 4) + i),
-    spec: { value: "valor", time: "ts", label: "Pedidos", unit: "", sparkline: true, decimals: 0 },
+    spec: { value: "valor", time: "ts", label: "Pedidos", unit: "", sparkline: true, decimals: 0, better: "higher" },
   }),
   icon: "M2.5 13.5V9.5M6.5 13.5V6M10.5 13.5V8M14 2.5l-3 3",
   roles: [

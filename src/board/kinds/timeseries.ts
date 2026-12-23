@@ -2,7 +2,7 @@ import { bisector, extent, group } from "d3-array";
 import { scaleLinear, scaleTime, type ScaleTime } from "d3-scale";
 import { line } from "d3-shape";
 import { z } from "zod";
-import { cellText, datesOnly, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
+import { cellText, datesOnly, decimalsOf, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, type NumberScale, type TitleRoom } from "./axes";
@@ -281,7 +281,7 @@ function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
 }
 
 function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, { box, x, y }: Scales, px: number) {
-  numberAxis(ctx, y, { side: s.yAxis, box, px, text: (v) => (Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2))) });
+  numberAxis(ctx, y, { side: s.yAxis, box, px });
   const midnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0;
   const span = m.x.hi - m.x.lo;
   const ticks = x.ticks(Math.max(2, Math.floor(box.w / 90))).filter((d) => !m.dates || midnight(d));

@@ -310,13 +310,20 @@ const ACT = 18;
 const MAX_COL_W = 220;
 const MIN_COL_W = 44;
 
-/** Columns shown at `level`: all in near view; the key, the value and two more in mid view. */
-function shownColumns(m: TableModel, s: TableSpec, level: Detail): number[] {
+/** Columns shown at `level`: all in near view; in mid view the key, the value, two more and then the others in order while they fit `avail`. */
+function shownColumns(m: TableModel, s: TableSpec, level: Detail, widths: number[], avail: number): number[] {
   const all = m.cols.map((_, i) => i);
   if (level !== "mid") return all;
   const first = all.filter((i) => m.cols[i].name === s.key || m.cols[i].name === s.value);
   const rest = all.filter((i) => !first.includes(i));
-  return [...first, ...rest.slice(0, 2)].sort((a, b) => a - b);
+  let used = first.reduce((a, i) => a + widths[i], 0);
+  const picked = [...first];
+  for (const [n, i] of rest.entries()) {
+    if (n >= 2 && used + widths[i] > avail) break;
+    picked.push(i);
+    used += widths[i];
+  }
+  return picked.sort((a, b) => a - b);
 }
 
 function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): number[] {
@@ -356,8 +363,9 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   const dot = s.value && s.rules.length ? 14 : 0;
   const x = f.body.x + 6;
   const avail = f.body.w - 12 - dot;
-  const shown = shownColumns(m, s, level);
-  const cols = placeColumns(shown, measureWidths(ctx, m, s, shown, size), x + dot, avail);
+  const widths = measureWidths(ctx, m, s, m.cols.map((_, i) => i), size);
+  const shown = shownColumns(m, s, level, widths, avail);
+  const cols = placeColumns(shown, shown.map((i) => widths[i]), x + dot, avail);
   const top = f.body.y;
   const bottom = f.body.y + f.body.h - 18;
   const areaH = Math.max(0, bottom - top - headH);

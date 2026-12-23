@@ -159,7 +159,7 @@ Each view kind takes column roles (column names of the query's rows) and options
 |---|---|---|---|---|
 | `timeseries` | a value changes over time, one line per series | `time`*, `value`*, `series` | axes and vertical scale (see below) | 420 × 240 |
 | `heatmap` | many entities over time; spot which one and when | `key`* (one row of cells per entity), `time`*, `value`* | `bucket` (`auto`, `minute`, `hour`, `day`), `agg` (`avg`, `sum`, `max`), `sort` (`name`, `value`), `rules` | 520 × 300 |
-| `indicator` | one number matters: the latest value and its change | `value`*, `time` | `sparkline` (default true) | 260 × 180 |
+| `indicator` | one number matters: the latest value and its change | `value`*, `time` | `sparkline` (default true), `better` (`higher` default; `lower` shows a rise in red, for days of debt, stock or delay) | 260 × 180 |
 | `ranking` | which entities lead now; bars change places between readings | `key`*, `value`*, `time` (latest row per key), `category` (colour) | `limit` (3 to 40, default 10), `order` (`desc`, `asc`), `rules` | 380 × 300 |
 | `beeswarm` | which units are out of range right now; one dot per entity along the value axis | `key`*, `value`*, `time` (latest row per key), `state` (text such as "crítico", "aviso", "ok") | `rules`, `min`, `max` (fix the axis) | 520 × 260 |
 | `stream` | how a total splits into parts over time | `time`*, `value`*, `series`* | `offset` (`wiggle` flowing, `expand` shares, `zero` stacked) | 520 × 280 |

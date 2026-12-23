@@ -3,7 +3,8 @@ import { detectRoles, profile, toNumber, toTime, type Reading } from "../../live
 import { KINDS, kindOf, loadKind, mapSpec, parseSpec } from ".";
 import { AXES } from "./axes";
 import { fakeCtx } from "./fakectx";
-import { kind as indicator, periodBefore, type IndicatorSpec } from "./indicator";
+import { changeColor, kind as indicator, periodBefore, type IndicatorSpec } from "./indicator";
+import { THEME } from "../../theme";
 import { kind as timeseries, tickLabel, type TimeSeriesSpec } from "./timeseries";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({
@@ -55,7 +56,7 @@ describe("kind registry", () => {
 
   it("maps a spec between kinds by shared fields and fills required roles from the columns", () => {
     const ts = { time: "ts", value: "temp", series: "sala", label: "Temperatura", unit: "°C" };
-    expect(mapSpec(ts, "indicator")).toEqual({ spec: { value: "temp", time: "ts", label: "Temperatura", unit: "°C", sparkline: true, decimals: null } });
+    expect(mapSpec(ts, "indicator")).toEqual({ spec: { value: "temp", time: "ts", label: "Temperatura", unit: "°C", sparkline: true, decimals: null, better: "higher" } });
     const ind = { value: "temp", time: null, label: "", unit: "", sparkline: true, decimals: null };
     const r = reading([{ ts: minute(0), temp: "1" }]);
     expect(mapSpec(ind, "timeseries", r)).toMatchObject({ spec: { time: "ts", value: "temp" } });
@@ -167,9 +168,16 @@ describe("time series", () => {
   });
 });
 
-const indSpec = (over: Partial<IndicatorSpec> = {}): IndicatorSpec => ({ value: "v", time: null, label: "Pedidos", unit: "", sparkline: true, decimals: null, ...over });
+const indSpec = (over: Partial<IndicatorSpec> = {}): IndicatorSpec => ({ value: "v", time: null, label: "Pedidos", unit: "", sparkline: true, decimals: null, better: "higher", ...over });
 
 describe("indicator", () => {
+  it("colours a rise red when lower is better", () => {
+    expect(changeColor(1, "higher")).toBe(THEME.okText);
+    expect(changeColor(1, "lower")).toBe(THEME.danger);
+    expect(changeColor(-1, "lower")).toBe(THEME.okText);
+    expect(changeColor(0, "lower")).toBe(THEME.faint);
+  });
+
   it("compares with the previous reading and counts from the old value", () => {
     const a = indicator.update(null, reading([{ v: "10" }]), indSpec(), 1);
     expect(a).toMatchObject({ value: 10, previous: null, from: null });
