@@ -240,6 +240,40 @@ async fn csv_tsv_json_and_parquet_load_typed() {
 }
 
 #[tokio::test]
+async fn txt_files_load_with_the_detected_delimiter_and_encoding() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("txt");
+    let fbl5n = "Sociedad\tCliente\tNombre 1\tClase de documento\tNº documento\tEjercicio\tPosición\tFecha de contabilización\tVencimiento neto\tImporte en ML\tMoneda local\tFecha de compensación\tReferencia\r\n\
+                 CL10\t2100001\tAutomotora Quillay\tRV\t9000000101\t2026\t1\t15.11.2026\t15.12.2026\t38.104.000\tCLP\t22.12.2026\t90000101\r\n\
+                 CL10\t2100001\tAutomotora Quillay\tDZ\t1400000055\t2026\t1\t22.12.2026\t22.12.2026\t38.104.000-\tCLP\t22.12.2026\t\r\n";
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(fbl5n.encode_utf16().flat_map(u16::to_le_bytes));
+    let sap = p.join("trabajo/FBL5N.txt");
+    std::fs::write(&sap, &utf16).unwrap();
+    let profile = prep.file_profile(&p, &sap, &Default::default()).await.unwrap();
+    assert_eq!((profile.encoding.as_deref(), profile.delimiter.as_deref(), profile.rows, profile.columns.len()), (Some("utf-16"), Some("\t"), 2, 13));
+    let page = load_and_read(&prep, &p, &sap, json!({ "type": "file" })).await;
+    assert_eq!(rows_of(&page, "Nombre 1"), [json!("Automotora Quillay"), json!("Automotora Quillay")]);
+    assert_eq!(rows_of(&page, "Importe en ML"), [json!("38.104.000"), json!("38.104.000-")]);
+    assert_eq!((kind(&page, "Fecha de contabilización"), page.rows[0]["Fecha de contabilización"].clone()), (ColumnType::Date, json!("2026-11-15")));
+    assert_eq!(kind(&page, "Posición"), ColumnType::Integer);
+
+    for (name, d) in [("semi.txt", ";"), ("pipe.txt", "|"), ("comma.txt", ",")] {
+        let f = write(&p, &format!("trabajo/{name}"), &format!("Material{d}Centro{d}Cantidad\nORV-GLA-01{d}1100{d}5\nMIR-CIE-01{d}1200{d}3-\n"));
+        let profile = prep.file_profile(&p, &f, &Default::default()).await.unwrap();
+        assert_eq!((profile.delimiter.as_deref(), profile.columns.len()), (Some(d), 3), "{name}");
+    }
+    let cp1252 = p.join("trabajo/MB51.txt");
+    std::fs::write(&cp1252, b"Material;Posici\xf3n;Cantidad\nR-1001;1;50\nR-1001;2;5-\n").unwrap();
+    let page = load_and_read(&prep, &p, &cp1252, json!({ "type": "file" })).await;
+    assert_eq!(rows_of(&page, "Cantidad"), [json!("50"), json!("5-")]);
+    assert_eq!(kind(&page, "Posición"), ColumnType::Integer);
+}
+
+#[tokio::test]
 async fn excel_xlsx_and_ods_load_typed_with_a_later_header_row() {
     if !live() {
         return;

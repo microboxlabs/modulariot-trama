@@ -868,7 +868,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_file_profile",
-            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV), row count, per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and its first 5 distinct non-empty values in file order, and 5 preview rows. A workbook is profiled one sheet at a time: the first, or options.sheet; a file with several sheets needs one source per sheet. Nothing is loaded. Call it before prep_load_file, and pass the options you would give the source to see their effect. A date or number typed text has a format the reader did not recognise.",
+            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV, TXT), row count, per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and its first 5 distinct non-empty values in file order, and 5 preview rows. A workbook is profiled one sheet at a time: the first, or options.sheet; a file with several sheets needs one source per sheet. Nothing is loaded. Call it before prep_load_file, and pass the options you would give the source to see their effect. A date or number typed text has a format the reader did not recognise.",
             json!({
                 "type": "object",
                 "properties": {
@@ -882,7 +882,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_load_file",
-            "Load a data file inside the project folder into a source node of a board (CSV, TSV, JSON, NDJSON, Parquet, Excel). The file is copied into the project data with a typed copy; the source's origin options (sheet, headerRow, delimiter, encoding) apply. Its descendants become stale: call prep_run next. Returns the prep_status answer for the board. Fails with busy while the board runs.",
+            "Load a data file inside the project folder into a source node of a board (CSV, TSV, TXT with a detected delimiter, JSON, NDJSON, Parquet, Excel). The file is copied into the project data with a typed copy; the source's origin options (sheet, headerRow, delimiter, encoding) apply. Its descendants become stale: call prep_run next. Returns the prep_status answer for the board. Fails with busy while the board runs.",
             json!({
                 "type": "object",
                 "properties": {
