@@ -82,6 +82,8 @@ function update(prev: RankingModel | null, r: Reading, s: RankingSpec, t: number
   });
   m.bars.set([...entries.values()].map((e) => [e.key, { y: e.rank, v: e.value }] as const), t);
   m.entries = entries;
+  // Group colours follow the groups' alphabetical order, so two rankings with the same groups share colours.
+  if (s.category) m.colors.keep([...new Set(latest.map((e) => cellText(e.row[s.category!]) || "—"))].sort((a, b) => a.localeCompare(b, "es")));
   const values = top.map((e) => e.value!);
   const lo = Math.min(0, ...values);
   const hi = Math.max(0, ...values);
