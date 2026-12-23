@@ -7,8 +7,8 @@
     "pc_totales": {"rows": 98}
   },
   "values": [
-    {"title": "OTIF de la planta 1200 en 2026-T4 (%)", "sql": "select otif_pct from pc_otif_planta where planta = '1200' and trimestre = '2026-T4'", "expected": 61.4, "tolerance": 0.05},
-    {"title": "OTIF de todas las plantas en 2026-T4 (%)", "sql": "select round(100.0 * sum(pedidos_otif) / sum(pedidos), 1) from pc_otif_planta where trimestre = '2026-T4'", "expected": 85.7, "tolerance": 0.05},
+    {"title": "OTIF del centro 1200 en 2026-T4 (%)", "sql": "select otif_pct from pc_otif_planta where planta = '1200' and trimestre = '2026-T4'", "expected": 61.4, "tolerance": 0.05},
+    {"title": "OTIF de todos los centros en 2026-T4 (%)", "sql": "select round(100.0 * sum(pedidos_otif) / sum(pedidos), 1) from pc_otif_planta where trimestre = '2026-T4'", "expected": 85.7, "tolerance": 0.05},
     {"title": "Pedidos retenidos por crédito más de 3 días", "sql": "select count(*) from pc_pedidos where retencion_critica", "expected": 15},
     {"title": "Monto neto retenido más de 3 días", "sql": "select sum(monto_neto) from pc_pedidos where retencion_critica", "expected": 1186545000, "tolerance": 1},
     {"title": "Cartera abierta al corte", "sql": "select sum(monto) from pc_cartera", "expected": 103201005460, "tolerance": 1},

@@ -3,9 +3,9 @@
   "id": "sap-pedido-a-cobro",
   "version": "1.0.0",
   "title": "Del pedido al cobro en SAP S/4HANA",
-  "summary": "Sigue cada pedido de venta de SAP hasta su salida, factura y pago. Mide entregas completas y a tiempo (OTIF) por planta, pedidos retenidos por crédito, antigüedad de la cartera y DSO por mes.",
+  "summary": "Sigue cada pedido de venta de SAP hasta su salida, factura y pago. Mide entregas completas y a tiempo (OTIF) por centro, pedidos retenidos por crédito, antigüedad de la cartera y DSO por mes.",
   "questions": [
-    "¿Qué porcentaje de los pedidos sale completo y a tiempo, y en qué planta falla?",
+    "¿Qué porcentaje de los pedidos sale completo y a tiempo, y en qué centro falla?",
     "¿Por qué fallan los pedidos que no cumplen: atraso, salida incompleta o crédito?",
     "¿Qué pedidos están retenidos por crédito y hace cuántos días?",
     "¿Cuántos días más tarda en salir un pedido que pasa por revisión de crédito?",
@@ -177,7 +177,7 @@
       "name": "pedidos_o2c",
       "title": "Pedido, salida, factura y cobro",
       "technique": "join",
-      "says": "Junta en una fila por pedido su planta, sus salidas, su estado de crédito, su factura y su pago.",
+      "says": "Junta en una fila por pedido su centro, sus salidas, su estado de crédito, su factura y su pago.",
       "inputs": ["pedidos_limpios", "posiciones_estado", "salidas", "partidas_limpias", "clientes_sap", "fecha_corte"],
       "code": "pasos/pedidos_o2c.sql",
       "main": "pedidos_limpios",
@@ -185,9 +185,9 @@
     },
     {
       "name": "otif_planta",
-      "title": "OTIF por planta y trimestre",
+      "title": "OTIF por centro y trimestre",
       "technique": "group",
-      "says": "Cuenta por planta y trimestre los pedidos que ya debían salir y cuántos salieron completos y a tiempo.",
+      "says": "Cuenta por centro y trimestre los pedidos que ya debían salir y cuántos salieron completos y a tiempo.",
       "inputs": ["pedidos_o2c"],
       "code": "pasos/otif_planta.sql"
     },
@@ -242,9 +242,9 @@
     },
     {
       "name": "pc_otif_planta",
-      "title": "OTIF por planta y trimestre",
+      "title": "OTIF por centro y trimestre",
       "input": "otif_planta",
-      "description": "Una fila por planta y trimestre de la fecha pedida, con los pedidos cuya fecha pedida ya pasó.",
+      "description": "Una fila por centro y trimestre de la fecha pedida, con los pedidos cuya fecha pedida ya pasó.",
       "columns": {
         "otif_pct": "Pedidos completos y a tiempo sobre los pedidos del trimestre, en porcentaje.",
         "meta_pct": "Meta de OTIF del parámetro, en porcentaje.",
@@ -320,13 +320,13 @@
     },
     {
       "id": "planta-bajo-meta-otif",
-      "title": "Plantas bajo la meta de OTIF en el trimestre",
-      "says": "Plantas cuyo OTIF en lo que va del trimestre está bajo la meta. Cuenta los pedidos cuya fecha pedida más la tolerancia es anterior al corte.",
+      "title": "Centros bajo la meta de OTIF en el trimestre",
+      "says": "Centros cuyo OTIF en lo que va del trimestre está bajo la meta. Cuenta los pedidos cuya fecha pedida más la tolerancia es anterior al corte.",
       "severity": "aviso",
       "sql": "select planta, trimestre, otif_pct, meta_pct, pedidos from pc_otif_planta where trimestre_actual and bajo_meta",
       "key": ["planta", "trimestre"],
-      "message": "La planta {planta} lleva {otif_pct} % de OTIF en {trimestre}, bajo la meta de {meta_pct} % ({pedidos} pedidos).",
-      "labels": {"planta": "Planta", "trimestre": "Trimestre", "otif_pct": "OTIF (%)", "meta_pct": "Meta (%)", "pedidos": "Pedidos"}
+      "message": "El centro {planta} lleva {otif_pct} % de OTIF en {trimestre}, bajo la meta de {meta_pct} % ({pedidos} pedidos).",
+      "labels": {"planta": "Centro", "trimestre": "Trimestre", "otif_pct": "OTIF (%)", "meta_pct": "Meta (%)", "pedidos": "Pedidos"}
     }
   ]
 }

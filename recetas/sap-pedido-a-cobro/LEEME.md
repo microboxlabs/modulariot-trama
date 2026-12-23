@@ -4,7 +4,7 @@ Sigue cada pedido de venta hasta su salida de mercancía, su factura y su pago.
 
 ## Preguntas que responde
 
-- ¿Qué porcentaje de los pedidos sale completo y a tiempo, y en qué planta falla?
+- ¿Qué porcentaje de los pedidos sale completo y a tiempo, y en qué centro falla?
 - ¿Por qué fallan los pedidos que no cumplen: atraso, salida incompleta o crédito?
 - ¿Qué pedidos están retenidos por crédito y hace cuántos días?
 - ¿Cuántos días más tarda en salir un pedido que pasa por revisión de crédito?
@@ -64,8 +64,8 @@ La dirección es `https://<servidor>:<puerto>/sap/opu/odata/sap/` y la conexión
 
 | Tabla | Una fila es |
 | --- | --- |
-| `pc_pedidos` | Un pedido, con su planta, crédito, salidas, factura y pago |
-| `pc_otif_planta` | Una planta en un trimestre de la fecha pedida |
+| `pc_pedidos` | Un pedido, con su centro, crédito, salidas, factura y pago |
+| `pc_otif_planta` | Un centro en un trimestre de la fecha pedida |
 | `pc_cartera` | Una partida de cliente abierta a la fecha de corte |
 | `pc_dso_mes` | Un cierre de mes, más la fecha de corte |
 | `pc_totales` | Una fuente en un mes: filas y totales leídos |
@@ -88,14 +88,14 @@ Un pedido es completo y a tiempo cuando cada posición tuvo salida de mercancía
 | --- | --- | --- |
 | Clientes con pedidos retenidos por crédito sobre el plazo | Crítico | Cliente con pedidos en estado B por más de `dias_retencion` días: cantidad, monto neto, días del más antiguo y hasta cinco números de pedido |
 | Clientes con cartera vencida a más de 90 días | Crítico | Cliente con partidas vencidas hace más de 90 días |
-| Plantas bajo la meta de OTIF en el trimestre | Aviso | Planta con OTIF bajo `meta_otif` en lo que va del trimestre de la fecha de corte |
+| Centros bajo la meta de OTIF en el trimestre | Aviso | Centro con OTIF bajo `meta_otif` en lo que va del trimestre de la fecha de corte |
 
 ## Supuestos y límites
 
 - La fecha de corte es el día más reciente con pedidos o partidas leídos.
 - OTIF usa la salida de mercancía (`ActualGoodsMovementDate`), no la llegada al cliente ni la prueba de entrega.
 - La fecha pedida es la de la cabecera. Las fechas confirmadas por reparto no se usan.
-- La planta de un pedido es la de su primera posición.
+- El centro de un pedido es el de su primera posición.
 - Los días retenido cuentan desde la creación del pedido. SAP no publica en esta API la fecha del bloqueo.
 - Los montos de los pedidos están en su moneda; la cartera y el DSO, en la moneda de la sociedad.
 - La cartera incluye anticipos y otras partidas de mayor especial. Para dejarlos fuera, agregue `and SpecialGLCode eq ''` al filtro de Partidas de clientes y `SpecialGLCode` a sus campos.
