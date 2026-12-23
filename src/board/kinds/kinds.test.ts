@@ -237,6 +237,23 @@ describe("indicator", () => {
     }
   });
 
+  it("keeps the change line below the comma and the unit on the number's baseline", () => {
+    const s = indSpec({ unit: "días", decimals: 1 });
+    const m = indicator.update(indicator.update(null, reading([{ v: "74.9" }]), s, 0), reading([{ v: "82.3" }]), s, 1);
+    const texts: { text: string; y: number; px: number }[] = [];
+    const ctx = fakeCtx();
+    const px = () => Number(/([\d.]+)px/.exec(String(ctx.font))?.[1] ?? 10);
+    const depth: Record<string, number> = { "0": 0.97, ",": 1.22 };
+    ctx.measureText = (t: string) => ({ width: t.length * px() * 0.6, actualBoundingBoxDescent: (depth[t] ?? 0.97) * px() }) as TextMetrics;
+    ctx.fillText = (text: string, _x: number, y: number) => void texts.push({ text, y, px: px() });
+    indicator.draw(ctx, m, s, { w: 260, h: 220, body: { x: 0, y: 24, w: 260, h: 196 }, px: 1, lod: "near", t: 10, dt: 0.016, reduced: true, hover: null });
+    const value = texts.find((t) => t.text === "82,3")!;
+    const unit = texts.find((t) => t.text === "días")!;
+    const change = texts.find((t) => t.text.startsWith("▲"))!;
+    expect(change.y).toBeGreaterThan(value.y + 1.22 * value.px);
+    expect(unit.y + 0.97 * unit.px).toBeCloseTo(value.y + 0.97 * value.px, 5);
+  });
+
   it("gives the change of a percentage in points", () => {
     const a = indicator.update(null, reading([{ v: "24.1" }]), indSpec({ unit: "%", decimals: 1 }), 1);
     const b = indicator.update(a, reading([{ v: "22.3" }]), indSpec({ unit: "%", decimals: 1 }), 2);

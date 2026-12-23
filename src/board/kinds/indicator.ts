@@ -112,8 +112,13 @@ function drawFarLabel(ctx: CanvasRenderingContext2D, s: IndicatorSpec, f: Frame,
   return labelSize * 1.35;
 }
 
-/** The number, its unit and the accent line after a change. */
-function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec, at: { x: number; y: number; size: number; max: number }, flash: number): void {
+/** How far below the top of a line its baseline and the tail of a comma fall, as a share of the font size. */
+function depths(ctx: CanvasRenderingContext2D, size: number): { base: number; comma: number } {
+  return { base: (ctx.measureText("0").actualBoundingBoxDescent || size * 0.8) / size, comma: (ctx.measureText(",").actualBoundingBoxDescent || size) / size };
+}
+
+/** The number, its unit and the accent line after a change; returns how far below at.y the number reaches. */
+function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec, at: { x: number; y: number; size: number; max: number }, flash: number): number {
   const { x, y } = at;
   const number = s.unit === "$" ? unitText(text, "$") : text;
   const unit = s.unit && s.unit !== "$" ? unitFor(text, s.unit) : "";
@@ -132,10 +137,11 @@ function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec
   const shown = fit(ctx, number, at.max);
   ctx.fillText(shown, x, top);
   const nw = ctx.measureText(shown).width;
+  const big = depths(ctx, size);
   if (unit) {
     ctx.font = font(size * 0.42, 600);
     ctx.fillStyle = THEME.muted;
-    ctx.fillText(unit, x + nw + size * 0.12, top + size * 0.45);
+    ctx.fillText(unit, x + nw + size * 0.12, top + size * big.base - size * 0.42 * depths(ctx, size * 0.42).base);
   }
   if (flash > 0) {
     ctx.save();
@@ -144,6 +150,7 @@ function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec
     ctx.fillRect(x, top + size * 1.02, nw, Math.max(2, size * 0.04));
     ctx.restore();
   }
+  return at.size * big.comma;
 }
 
 /** The value counting from the previous one after a change; `k` is the progress, 1 when done. */
@@ -186,8 +193,8 @@ function draw(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec
   const room = b.y + b.h - y - (spark ? b.h * 0.26 : 0) - (far ? pad : 22);
   const size = clamp(Math.min(room * 0.8, (b.w - pad * 2) * 0.22), 12, 200);
   const flash = f.reduced ? 0 : clamp(1 - (f.t - m.changedAt) / FLASH_S, 0, 1);
-  drawValue(ctx, formatNumber(shown, m.decimals), s, { x: b.x + pad, y, size, max: b.w - pad * 2 }, flash);
-  y += size * 1.12;
+  const reach = drawValue(ctx, formatNumber(shown, m.decimals), s, { x: b.x + pad, y, size, max: b.w - pad * 2 }, flash);
+  y += Math.max(size * 1.12, reach + Math.max(3, size * 0.05));
   drawChange(ctx, m, s, far, { x: b.x + pad, y, size, max: b.w - pad * 2 });
   if (spark) drawSpark(ctx, m, f, pad);
   return k < 1 || flash > 0;
