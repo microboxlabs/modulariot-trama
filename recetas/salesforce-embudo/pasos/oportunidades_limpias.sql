@@ -1,0 +1,16 @@
+select
+  Id as oportunidad,
+  coalesce(nullif(trim(Type), ''), 'Sin tipo') as tipo,
+  coalesce(nullif(trim("PartnerAccount.Name"), ''), 'Venta directa') as concesionario,
+  nullif(trim("PartnerAccount.BillingState"), '') as region,
+  PartnerAccountId is not null as con_concesionario,
+  OwnerId as vendedor,
+  coalesce(nullif(trim(LeadSource), ''), 'Sin origen') as origen,
+  StageName as etapa,
+  coalesce(Amount, 0) as monto,
+  cast(CreatedDate as date) as creada,
+  CloseDate as fecha_cierre,
+  coalesce(IsClosed, false) as cerrada,
+  coalesce(IsWon, false) as ganada,
+  LastStageChangeDate as ultimo_cambio_etapa
+from oportunidades_sf

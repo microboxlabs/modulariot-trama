@@ -1,0 +1,22 @@
+{
+  "title": "Prospectos · Embudo de ventas",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 130, "text": "## Seguimiento de prospectos\n\nHoras desde que se crea un prospecto hasta su primera llamada (FirstCallDateTime). Un prospecto no convertido ni descartado que sigue sin llamada después de {{horas_llamada}} horas genera un aviso. La receta no lee nombres, correos ni teléfonos."},
+    {"op": "add_query", "ref": "q-origenes", "connectionId": "proyecto", "kind": "SQL", "statement": "select origen as \"Origen\", mediana_horas as \"Horas a la primera llamada (mediana)\", pct_sin_llamar as \"Nunca llamados (%)\", pct_a_tiempo as \"Llamados a tiempo (%)\", pct_convertidos as \"Convertidos (%)\", prospectos as \"Prospectos\" from emb_origenes order by mediana_horas", "title": "Seguimiento por origen"},
+    {"op": "add_node", "ref": "nq-origenes", "kind": "query", "x": 0, "y": 170, "queryId": "q-origenes"},
+    {"op": "add_node", "ref": "origenes", "kind": "live", "x": 0, "y": 250, "w": 1240, "h": 320, "view": {"kind": "table", "spec": {"key": "Origen", "columns": ["Origen", "Horas a la primera llamada (mediana)", "Nunca llamados (%)", "Llamados a tiempo (%)", "Convertidos (%)", "Prospectos"], "sort": "Horas a la primera llamada (mediana)", "desc": false, "label": "Seguimiento de los prospectos creados desde el {{desde}}, por origen", "formats": [{"column": "Prospectos", "display": "bar"}, {"column": "Nunca llamados (%)", "rules": [{"min": 20, "max": null, "state": "aviso", "label": "Alto"}]}]}}},
+    {"op": "add_edge", "from": "nq-origenes", "to": "origenes"},
+    {"op": "add_query", "ref": "q-horas", "connectionId": "proyecto", "kind": "SQL", "statement": "select origen as \"Origen\", mediana_horas as \"Horas (mediana)\" from emb_origenes order by 2", "title": "Horas hasta la primera llamada por origen"},
+    {"op": "add_node", "ref": "nq-horas", "kind": "query", "x": 0, "y": 610, "queryId": "q-horas"},
+    {"op": "add_node", "ref": "horas", "kind": "live", "x": 0, "y": 690, "w": 600, "h": 380, "view": {"kind": "bars", "spec": {"category": "Origen", "value": "Horas (mediana)", "orientation": "horizontal", "sort": "value", "label": "Horas hasta la primera llamada por origen, mediana desde el {{desde}}", "unit": "horas", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-horas", "to": "horas"},
+    {"op": "add_query", "ref": "q-mensual", "connectionId": "proyecto", "kind": "SQL", "statement": "select date_trunc('month', creado) as \"Mes\", origen as \"Origen\", round(100.0 * count(*) filter (where horas_primera_llamada <= {{horas_llamada}}) / count(*), 1) as \"Llamados a tiempo (%)\" from emb_prospectos group by all order by 1, 2", "title": "Prospectos llamados a tiempo por mes"},
+    {"op": "add_node", "ref": "nq-mensual", "kind": "query", "x": 640, "y": 610, "queryId": "q-mensual"},
+    {"op": "add_node", "ref": "mensual", "kind": "live", "x": 640, "y": 690, "w": 600, "h": 380, "view": {"kind": "timeseries", "spec": {"time": "Mes", "value": "Llamados a tiempo (%)", "series": "Origen", "label": "Prospectos llamados dentro de {{horas_llamada}} horas, por mes de creación (%)", "unit": "%", "yMin": 0, "yMax": 100}}},
+    {"op": "add_edge", "from": "nq-mensual", "to": "mensual"},
+    {"op": "add_query", "ref": "q-esperan", "connectionId": "proyecto", "kind": "SQL", "statement": "select prospecto as \"Prospecto\", round(horas_sin_llamar, 0) as \"Horas de espera\", origen as \"Origen\", concesionario as \"Concesionario\", cast(creado as date) as \"Creado\", vendedor as \"Vendedor\" from emb_prospectos where sin_llamar order by horas_sin_llamar desc", "title": "Prospectos que esperan la primera llamada"},
+    {"op": "add_node", "ref": "nq-esperan", "kind": "query", "x": 0, "y": 1110, "queryId": "q-esperan"},
+    {"op": "add_node", "ref": "esperan", "kind": "live", "x": 0, "y": 1190, "w": 1240, "h": 420, "view": {"kind": "table", "spec": {"key": "Prospecto", "columns": ["Prospecto", "Horas de espera", "Origen", "Concesionario", "Creado", "Vendedor"], "sort": "Horas de espera", "desc": true, "label": "Prospectos abiertos sin llamada después de {{horas_llamada}} horas", "formats": [{"column": "Prospecto", "rules": [], "display": "code", "tone": false}, {"column": "Vendedor", "rules": [], "display": "code", "tone": false}, {"column": "Horas de espera", "display": "bar"}]}}},
+    {"op": "add_edge", "from": "nq-esperan", "to": "esperan"}
+  ]
+}
