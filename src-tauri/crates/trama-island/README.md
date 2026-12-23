@@ -41,7 +41,7 @@ attempts = 5                         # tries per event on 5xx and network errors
 | Key | Notes |
 | --- | --- |
 | paths | Relative to the config file's folder; `~/` is the home folder. |
-| `connections.<name>` | `type`, `target` and `settings` as in Trama's connections. The name is the connection id the recipes bind. |
+| `connections.<name>` | `type`, `target` and `settings` as in Trama's connections. The name is the connection id the recipes bind. A connection no recipe binds is not opened. |
 | `credential` | `kind` and the credential fields. Write each secret field as `<field>_env = "<VARIABLE>"`; a secret written in the file is refused. |
 | `recipes.path` | A recipe folder on disk instead of the built-in catalog. |
 | `modulariot` | Optional. Without it, findings are kept and sent once it is set. |

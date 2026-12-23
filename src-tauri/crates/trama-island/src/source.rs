@@ -5,7 +5,7 @@ use crate::config::Config;
 use dashboard_core::export::{ColumnKind, ExportLimits};
 use dashboard_core::{Actor, ErrorKind, Stage, Store};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,11 +33,12 @@ fn random_key() -> String {
 }
 
 impl Connections {
-    /// The store with every connection of `config`; secrets come from `env`.
+    /// The store with the connections the recipes of `config` bind; secrets come from `env`.
     pub fn open(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Result<Connections, String> {
         let store = Store::open_in_memory(&random_key()).map_err(|e| e.message)?;
         let actor = Actor::agent(ACTOR, None);
-        for (name, c) in &config.connections {
+        let used: BTreeSet<&String> = config.recipes.iter().flat_map(|r| r.connections.values()).collect();
+        for (name, c) in config.connections.iter().filter(|(name, _)| used.contains(name)) {
             if let Some(body) = c.credential_body(name, env)? {
                 store.put_credential(TENANT, name, &body, &actor).map_err(|e| format!("connections.{name}.credential: {}", e.message))?;
             }
