@@ -46,6 +46,7 @@ describe("session state", () => {
 
   it("labels tools in Spanish", () => {
     expect(toolLabel("mcp__trama__board_patch")).toBe("editando la pizarra");
+    expect(toolLabel("mcp__trama__recipe_install")).toBe("instalando una receta");
     expect(toolLabel(null)).toBe("pensando");
     expect(toolLabel("mcp__other__thing")).toBe("usando mcp__other__thing");
   });

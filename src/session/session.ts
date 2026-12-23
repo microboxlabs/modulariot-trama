@@ -102,6 +102,8 @@ export function toolLabel(tool: string | null): string {
     board_export: "exportando una imagen",
     story_get: "leyendo lo encontrado",
     story_export: "preparando un documento",
+    recipe_list: "mirando las recetas",
+    recipe_install: "instalando una receta",
     Bash: "ejecutando un comando",
     Read: "leyendo archivos",
     Write: "escribiendo archivos",
