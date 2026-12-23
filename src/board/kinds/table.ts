@@ -326,29 +326,44 @@ function shownColumns(m: TableModel, s: TableSpec, level: Detail, widths: number
   return picked.sort((a, b) => a - b);
 }
 
-function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): number[] {
+/** Width of each column with its header, and the least it may shrink to: numbers, times and codes keep the width of their values; text keeps 40 %. */
+function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): { widths: number[]; floors: number[] } {
   const sample = m.order.slice(0, 60).map((k) => m.rows.get(k)!);
-  return shown.map((i) => {
+  const widths: number[] = [];
+  const floors: number[] = [];
+  for (const i of shown) {
     ctx.font = font(size * 0.86, 600);
-    let w = ctx.measureText(m.cols[i].name).width + 12;
+    const head = ctx.measureText(m.cols[i].name).width + 12;
     ctx.font = font(size, 500);
-    for (const row of sample) w = Math.max(w, ctx.measureText(cellLabel(m, s, row, i)).width);
-    return Math.min(MAX_COL_W, w + COL_PAD * 2);
-  });
+    let values = 0;
+    for (const row of sample) values = Math.max(values, ctx.measureText(cellLabel(m, s, row, i)).width);
+    const w = Math.min(MAX_COL_W, Math.max(head, values) + COL_PAD * 2);
+    const whole = m.cols[i].type !== "text" || formatOf(s, m.cols[i].name)?.display === "code";
+    widths.push(w);
+    floors.push(Math.min(w, Math.max(MIN_COL_W, whole ? values + COL_PAD * 2 : w * 0.4)));
+  }
+  return { widths, floors };
 }
 
-/** Columns fitted to the width: shrunk in proportion, and those past the edge dropped. */
-function placeColumns(shown: number[], widths: number[], x: number, avail: number) {
+/** Columns fitted to the width. With room they grow in proportion; short of room each gives up width down to its floor, and columns past the edge are dropped. */
+function placeColumns(shown: number[], widths: number[], floors: number[], x: number, avail: number) {
+  let list = shown.map((i, j) => ({ i, w: widths[j], floor: floors[j] }));
   let total = widths.reduce((a, b) => a + b, 0);
-  let list = shown.map((i, j) => ({ i, w: widths[j] }));
   while (list.length > 1 && avail / total < 0.6 && total - list.at(-1)!.w > 0) {
     total -= list.at(-1)!.w;
     list = list.slice(0, -1);
   }
-  const k = Math.min(1.6, avail / total);
+  const slack = list.reduce((a, c) => a + c.w - c.floor, 0);
+  const need = total - avail;
+  const least = total - slack;
+  const sized = list.map((c) => {
+    if (need <= 0) return c.w * Math.min(1.6, avail / total);
+    if (need <= slack) return c.w - (c.w - c.floor) * (need / slack);
+    return c.floor * (avail / least);
+  });
   let cx = x;
-  return list.map((c) => {
-    const w = Math.max(MIN_COL_W, c.w * k);
+  return list.map((c, j) => {
+    const w = Math.max(MIN_COL_W, sized[j]);
     const out = { i: c.i, x: cx, w };
     cx += w;
     return out;
@@ -363,9 +378,9 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   const dot = s.value && s.rules.length ? 14 : 0;
   const x = f.body.x + 6;
   const avail = f.body.w - 12 - dot;
-  const widths = measureWidths(ctx, m, s, m.cols.map((_, i) => i), size);
+  const { widths, floors } = measureWidths(ctx, m, s, m.cols.map((_, i) => i), size);
   const shown = shownColumns(m, s, level, widths, avail);
-  const cols = placeColumns(shown, shown.map((i) => widths[i]), x + dot, avail);
+  const cols = placeColumns(shown, shown.map((i) => widths[i]), shown.map((i) => floors[i]), x + dot, avail);
   const top = f.body.y;
   const bottom = f.body.y + f.body.h - 18;
   const areaH = Math.max(0, bottom - top - headH);
@@ -558,7 +573,7 @@ function footText(m: TableModel, L: Layout): string {
   const parts: string[] = [];
   const below = Math.floor(m.topNow + L.areaH / L.rowH + 0.05);
   const more = m.order.length - Math.min(below, m.order.length);
-  if (more > 0) parts.push(`y ${num(more)} filas más`);
+  if (more > 0) parts.push(more === 1 ? "y 1 fila más" : `y ${num(more)} filas más`);
   if (m.total > m.rows.size) parts.push(`${num(m.rows.size)} de ${num(m.total)} leídas`);
   if (m.sortBy) parts.push(`ordenadas por ${m.sortBy} ${m.desc ? "↓" : "↑"}`);
   return parts.join(" · ");
@@ -706,7 +721,7 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: 
     ctx.fillStyle = THEME.faint;
     ctx.textAlign = "right";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(`y ${num(left)} filas más`, pad + w, f.h - pad);
+    ctx.fillText(left === 1 ? "y 1 fila más" : `y ${num(left)} filas más`, pad + w, f.h - pad);
     ctx.textAlign = "left";
   }
 }

@@ -147,6 +147,16 @@ describe("table draw", () => {
     expect(next.sortBy).toBe("unidad");
   });
 
+  it("narrows text columns before it cuts a number", () => {
+    const rows = [{ proveedor: "Agencia de Aduanas Rara Limitada", semestre: "segundo semestre de 2026", monto: 21950123456, facturas: 28 }];
+    const s = spec({ key: "proveedor", value: "monto" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 300, body: { x: 0, y: 32, w: 300, h: 288 } }));
+    expect(out).toContain("21.950.123.456");
+  });
+
   it("updates and draws 5,000 rows quickly", () => {
     const rows = Array.from({ length: 5000 }, (_, i) => ({ unidad: `U${i}`, zona: `Z${i % 7}`, temp: ((i * 37) % 1000 / 10).toFixed(1), ts: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString() }));
     const t0 = performance.now();
