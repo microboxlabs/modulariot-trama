@@ -1,0 +1,32 @@
+{
+  "title": "Resumen · Capital de trabajo",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Capital de trabajo\n\nCiclo de caja = DSO + DIO − DPO, en días, al cierre de cada mes. La facturación y el costo de ventas son los de los {{dias_ventana}} días que terminan en cada cierre. Los datos vienen de FBL5N, FBL1N y MB51."},
+    {"op": "add_query", "ref": "q-ccc", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, ccc from cta_capital_mes where ventana_completa order by fecha", "title": "Ciclo de caja por mes"},
+    {"op": "add_node", "ref": "nq-ccc", "kind": "query", "x": 0, "y": 150, "queryId": "q-ccc"},
+    {"op": "add_node", "ref": "ccc", "kind": "live", "x": 0, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "ccc", "time": "fecha", "label": "Ciclo de caja al corte (días)", "unit": "días", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-ccc", "to": "ccc"},
+    {"op": "add_query", "ref": "q-dso", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, dso from cta_capital_mes where ventana_completa order by fecha", "title": "DSO por mes"},
+    {"op": "add_node", "ref": "nq-dso", "kind": "query", "x": 320, "y": 150, "queryId": "q-dso"},
+    {"op": "add_node", "ref": "dso", "kind": "live", "x": 320, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "dso", "time": "fecha", "label": "DSO, días de cobro al corte", "unit": "días", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-dso", "to": "dso"},
+    {"op": "add_query", "ref": "q-dio", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, dio from cta_capital_mes where ventana_completa order by fecha", "title": "DIO por mes"},
+    {"op": "add_node", "ref": "nq-dio", "kind": "query", "x": 640, "y": 150, "queryId": "q-dio"},
+    {"op": "add_node", "ref": "dio", "kind": "live", "x": 640, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "dio", "time": "fecha", "label": "DIO, días de inventario al corte", "unit": "días", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-dio", "to": "dio"},
+    {"op": "add_query", "ref": "q-dpo", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, dpo from cta_capital_mes where ventana_completa order by fecha", "title": "DPO por mes"},
+    {"op": "add_node", "ref": "nq-dpo", "kind": "query", "x": 960, "y": 150, "queryId": "q-dpo"},
+    {"op": "add_node", "ref": "dpo", "kind": "live", "x": 960, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "dpo", "time": "fecha", "label": "DPO, días de pago al corte", "unit": "días", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-dpo", "to": "dpo"},
+    {"op": "add_query", "ref": "q-dias", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, 'Ciclo de caja' as indicador, ccc as dias from cta_capital_mes where ventana_completa union all select fecha, 'DSO cobro', dso from cta_capital_mes where ventana_completa union all select fecha, 'DIO inventario', dio from cta_capital_mes where ventana_completa union all select fecha, 'DPO pago', dpo from cta_capital_mes where ventana_completa order by fecha, indicador", "title": "Días de cobro, inventario y pago por mes"},
+    {"op": "add_node", "ref": "nq-dias", "kind": "query", "x": 0, "y": 530, "queryId": "q-dias"},
+    {"op": "add_node", "ref": "dias", "kind": "live", "x": 0, "y": 610, "w": 800, "h": 340, "view": {"kind": "timeseries", "spec": {"time": "fecha", "value": "dias", "series": "indicador", "label": "Ciclo de caja, DSO, DIO y DPO al cierre de cada mes (días)", "unit": "días"}}},
+    {"op": "add_edge", "from": "nq-dias", "to": "dias"},
+    {"op": "add_node", "ref": "donde", "kind": "note", "x": 840, "y": 530, "w": 400, "h": 250, "text": "### Dónde mirar\n\n- **Cobrar y pagar**: DSO, cartera vencida por tramo y cliente, DPO y deuda con proveedores.\n- **Inventario**: DIO, valor del stock y stock con más de {{dias_stock_antiguo}} días en bodega.\n- **Controles**: hallazgos abiertos de cada control."},
+    {"op": "add_node", "ref": "conciliar", "kind": "note", "x": 0, "y": 1070, "w": 1240, "h": 110, "text": "### Totales para conciliar con SAP\n\nFilas e importes de cada archivo por clase y mes de contabilización. Compárelos en SAP con los totales de FBL5N y FBL1N por clase de documento y de MB51 por clase de movimiento, para el mismo período. Una diferencia indica una selección o un formato de exportación distinto."},
+    {"op": "add_query", "ref": "q-totales", "connectionId": "proyecto", "kind": "SQL", "statement": "select transaccion as \"Transacción\", clase as \"Clase\", mes as \"Mes\", filas as \"Filas\", cast(importe as double) as \"Importe\", cast(cantidad as double) as \"Cantidad\" from cta_totales order by transaccion, mes desc, clase", "title": "Totales para conciliar con SAP"},
+    {"op": "add_node", "ref": "nq-totales", "kind": "query", "x": 0, "y": 1220, "queryId": "q-totales"},
+    {"op": "add_node", "ref": "totales", "kind": "live", "x": 0, "y": 1300, "w": 1240, "h": 420, "view": {"kind": "table", "spec": {"columns": ["Transacción", "Clase", "Mes", "Filas", "Importe", "Cantidad"], "label": "Filas e importes de cada archivo por clase y mes", "formats": [{"column": "Clase", "rules": [], "display": "code", "tone": false}]}}},
+    {"op": "add_edge", "from": "nq-totales", "to": "totales"}
+  ]
+}

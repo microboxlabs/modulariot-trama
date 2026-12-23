@@ -1,0 +1,23 @@
+{
+  "tables": {
+    "cta_capital_mes": {"rows": 24},
+    "cta_cartera": {"rows": 687},
+    "cta_proveedores": {"rows": 91},
+    "cta_stock": {"rows": 623},
+    "cta_totales": {"rows": 172}
+  },
+  "values": [
+    {"title": "Ciclo de caja al corte (días)", "sql": "select ccc from cta_capital_mes where es_corte", "expected": 82.3, "tolerance": 0.05},
+    {"title": "Ciclo de caja al 31-01-2026 (días)", "sql": "select ccc from cta_capital_mes where fecha = date '2026-01-31'", "expected": 13.0, "tolerance": 0.05},
+    {"title": "DSO al corte (días)", "sql": "select dso from cta_capital_mes where es_corte", "expected": 49.8, "tolerance": 0.05},
+    {"title": "DSO al 31-01-2026 (días)", "sql": "select dso from cta_capital_mes where fecha = date '2026-01-31'", "expected": 36.6, "tolerance": 0.05},
+    {"title": "DIO al corte (días)", "sql": "select dio from cta_capital_mes where es_corte", "expected": 85.2, "tolerance": 0.05},
+    {"title": "DIO al 31-01-2026 (días)", "sql": "select dio from cta_capital_mes where fecha = date '2026-01-31'", "expected": 43.0, "tolerance": 0.05},
+    {"title": "DPO al corte (días)", "sql": "select dpo from cta_capital_mes where es_corte", "expected": 52.8, "tolerance": 0.05},
+    {"title": "DPO al 31-03-2026 (días)", "sql": "select dpo from cta_capital_mes where fecha = date '2026-03-31'", "expected": 77.6, "tolerance": 0.05},
+    {"title": "Deuda con proveedores al corte", "sql": "select proveedores from cta_capital_mes where es_corte", "expected": 76334997385, "tolerance": 1},
+    {"title": "Cartera vencida a más de 90 días al corte", "sql": "select sum(monto) from cta_cartera where dias_vencido > 90", "expected": 1673381570, "tolerance": 1},
+    {"title": "Valor del stock con más de 120 días en bodega", "sql": "select sum(valor) from cta_stock where antiguo", "expected": 8030146000, "tolerance": 1},
+    {"title": "Stock con más de 120 días en bodega (% del valor)", "sql": "select round(100 * sum(valor) filter (where antiguo) / sum(valor), 1) from cta_stock", "expected": 6.5, "tolerance": 0.05}
+  ]
+}
