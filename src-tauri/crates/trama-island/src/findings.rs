@@ -110,7 +110,26 @@ pub fn finding_key(columns: &[String], row: &Map<String, Value>) -> String {
     columns.iter().map(|c| text(row.get(c)).replace('%', "%25").replace('|', "%7C").replace('/', "%2F")).collect::<Vec<_>>().join("|")
 }
 
-/// `{column}` replaced by the row's value; an unknown column stays as written.
+/// A number as a Chilean reader writes it: `,` before decimals and `.` between thousands from
+/// five digits on, so years and four-digit counts stay as they are.
+fn spanish(v: Option<&Value>) -> String {
+    let raw = text(v);
+    if !matches!(v, Some(Value::Number(_))) || raw.contains(['e', 'E']) {
+        return raw;
+    }
+    let (int, frac) = raw.split_once('.').unwrap_or((&raw, ""));
+    let (sign, digits) = int.strip_prefix('-').map_or(("", int), |d| ("-", d));
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if digits.len() > 4 && i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push('.');
+        }
+        grouped.push(ch);
+    }
+    if frac.is_empty() { format!("{sign}{grouped}") } else { format!("{sign}{grouped},{frac}") }
+}
+
+/// `{column}` replaced by the row's value, numbers in Spanish; an unknown column stays as written.
 pub fn message(template: &str, row: &Map<String, Value>) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
@@ -119,7 +138,7 @@ pub fn message(template: &str, row: &Map<String, Value>) -> String {
         let after = &rest[at + 1..];
         match after.find('}').map(|end| (&after[..end], end)) {
             Some((name, end)) if row.contains_key(name) => {
-                out.push_str(&text(row.get(name)));
+                out.push_str(&spanish(row.get(name)));
                 rest = &after[end + 1..];
             }
             _ => {
@@ -230,6 +249,18 @@ pub fn settle(state: &mut State, sent: &HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn message_writes_numbers_in_spanish() {
+        let row = serde_json::json!({"otif": 61.2, "monto": 52664000, "anio": 2026, "pedido": "2108755", "baja": -12345.5})
+            .as_object()
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            super::message("{pedido}: {otif} % · {monto} · {anio} · {baja}", &row),
+            "2108755: 61,2 % · 52.664.000 · 2026 · -12.345,5"
+        );
+    }
+
     use super::*;
     use trama_recipes::Severity;
 
@@ -328,7 +359,7 @@ mod tests {
         c.key = vec!["producto".into(), "stock".into()];
         assert_eq!(finding_key(&c.key, &row("A|1", 5)), "A%7C1|5");
         let amounts = json!({ "monto": 1261824000.0, "tasa": 0.25, "nada": null, "ok": true }).as_object().unwrap().clone();
-        assert_eq!(message("{monto} {tasa} [{nada}] {ok}", &amounts), "1261824000 0.25 [] true");
+        assert_eq!(message("{monto} {tasa} [{nada}] {ok}", &amounts), "1.261.824.000 0,25 [] true");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("isla/estado.json");
         state.save(&path).unwrap();
