@@ -6916,6 +6916,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "trama-recipes"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "trama-prep",
+]
+
+[[package]]
 name = "trama-server"
 version = "0.1.0"
 dependencies = [

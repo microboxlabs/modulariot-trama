@@ -1,0 +1,10 @@
+{
+  "title": "Ventas por región desde {{desde}}",
+  "ops": [
+    { "op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 520, "h": 120, "text": "## Ventas por región\n\nPedidos desde el {{desde}}." },
+    { "op": "add_query", "ref": "q-region", "connectionId": "proyecto", "kind": "SQL", "statement": "select region, monto, meta from cob_ventas_region where monto >= {{minimo}} order by monto desc", "title": "Ventas por región" },
+    { "op": "add_node", "ref": "nq-region", "kind": "query", "x": 0, "y": 160, "queryId": "q-region" },
+    { "op": "add_node", "ref": "barras", "kind": "live", "x": 320, "y": 160, "view": { "kind": "bars", "spec": {} } },
+    { "op": "add_edge", "from": "nq-region", "to": "barras" }
+  ]
+}
