@@ -34,7 +34,7 @@
     {"op": "add_node", "ref": "conciliar", "kind": "note", "x": 0, "y": 1120, "w": 1240, "h": 110, "text": "### Totales para conciliar con el sistema\n\nFilas leídas de cada objeto y monto total de las oportunidades. Compárelos con un informe de Salesforce con los mismos filtros: oportunidades cerradas desde el {{desde}} más las abiertas, y prospectos creados desde esa fecha."},
     {"op": "add_query", "ref": "q-totales", "connectionId": "proyecto", "kind": "SQL", "statement": "select objeto as \"Objeto\", filas as \"Filas\", monto as \"Monto ($)\", primera as \"Primera creación\", ultima as \"Última creación\" from emb_totales", "title": "Totales para conciliar con el sistema"},
     {"op": "add_node", "ref": "nq-totales", "kind": "query", "x": 0, "y": 1270, "queryId": "q-totales"},
-    {"op": "add_node", "ref": "totales", "kind": "live", "x": 0, "y": 1350, "w": 1240, "h": 260, "view": {"kind": "table", "spec": {"columns": ["Objeto", "Filas", "Monto ($)", "Primera creación", "Última creación"], "label": "Filas y monto leídos de Salesforce"}}},
+    {"op": "add_node", "ref": "totales", "kind": "live", "x": 0, "y": 1350, "w": 1240, "h": 260, "view": {"kind": "table", "spec": {"key": "Objeto", "value": "Filas", "columns": ["Objeto", "Filas", "Monto ($)", "Primera creación", "Última creación"], "decimals": 0, "label": "Filas y monto leídos de Salesforce"}}},
     {"op": "add_edge", "from": "nq-totales", "to": "totales"}
   ]
 }
