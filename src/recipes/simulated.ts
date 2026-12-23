@@ -173,7 +173,13 @@ export function simulatedRecipes(project: string, packages: RawPackage[] = repoP
     },
     readInstalled: async () => {
       const text = store.getItem(KEY + project);
-      return parseInstalled(text ? JSON.parse(text) : null);
+      let value: unknown = null;
+      try {
+        value = text ? JSON.parse(text) : null;
+      } catch (e) {
+        throw new RecipeError("bad_json", `recetas.json of the project is not valid JSON: ${(e as Error).message}`);
+      }
+      return parseInstalled(value);
     },
     writeInstalled: async (entries) => store.setItem(KEY + project, JSON.stringify(installedValue(entries))),
   };

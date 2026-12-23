@@ -1,4 +1,5 @@
 // Reads what the app process answers for recipes, and the project's recetas.json, into the app's types.
+import { RecipeError } from "./errors";
 import { FILE_SYSTEM, type BoardTemplate, type CatalogRecipe, type Expansion, type InstalledRecipe, type ParameterKind, type ParameterValue, type RecipeParameter } from "./types";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -109,10 +110,10 @@ function entryOf(raw: unknown): InstalledRecipe | null {
   };
 }
 
-/** The content of recetas.json; null is a project without the file. Throws on a value that is not one. */
+/** The content of recetas.json; null is a project without the file. Throws bad_json on a value that is not one. */
 export function parseInstalled(raw: unknown): InstalledRecipe[] {
   if (raw === null || raw === undefined) return [];
-  if (!isObj(raw) || !Array.isArray(raw.installed)) throw new Error("recetas.json has no list «installed».");
+  if (!isObj(raw) || !Array.isArray(raw.installed)) throw new RecipeError("bad_json", "recetas.json of the project has no list \"installed\".");
   return raw.installed.flatMap((e) => entryOf(e) ?? []);
 }
 

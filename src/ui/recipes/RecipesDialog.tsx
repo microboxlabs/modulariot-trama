@@ -5,13 +5,14 @@ import { LOGOS } from "../../connections/logos";
 import { localServer } from "../../dashboard/server";
 import type { Call, Reply } from "../../mcp/agent";
 import type { PrepClient } from "../../prep/client";
+import { codedError } from "../../recipes/errors";
 import { FILE_SYSTEM, type CatalogRecipe, type InstallResult, type RecipeBackend, type RecipeParameter, type RecipeSystem } from "../../recipes/types";
 import { ServiceMark } from "../connections/marks";
 import { FileIcon } from "../icons";
 import { Modal } from "../Modal";
 import { NotesBody } from "../ReleaseNotes";
 import {
-  bound, boardToOpen, candidates, createdBoards, entryBoards, errorText, files, initialState, installRequest, liveEntry, recipeOf, reduce, runEnded,
+  bound, boardToOpen, candidates, createdBoards, entryBoards, errorText, files, initialState, installRequest, liveEntry, loadErrorText, recipeOf, reduce, runEnded,
   type ConnectionChoice, type RecipesState,
 } from "./state";
 import "./recipes.css";
@@ -285,7 +286,7 @@ export function RecipesDialog({ backend, dispatcher, prep, boards, listConnectio
     let gone = false;
     Promise.all([backend.catalog(), backend.readInstalled()]).then(
       ([catalog, installed]) => !gone && dispatch({ type: "loaded", catalog, installed }),
-      (e: unknown) => !gone && dispatch({ type: "loadFailed", message: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => !gone && dispatch({ type: "loadFailed", message: loadErrorText(codedError(e)) }),
     );
     listConnections().then((list) => !gone && dispatch({ type: "connections", list }), () => !gone && dispatch({ type: "connections", list: [] }));
     return () => {
@@ -338,7 +339,7 @@ export function RecipesDialog({ backend, dispatcher, prep, boards, listConnectio
   let body: ReactNode;
   let foot: ReactNode = null;
   if (state.loadError) {
-    body = <p className="dialog-error" role="alert">No se pudo leer el catálogo de recetas: {state.loadError}</p>;
+    body = <p className="dialog-error" role="alert">{state.loadError}</p>;
   } else if (!state.catalog) {
     body = <p className="recipe-hint">Cargando recetas…</p>;
   } else if (!recipe) {

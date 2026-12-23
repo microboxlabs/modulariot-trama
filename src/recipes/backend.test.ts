@@ -80,6 +80,13 @@ describe("desktop recipe commands", () => {
     expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("recipes_installed_write", { value: { format: 1, installed: [ENTRY] } });
   });
 
+  it("reports a damaged recetas.json as bad_json", async () => {
+    answer({ recipes_installed_read: new Error(JSON.stringify({ code: "bad_json", message: "recetas.json of the project is not valid JSON: EOF" })) });
+    await expect(desktopRecipes().readInstalled()).rejects.toMatchObject({ code: "bad_json" });
+    answer({ recipes_installed_read: { format: 1 } });
+    await expect(desktopRecipes().readInstalled()).rejects.toMatchObject({ code: "bad_json" });
+  });
+
   it("names a command this build does not have", async () => {
     answer({ recipes_catalog: new Error("Command recipes_catalog not found") });
     await expect(desktopRecipes().catalog()).rejects.toMatchObject({ code: "unavailable" });

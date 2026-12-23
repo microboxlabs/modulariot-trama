@@ -133,9 +133,18 @@ export function createdBoards(recipe: CatalogRecipe): string[] {
 
 const quoteList = (names: string[]) => names.map((n) => `«${n}»`).join(", ");
 
+const DAMAGED = "No se pudo leer recetas.json de este proyecto. Revisa el archivo o bórralo para empezar de nuevo.";
+
+/** What the dialog says when the catalog or recetas.json cannot be read. */
+export function loadErrorText(error: { code: string; message: string }): string {
+  return error.code === "bad_json" ? DAMAGED : `No se pudo leer el catálogo de recetas: ${error.message}`;
+}
+
 /** What the person reads when an install fails. */
 export function errorText(error: { code: string; message: string; [k: string]: unknown }, recipe: CatalogRecipe): string {
   switch (error.code) {
+    case "bad_json":
+      return DAMAGED;
     case "missing_connection":
       return `Elige una conexión de ${typeof error.label === "string" ? error.label : "cada sistema"}.`;
     case "table_name_taken": {

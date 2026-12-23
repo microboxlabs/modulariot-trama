@@ -136,6 +136,13 @@ describe("recipe tools", () => {
     expect(code(await call("recipe_install", { recipeId: "nada" }))).toBe("recipe_not_found");
   });
 
+  it("answers bad_json in English for a damaged recetas.json", async () => {
+    const { call, store } = setup();
+    store.setItem("trama:recetas:p1", "{\"format\": 1,");
+    expect(await call("recipe_list", {})).toMatchObject({ error: { code: "bad_json", message: expect.stringMatching(/^recetas\.json of the project is not valid JSON/) } });
+    expect(code(await call("recipe_install", { recipeId: SAMPLE.manifest.id }))).toBe("bad_json");
+  });
+
   it("answers unsupported without a recipe catalog", async () => {
     const { host } = setup();
     const d = new AgentDispatcher({ ...host, recipes: undefined });

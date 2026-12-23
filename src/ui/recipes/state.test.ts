@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { PrepState } from "../../prep/types";
 import type { CatalogRecipe, InstallResult, InstalledRecipe } from "../../recipes/types";
-import { boardToOpen, createdBoards, errorText, initialState, installRequest, liveEntry, reduce, runEnded, type Action, type ConnectionChoice, type RecipesState } from "./state";
+import { boardToOpen, createdBoards, errorText, initialState, installRequest, liveEntry, loadErrorText, reduce, runEnded, type Action, type ConnectionChoice, type RecipesState } from "./state";
+
+const DAMAGED = "No se pudo leer recetas.json de este proyecto. Revisa el archivo o bórralo para empezar de nuevo.";
 
 const RECIPE: CatalogRecipe = {
   id: "ventas",
@@ -109,6 +111,9 @@ describe("recipe dialog state", () => {
     expect(errorText({ code: "table_name_taken", message: "", tables: [{ name: "a" }, { name: "b" }, { name: "a" }] }, RECIPE)).toBe("Otras pizarras del proyecto ya publican las tablas «a», «b».");
     expect(errorText({ code: "already_installed", message: "" }, RECIPE)).toBe("«Ventas por región» ya está instalada en este proyecto.");
     expect(errorText({ code: "internal", message: "disco lleno" }, RECIPE)).toBe("No se pudo instalar la receta: disco lleno");
+    expect(errorText({ code: "bad_json", message: "recetas.json of the project is not valid JSON" }, RECIPE)).toBe(DAMAGED);
+    expect(loadErrorText({ code: "bad_json", message: "recetas.json of the project is not valid JSON" })).toBe(DAMAGED);
+    expect(loadErrorText({ code: "internal", message: "sin respuesta" })).toBe("No se pudo leer el catálogo de recetas: sin respuesta");
   });
 
   it("opens the first analysis board after a clean run, else the preparation board", () => {
