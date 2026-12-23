@@ -236,8 +236,17 @@ function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
   }
   const y = top + Math.max(s.series ? 24 : 10, titleRoom(s));
   const box = plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : names(m, f));
-  return s.orientation === "vertical" && !m.temporal ? slantBox(box, s.xAxis, m.cats.map((c) => c.label)) : box;
+  if (s.orientation === "horizontal") return s.mode === "stacked" ? { ...box, w: Math.max(10, box.w - totalsRoom(m)) } : box;
+  return m.temporal ? box : slantBox(box, s.xAxis, m.cats.map((c) => c.label));
 }
+
+/** Room right of horizontal bars for the total written after the longest one. */
+function totalsRoom(m: BarsModel): number {
+  const chars = m.cats.reduce((a, c) => (c.hasRows ? Math.max(a, totalText(m, c.total).length) : a), 0);
+  return chars ? chars * 6.2 + 4 : 0;
+}
+
+const totalText = (m: BarsModel, total: number) => num(total, Math.abs(total) >= 100 ? 0 : m.decimals);
 
 function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
   const box = boxOf(m, s, f, top);
@@ -328,7 +337,7 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
   ctx.textBaseline = g.vertical ? "bottom" : "middle";
   m.cats.forEach((c, i) => {
     if (!c.hasRows) return;
-    const whole = num(c.total, Math.abs(c.total) >= 100 ? 0 : m.decimals);
+    const whole = totalText(m, c.total);
     const text = !g.vertical || ctx.measureText(whole).width <= g.step - 2 ? whole : compact(c.total, m.decimals);
     if (g.vertical ? ctx.measureText(text).width > g.step - 2 : g.step < 11) return;
     const top = [...c.values.values()].reduce((a, v) => (v > 0 ? a + v : a), 0);

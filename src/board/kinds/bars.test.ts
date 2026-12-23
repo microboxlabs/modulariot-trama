@@ -240,6 +240,11 @@ describe("bars axes", () => {
     expect(at(s, "región")).toBeDefined();
   });
 
+  it("leaves room right of horizontal bars for the total of the longest one", () => {
+    const t = texts(sp(flat), [{ c: "Automotora Bandurria", v: 1500000 }, { c: "b", v: 434 }]).find((x) => x.text === "1.500.000")!;
+    expect(t.x + 6.2 * t.text.length).toBeLessThanOrEqual(520);
+  });
+
   it("reads shares from 0 to 1 as percentages", () => {
     const rows = [{ c: "a", v: 0.127 }, { c: "b", v: 0.0906 }];
     const s = sp({ ...flat, percent: true });
