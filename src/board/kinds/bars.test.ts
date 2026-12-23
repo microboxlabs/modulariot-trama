@@ -285,6 +285,14 @@ describe("bars axes", () => {
     expect(clipped).not.toContain("406.405");
   });
 
+  it("writes the value of each grouped bar when every value fits its bar", () => {
+    const rows = [{ c: "1100", s: "Taruka", v: 14.2 }, { c: "1200", s: "Taruka", v: 19.1 }, { c: "1300", s: "Taruka", v: 14.6 }];
+    const shown = texts(sp({ series: "s", mode: "grouped", decimals: 1 }), rows).map((t) => t.text);
+    expect(shown).toEqual(expect.arrayContaining(["14,2", "19,1", "14,6"]));
+    const many = Array.from({ length: 40 }, (_, i) => ({ c: `c${i}`, s: i % 2 ? "a" : "b", v: 1000.5 + i }));
+    expect(texts(sp({ series: "s", mode: "grouped", decimals: 1 }), many).map((t) => t.text)).not.toContain("1.000,5");
+  });
+
   it("reads shares from 0 to 1 as percentages", () => {
     const rows = [{ c: "a", v: 0.127 }, { c: "b", v: 0.0906 }];
     const s = sp({ ...flat, percent: true });

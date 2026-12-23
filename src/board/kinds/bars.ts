@@ -348,6 +348,24 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
   ctx.textAlign = "left";
 }
 
+/** The value of each vertical grouped bar past its end, when every value fits the width of its bar. */
+function drawGroupValues(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
+  ctx.font = font(10, 600);
+  const cats = new Map(m.cats.map((c) => [c.key, c]));
+  const labels = g.segs.flatMap((r) => {
+    const v = cats.get(r.cat)?.values.get(r.series);
+    return v === undefined || r.w <= 0 ? [] : [{ r, v, text: num(v, m.decimals) }];
+  });
+  if (!labels.length || labels.some((l) => ctx.measureText(l.text).width > l.r.w + 2)) return;
+  ctx.fillStyle = THEME.muted;
+  ctx.textAlign = "center";
+  for (const { r, v, text } of labels) {
+    ctx.textBaseline = v < 0 ? "top" : "bottom";
+    ctx.fillText(text, r.x + r.w / 2, v < 0 ? r.y + r.h + 3 : r.y - 3);
+  }
+  ctx.textAlign = "left";
+}
+
 /** Series in the order they are drawn: top first in a vertical stack, otherwise left to right and top to bottom. */
 const keysAsDrawn = (m: BarsModel, s: BarsSpec) => (s.orientation === "vertical" && s.mode !== "grouped" ? m.keys.toReversed() : m.keys);
 
@@ -401,6 +419,7 @@ function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame
   drawSegs(ctx, m, g, f, h);
   ctx.restore();
   if (level === "near" && s.mode === "stacked") drawTotals(ctx, m, g);
+  if (level === "near" && s.mode === "grouped" && g.vertical) drawGroupValues(ctx, m, g);
   if (level !== "far") drawAround(ctx, m, s, g, f, top);
   const tip = h && f.hover ? tipOf(m, s, h) : null;
   if (tip && f.hover) tooltip(ctx, tip, f.hover, f.body);
