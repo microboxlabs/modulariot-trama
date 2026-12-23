@@ -188,10 +188,20 @@ describe("time series", () => {
     expect(timeseries.draw(fakeCtx(), next, tsSpec(), { ...f, t: 10.2 })).toBe(true);
   });
 
-  it("splits rows by the series column", () => {
+  it("splits rows by the series column, in the order each series first appears", () => {
     const r = reading([{ ts: minute(0), s: "b", v: 1 }, { ts: minute(0), s: "a", v: 2 }, { ts: minute(1), s: "a", v: 3 }]);
     const m = timeseries.update(null, r, tsSpec({ series: "s" }), 0);
-    expect(m.series.map((x) => [x.key, x.points.length])).toEqual([["a", 2], ["b", 1]]);
+    expect(m.series.map((x) => [x.key, x.points.length])).toEqual([["b", 1], ["a", 2]]);
+  });
+
+  it("gives the first colour to the series the query lists first and keeps it in later readings", () => {
+    const spec = tsSpec({ series: "s" });
+    const first = timeseries.update(null, reading([{ ts: minute(0), s: "SUV", v: 1 }, { ts: minute(0), s: "Camionetas", v: 2 }]), spec, 0);
+    expect(first.colors.slot("SUV")).toBe(0);
+    const suv = first.colors.color("SUV");
+    const next = timeseries.update(first, reading([{ ts: minute(1), s: "Camionetas", v: 2 }, { ts: minute(1), s: "SUV", v: 1 }]), spec, 1);
+    expect(next.colors.color("SUV")).toBe(suv);
+    expect(next.colors.color("Camionetas")).not.toBe(suv);
   });
 
   it("builds a model of 5,000 rows quickly", () => {

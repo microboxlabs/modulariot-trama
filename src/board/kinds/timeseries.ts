@@ -6,7 +6,8 @@ import { cellText, datesOnly, decimalsOf, formatNumber, formatTime, toNumber, to
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, valueRoom, type NumberScale, type TitleRoom } from "./axes";
-import { fit, font, legend, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
+import { KeyColors } from "./color";
+import { fit, font, legend, message, sampleRows, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
 import { dateOnly, withUnit } from "./format";
 import type { Frame, LiveKind } from "./types";
@@ -59,7 +60,9 @@ interface Series {
 }
 
 export interface TimeSeriesModel {
+  /** In the order each series first appears in the reading. */
   series: Series[];
+  colors: KeyColors;
   x: Glide;
   y: Glide;
   decimals: number;
@@ -147,14 +150,16 @@ function seriesOf(r: Reading, s: TimeSeriesSpec, live: TimeSeriesModel | null, n
     const steps = points.slice(1).map((p, i) => p.t - points[i].t);
     series.push({ key, points, gap: 3 * median(steps) });
   }
-  series.sort((a, b) => a.key.localeCompare(b.key, "es"));
   return { series, own };
 }
+
+/** Brand ink for a single series; otherwise the colour the series keeps across readings. */
+const colorOf = (m: TimeSeriesModel, key: string) => (m.series.length <= 1 ? THEME.brandInk : m.colors.color(key));
 
 function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now: number): TimeSeriesModel {
   const missing = [s.time, s.value, s.series].find((c) => c && !r.columns.includes(c));
   if (missing) {
-    return { series: [], x: new Glide(0, 1), y: new Glide(0, 1), decimals: 0, dates: false, missing, rows: r.rows.length, readAt: now, enteredAt: -Infinity };
+    return { series: [], colors: new KeyColors(), x: new Glide(0, 1), y: new Glide(0, 1), decimals: 0, dates: false, missing, rows: r.rows.length, readAt: now, enteredAt: -Infinity };
   }
   const live = prev && !prev.missing ? prev : null;
   let decimals = 0;
@@ -176,7 +181,9 @@ function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now
   x.to(tlo, thi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
   y.to(ylo, yhi, snap);
   const entered = Number.isFinite(now) && own.some((p) => p.born === now);
-  return { series, x, y, decimals, dates: datesOnly(r.rows, s.time), missing: null, rows: r.rows.length, readAt: now, enteredAt: entered ? now : (live?.enteredAt ?? -Infinity) };
+  const colors = live?.colors ?? new KeyColors();
+  colors.keep(series.map((sr) => sr.key));
+  return { series, colors, x, y, decimals, dates: datesOnly(r.rows, s.time), missing: null, rows: r.rows.length, readAt: now, enteredAt: entered ? now : (live?.enteredAt ?? -Infinity) };
 }
 
 const shown = (p: Point, f: Frame) => {
@@ -248,9 +255,9 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSerie
   }
   const top = single ? f.h * 0.62 : pad + labelSize * 1.8;
   const box = { x: pad, y: top, w: f.w - pad * 2, h: f.h - pad - top };
-  m.series.forEach((x, i) => {
+  m.series.forEach((x) => {
     const pts = visible(x.points, m.x.tlo, m.x.thi, 60);
-    sparkline(ctx, pts.map((p) => shown(p, f)), box, seriesColor(i, m.series.length), Math.max(1.5, 2 * f.px));
+    sparkline(ctx, pts.map((p) => shown(p, f)), box, colorOf(m, x.key), Math.max(1.5, 2 * f.px));
   });
 }
 
@@ -270,7 +277,7 @@ function hovered(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
   }
   if (!best) return null;
   const t = best.t;
-  const values = m.series.map((sr, i) => ({ key: sr.key, color: seriesColor(i, m.series.length), p: sr.points.find((p) => p.t === t) ?? null }));
+  const values = m.series.map((sr) => ({ key: sr.key, color: colorOf(m, sr.key), p: sr.points.find((p) => p.t === t) ?? null }));
   return { t, values, box, x };
 }
 
@@ -301,7 +308,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
 function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scales["box"], f: Frame, used: TitleRoom) {
   const x = Math.max(box.x, f.body.x + 12 + used.left);
   const end = Math.min(box.x + box.w, f.body.x + f.body.w - used.right);
-  legend(ctx, m.series.map((sr, i) => ({ label: sr.key, color: seriesColor(i, m.series.length) })), x, f.body.y + PAD.top - 1.5, end - x);
+  legend(ctx, m.series.map((sr) => ({ label: sr.key, color: colorOf(m, sr.key) })), x, f.body.y + PAD.top - 1.5, end - x);
 }
 
 /** Points with a null between two that are further apart than `gap`, so the line breaks there. */
@@ -374,7 +381,7 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
   ctx.rect(sc.box.x, sc.box.y - 4, sc.box.w + 4, sc.box.h + 8);
   ctx.clip();
   const columns = Math.max(16, Math.floor(sc.box.w / f.px));
-  m.series.forEach((sr, i) => drawSeries(ctx, m, sr, seriesColor(i, m.series.length), sc, f, columns));
+  m.series.forEach((sr) => drawSeries(ctx, m, sr, colorOf(m, sr.key), sc, f, columns));
   ctx.restore();
   drawHover(ctx, m, s, sc, f);
 }
