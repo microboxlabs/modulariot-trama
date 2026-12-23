@@ -269,7 +269,7 @@
       "title": "Regiones y segmentos donde cae la participación propia",
       "says": "Región y segmento donde las marcas propias perdieron más puntos de participación que el umbral, con un mercado de al menos el mínimo, frente a los mismos meses del año anterior.",
       "severity": "critico",
-      "sql": "select region, segmento, replace(printf('%.1f', participacion_anterior), '.', ',') as antes, replace(printf('%.1f', participacion), '.', ',') as ahora, replace(printf('%.1f', -cambio_puntos), '.', ',') as puntos, replace(format('{:,}', mercado), ',', '.') as mercado, periodo, periodo_anterior from ins_celdas where cae order by cambio_puntos",
+      "sql": "select region, segmento, round(participacion_anterior, 1) as antes, round(participacion, 1) as ahora, round(-cambio_puntos, 1) as puntos, mercado, periodo, periodo_anterior from ins_celdas where cae order by cambio_puntos",
       "key": ["region", "segmento"],
       "message": "Las marcas propias bajaron en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos menos, en un mercado de {mercado} inscripciones.",
       "labels": {
@@ -288,7 +288,7 @@
       "title": "Competidores que ganan donde cae la participación propia",
       "says": "Marca de la competencia que ganó más puntos de participación que el umbral en una región y segmento donde caen las marcas propias.",
       "severity": "aviso",
-      "sql": "select region, segmento, marca, replace(printf('%.1f', participacion_anterior), '.', ',') as antes, replace(printf('%.1f', participacion), '.', ',') as ahora, replace(printf('%.1f', cambio_puntos), '.', ',') as puntos, periodo, periodo_anterior from ins_marcas where gana order by cambio_puntos desc",
+      "sql": "select region, segmento, marca, round(participacion_anterior, 1) as antes, round(participacion, 1) as ahora, round(cambio_puntos, 1) as puntos, periodo, periodo_anterior from ins_marcas where gana order by cambio_puntos desc",
       "key": ["region", "segmento", "marca"],
       "message": "{marca} subió en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos más, donde las marcas propias perdieron participación.",
       "labels": {
