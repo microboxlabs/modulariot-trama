@@ -326,5 +326,6 @@ describe("time axis labels", () => {
     expect(tickLabel(new Date(2026, 3, 1), 700 * day)).toMatch(/^abr/);
     expect(tickLabel(new Date(2025, 6, 1), 700 * day, true)).toMatch(/^jul.* 2025$/);
     expect(tickLabel(new Date(2026, 3, 1), 30 * day)).toMatch(/^1 abr/);
+    expect(tickLabel(new Date(2026, 8, 1), 700 * day)).toBe("sep");
   });
 });

@@ -9,22 +9,20 @@ import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, number
 import { KeyColors } from "./color";
 import { fit, font, legend, message, sampleRows, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
-import { dateOnly, withUnit } from "./format";
+import { dateOnly, dayMonthShort, monthShort, withUnit } from "./format";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const withSeconds = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-const dayMonth = new Intl.DateTimeFormat("es", { day: "numeric", month: "short" });
-const monthOnly = new Intl.DateTimeFormat("es", { month: "short" });
 const LONG_SPAN_MS = 200 * 86_400_000;
 
 /** Axis label: the date at midnight, seconds only when the tick has them. Over long spans, month starts
  *  read as the month, January and the first tick also give the year. */
 export function tickLabel(d: Date, spanMs = 0, first = false): string {
   if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) {
-    if (spanMs < LONG_SPAN_MS || d.getDate() !== 1) return dayMonth.format(d);
+    if (spanMs < LONG_SPAN_MS || d.getDate() !== 1) return dayMonthShort(d);
     if (d.getMonth() === 0) return String(d.getFullYear());
-    return first ? `${monthOnly.format(d)} ${d.getFullYear()}` : monthOnly.format(d);
+    return first ? `${monthShort(d)} ${d.getFullYear()}` : monthShort(d);
   }
   return d.getSeconds() ? withSeconds.format(d) : hourMinute.format(d);
 }

@@ -65,6 +65,8 @@ export const pct = (share: number) => `${num(share * 100, share < 0.1 ? 1 : 0)} 
 export const hm = TIME.format("%H:%M");
 export const hms = TIME.format("%H:%M:%S");
 export const dayMonth = TIME.format("%e %b");
+export const monthShort = TIME.format("%b");
+export const dayMonthShort = TIME.format("%-d %b");
 export const weekday = TIME.format("%a %e");
 export const full = TIME.format("%e %b, %H:%M:%S");
 export const dateTime = TIME.format("%d/%m/%Y %H:%M");
