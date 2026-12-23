@@ -757,7 +757,11 @@ const REDUCE: Record<MarkOf<"cell">["reduce"], (values: number[]) => number | un
 
 /** One rectangle per pair of categories, more opaque the further its value is from the low end, or from zero when the colours diverge. */
 function cellLayer(c: Ctx, m: MarkOf<"cell">): { shapes: Shape[]; phrase: string; ramp: Ramp | null } {
-  const reduce = (rows: readonly Row[]) => REDUCE[m.reduce](rows.flatMap((row) => toNumber(row[m.value]) ?? [])) ?? null;
+  const reduce = (rows: readonly Row[]) => {
+    const values = rows.flatMap((row) => toNumber(row[m.value]) ?? []);
+    // Blank when no row has a number: the sum of nothing is 0.
+    return values.length || m.reduce === "count" ? (REDUCE[m.reduce](values) ?? null) : null;
+  };
   const placed = (rows: readonly Row[]) => rows.filter((row) => c.x.pos(row[m.x]) !== null && c.y.pos(row[m.y]) !== null);
   const at = (row: Row) => `${c.x.pos(row[m.x])}|${c.y.pos(row[m.y])}`;
   const group = (rows: readonly Row[], key: (row: Row) => string) => [...rollup(placed(rows), (g) => ({ v: reduce(g), row: g[0] }), key)];
