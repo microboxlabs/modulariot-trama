@@ -52,6 +52,7 @@ select
   p.estado_credito = 'B' as retenido,
   case when p.estado_credito = 'B' then date_diff('day', p.creado, k.corte) end as dias_retenido,
   p.estado_credito = 'B' and date_diff('day', p.creado, k.corte) > {{dias_retencion}} as retencion_critica,
+  {{dias_retencion}} as dias_limite_retencion,
   pos.posiciones,
   pos.cantidad_pedida,
   pos.cantidad_entregada,

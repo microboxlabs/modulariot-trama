@@ -18,6 +18,8 @@
     {"title": "Facturas con fecha anterior a su pedido", "sql": "select count(*) from ab_facturas where antes_del_pedido", "expected": 101},
     {"title": "Monto con IVA de las facturas con fecha anterior a su pedido", "sql": "select sum(monto_bruto) from ab_facturas where antes_del_pedido", "expected": 65828522429, "tolerance": 1},
     {"title": "Facturas de Agencia de Aduanas Rara con fecha anterior a su pedido", "sql": "select count(*) from ab_facturas where proveedor = '2000102' and antes_del_pedido", "expected": 55},
+    {"title": "Facturas con fecha anterior a su pedido en los 12 meses al corte", "sql": "select count(*) from ab_facturas where ultimos_12_meses and antes_del_pedido", "expected": 47},
+    {"title": "Proveedores sobre los umbrales de facturas anteriores al pedido", "sql": "select count(*) from (select proveedor from ab_facturas where ultimos_12_meses group by proveedor having count(*) filter (where antes_del_pedido) >= 3 and 100.0 * count(*) filter (where antes_del_pedido) / count(*) >= 20)", "expected": 2},
     {"title": "Posiciones de Taruka Industrial atrasadas en 2026-S2 (%)", "sql": "select pct_atrasadas from ab_atrasos where proveedor = '2000002' and semestre = '2026-S2'", "expected": 100.0, "tolerance": 0.05},
     {"title": "Días de atraso promedio de Taruka Industrial en 2026-S2", "sql": "select dias_atraso_promedio from ab_atrasos where proveedor = '2000002' and semestre = '2026-S2'", "expected": 16.7, "tolerance": 0.05},
     {"title": "Posiciones de Orvik Motor Works atrasadas en 2025-S2 (%)", "sql": "select pct_atrasadas from ab_atrasos where proveedor = '2000001' and semestre = '2025-S2'", "expected": 17.4, "tolerance": 0.05},

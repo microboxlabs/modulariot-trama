@@ -63,6 +63,8 @@ La dirección es `https://<servidor>:<puerto>/sap/opu/odata/sap/` y la conexión
 | `umbral_alza_pct` | 5 | Alza de precio, en porcentaje, desde la que una posición es hallazgo. |
 | `pct_clase_a` | 80 | Gasto acumulado que cubre la clase A. |
 | `pct_clase_b` | 95 | Gasto acumulado que cubren las clases A y B. |
+| `min_facturas_antes` | 3 | Facturas con fecha anterior a su pedido, en los 12 meses al corte, desde las que un proveedor es hallazgo. |
+| `pct_facturas_antes` | 20 | Parte mínima de las facturas del proveedor en esos 12 meses que deben tener fecha anterior a su pedido. |
 
 ## Tablas que publica
 
@@ -96,7 +98,7 @@ La dirección es `https://<servidor>:<puerto>/sap/opu/odata/sap/` y la conexión
 | Control | Severidad | Hallazgo |
 | --- | --- | --- |
 | Proveedores con entregas atrasadas sobre el umbral | Crítico | Proveedor y semestre con al menos `umbral_atraso_pct` % de sus posiciones recibidas con atraso |
-| Facturas con fecha anterior a su pedido | Aviso | Proveedor y año con facturas de fecha anterior a la creación de su pedido |
+| Facturas con fecha anterior a su pedido | Aviso | Proveedor con al menos `min_facturas_antes` facturas de los 12 meses al corte con fecha anterior a la creación de su pedido, que son al menos el `pct_facturas_antes` % de sus facturas de esos meses |
 | Alzas de precio sobre el pedido anterior | Aviso | Proveedor y año con posiciones de pedido sobre `umbral_alza_pct` % del precio anterior |
 
 ## Supuestos y límites

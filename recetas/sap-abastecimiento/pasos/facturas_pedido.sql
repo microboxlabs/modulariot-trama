@@ -26,9 +26,13 @@ select
   r.primer_pedido as pedido,
   r.ultimo_pedido_creado as pedido_creado,
   date_diff('day', f.DocumentDate, r.ultimo_pedido_creado) as dias_antes_del_pedido,
-  coalesce(f.DocumentDate < r.ultimo_pedido_creado, false) as antes_del_pedido
+  coalesce(f.DocumentDate < r.ultimo_pedido_creado, false) as antes_del_pedido,
+  f.PostingDate > k.corte - interval 12 month as ultimos_12_meses,
+  {{min_facturas_antes}} as umbral_facturas,
+  {{pct_facturas_antes}} as umbral_facturas_pct
 from facturas_sap f
 left join referencias r using (SupplierInvoice, FiscalYear)
 left join proveedores_sap s on s.Supplier = f.InvoicingParty
+cross join fecha_corte k
 where not coalesce(f.IsReversal, false)
   and not coalesce(f.IsReversed, false)

@@ -86,7 +86,7 @@ Un pedido es completo y a tiempo cuando cada posición tuvo salida de mercancía
 
 | Control | Severidad | Hallazgo |
 | --- | --- | --- |
-| Pedidos retenidos por crédito sobre el plazo | Crítico | Pedido con estado B por más de `dias_retencion` días |
+| Clientes con pedidos retenidos por crédito sobre el plazo | Crítico | Cliente con pedidos en estado B por más de `dias_retencion` días: cantidad, monto neto, días del más antiguo y hasta cinco números de pedido |
 | Clientes con cartera vencida a más de 90 días | Crítico | Cliente con partidas vencidas hace más de 90 días |
 | Plantas bajo la meta de OTIF en el trimestre | Aviso | Planta con OTIF bajo `meta_otif` en el trimestre de la fecha de corte |
 

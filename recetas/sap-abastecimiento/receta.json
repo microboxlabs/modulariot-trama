@@ -80,6 +80,20 @@
       "title": "Gasto acumulado hasta la clase B (%)",
       "default": 95,
       "help": "Los proveedores siguientes son clase B hasta completar este porcentaje; el resto es clase C."
+    },
+    {
+      "name": "min_facturas_antes",
+      "type": "number",
+      "title": "Facturas anteriores al pedido que generan alerta",
+      "default": 3,
+      "help": "Un proveedor es hallazgo cuando, en los 12 meses al corte, tiene al menos estas facturas con fecha anterior a su pedido y además son al menos el porcentaje del parámetro siguiente."
+    },
+    {
+      "name": "pct_facturas_antes",
+      "type": "number",
+      "title": "Parte de facturas anteriores al pedido que genera alerta (%)",
+      "default": 20,
+      "help": "Porcentaje mínimo de las facturas del proveedor en los 12 meses al corte con fecha anterior a su pedido."
     }
   ],
   "sources": [
@@ -460,7 +474,8 @@
         "facturas_sap",
         "posiciones_factura_sap",
         "pedidos_sap",
-        "proveedores_sap"
+        "proveedores_sap",
+        "fecha_corte"
       ],
       "code": "pasos/facturas_pedido.sql",
       "checks": [
@@ -683,20 +698,19 @@
     {
       "id": "facturas-antes-del-pedido",
       "title": "Facturas con fecha anterior a su pedido",
-      "says": "Facturas de proveedor con fecha de documento anterior a la creación del pedido que liquidan: se compró antes de tener pedido. Revise con el área que compra a ese proveedor.",
+      "says": "Proveedores con facturas de los 12 meses al corte fechadas antes de la creación del pedido que liquidan, en cantidad y proporción sobre los umbrales: se compró antes de tener pedido. Revise con el área que compra a ese proveedor.",
       "severity": "aviso",
-      "sql": "select proveedor, proveedor_nombre, cast(year(contabilizada) as varchar) as anio, count(*) filter (where antes_del_pedido) as antes, count(*) as facturas, '$' || replace(format('{:,.0f}', sum(monto_bruto) filter (where antes_del_pedido)), ',', '.') as monto from ab_facturas group by proveedor, proveedor_nombre, year(contabilizada) having count(*) filter (where antes_del_pedido) > 0 order by anio desc, antes desc",
+      "sql": "select proveedor, proveedor_nombre, count(*) filter (where antes_del_pedido) as antes, count(*) as facturas, replace(format('{:.1f}', 100.0 * count(*) filter (where antes_del_pedido) / count(*)), '.', ',') as pct, '$' || replace(format('{:,.0f}', sum(monto_bruto) filter (where antes_del_pedido)), ',', '.') as monto from ab_facturas where ultimos_12_meses group by proveedor, proveedor_nombre having count(*) filter (where antes_del_pedido) >= any_value(umbral_facturas) and 100.0 * count(*) filter (where antes_del_pedido) / count(*) >= any_value(umbral_facturas_pct) order by count(*) filter (where antes_del_pedido) desc",
       "key": [
-        "proveedor",
-        "anio"
+        "proveedor"
       ],
-      "message": "En {anio}, {proveedor_nombre} tiene {antes} de {facturas} facturas con fecha anterior a la creación de su pedido, por {monto} con IVA.",
+      "message": "En los 12 meses al corte, {proveedor_nombre} tiene {antes} de {facturas} facturas ({pct} %) con fecha anterior a la creación de su pedido, por {monto} con IVA.",
       "labels": {
         "proveedor": "Código de proveedor",
         "proveedor_nombre": "Proveedor",
-        "anio": "Año",
         "antes": "Facturas anteriores al pedido",
-        "facturas": "Facturas del año",
+        "facturas": "Facturas en 12 meses",
+        "pct": "Parte (%)",
         "monto": "Monto con IVA"
       }
     },

@@ -228,6 +228,7 @@
         "estado_credito": "TotalCreditCheckStatus: A aprobado, B retenido, C aprobado en parte, D liberado por el área de crédito.",
         "dias_retenido": "Días desde la creación hasta el corte de un pedido aún retenido por crédito.",
         "retencion_critica": "Verdadero cuando el pedido lleva retenido más días que el parámetro de retención.",
+        "dias_limite_retencion": "Valor del parámetro de retención, para el mensaje del control.",
         "dias_a_primera_entrega": "Días desde la creación del pedido hasta la creación de su primera entrega.",
         "evaluable": "Verdadero cuando la fecha pedida ya pasó a la fecha de corte.",
         "otif": "Verdadero cuando todas las posiciones salieron completas hasta la fecha pedida más la tolerancia.",
@@ -299,13 +300,13 @@
   "controls": [
     {
       "id": "pedido-retenido",
-      "title": "Pedidos retenidos por crédito sobre el plazo",
-      "says": "Pedidos bloqueados por crédito por más días que el parámetro de retención. Libérelos o rechácelos.",
+      "title": "Clientes con pedidos retenidos por crédito sobre el plazo",
+      "says": "Un hallazgo por cliente con pedidos bloqueados por crédito por más días que el parámetro de retención: cuántos, por cuánto y desde hace cuánto. Libere o rechace sus pedidos.",
       "severity": "critico",
-      "sql": "select pedido, cliente_nombre, dias_retenido, '$' || replace(format('{:,}', cast(round(monto_neto) as bigint)), ',', '.') as monto from pc_pedidos where retencion_critica order by dias_retenido desc",
-      "key": ["pedido"],
-      "message": "El pedido {pedido} de {cliente_nombre} lleva {dias_retenido} días retenido por crédito, por {monto} netos.",
-      "labels": {"pedido": "Pedido", "cliente_nombre": "Cliente", "dias_retenido": "Días retenido", "monto": "Monto neto"}
+      "sql": "select cliente, any_value(cliente_nombre) as cliente_nombre, case when count(*) = 1 then '1 pedido' else count(*) || ' pedidos' end as pedidos, '$' || replace(format('{:,}', cast(round(sum(monto_neto)) as bigint)), ',', '.') as monto, max(dias_retenido) as dias, any_value(dias_limite_retencion) as limite, array_to_string(list(pedido order by dias_retenido desc, pedido)[1:5], ', ') || case when count(*) > 5 then ' y ' || (count(*) - 5) || ' más' else '' end as lista from pc_pedidos where retencion_critica group by cliente order by sum(monto_neto) desc",
+      "key": ["cliente"],
+      "message": "{cliente_nombre} tiene {pedidos} con retención de crédito de más de {limite} días, por {monto} netos; el más antiguo lleva {dias} días ({lista}).",
+      "labels": {"cliente": "Código de cliente", "cliente_nombre": "Cliente", "pedidos": "Pedidos retenidos", "monto": "Monto neto", "dias": "Días del más antiguo", "limite": "Límite (días)", "lista": "Pedidos"}
     },
     {
       "id": "cliente-vencido-90",

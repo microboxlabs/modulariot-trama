@@ -2797,6 +2797,11 @@ def expected_abastecimiento(sap):
             parts[p["vendor"]] += p["net"]
 
     before = [p for p in invoiced if p["inv_date"] < p["created"]]
+    recent = defaultdict(lambda: [0, 0])
+    for p in invoiced:
+        if p["inv_post"] > CUTOFF.replace(year=CUTOFF.year - 1):
+            recent[p["vendor"]][0] += p["inv_date"] < p["created"]
+            recent[p["vendor"]][1] += 1
 
     received = [p for p in pos if p["gr"]]
     late = defaultdict(lambda: [0, 0, 0])
@@ -2867,6 +2872,12 @@ def expected_abastecimiento(sap):
               money(sum(p["gross"] for p in before)), 1),
         value("Facturas de Agencia de Aduanas Rara con fecha anterior a su pedido",
               "select count(*) from ab_facturas where proveedor = '2000102' and antes_del_pedido", sum(1 for p in before if p["vendor"] == "2000102")),
+        value("Facturas con fecha anterior a su pedido en los 12 meses al corte",
+              "select count(*) from ab_facturas where ultimos_12_meses and antes_del_pedido", sum(k for k, _n in recent.values())),
+        value("Proveedores sobre los umbrales de facturas anteriores al pedido",
+              "select count(*) from (select proveedor from ab_facturas where ultimos_12_meses group by proveedor "
+              "having count(*) filter (where antes_del_pedido) >= 3 and 100.0 * count(*) filter (where antes_del_pedido) / count(*) >= 20)",
+              sum(1 for k, n in recent.values() if k >= 3 and 100 * k / n >= 20)),
         value("Posiciones de Taruka Industrial atrasadas en 2026-S2 (%)",
               "select pct_atrasadas from ab_atrasos where proveedor = '2000002' and semestre = '2026-S2'", round(100 * taruka[0] / taruka[1], 1), 0.05),
         value("Días de atraso promedio de Taruka Industrial en 2026-S2",
