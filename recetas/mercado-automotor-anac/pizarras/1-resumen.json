@@ -130,6 +130,46 @@
     },
     {
       "op": "add_query",
+      "ref": "q-caidas",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select mes as \"Mes\", count(*) filter (where es_propia and segmento <> 'Total' and cambio_3m < -1) as \"Caídas\" from anac_participacion group by mes order by mes",
+      "title": "Caídas de marcas propias por mes"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-caidas",
+      "kind": "query",
+      "x": 960,
+      "y": 260,
+      "queryId": "q-caidas"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-caidas",
+      "kind": "live",
+      "x": 960,
+      "y": 340,
+      "w": 280,
+      "h": 180,
+      "view": {
+        "kind": "indicator",
+        "spec": {
+          "label": "Marcas propias que pierden más de 1 punto en un segmento",
+          "value": "Caídas",
+          "time": "Mes",
+          "decimals": 0,
+          "better": "lower"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-caidas",
+      "to": "v-caidas"
+    },
+    {
+      "op": "add_query",
       "ref": "q-segmentos",
       "connectionId": "proyecto",
       "kind": "SQL",

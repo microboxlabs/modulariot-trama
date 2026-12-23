@@ -8,8 +8,8 @@
       "x": 0,
       "y": 0,
       "w": 600,
-      "h": 170,
-      "text": "## Tendencia de participación\n\nParticipación mensual (%) de las 5 marcas que más venden en el año y de las marcas propias. Con más de 3 marcas propias, la línea «Marcas propias» suma sus unidades."
+      "h": 200,
+      "text": "## Tendencia de participación\n\nParticipación mensual (%) de las 5 marcas que más venden en el año y de las marcas propias. Con más de 3 marcas propias, la línea «Marcas propias» suma sus unidades.\n\nEn la grilla de cambios, las caídas frente al mes anterior van en rojo."
     },
     {
       "op": "add_query",
@@ -24,7 +24,7 @@
       "ref": "nq-total",
       "kind": "query",
       "x": 0,
-      "y": 220,
+      "y": 250,
       "queryId": "q-total"
     },
     {
@@ -32,7 +32,7 @@
       "ref": "v-total",
       "kind": "live",
       "x": 0,
-      "y": 300,
+      "y": 330,
       "w": 740,
       "h": 560,
       "view": {
@@ -64,7 +64,7 @@
       "ref": "nq-meses",
       "kind": "query",
       "x": 780,
-      "y": 220,
+      "y": 250,
       "queryId": "q-meses"
     },
     {
@@ -72,7 +72,7 @@
       "ref": "v-meses",
       "kind": "live",
       "x": 780,
-      "y": 300,
+      "y": 330,
       "w": 740,
       "h": 560,
       "view": {
@@ -106,7 +106,7 @@
       "ref": "nq-tendencia-suv",
       "kind": "query",
       "x": 0,
-      "y": 920,
+      "y": 950,
       "queryId": "q-tendencia-suv"
     },
     {
@@ -114,7 +114,7 @@
       "ref": "v-tendencia-suv",
       "kind": "live",
       "x": 0,
-      "y": 1000,
+      "y": 1030,
       "w": 350,
       "h": 280,
       "view": {
@@ -146,7 +146,7 @@
       "ref": "nq-tendencia-camionetas",
       "kind": "query",
       "x": 390,
-      "y": 920,
+      "y": 950,
       "queryId": "q-tendencia-camionetas"
     },
     {
@@ -154,7 +154,7 @@
       "ref": "v-tendencia-camionetas",
       "kind": "live",
       "x": 390,
-      "y": 1000,
+      "y": 1030,
       "w": 350,
       "h": 280,
       "view": {
@@ -186,7 +186,7 @@
       "ref": "nq-tendencia-pasajeros",
       "kind": "query",
       "x": 780,
-      "y": 920,
+      "y": 950,
       "queryId": "q-tendencia-pasajeros"
     },
     {
@@ -194,7 +194,7 @@
       "ref": "v-tendencia-pasajeros",
       "kind": "live",
       "x": 780,
-      "y": 1000,
+      "y": 1030,
       "w": 350,
       "h": 280,
       "view": {
@@ -226,7 +226,7 @@
       "ref": "nq-tendencia-comerciales",
       "kind": "query",
       "x": 1170,
-      "y": 920,
+      "y": 950,
       "queryId": "q-tendencia-comerciales"
     },
     {
@@ -234,7 +234,7 @@
       "ref": "v-tendencia-comerciales",
       "kind": "live",
       "x": 1170,
-      "y": 1000,
+      "y": 1030,
       "w": 350,
       "h": 280,
       "view": {
@@ -252,6 +252,48 @@
       "op": "add_edge",
       "from": "nq-tendencia-comerciales",
       "to": "v-tendencia-comerciales"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-cambios",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with anio as (select marca, bool_or(es_propia) as es_propia, sum(unidades) as unidades from anac_participacion where segmento = 'Total' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca, unidades from anio qualify row_number() over (order by unidades desc) <= 15 or es_propia) select p.periodo as \"Mes\", p.marca as \"Marca\", round(p.cambio_mes, 1) as \"Cambio (puntos)\" from anac_participacion p join principales t using (marca) where p.segmento = 'Total' and p.cambio_mes is not null order by t.unidades desc, p.periodo",
+      "title": "Cambio de participación por mes y marca"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-cambios",
+      "kind": "query",
+      "x": 0,
+      "y": 1370,
+      "queryId": "q-cambios"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-cambios",
+      "kind": "live",
+      "x": 0,
+      "y": 1450,
+      "w": 1520,
+      "h": 560,
+      "view": {
+        "kind": "cells",
+        "spec": {
+          "label": "Cambio de participación frente al mes anterior (puntos)",
+          "x": "Mes",
+          "y": "Marca",
+          "value": "Cambio (puntos)",
+          "labels": true,
+          "palette": "diverging_reversed",
+          "sort": "data"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-cambios",
+      "to": "v-cambios"
     }
   ]
 }
