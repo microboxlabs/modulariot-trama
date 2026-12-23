@@ -10,6 +10,7 @@
     "¿Cuánta cartera está vencida, en qué tramos y de qué clientes?",
     "¿Qué clientes tienen deuda vencida hace más de 90 días?",
     "¿Cuánto debemos a proveedores, con qué plazos y cuánto está vencido?",
+    "¿Qué proveedores acortaron su plazo de pago respecto del año anterior?",
     "¿Cuánto stock lleva más de 120 días en bodega, en qué centro y de qué material?"
   ],
   "systems": [
@@ -46,6 +47,7 @@
   ],
   "parameters": [
     { "name": "clases_factura", "type": "text", "title": "Clases de documento de las facturas a clientes", "default": "RV", "help": "Clases de documento de FBL5N que suman la facturación del DSO, separadas por coma: RV o RV,DR." },
+    { "name": "clases_factura_proveedor", "type": "text", "title": "Clases de documento de las facturas de proveedores", "default": "RE,KR", "help": "Clases de documento de FBL1N que son facturas, separadas por coma. Dan el plazo de pago de cada proveedor." },
     { "name": "movimientos_costo_venta", "type": "text", "title": "Clases de movimiento del costo de ventas", "default": "601,602", "help": "Clases de movimiento de MB51 que suman el costo de ventas, separadas por coma: la salida por entrega y su anulación." },
     { "name": "dias_ventana", "type": "number", "title": "Días de la ventana de facturación y costo", "default": 90, "help": "El DSO usa la facturación y el DIO y el DPO el costo de ventas de los días que terminan en cada cierre." },
     { "name": "dias_stock_antiguo", "type": "number", "title": "Días en bodega desde los que el stock es antiguo", "default": 120 },
@@ -213,6 +215,14 @@
       "code": "pasos/deuda_abierta.sql"
     },
     {
+      "name": "plazos_proveedor",
+      "title": "Plazo de pago por proveedor y trimestre",
+      "technique": "group",
+      "says": "Promedia por proveedor y trimestre de contabilización los días hasta el vencimiento y hasta el pago de sus facturas, ponderados por importe, y los compara con el mismo trimestre del año anterior.",
+      "inputs": ["proveedores_limpios", "fecha_corte"],
+      "code": "pasos/plazos_proveedor.sql"
+    },
+    {
       "name": "stock_lotes",
       "title": "Stock al corte por fecha de entrada",
       "technique": "group",
@@ -278,6 +288,20 @@
       "checks": [{ "type": "unique", "columns": ["sociedad", "documento", "ejercicio", "posicion"] }]
     },
     {
+      "name": "cta_plazos",
+      "title": "Plazo de pago por proveedor y trimestre",
+      "input": "plazos_proveedor",
+      "description": "Un proveedor en un trimestre de contabilización por fila, con el plazo y los días hasta el pago de sus facturas, ponderados por importe.",
+      "columns": {
+        "monto": "Importe de las facturas del trimestre, en moneda local.",
+        "plazo_dias": "Días desde la contabilización hasta el vencimiento neto.",
+        "dias_pago": "Días desde la contabilización hasta la compensación, solo facturas pagadas.",
+        "plazo_anio_anterior": "plazo_dias del mismo proveedor un año antes.",
+        "cambio_plazo": "plazo_dias menos plazo_anio_anterior."
+      },
+      "checks": [{ "type": "unique", "columns": ["proveedor", "trimestre"] }]
+    },
+    {
       "name": "cta_stock",
       "title": "Stock al corte por antigüedad",
       "input": "stock_lotes",
@@ -303,8 +327,9 @@
   ],
   "boards": [
     "pizarras/1-resumen.json",
-    "pizarras/2-cobrar-y-pagar.json",
-    "pizarras/3-inventario.json"
+    "pizarras/2-clientes.json",
+    "pizarras/3-proveedores.json",
+    "pizarras/4-inventario.json"
   ],
   "controls": [
     {

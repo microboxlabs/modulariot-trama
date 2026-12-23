@@ -9,11 +9,12 @@ Diagnóstico de capital de trabajo con tres listas que TI del cliente exporta de
 - ¿Cuánta cartera está vencida, en qué tramos y de qué clientes?
 - ¿Qué clientes tienen deuda vencida hace más de 90 días?
 - ¿Cuánto debemos a proveedores, con qué plazos y cuánto está vencido?
+- ¿Qué proveedores acortaron su plazo de pago respecto del año anterior?
 - ¿Cuánto stock lleva más de 120 días en bodega, en qué centro y de qué material?
 
 ## Qué pedirle a TI del cliente
 
-Tres listas de SAP GUI, una por archivo. Las transacciones y sus columnas son las mismas en SAP ECC 6.0 y en S/4HANA, así que el archivo sale igual en ambos. TI no da acceso a SAP, no crea usuarios ni instala nada. Cada lista toma unos 10 minutos.
+Tres listas de SAP GUI, una por archivo. Las transacciones y sus columnas son las mismas en SAP ECC 6.0 y en S/4HANA, así que el archivo sale igual en ambos. TI no da acceso a SAP, no crea usuarios ni instala nada.
 
 | Archivo | Transacción | Selección |
 | --- | --- | --- |
@@ -38,6 +39,7 @@ Pida las tres listas con la misma fecha final. Para las pruebas, `mocks/generar/
 | Parámetro | Por defecto | Uso |
 | --- | --- | --- |
 | `clases_factura` | RV | Clases de documento de FBL5N que suman la facturación. Varias, separadas por coma: `RV,DR`. |
+| `clases_factura_proveedor` | RE,KR | Clases de documento de FBL1N que son facturas. Dan el plazo de pago de cada proveedor. |
 | `movimientos_costo_venta` | 601,602 | Clases de movimiento de MB51 que suman el costo de ventas: salida por entrega y su anulación. |
 | `dias_ventana` | 90 | Días de facturación y de costo de ventas que usa cada cierre. |
 | `dias_stock_antiguo` | 120 | Días en bodega desde los que un lote es stock antiguo. |
@@ -52,12 +54,13 @@ Pida las tres listas con la misma fecha final. Para las pruebas, `mocks/generar/
 | `cta_capital_mes` | Un cierre de mes, más la fecha de corte: cartera, stock, deuda con proveedores, DSO, DIO, DPO y ciclo de caja |
 | `cta_cartera` | Una partida de cliente abierta a la fecha de corte |
 | `cta_proveedores` | Una partida de proveedor abierta a la fecha de corte |
+| `cta_plazos` | Un proveedor en un trimestre: facturas, plazo de pago y días hasta el pago |
 | `cta_stock` | Un lote con stock al corte; en materiales sin lote, una entrada que aún queda en stock |
 | `cta_totales` | Un archivo, una clase de documento o de movimiento y un mes: filas e importes |
 
 ## Indicadores
 
-Los días se calculan con una ventana de 90 días corridos que termina en cada cierre. Los textos de finanzas usan 365 días y las cifras del año; la ventana de 90 días muestra los cambios de cada trimestre.
+Los días se calculan sobre 90 días corridos que terminan en cada cierre (`dias_ventana`). Para la base anual de los textos de finanzas, cambie `dias_ventana` a 365.
 
 | Indicador | Fórmula | Referencia |
 | --- | --- | --- |
@@ -65,6 +68,7 @@ Los días se calculan con una ventana de 90 días corridos que termina en cada c
 | DIO, días de inventario | Stock valorizado / costo de ventas de los últimos 90 días × 90 | Días de inventario, mismo texto |
 | DPO, días de pago | Deuda con proveedores / costo de ventas de los últimos 90 días × 90 | Período medio de pago, mismo texto |
 | Ciclo de caja (CCC) | DSO + DIO − DPO | Ciclo de conversión del efectivo (Richards y Laughlin, «A Cash Conversion Cycle Approach to Liquidity Analysis», *Financial Management*, 1980) |
+| Plazo de pago | Días desde la contabilización hasta el vencimiento neto de las facturas del trimestre, promedio ponderado por importe | Condiciones de pago del proveedor |
 | Tramos de atraso | Días desde el vencimiento neto hasta el corte: por vencer, 1 a 30, 31 a 60, 61 a 90, más de 90 | Informe de antigüedad de cuentas por cobrar y por pagar |
 | Antigüedad del stock | Días desde la entrada de mercancía del lote hasta el corte | Informe de antigüedad de inventario; sin lote, primeras entradas, primeras salidas |
 

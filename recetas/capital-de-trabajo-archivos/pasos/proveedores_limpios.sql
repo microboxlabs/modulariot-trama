@@ -16,5 +16,6 @@ select
     else try_cast("Importe en ML" as decimal(18, 2))
   end as monto,
   cast("Moneda local" as varchar) as moneda,
-  cast("Referencia" as varchar) as referencia
+  cast("Referencia" as varchar) as referencia,
+  list_contains(string_split(replace('{{clases_factura_proveedor}}', ' ', ''), ','), cast("Clase de documento" as varchar)) as es_factura
 from partidas_proveedores
