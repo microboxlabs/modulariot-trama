@@ -1,6 +1,7 @@
 select
   o.*,
   coalesce(h.llego_prueba, o.etapa = '{{etapa_prueba}}') as llego_prueba,
+  coalesce(h.llego_cotizacion, o.etapa = '{{etapa_cotizacion}}') as llego_cotizacion,
   coalesce(h.postergaciones, 0) as postergaciones,
   coalesce(h.postergaciones, 0) >= {{veces_postergacion}} as postergada,
   year(o.fecha_cierre) as anio_cierre,

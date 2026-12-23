@@ -15,7 +15,7 @@ Sigue las oportunidades y los prospectos de Salesforce desde el primer contacto 
 
 | Fuente | Objeto | Campos y filtro |
 | --- | --- | --- |
-| Oportunidades | `Opportunity` | Id, Name, Type, StageName, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, PartnerAccountId, LastStageChangeDate, LastModifiedDate, el Name del vendedor (`Owner`), y Name y BillingState de la cuenta socia (`PartnerAccount`). Las cerradas desde `desde` y todas las abiertas. |
+| Oportunidades | `Opportunity` | Id, Name, Type, StageName, Probability, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, PartnerAccountId, LastStageChangeDate, LastModifiedDate, el Name del vendedor (`Owner`), y Name y BillingState de la cuenta socia (`PartnerAccount`). Las cerradas desde `desde` y todas las abiertas. |
 | Historial de oportunidades | `OpportunityHistory` | OpportunityId, CreatedDate, StageName, CloseDate, PrevCloseDate, de las mismas oportunidades. |
 | Prospectos | `Lead` | Id, LeadSource, Status, IsConverted, ConvertedDate, CreatedDate, FirstCallDateTime, OwnerId, PartnerAccountId, el Name del vendedor (`Owner`) y el Name de la cuenta socia. Los creados desde `desde`. |
 
@@ -63,7 +63,7 @@ En la ejecución programada, enlace el rol `crm` de la receta a esa conexión: `
 | Tabla | Una fila es |
 | --- | --- |
 | `emb_oportunidades` | Una oportunidad, con su tipo, concesionario, etapa, monto, fechas, postergaciones y si está detenida |
-| `emb_concesionarios` | Un concesionario, o «Venta directa»: pruebas de manejo que terminan en venta, tasa del resto de la red, cotizaciones detenidas, oportunidades postergadas y prospectos sin llamar |
+| `emb_concesionarios` | Un concesionario, o «Venta directa»: oportunidades que llegaron a prueba de manejo, a cotización y a venta, pruebas de manejo que terminan en venta, tasa del resto de la red, cotizaciones detenidas, oportunidades postergadas y prospectos sin llamar |
 | `emb_prospectos` | Un prospecto, con su origen, concesionario, estado y horas hasta la primera llamada |
 | `emb_origenes` | Un origen de prospectos: mediana de horas hasta la primera llamada, nunca llamados y convertidos |
 | `emb_totales` | Un objeto leído: filas, monto y fechas de creación primera y última |

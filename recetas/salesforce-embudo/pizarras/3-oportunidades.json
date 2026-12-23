@@ -22,9 +22,9 @@
     {"op": "add_node", "ref": "nq-ciclo", "kind": "query", "x": 0, "y": 1790, "queryId": "q-ciclo"},
     {"op": "add_node", "ref": "ciclo", "kind": "live", "x": 0, "y": 1870, "w": 600, "h": 380, "view": {"kind": "bars", "spec": {"category": "Año de cierre", "value": "Días (mediana)", "series": "Tipo de venta", "mode": "grouped", "label": "Días desde la creación hasta el cierre de las ventas ganadas, mediana", "unit": "días", "decimals": 0}}},
     {"op": "add_edge", "from": "nq-ciclo", "to": "ciclo"},
-    {"op": "add_query", "ref": "q-etapas", "connectionId": "proyecto", "kind": "SQL", "statement": "select etapa as \"Etapa\", round(sum(monto) / 1e6, 1) as \"Monto (MM$)\" from emb_oportunidades where not cerrada group by all order by 2 desc", "title": "Oportunidades abiertas por etapa"},
+    {"op": "add_query", "ref": "q-etapas", "connectionId": "proyecto", "kind": "SQL", "statement": "select etapa as \"Etapa\", round(sum(monto) / 1e6, 1) as \"Monto (MM$)\" from emb_oportunidades where not cerrada group by etapa order by median(probabilidad), etapa", "title": "Oportunidades abiertas por etapa"},
     {"op": "add_node", "ref": "nq-etapas", "kind": "query", "x": 640, "y": 1790, "queryId": "q-etapas"},
-    {"op": "add_node", "ref": "etapas", "kind": "live", "x": 640, "y": 1870, "w": 600, "h": 380, "view": {"kind": "bars", "spec": {"category": "Etapa", "value": "Monto (MM$)", "orientation": "horizontal", "sort": "value", "label": "Monto de las oportunidades abiertas por etapa, a la fecha de corte (MM$)", "unit": "MM$", "decimals": 0}}},
+    {"op": "add_node", "ref": "etapas", "kind": "live", "x": 640, "y": 1870, "w": 600, "h": 380, "view": {"kind": "bars", "spec": {"category": "Etapa", "value": "Monto (MM$)", "orientation": "horizontal", "sort": "data", "label": "Monto de las oportunidades abiertas por etapa, en orden del embudo (MM$)", "unit": "MM$", "decimals": 0}}},
     {"op": "add_edge", "from": "nq-etapas", "to": "etapas"}
   ]
 }

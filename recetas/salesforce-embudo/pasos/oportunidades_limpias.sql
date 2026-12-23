@@ -9,6 +9,7 @@ select
   "Owner.Name" as nombre_vendedor,
   coalesce(nullif(trim(LeadSource), ''), 'Sin origen') as origen,
   StageName as etapa,
+  Probability as probabilidad,
   coalesce(Amount, 0) as monto,
   cast(CreatedDate as date) as creada,
   CloseDate as fecha_cierre,

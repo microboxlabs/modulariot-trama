@@ -4,6 +4,7 @@ with cerradas as (
 select
   h.OpportunityId as oportunidad,
   bool_or(h.StageName = '{{etapa_prueba}}') as llego_prueba,
+  bool_or(h.StageName = '{{etapa_cotizacion}}') as llego_cotizacion,
   count(*) filter (
     where h.PrevCloseDate is not null
       and h.CloseDate > h.PrevCloseDate

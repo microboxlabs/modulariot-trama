@@ -91,12 +91,13 @@
       "name": "oportunidades_sf",
       "title": "Oportunidades",
       "system": "crm",
-      "statement": "SELECT Id, Name, Type, StageName, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, Owner.Name, PartnerAccountId, PartnerAccount.Name, PartnerAccount.BillingState, LastStageChangeDate, LastModifiedDate FROM Opportunity WHERE CloseDate >= {{desde}} OR IsClosed = false",
+      "statement": "SELECT Id, Name, Type, StageName, Probability, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, Owner.Name, PartnerAccountId, PartnerAccount.Name, PartnerAccount.BillingState, LastStageChangeDate, LastModifiedDate FROM Opportunity WHERE CloseDate >= {{desde}} OR IsClosed = false",
       "expects": [
         {"name": "Id", "type": "text"},
         {"name": "Name", "type": "text"},
         {"name": "Type", "type": "text"},
         {"name": "StageName", "type": "text"},
+        {"name": "Probability", "type": "number"},
         {"name": "Amount", "type": "number"},
         {"name": "CloseDate", "type": "date"},
         {"name": "CreatedDate", "type": "datetime"},
@@ -235,6 +236,8 @@
         "dias_ciclo": "Días desde la creación hasta la fecha de cierre, en oportunidades cerradas.",
         "dias_en_etapa": "Días desde el último cambio de etapa hasta la fecha de corte.",
         "llego_prueba": "Verdadero cuando la oportunidad pasó por la etapa de prueba de manejo.",
+        "llego_cotizacion": "Verdadero cuando la oportunidad pasó por la etapa de cotización.",
+        "probabilidad": "Probability: probabilidad de la etapa (%), ordena las etapas del embudo.",
         "postergaciones": "Veces que la fecha de cierre pasó a una fecha posterior desde el inicio del trimestre, en etapas abiertas.",
         "postergada": "Verdadero cuando postergaciones llega al parámetro veces_postergacion.",
         "detenida": "Verdadero en cotizaciones abiertas con más días sin cambio de etapa que el parámetro dias_cotizacion."
@@ -247,6 +250,9 @@
       "input": "concesionarios",
       "description": "Una fila por concesionario, más «Venta directa» para las oportunidades sin cuenta socia, con las pruebas de manejo que terminan en venta, la tasa del resto de la red, las cotizaciones detenidas, las oportunidades postergadas y los prospectos sin llamar.",
       "columns": {
+        "oportunidades": "Oportunidades leídas del concesionario.",
+        "llegaron_prueba": "Oportunidades que pasaron por la prueba de manejo, abiertas o cerradas.",
+        "llegaron_cotizacion": "Oportunidades que pasaron por la cotización, abiertas o cerradas.",
         "pruebas_cerradas": "Oportunidades cerradas que pasaron por la prueba de manejo.",
         "pruebas_ganadas": "De ellas, las ganadas.",
         "tasa_prueba_venta": "pruebas_ganadas / pruebas_cerradas, en %.",
@@ -306,7 +312,7 @@
       "title": "Concesionarios que no convierten las pruebas de manejo",
       "says": "Concesionario cuyas pruebas de manejo terminan en venta menos de la mitad de las veces que en el resto de la red.",
       "severity": "critico",
-      "sql": "select concesionario, replace(printf('%.1f', tasa_prueba_venta), '.', ',') as tasa, replace(printf('%.1f', tasa_red), '.', ',') as red, pruebas_cerradas, pruebas_ganadas from emb_concesionarios where bajo order by tasa_prueba_venta",
+      "sql": "select concesionario, tasa_prueba_venta as tasa, tasa_red as red, pruebas_cerradas, pruebas_ganadas from emb_concesionarios where bajo order by tasa_prueba_venta",
       "key": ["concesionario"],
       "message": "{concesionario} vende en {tasa} % de las oportunidades que pasaron por prueba de manejo ({pruebas_ganadas} de {pruebas_cerradas} cerradas); el resto de la red vende en {red} %.",
       "labels": {
@@ -322,7 +328,7 @@
       "title": "Concesionarios con cotizaciones detenidas",
       "says": "Concesionario, o la venta directa, con varias cotizaciones abiertas sin cambio de etapa por más días que el parámetro. Revise con su jefe de ventas cada cotización.",
       "severity": "aviso",
-      "sql": "select concesionario, cotizaciones_detenidas, replace(format('{:,}', cast(round(monto_detenido / 1e6) as bigint)), ',', '.') as monto, dias_cotizacion, dias_max_detenida from emb_concesionarios where alerta_cotizaciones order by cotizaciones_detenidas desc, concesionario",
+      "sql": "select concesionario, cotizaciones_detenidas, cast(round(monto_detenido / 1e6) as bigint) as monto, dias_cotizacion, dias_max_detenida from emb_concesionarios where alerta_cotizaciones order by cotizaciones_detenidas desc, concesionario",
       "key": ["concesionario"],
       "message": "{concesionario} tiene {cotizaciones_detenidas} cotizaciones sin avanzar hace más de {dias_cotizacion} días, por {monto} MM$. La más antigua lleva {dias_max_detenida} días.",
       "labels": {
@@ -338,7 +344,7 @@
       "title": "Concesionarios con fechas de cierre postergadas",
       "says": "Concesionario, o la venta directa, con varias oportunidades abiertas cuya fecha de cierre pasó a una fecha posterior tantas veces como el parámetro, o más, desde el inicio del trimestre.",
       "severity": "aviso",
-      "sql": "select concesionario, postergadas, replace(format('{:,}', cast(round(monto_postergado / 1e6) as bigint)), ',', '.') as monto, veces_postergacion, inicio_texto from emb_concesionarios where alerta_postergadas order by postergadas desc, concesionario",
+      "sql": "select concesionario, postergadas, cast(round(monto_postergado / 1e6) as bigint) as monto, veces_postergacion, inicio_texto from emb_concesionarios where alerta_postergadas order by postergadas desc, concesionario",
       "key": ["concesionario"],
       "message": "{concesionario} tiene {postergadas} oportunidades abiertas cuya fecha de cierre pasó a una fecha posterior {veces_postergacion} veces o más desde el {inicio_texto}, por {monto} MM$.",
       "labels": {
