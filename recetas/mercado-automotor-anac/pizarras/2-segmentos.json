@@ -9,7 +9,7 @@
       "y": 0,
       "w": 760,
       "h": 240,
-      "text": "## Participación por segmento\n\nÚltimo mes del archivo. Participación en %; cambios en puntos frente al mes anterior y al promedio de los 3 meses anteriores. Total es el mercado completo.\n\nEfecto para las marcas propias: el cambio de una marca propia, o el de un competidor con el signo cambiado. En rojo, lo que va en contra de las marcas propias.\n\nEn los rankings, las marcas propias van en naranjo y la competencia en azul."
+      "text": "## Participación por segmento\n\nÚltimo mes del archivo. Participación en %; cambios en puntos frente al mes anterior y al promedio de los 3 meses anteriores. Total es el mercado completo.\n\nPunto rojo: va en contra de las marcas propias (una marca propia que baja o un competidor que sube). Punto verde: a favor.\n\nEn los rankings, las marcas propias van en naranjo y la competencia en azul."
     },
     {
       "op": "add_query",
@@ -58,7 +58,7 @@
       "ref": "q-cambios",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select segmento as \"Segmento\", marca as \"Marca\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\", unidades as \"Unidades\", round(participacion, 1) as \"Participación (%)\", cambio_mes as \"Cambio vs mes anterior (puntos)\", cambio_3m as \"Cambio vs promedio 3 meses (puntos)\", case when es_propia then cambio_3m else -cambio_3m end as \"Efecto para las marcas propias (puntos)\" from anac_participacion where segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and abs(cambio_3m) > 1 order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), cambio_3m desc",
+      "statement": "select segmento as \"Segmento\", marca as \"Marca\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\", unidades as \"Unidades\", round(participacion, 1) as \"Participación (%)\", cambio_mes as \"Cambio vs mes anterior (puntos)\", cambio_3m as \"Cambio vs promedio 3 meses (puntos)\", sign(case when es_propia then cambio_3m else -cambio_3m end) as \"Para las marcas propias\" from anac_participacion where segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and abs(cambio_3m) > 1 order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), cambio_3m desc",
       "title": "Quién gana y quién pierde"
     },
     {
@@ -81,24 +81,31 @@
         "kind": "table",
         "spec": {
           "label": "Marcas que cambian más de 1 punto frente a su promedio de 3 meses",
-          "formats": [
+          "value": "Para las marcas propias",
+          "rules": [
             {
-              "column": "Efecto para las marcas propias (puntos)",
-              "rules": [
-                {
-                  "min": null,
-                  "max": 0,
-                  "state": "critico",
-                  "label": "En contra"
-                },
-                {
-                  "min": 0,
-                  "max": null,
-                  "state": "ok",
-                  "label": "A favor"
-                }
-              ]
+              "min": null,
+              "max": 0,
+              "state": "critico",
+              "label": "En contra"
             },
+            {
+              "min": 0,
+              "max": null,
+              "state": "ok",
+              "label": "A favor"
+            }
+          ],
+          "columns": [
+            "Segmento",
+            "Marca",
+            "Tipo",
+            "Unidades",
+            "Participación (%)",
+            "Cambio vs mes anterior (puntos)",
+            "Cambio vs promedio 3 meses (puntos)"
+          ],
+          "formats": [
             {
               "column": "Tipo",
               "tone": true

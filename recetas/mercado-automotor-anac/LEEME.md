@@ -54,7 +54,7 @@ Mientras no cargue un archivo, la receta muestra datos de ejemplo con marcas fic
 | Promedio de 3 meses | Promedio de la participación de los 3 meses anteriores. Vacío si el archivo no tiene esos meses. |
 | Cambio frente al promedio de 3 meses | Participación del mes − promedio de 3 meses, en puntos. |
 | Participación propia en el año | Unidades de las marcas propias de enero al último mes / unidades del mercado en esos meses × 100. |
-| Efecto para las marcas propias | El cambio de una marca propia, o el de un competidor con el signo cambiado. Negativo: va en contra de las marcas propias. |
+| Para las marcas propias | En contra (punto rojo): una marca propia que baja o un competidor que sube. A favor (punto verde): lo contrario. No es una cifra: lo que gana un competidor puede salir de cualquier otra marca. |
 
 Los cambios se calculan con las participaciones redondeadas a 1 decimal, así que un cambio es la resta de las cifras que se muestran.
 
@@ -65,7 +65,7 @@ Una marca sin fila en un mes vendió 0 unidades en ese segmento: su participaci�
 | Pizarra | Muestra |
 | --- | --- |
 | Resumen | Unidades del mes y del año, participación de las marcas propias en el mes y en el año, unidades por segmento y la tabla de las marcas propias del último mes, de la mayor caída a la mayor subida. |
-| Participación por segmento | Participación de las 15 marcas que más venden en cada segmento, el ranking de cada segmento y las marcas que cambian más de 1 punto, con su efecto para las marcas propias. |
+| Participación por segmento | Participación de las 15 marcas que más venden en cada segmento, el ranking de cada segmento y las marcas que cambian más de 1 punto, con un punto rojo si van en contra de las marcas propias y verde si van a favor. |
 | Tendencia por marca | Participación mes a mes de las 4 marcas que más venden en el año y de las marcas propias sumadas, en el total y en cada segmento. |
 | Modelos más vendidos | Ranking de modelos del último mes por segmento, con las unidades del mes anterior. |
 

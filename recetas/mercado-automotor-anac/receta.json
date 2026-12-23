@@ -201,10 +201,10 @@
       "title": "Competidor gana 2 puntos o más en un segmento",
       "says": "En el último mes del archivo, una marca de la competencia vende 200 unidades o más en un segmento y su participación queda 2 puntos o más sobre su promedio de los 3 meses anteriores. La fila OTROS no cuenta.",
       "severity": "aviso",
-      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, unidades, replace(printf('%.1f', round(participacion, 1)), '.', ',') as participacion, replace(printf('%.1f', round(promedio_3m, 1)), '.', ',') as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio, replace(printf('%+.1f', -cambio_3m), '.', ',') as efecto from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m >= 2 and unidades >= 200 order by cambio_3m desc",
+      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, unidades, replace(printf('%.1f', round(participacion, 1)), '.', ',') as participacion, replace(printf('%.1f', round(promedio_3m, 1)), '.', ',') as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m >= 2 and unidades >= 200 order by cambio_3m desc",
       "key": ["segmento", "marca"],
       "message": "{marca} vende {unidades} unidades y tiene {participacion} % de {segmento} en {informe}: {cambio} puntos frente a su promedio de 3 meses ({promedio_3m} %).",
-      "labels": {"segmento": "Segmento", "marca": "Marca", "informe": "Mes del informe", "unidades": "Unidades", "participacion": "Participación (%)", "promedio_3m": "Promedio 3 meses (%)", "cambio": "Cambio (puntos)", "efecto": "Efecto para las marcas propias (puntos)"}
+      "labels": {"segmento": "Segmento", "marca": "Marca", "informe": "Mes del informe", "unidades": "Unidades", "participacion": "Participación (%)", "promedio_3m": "Promedio 3 meses (%)", "cambio": "Cambio (puntos)"}
     }
   ]
 }
