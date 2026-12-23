@@ -180,6 +180,17 @@ fn analysis_boards_take_the_parameters() {
 }
 
 #[test]
+fn a_rule_bound_filled_from_a_parameter_is_a_number() {
+    let tpl = template::BoardTemplate { title: "t".into(), ops: vec![json!({ "rules": [{ "min": null, "max": "-{{umbral}}", "state": "critico" }], "label": "-{{umbral}}" })] };
+    let mut v = std::collections::BTreeMap::new();
+    v.insert("umbral".to_string(), (crate::manifest::ParameterType::Number, "2".to_string()));
+    let filled = template::fill(&tpl, &crate::params::Values(v));
+    assert_eq!(filled.ops[0]["rules"][0]["max"], json!(-2.0));
+    assert_eq!(filled.ops[0]["rules"][0]["min"], json!(null));
+    assert_eq!(filled.ops[0]["label"], json!("-2"));
+}
+
+#[test]
 fn the_controls_board_reads_each_control_on_proyecto() {
     let board = fixture().controls_board().unwrap();
     assert_eq!(board.title, "Controles · Pedidos, facturas y metas por región");

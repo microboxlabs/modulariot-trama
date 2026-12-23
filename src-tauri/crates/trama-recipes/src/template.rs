@@ -369,13 +369,24 @@ impl Ops<'_, '_, '_> {
 }
 
 /// The template with each `{{name}}` replaced: SQL quoting in query statements, the text as given elsewhere.
+/// Fills the parameters of a board. The bounds of a colour rule (`min`, `max`) written as
+/// "-{{umbral}}" become numbers once filled.
 pub(crate) fn fill(tpl: &BoardTemplate, values: &Values) -> BoardTemplate {
     fn walk(v: &Value, values: &Values, quote: Quote) -> Value {
         match v {
             Value::String(s) => Value::String(params::substitute(s, values, quote)),
             Value::Array(items) => Value::Array(items.iter().map(|x| walk(x, values, quote)).collect()),
             Value::Object(o) => Value::Object(
-                o.iter().map(|(k, x)| (k.clone(), walk(x, values, if k == "statement" { Quote::Sql } else { quote }))).collect(),
+                o.iter()
+                    .map(|(k, x)| {
+                        let filled = walk(x, values, if k == "statement" { Quote::Sql } else { quote });
+                        let number = match (k.as_str(), &filled) {
+                            ("min" | "max", Value::String(s)) => s.trim().parse::<f64>().ok().and_then(serde_json::Number::from_f64),
+                            _ => None,
+                        };
+                        (k.clone(), number.map(Value::Number).unwrap_or(filled))
+                    })
+                    .collect(),
             ),
             other => other.clone(),
         }
