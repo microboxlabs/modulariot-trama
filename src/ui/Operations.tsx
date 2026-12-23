@@ -101,6 +101,9 @@ export function Operations({ connection, onRun }: { connection: Connection; onRu
   if (!kind) {
     return <p className="conn-hint conn-ops">Las conexiones {typeOf(connection.type).label} todavía no admiten operaciones.</p>;
   }
+  if (typeOf(connection.type).preparationOnly) {
+    return <p className="conn-hint conn-ops">Las conexiones {typeOf(connection.type).label} se leen solo con las consultas de una preparación de datos; no guardan operaciones.</p>;
+  }
 
   const done = () => {
     setEditing(null);

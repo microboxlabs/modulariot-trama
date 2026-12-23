@@ -231,7 +231,7 @@ fn with_style(mut schema: Value) -> Value {
 
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
-    let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters." });
+    let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters. SAP_ODATA: <service>/<entity set>?<options>, read only by data preparation." });
     let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"; a whole segment {name} takes that parameter." });
     let rows = json!({ "type": ["string", "null"], "description": "HTTP_GET: dot path to the rows in the answer, such as \"data\"; null clears it." });
     let paging = json!({ "type": ["object", "null"], "description": "HTTP_GET on modulariot: read every page in one run. page and size are two query parameter names the query does not declare; Trama asks pages first, first+1, … until one has fewer than pageSize rows (at most 10 pages and 5,000 rows). null clears it.", "properties": { "page": { "type": "string" }, "size": { "type": "string" }, "pageSize": { "type": "integer", "minimum": 1, "maximum": 5000 }, "first": { "enum": [0, 1], "description": "First page number. Default 0." } }, "required": ["page", "size", "pageSize"], "additionalProperties": false });
@@ -365,7 +365,7 @@ fn op_schema() -> Value {
                     "op": { "const": "add_query" },
                     "ref": { "type": "string", "description": "Optional name, usable as queryId by later operations in this patch." },
                     "connectionId": { "type": "string", "description": "From connection_list." },
-                    "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind; must match it." },
+                    "kind": { "enum": ["SQL", "HTTP_GET", "ODATA"], "description": "Default: the connection type's query kind; must match it." },
                     "statement": statement,
                     "path": path,
                     "rows": rows,
@@ -527,7 +527,7 @@ pub fn all() -> Vec<Tool> {
         ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
         tool(
             "live_node_read",
-            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open. On the open board, a query that has not run yet runs once and the call waits up to 15 s for its rows.",
+            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir, al_preparar), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open. On the open board, a query that has not run yet runs once and the call waits up to 15 s for its rows.",
             json!({
                 "type": "object",
                 "properties": {
@@ -683,7 +683,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "connection_types",
-            "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested and its operation kind (HTTP_GET or SQL). Also lists credential kinds and their fields, secret fields marked.",
+            "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested, its operation kind (HTTP_GET, SQL or ODATA) and preparationOnly (rows read only by data preparation). Also lists credential kinds and their fields, secret fields marked.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             true,
         ),

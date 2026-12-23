@@ -1,9 +1,11 @@
-import { isQueryNode, MAX_TIMEOUT_S, ORGANIZATION_SCOPED, queryKey, timeoutOf, type BoardDoc, type BoardQuery } from "../board/document";
+import { isQueryNode, MAX_TIMEOUT_S, ORGANIZATION_SCOPED, queryKey, takesStatement, timeoutOf, type BoardDoc, type BoardQuery } from "../board/document";
 import { isDefined } from "../board/query";
+import { typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
 import type { Reading, Row } from "./data";
 
-export type LiveStatus = "cargando" | "vivo" | "atrasado" | "sin_conexion" | "error" | "falta_credencial" | "falta_conexion" | "sin_definir";
+/** `al_preparar`: the connection is read only by data preparation, so the query never runs live. */
+export type LiveStatus = "cargando" | "vivo" | "atrasado" | "sin_conexion" | "error" | "falta_credencial" | "falta_conexion" | "sin_definir" | "al_preparar";
 
 export interface LiveFailure {
   at: string;
@@ -157,11 +159,15 @@ export const STATUS_LABEL: Record<LiveStatus, string> = {
   falta_credencial: "Falta la credencial",
   falta_conexion: "Falta la conexión",
   sin_definir: "Sin definir",
+  al_preparar: "Se lee al preparar los datos",
 };
+
+/** Statuses of a query that does not run here, which are neither a problem nor live. */
+export const isIdle = (s: LiveStatus) => s === "sin_definir" || s === "al_preparar";
 
 /** One line for a whole board: paused, failing, late, loading or live; null without queries. */
 export function boardStatus(queries: readonly { status: LiveStatus; paused: boolean }[]): { label: string; tone: "ok" | "bad" | "idle" } | null {
-  const running = queries.filter((q) => !q.paused && q.status !== "sin_definir");
+  const running = queries.filter((q) => !q.paused && !isIdle(q.status));
   if (!queries.length) return null;
   if (!running.length) return { label: queries.some((q) => q.paused) ? "En pausa" : "Sin definir", tone: "idle" };
   const failing = running.filter((q) => q.status !== "vivo" && q.status !== "atrasado" && q.status !== "cargando").length;
@@ -175,7 +181,7 @@ const SYNC_MS = 150;
 
 /** Keeps the runtime watching the open board's queries and holds their latest state. */
 const textOf = (q: BoardQuery) =>
-  q.kind === "SQL" ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) };
+  takesStatement(q.kind) ? { statement: q.statement } : { path: q.path, ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) };
 
 function lookupQuery(q: BoardQuery): NonNullable<LookupRequest["query"]> {
   return { connectionId: q.connectionId, kind: q.kind, ...textOf(q), parameters: q.parameters, ...(q.title ? { title: q.title } : {}), timeoutSeconds: timeoutOf(q) };
@@ -290,6 +296,7 @@ export class LiveClient {
     const idle = (status: LiveStatus): QueryState => ({ key, status, paused: !!q.paused, everySeconds: q.refresh.everySeconds, timeoutSeconds: timeoutOf(q), origin: "none" });
     if (!isDefined(q)) return idle("sin_definir");
     if (this.known && !this.known.some((c) => c.id === q.connectionId)) return idle("falta_conexion");
+    if (this.preparationOnly(q.connectionId)) return idle("al_preparar");
     const s = this.states.get(key);
     return s && { ...s, paused: !!q.paused };
   }
@@ -410,7 +417,13 @@ export class LiveClient {
     this.changed();
   }
 
-  /** Defined queries of query nodes on a connection of this computer. */
+  /** The connection's type is read only by data preparation. */
+  private preparationOnly(connectionId: string): boolean {
+    const type = this.known?.find((c) => c.id === connectionId)?.type;
+    return !!type && !!typeOf(type).preparationOnly;
+  }
+
+  /** Defined queries of query nodes on a connection of this computer that runs them live. */
   private wanted(): Map<string, WatchedQuery> {
     const doc = this.doc;
     const known = this.known;
@@ -434,7 +447,7 @@ export class LiveClient {
     const out = new Map<string, WatchedQuery>();
     for (const n of Object.values(doc.nodes)) {
       const q = isQueryNode(n) ? doc.queries[n.queryId] : undefined;
-      if (!isDefined(q) || !known.some((c) => c.id === q.connectionId)) continue;
+      if (!isDefined(q) || !known.some((c) => c.id === q.connectionId) || this.preparationOnly(q.connectionId)) continue;
       const key = this.keyOf(q);
       const old = out.get(key);
       out.set(key, {

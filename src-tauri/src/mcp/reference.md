@@ -310,7 +310,7 @@ Steps:
 3. `live_node_read` on the query node or a live node: the query, a one-line `summary` of what the view shows (top items, totals, states), `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
 4. `board_snapshot` with the view's rectangle as `region` to see what it draws: order, colours, labels.
 
-States: `cargando` (the first run has not ended; on the open board `live_node_read` and `board_snapshot` start it and wait up to 15 s, so call again when it is still `cargando`), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
+States: `cargando` (the first run has not ended; on the open board `live_node_read` and `board_snapshot` start it and wait up to 15 s, so call again when it is still `cargando`), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text), `al_preparar` (the connection is read only by data preparation, such as SAP: the query never runs on the board; its rows reach the board through the tables the preparation publishes).
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value. `paging` (`modulariot` only) reads every page of a paged answer in one run; see the ModularIoT reference.
 
@@ -493,7 +493,7 @@ To wait for a run, call `prep_status` every few seconds until `run.id` is the `r
 | `timeout`, `cancelled` | A statement, query or program ran 30 minutes, or the run was cancelled. | Narrow the work, or ask the person. |
 | `no_prep` | The board has no sources, steps or tables. | Use the board that holds them. |
 | `unsupported` | Data preparation needs the desktop app. | Tell the person. |
-| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL connection, or ask the person for an export file. |
+| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL or SAP connection, or ask the person for an export file. |
 | `project_source` | A query on `proyecto` feeds a source. | Build on the source or step behind that table, on the board that publishes it. |
 | `query` | The database refused the statement, or a column type cannot be exported. | Fix the statement; cast binary columns. |
 | `connection` | The database cannot be reached, or its settings are wrong. | `connection_test`, then tell the person. |
@@ -604,6 +604,7 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert`, pool fields | `SQL` |
 | `SQLITE` | a file the person picks | `SQL` |
 | `BIGQUERY` | `target`: `project.dataset`, or `dataset` when the service account names the project; `settings`: `maxBytesBilledGb` | `SQL`; see BigQuery |
+| `SAP_ODATA` | `target`: https URL of the OData root, such as `https://host/sap/opu/odata/sap/`; `settings`: `sapClient`, `services` (comma-separated, such as `API_SALES_ORDER_SRV`), `pageSize` | `ODATA`, only in data preparation; see SAP |
 | `MAPBOX` | nothing; one per computer, holds the public map token | none: it gives `map` views their `basemap` tiles |
 
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
@@ -638,6 +639,19 @@ SQL runs inside a read-only transaction (SQLite: a read-only file); the database
 | Values | INT64 as a number, or text beyond ±2^53; FLOAT64 and BOOL as such; NUMERIC, BIGNUMERIC, DATE, DATETIME, TIME, STRING, JSON and GEOGRAPHY as text; TIMESTAMP as ISO-8601 UTC text. An ARRAY of scalars is a list; a STRUCT becomes `column.field` columns; anything deeper is JSON text. BYTES is refused: cast it, for example `TO_BASE64(col)`. |
 | Schema | `connection_schema` lists the connection's dataset first, then the project's other datasets the credential can list, each as a schema with its tables, views and column types. |
 | Errors | `detail` holds BigQuery's message with `[line:column]`; `position` points at it. Quota and rate limits answer `busy`. |
+
+### SAP
+
+SAP is read only by the fixed queries of a data preparation or a recipe: a `source` node fed by an `ODATA` query node, run by `prep_run`. `query_run`, `operation_run` and `operation_save` on SAP answer `not_supported` with `engineCode` `sap_preparation_only`; read the tables the preparation publishes instead. `connection_test` and `connection_schema` work.
+
+| Rule | Value |
+| --- | --- |
+| Statement | `<service>/<entity set>?<options>`, such as `API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,SoldToParty,TotalNetAmount&$filter=SalesOrganization eq 'CL10'`. No parameters: write values in the statement. |
+| Options | `$select`, `$filter`, `$orderby`, `$top`, `$skip`, `$expand`, `$search`, `$apply`, `$count`, `$inlinecount`. Not `$format` or `sap-client`: the connection sets them. Select only the columns you need. |
+| Paging | Trama reads every page, `pageSize` rows per request (default 1000), in key order unless the statement has `$orderby`. |
+| Types | From the service's `$metadata`: integers, decimals as numbers, booleans, dates, datetimes in UTC, times as `12:30:00`, everything else text. |
+| Schema | `connection_schema` lists one schema per service in `services`, with its entity sets and their properties. Without `services` it answers `not_supported`. |
+| Errors | `detail` holds SAP's message, `engineCode` its error code. |
 
 No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 

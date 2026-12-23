@@ -1,6 +1,7 @@
 //! Query sources: the board query that feeds a source, exported through the local
 //! dashboard store with the connection's credentials, pool, read-only transaction and
-//! audit record. ModularIoT (HTTP) and project queries cannot feed a source.
+//! audit record. SQL and SAP connections feed sources; ModularIoT, PostgREST (HTTP) and
+//! project queries cannot.
 
 use crate::dashboard::client::{Actor, DashboardClient};
 use dashboard_core::export::{ColumnKind, ExportLimits};
@@ -13,6 +14,10 @@ use trama_board::live::{Parameter, Query};
 use trama_prep::{Cancel, ColumnType, Error, Export, ExportFuture, QuerySource, RecipeQuery};
 
 const ACTOR: &str = "Preparación de datos";
+
+/// Query kinds whose rows `export_query` streams to a file.
+const EXPORT_KINDS: &[&str] = &["SQL", "ODATA"];
+const EXPORTING: &str = "SQL and SAP";
 
 type Client = Box<dyn Fn() -> Result<DashboardClient, String> + Send + Sync>;
 
@@ -71,18 +76,19 @@ impl Queries {
     async fn run(&self, query: &RecipeQuery, target: &Path, max_rows: u64) -> Result<Export, Error> {
         let id = query.connection_id.as_str();
         if id == PLATFORM_ID {
-            return Err(Error::new("http_source", "A ModularIoT query cannot feed a source: its rows come over HTTP, and only SQL connections export rows"));
+            return Err(Error::new("http_source", format!("A ModularIoT query cannot feed a source: its rows come over HTTP, and only {EXPORTING} connections export rows")));
         }
         if id == PROJECT_ID {
             return Err(Error::new("project_source", "A query on Datos del proyecto cannot feed a source: the project's tables are already prepared data"));
         }
         let client = (self.client)().map_err(|e| Error::new("io", e))?;
         let ds = client.datasource(id).map_err(|e| coded(e, id))?.ok_or_else(|| Error::new("not_found", format!("Connection {id} does not exist on this computer")))?;
-        if ds.kind.spec().operation != Some("SQL") {
-            return Err(Error::new("http_source", format!("A query on {} cannot feed a source: its rows come over HTTP, and only SQL connections export rows", ds.name)));
-        }
+        let kind = match ds.kind.spec().operation {
+            Some(k) if EXPORT_KINDS.contains(&k) => k,
+            _ => return Err(Error::new("http_source", format!("A query on {} cannot feed a source: its rows come over HTTP, and only {EXPORTING} connections export rows", ds.name))),
+        };
         let parameters: Vec<Parameter> = serde_json::from_value(Value::Array(query.parameters.clone())).map_err(|e| Error::new("bad_recipe", format!("The parameters of the query are not valid: {e}")))?;
-        let board = Query { connection_id: id.into(), kind: "SQL".into(), statement: Some(query.text.clone()), path: None, rows: None, paging: None, parameters, title: None, scope: None };
+        let board = Query { connection_id: id.into(), kind: kind.into(), statement: Some(query.text.clone()), path: None, rows: None, paging: None, parameters, title: None, scope: None };
         let (body, values) = board.body();
         let limits = ExportLimits { max_rows: max_rows.min(self.max_rows), timeout: trama_prep::source::QUERY_TIMEOUT };
         let done = client.export_query(id, &body, &values, target, limits, &Actor::agent(ACTOR, None)).await.map_err(|e| coded(e, id))?;
@@ -95,5 +101,42 @@ impl Queries {
 impl QuerySource for Queries {
     fn export<'a>(&'a self, query: &'a RecipeQuery, target: &'a Path, max_rows: u64, _: &'a Cancel) -> ExportFuture<'a> {
         Box::pin(self.run(query, target, max_rows))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Queries;
+    use crate::dashboard::client::Actor;
+    use crate::dashboard::connections::{self, CredentialChange, SaveInput};
+    use serde_json::json;
+    use trama_prep::{Cancel, ColumnType, QuerySource, RecipeQuery};
+
+    /// Against the SAP simulator of `mocks/run.sh`; runs only with TRAMA_TEST_MOCKS=1.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sap_query_feeds_a_source() {
+        if std::env::var("TRAMA_TEST_MOCKS").as_deref() != Ok("1") {
+            eprintln!("skipped: start mocks/run.sh and set TRAMA_TEST_MOCKS=1");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let d = crate::live::tests::store(dir.path());
+        let credential = CredentialChange::Set { value: json!({ "kind": "BASIC", "username": "TRAMA_DEMO", "password": "demo-secret" }), name: None };
+        let input = SaveInput {
+            id: None,
+            name: "S/4HANA".into(),
+            kind: "SAP_ODATA".into(),
+            description: None,
+            is_active: true,
+            target: Some("http://127.0.0.1:18082/sap/opu/odata/sap/".into()),
+            settings: json!({ "sapClient": "100" }).as_object().cloned(),
+            credential,
+        };
+        let id = connections::save(&d.client("local").unwrap(), &d.local.guard(), input, &Actor::person()).unwrap().datasource.id;
+        let q = Queries::new(move || d.client("local"));
+        let query = RecipeQuery { connection_id: id, text: "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,TotalNetAmount&$top=1500".into(), parameters: vec![] };
+        let done = q.export(&query, &dir.path().join("pedidos.ndjson"), 10_000, &Cancel::default()).await.unwrap();
+        assert_eq!((done.rows, done.cut), (1500, false));
+        assert_eq!(done.columns, [("SalesOrder".to_string(), ColumnType::Text), ("TotalNetAmount".to_string(), ColumnType::Number)]);
     }
 }

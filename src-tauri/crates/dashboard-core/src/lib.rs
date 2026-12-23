@@ -6,6 +6,8 @@
 pub mod audit;
 mod bigquery;
 mod cipher;
+#[cfg(test)]
+mod fake_http;
 pub mod credentials;
 pub mod datasources;
 mod error;
@@ -19,7 +21,9 @@ pub mod platform;
 mod pool;
 pub mod project;
 pub mod registry;
+mod rest;
 mod run;
+mod sap;
 pub mod schema;
 mod sql;
 mod store;

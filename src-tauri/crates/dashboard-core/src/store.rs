@@ -29,6 +29,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
+mod apps;
+
 pub const MIN_KEY_LENGTH: usize = 32;
 pub const SCHEMA_VERSION: i64 = 1;
 
@@ -87,6 +89,7 @@ pub struct Store {
     pools: Pools,
     policy: Option<AddressPolicy>,
     bigquery: BigQuery,
+    apps: apps::Caches,
 }
 
 pub const SCHEMA_TTL: Duration = Duration::from_secs(600);
@@ -141,6 +144,8 @@ fn reachable_after(e: &Error) -> Option<bool> {
 
 /// Runs per connection when it has no pool setting.
 pub const DEFAULT_CONCURRENCY: usize = registry::POOL_MAX.1 as usize;
+/// Runs at once on one SAP, Salesforce or Odoo connection.
+const APP_CONCURRENCY: usize = 4;
 
 fn migrate(db: &mut Connection, cipher: &Cipher) -> Result<()> {
     let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -216,6 +221,7 @@ impl Store {
             pools: Pools::default(),
             policy: None,
             bigquery: BigQuery::default(),
+            apps: apps::Caches::default(),
         })
     }
 
@@ -243,7 +249,7 @@ impl Store {
         let mut hosts = Vec::new();
         match ds.kind {
             DataSourceKind::Sqlite => return Err(Error::new(ErrorKind::Unsupported, "SQLite files cannot be opened here").at(Stage::Config)),
-            DataSourceKind::Postgrest => hosts.extend(url_host(&ds.target)),
+            kind if kind == DataSourceKind::Postgrest || kind.is_app() => hosts.extend(url_host(&ds.target)),
             _ => {
                 if let Some(ep) = ds.endpoint() {
                     if ep.ca_cert.is_some() {
@@ -612,6 +618,12 @@ impl Store {
                 };
                 self.run_bigquery(tenant, ds, cred, op, parameters, limits).await
             }
+            kind if kind.is_app() => {
+                let Some((op, _)) = op else {
+                    return Err(Error::invalid("A check of this connection goes through test_app"));
+                };
+                self.run_app(tenant, ds, cred, op, limits).await
+            }
             DataSourceKind::Sqlite => {
                 let path = ds.sqlite_path().ok_or_else(|| Error::invalid("The connection has no file path").at(Stage::Config))?;
                 let st = match op {
@@ -700,6 +712,7 @@ impl Store {
         match self.get_datasource(tenant, id) {
             Ok(Some(ds)) if ds.pooled() => ds.pool_settings().max as usize,
             Ok(Some(ds)) if ds.kind == DataSourceKind::Bigquery => bigquery::CONCURRENCY,
+            Ok(Some(ds)) if ds.kind.is_app() => APP_CONCURRENCY,
             _ => DEFAULT_CONCURRENCY,
         }
     }
@@ -774,6 +787,9 @@ impl Store {
         let limits = RunLimits { timeout: self.test_timeout, ..RunLimits::default() };
         if let Err(e) = self.check_reach(ds, cred, limits.timeout).await {
             return ConnectionTest::failed(&e);
+        }
+        if ds.kind.is_app() {
+            return self.test_app(tenant, ds, cred, draft).await;
         }
         if ds.kind == DataSourceKind::Mapbox {
             if let Some(Err(e)) = cred.map(|(_, input)| crate::mapbox::check(input)) {
@@ -935,6 +951,9 @@ impl Store {
         }
         let input = operations::parse_input(body)?;
         let ds = self.datasource_or_404(tenant, datasource_id)?;
+        if ds.kind.spec().preparation_only {
+            return Err(crate::sap::preparation_only());
+        }
         Self::operation_fits(&ds, input.kind)?;
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -992,6 +1011,9 @@ impl Store {
         let ds = self.datasource_or_404(tenant, datasource_id)?;
         if ds.kind.spec().operation.is_none() {
             return Err(Error::new(ErrorKind::Unsupported, format!("Running {} operations is not supported here yet", ds.kind.spec().label)));
+        }
+        if ds.kind.spec().preparation_only {
+            return Err(crate::sap::preparation_only());
         }
         let op = load()?;
         let cred_ref = ds.credential_ref.clone();
@@ -1058,7 +1080,7 @@ impl Store {
             }
         }
         let ds = self.datasource_or_404(tenant, id)?;
-        if ds.kind.spec().operation != Some("SQL") {
+        if ds.kind.spec().operation != Some("SQL") && !ds.kind.is_app() {
             return Err(Error::new(ErrorKind::Unsupported, format!("{} connections have no SQL schema", ds.kind.spec().label)));
         }
         let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
@@ -1067,6 +1089,9 @@ impl Store {
         let result = async {
             if !ds.is_active {
                 return Err(Error::new(ErrorKind::Inactive, "The connection is not active"));
+            }
+            if ds.kind.is_app() {
+                return Ok(Arc::new(self.app_schema(tenant, &ds, caps).await?));
             }
             self.check_reach(&ds, None, schema::SCHEMA_TIMEOUT).await?;
             let catalog = self.read_catalog(tenant, &ds, schema::rows_wanted(caps)).await?;
@@ -1087,8 +1112,8 @@ impl Store {
     pub async fn export_query(&self, tenant: &str, datasource_id: &str, query: &Value, parameters: &Value, target: &Path, limits: ExportLimits, actor: &Actor) -> Result<Exported> {
         let _permit = self.running.try_acquire().map_err(|_| Error::new(ErrorKind::Busy, "Too many operations are running; retry in a moment"))?;
         let ds = self.datasource_or_404(tenant, datasource_id)?;
-        if ds.kind.spec().operation != Some("SQL") {
-            return Err(Error::new(ErrorKind::Unsupported, format!("{} connections cannot export rows; only SQL connections can", ds.kind.spec().label)));
+        if ds.kind.spec().operation != Some("SQL") && !ds.kind.is_app() {
+            return Err(Error::new(ErrorKind::Unsupported, format!("{} connections cannot export rows; only SQL, SAP, Salesforce and Odoo connections can", ds.kind.spec().label)));
         }
         let op = operations::parse_query(query)?;
         let cred_ref = ds.credential_ref.clone();
@@ -1114,6 +1139,7 @@ impl Store {
                     out = written;
                     (columns, cut)
                 }
+                kind if kind.is_app() => self.export_app(tenant, &ds, cred.as_ref(), &op, &mut out, limits.timeout).await?,
                 kind => {
                     let engine = Self::engine(kind).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", kind.spec().label)))?;
                     let ep = ds.endpoint().ok_or_else(|| Error::invalid("The connection has no host").at(Stage::Config))?;

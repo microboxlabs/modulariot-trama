@@ -7,7 +7,10 @@ export interface Rect {
 
 export type ParameterValue = string | number | boolean;
 export type ParameterType = "string" | "number" | "boolean";
-export type QueryKind = "SQL" | "HTTP_GET";
+export type QueryKind = "SQL" | "HTTP_GET" | "ODATA" | "SOQL" | "ODOO";
+
+/** Every kind but HTTP_GET keeps its text in `statement`. */
+export const takesStatement = (kind: QueryKind): boolean => kind !== "HTTP_GET";
 
 /** A declared parameter of a query and the value the board binds to it. */
 export interface QueryParameter {
@@ -35,7 +38,7 @@ export const MAX_PAGES = 10;
 export interface BoardQuery {
   connectionId: string;
   kind: QueryKind;
-  /** SQL only. */
+  /** SQL, ODATA, SOQL and ODOO. */
   statement?: string;
   /** HTTP_GET only, relative to the connection URL. */
   path?: string;
@@ -75,7 +78,7 @@ export const isLive = (n: BoardNode | undefined): n is LiveNode => !!n && n.kind
 export const isQueryNode = (n: BoardNode | undefined): n is QueryNode => !!n && n.kind === "query" && typeof n.queryId === "string";
 
 /** The statement or path. */
-export const queryText = (q: Pick<BoardQuery, "kind" | "statement" | "path">): string => (q.kind === "SQL" ? q.statement : q.path) ?? "";
+export const queryText = (q: Pick<BoardQuery, "kind" | "statement" | "path">): string => (takesStatement(q.kind) ? q.statement : q.path) ?? "";
 
 /** The connection whose queries read the active ModularIoT organisation; their keys name it. */
 export const ORGANIZATION_SCOPED = "modulariot";

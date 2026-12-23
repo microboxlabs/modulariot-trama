@@ -87,7 +87,7 @@ export function syncEntry(prev: LiveEntry | undefined, n: LiveNode, reading: Rea
 /** The palette of a view: its own, else the board's, else the project's. */
 export const viewPalette = (doc: BoardDoc, n: BoardNode): Palette => paletteOf(n.spec.palette as string | undefined, doc.palette);
 
-const SEVERITY: Record<LiveStatus, number> = { vivo: 0, cargando: 1, sin_definir: 1, sin_conexion: 2, atrasado: 3, falta_conexion: 4, falta_credencial: 4, error: 4 };
+const SEVERITY: Record<LiveStatus, number> = { vivo: 0, cargando: 1, sin_definir: 1, al_preparar: 1, sin_conexion: 2, atrasado: 3, falta_conexion: 4, falta_credencial: 4, error: 4 };
 
 /** The worse of two states, for a node whose dot speaks for several inputs. */
 export const worstStatus = (a: LiveStatus, b: LiveStatus): LiveStatus => (SEVERITY[b] > SEVERITY[a] ? b : a);
@@ -137,6 +137,7 @@ export function waitingLines(status: LiveStatus, state: QueryState | undefined, 
   if (status === "falta_credencial") return ["Falta la credencial de la conexión"];
   if (status === "falta_conexion") return ["Falta la conexión en este equipo"];
   if (status === "sin_definir") return ["La consulta está sin definir"];
+  if (status === "al_preparar") return ["Se lee al preparar los datos", "Las tablas que publica la preparación tienen sus filas"];
   const lines: [string, string?] = state?.error ? failureLines(state.error, state.timeoutSeconds) : [STATUS_LABEL[status]];
   return run ? [lines[0], run] : lines;
 }

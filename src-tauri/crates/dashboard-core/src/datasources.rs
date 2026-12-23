@@ -16,18 +16,25 @@ pub enum DataSourceKind {
     Mariadb,
     Sqlite,
     Bigquery,
+    #[serde(rename = "SAP_ODATA")]
+    SapOdata,
+    Salesforce,
+    Odoo,
     Mapbox,
     Modulariot,
     Project,
 }
 
-const KINDS: [DataSourceKind; 9] = [
+const KINDS: [DataSourceKind; 12] = [
     DataSourceKind::Postgrest,
     DataSourceKind::Postgresql,
     DataSourceKind::Mysql,
     DataSourceKind::Mariadb,
     DataSourceKind::Sqlite,
     DataSourceKind::Bigquery,
+    DataSourceKind::SapOdata,
+    DataSourceKind::Salesforce,
+    DataSourceKind::Odoo,
     DataSourceKind::Mapbox,
     DataSourceKind::Modulariot,
     DataSourceKind::Project,
@@ -42,6 +49,9 @@ impl DataSourceKind {
             DataSourceKind::Mariadb => "MARIADB",
             DataSourceKind::Sqlite => "SQLITE",
             DataSourceKind::Bigquery => "BIGQUERY",
+            DataSourceKind::SapOdata => "SAP_ODATA",
+            DataSourceKind::Salesforce => "SALESFORCE",
+            DataSourceKind::Odoo => "ODOO",
             DataSourceKind::Mapbox => "MAPBOX",
             DataSourceKind::Modulariot => "MODULARIOT",
             DataSourceKind::Project => "PROJECT",
@@ -58,6 +68,11 @@ impl DataSourceKind {
 
     pub fn is_sql(self) -> bool {
         matches!(self, DataSourceKind::Postgresql | DataSourceKind::Mysql | DataSourceKind::Mariadb | DataSourceKind::Sqlite)
+    }
+
+    /// SAP, Salesforce and Odoo: an HTTP API read with the type's own statement language.
+    pub fn is_app(self) -> bool {
+        matches!(self, DataSourceKind::SapOdata | DataSourceKind::Salesforce | DataSourceKind::Odoo)
     }
 }
 
@@ -194,6 +209,42 @@ impl DataSource {
     pub fn sqlite_path(&self) -> Option<&str> {
         self.settings.as_ref()?.get("path")?.as_str()
     }
+
+    /// A text setting, trimmed; `None` when absent or empty.
+    pub fn setting(&self, key: &str) -> Option<&str> {
+        self.settings.as_ref()?.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// The SAP page size, the default for connections saved before it existed.
+    pub fn page_size(&self) -> u32 {
+        let (key, default, min, max) = registry::SAP_PAGE_SIZE;
+        self.settings.as_ref().and_then(|s| s.get(key)).and_then(Value::as_u64).map_or(default, |n| n.clamp(u64::from(min), u64::from(max)) as u32)
+    }
+
+    /// The names of a list setting.
+    pub fn list(&self, key: &str) -> Vec<String> {
+        self.setting(key).map(list_items).unwrap_or_default()
+    }
+}
+
+/// The items of a list setting: separated by commas, trimmed, empty ones left out.
+pub fn list_items(raw: &str) -> Vec<String> {
+    raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
+const MAX_LIST_ITEMS: usize = 50;
+
+fn list_ok(raw: &str) -> bool {
+    let items = list_items(raw);
+    raw.len() <= 4096
+        && !items.is_empty()
+        && items.len() <= MAX_LIST_ITEMS
+        && items.iter().all(|i| i.len() <= 256 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.;=/".contains(&b)) && !i.split('/').any(|seg| seg.is_empty() || seg == "." || seg == ".."))
+}
+
+/// `62.0`: digits, a dot, digits.
+fn api_version_ok(v: &str) -> bool {
+    v.split_once('.').is_some_and(|(a, b)| !a.is_empty() && a.len() <= 3 && !b.is_empty() && b.len() <= 2 && a.bytes().chain(b.bytes()).all(|c| c.is_ascii_digit()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -272,6 +323,7 @@ fn parse_fields(kind: DataSourceKind, raw: Option<&Value>) -> Result<Map<String,
             FieldType::Choice => value.as_str().is_some_and(|s| field.choices.contains(&s)),
             FieldType::Path => value.as_str().is_some_and(|s| std::path::Path::new(s).is_absolute() && !s.contains('\0') && s.len() <= 4096),
             FieldType::Integer => value.as_u64().is_some_and(|n| n >= u64::from(field.min.unwrap_or(0)) && n <= u64::from(field.max.unwrap_or(u32::MAX))),
+            FieldType::List => value.as_str().is_some_and(list_ok),
             _ => value.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 128 && !s.contains('\0')),
         };
         if !ok {
@@ -281,6 +333,7 @@ fn parse_fields(kind: DataSourceKind, raw: Option<&Value>) -> Result<Map<String,
                 FieldType::Choice => format!("one of {}", field.choices.join(", ")),
                 FieldType::Path => "an absolute file path".to_string(),
                 FieldType::Integer => format!("a whole number from {} to {}", field.min.unwrap_or(0), field.max.unwrap_or(u32::MAX)),
+                FieldType::List => format!("1 to {MAX_LIST_ITEMS} names separated by commas, each of letters, digits and _ - . ; = /"),
                 _ => "a non-empty string of at most 128 characters".to_string(),
             };
             return Err(Error::invalid(format!("\"{}\" for {} must be {what}", field.key, spec.label)));
@@ -320,6 +373,9 @@ pub fn parse_input(body: &Value) -> Result<DataSourceInput> {
     if kind.spec().builtin {
         return Err(Error::invalid(format!("The {} connection is part of Trama and is not created", kind.spec().label)));
     }
+    if !kind.spec().available {
+        return Err(Error::invalid(format!("{} connections cannot be created yet", kind.spec().label)));
+    }
     let is_active = raw.get("isActive").and_then(Value::as_bool).ok_or_else(|| Error::invalid("\"isActive\" must be a boolean"))?;
     let (target, settings) = match kind {
         DataSourceKind::Postgrest => {
@@ -340,6 +396,21 @@ pub fn parse_input(body: &Value) -> Result<DataSourceInput> {
                 ));
             }
             (target, Some(parse_fields(kind, raw.get("settings"))?))
+        }
+        kind if kind.is_app() => {
+            let target = require_string(raw, "target")?.trim().to_string();
+            let what = format!("A {} connection URL", kind.spec().label);
+            if let Some(problem) = secure_url_problem(&target, &what) {
+                return Err(Error::invalid(problem));
+            }
+            if url::Url::parse(&target).is_ok_and(|u| u.query().is_some()) {
+                return Err(Error::invalid(format!("{what} has a query string; write the base URL without one")));
+            }
+            let settings = parse_fields(kind, raw.get("settings"))?;
+            if kind == DataSourceKind::Salesforce && !settings.get("apiVersion").and_then(Value::as_str).is_some_and(api_version_ok) {
+                return Err(Error::invalid("\"apiVersion\" for Salesforce is a version such as 62.0"));
+            }
+            (target, Some(settings))
         }
         DataSourceKind::Mapbox => {
             if raw.get("settings").is_some_and(|s| !s.is_null()) || raw.get("target").is_some_and(|t| !t.is_null()) {

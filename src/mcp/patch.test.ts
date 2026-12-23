@@ -360,6 +360,23 @@ describe("queries, query nodes and live nodes in a patch", () => {
     expect(next.nodes.n_4.view?.spec).toMatchObject({ limit: 10, rules: [{ min: 8, max: null, state: "critico" }] });
   });
 
+  it("keeps the statement of an ODATA, SOQL or ODOO query, without parameters", () => {
+    const apps = new Map<string, "ODATA" | "SOQL" | "ODOO">([["sap", "ODATA"], ["sf", "SOQL"], ["odoo", "ODOO"]]);
+    const doc = emptyBoard();
+    const node = { op: "add_node", kind: "query", x: 0, y: 0, queryId: "q" };
+    const add = (connectionId: string, text: Record<string, unknown>) => planPatch(doc, [{ op: "add_query", ref: "q", connectionId, ...text }, node], seq(), apps);
+    const statements = { sap: "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder;$top=10", sf: "SELECT Id, Name FROM Account", odoo: '{"model": "sale.order", "fields": ["name"]}' };
+    for (const [id, statement] of Object.entries(statements)) {
+      const r = add(id, { statement: ` ${statement} ` });
+      if ("problems" in r) throw new Error(JSON.stringify(r.problems));
+      expect(r.plan.steps[0]).toMatchObject({ op: "add_query", query: { connectionId: id, kind: apps.get(id), statement } });
+    }
+    const codesOf = (r: ReturnType<typeof add>) => ("problems" in r ? r.problems.map((p) => p.code) : []);
+    expect(codesOf(add("sap", { path: "API_SALES_ORDER_SRV/A_SalesOrder" }))).toEqual(["kind_mismatch", "unknown_query"]);
+    expect(codesOf(add("sf", { statement: "SELECT Id FROM Account", parameters: [{ name: "x", type: "string", value: "1" }] }))).toEqual(["invalid_parameters", "unknown_query"]);
+    expect(codesOf(add("odoo", { statement: " " }))).toEqual(["invalid_statement", "unknown_query"]);
+  });
+
   it("refuses bad connections, kinds, texts, parameters, intervals, specs and fields", () => {
     const doc = emptyBoard();
     const node = { op: "add_node", kind: "query", x: 0, y: 0, queryId: "q" };

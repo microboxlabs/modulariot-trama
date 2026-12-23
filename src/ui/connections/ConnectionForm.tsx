@@ -231,16 +231,17 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
   const main = type.fields.filter((f) => !f.section);
   const pool = type.fields.filter((f) => f.section === "pool");
   const cost = type.fields.filter((f) => f.section === "cost");
+  const paging = type.fields.filter((f) => f.section === "paging");
   const field = (f: TypeField) =>
     f.key === "caCert" && !verifiesCertificate(values.tls) ? null : (
-      <label key={f.key} className={`conn-field f-${f.key}`}>
+      <label key={f.key} className={`conn-field f-${f.key}${f.type === "url" || f.type === "list" ? " f-wide" : ""}`}>
         <span>
           {f.label}
           {!f.required && f.default === undefined ? " (opcional)" : ""}
         </span>
         <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
         {f.key === "tls" && TLS_HINT[values.tls] && <span className="conn-hint">{TLS_HINT[values.tls]}</span>}
-        {f.section && f.hint && <span className="conn-hint">{f.hint}</span>}
+        {(f.section || f.type === "list") && f.hint && <span className="conn-hint">{f.hint}</span>}
       </label>
     );
 
@@ -292,6 +293,13 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
         <details className="conn-advanced">
           <summary>Avanzado · Costo</summary>
           <div className="field-grid">{cost.map(field)}</div>
+        </details>
+      )}
+
+      {paging.length > 0 && (
+        <details className="conn-advanced">
+          <summary>Avanzado · Paginación</summary>
+          <div className="field-grid">{paging.map(field)}</div>
         </details>
       )}
 

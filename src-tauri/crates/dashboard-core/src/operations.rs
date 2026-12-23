@@ -19,6 +19,15 @@ pub enum OperationKind {
     HttpGet,
     #[serde(rename = "SQL")]
     Sql,
+    /// An SAP OData read: `<service>/<EntitySet>?<options>`.
+    #[serde(rename = "ODATA")]
+    Odata,
+    /// A Salesforce SOQL query.
+    #[serde(rename = "SOQL")]
+    Soql,
+    /// An Odoo `search_read` as JSON: model, fields, domain, order.
+    #[serde(rename = "ODOO")]
+    Odoo,
 }
 
 impl OperationKind {
@@ -26,7 +35,15 @@ impl OperationKind {
         match self {
             OperationKind::HttpGet => "HTTP_GET",
             OperationKind::Sql => "SQL",
+            OperationKind::Odata => "ODATA",
+            OperationKind::Soql => "SOQL",
+            OperationKind::Odoo => "ODOO",
         }
+    }
+
+    /// Kinds whose text is `statement`; `HTTP_GET` has `path`.
+    pub fn takes_statement(self) -> bool {
+        self != OperationKind::HttpGet
     }
 }
 
@@ -250,6 +267,7 @@ fn check(mut op: OperationInput) -> Result<OperationInput> {
     match op.kind {
         OperationKind::HttpGet => check_http(&mut op)?,
         OperationKind::Sql => check_sql(&mut op)?,
+        OperationKind::Odata | OperationKind::Soql | OperationKind::Odoo => check_app(&mut op)?,
     }
     let seen = check_parameters(&op.parameters)?;
     if let Some(p) = &op.paging {
@@ -286,6 +304,26 @@ fn check_sql(op: &mut OperationInput) -> Result<()> {
     }
     if op.isolation.tenant_parameter.is_some() {
         return Err(Error::invalid("SQL operations take no tenantParameter; scope the data with the database user's grants"));
+    }
+    op.statement = Some(statement.to_string());
+    Ok(())
+}
+
+/// ODATA, SOQL and ODOO: one statement, no parameters.
+fn check_app(op: &mut OperationInput) -> Result<()> {
+    let kind = op.kind.as_str();
+    if op.rows.is_some() || op.paging.is_some() || op.path.is_some() {
+        return Err(Error::invalid(format!("A {kind} query takes \"statement\" only, not \"path\", \"rows\" or \"paging\"")));
+    }
+    let statement = op.statement.as_deref().map(str::trim).unwrap_or_default();
+    if statement.is_empty() || statement.chars().count() > MAX_STATEMENT || statement.contains('\0') {
+        return Err(Error::invalid(format!("\"statement\" must be one {kind} statement of at most {MAX_STATEMENT} characters")));
+    }
+    if !op.parameters.is_empty() {
+        return Err(Error::invalid(format!("A {kind} query takes no parameters; write the values in the statement")));
+    }
+    if op.isolation.tenant_parameter.is_some() {
+        return Err(Error::invalid(format!("{kind} operations take no tenantParameter; scope the data with the credential")));
     }
     op.statement = Some(statement.to_string());
     Ok(())
