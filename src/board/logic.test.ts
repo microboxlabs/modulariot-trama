@@ -105,6 +105,10 @@ describe("text wrapping", () => {
     expect(wrapText("abcdefghijkl", 50, measure)).toEqual(["abcde", "fghij", "kl"]);
   });
 
+  it("keeps a number and its % sign on one line", () => {
+    expect(wrapText("Meta: 85 %.", 80, measure)).toEqual(["Meta:", "85 %."]);
+  });
+
   it("ellipsizes the last visible line when text overflows", () => {
     const lines = ["primera", "segunda", "tercera"];
     expect(clampLines(lines, 3, 80, measure)).toEqual(lines);
