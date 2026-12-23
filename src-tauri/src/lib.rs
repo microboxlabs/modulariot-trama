@@ -5,6 +5,8 @@ pub mod apps;
 mod attachments;
 mod board_assets;
 mod dashboard;
+#[cfg(debug_assertions)]
+pub mod demo;
 pub mod dictation;
 mod live;
 mod menu;
