@@ -195,8 +195,7 @@ impl Island {
     /// A run whose new findings open at `now`.
     pub async fn run_at(&self, now: DateTime<Utc>) -> Report {
         let started = Instant::now();
-        let at = now.to_rfc3339_opts(SecondsFormat::Secs, true);
-        let mut report = Report { started_at: at.clone(), ..Default::default() };
+        let mut report = Report { started_at: now.to_rfc3339_opts(SecondsFormat::Secs, true), ..Default::default() };
         let state_file = state_path(&self.config.project);
         let mut state = match State::load(&state_file) {
             Ok(s) => s,
@@ -205,6 +204,8 @@ impl Island {
                 return self.finish(report, started);
             }
         };
+        let at = state.next_run(now).to_rfc3339_opts(SecondsFormat::Secs, true);
+        report.started_at = at.clone();
         for (rc, pkg) in &self.recipes {
             let t = Instant::now();
             let mut r = RecipeReport { recipe: rc.id.clone(), ..Default::default() };

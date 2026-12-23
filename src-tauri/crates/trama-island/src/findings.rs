@@ -1,6 +1,7 @@
 //! Findings of the controls and the island state: what is open, since when, and which
 //! events ModularIoT has not received yet.
 
+use chrono::{DateTime, SubsecRound, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -42,11 +43,15 @@ pub struct State {
     pub open: BTreeMap<String, Finding>,
     /// Closed findings whose close event ModularIoT has not accepted yet.
     pub closing: Vec<Closed>,
+    /// Time of the last run; each run takes a later second, so a finding that opens again
+    /// never repeats an `eventKey`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<DateTime<Utc>>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { format: FORMAT, open: BTreeMap::new(), closing: Vec::new() }
+        State { format: FORMAT, open: BTreeMap::new(), closing: Vec::new(), last_run: None }
     }
 }
 
@@ -68,6 +73,17 @@ impl State {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// `now` in whole seconds, one second after the last run when that is not earlier.
+    pub fn next_run(&mut self, now: DateTime<Utc>) -> DateTime<Utc> {
+        let now = now.trunc_subsecs(0);
+        let at = match self.last_run {
+            Some(last) if last >= now => last + chrono::Duration::seconds(1),
+            _ => now,
+        };
+        self.last_run = Some(at);
+        at
     }
 
     pub fn open_count(&self, recipe: &str) -> usize {
@@ -271,6 +287,16 @@ mod tests {
         let keys: std::collections::HashSet<&str> = [&opened[0], &closed[0], &again[0]].iter().map(|e| e.event_key.as_str()).collect();
         assert_eq!(keys.len(), 3);
         assert!(pending(&state, "Bodega").is_empty());
+    }
+
+    #[test]
+    fn each_run_takes_a_later_second() {
+        let mut state = State::default();
+        let t = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        assert_eq!(state.next_run(t("2026-12-23T10:00:00.700Z")), t("2026-12-23T10:00:00Z"));
+        assert_eq!(state.next_run(t("2026-12-23T10:00:00.900Z")), t("2026-12-23T10:00:01Z"));
+        assert_eq!(state.next_run(t("2026-12-23T09:59:00Z")), t("2026-12-23T10:00:02Z"));
+        assert_eq!(state.next_run(t("2026-12-23T10:05:00Z")), t("2026-12-23T10:05:00Z"));
     }
 
     #[test]

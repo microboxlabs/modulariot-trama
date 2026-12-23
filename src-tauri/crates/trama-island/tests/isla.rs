@@ -200,6 +200,15 @@ async fn a_failing_recipe_keeps_its_findings_and_verify_reports_it() {
     assert!(checks.iter().all(|c| c.ok), "the tables of the last good run stay published: {checks:#?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_in_the_same_second_take_later_seconds() {
+    let Some(engine) = duckdb() else { return };
+    let s = setup();
+    let island = Island::new(config(&s, &engine, None), &env).unwrap();
+    let times: Vec<String> = [island.run_at(at(0)).await, island.run_at(at(0)).await].into_iter().map(|r| r.started_at).collect();
+    assert_eq!(times, ["2026-12-23T10:00:00Z", "2026-12-23T10:00:01Z"]);
+}
+
 #[test]
 fn config_errors_name_what_to_fix() {
     let s = setup();

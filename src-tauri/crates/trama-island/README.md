@@ -69,7 +69,7 @@ An event not sent stays pending with the same `eventKey` and is sent on the next
 | Path | Content |
 | --- | --- |
 | `datos/tablas/<table>/` | Published tables, as the desktop app writes them. |
-| `datos/isla/estado.json` | Open findings, when each opened, events not sent yet. |
+| `datos/isla/estado.json` | Open findings and when each opened, events not sent yet, time of the last run. |
 | `datos/isla/ejecuciones.jsonl` | One JSON line per run: start, seconds, status, rows and bytes read per source, rows and bytes per table, controls, open findings, events sent, failed and pending, errors. |
 
 Run one island per project folder, and do not run the same recipe in the desktop app at the same time.
