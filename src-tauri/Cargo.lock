@@ -6878,6 +6878,7 @@ dependencies = [
  "tokio",
  "trama-board",
  "trama-prep",
+ "trama-recipes",
  "trama-server",
  "walkdir",
  "zip",

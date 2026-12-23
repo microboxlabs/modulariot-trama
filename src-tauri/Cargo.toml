@@ -19,6 +19,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 dashboard-core = { path = "crates/dashboard-core" }
 trama-board = { path = "crates/trama-board" }
 trama-prep = { path = "crates/trama-prep" }
+trama-recipes = { path = "crates/trama-recipes" }
 dirs = "7"
 getrandom = "0.3"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }

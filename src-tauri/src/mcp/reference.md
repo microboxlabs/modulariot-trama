@@ -544,6 +544,33 @@ Refer to them by these words, for example "la banda rayada son datos de ejemplo"
 | Step results | Not readable on `proyecto`. To count or aggregate a step's rows, publish a table from it. |
 | Loads kept | The two most recent per source |
 
+## Recipes
+
+A recipe is a ready-made data preparation for a question across business systems, with its analysis boards and controls. The catalog comes with Trama. `discovery_guide` with method `recipes` says when to propose one.
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `recipe_list` | none | `recipes` [`id`, `version`, `title`, `summary`, `questions`, `systems` [`role`, `type`, `label`, `requires`, `notes`], `parameters` [`name`, `type`, `title`, `default`, `help`], `tables` [`name`, `title`, `description`], `boards` (titles), `controls` [`id`, `title`, `says`, `severity`], `readme`]; `installed`, the entries of `recetas.json` [`recipeId`, `version`, `bindings` (role to connection id), `parameters`, `prepBoardId`, `boardIds`, `controlsBoardId`, `installedAt`]. |
+| `recipe_install` | `recipeId`; `connections` {role: connection id} for each role whose type is not `FILE`; `parameters` {name: value} to change | `installed`, as in `recipe_list`, and `runId` of the preparation; or `runId` null and `prepError` when the run did not start. |
+
+`recipe_install`:
+
+1. Checks the parameters (a missing one takes its default) and that each role's connection is on this computer and has the role's type.
+2. Creates the board "Preparación · <title>": per source a folded query node on the bound connection (refresh every hour) feeding a source with origin `query`, then the steps and tables with their edges, left to right. A `FILE` source has no query; it waits for its file.
+3. Creates the analysis boards and the board "Controles · <title>": per control a note and a table view of its rows, read from `proyecto`.
+4. Writes `recetas.json` in the project folder and starts `prep_run` on the preparation board. Follow it with `prep_status` on `prepBoardId`.
+
+`{{name}}` in a statement, step code or board text is the parameter's value: text quoted for the query kind, numbers as written, dates `YYYY-MM-DD`, booleans `true` or `false`. A control is one SELECT over the recipe's tables. Each row is an open finding, and its `key` columns identify it from one run to the next. For a `FILE` role, load the person's file with `prep_load_file` and call `prep_run`.
+
+| Error | When |
+| --- | --- |
+| `recipe_not_found` | No recipe has that id. Call `recipe_list`. |
+| `already_installed` | The project has the recipe and one of its boards exists; `installed` names them. |
+| `invalid_arguments` | An unknown role or parameter, or a value of the wrong type. |
+| `missing_connection` | A role has no connection, the id is not on this computer, or its type is not the role's; `role`, `type` and `label` say which. |
+| `table_name_taken` | Another board of the project publishes a table of the recipe; `tables` names them. |
+| `invalid_recipe` | A board of the recipe breaks a `board_patch` rule; nothing was created. |
+
 ## Attached nodes
 
 The person can attach board nodes to a message. The message then starts with one block:

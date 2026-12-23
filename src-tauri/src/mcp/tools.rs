@@ -23,6 +23,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("material-flow", include_str!("methods/material-flow.md")),
     ("financial-flow", include_str!("methods/financial-flow.md")),
     ("data-preparation", include_str!("methods/data-preparation.md")),
+    ("recipes", include_str!("methods/recipes.md")),
 ];
 
 /// The conduct text without a method, the method's text with one.
@@ -963,6 +964,38 @@ pub fn all() -> Vec<Tool> {
                 "additionalProperties": false
             }),
             true,
+        ),
+        tool(
+            "recipe_list",
+            "Recipes of the catalog and the recipes installed in the open project. Per recipe: id, version, title, summary, the questions it answers, the systems it reads (role, connection type, what each must give), its parameters with defaults, the tables it publishes, its boards and controls, and its readme. installed lists the entries of recetas.json: recipeId, version, the connection of each role, parameters and board ids.",
+            json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "recipe_install",
+            "Install a recipe in the open project. Trama creates the board \"Preparación · <title>\" with a query on the bound connection for each source, the steps and the tables; then the recipe's analysis boards and the board \"Controles · <title>\"; records them in recetas.json and starts the preparation. A FILE role takes no connection: its source waits for the person's file. Returns installed {recipeId, version, prepBoardId, boardIds, controlsBoardId} and runId; follow the run with prep_status.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "recipeId": { "type": "string", "description": "A recipe id from recipe_list." },
+                    "connections": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "The connection id (from connection_list) of each system role that is not FILE: {\"<role>\": \"<connectionId>\"}. The connection's type must be the role's type."
+                    },
+                    "parameters": {
+                        "type": "object",
+                        "description": "Values of the parameters to change: {\"<name>\": value}. A parameter left out takes its default."
+                    }
+                },
+                "required": ["recipeId", "connections"],
+                "additionalProperties": false
+            }),
+            false,
         ),
     ]
 }

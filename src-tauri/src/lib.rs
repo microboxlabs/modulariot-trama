@@ -165,6 +165,8 @@ pub fn run() {
             prep::prep_usage,
             prep::capability_status,
             prep::capability_install,
+            recipes::recipes_catalog,
+            recipes::recipe_expand,
             recipes::recipes_installed_read,
             recipes::recipes_installed_write
         ])
