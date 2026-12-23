@@ -1570,12 +1570,12 @@ def sap_facts(orders, bills, ar, pur, receipts, consumed, lots_left, sets):
     # OTIF per plant and quarter, by requested delivery date
     otif = defaultdict(lambda: [0, 0])
     for o in orders:
-        if o["requested"] <= CUTOFF:
+        if o["requested"] < CUTOFF:
             k = (o["plant"], quarter(o["requested"]))
             otif[k][1] += 1
             otif[k][0] += otif_by_order(o)
     qs = sorted({q for _p, q in otif})
-    lines += ["", "OTIF per plant and quarter of the requested delivery date (orders with a requested date up to the cut-off; "
+    lines += ["", "OTIF per plant and quarter of the requested delivery date (orders with a requested date before the cut-off; "
               "an order is OTIF when every item reached its quantity with goods issues on or before the requested date):", "",
               "| Quarter | " + " | ".join(f"{p} {PLANTS[p]}" for p in PLANTS) + " |", "| --- |" + " --- |" * len(PLANTS)]
     for q in qs:
@@ -2635,7 +2635,7 @@ def expected_pedido_a_cobro(sap):
     retention = 3
     otif = defaultdict(lambda: [0, 0])
     for o in orders:
-        if o["requested"] <= CUTOFF:
+        if o["requested"] < CUTOFF:
             g = otif[(o["plant"], quarter(o["requested"]))]
             g[0] += otif_by_order(o)
             g[1] += 1

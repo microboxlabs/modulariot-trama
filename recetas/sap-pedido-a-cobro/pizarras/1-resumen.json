@@ -4,7 +4,7 @@
     {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Del pedido al cobro\n\nPedidos de clase {{tipo_pedido}} creados desde el {{desde}} y partidas de clientes de la sociedad {{sociedad}}. La fecha de corte es el día más reciente con pedidos o partidas leídos de SAP."},
     {"op": "add_query", "ref": "q-otif", "connectionId": "proyecto", "kind": "SQL", "statement": "select inicio_trimestre, round(100.0 * sum(pedidos_otif) / sum(pedidos), 1) as otif from pc_otif_planta group by inicio_trimestre order by inicio_trimestre", "title": "OTIF por trimestre"},
     {"op": "add_node", "ref": "nq-otif", "kind": "query", "x": 0, "y": 150, "queryId": "q-otif"},
-    {"op": "add_node", "ref": "otif", "kind": "live", "x": 0, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "otif", "time": "inicio_trimestre", "label": "OTIF del trimestre, todas las plantas", "unit": "%", "decimals": 1}}},
+    {"op": "add_node", "ref": "otif", "kind": "live", "x": 0, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "otif", "time": "inicio_trimestre", "label": "OTIF en lo que va del trimestre, todas las plantas", "unit": "%", "decimals": 1}}},
     {"op": "add_edge", "from": "nq-otif", "to": "otif"},
     {"op": "add_query", "ref": "q-retenidos", "connectionId": "proyecto", "kind": "SQL", "statement": "select count(*) as pedidos from pc_pedidos where retenido", "title": "Pedidos retenidos"},
     {"op": "add_node", "ref": "nq-retenidos", "kind": "query", "x": 320, "y": 150, "queryId": "q-retenidos"},

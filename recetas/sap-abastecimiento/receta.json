@@ -697,18 +697,18 @@
     },
     {
       "id": "facturas-antes-del-pedido",
-      "title": "Facturas con fecha anterior a su pedido",
-      "says": "Proveedores con facturas de los 12 meses al corte fechadas antes de la creación del pedido que liquidan, en cantidad y proporción sobre los umbrales: se compró antes de tener pedido. Revise con el área que compra a ese proveedor.",
+      "title": "Pedidos creados después de la factura",
+      "says": "Proveedores con facturas de los 12 meses al corte cuyo pedido se creó después de la factura, en cantidad y proporción sobre los umbrales. Revise si hay un contrato marco o si son reembolsos de aduana.",
       "severity": "aviso",
       "sql": "select proveedor, proveedor_nombre, count(*) filter (where antes_del_pedido) as antes, count(*) as facturas, replace(format('{:.1f}', 100.0 * count(*) filter (where antes_del_pedido) / count(*)), '.', ',') as pct, '$' || replace(format('{:,.0f}', sum(monto_bruto) filter (where antes_del_pedido)), ',', '.') as monto from ab_facturas where ultimos_12_meses group by proveedor, proveedor_nombre having count(*) filter (where antes_del_pedido) >= any_value(umbral_facturas) and 100.0 * count(*) filter (where antes_del_pedido) / count(*) >= any_value(umbral_facturas_pct) order by count(*) filter (where antes_del_pedido) desc",
       "key": [
         "proveedor"
       ],
-      "message": "En los 12 meses al corte, {proveedor_nombre} tiene {antes} de {facturas} facturas ({pct} %) con fecha anterior a la creación de su pedido, por {monto} con IVA.",
+      "message": "En los 12 meses al corte, {proveedor_nombre} tiene {antes} de {facturas} facturas ({pct} %) con el pedido creado después de la factura, por {monto} con IVA. Revise si hay un contrato marco o si son reembolsos de aduana.",
       "labels": {
         "proveedor": "Código de proveedor",
         "proveedor_nombre": "Proveedor",
-        "antes": "Facturas anteriores al pedido",
+        "antes": "Facturas con pedido posterior",
         "facturas": "Facturas en 12 meses",
         "pct": "Parte (%)",
         "monto": "Monto con IVA"

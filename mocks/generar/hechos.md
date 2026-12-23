@@ -79,7 +79,7 @@ Working capital at each month end (the last row is the cut-off). 90-day windows:
 | 2026-11-30 | 90.983.079.110 | 184.435.072.640 | 111.154.967.810 | 67.522.959.955 | 128.833.904.000 | 44.4 | 77.6 | 47.2 | 74.9 |
 | 2026-12-22 | 103.201.005.460 | 186.379.280.360 | 123.319.047.813 | 76.334.997.385 | 130.217.984.000 | 49.8 | 85.2 | 52.8 | 82.3 |
 
-OTIF per plant and quarter of the requested delivery date (orders with a requested date up to the cut-off; an order is OTIF when every item reached its quantity with goods issues on or before the requested date):
+OTIF per plant and quarter of the requested delivery date (orders with a requested date before the cut-off; an order is OTIF when every item reached its quantity with goods issues on or before the requested date):
 
 | Quarter | 1100 Centro Pudahuel | 1200 Centro Antofagasta | 1300 Centro Talcahuano |
 | --- | --- | --- | --- |
@@ -90,7 +90,7 @@ OTIF per plant and quarter of the requested delivery date (orders with a request
 | 2026-T1 | 92.1 % (580/630) | 89.4 % (161/180) | 91.3 % (261/286) |
 | 2026-T2 | 89.4 % (596/667) | 91.3 % (190/208) | 87.8 % (245/279) |
 | 2026-T3 | 88.8 % (564/635) | 91.0 % (182/200) | 87.5 % (238/272) |
-| 2026-T4 | 90.4 % (517/572) | 61.2 % (115/188) | 92.3 % (240/260) |
+| 2026-T4 | 90.6 % (511/564) | 61.4 % (113/184) | 92.2 % (238/258) |
 
 Orders blocked by credit at the cut-off (`TotalCreditCheckStatus` = B): 22, net value 1.637.783.000. Blocked more than 3 days: 15, net value 1.186.545.000.
 

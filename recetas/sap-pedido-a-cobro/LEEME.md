@@ -74,7 +74,7 @@ La dirección es `https://<servidor>:<puerto>/sap/opu/odata/sap/` y la conexión
 
 | Indicador | Fórmula | Referencia |
 | --- | --- | --- |
-| OTIF | Pedidos completos y a tiempo / pedidos cuya fecha pedida ya pasó | SCOR (ASCM): las componentes «entregado completo» y «a tiempo» del pedido perfecto, medidas por pedido contra la fecha solicitada |
+| OTIF | Pedidos completos y a tiempo / pedidos cuya fecha pedida más `tolerancia_dias` es anterior al corte | SCOR (ASCM): las componentes «entregado completo» y «a tiempo» del pedido perfecto, medidas por pedido contra la fecha solicitada |
 | DSO | Cartera abierta / facturación bruta de los últimos 90 días × 90 | Método estándar de período del DSO, con un período de 90 días |
 | Tramos de atraso | Días desde `NetDueDate` hasta el corte: por vencer, 1 a 30, 31 a 60, 61 a 90, más de 90 | Informe de antigüedad de cuentas por cobrar |
 | Días a la primera entrega | Creación de la primera entrega − creación del pedido | Tiempo de liberación del pedido |
@@ -88,7 +88,7 @@ Un pedido es completo y a tiempo cuando cada posición tuvo salida de mercancía
 | --- | --- | --- |
 | Clientes con pedidos retenidos por crédito sobre el plazo | Crítico | Cliente con pedidos en estado B por más de `dias_retencion` días: cantidad, monto neto, días del más antiguo y hasta cinco números de pedido |
 | Clientes con cartera vencida a más de 90 días | Crítico | Cliente con partidas vencidas hace más de 90 días |
-| Plantas bajo la meta de OTIF en el trimestre | Aviso | Planta con OTIF bajo `meta_otif` en el trimestre de la fecha de corte |
+| Plantas bajo la meta de OTIF en el trimestre | Aviso | Planta con OTIF bajo `meta_otif` en lo que va del trimestre de la fecha de corte |
 
 ## Supuestos y límites
 

@@ -230,7 +230,7 @@
         "retencion_critica": "Verdadero cuando el pedido lleva retenido más días que el parámetro de retención.",
         "dias_limite_retencion": "Valor del parámetro de retención, para el mensaje del control.",
         "dias_a_primera_entrega": "Días desde la creación del pedido hasta la creación de su primera entrega.",
-        "evaluable": "Verdadero cuando la fecha pedida ya pasó a la fecha de corte.",
+        "evaluable": "Verdadero cuando la fecha pedida más la tolerancia es anterior a la fecha de corte.",
         "otif": "Verdadero cuando todas las posiciones salieron completas hasta la fecha pedida más la tolerancia.",
         "resultado": "Completo y a tiempo, Completo con atraso, Incompleto, Sin salida, Retenido por crédito o Por vencer.",
         "facturado": "Monto bruto de las facturas del pedido, en moneda de la sociedad.",
@@ -321,7 +321,7 @@
     {
       "id": "planta-bajo-meta-otif",
       "title": "Plantas bajo la meta de OTIF en el trimestre",
-      "says": "Plantas cuyo OTIF del trimestre en curso está bajo la meta.",
+      "says": "Plantas cuyo OTIF en lo que va del trimestre está bajo la meta. Cuenta los pedidos cuya fecha pedida más la tolerancia es anterior al corte.",
       "severity": "aviso",
       "sql": "select planta, trimestre, otif_pct, meta_pct, pedidos from pc_otif_planta where trimestre_actual and bajo_meta",
       "key": ["planta", "trimestre"],

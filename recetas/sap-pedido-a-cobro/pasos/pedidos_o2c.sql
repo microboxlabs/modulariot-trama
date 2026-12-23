@@ -60,10 +60,10 @@ select
   date_diff('day', p.creado, e.primera_entrega) as dias_a_primera_entrega,
   e.primera_salida,
   e.ultima_salida,
-  p.fecha_pedida <= k.corte as evaluable,
-  p.fecha_pedida <= k.corte and pos.a_tiempo as otif,
+  p.fecha_pedida + cast({{tolerancia_dias}} as integer) < k.corte as evaluable,
+  evaluable and pos.a_tiempo as otif,
   case
-    when p.fecha_pedida > k.corte then 'Por vencer'
+    when not evaluable then 'Por vencer'
     when pos.a_tiempo then 'Completo y a tiempo'
     when p.estado_credito = 'B' then 'Retenido por crédito'
     when pos.cantidad_entregada = 0 then 'Sin salida'

@@ -98,7 +98,7 @@ La dirección es `https://<servidor>:<puerto>/sap/opu/odata/sap/` y la conexión
 | Control | Severidad | Hallazgo |
 | --- | --- | --- |
 | Proveedores con entregas atrasadas sobre el umbral | Crítico | Proveedor y semestre con al menos `umbral_atraso_pct` % de sus posiciones recibidas con atraso |
-| Facturas con fecha anterior a su pedido | Aviso | Proveedor con al menos `min_facturas_antes` facturas de los 12 meses al corte con fecha anterior a la creación de su pedido, que son al menos el `pct_facturas_antes` % de sus facturas de esos meses |
+| Pedidos creados después de la factura | Aviso | Proveedor con al menos `min_facturas_antes` facturas de los 12 meses al corte con el pedido creado después de la factura, que son al menos el `pct_facturas_antes` % de sus facturas de esos meses. Revise si hay un contrato marco o si son reembolsos de aduana |
 | Alzas de precio sobre el pedido anterior | Aviso | Proveedor y año con posiciones de pedido sobre `umbral_alza_pct` % del precio anterior |
 
 ## Supuestos y límites
