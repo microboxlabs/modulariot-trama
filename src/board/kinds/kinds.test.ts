@@ -108,6 +108,17 @@ describe("time series", () => {
     expect(far(timeseries.update(null, reading(rows), two, 0), two).filter((t) => /^\d+$/.test(t))).toEqual([]);
   });
 
+  it("names every series in the legend, or counts those that do not fit", () => {
+    const names = ["Distribuidora Repuestos Sur", "Lubricantes Tepa", "Mirlo Automobile Group", "Orvik Motor Works", "Taruka Industrial"];
+    const rows = names.flatMap((s, i) => [0, 1].map((t) => ({ ts: minute(t), s, v: i + t })));
+    const spec = tsSpec({ series: "s" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t: string) => void out.push(t);
+    timeseries.draw(ctx, timeseries.update(null, reading(rows), spec, 0), spec, { w: 420, h: 240, body: { x: 0, y: 24, w: 420, h: 216 }, px: 1, lod: "near", t: 0, dt: 0.016, reduced: true, hover: null });
+    expect(out.some((t) => t.startsWith("Taruka") || /^\+\d$/.test(t))).toBe(true);
+  });
+
   it("keeps nulls as gaps and reads decimals from text", () => {
     const m = timeseries.update(null, reading([{ ts: minute(0), v: "1.50" }, { ts: minute(1), v: null }, { ts: minute(2), v: "2.00" }]), tsSpec(), 0);
     expect(m.series[0].points.map((p) => p.v)).toEqual([1.5, null, 2]);

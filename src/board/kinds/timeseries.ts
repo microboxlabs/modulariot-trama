@@ -6,7 +6,7 @@ import { cellText, datesOnly, decimalsOf, formatNumber, formatTime, toNumber, to
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, type NumberScale, type TitleRoom } from "./axes";
-import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
+import { fit, font, legend, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
 import { dateOnly, withUnit } from "./format";
 import type { Frame, LiveKind } from "./types";
@@ -299,19 +299,9 @@ function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
 }
 
 function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scales["box"], f: Frame, used: TitleRoom) {
-  const end = Math.min(box.x + box.w, f.body.x + f.body.w - used.right) - 30;
-  let lx = Math.max(box.x, f.body.x + 12 + used.left);
-  ctx.font = font(10.5, 600);
-  ctx.textBaseline = "middle";
-  m.series.forEach((sr, i) => {
-    if (lx > end) return;
-    ctx.fillStyle = seriesColor(i, m.series.length);
-    ctx.fillRect(lx, f.body.y + PAD.top + 4, 8, 3);
-    ctx.fillStyle = THEME.muted;
-    const text = fit(ctx, sr.key, 110);
-    ctx.fillText(text, lx + 12, f.body.y + PAD.top + 5);
-    lx += 22 + ctx.measureText(text).width;
-  });
+  const x = Math.max(box.x, f.body.x + 12 + used.left);
+  const end = Math.min(box.x + box.w, f.body.x + f.body.w - used.right);
+  legend(ctx, m.series.map((sr, i) => ({ label: sr.key, color: seriesColor(i, m.series.length) })), x, f.body.y + PAD.top - 1.5, end - x);
 }
 
 /** Points with a null between two that are further apart than `gap`, so the line breaks there. */
