@@ -1,0 +1,3 @@
+{"SalesOrder": "0000004711", "SoldToParty": "0010100001", "CreationDate": "2026-01-15", "LastChangeDateTime": "2026-01-15T10:30:00Z", "TotalNetAmount": 1250000, "TransactionCurrency": "CLP"}
+{"SalesOrder": "0000004712", "SoldToParty": "0010100002", "CreationDate": "2026-02-03", "LastChangeDateTime": "2026-02-04T08:00:00Z", "TotalNetAmount": 830500.5, "TransactionCurrency": "CLP"}
+{"SalesOrder": "0000004713", "SoldToParty": "0010100001", "CreationDate": "2026-02-10", "LastChangeDateTime": "2026-02-10T16:45:10Z", "TotalNetAmount": 1999.99, "TransactionCurrency": "USD"}
