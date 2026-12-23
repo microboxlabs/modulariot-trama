@@ -70,6 +70,7 @@ const PERIODS: [number, number, string][] = [
   [6, 8, "la semana anterior"],
   [20, 40, "el mes anterior"],
   [80, 100, "el trimestre anterior"],
+  [170, 195, "el semestre anterior"],
   [350, 380, "el año anterior"],
 ];
 

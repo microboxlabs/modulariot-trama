@@ -257,6 +257,7 @@ describe("indicator", () => {
     expect(m.before).toBe("el mes anterior");
     expect(periodBefore(91 * 86_400_000)).toBe("el trimestre anterior");
     expect(periodBefore(22 * 86_400_000)).toBe("el mes anterior");
+    expect(periodBefore(181 * 86_400_000)).toBe("el semestre anterior");
     expect(periodBefore(3 * 86_400_000)).toBe("la lectura anterior");
     expect(periodBefore(null)).toBe("la lectura anterior");
   });
