@@ -190,7 +190,7 @@ export function legend(ctx: CanvasRenderingContext2D, items: { label: string; co
 }
 
 /** Widest label of a legend item, tried in turn until every item fits. */
-const LEGEND_CAPS = [120, 90, 64, 44];
+const LEGEND_CAPS = [Infinity, 120, 90, 64, 44];
 
 /** Small muted text at the bottom right of the body, for notes such as "40 de 512 filas". */
 export function cornerNote(ctx: CanvasRenderingContext2D, text: string, f: { body: { x: number; y: number; w: number; h: number } }) {

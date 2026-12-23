@@ -119,6 +119,17 @@ describe("time series", () => {
     expect(out.some((t) => t.startsWith("Taruka") || /^\+\d$/.test(t))).toBe(true);
   });
 
+  it("writes legend names whole when they fit", () => {
+    const names = ["Cuentas por cobrar", "Ventas de 90 días con IVA"];
+    const rows = names.flatMap((s, i) => [0, 1].map((t) => ({ ts: minute(t), s, v: i + t })));
+    const spec = tsSpec({ series: "s" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t: string) => void out.push(t);
+    timeseries.draw(ctx, timeseries.update(null, reading(rows), spec, 0), spec, { w: 520, h: 300, body: { x: 0, y: 24, w: 520, h: 276 }, px: 1, lod: "near", t: 0, dt: 0.016, reduced: true, hover: null });
+    expect(out).toContain("Ventas de 90 días con IVA");
+  });
+
   it("keeps nulls as gaps and reads decimals from text", () => {
     const m = timeseries.update(null, reading([{ ts: minute(0), v: "1.50" }, { ts: minute(1), v: null }, { ts: minute(2), v: "2.00" }]), tsSpec(), 0);
     expect(m.series[0].points.map((p) => p.v)).toEqual([1.5, null, 2]);
