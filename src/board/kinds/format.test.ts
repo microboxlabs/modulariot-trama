@@ -5,7 +5,8 @@ describe("tickText", () => {
   const axis = (ticks: number[]) => ticks.map((t) => tickText(t, ticks));
 
   it("writes every tick of an axis in the unit of its largest one", () => {
-    expect(axis([0, 5000, 10000, 15000])).toEqual(["0", "5 k", "10 k", "15 k"]);
+    expect(axis([0, 5000, 10000, 15000])).toEqual(["0", "5.000", "10.000", "15.000"]);
+    expect(axis([0, 200000, 400000])).toEqual(["0", "200.000", "400.000"]);
     expect(axis([0, 500, 1000, 1500, 2000])).toEqual(["0", "500", "1.000", "1.500", "2.000"]);
     expect(axis([0, 5e5, 1e6, 1.5e6])).toEqual(["0", "0,5 M", "1,0 M", "1,5 M"]);
   });

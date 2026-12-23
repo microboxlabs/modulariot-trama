@@ -111,11 +111,10 @@ export function tickText(v: number, ticks: readonly number[]): string {
   return `${num(v / unit[1], places(step / unit[1]))} ${unit[2]}`;
 }
 
-/** Every tick of an axis takes the unit of its largest one: 0, 5 k, 10 k, 15 k. */
+/** Every tick of an axis takes the unit of its largest one: 0, 0,5 M, 1,0 M. Below a million the number is written whole, as finance reads 400.000 MM$. */
 const TICK_UNITS: [number, number, string][] = [
   [1e9, 1e9, "mil M"],
   [1e6, 1e6, "M"],
-  [1e4, 1e3, "k"],
 ];
 
 /** Decimal places a step of 1, 2 or 5 times a power of ten needs. */
