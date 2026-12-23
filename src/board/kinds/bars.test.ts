@@ -271,6 +271,20 @@ describe("bars axes", () => {
     expect(t.x + 6.2 * t.text.length).toBeLessThanOrEqual(520);
   });
 
+  it("writes the total of the longest horizontal bar outside the plot's clip", () => {
+    const calls: string[] = [];
+    const ctx = fakeCtx();
+    ctx.clip = () => void calls.push("clip");
+    ctx.restore = () => void calls.push("restore");
+    ctx.fillText = (text: string) => void calls.push(text);
+    const s = sp(flat);
+    const f: Frame = { w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: true, hover: null };
+    bars.draw(ctx, bars.update(null, reading([{ c: "Orvik", v: 406405 }, { c: "Taruka", v: 349762 }]), s, -Infinity), s, f);
+    const clipped = calls.slice(calls.indexOf("clip"), calls.indexOf("restore", calls.indexOf("clip")));
+    expect(calls).toContain("406.405");
+    expect(clipped).not.toContain("406.405");
+  });
+
   it("reads shares from 0 to 1 as percentages", () => {
     const rows = [{ c: "a", v: 0.127 }, { c: "b", v: 0.0906 }];
     const s = sp({ ...flat, percent: true });

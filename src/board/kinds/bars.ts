@@ -399,8 +399,8 @@ function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame
   ctx.rect(g.box.x, g.box.y - 2, g.box.w, g.box.h + 4);
   ctx.clip();
   drawSegs(ctx, m, g, f, h);
-  if (level === "near" && s.mode === "stacked") drawTotals(ctx, m, g);
   ctx.restore();
+  if (level === "near" && s.mode === "stacked") drawTotals(ctx, m, g);
   if (level !== "far") drawAround(ctx, m, s, g, f, top);
   const tip = h && f.hover ? tipOf(m, s, h) : null;
   if (tip && f.hover) tooltip(ctx, tip, f.hover, f.body);
