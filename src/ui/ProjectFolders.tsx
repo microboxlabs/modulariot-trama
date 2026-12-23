@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { autoUpdate, flip, FloatingPortal, hide, offset, shift, useFloating } from "@floating-ui/react";
 import type { Project } from "../projects/projects";
 import { CloseIcon, ExportIcon, FolderIcon, ImageIcon, ListIcon, MoreIcon, PaletteIcon, PinIcon, PlusIcon } from "./icons";
+import { RecipeIcon } from "./recipes/RecipeIcon";
 import { Menu, type MenuEntry } from "./Menu";
 import { Modal } from "./Modal";
 import { NameDialog } from "./NameDialog";
@@ -45,12 +46,15 @@ interface Props {
   onExport: (project: Project) => void;
   onExportImages?: (project: Project) => void;
   onColors?: (project: Project) => void;
+  /** Recipes install in the open project only: its id, and what opens the catalog. */
+  recipesFor?: string;
+  onRecipes?: () => void;
   onRemove: (project: Project) => Promise<boolean>;
 }
 
 export function ProjectFolders({
   projects, desktop, visible = true, collapsedFolders, setFolderExpanded, renderBoards,
-  onCreateBoard, onReveal, onExport, onExportImages, onColors, onRemove,
+  onCreateBoard, onReveal, onExport, onExportImages, onColors, recipesFor, onRecipes, onRemove,
 }: Readonly<Props>) {
   const [layout, setLayout] = useState(readLayout);
   const [menu, setMenu] = useState<{ project: Project; anchor: HTMLButtonElement } | null>(null);
@@ -170,7 +174,8 @@ export function ProjectFolders({
         onPin={() => pin(menu.project)} onMove={(id) => move(menu.project, id)}
         onNewSection={() => setNewSectionFor(menu.project)} onReveal={() => onReveal(menu.project)}
         onExport={() => onExport(menu.project)} onExportImages={onExportImages && (() => onExportImages(menu.project))}
-        onColors={onColors && (() => onColors(menu.project))} onRemove={() => setRemoveProject(menu.project)} />}
+        onColors={onColors && (() => onColors(menu.project))}
+        onRecipes={menu.project.id === recipesFor ? onRecipes : undefined} onRemove={() => setRemoveProject(menu.project)} />}
       {newSectionFor && <NameDialog kind="sección" onSubmit={(name) => createSection(newSectionFor, name)}
         onClose={() => setNewSectionFor(null)} />}
       {removeProject && <RemoveFolder name={removeProject.name} onRemove={() => onRemove(removeProject)}
@@ -182,7 +187,7 @@ export function ProjectFolders({
 const placement = [offset(6), flip(), shift({ padding: 8 }), hide()];
 
 function FolderMenu({
-  anchor, name, desktop, pinned, sections, section, onClose, onPin, onMove, onNewSection, onReveal, onExport, onExportImages, onColors, onRemove,
+  anchor, name, desktop, pinned, sections, section, onClose, onPin, onMove, onNewSection, onReveal, onExport, onExportImages, onColors, onRecipes, onRemove,
 }: Readonly<{
   anchor: HTMLElement;
   name: string;
@@ -198,6 +203,7 @@ function FolderMenu({
   onExport: () => void;
   onExportImages?: () => void;
   onColors?: () => void;
+  onRecipes?: () => void;
   onRemove: () => void;
 }>) {
   const [sectionAnchor, setSectionAnchor] = useState<HTMLButtonElement | null>(null);
@@ -229,6 +235,7 @@ function FolderMenu({
     { label: "Sección", icon: <ListIcon />, expanded: !!sectionAnchor,
       run: (button) => sectionAnchor ? closeSection() : setSectionAnchor(button), stay: true },
     ...(onColors ? [{ label: "Colores…", icon: <PaletteIcon />, shortcut: "C", run: onColors }] : []),
+    ...(onRecipes ? [{ label: "Recetas…", icon: <RecipeIcon />, shortcut: "R", run: onRecipes }] : []),
     ...(desktop ? [
       "sep" as const,
       { label: "Mostrar en Finder", icon: <FolderIcon open />, shortcut: "O", run: onReveal },
