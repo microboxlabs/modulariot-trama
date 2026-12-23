@@ -177,6 +177,19 @@ describe("bars draw", () => {
     }
   });
 
+  it("names the series in the legend in the order their bars are drawn", () => {
+    const legendOf = (s: BarsSpec) => {
+      const out: string[] = [];
+      const ctx = fakeCtx();
+      ctx.fillText = (text: string) => void out.push(text);
+      bars.draw(ctx, bars.update(null, reading(sales), s, 0), s, frame({ t: 100, reduced: true }));
+      return out.filter((t) => t === "a" || t === "b");
+    };
+    expect(legendOf(sp({ mode: "grouped" }))).toEqual(["a", "b"]);
+    expect(legendOf(sp({ mode: "stacked" }))).toEqual(["b", "a"]);
+    expect(legendOf(sp({ mode: "stacked", orientation: "horizontal" }))).toEqual(["a", "b"]);
+  });
+
   it("hits the segment under the pointer, the bar's column above it and nothing outside the plot", () => {
     const s = sp();
     const m = bars.update(null, reading(sales), s, 0);

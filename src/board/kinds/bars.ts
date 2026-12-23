@@ -348,13 +348,16 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
   ctx.textAlign = "left";
 }
 
+/** Series in the order they are drawn: top first in a vertical stack, otherwise left to right and top to bottom. */
+const keysAsDrawn = (m: BarsModel, s: BarsSpec) => (s.orientation === "vertical" && s.mode !== "grouped" ? m.keys.toReversed() : m.keys);
+
 function tipOf(m: BarsModel, s: BarsSpec, h: Hover): Tip | null {
   const cat = m.cats.find((c) => c.key === h.cat);
   if (!cat) return null;
   const value = (v: number) => withUnit(num(v, m.decimals), m.unit);
   if (m.keys.length === 1 && m.keys[0] === SINGLE) return { title: cat.title, lines: [{ label: kind.title(s), value: value(cat.total), color: colorOf(m, SINGLE) }] };
   const share = (v: number) => (cat.total ? ` · ${pct(v / cat.total)}` : "");
-  const lines: TipLine[] = m.keys.toReversed().map((k) => ({ label: k, value: value(cat.values.get(k) ?? 0) + share(cat.values.get(k) ?? 0), color: colorOf(m, k) }));
+  const lines: TipLine[] = keysAsDrawn(m, s).map((k) => ({ label: k, value: value(cat.values.get(k) ?? 0) + share(cat.values.get(k) ?? 0), color: colorOf(m, k) }));
   lines.push({ label: "Total", value: value(cat.total) });
   return { title: h.series ?? cat.title, lines, foot: h.series ? cat.title : undefined };
 }
@@ -370,7 +373,7 @@ function note(m: BarsModel): string | null {
 function drawAround(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry, f: Frame, top: number) {
   drawLabels(ctx, m, s, g);
   const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: !g.vertical, yNumbers: g.vertical });
-  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
+  if (s.series) legend(ctx, keysAsDrawn(m, s).map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   const text = note(m);
   if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
