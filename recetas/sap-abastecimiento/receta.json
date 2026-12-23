@@ -1,0 +1,725 @@
+{
+  "format": 1,
+  "id": "sap-abastecimiento",
+  "version": "1.0.0",
+  "title": "Abastecimiento en SAP S/4HANA: gasto, entregas, facturas y precios",
+  "summary": "Gasto por proveedor con clasificación ABC, entregas atrasadas por proveedor y semestre, facturas con fecha anterior a su pedido y alzas de precio contra el pedido anterior del mismo material, desde los pedidos de compra, las entradas de mercancía y las facturas de proveedor de SAP.",
+  "questions": [
+    "¿En qué proveedores se concentra el gasto y cuáles son clase A, B o C?",
+    "¿Cuánto se compró a cada proveedor por año y grupo de compras?",
+    "¿Qué proveedores entregan después de la fecha del pedido y cuántos días tarde?",
+    "¿En qué centros se atrasan las entregas de un proveedor?",
+    "¿Qué pedidos siguen pendientes de entrega y cuáles ya vencieron?",
+    "¿Qué facturas tienen fecha anterior a la creación de su pedido?",
+    "¿Qué materiales se compraron más caros que en el pedido anterior y cuánto costó la diferencia?"
+  ],
+  "systems": [
+    {
+      "role": "sap",
+      "type": "SAP_ODATA",
+      "label": "SAP S/4HANA: pedidos de compra, entradas de mercancía y facturas de proveedor",
+      "requires": [
+        "API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder",
+        "API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrderItem",
+        "API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrderScheduleLine",
+        "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader",
+        "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentItem",
+        "API_SUPPLIERINVOICE_PROCESS_SRV/A_SupplierInvoice",
+        "API_SUPPLIERINVOICE_PROCESS_SRV/A_SuplrInvcItemPurOrdRef",
+        "API_BUSINESS_PARTNER/A_Supplier"
+      ],
+      "notes": "Un usuario de comunicación con permiso de lectura en estos servicios. Trama lee SAP solo al preparar los datos: cuando usted ejecuta la preparación o, en la ejecución programada, una vez al día. Las pizarras leen las tablas publicadas, nunca SAP."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "sociedad",
+      "type": "text",
+      "title": "Sociedad",
+      "default": "CL10",
+      "help": "CompanyCode de los pedidos de compra y de las facturas de proveedor."
+    },
+    {
+      "name": "desde",
+      "type": "date",
+      "title": "Primer día del período",
+      "default": "2024-07-01",
+      "help": "Se leen los pedidos con fecha de pedido, las entradas de mercancía y las facturas contabilizadas desde este día."
+    },
+    {
+      "name": "tolerancia_dias",
+      "type": "number",
+      "title": "Días de tolerancia para una entrega",
+      "default": 0,
+      "help": "Una entrega es atrasada cuando llega más de estos días después de la fecha de entrega del pedido."
+    },
+    {
+      "name": "umbral_atraso_pct",
+      "type": "number",
+      "title": "Porcentaje de entregas atrasadas que genera alerta",
+      "default": 50,
+      "help": "Un proveedor es hallazgo en un semestre cuando al menos este porcentaje de sus posiciones recibidas llegó atrasado."
+    },
+    {
+      "name": "umbral_alza_pct",
+      "type": "number",
+      "title": "Alza de precio que genera alerta (%)",
+      "default": 5,
+      "help": "Una posición de pedido es alza cuando su precio unitario supera en más de este porcentaje al del pedido anterior del mismo material y centro."
+    },
+    {
+      "name": "pct_clase_a",
+      "type": "number",
+      "title": "Gasto acumulado de la clase A (%)",
+      "default": 80,
+      "help": "Los proveedores de mayor gasto son clase A hasta completar este porcentaje del gasto. El proveedor que cruza el límite queda en la clase A."
+    },
+    {
+      "name": "pct_clase_b",
+      "type": "number",
+      "title": "Gasto acumulado hasta la clase B (%)",
+      "default": 95,
+      "help": "Los proveedores siguientes son clase B hasta completar este porcentaje; el resto es clase C."
+    }
+  ],
+  "sources": [
+    {
+      "name": "pedidos_sap",
+      "title": "Pedidos de compra",
+      "system": "sap",
+      "statement": "API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder?$select=PurchaseOrder,CompanyCode,PurchasingDocumentDeletionCode,CreationDate,Supplier,PurchasingGroup,PurchaseOrderDate&$filter=CompanyCode eq '{{sociedad}}' and PurchaseOrderDate ge datetime'{{desde}}T00:00:00'",
+      "expects": [
+        {
+          "name": "PurchaseOrder",
+          "type": "text"
+        },
+        {
+          "name": "CompanyCode",
+          "type": "text"
+        },
+        {
+          "name": "PurchasingDocumentDeletionCode",
+          "type": "text"
+        },
+        {
+          "name": "CreationDate",
+          "type": "date"
+        },
+        {
+          "name": "Supplier",
+          "type": "text"
+        },
+        {
+          "name": "PurchasingGroup",
+          "type": "text"
+        },
+        {
+          "name": "PurchaseOrderDate",
+          "type": "date"
+        }
+      ]
+    },
+    {
+      "name": "posiciones_pedido_sap",
+      "title": "Posiciones de pedido de compra",
+      "system": "sap",
+      "statement": "API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrderItem?$select=PurchaseOrder,PurchaseOrderItem,PurchaseOrderItemText,Material,Plant,OrderQuantity,NetPriceAmount,NetPriceQuantity,DocumentCurrency,GoodsReceiptIsExpected,IsCompletelyDelivered,PurchasingDocumentDeletionCode",
+      "expects": [
+        {
+          "name": "PurchaseOrder",
+          "type": "text"
+        },
+        {
+          "name": "PurchaseOrderItem",
+          "type": "text"
+        },
+        {
+          "name": "PurchaseOrderItemText",
+          "type": "text"
+        },
+        {
+          "name": "Material",
+          "type": "text"
+        },
+        {
+          "name": "Plant",
+          "type": "text"
+        },
+        {
+          "name": "OrderQuantity",
+          "type": "number"
+        },
+        {
+          "name": "NetPriceAmount",
+          "type": "number"
+        },
+        {
+          "name": "NetPriceQuantity",
+          "type": "number"
+        },
+        {
+          "name": "DocumentCurrency",
+          "type": "text"
+        },
+        {
+          "name": "GoodsReceiptIsExpected",
+          "type": "boolean"
+        },
+        {
+          "name": "IsCompletelyDelivered",
+          "type": "boolean"
+        },
+        {
+          "name": "PurchasingDocumentDeletionCode",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "name": "repartos_sap",
+      "title": "Repartos de pedido de compra",
+      "system": "sap",
+      "statement": "API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrderScheduleLine?$select=PurchasingDocument,PurchasingDocumentItem,ScheduleLine,ScheduleLineDeliveryDate,ScheduleLineOrderQuantity",
+      "expects": [
+        {
+          "name": "PurchasingDocument",
+          "type": "text"
+        },
+        {
+          "name": "PurchasingDocumentItem",
+          "type": "text"
+        },
+        {
+          "name": "ScheduleLine",
+          "type": "text"
+        },
+        {
+          "name": "ScheduleLineDeliveryDate",
+          "type": "date"
+        },
+        {
+          "name": "ScheduleLineOrderQuantity",
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "name": "cabeceras_material_sap",
+      "title": "Documentos de entrada de mercancía",
+      "system": "sap",
+      "statement": "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader?$select=MaterialDocumentYear,MaterialDocument,PostingDate&$filter=GoodsMovementCode eq '01' and PostingDate ge datetime'{{desde}}T00:00:00'",
+      "expects": [
+        {
+          "name": "MaterialDocumentYear",
+          "type": "text"
+        },
+        {
+          "name": "MaterialDocument",
+          "type": "text"
+        },
+        {
+          "name": "PostingDate",
+          "type": "date"
+        }
+      ]
+    },
+    {
+      "name": "posiciones_material_sap",
+      "title": "Posiciones de entrada de mercancía",
+      "system": "sap",
+      "statement": "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentItem?$select=MaterialDocumentYear,MaterialDocument,MaterialDocumentItem,PurchaseOrder,PurchaseOrderItem,QuantityInBaseUnit,GoodsMovementIsCancelled&$filter=GoodsMovementType eq '101'",
+      "expects": [
+        {
+          "name": "MaterialDocumentYear",
+          "type": "text"
+        },
+        {
+          "name": "MaterialDocument",
+          "type": "text"
+        },
+        {
+          "name": "MaterialDocumentItem",
+          "type": "text"
+        },
+        {
+          "name": "PurchaseOrder",
+          "type": "text"
+        },
+        {
+          "name": "PurchaseOrderItem",
+          "type": "text"
+        },
+        {
+          "name": "QuantityInBaseUnit",
+          "type": "number"
+        },
+        {
+          "name": "GoodsMovementIsCancelled",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "name": "facturas_sap",
+      "title": "Facturas de proveedor",
+      "system": "sap",
+      "statement": "API_SUPPLIERINVOICE_PROCESS_SRV/A_SupplierInvoice?$select=SupplierInvoice,FiscalYear,SupplierInvoiceIDByInvcgParty,InvoicingParty,DocumentDate,PostingDate,DocumentCurrency,InvoiceGrossAmount,SupplierInvoiceIsCreditMemo,IsReversal,IsReversed&$filter=CompanyCode eq '{{sociedad}}' and PostingDate ge datetime'{{desde}}T00:00:00'",
+      "expects": [
+        {
+          "name": "SupplierInvoice",
+          "type": "text"
+        },
+        {
+          "name": "FiscalYear",
+          "type": "text"
+        },
+        {
+          "name": "SupplierInvoiceIDByInvcgParty",
+          "type": "text"
+        },
+        {
+          "name": "InvoicingParty",
+          "type": "text"
+        },
+        {
+          "name": "DocumentDate",
+          "type": "date"
+        },
+        {
+          "name": "PostingDate",
+          "type": "date"
+        },
+        {
+          "name": "DocumentCurrency",
+          "type": "text"
+        },
+        {
+          "name": "InvoiceGrossAmount",
+          "type": "number"
+        },
+        {
+          "name": "SupplierInvoiceIsCreditMemo",
+          "type": "text"
+        },
+        {
+          "name": "IsReversal",
+          "type": "boolean"
+        },
+        {
+          "name": "IsReversed",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "name": "posiciones_factura_sap",
+      "title": "Posiciones de factura con pedido",
+      "system": "sap",
+      "statement": "API_SUPPLIERINVOICE_PROCESS_SRV/A_SuplrInvcItemPurOrdRef?$select=SupplierInvoice,FiscalYear,SupplierInvoiceItem,PurchaseOrder,PurchaseOrderItem,SupplierInvoiceItemAmount",
+      "expects": [
+        {
+          "name": "SupplierInvoice",
+          "type": "text"
+        },
+        {
+          "name": "FiscalYear",
+          "type": "text"
+        },
+        {
+          "name": "SupplierInvoiceItem",
+          "type": "text"
+        },
+        {
+          "name": "PurchaseOrder",
+          "type": "text"
+        },
+        {
+          "name": "PurchaseOrderItem",
+          "type": "text"
+        },
+        {
+          "name": "SupplierInvoiceItemAmount",
+          "type": "number"
+        }
+      ]
+    },
+    {
+      "name": "proveedores_sap",
+      "title": "Proveedores",
+      "system": "sap",
+      "statement": "API_BUSINESS_PARTNER/A_Supplier?$select=Supplier,SupplierName",
+      "expects": [
+        {
+          "name": "Supplier",
+          "type": "text"
+        },
+        {
+          "name": "SupplierName",
+          "type": "text"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "posiciones_pedido",
+      "title": "Posiciones de pedido con su cabecera",
+      "technique": "join",
+      "says": "Une cada posición con su pedido: proveedor, grupo de compras y fechas. Calcula el precio unitario y el valor neto. Deja fuera lo marcado para borrar.",
+      "inputs": [
+        "posiciones_pedido_sap",
+        "pedidos_sap"
+      ],
+      "code": "pasos/posiciones_pedido.sql",
+      "checks": [
+        {
+          "type": "complete",
+          "columns": [
+            "precio_unitario"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "repartos",
+      "title": "Fecha de entrega de cada posición",
+      "technique": "group",
+      "says": "La fecha de entrega de una posición es la de su último reparto.",
+      "inputs": [
+        "repartos_sap"
+      ],
+      "code": "pasos/repartos.sql"
+    },
+    {
+      "name": "entradas_pedido",
+      "title": "Entradas de mercancía por posición de pedido",
+      "technique": "group",
+      "says": "Fecha de la primera entrada de mercancía de cada posición de pedido y cantidad recibida, sin las entradas anuladas.",
+      "inputs": [
+        "posiciones_material_sap",
+        "cabeceras_material_sap"
+      ],
+      "code": "pasos/entradas_pedido.sql"
+    },
+    {
+      "name": "fecha_corte",
+      "title": "Fecha de corte",
+      "technique": "compute",
+      "says": "La última fecha con datos: creación de pedido, contabilización de factura o de entrada de mercancía.",
+      "inputs": [
+        "pedidos_sap",
+        "facturas_sap",
+        "cabeceras_material_sap"
+      ],
+      "code": "pasos/fecha_corte.sql"
+    },
+    {
+      "name": "entregas",
+      "title": "Entregas recibidas y su atraso",
+      "technique": "join",
+      "says": "Compara la primera entrada de cada posición con su fecha de entrega. Atrasada: llegó más días tarde que la tolerancia.",
+      "inputs": [
+        "posiciones_pedido",
+        "entradas_pedido",
+        "repartos",
+        "proveedores_sap"
+      ],
+      "code": "pasos/entregas.sql"
+    },
+    {
+      "name": "atrasos_semestre",
+      "title": "Atrasos por proveedor y semestre",
+      "technique": "group",
+      "says": "Por proveedor y semestre de la entrada: posiciones recibidas, parte atrasada y días de atraso promedio de las atrasadas.",
+      "inputs": [
+        "entregas",
+        "fecha_corte"
+      ],
+      "code": "pasos/atrasos_semestre.sql"
+    },
+    {
+      "name": "pendientes",
+      "title": "Posiciones pendientes de entrega",
+      "technique": "filter",
+      "says": "Posiciones que esperan entrada de mercancía y no se han recibido completas, con sus días de atraso a la fecha de corte.",
+      "inputs": [
+        "posiciones_pedido",
+        "entradas_pedido",
+        "repartos",
+        "fecha_corte",
+        "proveedores_sap"
+      ],
+      "code": "pasos/pendientes.sql"
+    },
+    {
+      "name": "facturas_pedido",
+      "title": "Facturas de proveedor y sus pedidos",
+      "technique": "join",
+      "says": "Une cada factura con los pedidos que liquida. Marca las facturas con fecha anterior a la creación de su pedido.",
+      "inputs": [
+        "facturas_sap",
+        "posiciones_factura_sap",
+        "pedidos_sap",
+        "proveedores_sap"
+      ],
+      "code": "pasos/facturas_pedido.sql",
+      "checks": [
+        {
+          "type": "condition",
+          "sql": "pedidos > 0",
+          "says": "Cada factura liquida al menos un pedido leído."
+        }
+      ]
+    },
+    {
+      "name": "gasto_anual",
+      "title": "Gasto por proveedor, grupo de compras y año",
+      "technique": "group",
+      "says": "Suma el monto neto de las posiciones de factura por proveedor, grupo de compras del pedido y año de contabilización.",
+      "inputs": [
+        "posiciones_factura_sap",
+        "facturas_sap",
+        "pedidos_sap",
+        "proveedores_sap"
+      ],
+      "code": "pasos/gasto_anual.sql"
+    },
+    {
+      "name": "abc_proveedores",
+      "title": "Clasificación ABC de proveedores",
+      "technique": "compute",
+      "says": "Ordena los proveedores por gasto neto del período. Clase A hasta el primer límite del gasto acumulado, B hasta el segundo, C el resto.",
+      "inputs": [
+        "facturas_pedido",
+        "gasto_anual"
+      ],
+      "code": "pasos/abc_proveedores.sql"
+    },
+    {
+      "name": "variacion_precios",
+      "title": "Precio contra el pedido anterior",
+      "technique": "compute",
+      "says": "Compara el precio unitario de cada posición con el del pedido anterior del mismo material, centro y moneda.",
+      "inputs": [
+        "posiciones_pedido",
+        "fecha_corte",
+        "proveedores_sap"
+      ],
+      "code": "pasos/variacion_precios.sql"
+    },
+    {
+      "name": "totales_lectura",
+      "title": "Totales leídos por fuente y mes",
+      "technique": "stack",
+      "says": "Filas y totales de cada fuente por mes de su fecha principal, para compararlos con SAP.",
+      "inputs": [
+        "pedidos_sap",
+        "posiciones_pedido_sap",
+        "repartos_sap",
+        "cabeceras_material_sap",
+        "posiciones_material_sap",
+        "facturas_sap",
+        "posiciones_factura_sap",
+        "proveedores_sap"
+      ],
+      "code": "pasos/totales_lectura.sql"
+    }
+  ],
+  "tables": [
+    {
+      "name": "ab_gasto_proveedor",
+      "title": "Gasto por proveedor y clase ABC",
+      "input": "abc_proveedores",
+      "description": "Un proveedor por fila: gasto neto del período, participación, participación acumulada y clase ABC.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "proveedor"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ab_gasto_anual",
+      "title": "Gasto por proveedor, grupo de compras y año",
+      "input": "gasto_anual",
+      "description": "Monto neto facturado por proveedor, grupo de compras del pedido y año de contabilización de la factura.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "proveedor",
+            "grupo_compras",
+            "anio"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ab_entregas",
+      "title": "Entregas recibidas",
+      "input": "entregas",
+      "description": "Una posición de pedido recibida por fila: fecha de entrega del pedido, primera entrada de mercancía y días de atraso.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "pedido",
+            "posicion"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ab_atrasos",
+      "title": "Atrasos por proveedor y semestre",
+      "input": "atrasos_semestre",
+      "description": "Por proveedor y semestre: posiciones recibidas, atrasadas, porcentaje y días de atraso promedio.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "proveedor",
+            "semestre"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ab_pendientes",
+      "title": "Posiciones pendientes de entrega",
+      "input": "pendientes",
+      "description": "Posiciones de pedido que esperan entrada de mercancía, con cantidad y valor pendientes y días de atraso al corte.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "pedido",
+            "posicion"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ab_facturas",
+      "title": "Facturas de proveedor",
+      "input": "facturas_pedido",
+      "description": "Una factura por fila, con su pedido y si su fecha es anterior a la creación del pedido.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "factura",
+            "ejercicio"
+          ]
+        },
+        {
+          "type": "condition",
+          "sql": "moneda_principal",
+          "says": "Todas las facturas están en la misma moneda. Si no, el gasto suma montos en monedas distintas."
+        }
+      ]
+    },
+    {
+      "name": "ab_precios",
+      "title": "Variación de precio contra el pedido anterior",
+      "input": "variacion_precios",
+      "description": "Una posición de pedido por fila, con el precio del pedido anterior del mismo material y centro, la variación y el sobrecosto.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "pedido",
+            "posicion"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ab_totales",
+      "title": "Totales para conciliar con el sistema",
+      "input": "totales_lectura",
+      "description": "Una fuente en un mes por fila: filas leídas y total del campo indicado, para compararlos con los informes de SAP.",
+      "checks": [
+        {
+          "type": "unique",
+          "columns": [
+            "fuente",
+            "mes"
+          ]
+        }
+      ]
+    }
+  ],
+  "boards": [
+    "pizarras/1-gasto.json",
+    "pizarras/2-entregas.json",
+    "pizarras/3-facturas.json",
+    "pizarras/4-precios.json"
+  ],
+  "controls": [
+    {
+      "id": "entregas-atrasadas",
+      "title": "Proveedores con entregas atrasadas sobre el umbral",
+      "says": "Proveedores con al menos el porcentaje del umbral de sus posiciones recibidas en un semestre después de la fecha de entrega del pedido. Revise con el proveedor el plazo de entrega y el stock de seguridad de sus materiales.",
+      "severity": "critico",
+      "sql": "select proveedor, proveedor_nombre, case right(semestre, 1) when '1' then 'primer' else 'segundo' end || ' semestre de ' || left(semestre, 4) as semestre, atrasadas, posiciones, replace(format('{:.1f}', pct_atrasadas), '.', ',') as pct, replace(format('{:.1f}', dias_atraso_promedio), '.', ',') as dias from ab_atrasos where sobre_umbral order by inicio_semestre desc, pct_atrasadas desc",
+      "key": [
+        "proveedor",
+        "semestre"
+      ],
+      "message": "{proveedor_nombre} entregó con atraso {atrasadas} de {posiciones} posiciones recibidas en el {semestre} ({pct} %), con {dias} días de atraso en promedio.",
+      "labels": {
+        "proveedor": "Código de proveedor",
+        "proveedor_nombre": "Proveedor",
+        "semestre": "Semestre",
+        "atrasadas": "Posiciones atrasadas",
+        "posiciones": "Posiciones recibidas",
+        "pct": "Atrasadas (%)",
+        "dias": "Días de atraso promedio"
+      }
+    },
+    {
+      "id": "facturas-antes-del-pedido",
+      "title": "Facturas con fecha anterior a su pedido",
+      "says": "Facturas de proveedor con fecha de documento anterior a la creación del pedido que liquidan: se compró antes de tener pedido. Revise con el área que compra a ese proveedor.",
+      "severity": "aviso",
+      "sql": "select proveedor, proveedor_nombre, cast(year(contabilizada) as varchar) as anio, count(*) filter (where antes_del_pedido) as antes, count(*) as facturas, '$' || replace(format('{:,.0f}', sum(monto_bruto) filter (where antes_del_pedido)), ',', '.') as monto from ab_facturas group by proveedor, proveedor_nombre, year(contabilizada) having count(*) filter (where antes_del_pedido) > 0 order by anio desc, antes desc",
+      "key": [
+        "proveedor",
+        "anio"
+      ],
+      "message": "En {anio}, {proveedor_nombre} tiene {antes} de {facturas} facturas con fecha anterior a la creación de su pedido, por {monto} con IVA.",
+      "labels": {
+        "proveedor": "Código de proveedor",
+        "proveedor_nombre": "Proveedor",
+        "anio": "Año",
+        "antes": "Facturas anteriores al pedido",
+        "facturas": "Facturas del año",
+        "monto": "Monto con IVA"
+      }
+    },
+    {
+      "id": "alza-de-precio",
+      "title": "Alzas de precio sobre el pedido anterior",
+      "says": "Proveedores que cobraron en un año un precio unitario sobre el umbral contra el pedido anterior del mismo material y centro. Revise si el alza está en la lista de precios acordada.",
+      "severity": "aviso",
+      "sql": "select proveedor, proveedor_nombre, cast(anio as varchar) as anio, count(*) filter (where alza) as alzas, count(*) as comparadas, any_value(umbral_pct) as umbral, '$' || replace(format('{:,.0f}', sum(sobrecosto)), ',', '.') as sobrecosto from ab_precios group by proveedor, proveedor_nombre, anio having count(*) filter (where alza) > 0 order by anio desc, sum(sobrecosto) desc",
+      "key": [
+        "proveedor",
+        "anio"
+      ],
+      "message": "En {anio}, {proveedor_nombre} cobró en {alzas} de {comparadas} posiciones un precio más de {umbral} % sobre el pedido anterior del mismo material y centro; sobrecosto {sobrecosto}.",
+      "labels": {
+        "proveedor": "Código de proveedor",
+        "proveedor_nombre": "Proveedor",
+        "anio": "Año",
+        "alzas": "Posiciones con alza",
+        "comparadas": "Posiciones comparadas",
+        "umbral": "Umbral (%)",
+        "sobrecosto": "Sobrecosto"
+      }
+    }
+  ]
+}

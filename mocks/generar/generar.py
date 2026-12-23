@@ -2776,6 +2776,127 @@ def expected_capital_de_trabajo(sap):
     ])
 
 
+def expected_abastecimiento(sap):
+    pos, sets = sap["pur"]["pos"], sap["sets"]
+    since, class_a, late_pct, rise = "2024-07-01", 80, 50, 0.05
+    half = lambda d: f"{d.year}-S{1 if d.month <= 6 else 2}"
+
+    invoiced = [p for p in pos if "inv" in p]
+    spend = defaultdict(float)
+    for p in invoiced:
+        spend[p["vendor"]] += p["net"]
+    total = sum(spend.values())
+    ranked = sorted(spend.items(), key=lambda kv: (-kv[1], kv[0]))
+    shares, cum = {}, 0.0
+    for num, s in ranked:
+        shares[num] = (100 * s / total, 100 * (cum + s) / total)
+        cum += s
+    parts = defaultdict(float)
+    for p in invoiced:
+        if p["pgroup"] == "R01":
+            parts[p["vendor"]] += p["net"]
+
+    before = [p for p in invoiced if p["inv_date"] < p["created"]]
+
+    received = [p for p in pos if p["gr"]]
+    late = defaultdict(lambda: [0, 0, 0])
+    for p in received:
+        d = (p["gr"] - p["planned"]).days
+        for _it in p["items"]:
+            c = late[(p["vendor"], half(p["gr"]))]
+            c[1] += 1
+            if d > 0:
+                c[0] += 1
+                c[2] += d
+    taruka = late[(LATE_SUPPLIER, "2026-S2")]
+    over = [v for (v, h), (k, n, _d) in late.items() if h == half(CUTOFF) and 100 * k / n >= late_pct]
+    t1200 = [(p["gr"] - p["planned"]).days for p in received
+             if p["vendor"] == LATE_SUPPLIER and p["plant"] == "1200" and p["gr"] >= date(2026, 7, 1)]
+    pending = [p for p in pos if p["kind"] != "service" and not p["gr"]]
+
+    hist = defaultdict(list)
+    for p in pos:
+        for it in p["items"]:
+            if it["material"]:
+                hist[(it["material"], p["plant"])].append((p["created"], p["number"], it["item"], it["price"], it["qty"], p["vendor"]))
+    compared = []
+    for rows in hist.values():
+        rows.sort()
+        compared += [(cur[5], cur[0].year, cur[3] > prev[3] * (1 + rise), (cur[3] - prev[3]) * cur[4]) for prev, cur in zip(rows, rows[1:])]
+    lenga = [c for c in compared if c[0] == PRICE_RAISER and c[1] == 2026]
+
+    po_month = {r["PurchaseOrder"]: r["PurchaseOrderDate"][:7] for r in sets[("API_PURCHASEORDER_PROCESS_SRV", "A_PurchaseOrder")]
+                if r["CompanyCode"] == SALES_ORG and r["PurchaseOrderDate"] >= since}
+    gr_month = {(r["MaterialDocumentYear"], r["MaterialDocument"]): r["PostingDate"][:7]
+                for r in sets[("API_MATERIAL_DOCUMENT_SRV", "A_MaterialDocumentHeader")] if r["GoodsMovementCode"] == "01" and r["PostingDate"] >= since}
+    inv_rows = [r for r in sets[("API_SUPPLIERINVOICE_PROCESS_SRV", "A_SupplierInvoice")] if r["CompanyCode"] == SALES_ORG and r["PostingDate"] >= since]
+    inv_month = {(r["SupplierInvoice"], r["FiscalYear"]): r["PostingDate"][:7] for r in inv_rows}
+    totals = (len(set(po_month.values())) +
+              len({po_month.get(r["PurchaseOrder"]) for r in sets[("API_PURCHASEORDER_PROCESS_SRV", "A_PurchaseOrderItem")]}) +
+              len({r["ScheduleLineDeliveryDate"][:7] for r in sets[("API_PURCHASEORDER_PROCESS_SRV", "A_PurchaseOrderScheduleLine")]}) +
+              len(set(gr_month.values())) +
+              len({gr_month.get((r["MaterialDocumentYear"], r["MaterialDocument"]))
+                   for r in sets[("API_MATERIAL_DOCUMENT_SRV", "A_MaterialDocumentItem")] if r["GoodsMovementType"] == "101"}) +
+              len(set(inv_month.values())) +
+              len({inv_month.get((r["SupplierInvoice"], r["FiscalYear"])) for r in sets[("API_SUPPLIERINVOICE_PROCESS_SRV", "A_SuplrInvcItemPurOrdRef")]}) + 1)
+    nov = [r for r in inv_rows if r["PostingDate"][:7] == "2026-11"]
+
+    write_expected("sap-abastecimiento", {
+        "ab_gasto_proveedor": len(spend),
+        "ab_gasto_anual": len({(p["vendor"], p["pgroup"], p["inv_post"].year) for p in invoiced}),
+        "ab_entregas": sum(len(p["items"]) for p in received),
+        "ab_atrasos": len(late),
+        "ab_pendientes": sum(len(p["items"]) for p in pending),
+        "ab_facturas": len(invoiced),
+        "ab_precios": len(compared),
+        "ab_totales": totals,
+    }, [
+        value("Participación de Orvik Motor Works en el gasto (%)", "select participacion from ab_gasto_proveedor where proveedor = '2000001'",
+              round(shares["2000001"][0], 1), 0.05),
+        value("Participación acumulada de los 4 proveedores de mayor gasto (%)", "select participacion_acumulada from ab_gasto_proveedor where puesto = 4",
+              round(shares[ranked[3][0]][1], 1), 0.05),
+        value("Proveedores clase A", "select count(*) from ab_gasto_proveedor where clase = 'A'",
+              sum(1 for a, c in shares.values() if c - a < class_a)),
+        value("Gasto neto de Taruka Industrial en 2026", "select sum(gasto_neto) from ab_gasto_anual where proveedor = '2000002' and anio = 2026",
+              money(sum(p["net"] for p in invoiced if p["vendor"] == "2000002" and p["inv_post"].year == 2026)), 1),
+        value("Parte de Distribuidora Repuestos Lenga en el gasto del grupo R01 (%)",
+              "select round(100 * sum(gasto_neto) filter (where proveedor = '2000201') / sum(gasto_neto), 1) from ab_gasto_anual where grupo_compras = 'R01'",
+              round(100 * parts[PRICE_RAISER] / sum(parts.values()), 1), 0.05),
+        value("Facturas con fecha anterior a su pedido", "select count(*) from ab_facturas where antes_del_pedido", len(before)),
+        value("Monto con IVA de las facturas con fecha anterior a su pedido", "select sum(monto_bruto) from ab_facturas where antes_del_pedido",
+              money(sum(p["gross"] for p in before)), 1),
+        value("Facturas de Agencia de Aduanas Rara con fecha anterior a su pedido",
+              "select count(*) from ab_facturas where proveedor = '2000102' and antes_del_pedido", sum(1 for p in before if p["vendor"] == "2000102")),
+        value("Posiciones de Taruka Industrial atrasadas en 2026-S2 (%)",
+              "select pct_atrasadas from ab_atrasos where proveedor = '2000002' and semestre = '2026-S2'", round(100 * taruka[0] / taruka[1], 1), 0.05),
+        value("Días de atraso promedio de Taruka Industrial en 2026-S2",
+              "select dias_atraso_promedio from ab_atrasos where proveedor = '2000002' and semestre = '2026-S2'", round(taruka[2] / taruka[0], 1), 0.05),
+        value("Posiciones de Orvik Motor Works atrasadas en 2025-S2 (%)",
+              "select pct_atrasadas from ab_atrasos where proveedor = '2000001' and semestre = '2025-S2'",
+              round(100 * late[("2000001", "2025-S2")][0] / late[("2000001", "2025-S2")][1], 1), 0.05),
+        value("Días de atraso por entrada de Taruka Industrial en el centro 1200 desde julio de 2026",
+              "select round(avg(dias_atraso), 1) from (select distinct documento_entrada, dias_atraso from ab_entregas "
+              "where proveedor = '2000002' and centro = '1200' and fecha_entrada >= date '2026-07-01')",
+              round(sum(t1200) / len(t1200), 1), 0.05),
+        value("Proveedores sobre el umbral de atraso en el semestre del corte", "select count(*) from ab_atrasos where semestre_actual and sobre_umbral",
+              len(over)),
+        value("Pedidos pendientes de entrega al corte", "select count(distinct pedido) from ab_pendientes", len(pending)),
+        value("Posiciones de Distribuidora Repuestos Lenga con alza en 2026",
+              "select count(*) from ab_precios where proveedor = '2000201' and anio = 2026 and alza", sum(1 for c in lenga if c[2])),
+        value("Posiciones de Distribuidora Repuestos Lenga comparadas en 2026",
+              "select count(*) from ab_precios where proveedor = '2000201' and anio = 2026", len(lenga)),
+        value("Sobrecosto de Distribuidora Repuestos Lenga en 2026", "select sum(sobrecosto) from ab_precios where proveedor = '2000201' and anio = 2026",
+              money(sum(c[3] for c in lenga if c[2])), 1),
+        value("Posiciones con alza de otros proveedores", "select count(*) from ab_precios where alza and proveedor <> '2000201'",
+              sum(1 for c in compared if c[2] and c[0] != PRICE_RAISER)),
+        value("Facturas leídas de noviembre de 2026", "select filas from ab_totales where fuente = 'Facturas de proveedor' and mes = date '2026-11-01'",
+              len(nov)),
+        value("Monto con IVA de las facturas de noviembre de 2026",
+              "select total from ab_totales where fuente = 'Facturas de proveedor' and mes = date '2026-11-01'",
+              money(sum(r["InvoiceGrossAmount"] for r in nov)), 1),
+    ])
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -2794,6 +2915,7 @@ def main():
     build_odoo_all(random.Random(SEED + 4))
     expected_pedido_a_cobro(sap)
     expected_capital_de_trabajo(sap)
+    expected_abastecimiento(sap)
     FACTS.write()
     print(f"wrote {DATOS} and {HECHOS}")
 
