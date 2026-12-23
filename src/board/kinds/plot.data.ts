@@ -58,12 +58,13 @@ export interface Cell {
   tone: "up" | "down" | null;
 }
 
-/** What the opacity of the cells means: the values at its ends; `diverging` when it grows away from zero in two colours. */
+/** What the opacity of the cells means: the values at its ends; `diverging` when it grows away from zero in two colours, `reversed` when the colours of the two sides swap. */
 export interface Ramp {
   label: string;
   lo: number;
   hi: number;
   diverging: boolean;
+  reversed: boolean;
   decimals: number;
 }
 
@@ -714,17 +715,18 @@ function densityLayer(c: Ctx, m: MarkOf<"density">): { shapes: Shape[]; phrase: 
 }
 
 /** How values become colour: more opaque the further from the low end, or from zero in two colours when they have both signs. */
-function tones(values: number[], palette: "auto" | "sequential" | "diverging") {
+function tones(values: number[], palette: "auto" | "sequential" | "diverging" | "diverging_reversed") {
   const [lo = 0, hi = 1] = extent(values);
-  const diverging = palette === "diverging" || (palette === "auto" && lo < 0 && hi > 0);
+  const reversed = palette === "diverging_reversed";
+  const diverging = palette === "diverging" || reversed || (palette === "auto" && lo < 0 && hi > 0);
   const far = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
   const share = (v: number) => (diverging ? Math.abs(v) / far : (v - lo) / (hi - lo || 1));
-  const side = (v: number) => (v < 0 ? ("down" as const) : ("up" as const));
+  const side = (v: number) => (v < 0 !== reversed ? ("down" as const) : ("up" as const));
   return {
     lo,
     hi,
     look: (v: number) => ({ fill: 0.06 + 0.88 * Math.max(0, Math.min(1, share(v))), cell: { tone: diverging ? side(v) : null } }),
-    ends: { lo: diverging ? -far : lo, hi: diverging ? far : hi, diverging },
+    ends: { lo: diverging ? -far : lo, hi: diverging ? far : hi, diverging, reversed },
   };
 }
 

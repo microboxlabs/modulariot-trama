@@ -419,8 +419,9 @@ function drawRamp(ctx: CanvasRenderingContext2D, ramp: Ramp, f: Frame, top: numb
   const x1 = f.body.x + f.body.w - right - 12 - ctx.measureText(hi).width - 6;
   const x0 = x1 - 72;
   const strip = ctx.createLinearGradient(x0, 0, x1, 0);
+  const [below, above] = ramp.reversed ? (["hi", "lo"] as const) : (["lo", "hi"] as const);
   const stops: [number, string][] = ramp.diverging
-    ? [[0, withAlpha(sideColor("lo"), 0.94)], [0.5, withAlpha(sideColor("lo"), 0.06)], [0.5, withAlpha(sideColor("hi"), 0.06)], [1, withAlpha(sideColor("hi"), 0.94)]]
+    ? [[0, withAlpha(sideColor(below), 0.94)], [0.5, withAlpha(sideColor(below), 0.06)], [0.5, withAlpha(sideColor(above), 0.06)], [1, withAlpha(sideColor(above), 0.94)]]
     : [[0, withAlpha(THEME.brandInk, 0.06)], [1, withAlpha(THEME.brandInk, 0.94)]];
   for (const [at, color] of stops) strip.addColorStop(at, color);
   ctx.fillStyle = strip;

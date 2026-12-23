@@ -529,7 +529,10 @@ describe("plot update", () => {
 
     const signed = plot.update(null, reading([{ a: "x", b: "y", v: -5 }, { a: "x", b: "z", v: 10 }]), sp([{ type: "cell", x: "a", y: "b", value: "v" }]), 0);
     expect((signed.layers[0] as Poly[]).map((c) => c.cell!.tone)).toEqual(["down", "up"]);
-    expect(signed.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true });
+    expect(signed.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true, reversed: false });
+    const flipped = plot.update(null, reading([{ a: "x", b: "y", v: -5 }, { a: "x", b: "z", v: 10 }]), sp([{ type: "cell", x: "a", y: "b", value: "v", palette: "diverging_reversed" }]), 0);
+    expect((flipped.layers[0] as Poly[]).map((c) => c.cell!.tone)).toEqual(["up", "down"]);
+    expect(flipped.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true, reversed: true });
 
     const many = Array.from({ length: 150 }, (_, i) => ({ anio: `${1880 + i}-01-01`, fila: "global", v: i }));
     const stripes = plot.update(null, reading(many), sp([{ type: "cell", x: "anio", y: "fila", value: "v" }]), 0);

@@ -182,7 +182,7 @@ const cellsSpec = z.strictObject({
   y: column,
   value: column,
   reduce: z.enum(["sum", "mean", "max", "min", "count"]).default("sum"),
-  palette: z.enum(["auto", "sequential", "diverging"]).default("auto"),
+  palette: z.enum(["auto", "sequential", "diverging", "diverging_reversed"]).default("auto"),
   labels: z.boolean().default(false),
   sort: z.enum(["data", "value", "name"]).default("data"),
   ...common,
@@ -198,7 +198,7 @@ export const cells = preset(
     roles: [need("x", "Columnas", "text"), need("y", "Filas", "text"), need("value", "Valor (color)"), FACET],
     options: [
       { id: "reduce", label: "Varias filas en una celda", type: "choice", choices: [{ value: "sum", label: "Suma" }, { value: "mean", label: "Promedio" }, { value: "max", label: "Máximo" }, { value: "min", label: "Mínimo" }, { value: "count", label: "Cuenta" }] },
-      { id: "palette", label: "Colores", type: "choice", choices: [{ value: "auto", label: "Automáticos" }, { value: "sequential", label: "De menos a más" }, { value: "diverging", label: "Dos colores desde el cero" }] },
+      { id: "palette", label: "Colores", type: "choice", choices: [{ value: "auto", label: "Automáticos" }, { value: "sequential", label: "De menos a más" }, { value: "diverging", label: "Dos colores desde el cero" }, { value: "diverging_reversed", label: "Dos colores desde el cero, invertidos" }] },
       { id: "labels", label: "Escribir el valor en cada celda", type: "boolean" },
       { id: "sort", label: "Orden de las categorías", type: "choice", choices: [{ value: "data", label: "Como llegan" }, { value: "value", label: "Filas de mayor a menor" }, { value: "name", label: "Por nombre" }] },
       ...axesOptions,

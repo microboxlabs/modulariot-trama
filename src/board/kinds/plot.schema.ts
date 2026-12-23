@@ -42,7 +42,7 @@ const rect = z.strictObject({
   y: column,
   y2: column.nullable().default(null),
   value: column.nullable().default(null),
-  palette: z.enum(["auto", "sequential", "diverging"]).default("auto"),
+  palette: z.enum(["auto", "sequential", "diverging", "diverging_reversed"]).default("auto"),
   series,
 });
 const density = z.strictObject({ type: z.literal("density"), x: column, y: column, series });
@@ -52,7 +52,7 @@ const cell = z.strictObject({
   y: column,
   value: column,
   reduce: z.enum(["sum", "mean", "max", "min", "count"]).default("sum"),
-  palette: z.enum(["auto", "sequential", "diverging"]).default("auto"),
+  palette: z.enum(["auto", "sequential", "diverging", "diverging_reversed"]).default("auto"),
   label: z.boolean().default(false),
 });
 const rule = z.strictObject({
