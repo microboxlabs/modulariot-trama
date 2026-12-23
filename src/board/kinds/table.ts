@@ -267,7 +267,8 @@ function update(prev: TableModel | null, r: Reading, s: TableSpec, t: number): T
   }
   m.lastChange = lastChange;
   if (!m.userSort) {
-    m.sortBy = s.sort ?? s.value;
+    const by = s.sort ?? s.value;
+    m.sortBy = by && m.cols.some((c) => c.name === by) ? by : null;
     m.desc = s.desc;
   }
   sortRows(m, t);

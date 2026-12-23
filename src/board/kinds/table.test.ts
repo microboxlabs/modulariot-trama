@@ -197,6 +197,15 @@ describe("table draw", () => {
     expect(out.some((t) => t.startsWith("Efecto"))).toBe(true);
   });
 
+  it("keeps the reading's order when its value column is hidden", () => {
+    const rows = [{ Marca: "TARUKA", signo: -1 }, { Marca: "VELKA", signo: 1 }, { Marca: "ORVIK", signo: -1 }];
+    const s = spec({ key: "Marca", value: "signo", columns: ["Marca"], rules: [{ min: null, max: 0, state: "critico" }, { min: 0, max: null, state: "ok" }] });
+    const m = table.update(null, reading(rows), s, 0);
+    expect(m.order).toEqual(["TARUKA", "VELKA", "ORVIK"]);
+    expect(table.summary(m, s)).not.toContain("ordenadas por");
+    expect([...m.rows.values()].map((r) => r.state)).toEqual(["critico", "ok", "critico"]);
+  });
+
   it("keeps a tone pill's text whole", () => {
     const rows = [
       { Marca: "VALDEN", Tipo: "Competencia", "Cambio frente al mes anterior (puntos)": 1.3, "Efecto para las marcas propias (puntos)": -1.1 },
