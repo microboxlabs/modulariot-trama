@@ -1,0 +1,22 @@
+{
+  "title": "Entregas · Pedido a cobro",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Entregas completas y a tiempo (OTIF)\n\nUn pedido cumple cuando todas sus posiciones tuvieron salida de mercancía completa hasta la fecha pedida más {{tolerancia_dias}} días. OTIF = pedidos que cumplen / pedidos con fecha pedida hasta el corte. Se mide con la salida de mercancía, no con la llegada al cliente. Meta: {{meta_otif}} %."},
+    {"op": "add_query", "ref": "q-otif", "connectionId": "proyecto", "kind": "SQL", "statement": "select inicio_trimestre, 'Planta ' || planta as serie, otif_pct as otif from pc_otif_planta union all select distinct inicio_trimestre, 'Meta', meta_pct from pc_otif_planta order by 1, 2", "title": "OTIF por planta y meta"},
+    {"op": "add_node", "ref": "nq-otif", "kind": "query", "x": 0, "y": 150, "queryId": "q-otif"},
+    {"op": "add_node", "ref": "otif", "kind": "live", "x": 0, "y": 230, "w": 760, "h": 360, "view": {"kind": "timeseries", "spec": {"time": "inicio_trimestre", "value": "otif", "series": "serie", "label": "OTIF por planta y trimestre", "unit": "%", "yMin": 0, "yMax": 100}}},
+    {"op": "add_edge", "from": "nq-otif", "to": "otif"},
+    {"op": "add_query", "ref": "q-causas", "connectionId": "proyecto", "kind": "SQL", "statement": "select 'Planta ' || planta as planta, resultado, count(*) as pedidos from pc_pedidos where evaluable and not otif and inicio_trimestre = cast(date_trunc('quarter', corte) as date) group by all order by planta, resultado", "title": "Causas de incumplimiento"},
+    {"op": "add_node", "ref": "nq-causas", "kind": "query", "x": 800, "y": 150, "queryId": "q-causas"},
+    {"op": "add_node", "ref": "causas", "kind": "live", "x": 800, "y": 230, "w": 440, "h": 360, "view": {"kind": "bars", "spec": {"category": "planta", "value": "pedidos", "series": "resultado", "mode": "stacked", "label": "Pedidos que no cumplieron, trimestre actual", "decimals": 0}}},
+    {"op": "add_edge", "from": "nq-causas", "to": "causas"},
+    {"op": "add_query", "ref": "q-atraso", "connectionId": "proyecto", "kind": "SQL", "statement": "select 'Planta ' || planta as planta, date_diff('day', fecha_pedida, ultima_salida) as dias_atraso from pc_pedidos where resultado = 'Completo con atraso' and inicio_trimestre = cast(date_trunc('quarter', corte) as date) order by planta", "title": "Días de atraso"},
+    {"op": "add_node", "ref": "nq-atraso", "kind": "query", "x": 0, "y": 710, "queryId": "q-atraso"},
+    {"op": "add_node", "ref": "atraso", "kind": "live", "x": 0, "y": 790, "w": 500, "h": 320, "view": {"kind": "box", "spec": {"category": "planta", "value": "dias_atraso", "label": "Días de atraso de los pedidos tardíos, trimestre actual", "yTitle": "días"}}},
+    {"op": "add_edge", "from": "nq-atraso", "to": "atraso"},
+    {"op": "add_query", "ref": "q-fallas", "connectionId": "proyecto", "kind": "SQL", "statement": "select pedido, cliente_nombre, planta, fecha_pedida, ultima_salida, resultado, monto_neto from pc_pedidos where evaluable and not otif and inicio_trimestre = cast(date_trunc('quarter', corte) as date) order by fecha_pedida desc", "title": "Pedidos que no cumplieron"},
+    {"op": "add_node", "ref": "nq-fallas", "kind": "query", "x": 540, "y": 710, "queryId": "q-fallas"},
+    {"op": "add_node", "ref": "fallas", "kind": "live", "x": 540, "y": 790, "w": 700, "h": 320, "view": {"kind": "table", "spec": {"key": "pedido", "columns": ["pedido", "cliente_nombre", "planta", "fecha_pedida", "ultima_salida", "resultado", "monto_neto"], "sort": "fecha_pedida", "desc": true, "label": "Pedidos que no cumplieron, trimestre actual", "formats": [{"column": "resultado", "tone": true}]}}},
+    {"op": "add_edge", "from": "nq-fallas", "to": "fallas"}
+  ]
+}

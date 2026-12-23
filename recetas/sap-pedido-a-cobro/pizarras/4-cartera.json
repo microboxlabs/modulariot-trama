@@ -1,0 +1,30 @@
+{
+  "title": "Cartera · Pedido a cobro",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Cartera y DSO\n\nCartera: partidas de clientes de la sociedad {{sociedad}} abiertas a cada fecha. DSO = cartera abierta / facturación bruta de los últimos 90 días × 90. Los tramos cuentan los días desde el vencimiento neto (NetDueDate) hasta el corte."},
+    {"op": "add_query", "ref": "q-dso", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, dso from pc_dso_mes where ventana_completa order by fecha", "title": "DSO por mes"},
+    {"op": "add_node", "ref": "nq-dso", "kind": "query", "x": 0, "y": 150, "queryId": "q-dso"},
+    {"op": "add_node", "ref": "dso", "kind": "live", "x": 0, "y": 230, "w": 600, "h": 280, "view": {"kind": "timeseries", "spec": {"time": "fecha", "value": "dso", "label": "DSO al cierre de cada mes", "unit": "días"}}},
+    {"op": "add_edge", "from": "nq-dso", "to": "dso"},
+    {"op": "add_query", "ref": "q-tramos", "connectionId": "proyecto", "kind": "SQL", "statement": "select tramo, round(sum(monto) / 1e6) as monto_mm from pc_cartera group by tramo, orden_tramo order by orden_tramo", "title": "Cartera por tramo"},
+    {"op": "add_node", "ref": "nq-tramos", "kind": "query", "x": 640, "y": 150, "queryId": "q-tramos"},
+    {"op": "add_node", "ref": "tramos", "kind": "live", "x": 640, "y": 230, "w": 600, "h": 280, "view": {"kind": "bars", "spec": {"category": "tramo", "value": "monto_mm", "label": "Cartera por tramo de atraso al corte", "unit": "MM$", "decimals": 0}}},
+    {"op": "add_edge", "from": "nq-tramos", "to": "tramos"},
+    {"op": "add_query", "ref": "q-vencidos", "connectionId": "proyecto", "kind": "SQL", "statement": "select cliente_nombre, round(sum(monto) / 1e6, 1) as vencido_mm, arg_max(tramo, orden_tramo) as peor_tramo from pc_cartera where dias_vencido > 0 group by cliente_nombre having sum(monto) > 0 order by vencido_mm desc", "title": "Clientes con cartera vencida"},
+    {"op": "add_node", "ref": "nq-vencidos", "kind": "query", "x": 0, "y": 630, "queryId": "q-vencidos"},
+    {"op": "add_node", "ref": "vencidos", "kind": "live", "x": 0, "y": 710, "w": 600, "h": 320, "view": {"kind": "ranking", "spec": {"key": "cliente_nombre", "value": "vencido_mm", "category": "peor_tramo", "label": "Clientes con más cartera vencida", "unit": "MM$", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-vencidos", "to": "vencidos"},
+    {"op": "add_query", "ref": "q-vencido_90", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, round(vencido_90 / 1e6, 1) as vencido_mm from pc_dso_mes order by fecha", "title": "Vencido a más de 90 días por mes"},
+    {"op": "add_node", "ref": "nq-vencido_90", "kind": "query", "x": 640, "y": 630, "queryId": "q-vencido_90"},
+    {"op": "add_node", "ref": "vencido_90", "kind": "live", "x": 640, "y": 710, "w": 600, "h": 320, "view": {"kind": "timeseries", "spec": {"time": "fecha", "value": "vencido_mm", "label": "Vencido a más de 90 días, al cierre de cada mes", "unit": "MM$"}}},
+    {"op": "add_edge", "from": "nq-vencido_90", "to": "vencido_90"},
+    {"op": "add_query", "ref": "q-partidas_90", "connectionId": "proyecto", "kind": "SQL", "statement": "select cliente_nombre, documento, factura, pedido, vencimiento, dias_vencido, monto from pc_cartera where dias_vencido > 90 order by dias_vencido desc", "title": "Partidas vencidas a más de 90 días"},
+    {"op": "add_node", "ref": "nq-partidas_90", "kind": "query", "x": 0, "y": 1150, "queryId": "q-partidas_90"},
+    {"op": "add_node", "ref": "partidas_90", "kind": "live", "x": 0, "y": 1230, "w": 760, "h": 320, "view": {"kind": "table", "spec": {"key": "documento", "columns": ["cliente_nombre", "documento", "factura", "pedido", "vencimiento", "dias_vencido", "monto"], "sort": "dias_vencido", "desc": true, "label": "Partidas vencidas hace más de 90 días", "formats": [{"column": "monto", "display": "bar"}]}}},
+    {"op": "add_edge", "from": "nq-partidas_90", "to": "partidas_90"},
+    {"op": "add_query", "ref": "q-ciclo", "connectionId": "proyecto", "kind": "SQL", "statement": "select cast(date_trunc('month', cobrado_el) as date) as mes, round(avg(dias_pedido_a_cobro), 1) as dias from pc_pedidos where cobrado_el is not null group by mes order by mes", "title": "Días del pedido al cobro"},
+    {"op": "add_node", "ref": "nq-ciclo", "kind": "query", "x": 800, "y": 1150, "queryId": "q-ciclo"},
+    {"op": "add_node", "ref": "ciclo", "kind": "live", "x": 800, "y": 1230, "w": 440, "h": 320, "view": {"kind": "timeseries", "spec": {"time": "mes", "value": "dias", "label": "Días del pedido al cobro, por mes de pago", "unit": "días"}}},
+    {"op": "add_edge", "from": "nq-ciclo", "to": "ciclo"}
+  ]
+}

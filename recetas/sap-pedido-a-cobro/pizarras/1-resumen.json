@@ -1,0 +1,32 @@
+{
+  "title": "Resumen · Pedido a cobro",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Del pedido al cobro\n\nPedidos de clase {{tipo_pedido}} creados desde el {{desde}} y partidas de clientes de la sociedad {{sociedad}}. La fecha de corte es el día más reciente con pedidos o partidas leídos de SAP."},
+    {"op": "add_query", "ref": "q-otif", "connectionId": "proyecto", "kind": "SQL", "statement": "select inicio_trimestre, round(100.0 * sum(pedidos_otif) / sum(pedidos), 1) as otif from pc_otif_planta group by inicio_trimestre order by inicio_trimestre", "title": "OTIF por trimestre"},
+    {"op": "add_node", "ref": "nq-otif", "kind": "query", "x": 0, "y": 150, "queryId": "q-otif"},
+    {"op": "add_node", "ref": "otif", "kind": "live", "x": 0, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "otif", "time": "inicio_trimestre", "label": "OTIF del trimestre, todas las plantas", "unit": "%", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-otif", "to": "otif"},
+    {"op": "add_query", "ref": "q-retenidos", "connectionId": "proyecto", "kind": "SQL", "statement": "select count(*) as pedidos from pc_pedidos where retenido", "title": "Pedidos retenidos"},
+    {"op": "add_node", "ref": "nq-retenidos", "kind": "query", "x": 320, "y": 150, "queryId": "q-retenidos"},
+    {"op": "add_node", "ref": "retenidos", "kind": "live", "x": 320, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "pedidos", "label": "Pedidos retenidos por crédito", "decimals": 0}}},
+    {"op": "add_edge", "from": "nq-retenidos", "to": "retenidos"},
+    {"op": "add_query", "ref": "q-dso", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, dso from pc_dso_mes where ventana_completa order by fecha", "title": "DSO por mes"},
+    {"op": "add_node", "ref": "nq-dso", "kind": "query", "x": 640, "y": 150, "queryId": "q-dso"},
+    {"op": "add_node", "ref": "dso", "kind": "live", "x": 640, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "dso", "time": "fecha", "label": "DSO al corte", "unit": "días", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-dso", "to": "dso"},
+    {"op": "add_query", "ref": "q-vencido", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, round(vencido_90 / 1e6) as vencido_mm from pc_dso_mes order by fecha", "title": "Vencido a más de 90 días"},
+    {"op": "add_node", "ref": "nq-vencido", "kind": "query", "x": 960, "y": 150, "queryId": "q-vencido"},
+    {"op": "add_node", "ref": "vencido", "kind": "live", "x": 960, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "vencido_mm", "time": "fecha", "label": "Cartera vencida a más de 90 días", "unit": "MM$", "decimals": 0}}},
+    {"op": "add_edge", "from": "nq-vencido", "to": "vencido"},
+    {"op": "add_query", "ref": "q-otif_planta", "connectionId": "proyecto", "kind": "SQL", "statement": "select trimestre, 'Planta ' || planta as planta, otif_pct from pc_otif_planta order by trimestre, planta", "title": "OTIF por planta y trimestre"},
+    {"op": "add_node", "ref": "nq-otif_planta", "kind": "query", "x": 0, "y": 530, "queryId": "q-otif_planta"},
+    {"op": "add_node", "ref": "otif_planta", "kind": "live", "x": 0, "y": 610, "w": 800, "h": 320, "view": {"kind": "bars", "spec": {"category": "trimestre", "value": "otif_pct", "series": "planta", "mode": "grouped", "label": "OTIF por planta y trimestre", "unit": "%", "decimals": 1, "yMin": 0, "yMax": 100}}},
+    {"op": "add_edge", "from": "nq-otif_planta", "to": "otif_planta"},
+    {"op": "add_node", "ref": "donde", "kind": "note", "x": 840, "y": 530, "w": 400, "h": 230, "text": "### Dónde mirar\n\n- **Entregas**: OTIF por planta y por qué fallan los pedidos.\n- **Crédito**: pedidos retenidos y días hasta la liberación.\n- **Cartera**: tramos de atraso, clientes vencidos y DSO por mes.\n- **Controles**: hallazgos abiertos de cada control."},
+    {"op": "add_node", "ref": "conciliar", "kind": "note", "x": 0, "y": 1050, "w": 1240, "h": 110, "text": "### Totales para conciliar con el sistema\n\nFilas y totales leídos de cada fuente, por mes de su fecha principal. Compárelos con los informes de SAP del mismo período: VA05 para pedidos, VL06O para entregas y FBL5N para partidas de clientes, o sus apps Fiori. Una diferencia indica un filtro de la lectura o un permiso que falta."},
+    {"op": "add_query", "ref": "q-totales", "connectionId": "proyecto", "kind": "SQL", "statement": "select fuente, mes, filas, total, campo_total, campo_fecha, entidad from pc_totales order by fuente, mes desc nulls first", "title": "Totales para conciliar con el sistema"},
+    {"op": "add_node", "ref": "nq-totales", "kind": "query", "x": 0, "y": 1200, "queryId": "q-totales"},
+    {"op": "add_node", "ref": "totales", "kind": "live", "x": 0, "y": 1280, "w": 1240, "h": 420, "view": {"kind": "table", "spec": {"columns": ["fuente", "mes", "filas", "total", "campo_total", "campo_fecha", "entidad"], "label": "Totales para conciliar con el sistema"}}},
+    {"op": "add_edge", "from": "nq-totales", "to": "totales"}
+  ]
+}

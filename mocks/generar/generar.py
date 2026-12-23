@@ -2596,6 +2596,83 @@ def build_odoo_all(rng):
             "stock": stock, "recs": recs}
 
 
+# ---------------------------------------------------------------- expected values of the recipes
+
+RECETAS = MOCKS.parent / "recetas"
+
+
+def write_expected(recipe, tables, values):
+    """pruebas/esperado.json of a recipe folder that has its receta.json; values use the default parameters."""
+    folder = RECETAS / recipe
+    if not (folder / "receta.json").exists():
+        return
+    dump = lambda v: json.dumps(v, ensure_ascii=False)
+    lines = ["{", '  "tables": {']
+    lines += [f'    {dump(name)}: {{"rows": {rows}}}' + ("," if i < len(tables) - 1 else "") for i, (name, rows) in enumerate(tables.items())]
+    lines += ["  },", '  "values": [']
+    lines += ["    " + dump(v) + ("," if i < len(values) - 1 else "") for i, v in enumerate(values)]
+    lines += ["  ]", "}", ""]
+    (folder / "pruebas").mkdir(exist_ok=True)
+    (folder / "pruebas" / "esperado.json").write_text("\n".join(lines), encoding="utf-8")
+
+
+def value(title, sql, expected, tolerance=None):
+    v = {"title": title, "sql": sql, "expected": expected}
+    if tolerance is not None:
+        v["tolerance"] = tolerance
+    return v
+
+
+def expected_pedido_a_cobro(sap):
+    orders, ar, deliveries = sap["orders"], sap["ar"], sap["deliveries"]
+    retention = 3
+    otif = defaultdict(lambda: [0, 0])
+    for o in orders:
+        if o["requested"] <= CUTOFF:
+            g = otif[(o["plant"], quarter(o["requested"]))]
+            g[0] += otif_by_order(o)
+            g[1] += 1
+    last_q = quarter(CUTOFF)
+    ok, n = otif[("1200", last_q)]
+    q_ok = sum(v[0] for (_p, q), v in otif.items() if q == last_q)
+    q_n = sum(v[1] for (_p, q), v in otif.items() if q == last_q)
+    held = [o for o in orders if o["credit"] == "B" and (CUTOFF - o["created"]).days > retention]
+    open_ar = [a for a in ar if a["posted"] <= CUTOFF and (a["paid"] is None or a["paid"] > CUTOFF)]
+    billed_90 = sum(a["amount"] for a in ar if CUTOFF - timedelta(days=89) <= a["posted"] <= CUTOFF)
+    released = [(o["deliveries"][0]["created"] - o["created"]).days for o in orders
+                if o["credit"] == "D" and o["deliveries"] and o["created"].year == 2026]
+    nov = [o for o in orders if (o["created"].year, o["created"].month) == (2026, 11)]
+    months = lambda ds: {(d.year, d.month) for d in ds}
+    ar_months = {("RV",) + m for m in months(a["posted"] for a in ar)} | {("DZ",) + m for m in months(a["paid"] for a in ar if a["paid"])}
+    totals = len(months(o["created"] for o in orders)) + len(months(d["created"] for d in deliveries)) + len(ar_months) + 3
+    month_ends = len([1 for y, m in MONTHS if month_end(y, m) < CUTOFF]) + 1
+    write_expected("sap-pedido-a-cobro", {
+        "pc_pedidos": len(orders),
+        "pc_otif_planta": len(otif),
+        "pc_cartera": len(open_ar),
+        "pc_dso_mes": month_ends,
+        "pc_totales": totals,
+    }, [
+        value("OTIF de la planta 1200 en 2026-T4 (%)", "select otif_pct from pc_otif_planta where planta = '1200' and trimestre = '2026-T4'",
+              round(100 * ok / n, 1), 0.05),
+        value("OTIF de todas las plantas en 2026-T4 (%)", "select round(100.0 * sum(pedidos_otif) / sum(pedidos), 1) from pc_otif_planta where trimestre = '2026-T4'",
+              round(100 * q_ok / q_n, 1), 0.05),
+        value("Pedidos retenidos por crédito más de 3 días", "select count(*) from pc_pedidos where retencion_critica", len(held)),
+        value("Monto neto retenido más de 3 días", "select sum(monto_neto) from pc_pedidos where retencion_critica", money(sum(o["net"] for o in held)), 1),
+        value("Cartera abierta al corte", "select sum(monto) from pc_cartera", money(sum(a["amount"] for a in open_ar)), 1),
+        value("Cartera vencida a más de 90 días al corte", "select sum(monto) from pc_cartera where dias_vencido > 90",
+              money(sum(a["amount"] for a in open_ar if (CUTOFF - a["due"]).days > 90)), 1),
+        value("DSO al corte (días)", "select dso from pc_dso_mes order by fecha desc limit 1",
+              round(sum(a["amount"] for a in open_ar) / billed_90 * 90, 1), 0.05),
+        value("Días a la primera entrega de los pedidos liberados por crédito en 2026",
+              "select round(avg(dias_a_primera_entrega), 2) from pc_pedidos where estado_credito = 'D' and year(creado) = 2026",
+              round(sum(released) / len(released), 2), 0.005),
+        value("Pedidos leídos de noviembre de 2026", "select filas from pc_totales where fuente = 'Pedidos de venta' and mes = date '2026-11-01'", len(nov)),
+        value("Monto neto de los pedidos de noviembre de 2026", "select total from pc_totales where fuente = 'Pedidos de venta' and mes = date '2026-11-01'",
+              money(sum(o["net"] for o in nov)), 1),
+    ])
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -2612,6 +2689,7 @@ def main():
     sap = build_sap_all(random.Random(SEED + 2), ours_expected)
     build_salesforce(random.Random(SEED + 3), sap, ours_expected)
     build_odoo_all(random.Random(SEED + 4))
+    expected_pedido_a_cobro(sap)
     FACTS.write()
     print(f"wrote {DATOS} and {HECHOS}")
 

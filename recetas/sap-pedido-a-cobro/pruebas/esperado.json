@@ -1,0 +1,21 @@
+{
+  "tables": {
+    "pc_pedidos": {"rows": 8822},
+    "pc_otif_planta": {"rows": 24},
+    "pc_cartera": {"rows": 687},
+    "pc_dso_mes": {"rows": 24},
+    "pc_totales": {"rows": 98}
+  },
+  "values": [
+    {"title": "OTIF de la planta 1200 en 2026-T4 (%)", "sql": "select otif_pct from pc_otif_planta where planta = '1200' and trimestre = '2026-T4'", "expected": 61.2, "tolerance": 0.05},
+    {"title": "OTIF de todas las plantas en 2026-T4 (%)", "sql": "select round(100.0 * sum(pedidos_otif) / sum(pedidos), 1) from pc_otif_planta where trimestre = '2026-T4'", "expected": 85.5, "tolerance": 0.05},
+    {"title": "Pedidos retenidos por crédito más de 3 días", "sql": "select count(*) from pc_pedidos where retencion_critica", "expected": 15},
+    {"title": "Monto neto retenido más de 3 días", "sql": "select sum(monto_neto) from pc_pedidos where retencion_critica", "expected": 1186545000, "tolerance": 1},
+    {"title": "Cartera abierta al corte", "sql": "select sum(monto) from pc_cartera", "expected": 103201005460, "tolerance": 1},
+    {"title": "Cartera vencida a más de 90 días al corte", "sql": "select sum(monto) from pc_cartera where dias_vencido > 90", "expected": 1673381570, "tolerance": 1},
+    {"title": "DSO al corte (días)", "sql": "select dso from pc_dso_mes order by fecha desc limit 1", "expected": 49.8, "tolerance": 0.05},
+    {"title": "Días a la primera entrega de los pedidos liberados por crédito en 2026", "sql": "select round(avg(dias_a_primera_entrega), 2) from pc_pedidos where estado_credito = 'D' and year(creado) = 2026", "expected": 4.83, "tolerance": 0.005},
+    {"title": "Pedidos leídos de noviembre de 2026", "sql": "select filas from pc_totales where fuente = 'Pedidos de venta' and mes = date '2026-11-01'", "expected": 367},
+    {"title": "Monto neto de los pedidos de noviembre de 2026", "sql": "select total from pc_totales where fuente = 'Pedidos de venta' and mes = date '2026-11-01'", "expected": 55629799000, "tolerance": 1}
+  ]
+}

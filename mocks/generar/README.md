@@ -28,6 +28,10 @@ Each system folder has a `schema.json` and one JSONL file per entity set, object
 | Odoo | `<model>.jsonl` | many2one is the related id; x2many is a list of ids; datetimes are UTC, `YYYY-MM-DD HH:MM:SS`. |
 | Market | `inscripciones.csv` | UTF-8, `;` separator, one row per month, region, brand, model, version and segment. Months 2025-01 to 2026-11. |
 
+## Expected values of the recipes
+
+The same command writes `recetas/<id>/pruebas/esperado.json` for each recipe folder that has a `receta.json`. The values come from the generator's own records, with the recipe's default parameters, not from the recipe's SQL.
+
 ## Changing the data
 
-Edit `generar.py` (data) or `esquemas.py` (fields), run the command, and commit `generar.py`, `esquemas.py` and `hechos.md` together.
+Edit `generar.py` (data) or `esquemas.py` (fields), run the command, and commit `generar.py`, `esquemas.py`, `hechos.md` and the changed `esperado.json` files together.
