@@ -1,7 +1,8 @@
-//! The first recipe of the catalog against the simulators of `mocks/run.sh`, bound by
-//! connection type to the connections of `examples/simuladores.toml`. Runs only with
-//! TRAMA_TEST_MOCKS=1. A FILE role reads `recetas/<id>/pruebas/<role>.csv` when present,
-//! otherwise its source's example rows.
+//! A recipe of the catalog against the simulators of `mocks/run.sh`, bound by connection
+//! type to the connections of `examples/simuladores.toml`. Runs only with TRAMA_TEST_MOCKS=1.
+//! The recipe is TRAMA_TEST_RECIPE, or the first one whose systems are all simulated or
+//! FILE. A FILE role reads `recetas/<id>/pruebas/<role>.csv` when present, otherwise its
+//! source's example rows.
 
 mod support;
 
@@ -22,13 +23,20 @@ fn env(name: &str) -> Option<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_first_recipe_runs_and_verifies_against_the_simulators() {
+async fn a_recipe_runs_and_verifies_against_the_simulators() {
     if std::env::var("TRAMA_TEST_MOCKS").as_deref() != Ok("1") {
         eprintln!("skipped: start mocks/run.sh and set TRAMA_TEST_MOCKS=1");
         return;
     }
     let engine = support::duckdb().expect("TRAMA_TEST_MOCKS=1 needs the DuckDB CLI");
-    let package = trama_recipes::catalog().first().expect("the catalog has no recipe: recetas/ is empty");
+    let simulated = |p: &&trama_recipes::Package| {
+        let systems = &p.manifest().systems;
+        systems.iter().any(|s| s.kind != "FILE") && systems.iter().all(|s| s.kind == "FILE" || BY_TYPE.iter().any(|(t, _)| *t == s.kind))
+    };
+    let package = match std::env::var("TRAMA_TEST_RECIPE") {
+        Ok(id) => trama_recipes::package(&id).unwrap_or_else(|| panic!("recipe {id} is not in the catalog")),
+        Err(_) => trama_recipes::catalog().iter().find(simulated).expect("no recipe of the catalog reads only simulated systems"),
+    };
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut config = Config::load(&crate_dir.join("examples/simuladores.toml")).unwrap();
     let dir = tempfile::tempdir().unwrap();

@@ -93,7 +93,7 @@ impl State {
 
 /// A value as the text of a key or a message: text as is, null empty, a whole number
 /// without decimals, the rest as JSON.
-fn text(v: Option<&Value>) -> String {
+pub(crate) fn text(v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(s)) => s.clone(),

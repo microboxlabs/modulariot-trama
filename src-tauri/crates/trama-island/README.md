@@ -102,4 +102,4 @@ cargo run --manifest-path src-tauri/Cargo.toml -p trama-island -- \
 | Command | Needs |
 | --- | --- |
 | `cargo test -p trama-island` | The DuckDB CLI of the desktop app, or `TRAMA_DUCKDB`; tests that need it are skipped without it. |
-| `TRAMA_TEST_MOCKS=1 cargo test -p trama-island --test simuladores` | `mocks/run.sh` started. Runs the first recipe of the catalog against the simulators and checks its `pruebas/esperado.json`. |
+| `TRAMA_TEST_MOCKS=1 cargo test -p trama-island --test simuladores` | `mocks/run.sh` started. Runs a recipe against the simulators and checks its `pruebas/esperado.json`: `TRAMA_TEST_RECIPE=<id>`, or the first recipe of the catalog that reads only simulated systems and files. |

@@ -26,9 +26,8 @@ fn number(v: &Value) -> Option<f64> {
 
 fn shown(v: &Value) -> String {
     match v {
-        Value::String(s) => s.clone(),
         Value::Null => "vacío".into(),
-        other => other.to_string(),
+        other => crate::findings::text(Some(other)),
     }
 }
 
