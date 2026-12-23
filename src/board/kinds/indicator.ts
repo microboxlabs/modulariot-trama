@@ -113,23 +113,34 @@ function drawFarLabel(ctx: CanvasRenderingContext2D, s: IndicatorSpec, f: Frame,
 
 /** The number, its unit and the accent line after a change. */
 function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec, at: { x: number; y: number; size: number; max: number }, flash: number): void {
-  const { x, y, size } = at;
+  const { x, y } = at;
+  const number = s.unit === "$" ? unitText(text, "$") : text;
+  const unit = s.unit && s.unit !== "$" ? unitFor(text, s.unit) : "";
+  // The number shrinks until it fits beside its unit.
+  const widthAt = (size: number) => {
+    ctx.font = font(size, 650);
+    const n = ctx.measureText(number).width;
+    ctx.font = font(size * 0.42, 600);
+    return n + (unit ? size * 0.12 + ctx.measureText(unit).width : 0);
+  };
+  const size = Math.max(at.size * 0.6, at.size * Math.min(1, at.max / widthAt(at.size)));
+  const top = y + at.size - size;
   ctx.font = font(size, 650);
   ctx.textBaseline = "top";
   ctx.fillStyle = THEME.ink;
-  const shown = fit(ctx, s.unit === "$" ? unitText(text, "$") : text, at.max);
-  ctx.fillText(shown, x, y);
+  const shown = fit(ctx, number, at.max);
+  ctx.fillText(shown, x, top);
   const nw = ctx.measureText(shown).width;
-  if (s.unit && s.unit !== "$") {
+  if (unit) {
     ctx.font = font(size * 0.42, 600);
     ctx.fillStyle = THEME.muted;
-    ctx.fillText(unitFor(text, s.unit), x + nw + size * 0.12, y + size * 0.45);
+    ctx.fillText(unit, x + nw + size * 0.12, top + size * 0.45);
   }
   if (flash > 0) {
     ctx.save();
     ctx.globalAlpha *= flash;
     ctx.fillStyle = THEME.accent;
-    ctx.fillRect(x, y + size * 1.02, nw, Math.max(2, size * 0.04));
+    ctx.fillRect(x, top + size * 1.02, nw, Math.max(2, size * 0.04));
     ctx.restore();
   }
 }

@@ -211,6 +211,21 @@ describe("indicator", () => {
     expect(indicator.summary(b, indSpec())).toBe("Indicador «Pedidos»: 12, ▲ +2 (20,0 %) frente a la lectura anterior.");
   });
 
+  it("shrinks a long number so its unit stays inside the card", () => {
+    const s = indSpec({ unit: "MM$" });
+    const m = indicator.update(null, reading([{ v: "103201" }]), s, 0);
+    for (const lod of ["near", "far"] as const) {
+      const texts: { text: string; x: number; px: number }[] = [];
+      const ctx = fakeCtx();
+      const px = () => Number(/([\d.]+)px/.exec(String(ctx.font))?.[1] ?? 10);
+      ctx.measureText = (t: string) => ({ width: t.length * px() * 0.6 }) as TextMetrics;
+      ctx.fillText = (text: string, x: number) => void texts.push({ text, x, px: px() });
+      indicator.draw(ctx, m, s, { w: 260, h: 220, body: { x: 0, y: 24, w: 260, h: 196 }, px: 1, lod, t: 10, dt: 0.016, reduced: true, hover: null });
+      const unit = texts.find((t) => t.text === "MM$")!;
+      expect(unit.x + 3 * unit.px * 0.6).toBeLessThanOrEqual(260);
+    }
+  });
+
   it("gives the change of a percentage in points", () => {
     const a = indicator.update(null, reading([{ v: "24.1" }]), indSpec({ unit: "%", decimals: 1 }), 1);
     const b = indicator.update(a, reading([{ v: "22.3" }]), indSpec({ unit: "%", decimals: 1 }), 2);
