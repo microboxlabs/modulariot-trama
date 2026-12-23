@@ -209,6 +209,18 @@ async fn runs_in_the_same_second_take_later_seconds() {
     assert_eq!(times, ["2026-12-23T10:00:00Z", "2026-12-23T10:00:01Z"]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_file_the_source_uses_its_example_rows() {
+    let Some(engine) = duckdb() else { return };
+    let s = setup();
+    let mut c = config(&s, &engine, None);
+    c.recipes[0].files.clear();
+    let island = Island::new(c, &env).unwrap();
+    let r = island.run_at(at(0)).await;
+    assert_eq!((r.status, r.findings_open), ("ok", 2), "{r:#?}");
+    assert_eq!(r.recipes[0].sources.iter().find(|x| x.source == "minimos").map(|x| (x.rows, x.bytes)), Some((3, 0)));
+}
+
 #[test]
 fn config_errors_name_what_to_fix() {
     let s = setup();
