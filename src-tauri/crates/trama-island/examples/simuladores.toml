@@ -24,6 +24,10 @@ settings = { database = "demo", api = "json2" }
 credential = { kind = "USERNAME_PASSWORD", username = "demo@example.com", password_env = "ODOO_API_KEY" }
 
 # One block per recipe: bind each system role of its receta.json to a connection above.
+[[recipes]]
+id = "sap-pedido-a-cobro"
+connections = { sap = "sap" }
+
 # [[recipes]]
 # id = "<recipe id>"
 # connections = { erp = "sap", crm = "salesforce", contabilidad = "odoo" }

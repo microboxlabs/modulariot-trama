@@ -88,7 +88,7 @@ MIOT_TOKEN=demo-m2m cargo run --manifest-path src-tauri/Cargo.toml -p trama-isla
   verify --config src-tauri/crates/trama-island/examples/inventario.toml
 ```
 
-**SAP, Salesforce and Odoo simulators**: add a `[[recipes]]` block to `examples/simuladores.toml`, then:
+**SAP, Salesforce and Odoo simulators** (`examples/simuladores.toml` runs `sap-pedido-a-cobro`; add a `[[recipes]]` block for another recipe):
 
 ```sh
 mocks/run.sh
