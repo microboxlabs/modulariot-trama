@@ -1,0 +1,257 @@
+{
+  "title": "Mercado automotor · tendencia por marca",
+  "ops": [
+    {
+      "op": "add_node",
+      "ref": "titulo",
+      "kind": "note",
+      "x": 0,
+      "y": 0,
+      "w": 600,
+      "h": 130,
+      "text": "## Tendencia de participación\n\nParticipación mensual en % de las marcas que más venden en el año y de las marcas propias."
+    },
+    {
+      "op": "add_query",
+      "ref": "q-total",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with anio as (select marca, bool_or(es_propia) as es_propia, sum(unidades) as unidades from anac_participacion where segmento = 'Total' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca, unidades from anio qualify row_number() over (order by unidades desc) <= 5 or es_propia) select mes, marca, round(participacion, 2) as participacion from anac_participacion where segmento = 'Total' and marca in (select marca from principales) order by mes, marca",
+      "title": "Participación en el mercado total"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-total",
+      "kind": "query",
+      "x": 0,
+      "y": 180,
+      "queryId": "q-total"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-total",
+      "kind": "live",
+      "x": 0,
+      "y": 260,
+      "w": 740,
+      "h": 560,
+      "view": {
+        "kind": "timeseries",
+        "spec": {
+          "label": "Mercado total: 5 marcas que más venden en el año",
+          "time": "mes",
+          "value": "participacion",
+          "series": "marca",
+          "unit": "%"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-total",
+      "to": "v-total"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-meses",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with anio as (select marca, bool_or(es_propia) as es_propia, sum(unidades) as unidades from anac_participacion where segmento = 'Total' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca, unidades from anio qualify row_number() over (order by unidades desc) <= 15 or es_propia) select p.periodo, p.marca, round(p.participacion, 1) as participacion from anac_participacion p join principales t using (marca) where p.segmento = 'Total' order by t.unidades desc, p.periodo",
+      "title": "Participación por mes, 15 marcas"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-meses",
+      "kind": "query",
+      "x": 780,
+      "y": 180,
+      "queryId": "q-meses"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-meses",
+      "kind": "live",
+      "x": 780,
+      "y": 260,
+      "w": 740,
+      "h": 560,
+      "view": {
+        "kind": "cells",
+        "spec": {
+          "label": "Participación % por mes, 15 marcas que más venden en el año",
+          "x": "periodo",
+          "y": "marca",
+          "value": "participacion",
+          "labels": true,
+          "palette": "sequential",
+          "sort": "data"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-meses",
+      "to": "v-meses"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-tendencia-suv",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with anio as (select marca, bool_or(es_propia) as es_propia, sum(unidades) as unidades from anac_participacion where segmento = 'SUV' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca, unidades from anio qualify row_number() over (order by unidades desc) <= 5 or es_propia) select mes, marca, round(participacion, 2) as participacion from anac_participacion where segmento = 'SUV' and marca in (select marca from principales) order by mes, marca",
+      "title": "Tendencia SUV"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-tendencia-suv",
+      "kind": "query",
+      "x": 0,
+      "y": 880,
+      "queryId": "q-tendencia-suv"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-tendencia-suv",
+      "kind": "live",
+      "x": 0,
+      "y": 960,
+      "w": 350,
+      "h": 280,
+      "view": {
+        "kind": "timeseries",
+        "spec": {
+          "label": "SUV: 5 marcas que más venden",
+          "time": "mes",
+          "value": "participacion",
+          "series": "marca",
+          "unit": "%"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-tendencia-suv",
+      "to": "v-tendencia-suv"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-tendencia-camionetas",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with anio as (select marca, bool_or(es_propia) as es_propia, sum(unidades) as unidades from anac_participacion where segmento = 'Camionetas' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca, unidades from anio qualify row_number() over (order by unidades desc) <= 5 or es_propia) select mes, marca, round(participacion, 2) as participacion from anac_participacion where segmento = 'Camionetas' and marca in (select marca from principales) order by mes, marca",
+      "title": "Tendencia Camionetas"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-tendencia-camionetas",
+      "kind": "query",
+      "x": 390,
+      "y": 880,
+      "queryId": "q-tendencia-camionetas"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-tendencia-camionetas",
+      "kind": "live",
+      "x": 390,
+      "y": 960,
+      "w": 350,
+      "h": 280,
+      "view": {
+        "kind": "timeseries",
+        "spec": {
+          "label": "Camionetas: 5 marcas que más venden",
+          "time": "mes",
+          "value": "participacion",
+          "series": "marca",
+          "unit": "%"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-tendencia-camionetas",
+      "to": "v-tendencia-camionetas"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-tendencia-pasajeros",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with anio as (select marca, bool_or(es_propia) as es_propia, sum(unidades) as unidades from anac_participacion where segmento = 'Pasajeros' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca, unidades from anio qualify row_number() over (order by unidades desc) <= 5 or es_propia) select mes, marca, round(participacion, 2) as participacion from anac_participacion where segmento = 'Pasajeros' and marca in (select marca from principales) order by mes, marca",
+      "title": "Tendencia Pasajeros"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-tendencia-pasajeros",
+      "kind": "query",
+      "x": 780,
+      "y": 880,
+      "queryId": "q-tendencia-pasajeros"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-tendencia-pasajeros",
+      "kind": "live",
+      "x": 780,
+      "y": 960,
+      "w": 350,
+      "h": 280,
+      "view": {
+        "kind": "timeseries",
+        "spec": {
+          "label": "Pasajeros: 5 marcas que más venden",
+          "time": "mes",
+          "value": "participacion",
+          "series": "marca",
+          "unit": "%"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-tendencia-pasajeros",
+      "to": "v-tendencia-pasajeros"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-tendencia-comerciales",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with anio as (select marca, bool_or(es_propia) as es_propia, sum(unidades) as unidades from anac_participacion where segmento = 'Comerciales' and year(mes) = (select year(max(mes)) from anac_participacion) group by marca), principales as (select marca, unidades from anio qualify row_number() over (order by unidades desc) <= 5 or es_propia) select mes, marca, round(participacion, 2) as participacion from anac_participacion where segmento = 'Comerciales' and marca in (select marca from principales) order by mes, marca",
+      "title": "Tendencia Comerciales"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-tendencia-comerciales",
+      "kind": "query",
+      "x": 1170,
+      "y": 880,
+      "queryId": "q-tendencia-comerciales"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-tendencia-comerciales",
+      "kind": "live",
+      "x": 1170,
+      "y": 960,
+      "w": 350,
+      "h": 280,
+      "view": {
+        "kind": "timeseries",
+        "spec": {
+          "label": "Comerciales: 5 marcas que más venden",
+          "time": "mes",
+          "value": "participacion",
+          "series": "marca",
+          "unit": "%"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-tendencia-comerciales",
+      "to": "v-tendencia-comerciales"
+    }
+  ]
+}

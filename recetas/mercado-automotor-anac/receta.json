@@ -1,0 +1,208 @@
+{
+  "format": 1,
+  "id": "mercado-automotor-anac",
+  "version": "0.1.0",
+  "title": "Mercado automotor: participación por marca y segmento",
+  "summary": "Lee el informe mensual de ventas de vehículos livianos y medianos de ANAC, convertido a CSV. Calcula la participación de cada marca por segmento y mes, su cambio frente al mes anterior y al promedio de 3 meses, y compara las marcas propias con el resto.",
+  "questions": [
+    "¿Cuántos vehículos se vendieron en el último mes y en el año?",
+    "¿Qué participación tiene cada marca en SUV, camionetas, pasajeros y comerciales?",
+    "¿Qué marcas ganan o pierden participación frente al mes anterior y al promedio de 3 meses?",
+    "¿Cuánto del mercado tienen nuestras marcas y cómo cambia mes a mes?",
+    "¿Qué modelos se venden más en cada segmento?"
+  ],
+  "systems": [
+    {
+      "role": "mercado",
+      "type": "FILE",
+      "label": "Archivo de mercado ANAC (CSV)",
+      "requires": [
+        "Columnas periodo, marca, segmento, modelo y unidades",
+        "Una fila por mes, marca y segmento, con modelo vacío",
+        "Filas de modelos con el nombre en modelo (opcional)"
+      ],
+      "notes": "periodo es el primer día del mes (2026-11-01). segmento es SUV, Camionetas, Pasajeros o Comerciales."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "marcas_propias",
+      "type": "text",
+      "title": "Marcas propias",
+      "default": "",
+      "help": "Marcas del cliente separadas por coma, escritas como en el archivo (por ejemplo ARVENA, FENDRA). Vacío: todas las marcas cuentan como competencia."
+    }
+  ],
+  "sources": [
+    {
+      "name": "anac_mercado_archivo",
+      "title": "Ventas del informe ANAC",
+      "system": "mercado",
+      "expects": [
+        { "name": "periodo", "type": "date" },
+        { "name": "marca", "type": "text" },
+        { "name": "segmento", "type": "text" },
+        { "name": "modelo", "type": "text" },
+        { "name": "unidades", "type": "integer" }
+      ],
+      "example": {
+        "rows": [
+          ["2026-08-01", "ARVENA", "SUV", null, 240],
+          ["2026-08-01", "BOLTERA", "SUV", null, 320],
+          ["2026-08-01", "CALIXTA", "SUV", null, 240],
+          ["2026-08-01", "BOLTERA", "Camionetas", null, 240],
+          ["2026-08-01", "DORAVI", "Camionetas", null, 160],
+          ["2026-08-01", "ARVENA", "Pasajeros", null, 160],
+          ["2026-08-01", "CALIXTA", "Pasajeros", null, 120],
+          ["2026-08-01", "FENDRA", "Pasajeros", null, 120],
+          ["2026-08-01", "DORAVI", "Comerciales", null, 100],
+          ["2026-08-01", "FENDRA", "Comerciales", null, 80],
+          ["2026-08-01", "OTROS", "Comerciales", null, 20],
+          ["2026-09-01", "ARVENA", "SUV", null, 270],
+          ["2026-09-01", "BOLTERA", "SUV", null, 360],
+          ["2026-09-01", "CALIXTA", "SUV", null, 270],
+          ["2026-09-01", "BOLTERA", "Camionetas", null, 300],
+          ["2026-09-01", "DORAVI", "Camionetas", null, 200],
+          ["2026-09-01", "ARVENA", "Pasajeros", null, 180],
+          ["2026-09-01", "FENDRA", "Pasajeros", null, 220],
+          ["2026-09-01", "DORAVI", "Comerciales", null, 100],
+          ["2026-09-01", "FENDRA", "Comerciales", null, 80],
+          ["2026-09-01", "OTROS", "Comerciales", null, 20],
+          ["2026-10-01", "ARVENA", "SUV", null, 300],
+          ["2026-10-01", "BOLTERA", "SUV", null, 420],
+          ["2026-10-01", "CALIXTA", "SUV", null, 280],
+          ["2026-10-01", "BOLTERA", "Camionetas", null, 300],
+          ["2026-10-01", "DORAVI", "Camionetas", null, 200],
+          ["2026-10-01", "ARVENA", "Pasajeros", null, 160],
+          ["2026-10-01", "CALIXTA", "Pasajeros", null, 120],
+          ["2026-10-01", "FENDRA", "Pasajeros", null, 120],
+          ["2026-10-01", "DORAVI", "Comerciales", null, 100],
+          ["2026-10-01", "FENDRA", "Comerciales", null, 80],
+          ["2026-10-01", "OTROS", "Comerciales", null, 20],
+          ["2026-11-01", "ARVENA", "SUV", null, 250],
+          ["2026-11-01", "BOLTERA", "SUV", null, 450],
+          ["2026-11-01", "CALIXTA", "SUV", null, 300],
+          ["2026-11-01", "BOLTERA", "Camionetas", null, 290],
+          ["2026-11-01", "DORAVI", "Camionetas", null, 210],
+          ["2026-11-01", "ARVENA", "Pasajeros", null, 180],
+          ["2026-11-01", "CALIXTA", "Pasajeros", null, 100],
+          ["2026-11-01", "FENDRA", "Pasajeros", null, 120],
+          ["2026-11-01", "DORAVI", "Comerciales", null, 120],
+          ["2026-11-01", "FENDRA", "Comerciales", null, 70],
+          ["2026-11-01", "OTROS", "Comerciales", null, 10],
+          ["2026-11-01", "BOLTERA", "SUV", "PEUMO", 300],
+          ["2026-11-01", "CALIXTA", "SUV", "QUILLAY", 200],
+          ["2026-11-01", "ARVENA", "SUV", "ULMO", 150],
+          ["2026-11-01", "BOLTERA", "Camionetas", "RAULI", 290],
+          ["2026-11-01", "DORAVI", "Camionetas", "COIGUE", 160],
+          ["2026-11-01", "ARVENA", "Pasajeros", "MAITEN", 180],
+          ["2026-11-01", "DORAVI", "Comerciales", "TEPA", 120]
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "anac_ventas_marca",
+      "title": "Ventas por marca y segmento",
+      "technique": "clean",
+      "says": "Deja las filas de marca (modelo vacío), con la marca en mayúsculas y una fila por mes, segmento y marca.",
+      "inputs": ["anac_mercado_archivo"],
+      "code": "pasos/ventas_marca.sql",
+      "checks": [
+        { "type": "complete", "columns": ["mes", "segmento", "marca", "unidades"] },
+        { "type": "condition", "sql": "segmento in ('SUV', 'Camionetas', 'Pasajeros', 'Comerciales')", "says": "El segmento es SUV, Camionetas, Pasajeros o Comerciales." }
+      ]
+    },
+    {
+      "name": "anac_calculo_participacion",
+      "title": "Participación y cambios",
+      "technique": "compute",
+      "says": "Calcula la participación de cada marca en su segmento y en el total, y su cambio en puntos frente al mes anterior y al promedio de los 3 meses anteriores.",
+      "inputs": ["anac_ventas_marca"],
+      "code": "pasos/participacion.sql"
+    },
+    {
+      "name": "anac_ranking_modelos",
+      "title": "Ranking de modelos",
+      "technique": "filter",
+      "says": "Deja las filas de modelos y les da su puesto del mes en el segmento.",
+      "inputs": ["anac_mercado_archivo"],
+      "code": "pasos/modelos.sql",
+      "checks": [
+        { "type": "complete", "columns": ["mes", "segmento", "marca", "modelo", "unidades"] }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "name": "anac_participacion",
+      "title": "Participación por marca",
+      "input": "anac_calculo_participacion",
+      "description": "Una fila por mes, segmento y marca, con 0 unidades en los meses en que la marca no vendió en ese segmento. El segmento Total es el mercado completo: no lo sume con los otros segmentos.",
+      "columns": {
+        "mes": "Primer día del mes.",
+        "periodo": "Mes como AAAA-MM.",
+        "segmento": "SUV, Camionetas, Pasajeros, Comerciales o Total.",
+        "marca": "Marca como viene en el archivo, en mayúsculas.",
+        "es_propia": "Verdadero si la marca está en el parámetro marcas_propias.",
+        "unidades": "Unidades vendidas de la marca en el segmento y el mes.",
+        "unidades_segmento": "Unidades del segmento en el mes; en Total, del mercado.",
+        "participacion": "unidades sobre unidades_segmento, en %.",
+        "cambio_mes": "participacion menos la del mes anterior, en puntos.",
+        "promedio_3m": "Participación promedio de los 3 meses anteriores, en %. Vacío si el archivo no tiene esos 3 meses.",
+        "cambio_3m": "participacion menos promedio_3m, en puntos."
+      },
+      "checks": [
+        { "type": "unique", "columns": ["mes", "segmento", "marca"] },
+        { "type": "condition", "sql": "participacion between 0 and 100", "says": "La participación está entre 0 y 100 %." }
+      ]
+    },
+    {
+      "name": "anac_modelos",
+      "title": "Modelos del ranking",
+      "input": "anac_ranking_modelos",
+      "description": "Una fila por mes, segmento y modelo del ranking de ANAC (los 20 modelos más vendidos del año en cada segmento), con las unidades del mes.",
+      "columns": {
+        "mes": "Primer día del mes.",
+        "periodo": "Mes como AAAA-MM.",
+        "segmento": "Segmento del ranking.",
+        "puesto": "Puesto del modelo en su segmento según las unidades del mes.",
+        "marca": "Marca en mayúsculas.",
+        "modelo": "Modelo en mayúsculas.",
+        "marca_modelo": "Marca y modelo, para mostrar.",
+        "es_propia": "Verdadero si la marca está en el parámetro marcas_propias.",
+        "unidades": "Unidades del modelo en el mes."
+      },
+      "checks": [
+        { "type": "unique", "columns": ["mes", "segmento", "marca", "modelo"] }
+      ]
+    }
+  ],
+  "boards": [
+    "pizarras/1-resumen.json",
+    "pizarras/2-segmentos.json",
+    "pizarras/3-tendencia.json",
+    "pizarras/4-modelos.json"
+  ],
+  "controls": [
+    {
+      "id": "marca-propia-pierde",
+      "title": "Marca propia pierde más de 1 punto en un segmento",
+      "says": "En el último mes del archivo, una marca propia tiene en un segmento una participación más de 1 punto bajo su promedio de los 3 meses anteriores.",
+      "severity": "critico",
+      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, replace(printf('%.1f', participacion), '.', ',') || ' %' as participacion, replace(printf('%.1f', promedio_3m), '.', ',') || ' %' as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio from anac_participacion where es_propia and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m < -1 order by cambio_3m",
+      "key": ["segmento", "marca"],
+      "message": "{marca} tiene {participacion} de {segmento} en {informe}: {cambio} puntos frente a su promedio de 3 meses ({promedio_3m})."
+    },
+    {
+      "id": "competidor-gana",
+      "title": "Competidor gana más de 1 punto en un segmento",
+      "says": "En el último mes del archivo, una marca de la competencia tiene en un segmento una participación más de 1 punto sobre su promedio de los 3 meses anteriores. La fila OTROS no cuenta.",
+      "severity": "aviso",
+      "sql": "select segmento, marca, ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][month(mes)] || ' ' || year(mes) as informe, replace(printf('%.1f', participacion), '.', ',') || ' %' as participacion, replace(printf('%.1f', promedio_3m), '.', ',') || ' %' as promedio_3m, replace(printf('%+.1f', cambio_3m), '.', ',') as cambio from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m > 1 order by cambio_3m desc",
+      "key": ["segmento", "marca"],
+      "message": "{marca} tiene {participacion} de {segmento} en {informe}: {cambio} puntos frente a su promedio de 3 meses ({promedio_3m})."
+    }
+  ]
+}

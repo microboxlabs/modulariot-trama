@@ -1,0 +1,268 @@
+{
+  "title": "Mercado automotor · resumen",
+  "ops": [
+    {
+      "op": "add_node",
+      "ref": "titulo",
+      "kind": "note",
+      "x": 0,
+      "y": 0,
+      "w": 600,
+      "h": 220,
+      "text": "## Mercado automotor\n\nVentas a público de vehículos livianos y medianos, según el informe mensual de ANAC.\n\nParticipación: unidades de la marca sobre el total del segmento o del mercado. Los cambios van en puntos: de 25 % a 23 % son −2 puntos.\n\nMarcas propias: {{marcas_propias}}"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-mes",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select mes, sum(unidades)::bigint as unidades from anac_participacion where segmento = 'Total' group by mes order by mes",
+      "title": "Unidades por mes"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-mes",
+      "kind": "query",
+      "x": 0,
+      "y": 260,
+      "queryId": "q-mes"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-mes",
+      "kind": "live",
+      "x": 0,
+      "y": 340,
+      "w": 280,
+      "h": 180,
+      "view": {
+        "kind": "indicator",
+        "spec": {
+          "label": "Unidades vendidas en el mes",
+          "value": "unidades",
+          "time": "mes",
+          "decimals": 0
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-mes",
+      "to": "v-mes"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-anio",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select sum(unidades)::bigint as unidades from anac_participacion where segmento = 'Total' and year(mes) = (select year(max(mes)) from anac_participacion)",
+      "title": "Unidades del año"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-anio",
+      "kind": "query",
+      "x": 320,
+      "y": 260,
+      "queryId": "q-anio"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-anio",
+      "kind": "live",
+      "x": 320,
+      "y": 340,
+      "w": 280,
+      "h": 180,
+      "view": {
+        "kind": "indicator",
+        "spec": {
+          "label": "Unidades vendidas en el año",
+          "value": "unidades",
+          "decimals": 0
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-anio",
+      "to": "v-anio"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-propia",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select mes, coalesce(sum(participacion) filter (where es_propia), 0) as participacion from anac_participacion where segmento = 'Total' group by mes order by mes",
+      "title": "Participación propia por mes"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-propia",
+      "kind": "query",
+      "x": 640,
+      "y": 260,
+      "queryId": "q-propia"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-propia",
+      "kind": "live",
+      "x": 640,
+      "y": 340,
+      "w": 280,
+      "h": 180,
+      "view": {
+        "kind": "indicator",
+        "spec": {
+          "label": "Participación de las marcas propias",
+          "value": "participacion",
+          "time": "mes",
+          "unit": "%",
+          "decimals": 1
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-propia",
+      "to": "v-propia"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-segmentos",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select mes, segmento, sum(unidades)::bigint as unidades from anac_participacion where segmento <> 'Total' group by mes, segmento order by mes, list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento)",
+      "title": "Unidades por mes y segmento"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-segmentos",
+      "kind": "query",
+      "x": 0,
+      "y": 580,
+      "queryId": "q-segmentos"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-segmentos",
+      "kind": "live",
+      "x": 0,
+      "y": 660,
+      "w": 600,
+      "h": 320,
+      "view": {
+        "kind": "bars",
+        "spec": {
+          "label": "Unidades por mes y segmento",
+          "category": "mes",
+          "value": "unidades",
+          "series": "segmento",
+          "mode": "stacked",
+          "period": "month"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-segmentos",
+      "to": "v-segmentos"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-propia-segmento",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select mes, segmento, coalesce(sum(participacion) filter (where es_propia), 0) as participacion from anac_participacion group by mes, segmento order by mes, list_position(['Total', 'SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento)",
+      "title": "Participación propia por segmento"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-propia-segmento",
+      "kind": "query",
+      "x": 640,
+      "y": 580,
+      "queryId": "q-propia-segmento"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-propia-segmento",
+      "kind": "live",
+      "x": 640,
+      "y": 660,
+      "w": 600,
+      "h": 320,
+      "view": {
+        "kind": "timeseries",
+        "spec": {
+          "label": "Participación de las marcas propias por segmento",
+          "time": "mes",
+          "value": "participacion",
+          "series": "segmento",
+          "unit": "%"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-propia-segmento",
+      "to": "v-propia-segmento"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-propias",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select segmento as \"Segmento\", marca as \"Marca\", unidades as \"Unidades\", round(participacion, 1) as \"Participación %\", round(cambio_mes, 1) as \"vs mes anterior\", round(promedio_3m, 1) as \"Promedio 3 meses %\", round(cambio_3m, 1) as \"vs promedio 3 meses\" from anac_participacion where es_propia and mes = (select max(mes) from anac_participacion) order by list_position(['Total', 'SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), unidades desc",
+      "title": "Marcas propias en el último mes"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-propias",
+      "kind": "query",
+      "x": 0,
+      "y": 1040,
+      "queryId": "q-propias"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-propias",
+      "kind": "live",
+      "x": 0,
+      "y": 1120,
+      "w": 1240,
+      "h": 300,
+      "view": {
+        "kind": "table",
+        "spec": {
+          "label": "Marcas propias en el último mes (cambios en puntos)",
+          "formats": [
+            {
+              "column": "vs promedio 3 meses",
+              "rules": [
+                {
+                  "min": null,
+                  "max": -1,
+                  "state": "critico",
+                  "label": "Pierde"
+                },
+                {
+                  "min": 1,
+                  "max": null,
+                  "state": "ok",
+                  "label": "Gana"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-propias",
+      "to": "v-propias"
+    }
+  ]
+}
