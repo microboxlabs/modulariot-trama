@@ -4,7 +4,7 @@ import { stack, stackOffsetDiverging, stackOffsetExpand } from "d3-shape";
 import { z } from "zod";
 import { cellText, toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, bandAxis, declaredX, declaredY, LINEAR, numberAxis, numberDomain, numberScale, namesRoom, plotBox, slantBox, SCALES, scalesOptions, scalesShape, titleRoom, type Declared, type NumberScale } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, bandAxis, declaredX, declaredY, LINEAR, numberAxis, numberDomain, numberScale, namesRoom, plotBox, slantBox, SCALES, scalesOptions, scalesShape, titleRoom, valueRoom, type Declared, type NumberScale } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { bucketLabel, compact, full, INTERVALS, num, pct, periodLabel, periodOf, tickText, withGaps, withUnit, type Period } from "./format";
@@ -235,7 +235,7 @@ function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
     return { x: f.body.x + side, y: top + 4, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - top - 4) };
   }
   const y = top + Math.max(s.series ? 24 : 10, titleRoom(s));
-  const box = plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : names(m, f));
+  const box = plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? valueRoom(m.v.lo, m.v.hi, 44) : names(m, f));
   if (s.orientation === "horizontal") return s.mode === "stacked" ? { ...box, w: Math.max(10, box.w - totalsRoom(m)) } : box;
   return m.temporal ? box : slantBox(box, s.xAxis, m.cats.map((c) => c.label));
 }

@@ -177,6 +177,19 @@ describe("bars draw", () => {
     }
   });
 
+  it("leaves room left of the value axis for its widest label", () => {
+    const s = sp({ series: null });
+    const m = bars.update(null, reading([{ c: "a", v: 480000 }, { c: "b", v: 120000 }]), s, 0);
+    const lefts: number[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (text: string, x: number) => {
+      if (/^\d{3}\.\d{3}$/.test(text)) lefts.push(ctx.textAlign === "right" ? x - text.length * 6 : x);
+    };
+    bars.draw(ctx, m, s, frame({ t: 100, reduced: true }));
+    expect(lefts.length).toBeGreaterThan(0);
+    expect(Math.min(...lefts)).toBeGreaterThanOrEqual(0);
+  });
+
   it("names the series in the legend in the order their bars are drawn", () => {
     const legendOf = (s: BarsSpec) => {
       const out: string[] = [];

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cellText, datesOnly, decimalsOf, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, type NumberScale, type TitleRoom } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, valueRoom, type NumberScale, type TitleRoom } from "./axes";
 import { fit, font, legend, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
 import { dateOnly, withUnit } from "./format";
@@ -224,10 +224,10 @@ function lastValue(m: TimeSeriesModel): { v: number; t: number; key: string } | 
   return null;
 }
 
-function plotBox(f: Frame, legend: boolean, s: TimeSeriesSpec) {
+function plotBox(f: Frame, legend: boolean, s: TimeSeriesSpec, m: TimeSeriesModel) {
   const b = f.body;
   const top = b.y + Math.max(PAD.top + (legend ? 16 : 0), titleRoom(s));
-  return boxIn({ x: b.x, y: top, w: b.w, h: b.y + b.h - top }, s, PAD.left);
+  return boxIn({ x: b.x, y: top, w: b.w, h: b.y + b.h - top }, s, s.yScale === "log" ? PAD.left : valueRoom(m.y.lo, m.y.hi, PAD.left));
 }
 
 function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
@@ -256,7 +256,7 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSerie
 
 function hovered(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
   if (!f.hover || f.lod !== "near") return null;
-  const box = plotBox(f, m.series.length > 1, s);
+  const box = plotBox(f, m.series.length > 1, s, m);
   const { x: hx, y: hy } = f.hover;
   if (hx < box.x || hx > box.x + box.w || hy < box.y || hy > box.y + box.h) return null;
   const x = scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]);
@@ -277,7 +277,7 @@ function hovered(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
 type Scales = { box: { x: number; y: number; w: number; h: number }; x: ScaleTime<number, number>; y: NumberScale };
 
 function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
-  const box = plotBox(f, m.series.length > 1, s);
+  const box = plotBox(f, m.series.length > 1, s, m);
   return {
     box,
     x: scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]),
