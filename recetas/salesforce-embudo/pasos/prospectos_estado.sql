@@ -3,6 +3,7 @@ select
   coalesce(nullif(trim(p.LeadSource), ''), 'Sin origen') as origen,
   coalesce(nullif(trim(p."PartnerAccount.Name"), ''), 'Sin concesionario') as concesionario,
   p.OwnerId as vendedor,
+  p."Owner.Name" as nombre_vendedor,
   p.Status as estado,
   p.CreatedDate as creado,
   p.FirstCallDateTime as primera_llamada,

@@ -28,14 +28,14 @@
       "expected": "Venta directa 30 · Automotora Bandurria 20 · Automotora Cachaña 17 · Automotora Queltehue 7"
     },
     {
-      "title": "Fecha de cierre postergada 3 veces o más desde el 1 oct 2026",
-      "sql": "select count(*) from emb_oportunidades where postergada",
-      "expected": 114
+      "title": "Cotización detenida más antigua: oportunidad, vendedor y días",
+      "sql": "select nombre || ' · ' || nombre_vendedor || ' · ' || dias_en_etapa from emb_oportunidades where detenida order by dias_en_etapa desc limit 1",
+      "expected": "Orvik Fjord 1.5 MT · Particular · Matías Rodríguez · 143"
     },
     {
-      "title": "Monto de las oportunidades postergadas 3 veces o más ($)",
-      "sql": "select cast(round(sum(monto)) as bigint) from emb_oportunidades where postergada",
-      "expected": 12045744390
+      "title": "Fecha de cierre postergada 3 veces o más desde el 1 oct 2026, y su monto ($)",
+      "sql": "select count(*) || ' · ' || cast(round(sum(monto)) as bigint) from emb_oportunidades where postergada",
+      "expected": "114 · 12045744390"
     },
     {
       "title": "Postergadas 3 veces o más y aún abiertas, sumadas por concesionario",

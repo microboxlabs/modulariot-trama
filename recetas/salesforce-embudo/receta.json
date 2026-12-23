@@ -91,9 +91,10 @@
       "name": "oportunidades_sf",
       "title": "Oportunidades",
       "system": "crm",
-      "statement": "SELECT Id, Type, StageName, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, PartnerAccountId, PartnerAccount.Name, PartnerAccount.BillingState, LastStageChangeDate, LastModifiedDate FROM Opportunity WHERE CloseDate >= {{desde}} OR IsClosed = false",
+      "statement": "SELECT Id, Name, Type, StageName, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, Owner.Name, PartnerAccountId, PartnerAccount.Name, PartnerAccount.BillingState, LastStageChangeDate, LastModifiedDate FROM Opportunity WHERE CloseDate >= {{desde}} OR IsClosed = false",
       "expects": [
         {"name": "Id", "type": "text"},
+        {"name": "Name", "type": "text"},
         {"name": "Type", "type": "text"},
         {"name": "StageName", "type": "text"},
         {"name": "Amount", "type": "number"},
@@ -103,6 +104,7 @@
         {"name": "IsWon", "type": "boolean"},
         {"name": "LeadSource", "type": "text"},
         {"name": "OwnerId", "type": "text"},
+        {"name": "Owner.Name", "type": "text"},
         {"name": "PartnerAccountId", "type": "text"},
         {"name": "PartnerAccount.Name", "type": "text"},
         {"name": "PartnerAccount.BillingState", "type": "text"},
@@ -127,7 +129,7 @@
       "name": "prospectos_sf",
       "title": "Prospectos",
       "system": "crm",
-      "statement": "SELECT Id, LeadSource, Status, IsConverted, ConvertedDate, CreatedDate, FirstCallDateTime, OwnerId, PartnerAccountId, PartnerAccount.Name FROM Lead WHERE CreatedDate >= {{desde}}T00:00:00Z",
+      "statement": "SELECT Id, LeadSource, Status, IsConverted, ConvertedDate, CreatedDate, FirstCallDateTime, OwnerId, Owner.Name, PartnerAccountId, PartnerAccount.Name FROM Lead WHERE CreatedDate >= {{desde}}T00:00:00Z",
       "expects": [
         {"name": "Id", "type": "text"},
         {"name": "LeadSource", "type": "text"},
@@ -137,6 +139,7 @@
         {"name": "CreatedDate", "type": "datetime"},
         {"name": "FirstCallDateTime", "type": "datetime"},
         {"name": "OwnerId", "type": "text"},
+        {"name": "Owner.Name", "type": "text"},
         {"name": "PartnerAccountId", "type": "text"},
         {"name": "PartnerAccount.Name", "type": "text"}
       ]
@@ -225,7 +228,9 @@
         "oportunidad": "Id de la oportunidad en Salesforce.",
         "tipo": "Type de la oportunidad, como Particular o Flota.",
         "concesionario": "Nombre de la cuenta socia (PartnerAccount); «Venta directa» cuando no tiene.",
+        "nombre": "Name: nombre de la oportunidad.",
         "vendedor": "OwnerId: Id del usuario dueño de la oportunidad.",
+        "nombre_vendedor": "Owner.Name: nombre del vendedor dueño de la oportunidad.",
         "monto": "Amount, en la moneda de la organización.",
         "dias_ciclo": "Días desde la creación hasta la fecha de cierre, en oportunidades cerradas.",
         "dias_en_etapa": "Días desde el último cambio de etapa hasta la fecha de corte.",
@@ -264,6 +269,7 @@
       "columns": {
         "prospecto": "Id del prospecto (Lead) en Salesforce.",
         "vendedor": "OwnerId: Id del usuario dueño del prospecto.",
+        "nombre_vendedor": "Owner.Name: nombre del vendedor dueño del prospecto.",
         "horas_primera_llamada": "Horas desde la creación hasta FirstCallDateTime.",
         "horas_sin_llamar": "Horas desde la creación hasta la fecha de corte, en prospectos sin llamada.",
         "sin_llamar": "Verdadero en prospectos no convertidos ni descartados que siguen sin llamada después de horas_llamada horas."

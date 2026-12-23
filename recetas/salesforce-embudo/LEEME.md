@@ -15,15 +15,13 @@ Sigue las oportunidades y los prospectos de Salesforce desde el primer contacto 
 
 | Fuente | Objeto | Campos y filtro |
 | --- | --- | --- |
-| Oportunidades | `Opportunity` | Id, Type, StageName, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, PartnerAccountId, LastStageChangeDate, LastModifiedDate, y Name y BillingState de la cuenta socia (`PartnerAccount`). Las cerradas desde `desde` y todas las abiertas. |
+| Oportunidades | `Opportunity` | Id, Name, Type, StageName, Amount, CloseDate, CreatedDate, IsClosed, IsWon, LeadSource, OwnerId, PartnerAccountId, LastStageChangeDate, LastModifiedDate, el Name del vendedor (`Owner`), y Name y BillingState de la cuenta socia (`PartnerAccount`). Las cerradas desde `desde` y todas las abiertas. |
 | Historial de oportunidades | `OpportunityHistory` | OpportunityId, CreatedDate, StageName, CloseDate, PrevCloseDate, de las mismas oportunidades. |
-| Prospectos | `Lead` | Id, LeadSource, Status, IsConverted, ConvertedDate, CreatedDate, FirstCallDateTime, OwnerId, PartnerAccountId, y Name de la cuenta socia. Los creados desde `desde`. |
+| Prospectos | `Lead` | Id, LeadSource, Status, IsConverted, ConvertedDate, CreatedDate, FirstCallDateTime, OwnerId, PartnerAccountId, el Name del vendedor (`Owner`) y el Name de la cuenta socia. Los creados desde `desde`. |
 
 La cuenta socia es el concesionario que atiende la oportunidad o el prospecto.
 
-Datos personales: la receta no lee nombres, correos ni teléfonos de personas.
-
-Identifica a los vendedores por su Id de usuario (`OwnerId`) y a los concesionarios por el nombre de su cuenta. No lee la cuenta del cliente (`AccountId`), los contactos ni los usuarios.
+Datos personales: la receta lee el nombre del vendedor dueño de cada oportunidad y de cada prospecto. No lee nombres, correos ni teléfonos de prospectos, contactos ni clientes, ni la cuenta del cliente (`AccountId`). Las pizarras identifican a un prospecto por su Id.
 
 Trama lee Salesforce solo al preparar los datos: cuando usted ejecuta la preparación o, en la ejecución programada, una vez al día. Las pizarras leen las tablas publicadas, nunca Salesforce. Cada preparación usa una solicitud de la API diaria por cada 2.000 filas leídas, más unas pocas para leer los campos de cada objeto.
 
