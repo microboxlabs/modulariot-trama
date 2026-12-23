@@ -39,7 +39,8 @@ export type Shape =
   /** `tips` has null at a position the series has no row for. */
   | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: (TipData | null)[]; color: string | null }
   /** `dot`: size of a dot at the same position, which the text is drawn above; null without one. */
-  | { kind: "text"; x: number; y: number; text: string; dot: number | null }
+  /** `on` is the cell under the text, for text written inside a cell. */
+  | { kind: "text"; x: number; y: number; text: string; dot: number | null; on?: { fill: number; tone: "down" | "up" | null } }
   /**
    * Quartiles of the rows of a category: the box from `q1` to `q3`, the whiskers out to `lo` and `hi`.
    * With `tone` it is a candle: the box goes from the open to the close and takes the colour of its direction.
@@ -777,7 +778,7 @@ function cellLayer(c: Ctx, m: MarkOf<"cell">): { shapes: Shape[]; phrase: string
     const tip = { title: `${c.x.text(row[m.x])} · ${c.y.text(row[m.y])}`, lines: [{ label: m.value, value: num(v, decimals) }] };
     return { kind: "poly", id, rings: [[[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]], line: false, color: null, tip, ...look(v) };
   });
-  const texts = m.label ? capped(c, cells, MAX_TEXTS, "textos").map(({ v, row }): Shape => ({ kind: "text", x: c.x.pos(row[m.x])!, y: c.y.pos(row[m.y])!, text: num(v, decimals), dot: null })) : [];
+  const texts = m.label ? capped(c, cells, MAX_TEXTS, "textos").map(({ v, row }): Shape => ({ kind: "text", x: c.x.pos(row[m.x])!, y: c.y.pos(row[m.y])!, text: num(v, decimals), dot: null, on: { fill: look(v).fill, tone: look(v).cell.tone } })) : [];
   const ramp = cells.length ? { label: m.value, ...ends, decimals } : null;
   return { shapes: [...shapes, ...texts], phrase: `${num(cells.length)} celdas de ${m.value} por ${m.x} y ${m.y}, de ${num(lo, decimals)} a ${num(hi, decimals)}`, ramp };
 }

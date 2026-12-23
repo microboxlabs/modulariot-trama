@@ -9,6 +9,7 @@ import type { Shape } from "./plot.data";
 import { arrow, box, candle, cells, density, hexbin } from "./plot.presets";
 import type { PlotSpec } from "./plot.schema";
 import type { Frame } from "./types";
+import { THEME } from "../../theme";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-12-12T10:00:00Z", rowCount: rows.length, truncated: false });
 const parse = (raw: unknown) => plot.schema.parse(raw);
@@ -502,6 +503,20 @@ describe("plot update", () => {
     expect(plot.update(null, reading(quarters), sp([{ type: "bar", x: "t", y: "n" }]), 0).x.labels).toEqual(["T1 24", "T2 24", "T3 24", "T4 24", "T1 25"]);
     const sparse = ["2020-01-01", "2020-01-02", "2020-01-03", "2020-03-01"].map((t, i) => ({ t, n: i }));
     expect(plot.update(null, reading(sparse), sp([{ type: "bar", x: "t", y: "n" }]), 0).x.labels).toHaveLength(4);
+  });
+
+  it("writes a cell's value in white on a dark cell and in ink on a light one, without an outline", () => {
+    const k = cells.schema.parse({ x: "hora", y: "dia", value: "v", labels: true });
+    const m = cells.update(null, reading([{ hora: "08", dia: "lun", v: 0 }, { hora: "09", dia: "lun", v: 7 }, { hora: "08", dia: "mar", v: 1 }, { hora: "09", dia: "mar", v: 10 }]), k, 0);
+    const drawn: [string, string][] = [];
+    let outlines = 0;
+    const ctx = fakeCtx();
+    const c = ctx as unknown as { fillText: (t: string) => void; strokeText: () => void; fillStyle: string };
+    c.fillText = (t) => void drawn.push([t, c.fillStyle]);
+    c.strokeText = () => void outlines++;
+    cells.draw(ctx, m, k, frame);
+    expect(drawn.filter(([t]) => t === "7" || t === "1")).toEqual([["7", THEME.card], ["1", THEME.ink]]);
+    expect(outlines).toBe(0);
   });
 
   it("draws one cell per pair of categories, coloured by its value", () => {
