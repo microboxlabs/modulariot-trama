@@ -16,7 +16,7 @@
       "ref": "q-modelos-suv",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca_modelo as modelo, unidades, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_modelos where segmento = 'SUV' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'SUV' and mes = (select max(mes) from anac_modelos) order by unidades desc",
       "title": "Modelos SUV"
     },
     {
@@ -39,9 +39,9 @@
         "kind": "ranking",
         "spec": {
           "label": "SUV: unidades del último mes",
-          "key": "modelo",
-          "value": "unidades",
-          "category": "tipo",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
           "decimals": 0,
           "limit": 10
         }
@@ -57,7 +57,7 @@
       "ref": "q-modelos-camionetas",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca_modelo as modelo, unidades, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_modelos where segmento = 'Camionetas' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'Camionetas' and mes = (select max(mes) from anac_modelos) order by unidades desc",
       "title": "Modelos Camionetas"
     },
     {
@@ -80,9 +80,9 @@
         "kind": "ranking",
         "spec": {
           "label": "Camionetas: unidades del último mes",
-          "key": "modelo",
-          "value": "unidades",
-          "category": "tipo",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
           "decimals": 0,
           "limit": 10
         }
@@ -98,7 +98,7 @@
       "ref": "q-modelos-pasajeros",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca_modelo as modelo, unidades, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_modelos where segmento = 'Pasajeros' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'Pasajeros' and mes = (select max(mes) from anac_modelos) order by unidades desc",
       "title": "Modelos Pasajeros"
     },
     {
@@ -121,9 +121,9 @@
         "kind": "ranking",
         "spec": {
           "label": "Pasajeros: unidades del último mes",
-          "key": "modelo",
-          "value": "unidades",
-          "category": "tipo",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
           "decimals": 0,
           "limit": 10
         }
@@ -139,7 +139,7 @@
       "ref": "q-modelos-comerciales",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca_modelo as modelo, unidades, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_modelos where segmento = 'Comerciales' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'Comerciales' and mes = (select max(mes) from anac_modelos) order by unidades desc",
       "title": "Modelos Comerciales"
     },
     {
@@ -162,9 +162,9 @@
         "kind": "ranking",
         "spec": {
           "label": "Comerciales: unidades del último mes",
-          "key": "modelo",
-          "value": "unidades",
-          "category": "tipo",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
           "decimals": 0,
           "limit": 10
         }
@@ -180,7 +180,7 @@
       "ref": "q-tabla",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "with m as (select *, lag(unidades) over w as anterior, lag(mes) over w as mes_anterior from anac_modelos window w as (partition by segmento, marca, modelo order by mes)) select segmento as \"Segmento\", puesto as \"Puesto\", marca as \"Marca\", modelo as \"Modelo\", unidades as \"Unidades\", case when date_diff('month', mes_anterior, mes) = 1 then anterior end as \"Mes anterior\" from m where mes = (select max(mes) from anac_modelos) order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), puesto",
+      "statement": "with m as (select *, lag(unidades) over w as anterior, lag(mes) over w as mes_anterior from anac_modelos window w as (partition by segmento, marca, modelo order by mes)) select segmento as \"Segmento\", puesto as \"Puesto\", marca as \"Marca\", modelo as \"Modelo\", unidades as \"Unidades\", case when date_diff('month', mes_anterior, mes) = 1 then anterior end as \"Unidades mes anterior\" from m where mes = (select max(mes) from anac_modelos) order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), puesto",
       "title": "Modelos del último mes"
     },
     {

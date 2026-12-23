@@ -16,7 +16,7 @@
       "ref": "q-mapa",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "with ultimo as (select * from anac_participacion where mes = (select max(mes) from anac_participacion)), principales as (select marca, unidades as total from ultimo where segmento = 'Total' qualify row_number() over (order by unidades desc) <= 15 or es_propia) select u.marca, u.segmento, round(u.participacion, 1) as participacion from ultimo u join principales p using (marca) order by p.total desc, list_position(['Total', 'SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], u.segmento)",
+      "statement": "with ultimo as (select * from anac_participacion where mes = (select max(mes) from anac_participacion)), principales as (select marca, unidades as total from ultimo where segmento = 'Total' qualify row_number() over (order by unidades desc) <= 15 or es_propia) select u.marca as \"Marca\", u.segmento as \"Segmento\", round(u.participacion, 1) as \"Participación (%)\" from ultimo u join principales p using (marca) order by p.total desc, list_position(['Total', 'SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], u.segmento)",
       "title": "Participación por marca y segmento"
     },
     {
@@ -38,10 +38,10 @@
       "view": {
         "kind": "cells",
         "spec": {
-          "label": "Participación % de las 15 marcas que más venden",
-          "x": "segmento",
-          "y": "marca",
-          "value": "participacion",
+          "label": "Participación (%): 15 marcas que más venden y marcas propias",
+          "x": "Segmento",
+          "y": "Marca",
+          "value": "Participación (%)",
           "labels": true,
           "palette": "sequential",
           "sort": "data"
@@ -58,7 +58,7 @@
       "ref": "q-cambios",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select segmento as \"Segmento\", marca as \"Marca\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\", unidades as \"Unidades\", round(participacion, 1) as \"Participación %\", round(cambio_mes, 1) as \"vs mes anterior\", round(cambio_3m, 1) as \"vs promedio 3 meses\" from anac_participacion where segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and abs(cambio_3m) > 1 order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), cambio_3m desc",
+      "statement": "select segmento as \"Segmento\", marca as \"Marca\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\", unidades as \"Unidades\", round(participacion, 1) as \"Participación (%)\", round(cambio_mes, 1) as \"Cambio vs mes anterior (puntos)\", round(cambio_3m, 1) as \"Cambio vs promedio 3 meses (puntos)\" from anac_participacion where segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and abs(cambio_3m) > 1 order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), cambio_3m desc",
       "title": "Quién gana y quién pierde"
     },
     {
@@ -83,7 +83,7 @@
           "label": "Marcas que cambian más de 1 punto frente a su promedio de 3 meses",
           "formats": [
             {
-              "column": "vs promedio 3 meses",
+              "column": "Cambio vs promedio 3 meses (puntos)",
               "rules": [
                 {
                   "min": null,
@@ -117,7 +117,7 @@
       "ref": "q-ranking-suv",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca, round(participacion, 1) as participacion, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_participacion where segmento = 'SUV' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'SUV' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
       "title": "Ranking SUV"
     },
     {
@@ -139,10 +139,10 @@
       "view": {
         "kind": "ranking",
         "spec": {
-          "label": "SUV: participación % en el último mes",
-          "key": "marca",
-          "value": "participacion",
-          "category": "tipo",
+          "label": "SUV: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
           "unit": "%",
           "decimals": 1,
           "limit": 10
@@ -159,7 +159,7 @@
       "ref": "q-ranking-camionetas",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca, round(participacion, 1) as participacion, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_participacion where segmento = 'Camionetas' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'Camionetas' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
       "title": "Ranking Camionetas"
     },
     {
@@ -181,10 +181,10 @@
       "view": {
         "kind": "ranking",
         "spec": {
-          "label": "Camionetas: participación % en el último mes",
-          "key": "marca",
-          "value": "participacion",
-          "category": "tipo",
+          "label": "Camionetas: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
           "unit": "%",
           "decimals": 1,
           "limit": 10
@@ -201,7 +201,7 @@
       "ref": "q-ranking-pasajeros",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca, round(participacion, 1) as participacion, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_participacion where segmento = 'Pasajeros' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'Pasajeros' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
       "title": "Ranking Pasajeros"
     },
     {
@@ -223,10 +223,10 @@
       "view": {
         "kind": "ranking",
         "spec": {
-          "label": "Pasajeros: participación % en el último mes",
-          "key": "marca",
-          "value": "participacion",
-          "category": "tipo",
+          "label": "Pasajeros: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
           "unit": "%",
           "decimals": 1,
           "limit": 10
@@ -243,7 +243,7 @@
       "ref": "q-ranking-comerciales",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select marca, round(participacion, 1) as participacion, case when es_propia then 'Propia' else 'Competencia' end as tipo from anac_participacion where segmento = 'Comerciales' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'Comerciales' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
       "title": "Ranking Comerciales"
     },
     {
@@ -265,10 +265,10 @@
       "view": {
         "kind": "ranking",
         "spec": {
-          "label": "Comerciales: participación % en el último mes",
-          "key": "marca",
-          "value": "participacion",
-          "category": "tipo",
+          "label": "Comerciales: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
           "unit": "%",
           "decimals": 1,
           "limit": 10
