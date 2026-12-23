@@ -496,6 +496,22 @@ impl Package {
                 if k.trim().is_empty() || !key.insert(k.as_str()) {
                     r.add(MANIFEST, format!("{at}.key[{j}]"), "bad_key", format!("Key column \"{k}\" is empty or repeated"));
                 }
+                if !c.labels.is_empty() && !c.labels.contains_key(k) {
+                    r.add(MANIFEST, format!("{at}.key[{j}]"), "missing_label", format!("Key column \"{k}\" has no label; the controls board shows only the labelled columns"));
+                }
+            }
+            let mut headers = HashSet::new();
+            for (column, label) in &c.labels {
+                let field = format!("{at}.labels.{column}");
+                match label.as_str() {
+                    _ if column.trim().is_empty() => r.add(MANIFEST, field, "bad_label", "A label names a column of the control"),
+                    Some(h) if !h.trim().is_empty() && h.chars().count() <= MAX_TITLE => {
+                        if !headers.insert(h) {
+                            r.add(MANIFEST, field, "duplicate_label", format!("Two columns have the label \"{h}\""));
+                        }
+                    }
+                    _ => r.add(MANIFEST, field, "bad_label", format!("A label is a text of 1 to {MAX_TITLE} characters")),
+                }
             }
             if let Some(why) = message_problem(&c.message) {
                 r.add(MANIFEST, format!("{at}.message"), "bad_message", why);

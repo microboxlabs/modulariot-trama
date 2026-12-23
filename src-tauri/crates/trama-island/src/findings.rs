@@ -273,6 +273,7 @@ mod tests {
             sql: "select producto, stock from isla_stock".into(),
             key: vec!["producto".into()],
             message: "El producto {producto} tiene {stock} unidades {otro}.".into(),
+            labels: Map::new(),
         }
     }
 

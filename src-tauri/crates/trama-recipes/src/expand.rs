@@ -1,6 +1,6 @@
 //! A package with its bindings: the trama-prep recipe and the boards to create.
 
-use crate::manifest::{Manifest, Severity, Step};
+use crate::manifest::{Control, Manifest, Severity, Step};
 use crate::package::Package;
 use crate::params::{self, Quote, Values, FILE};
 use crate::problem::Problem;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use trama_prep::recipe::{Expects, Language, Node, Origin, SourceSpec, Spec, StepSpec, TableSpec};
-use trama_prep::{Recipe, RecipeQuery};
+use trama_prep::{sqltext, Recipe, RecipeQuery};
 
 /// The connection of each system role and the value of each parameter; a missing
 /// parameter takes its default.
@@ -257,18 +257,32 @@ impl Package {
                 Severity::Aviso => "[Aviso]{.yellow}",
             };
             let text = format!("### {}\n\n{}\n\nSeveridad: **{severity}**. Cada fila es un hallazgo.", c.title, c.says);
+            let header = |column: &str| c.labels.get(column).and_then(Value::as_str).unwrap_or(column).to_string();
             let mut spec = json!({ "label": c.title });
             if let [key] = c.key.as_slice() {
-                spec["key"] = json!(key);
+                spec["key"] = json!(header(key));
             }
+            spec["formats"] = c.key.iter().map(|k| json!({ "column": header(k), "rules": [], "display": "code", "tone": false })).collect();
             ops.push(json!({ "op": "add_node", "ref": format!("nota-{i}"), "kind": "note", "x": 0, "y": y, "w": 360, "h": 220, "text": text }));
-            ops.push(json!({ "op": "add_query", "ref": format!("q-{i}"), "connectionId": PROJECT, "kind": "SQL", "statement": c.sql.trim(), "title": c.title }));
+            ops.push(json!({ "op": "add_query", "ref": format!("q-{i}"), "connectionId": PROJECT, "kind": "SQL", "statement": board_statement(c), "title": c.title }));
             ops.push(json!({ "op": "add_node", "ref": format!("nq-{i}"), "kind": "query", "x": 400, "y": y + (320 - QUERY_H) / 2, "queryId": format!("q-{i}") }));
             ops.push(json!({ "op": "add_node", "ref": format!("vista-{i}"), "kind": "live", "x": 720, "y": y, "w": 560, "h": 320, "view": { "kind": "table", "spec": spec } }));
             ops.push(json!({ "op": "add_edge", "from": format!("nq-{i}"), "to": format!("vista-{i}") }));
         }
         Some(BoardTemplate { title: format!("Controles · {}", m.title), ops })
     }
+}
+
+/// The control's SELECT on its board: with `labels`, only those columns, under their headers.
+fn board_statement(c: &Control) -> String {
+    let sql = c.sql.trim();
+    if c.labels.is_empty() {
+        return sql.to_string();
+    }
+    let body = sqltext::one_statement(sql, "").unwrap_or(sql);
+    let columns: Vec<String> = c.labels.iter().map(|(column, label)| format!("{} as {}", sqltext::ident(column), sqltext::ident(label.as_str().unwrap_or(column)))).collect();
+    // The line breaks keep a trailing -- comment of the control from hiding the parenthesis.
+    format!("select {} from (\n{body}\n)", columns.join(", "))
 }
 
 /// Column and row of each source, step and table. Sources take one row each, in order.

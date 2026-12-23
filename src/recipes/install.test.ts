@@ -162,7 +162,16 @@ describe("installRecipe", () => {
     expect(x("rp_atrasos")).toBeLessThan(x("rp_entregas"));
     const controls = disk.get(installed.controlsBoardId!)!;
     expect(nodesOf(controls, "live").map((n) => n.view?.kind)).toEqual(["table"]);
+    expect(nodesOf(controls, "live")[0].view?.spec).toMatchObject({ key: "pedido", formats: [{ column: "pedido", display: "code" }] });
     expect(Object.values(controls.queries).map((q) => [q.connectionId, q.statement])).toEqual([["proyecto", "select pedido from rp_entregas where dias > 10"]]);
+  });
+
+  it("shows the columns of a control under its labels, and its key as a code", () => {
+    const control = { ...PACKAGE.manifest.controls[0], sql: "select pedido, dias from rp_entregas where dias > 10", labels: { pedido: "Pedido", dias: "Días de atraso" } };
+    const { controls } = expandPackage({ ...PACKAGE, manifest: { ...PACKAGE.manifest, controls: [control] } }, { connections: { erp: "pg1" }, parameters: {} });
+    expect(controls!.ops[1]).toMatchObject({ statement: 'select "pedido" as "Pedido", "dias" as "Días de atraso" from (\nselect pedido, dias from rp_entregas where dias > 10\n)' });
+    expect(controls!.ops[3]).toMatchObject({ view: { kind: "table", spec: { label: "Atrasos largos", key: "Pedido", formats: [{ column: "Pedido", rules: [], display: "code", tone: false }] } } });
+    expect(checkOps(controls!.ops, CATALOG, null)).toEqual([]);
   });
 
   it("sends more than 200 operations in several patches and carries their refs over", async () => {

@@ -186,13 +186,24 @@ fn the_controls_board_reads_each_control_on_proyecto() {
     let queries = op_refs(&board.ops, "add_query");
     assert_eq!(queries.len(), 2);
     assert!(queries.iter().all(|q| q["connectionId"] == "proyecto" && q["kind"] == "SQL"));
-    assert_eq!(queries[0]["statement"], "select pedido, cliente, monto from cob_pedidos where factura is null");
+    assert_eq!(
+        queries[0]["statement"],
+        "select \"pedido\" as \"Pedido\", \"cliente\" as \"Cliente\", \"monto\" as \"Monto neto\" from (\nselect pedido, cliente, monto from cob_pedidos where factura is null\n)"
+    );
+    assert_eq!(queries[1]["statement"], "select region, monto, meta from cob_ventas_region where monto < meta");
     let views: Vec<Value> = op_refs(&board.ops, "add_node").into_iter().filter(|n| n["kind"] == "live").collect();
-    assert_eq!(views[0]["view"], json!({ "kind": "table", "spec": { "label": "Pedidos sin factura", "key": "pedido" } }));
+    let code = |column: &str| json!({ "column": column, "rules": [], "display": "code", "tone": false });
+    assert_eq!(views[0]["view"], json!({ "kind": "table", "spec": { "label": "Pedidos sin factura", "key": "Pedido", "formats": [code("Pedido")] } }));
+    assert_eq!(views[1]["view"], json!({ "kind": "table", "spec": { "label": "Regiones bajo la meta", "key": "region", "formats": [code("region")] } }));
     let notes: Vec<Value> = op_refs(&board.ops, "add_node").into_iter().filter(|n| n["kind"] == "note").collect();
     assert!(notes[0]["text"].as_str().unwrap().contains("[Crítico]{.red}"));
     assert!(notes[1]["text"].as_str().unwrap().contains("[Aviso]{.yellow}"));
     assert_eq!(op_refs(&board.ops, "add_edge").len(), 2);
+    let mut f = files();
+    edit_manifest(&mut f, |v| v["controls"][1]["key"] = json!(["region", "meta"]));
+    let board = Package::from_files(FIXTURE, f).unwrap().controls_board().unwrap();
+    let views: Vec<Value> = op_refs(&board.ops, "add_node").into_iter().filter(|n| n["kind"] == "live").collect();
+    assert_eq!(views[1]["view"]["spec"], json!({ "label": "Regiones bajo la meta", "formats": [code("region"), code("meta")] }));
     let mut f = files();
     edit_manifest(&mut f, |v| v["controls"] = json!([]));
     assert_eq!(Package::from_files(FIXTURE, f).unwrap().controls_board(), None);
@@ -225,6 +236,10 @@ fn problems_name_the_file_and_the_field() {
         (manifest(|v| v["controls"][0]["key"] = json!([])), M, "controls[0].key", "bad_key"),
         (manifest(|v| v["controls"][1]["sql"] = json!("select region from ventas_region")), M, "controls[1].sql", "not_a_table"),
         (manifest(|v| v["controls"][0]["message"] = json!("El pedido {pedido")), M, "controls[0].message", "bad_message"),
+        (manifest(|v| v["controls"][0]["labels"]["monto"] = json!("")), M, "controls[0].labels.monto", "bad_label"),
+        (manifest(|v| v["controls"][0]["labels"]["monto"] = json!(12)), M, "controls[0].labels.monto", "bad_label"),
+        (manifest(|v| v["controls"][0]["labels"]["monto"] = json!("Cliente")), M, "controls[0].labels.monto", "duplicate_label"),
+        (manifest(|v| drop(v["controls"][0]["labels"].as_object_mut().unwrap().remove("pedido"))), M, "controls[0].key[0]", "missing_label"),
         (manifest(|v| v["boards"] = json!(["pizarras/1-resumen.json", "pizarras/9-falta.json"])), M, "boards[1]", "missing_file"),
         (replace("pasos/ventas_region.sql", "from pedidos_cruzados v", "from pedidos_cruzados v, pedidos_sap s"), "pasos/ventas_region.sql", "", "unknown_input"),
         (replace("pasos/pedidos_limpios.sql", "{{minimo}}", "{{maximo}}"), "pasos/pedidos_limpios.sql", "", "unknown_parameter"),
@@ -314,6 +329,10 @@ fn bind(bin: &Path, p: &Package) -> Result<HashMap<String, Vec<String>>, String>
     }
     let m = p.manifest();
     let mut checks: Vec<(String, String)> = m.controls.iter().map(|c| (format!("control {}", c.id), c.sql.clone())).collect();
+    let board_queries = p.controls_board().map(|b| b.ops).unwrap_or_default().into_iter().filter(|o| o["op"] == "add_query");
+    for (c, op) in m.controls.iter().zip(board_queries) {
+        checks.push((format!("board of control {}", c.id), op["statement"].as_str().unwrap_or_default().to_string()));
+    }
     for (i, tpl) in p.boards(&Bindings::default()).map_err(|e| e.to_string())?.iter().enumerate() {
         for op in tpl.ops.iter().filter(|o| o["op"] == "add_query") {
             checks.push((format!("board {i} {}", op["ref"]), op["statement"].as_str().unwrap_or_default().to_string()));
@@ -368,6 +387,18 @@ fn steps_controls_and_board_queries_bind_in_duckdb() {
                 let name = part.split('}').next().unwrap_or_default();
                 assert!(have.iter().any(|h| h == name), "{}: the message of control {} names {{{name}}}; the columns are {have:?}", p.id(), c.id);
             }
+            let shown = &columns[&format!("board of control {}", c.id)];
+            if c.labels.is_empty() {
+                assert_eq!(shown, have);
+                continue;
+            }
+            let mut labelled: Vec<&String> = c.labels.keys().collect();
+            let mut returned: Vec<&String> = have.iter().collect();
+            labelled.sort();
+            returned.sort();
+            assert_eq!(labelled, returned, "{}: control {} labels {labelled:?}; label each column it returns, {returned:?}", p.id(), c.id);
+            let headers: Vec<&str> = c.labels.values().filter_map(Value::as_str).collect();
+            assert_eq!(shown, &headers, "{}: the board of control {}", p.id(), c.id);
         }
     }
 }

@@ -304,7 +304,8 @@
       "severity": "critico",
       "sql": "select pedido, cliente_nombre, dias_retenido, '$' || replace(format('{:,}', cast(round(monto_neto) as bigint)), ',', '.') as monto from pc_pedidos where retencion_critica order by dias_retenido desc",
       "key": ["pedido"],
-      "message": "El pedido {pedido} de {cliente_nombre} lleva {dias_retenido} días retenido por crédito, por {monto} netos."
+      "message": "El pedido {pedido} de {cliente_nombre} lleva {dias_retenido} días retenido por crédito, por {monto} netos.",
+      "labels": {"pedido": "Pedido", "cliente_nombre": "Cliente", "dias_retenido": "Días retenido", "monto": "Monto neto"}
     },
     {
       "id": "cliente-vencido-90",
@@ -313,7 +314,8 @@
       "severity": "critico",
       "sql": "select cliente, cliente_nombre, count(*) as partidas, '$' || replace(format('{:,}', cast(round(sum(monto)) as bigint)), ',', '.') as vencido from pc_cartera where dias_vencido > 90 group by cliente, cliente_nombre having sum(monto) > 0",
       "key": ["cliente"],
-      "message": "{cliente_nombre} tiene {vencido} vencidos hace más de 90 días en {partidas} partidas."
+      "message": "{cliente_nombre} tiene {vencido} vencidos hace más de 90 días en {partidas} partidas.",
+      "labels": {"cliente": "Código de cliente", "cliente_nombre": "Cliente", "partidas": "Partidas", "vencido": "Monto vencido"}
     },
     {
       "id": "planta-bajo-meta-otif",
@@ -322,7 +324,8 @@
       "severity": "aviso",
       "sql": "select planta, trimestre, otif_pct, meta_pct, pedidos from pc_otif_planta where trimestre_actual and bajo_meta",
       "key": ["planta", "trimestre"],
-      "message": "La planta {planta} lleva {otif_pct} % de OTIF en {trimestre}, bajo la meta de {meta_pct} % ({pedidos} pedidos)."
+      "message": "La planta {planta} lleva {otif_pct} % de OTIF en {trimestre}, bajo la meta de {meta_pct} % ({pedidos} pedidos).",
+      "labels": {"planta": "Planta", "trimestre": "Trimestre", "otif_pct": "OTIF (%)", "meta_pct": "Meta (%)", "pedidos": "Pedidos"}
     }
   ]
 }

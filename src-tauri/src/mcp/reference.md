@@ -561,7 +561,7 @@ A recipe is a ready-made data preparation for a question across business systems
 3. Creates the analysis boards and the board "Controles · <title>": per control a note and a table view of its rows, read from `proyecto`.
 4. Writes `recetas.json` in the project folder and starts `prep_run` on the preparation board. Follow it with `prep_status` on `prepBoardId`.
 
-`{{name}}` in a statement, step code or board text is the parameter's value: text quoted for the query kind, numbers as written, dates `YYYY-MM-DD`, booleans `true` or `false`. A control is one SELECT over the recipe's tables. Each row is an open finding, and its `key` columns identify it from one run to the next. For a `FILE` role, load the person's file with `prep_load_file` and call `prep_run`.
+`{{name}}` in a statement, step code or board text is the parameter's value: text quoted for the query kind, numbers as written, dates `YYYY-MM-DD`, booleans `true` or `false`. A control is one SELECT over the recipe's tables. Each row is an open finding, and its `key` columns identify it from one run to the next. On the controls board, its table shows the `key` columns as codes. With `labels`, `{column: header}`, the table shows only those columns, in that order, under their headers; the SQL, `key` and `message` keep the column names. For a `FILE` role, load the person's file with `prep_load_file` and call `prep_run`.
 
 | Error | When |
 | --- | --- |

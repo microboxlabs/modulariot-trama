@@ -11,6 +11,17 @@ interface Column {
   type: string;
 }
 
+interface RawControl {
+  id: string;
+  title: string;
+  says: string;
+  severity?: string;
+  sql: string;
+  key?: string[];
+  message?: string;
+  labels?: Record<string, string>;
+}
+
 /** receta.json, the fields this file reads; the rest go to the catalog as they are. */
 export interface RawManifest {
   id: string;
@@ -21,7 +32,7 @@ export interface RawManifest {
   steps: { name: string; title: string; technique: string; says: string; inputs: string[]; code: string; main?: string; key?: string[]; checks?: unknown[] }[];
   tables: { name: string; title: string; input: string; description: string; columns?: Record<string, string>; checks?: unknown[] }[];
   boards: string[];
-  controls: { id: string; title: string; says: string; severity?: string; sql: string; key?: string[]; message?: string }[];
+  controls: RawControl[];
   [k: string]: unknown;
 }
 
@@ -136,16 +147,30 @@ export function prepTemplate(m: RawManifest, files: RawPackage["files"], b: Bind
 
 const SEVERITY: Record<string, string> = { critico: "[Crítico]{.red}", aviso: "[Aviso]{.yellow}" };
 
+const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/** The control's SELECT on its board: with `labels`, only those columns, under their headers. */
+function boardStatement(c: RawControl): string {
+  const sql = c.sql.trim();
+  const labels = Object.entries(c.labels ?? {});
+  if (!labels.length) return sql;
+  const columns = labels.map(([column, label]) => `${ident(column)} as ${ident(label)}`).join(", ");
+  return `select ${columns} from (\n${sql.replace(/;+$/, "")}\n)`;
+}
+
 /** Per control a note and a table of its findings, read from the project's tables. */
 export function controlsTemplate(m: RawManifest): BoardTemplate | null {
   if (!m.controls.length) return null;
   const ops = m.controls.flatMap((c, i) => {
     const y = i * 380;
     const text = `### ${c.title}\n\n${c.says}\n\nSeveridad: **${SEVERITY[c.severity ?? "aviso"] ?? SEVERITY.aviso}**. Cada fila es un hallazgo.`;
-    const spec = { label: c.title, ...(c.key?.length === 1 ? { key: c.key[0] } : {}) };
+    const header = (column: string) => (c.labels && Object.hasOwn(c.labels, column) ? c.labels[column] : column);
+    const key = c.key ?? [];
+    const formats = key.map((k) => ({ column: header(k), rules: [], display: "code", tone: false }));
+    const spec = { label: c.title, ...(key.length === 1 ? { key: header(key[0]) } : {}), formats };
     return [
       { op: "add_node", ref: `nota-${i}`, kind: "note", x: 0, y, w: 360, h: 220, text },
-      { op: "add_query", ref: `q-${i}`, connectionId: PROJECT_SCOPED, kind: "SQL", statement: c.sql.trim(), title: c.title },
+      { op: "add_query", ref: `q-${i}`, connectionId: PROJECT_SCOPED, kind: "SQL", statement: boardStatement(c), title: c.title },
       { op: "add_node", ref: `nq-${i}`, kind: "query", x: 400, y: y + (320 - PILL_H) / 2, queryId: `q-${i}` },
       { op: "add_node", ref: `vista-${i}`, kind: "live", x: 720, y, w: 560, h: 320, view: { kind: "table", spec } },
       { op: "add_edge", from: `nq-${i}`, to: `vista-${i}` },

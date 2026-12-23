@@ -1,7 +1,7 @@
 //! `receta.json` and `pruebas/esperado.json`, as Contract 4 defines them.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use trama_prep::recipe::{Check, Example, ExpectedColumn, Technique};
 
@@ -148,6 +148,10 @@ pub struct Control {
     pub key: Vec<String>,
     /// Text of the finding; `{column}` takes that column of the row.
     pub message: String,
+    /// `{column: header}`: the columns of `sql` the controls board shows, in this order.
+    /// Empty: every column under its own name.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub labels: Map<String, Value>,
 }
 
 /// `pruebas/esperado.json`: what one run on the simulator data must give.

@@ -122,7 +122,8 @@
       "severity": "critico",
       "sql": "select pedido, cliente, monto from cob_pedidos where factura is null",
       "key": ["pedido"],
-      "message": "El pedido {pedido} de {cliente} no tiene factura ({monto})."
+      "message": "El pedido {pedido} de {cliente} no tiene factura ({monto}).",
+      "labels": { "pedido": "Pedido", "cliente": "Cliente", "monto": "Monto neto" }
     },
     {
       "id": "region-bajo-meta",
