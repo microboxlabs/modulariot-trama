@@ -247,6 +247,16 @@ describe("indicator", () => {
     }
   });
 
+  it("writes a negative value with the minus sign", () => {
+    const s = indSpec({ unit: "puntos", decimals: 1 });
+    const m = indicator.update(null, reading([{ v: "-0.4" }]), s, 0);
+    const texts: string[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (text: string) => void texts.push(text);
+    indicator.draw(ctx, m, s, { w: 260, h: 220, body: { x: 0, y: 24, w: 260, h: 196 }, px: 1, lod: "near", t: 10, dt: 0.016, reduced: true, hover: null });
+    expect(texts).toContain("−0,4");
+  });
+
   it("keeps the change line below the comma and the unit on the number's baseline", () => {
     const s = indSpec({ unit: "días", decimals: 1 });
     const m = indicator.update(indicator.update(null, reading([{ v: "74.9" }]), s, 0), reading([{ v: "82.3" }]), s, 1);

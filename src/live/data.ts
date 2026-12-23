@@ -168,13 +168,14 @@ export function detectRoles(r: Pick<Reading, "columns" | "rows">): Roles {
 
 const numberFormats = new Map<number, Intl.NumberFormat>();
 
+/** The number in Chilean format, with the minus sign the tables use. */
 export function formatNumber(v: number, decimals: number): string {
   let f = numberFormats.get(decimals);
   if (!f) {
     f = new Intl.NumberFormat("es-CL", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
     numberFormats.set(decimals, f);
   }
-  return f.format(v);
+  return f.format(v).replace(/^-/, "−");
 }
 
 /** Short form for axes and the far view: 12,5 k, 3,1 M. */
