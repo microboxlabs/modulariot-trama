@@ -47,7 +47,7 @@ Al instalar la receta, la fuente trae 46 filas de ejemplo para que las pizarras 
 | --- | --- | --- |
 | `marcas_propias` | ORVIK, TARUKA, MIRLO | Marcas propias, separadas por coma y escritas como en el archivo. Las demás cuentan como competencia. |
 | `umbral_puntos` | 2 | Puntos de participación que las marcas propias pierden, o que un competidor gana, para generar un hallazgo. |
-| `mercado_minimo` | 2000 | Inscripciones mínimas de una región en un segmento en los meses comparados. Las celdas más chicas no generan hallazgos. |
+| `mercado_minimo` | 2000 | Inscripciones mínimas de una región en un segmento en los meses comparados. Las celdas más chicas no generan hallazgos y quedan en blanco en las pizarras. |
 | `meses_ventana` | 3 | Últimos meses del archivo que se comparan con los mismos meses del año anterior. |
 
 ## Tablas que publica
@@ -98,7 +98,7 @@ Si el proveedor agrega columnas, como comuna o combustible, Trama las lee pero l
 
 ## Totales para conciliar con el sistema
 
-La tabla `ins_totales` y la parte inferior de la pizarra «Resumen» muestran, por mes, las filas y las inscripciones leídas del archivo, y cuántas regiones, marcas y modelos trae. Compare las inscripciones de cada mes con el total mensual del informe del proveedor. Una diferencia indica un archivo incompleto o filas repetidas.
+La tabla `ins_totales` y la parte inferior de la pizarra «Resumen» muestran, por mes, las inscripciones y las filas leídas del archivo, y cuántas regiones, marcas y modelos trae. Compare las inscripciones de cada mes con el total mensual del informe del proveedor. Una diferencia indica un archivo incompleto o filas repetidas.
 
 ## Datos personales
 
