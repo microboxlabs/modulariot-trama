@@ -25,7 +25,7 @@
         "API_OPLACCTGDOCITEMCUBE_SRV/A_OperationalAcctgDocItemCube",
         "API_BUSINESS_PARTNER/A_Customer"
       ],
-      "notes": "Un usuario de comunicación con permiso de lectura en estos servicios. Trama lee SAP solo al preparar los datos; las pizarras leen las tablas publicadas."
+      "notes": "Un usuario de comunicación con permiso de lectura en estos servicios. Trama lee SAP solo al preparar los datos: cuando usted ejecuta la preparación o, en la ejecución programada, una vez al día. Las pizarras leen las tablas publicadas, nunca SAP."
     }
   ],
   "parameters": [

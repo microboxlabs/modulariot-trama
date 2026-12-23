@@ -22,7 +22,7 @@ Sigue cada pedido de venta hasta su salida de mercancía, su factura y su pago.
 | Partidas de clientes | `API_OPLACCTGDOCITEMCUBE_SRV/A_OperationalAcctgDocItemCube` | CompanyCode, FiscalYear, AccountingDocument, AccountingDocumentItem, AccountingDocumentType, Customer, PostingDate, NetDueDate, ClearingDate, AmountInCompanyCodeCurrency, ReferenceDocumentType, BillingDocument, SalesDocument. Solo partidas de clientes (`FinancialAccountType eq 'D'`) de la sociedad. |
 | Clientes | `API_BUSINESS_PARTNER/A_Customer` | Customer, CustomerName |
 
-Trama lee SAP solo al preparar los datos, una vez por hora. Las pizarras leen las tablas publicadas, nunca SAP.
+Trama lee SAP solo al preparar los datos: cuando usted ejecuta la preparación o, en la ejecución programada, una vez al día. Las pizarras leen las tablas publicadas, nunca SAP.
 
 ## Qué debe configurar en SAP
 
