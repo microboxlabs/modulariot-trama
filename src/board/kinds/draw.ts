@@ -189,6 +189,16 @@ export function legend(ctx: CanvasRenderingContext2D, items: { label: string; co
   return 16;
 }
 
+/** Text on one line, or on two when it does not fit in `w`; what still does not fit ends in «…». */
+export function twoLines(ctx: CanvasRenderingContext2D, text: string, w: number): string[] {
+  if (ctx.measureText(text).width <= w) return [text];
+  const words = text.split(" ");
+  if (words.length === 1) return [fit(ctx, text, w)];
+  let n = 1;
+  while (n < words.length - 1 && ctx.measureText(words.slice(0, n + 1).join(" ")).width <= w) n++;
+  return [fit(ctx, words.slice(0, n).join(" "), w), fit(ctx, words.slice(n).join(" "), w)];
+}
+
 /** Widest label of a legend item, tried in turn until every item fits. */
 const LEGEND_CAPS = [Infinity, 120, 90, 64, 44];
 

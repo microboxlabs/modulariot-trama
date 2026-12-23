@@ -3,7 +3,7 @@ import { z } from "zod";
 import { cellText, datesOnly, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { categorical, KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
+import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, twoLines, type Tip, type TipLine, missingMessage } from "./draw";
 import { dateOnly, dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
 import { actionItems, actionsSchema, formatsSchema, type ActionItem, type ColumnFormat } from "./actions";
@@ -384,16 +384,6 @@ function placeColumns(shown: number[], widths: number[], softs: number[], floors
 /** A header's text, with the sort arrow kept on the same line as the last word. */
 const headText = (m: TableModel, name: string) => name + (name === m.sortBy ? (m.desc ? "\u00a0↓" : "\u00a0↑") : "");
 
-/** A header on one line, or on two when it does not fit; what still does not fit ends in «…». */
-function headLines(ctx: CanvasRenderingContext2D, text: string, w: number): string[] {
-  if (ctx.measureText(text).width <= w) return [text];
-  const words = text.split(" ");
-  if (words.length === 1) return [fit(ctx, text, w)];
-  let n = 1;
-  while (n < words.length - 1 && ctx.measureText(words.slice(0, n + 1).join(" ")).width <= w) n++;
-  return [fit(ctx, words.slice(0, n).join(" "), w), fit(ctx, words.slice(n).join(" "), w)];
-}
-
 function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): Layout {
   const level = detail(f);
   const size = level === "mid" ? 14 : 12;
@@ -406,7 +396,7 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   const keep = new Set(shown.filter((i) => m.cols[i].name === s.key || m.cols[i].name === s.value));
   const cols = placeColumns(shown, shown.map((i) => widths[i]), shown.map((i) => softs[i]), shown.map((i) => floors[i]), keep, x + dot, avail);
   ctx.font = font(size * 0.86, 600);
-  const wraps = cols.some((c) => headLines(ctx, headText(m, m.cols[c.i].name), c.w - COL_PAD * 2).length > 1);
+  const wraps = cols.some((c) => twoLines(ctx, headText(m, m.cols[c.i].name), c.w - COL_PAD * 2).length > 1);
   const headH = (level === "mid" ? 28 : 24) + (wraps ? Math.round(size * 1.1) : 0);
   const top = f.body.y;
   const bottom = f.body.y + f.body.h - 18;
@@ -473,7 +463,7 @@ function drawHeader(ctx: CanvasRenderingContext2D, m: TableModel, L: Layout, f: 
   ctx.textBaseline = "middle";
   for (const c of L.cols) {
     const col = m.cols[c.i];
-    const lines = headLines(ctx, headText(m, col.name), c.w - COL_PAD * 2);
+    const lines = twoLines(ctx, headText(m, col.name), c.w - COL_PAD * 2);
     ctx.fillStyle = col.name === m.sortBy || hover === `col:${col.name}` ? THEME.ink : THEME.muted;
     const right = col.type === "number";
     ctx.textAlign = right ? "right" : "left";

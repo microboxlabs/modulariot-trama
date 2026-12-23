@@ -6,7 +6,7 @@ import { ORGANIZATION_SCOPED, type BoardDoc, type BoardNode, type LiveNode, type
 import { paletteOf, withAlpha, withPalette, type Palette } from "./kinds/color";
 import { hatch } from "./hatch";
 import { implOf, kindFailed, kindOf, parseSpec, type AnyInfo, type AnyKind } from "./kinds";
-import { farTitleH, fit, font, message } from "./kinds/draw";
+import { farTitleH, font, message, twoLines } from "./kinds/draw";
 import type { Frame, Lod, Underlay } from "./kinds/types";
 import type { LayerFeed } from "./kinds/geo/layer";
 import { clamp, easeOutCubic } from "./motion";
@@ -317,7 +317,12 @@ function drawHeader(ctx: CanvasRenderingContext2D, e: LiveEntry, status: LiveSta
   }
   ctx.font = font(12, 600);
   ctx.fillStyle = THEME.ink;
-  ctx.fillText(fit(ctx, title, right - 14), 14, HEADER_H / 2 + 1);
+  if (ctx.measureText(title).width <= right - 14) ctx.fillText(title, 14, HEADER_H / 2 + 1);
+  else {
+    ctx.font = font(10.5, 600);
+    const lines = twoLines(ctx, title, right - 14);
+    lines.forEach((line, i) => ctx.fillText(line, 14, HEADER_H / 2 + 1 + (i - (lines.length - 1) / 2) * 12.5));
+  }
   return dot(ctx, o.dot ?? status, o.w - 16, HEADER_H / 2 + 1, 4, o, e.changedAt);
 }
 

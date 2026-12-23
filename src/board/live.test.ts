@@ -90,6 +90,17 @@ describe("quality mark", () => {
     return { texts, rule: rects.some(([x, y, w, h]) => x === 0 && y === 0 && w === 320 && h === 3) };
   }
 
+  it("writes a title that does not fit on two lines", () => {
+    const title = "Cambio de participación propia, celdas de 2000 inscripciones o más (puntos)";
+    const texts: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as Record<string, unknown>).fillText = (t: string) => texts.push(t);
+    const long = { ...entry(), info: { label: "Enjambre", title: () => title } } as unknown as LiveEntry;
+    drawLive(ctx, long, state(), { w: 320, h: 200, px: 1, k: 1, level: "near", t: 0, dt: 0, reduced: true, hover: null });
+    const at = texts.findIndex((t) => title.startsWith(t) && t.length < title.length);
+    expect(`${texts[at]} ${texts[at + 1]}`).toBe(title);
+  });
+
   it("names example and sample rows", () => {
     expect(qualityMark(state("example"))).toBe("Ejemplo");
     expect(qualityMark(state("sample"))).toBe("Muestra");
