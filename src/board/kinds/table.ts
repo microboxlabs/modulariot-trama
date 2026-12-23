@@ -326,33 +326,33 @@ function shownColumns(m: TableModel, s: TableSpec, level: Detail, widths: number
   return picked.sort((a, b) => a - b);
 }
 
-/** Width of each column with its header, and the least it may shrink to: numbers, times and codes keep the width of their values; text keeps 40 %. */
+/** Width of each column with its header, and the least it may shrink to: numbers, times and codes keep the width of their values; text keeps 40 %; no column is narrower than the longest word of its header. */
 function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): { widths: number[]; floors: number[] } {
   const sample = m.order.slice(0, 60).map((k) => m.rows.get(k)!);
   const widths: number[] = [];
   const floors: number[] = [];
   for (const i of shown) {
+    const name = m.cols[i].name;
     ctx.font = font(size * 0.86, 600);
-    const head = ctx.measureText(m.cols[i].name).width + 12;
+    const head = ctx.measureText(name).width + 12;
+    const word = Math.max(...name.split(" ").map((w) => ctx.measureText(w).width)) + 12;
     ctx.font = font(size, 500);
     let values = 0;
     for (const row of sample) values = Math.max(values, ctx.measureText(cellLabel(m, s, row, i)).width);
     const w = Math.min(MAX_COL_W, Math.max(head, values) + COL_PAD * 2);
     const whole = m.cols[i].type !== "text" || formatOf(s, m.cols[i].name)?.display === "code";
     widths.push(w);
-    floors.push(Math.min(w, Math.max(MIN_COL_W, whole ? values + COL_PAD * 2 : w * 0.4)));
+    floors.push(Math.min(w, Math.max(MIN_COL_W, word + COL_PAD * 2, whole ? values + COL_PAD * 2 : w * 0.4)));
   }
   return { widths, floors };
 }
 
-/** Columns fitted to the width. With room they grow in proportion; short of room each gives up width down to its floor, and columns past the edge are dropped. */
+/** Columns fitted to the width. With room they grow in proportion; short of room each gives up width down to its floor, and the last columns are dropped until the rest fit. */
 function placeColumns(shown: number[], widths: number[], floors: number[], x: number, avail: number) {
   let list = shown.map((i, j) => ({ i, w: widths[j], floor: floors[j] }));
-  let total = widths.reduce((a, b) => a + b, 0);
-  while (list.length > 1 && avail / total < 0.6 && total - list.at(-1)!.w > 0) {
-    total -= list.at(-1)!.w;
-    list = list.slice(0, -1);
-  }
+  const sum = (key: "w" | "floor") => list.reduce((a, c) => a + c[key], 0);
+  while (list.length > 1 && (avail / sum("w") < 0.6 || sum("floor") > avail)) list = list.slice(0, -1);
+  const total = sum("w");
   const slack = list.reduce((a, c) => a + c.w - c.floor, 0);
   const need = total - avail;
   const least = total - slack;
@@ -370,10 +370,22 @@ function placeColumns(shown: number[], widths: number[], floors: number[], x: nu
   });
 }
 
+/** A header's text, with the sort arrow kept on the same line as the last word. */
+const headText = (m: TableModel, name: string) => name + (name === m.sortBy ? (m.desc ? "\u00a0↓" : "\u00a0↑") : "");
+
+/** A header on one line, or on two when it does not fit; what still does not fit ends in «…». */
+function headLines(ctx: CanvasRenderingContext2D, text: string, w: number): string[] {
+  if (ctx.measureText(text).width <= w) return [text];
+  const words = text.split(" ");
+  if (words.length === 1) return [fit(ctx, text, w)];
+  let n = 1;
+  while (n < words.length - 1 && ctx.measureText(words.slice(0, n + 1).join(" ")).width <= w) n++;
+  return [fit(ctx, words.slice(0, n).join(" "), w), fit(ctx, words.slice(n).join(" "), w)];
+}
+
 function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): Layout {
   const level = detail(f);
   const size = level === "mid" ? 14 : 12;
-  const headH = level === "mid" ? 28 : 24;
   const rowH = level === "mid" ? 28 : 22;
   const dot = s.value && s.rules.length ? 14 : 0;
   const x = f.body.x + 6;
@@ -381,6 +393,9 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   const { widths, floors } = measureWidths(ctx, m, s, m.cols.map((_, i) => i), size);
   const shown = shownColumns(m, s, level, widths, avail);
   const cols = placeColumns(shown, shown.map((i) => widths[i]), shown.map((i) => floors[i]), x + dot, avail);
+  ctx.font = font(size * 0.86, 600);
+  const wraps = cols.some((c) => headLines(ctx, headText(m, m.cols[c.i].name), c.w - COL_PAD * 2).length > 1);
+  const headH = (level === "mid" ? 28 : 24) + (wraps ? Math.round(size * 1.1) : 0);
   const top = f.body.y;
   const bottom = f.body.y + f.body.h - 18;
   const areaH = Math.max(0, bottom - top - headH);
@@ -446,13 +461,12 @@ function drawHeader(ctx: CanvasRenderingContext2D, m: TableModel, L: Layout, f: 
   ctx.textBaseline = "middle";
   for (const c of L.cols) {
     const col = m.cols[c.i];
-    const sorted = col.name === m.sortBy;
-    const arrow = m.desc ? " ↓" : " ↑";
-    const text = fit(ctx, col.name + (sorted ? arrow : ""), c.w - COL_PAD * 2);
-    ctx.fillStyle = sorted || hover === `col:${col.name}` ? THEME.ink : THEME.muted;
+    const lines = headLines(ctx, headText(m, col.name), c.w - COL_PAD * 2);
+    ctx.fillStyle = col.name === m.sortBy || hover === `col:${col.name}` ? THEME.ink : THEME.muted;
     const right = col.type === "number";
     ctx.textAlign = right ? "right" : "left";
-    ctx.fillText(text, right ? c.x + c.w - COL_PAD : c.x + COL_PAD, L.top + L.headH / 2);
+    const tx = right ? c.x + c.w - COL_PAD : c.x + COL_PAD;
+    lines.forEach((line, k) => ctx.fillText(line, tx, L.top + L.headH / 2 + (k - (lines.length - 1) / 2) * L.size * 1.1));
   }
   ctx.textAlign = "left";
 }

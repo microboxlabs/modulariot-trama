@@ -157,6 +157,26 @@ describe("table draw", () => {
     expect(out).toContain("21.950.123.456");
   });
 
+  it("puts a header that does not fit on two lines instead of cutting it", () => {
+    const rows = [{ proveedor: "Taruka", "Participación del gasto (%)": 36, "Acumulado del gasto (%)": 66.9 }];
+    const s = spec({ key: "proveedor", value: undefined });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 260, body: { x: 0, y: 32, w: 260, h: 288 } }));
+    expect(out).toEqual(expect.arrayContaining(["Participación del gasto", "(%)"]));
+  });
+
+  it("drops the last columns before it cuts a header word or a number", () => {
+    const rows = [{ Puesto: 1, Nombre: "Orvik Motor Works", Clase: "A", "Gasto (MM$)": 406405, "Participación (%)": 36, "Acumulado (%)": 36, Facturas: 155, "Grupo de compras": "V01" }];
+    const s = spec({ key: "Nombre", value: undefined });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 600, body: { x: 0, y: 32, w: 600, h: 288 } }));
+    expect(out).toEqual(expect.arrayContaining(["Puesto", "Clase", "Facturas", "406.405"]));
+  });
+
   it("updates and draws 5,000 rows quickly", () => {
     const rows = Array.from({ length: 5000 }, (_, i) => ({ unidad: `U${i}`, zona: `Z${i % 7}`, temp: ((i * 37) % 1000 / 10).toFixed(1), ts: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString() }));
     const t0 = performance.now();
