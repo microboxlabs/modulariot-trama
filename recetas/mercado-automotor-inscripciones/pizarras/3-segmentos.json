@@ -1,0 +1,18 @@
+{
+  "title": "Segmentos · Inscripciones",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Qué segmentos crecen en cada región\n\nInscripciones de enero al último mes del archivo, frente a los mismos meses del año anterior. Variación = inscripciones del año / inscripciones de los mismos meses del año anterior − 1."},
+    {"op": "add_query", "ref": "q-variacion", "connectionId": "proyecto", "kind": "SQL", "statement": "select segmento as \"Segmento\", region as \"Región\", crecimiento_pct as \"Variación (%)\" from ins_celdas where acumulado_anterior > 0 order by sum(acumulado) over (partition by region) desc, sum(acumulado) over (partition by segmento) desc", "title": "Variación por región y segmento"},
+    {"op": "add_node", "ref": "nq-variacion", "kind": "query", "x": 0, "y": 150, "queryId": "q-variacion"},
+    {"op": "add_node", "ref": "variacion", "kind": "live", "x": 0, "y": 230, "w": 760, "h": 560, "view": {"kind": "cells", "spec": {"x": "Segmento", "y": "Región", "value": "Variación (%)", "palette": "diverging", "labels": true, "sort": "data", "label": "Variación de inscripciones en el año por región y segmento (%)"}}},
+    {"op": "add_edge", "from": "nq-variacion", "to": "variacion"},
+    {"op": "add_query", "ref": "q-crecen", "connectionId": "proyecto", "kind": "SQL", "statement": "select region as \"Región\", segmento as \"Segmento\", acumulado_anterior as \"Año anterior (unidades)\", acumulado as \"Este año (unidades)\", acumulado - acumulado_anterior as \"Diferencia (unidades)\", crecimiento_pct as \"Variación (%)\" from ins_celdas where acumulado_anterior > 0 order by acumulado - acumulado_anterior desc", "title": "Celdas que más crecen"},
+    {"op": "add_node", "ref": "nq-crecen", "kind": "query", "x": 800, "y": 150, "queryId": "q-crecen"},
+    {"op": "add_node", "ref": "crecen", "kind": "live", "x": 800, "y": 230, "w": 440, "h": 560, "view": {"kind": "table", "spec": {"columns": ["Región", "Segmento", "Año anterior (unidades)", "Este año (unidades)", "Diferencia (unidades)", "Variación (%)"], "sort": "Diferencia (unidades)", "desc": true, "label": "Celdas que más crecen en el año, en unidades", "formats": [{"column": "Diferencia (unidades)", "display": "bar"}]}}},
+    {"op": "add_edge", "from": "nq-crecen", "to": "crecen"},
+    {"op": "add_query", "ref": "q-segmentos", "connectionId": "proyecto", "kind": "SQL", "statement": "select mes as \"Mes\", segmento as \"Segmento\", cast(sum(inscripciones) as bigint) as \"Inscripciones\" from ins_inscripciones group by mes, segmento order by mes, sum(inscripciones) desc", "title": "Inscripciones por mes y segmento"},
+    {"op": "add_node", "ref": "nq-segmentos", "kind": "query", "x": 0, "y": 830, "queryId": "q-segmentos"},
+    {"op": "add_node", "ref": "segmentos", "kind": "live", "x": 0, "y": 910, "w": 1240, "h": 340, "view": {"kind": "bars", "spec": {"category": "Mes", "value": "Inscripciones", "series": "Segmento", "mode": "stacked", "period": "month", "label": "Inscripciones por mes y segmento en el país (unidades)", "unit": "unidades", "decimals": 0}}},
+    {"op": "add_edge", "from": "nq-segmentos", "to": "segmentos"}
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "tables": {
+    "ins_inscripciones": {"rows": 27882},
+    "ins_celdas": {"rows": 80},
+    "ins_marcas": {"rows": 608},
+    "ins_mezcla": {"rows": 81},
+    "ins_totales": {"rows": 23}
+  },
+  "values": [
+    {"title": "Participación propia en SUV de BIOBIO, sep a nov 2025 (%)", "sql": "select participacion_anterior from ins_celdas where region = 'BIOBIO' and segmento = 'SUV'", "expected": 8.0, "tolerance": 0.05},
+    {"title": "Participación propia en SUV de BIOBIO, sep a nov 2026 (%)", "sql": "select participacion from ins_celdas where region = 'BIOBIO' and segmento = 'SUV'", "expected": 4.5, "tolerance": 0.05},
+    {"title": "Participación de HAKON en SUV de BIOBIO, sep a nov 2026 (%)", "sql": "select participacion from ins_marcas where region = 'BIOBIO' and segmento = 'SUV' and marca = 'HAKON'", "expected": 16.2, "tolerance": 0.05},
+    {"title": "Celdas donde cae la participación propia", "sql": "select string_agg(region || ' ' || segmento, ', ') from ins_celdas where cae", "expected": "BIOBIO SUV"},
+    {"title": "Pickups de TARAPACA, ANTOFAGASTA y ATACAMA, ene a nov 2026", "sql": "select sum(acumulado) from ins_celdas where segmento = 'PICK UP' and region in ('TARAPACA', 'ANTOFAGASTA', 'ATACAMA')", "expected": 15547},
+    {"title": "Pickups de las demás regiones, ene a nov 2026", "sql": "select sum(acumulado) from ins_celdas where segmento = 'PICK UP' and region not in ('TARAPACA', 'ANTOFAGASTA', 'ATACAMA')", "expected": 51610},
+    {"title": "GLACIAR 2.2 DIESEL MT sobre las inscripciones del modelo en 2025 (%)", "sql": "select round(100.0 * sum(inscripciones) filter (where version = '2.2 DIESEL MT') / sum(inscripciones), 1) from ins_inscripciones where modelo = 'GLACIAR' and year(mes) = 2025", "expected": 70.4, "tolerance": 0.05},
+    {"title": "GLACIAR 2.2 DIESEL MT sobre las inscripciones del modelo, jul a nov 2026 (%)", "sql": "select round(100.0 * sum(inscripciones) filter (where version = '2.2 DIESEL MT') / sum(inscripciones), 1) from ins_inscripciones where modelo = 'GLACIAR' and mes between date '2026-07-01' and date '2026-11-01'", "expected": 21.3, "tolerance": 0.05},
+    {"title": "CIELO 1.6 MT sobre las inscripciones del modelo, jul a nov 2026 (%)", "sql": "select round(100.0 * sum(inscripciones) filter (where version = '1.6 MT') / sum(inscripciones), 1) from ins_inscripciones where modelo = 'CIELO' and mes between date '2026-07-01' and date '2026-11-01'", "expected": 17.2, "tolerance": 0.05},
+    {"title": "Inscripciones leídas del archivo", "sql": "select sum(inscripciones) from ins_totales", "expected": 698933}
+  ]
+}
