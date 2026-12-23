@@ -3,6 +3,7 @@ import { decimalsOf, formatNumber, formatTime, toNumber, toTime, type Reading } 
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
 import { fit, font, message, sampleRows, sparkline, missingMessage } from "./draw";
+import { unitFor, withUnit as unitText } from "./format";
 import type { Frame, LiveKind } from "./types";
 
 const spec = z.strictObject({
@@ -79,7 +80,7 @@ export function periodBefore(gapMs: number | null): string {
   return PERIODS.find(([lo, hi]) => days >= lo && days <= hi)?.[2] ?? READING;
 }
 
-const withUnit = (text: string, s: IndicatorSpec) => (s.unit ? `${text} ${s.unit}` : text);
+const withUnit = (text: string, s: IndicatorSpec) => unitText(text, s.unit);
 
 const SIGNS: Record<string, [string, string]> = { "1": ["▲", "+"], "-1": ["▼", "−"], "0": ["=", "±"] };
 
@@ -88,13 +89,16 @@ export function changeColor(sign: number, better: IndicatorSpec["better"]): stri
   return (better === "lower" ? -sign : sign) > 0 ? THEME.okText : THEME.danger;
 }
 
-function change(m: IndicatorModel): { text: string; sign: number } | null {
+/** The change from the previous value. A percentage changes in points, with no relative change beside it. */
+function change(m: IndicatorModel, s: IndicatorSpec): { text: string; sign: number } | null {
   if (m.value === null || m.previous === null) return null;
   const d = m.value - m.previous;
   const sign = Math.sign(d);
   const [arrow, plus] = SIGNS[String(sign)];
+  const size = formatNumber(Math.abs(d), m.decimals);
+  if (s.unit === "%") return { text: `${arrow} ${plus}${size} ${unitFor(size, "puntos")}`, sign };
   const pct = m.previous !== 0 ? ` (${formatNumber((Math.abs(d) / Math.abs(m.previous)) * 100, 1)} %)` : "";
-  return { text: `${arrow} ${plus}${formatNumber(Math.abs(d), m.decimals)}${pct}`, sign };
+  return { text: `${arrow} ${plus}${size}${pct}`, sign };
 }
 
 /** The label above the value in far view; returns the height it took. */
@@ -113,13 +117,13 @@ function drawValue(ctx: CanvasRenderingContext2D, text: string, s: IndicatorSpec
   ctx.font = font(size, 650);
   ctx.textBaseline = "top";
   ctx.fillStyle = THEME.ink;
-  const shown = fit(ctx, text, at.max);
+  const shown = fit(ctx, s.unit === "$" ? unitText(text, "$") : text, at.max);
   ctx.fillText(shown, x, y);
   const nw = ctx.measureText(shown).width;
-  if (s.unit) {
+  if (s.unit && s.unit !== "$") {
     ctx.font = font(size * 0.42, 600);
     ctx.fillStyle = THEME.muted;
-    ctx.fillText(s.unit, x + nw + size * 0.12, y + size * 0.45);
+    ctx.fillText(unitFor(text, s.unit), x + nw + size * 0.12, y + size * 0.45);
   }
   if (flash > 0) {
     ctx.save();
@@ -138,7 +142,7 @@ function tween(m: IndicatorModel, value: number, f: Frame): { k: number; shown: 
 }
 
 function drawChange(ctx: CanvasRenderingContext2D, m: IndicatorModel, s: IndicatorSpec, far: boolean, at: { x: number; y: number; size: number; max: number }) {
-  const c = change(m);
+  const c = change(m, s);
   if (!c) return;
   ctx.font = font(far ? clamp(at.size * 0.28, 10, 48) : 11.5, 600);
   ctx.fillStyle = changeColor(c.sign, s.better);
@@ -202,7 +206,7 @@ export const kind: LiveKind<IndicatorSpec, IndicatorModel> = {
     const name = `Indicador «${kind.title(s)}»`;
     if (m.missing) return `${name}: falta la columna «${m.missing}».`;
     if (m.value === null) return `${name}: sin datos.`;
-    const c = change(m);
+    const c = change(m, s);
     const at = m.at !== null ? ` (${formatTime(m.at)})` : "";
     const delta = c ? `, ${c.text} frente ${m.before.startsWith("el ") ? "al " + m.before.slice(3) : "a " + m.before}` : "";
     return `${name}: ${withUnit(formatNumber(m.value, m.decimals), s)}${delta}${at}.`;

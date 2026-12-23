@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tickText } from "./format";
+import { tickText, withUnit } from "./format";
 
 describe("tickText", () => {
   const axis = (ticks: number[]) => ticks.map((t) => tickText(t, ticks));
@@ -14,5 +14,23 @@ describe("tickText", () => {
   it("gives decimals only when the step needs them", () => {
     expect(axis([0, 0.5, 1, 1.5])).toEqual(["0,0", "0,5", "1,0", "1,5"]);
     expect(axis([35, 40, 45, 50])).toEqual(["35", "40", "45", "50"]);
+  });
+});
+
+describe("withUnit", () => {
+  it("writes the peso sign before the number", () => {
+    expect(withUnit("1.234", "$")).toBe("$1.234");
+    expect(withUnit("−1.234", "$")).toBe("−$1.234");
+    expect(withUnit("82,3", "días")).toBe("82,3 días");
+  });
+
+  it("writes a count of one in the singular", () => {
+    const one = (unit: string) => withUnit("1", unit);
+    expect(["proveedores", "posiciones", "oportunidades", "materiales", "clientes", "días", "meses", "veces"].map(one)).toEqual([
+      "1 proveedor", "1 posición", "1 oportunidad", "1 material", "1 cliente", "1 día", "1 mes", "1 vez",
+    ]);
+    expect(withUnit("1,0", "días")).toBe("1,0 días");
+    expect(withUnit("2", "proveedores")).toBe("2 proveedores");
+    expect(withUnit("1", "MM$")).toBe("1 MM$");
   });
 });

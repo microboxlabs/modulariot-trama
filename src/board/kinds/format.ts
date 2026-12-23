@@ -43,8 +43,22 @@ export function compact(v: number, decimals = 0): string {
   return num(v, a >= 100 ? 0 : decimals);
 }
 
-/** The number with its unit, if any. */
-export const withUnit = (text: string, unit: string) => (unit ? `${text} ${unit}` : text);
+/** The number with its unit, if any: «$1.234» and «−$1.234» for pesos, «1 proveedor» and «2 proveedores» for counts. */
+export function withUnit(text: string, unit: string): string {
+  if (!unit) return text;
+  if (unit === "$") return /^[−-]/.test(text) ? `${text[0]}$${text.slice(1)}` : `$${text}`;
+  return `${text} ${unitFor(text, unit)}`;
+}
+
+/** A one-word plural unit in the singular when the number written is 1. */
+export function unitFor(text: string, unit: string): string {
+  if (!/^[−-]?1$/.test(text) || !/^[a-záéíóúñ]+s$/.test(unit)) return unit;
+  if (unit === "meses") return "mes";
+  if (unit.endsWith("ones")) return `${unit.slice(0, -4)}ón`;
+  if (unit.endsWith("ces")) return `${unit.slice(0, -3)}z`;
+  if (/[rlndj]es$/.test(unit)) return unit.slice(0, -2);
+  return unit.slice(0, -1);
+}
 
 export const pct = (share: number) => `${num(share * 100, share < 0.1 ? 1 : 0)} %`;
 

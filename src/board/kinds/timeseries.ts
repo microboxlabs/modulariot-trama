@@ -8,7 +8,7 @@ import { THEME } from "../../theme";
 import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, type NumberScale, type TitleRoom } from "./axes";
 import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
-import { dateOnly } from "./format";
+import { dateOnly, withUnit } from "./format";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -212,7 +212,7 @@ function visible(points: Point[], lo: number, hi: number, columns: number): Poin
 /** "key" plus `sep`, or nothing for the unnamed series. */
 const keyed = (key: string, sep: string) => (key ? key + sep : "");
 
-const valueText = (v: number, m: TimeSeriesModel, s: TimeSeriesSpec) => formatNumber(v, m.decimals) + (s.unit ? " " + s.unit : "");
+const valueText = (v: number, m: TimeSeriesModel, s: TimeSeriesSpec) => withUnit(formatNumber(v, m.decimals), s.unit);
 
 function lastValue(m: TimeSeriesModel): { v: number; t: number; key: string } | null {
   for (const x of m.series) {

@@ -186,6 +186,12 @@ describe("indicator", () => {
     expect(indicator.summary(b, indSpec())).toBe("Indicador «Pedidos»: 12, ▲ +2 (20,0 %) frente a la lectura anterior.");
   });
 
+  it("gives the change of a percentage in points", () => {
+    const a = indicator.update(null, reading([{ v: "24.1" }]), indSpec({ unit: "%", decimals: 1 }), 1);
+    const b = indicator.update(a, reading([{ v: "22.3" }]), indSpec({ unit: "%", decimals: 1 }), 2);
+    expect(indicator.summary(b, indSpec({ unit: "%", decimals: 1 }))).toBe("Indicador «Pedidos»: 22,3 %, ▼ −1,8 puntos frente a la lectura anterior.");
+  });
+
   it("uses the latest row by time and the row before it", () => {
     const r = reading([{ ts: minute(2), v: "3.5" }, { ts: minute(0), v: "1.0" }, { ts: minute(1), v: "2.0" }]);
     const m = indicator.update(null, r, indSpec({ time: "ts" }), 0);
