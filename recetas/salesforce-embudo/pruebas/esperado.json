@@ -1,7 +1,7 @@
 {
   "tables": {
     "emb_oportunidades": {"rows": 5732},
-    "emb_concesionarios": {"rows": 35},
+    "emb_concesionarios": {"rows": 36},
     "emb_prospectos": {"rows": 14999},
     "emb_origenes": {"rows": 6},
     "emb_totales": {"rows": 3}
@@ -18,14 +18,14 @@
       "expected": "Automotora Tiuque 11.8 · resto de la red 42.7"
     },
     {
-      "title": "Cotizaciones detenidas",
-      "sql": "select count(*) from emb_oportunidades where detenida",
-      "expected": 126
+      "title": "Cotizaciones detenidas y su monto ($)",
+      "sql": "select count(*) || ' · ' || cast(round(sum(monto)) as bigint) from emb_oportunidades where detenida",
+      "expected": "126 · 16660057730"
     },
     {
-      "title": "Monto de las cotizaciones detenidas ($)",
-      "sql": "select cast(round(sum(monto)) as bigint) from emb_oportunidades where detenida",
-      "expected": 16660057730
+      "title": "Cotizaciones detenidas por concesionario, las cuatro mayores",
+      "sql": "select string_agg(concesionario || ' ' || cotizaciones_detenidas, ' · ' order by cotizaciones_detenidas desc) from (select concesionario, cotizaciones_detenidas from emb_concesionarios order by cotizaciones_detenidas desc limit 4)",
+      "expected": "Venta directa 30 · Automotora Bandurria 20 · Automotora Cachaña 17 · Automotora Queltehue 7"
     },
     {
       "title": "Fecha de cierre postergada 3 veces o más desde el 1 oct 2026",
@@ -38,8 +38,8 @@
       "expected": 12045744390
     },
     {
-      "title": "Postergadas 3 veces o más y aún abiertas",
-      "sql": "select count(*) from emb_oportunidades where postergada and not cerrada",
+      "title": "Postergadas 3 veces o más y aún abiertas, sumadas por concesionario",
+      "sql": "select cast(sum(postergadas) as bigint) from emb_concesionarios",
       "expected": 105
     },
     {

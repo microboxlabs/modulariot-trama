@@ -69,14 +69,21 @@
       "type": "number",
       "title": "Horas para la primera llamada",
       "default": 24,
-      "help": "Horas desde que se crea el prospecto. Un prospecto abierto sin llamada después de este plazo genera una alerta."
+      "help": "Horas desde que se crea el prospecto. Un prospecto abierto sin llamada después de este plazo cuenta como sin llamar."
     },
     {
       "name": "estado_descartado",
       "type": "text",
       "title": "Estado de prospecto descartado",
       "default": "Descartado",
-      "help": "Valor de Status de un prospecto que no se seguirá. Esos prospectos no generan alerta."
+      "help": "Valor de Status de un prospecto que no se seguirá. Esos prospectos no cuentan como sin llamar."
+    },
+    {
+      "name": "minimo_concesionario",
+      "type": "number",
+      "title": "Casos por concesionario que generan una alerta",
+      "default": 5,
+      "help": "Cotizaciones detenidas, oportunidades postergadas o prospectos sin llamar que debe sumar un concesionario para generar un hallazgo."
     }
   ],
   "sources": [
@@ -194,7 +201,7 @@
       "name": "concesionarios",
       "title": "Resultados por concesionario",
       "technique": "group",
-      "says": "Por concesionario: pruebas de manejo que terminan en venta frente al resto de la red, cotizaciones detenidas y prospectos sin llamar.",
+      "says": "Por concesionario, y la venta directa: pruebas de manejo que terminan en venta frente al resto de la red, cotizaciones detenidas, oportunidades postergadas y prospectos sin llamar.",
       "inputs": ["oportunidades_estado", "prospectos_estado"],
       "code": "pasos/concesionarios.sql",
       "checks": [{"type": "unique", "columns": ["concesionario"]}]
@@ -233,7 +240,7 @@
       "name": "emb_concesionarios",
       "title": "Concesionarios",
       "input": "concesionarios",
-      "description": "Una fila por concesionario, con las pruebas de manejo que terminan en venta, la tasa del resto de la red, las cotizaciones detenidas y los prospectos sin llamar.",
+      "description": "Una fila por concesionario, más «Venta directa» para las oportunidades sin cuenta socia, con las pruebas de manejo que terminan en venta, la tasa del resto de la red, las cotizaciones detenidas, las oportunidades postergadas y los prospectos sin llamar.",
       "columns": {
         "pruebas_cerradas": "Oportunidades cerradas que pasaron por la prueba de manejo.",
         "pruebas_ganadas": "De ellas, las ganadas.",
@@ -241,7 +248,11 @@
         "tasa_red": "La misma tasa en el resto de los concesionarios, en %.",
         "bajo": "Verdadero cuando la tasa es menor que la mitad de tasa_red y el concesionario tiene al menos minimo_pruebas pruebas cerradas.",
         "tasa_cierre": "Oportunidades ganadas / cerradas, en %.",
-        "mediana_horas": "Mediana de horas hasta la primera llamada de sus prospectos."
+        "mediana_horas": "Mediana de horas hasta la primera llamada de sus prospectos.",
+        "postergadas": "Oportunidades abiertas con la fecha de cierre postergada (postergada en emb_oportunidades).",
+        "alerta_cotizaciones": "Verdadero cuando cotizaciones_detenidas llega al parámetro minimo_concesionario.",
+        "alerta_postergadas": "Verdadero cuando postergadas llega al parámetro minimo_concesionario.",
+        "alerta_prospectos": "Verdadero cuando prospectos_sin_llamar llega al parámetro minimo_concesionario."
       },
       "checks": [{"type": "unique", "columns": ["concesionario"]}]
     },
@@ -285,40 +296,67 @@
   "boards": ["pizarras/1-resumen.json", "pizarras/2-concesionarios.json", "pizarras/3-oportunidades.json", "pizarras/4-prospectos.json"],
   "controls": [
     {
-      "id": "cotizacion-detenida",
-      "title": "Cotizaciones detenidas",
-      "says": "Oportunidades abiertas en la etapa de cotización con más días sin cambio de etapa que el parámetro. Llame al cliente o cierre la oportunidad.",
-      "severity": "aviso",
-      "sql": "select oportunidad, case when con_concesionario then 'de ' || concesionario else 'de venta directa' end as donde, etapa, dias_en_etapa, '$' || replace(format('{:,}', cast(round(monto) as bigint)), ',', '.') as monto_texto from emb_oportunidades where detenida order by dias_en_etapa desc",
-      "key": ["oportunidad"],
-      "message": "La oportunidad {oportunidad} {donde} lleva {dias_en_etapa} días en {etapa} sin avanzar, por {monto_texto}."
-    },
-    {
-      "id": "cierre-postergado",
-      "title": "Fechas de cierre postergadas",
-      "says": "Oportunidades abiertas cuya fecha de cierre pasó a una fecha posterior tantas veces como el parámetro, o más, desde el inicio del trimestre.",
-      "severity": "aviso",
-      "sql": "select oportunidad, case when con_concesionario then 'de ' || concesionario else 'de venta directa' end as donde, postergaciones, inicio_texto, day(fecha_cierre) || ' ' || ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][month(fecha_cierre)] || ' ' || year(fecha_cierre) as cierre, '$' || replace(format('{:,}', cast(round(monto) as bigint)), ',', '.') as monto_texto from emb_oportunidades where postergada and not cerrada order by postergaciones desc, monto desc",
-      "key": ["oportunidad"],
-      "message": "La oportunidad {oportunidad} {donde} pasó su fecha de cierre a una fecha posterior {postergaciones} veces desde el {inicio_texto}; ahora cierra el {cierre}, por {monto_texto}."
-    },
-    {
       "id": "concesionario-pruebas",
       "title": "Concesionarios que no convierten las pruebas de manejo",
       "says": "Concesionario cuyas pruebas de manejo terminan en venta menos de la mitad de las veces que en el resto de la red.",
       "severity": "critico",
-      "sql": "select concesionario, replace(printf('%.1f', tasa_prueba_venta), '.', ',') as tasa, pruebas_ganadas, pruebas_cerradas, replace(printf('%.1f', tasa_red), '.', ',') as red from emb_concesionarios where bajo order by tasa_prueba_venta",
+      "sql": "select concesionario, replace(printf('%.1f', tasa_prueba_venta), '.', ',') as tasa, replace(printf('%.1f', tasa_red), '.', ',') as red, pruebas_cerradas, pruebas_ganadas from emb_concesionarios where bajo order by tasa_prueba_venta",
       "key": ["concesionario"],
-      "message": "{concesionario} vende en {tasa} % de las oportunidades que pasaron por prueba de manejo ({pruebas_ganadas} de {pruebas_cerradas} cerradas); el resto de la red vende en {red} %."
+      "message": "{concesionario} vende en {tasa} % de las oportunidades que pasaron por prueba de manejo ({pruebas_ganadas} de {pruebas_cerradas} cerradas); el resto de la red vende en {red} %.",
+      "labels": {
+        "concesionario": "Concesionario",
+        "tasa": "Venta después de prueba (%)",
+        "red": "Resto de la red (%)",
+        "pruebas_cerradas": "Pruebas cerradas",
+        "pruebas_ganadas": "Ventas"
+      }
     },
     {
-      "id": "prospecto-sin-llamar",
-      "title": "Prospectos sin primera llamada",
-      "says": "Prospectos no convertidos ni descartados que siguen sin llamada después del plazo del parámetro.",
+      "id": "cotizaciones-detenidas",
+      "title": "Concesionarios con cotizaciones detenidas",
+      "says": "Concesionario, o la venta directa, con varias cotizaciones abiertas sin cambio de etapa por más días que el parámetro. Revise con su jefe de ventas cada cotización.",
       "severity": "aviso",
-      "sql": "select prospecto, origen, concesionario, case when horas_sin_llamar < 48 then cast(floor(horas_sin_llamar) as integer) || ' horas' else cast(floor(horas_sin_llamar / 24) as integer) || ' días' end as espera from emb_prospectos where sin_llamar order by horas_sin_llamar desc",
-      "key": ["prospecto"],
-      "message": "El prospecto {prospecto} ({origen}, {concesionario}) lleva {espera} sin primera llamada."
+      "sql": "select concesionario, cotizaciones_detenidas, replace(format('{:,}', cast(round(monto_detenido / 1e6) as bigint)), ',', '.') as monto, dias_cotizacion, dias_max_detenida from emb_concesionarios where alerta_cotizaciones order by cotizaciones_detenidas desc, concesionario",
+      "key": ["concesionario"],
+      "message": "{concesionario} tiene {cotizaciones_detenidas} cotizaciones sin avanzar hace más de {dias_cotizacion} días, por {monto} MM$. La más antigua lleva {dias_max_detenida} días.",
+      "labels": {
+        "concesionario": "Concesionario",
+        "cotizaciones_detenidas": "Cotizaciones detenidas",
+        "monto": "Monto (MM$)",
+        "dias_cotizacion": "Plazo (días)",
+        "dias_max_detenida": "Más antigua (días)"
+      }
+    },
+    {
+      "id": "cierres-postergados",
+      "title": "Concesionarios con fechas de cierre postergadas",
+      "says": "Concesionario, o la venta directa, con varias oportunidades abiertas cuya fecha de cierre pasó a una fecha posterior tantas veces como el parámetro, o más, desde el inicio del trimestre.",
+      "severity": "aviso",
+      "sql": "select concesionario, postergadas, replace(format('{:,}', cast(round(monto_postergado / 1e6) as bigint)), ',', '.') as monto, veces_postergacion, inicio_texto from emb_concesionarios where alerta_postergadas order by postergadas desc, concesionario",
+      "key": ["concesionario"],
+      "message": "{concesionario} tiene {postergadas} oportunidades abiertas cuya fecha de cierre pasó a una fecha posterior {veces_postergacion} veces o más desde el {inicio_texto}, por {monto} MM$.",
+      "labels": {
+        "concesionario": "Concesionario",
+        "postergadas": "Oportunidades postergadas",
+        "monto": "Monto (MM$)",
+        "veces_postergacion": "Postergaciones, al menos",
+        "inicio_texto": "Desde"
+      }
+    },
+    {
+      "id": "prospectos-sin-llamar",
+      "title": "Concesionarios con prospectos sin primera llamada",
+      "says": "Concesionario con varios prospectos no convertidos ni descartados que siguen sin llamada después del plazo del parámetro.",
+      "severity": "aviso",
+      "sql": "select concesionario, prospectos_sin_llamar, horas_llamada, case when horas_max_sin_llamar < 48 then cast(floor(horas_max_sin_llamar) as integer) || ' horas' else cast(floor(horas_max_sin_llamar / 24) as integer) || ' días' end as espera from emb_concesionarios where alerta_prospectos order by prospectos_sin_llamar desc, concesionario",
+      "key": ["concesionario"],
+      "message": "{concesionario} tiene {prospectos_sin_llamar} prospectos sin primera llamada después de {horas_llamada} horas. El más antiguo espera hace {espera}.",
+      "labels": {
+        "concesionario": "Concesionario",
+        "prospectos_sin_llamar": "Prospectos sin llamar",
+        "horas_llamada": "Plazo (horas)",
+        "espera": "Espera más larga"
+      }
     }
   ]
 }

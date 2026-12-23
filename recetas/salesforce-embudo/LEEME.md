@@ -54,17 +54,18 @@ En la ejecución programada, enlace el rol `crm` de la receta a esa conexión: `
 | `etapa_prueba` | Prueba de manejo | Valor de StageName de la etapa en que el cliente prueba el vehículo. |
 | `etapa_cotizacion` | Cotización | Valor de StageName de una oportunidad cotizada. |
 | `dias_cotizacion` | 30 | Días sin cambio de etapa desde los que una cotización está detenida. |
-| `veces_postergacion` | 3 | Veces que la fecha de cierre pasa a una fecha posterior en el trimestre para generar un hallazgo. |
+| `veces_postergacion` | 3 | Veces que la fecha de cierre pasa a una fecha posterior en el trimestre para contar la oportunidad como postergada. |
 | `minimo_pruebas` | 30 | Pruebas de manejo cerradas que necesita un concesionario para evaluarlo. |
 | `horas_llamada` | 24 | Horas desde la creación del prospecto en que debe recibir su primera llamada. |
-| `estado_descartado` | Descartado | Valor de Status de un prospecto que no se seguirá. Esos prospectos no generan hallazgos. |
+| `estado_descartado` | Descartado | Valor de Status de un prospecto que no se seguirá. Esos prospectos no cuentan como sin llamar. |
+| `minimo_concesionario` | 5 | Cotizaciones detenidas, oportunidades postergadas o prospectos sin llamar que debe sumar un concesionario para generar un hallazgo. |
 
 ## Tablas que publica
 
 | Tabla | Una fila es |
 | --- | --- |
 | `emb_oportunidades` | Una oportunidad, con su tipo, concesionario, etapa, monto, fechas, postergaciones y si está detenida |
-| `emb_concesionarios` | Un concesionario: pruebas de manejo que terminan en venta, tasa del resto de la red, cotizaciones detenidas y prospectos sin llamar |
+| `emb_concesionarios` | Un concesionario, o «Venta directa»: pruebas de manejo que terminan en venta, tasa del resto de la red, cotizaciones detenidas, oportunidades postergadas y prospectos sin llamar |
 | `emb_prospectos` | Un prospecto, con su origen, concesionario, estado y horas hasta la primera llamada |
 | `emb_origenes` | Un origen de prospectos: mediana de horas hasta la primera llamada, nunca llamados y convertidos |
 | `emb_totales` | Un objeto leído: filas, monto y fechas de creación primera y última |
@@ -83,12 +84,14 @@ En la ejecución programada, enlace el rol `crm` de la receta a esa conexión: `
 
 ## Controles
 
+Cada hallazgo es un concesionario, o la venta directa. El mensaje dice cuántos casos tiene y, en las oportunidades, su monto. Las pizarras «Oportunidades» y «Prospectos» listan cada caso.
+
 | Control | Severidad | Hallazgo |
 | --- | --- | --- |
 | Concesionarios que no convierten las pruebas de manejo | Crítico | Concesionario con al menos `minimo_pruebas` pruebas cerradas que vende en menos de la mitad que el resto de la red |
-| Cotizaciones detenidas | Aviso | Cotización abierta con más de `dias_cotizacion` días sin cambio de etapa |
-| Fechas de cierre postergadas | Aviso | Oportunidad abierta con `veces_postergacion` postergaciones o más en el trimestre |
-| Prospectos sin primera llamada | Aviso | Prospecto no convertido, con estado distinto de `estado_descartado` y sin llamada después de `horas_llamada` horas |
+| Concesionarios con cotizaciones detenidas | Aviso | `minimo_concesionario` cotizaciones abiertas o más con más de `dias_cotizacion` días sin cambio de etapa |
+| Concesionarios con fechas de cierre postergadas | Aviso | `minimo_concesionario` oportunidades abiertas o más con `veces_postergacion` postergaciones o más en el trimestre |
+| Concesionarios con prospectos sin primera llamada | Aviso | `minimo_concesionario` prospectos o más no convertidos, con estado distinto de `estado_descartado` y sin llamada después de `horas_llamada` horas |
 
 ## Supuestos y límites
 
