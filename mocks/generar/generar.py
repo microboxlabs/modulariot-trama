@@ -1565,7 +1565,7 @@ def sap_facts(orders, bills, ar, pur, receipts, consumed, lots_left, sets):
               "| Date | Receivables | Billing 90 d | Stock | Payables | Cost 90 d | DSO | DIO | DPO | CCC |",
               "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for x, arv, sales, inv, apv, cogs, dso, dio, dpo in series:
-        lines.append(f"| {x} | {clp(arv)} | {clp(sales)} | {clp(inv)} | {clp(apv)} | {clp(cogs)} | {dso:.1f} | {dio:.1f} | {dpo:.1f} | {dso + dio - dpo:.1f} |")
+        lines.append(f"| {x} | {clp(arv)} | {clp(sales)} | {clp(inv)} | {clp(apv)} | {clp(cogs)} | {dso:.1f} | {dio:.1f} | {dpo:.1f} | {round(dso, 1) + round(dio, 1) - round(dpo, 1):.1f} |")
 
     # OTIF per plant and quarter, by requested delivery date
     otif = defaultdict(lambda: [0, 0])
@@ -2688,7 +2688,7 @@ def expected_capital_de_trabajo(sap):
     cut = wc.at(CUTOFF)
     before = wc.at(CUTOFF.replace(year=CUTOFF.year - 1))
     capital = lambda r: r[1] + r[3] - r[4]
-    ccc = lambda r: r[6] + r[7] - r[8]
+    ccc = lambda r: round(r[6], 1) + round(r[7], 1) - round(r[8], 1)
 
     layers = []  # (plant, material, batch, received, quantity, unit cost)
     for (plant, mc), lots in lots_left.items():

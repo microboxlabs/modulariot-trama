@@ -58,8 +58,8 @@ dias as (
 serie as (
   select
     *,
-    dso + dio - dpo as ccc,
-    case when lag(ventana_completa, 3) over (order by fecha) then lag(dso + dio - dpo, 3) over (order by fecha) end as ccc_3m,
+    round(dso, 1) + round(dio, 1) - round(dpo, 1) as ccc,
+    case when lag(ventana_completa, 3) over (order by fecha) then lag(round(dso, 1) + round(dio, 1) - round(dpo, 1), 3) over (order by fecha) end as ccc_3m,
     lag(fecha, 3) over (order by fecha) as fecha_3m,
     case when lag(ventana_completa, 12) over (order by fecha) then lag(dpo, 12) over (order by fecha) end as dpo_12m,
     lag(fecha, 12) over (order by fecha) as fecha_12m

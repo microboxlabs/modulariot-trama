@@ -36,7 +36,8 @@ select
   round(90 * s.cuentas_por_cobrar / nullif(s.ventas_90d, 0), 1) as dso,
   round(90 * e.inventario / nullif(e.costo_ventas_90d, 0), 1) as dio,
   round(90 * s.cuentas_por_pagar / nullif(e.costo_ventas_90d, 0), 1) as dpo,
-  round(90 * s.cuentas_por_cobrar / nullif(s.ventas_90d, 0) + 90 * (e.inventario - s.cuentas_por_pagar) / nullif(e.costo_ventas_90d, 0), 1) as ccc,
+  round(round(90 * s.cuentas_por_cobrar / nullif(s.ventas_90d, 0), 1) + round(90 * e.inventario / nullif(e.costo_ventas_90d, 0), 1)
+    - round(90 * s.cuentas_por_pagar / nullif(e.costo_ventas_90d, 0), 1), 1) as ccc,
   s.fecha - 89 >= date '{{desde}}' as ventana_completa
 from saldos s
 join existencias e using (fecha, tipo_fecha)

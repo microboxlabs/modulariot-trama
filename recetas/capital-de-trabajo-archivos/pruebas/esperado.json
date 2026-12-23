@@ -8,8 +8,8 @@
     "cta_totales": {"rows": 172}
   },
   "values": [
-    {"title": "Ciclo de caja al corte (días)", "sql": "select ccc from cta_capital_mes where es_corte", "expected": 82.3, "tolerance": 0.05},
-    {"title": "Ciclo de caja al 31-01-2026 (días)", "sql": "select ccc from cta_capital_mes where fecha = date '2026-01-31'", "expected": 13.0, "tolerance": 0.05},
+    {"title": "Ciclo de caja al corte (días)", "sql": "select ccc from cta_capital_mes where es_corte", "expected": 82.2, "tolerance": 0.05},
+    {"title": "Ciclo de caja al 31-01-2026 (días)", "sql": "select ccc from cta_capital_mes where fecha = date '2026-01-31'", "expected": 12.9, "tolerance": 0.05},
     {"title": "DSO al corte (días)", "sql": "select dso from cta_capital_mes where es_corte", "expected": 49.8, "tolerance": 0.05},
     {"title": "DSO al 31-01-2026 (días)", "sql": "select dso from cta_capital_mes where fecha = date '2026-01-31'", "expected": 36.6, "tolerance": 0.05},
     {"title": "DIO al corte (días)", "sql": "select dio from cta_capital_mes where es_corte", "expected": 85.2, "tolerance": 0.05},

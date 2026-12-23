@@ -13,7 +13,7 @@
     {"title": "DSO al corte (días)", "sql": "select dso from ct_indicadores where es_corte", "expected": 49.8, "tolerance": 0.05},
     {"title": "DIO al corte (días)", "sql": "select dio from ct_indicadores where es_corte", "expected": 85.2, "tolerance": 0.05},
     {"title": "DPO al corte (días)", "sql": "select dpo from ct_indicadores where es_corte", "expected": 52.8, "tolerance": 0.05},
-    {"title": "Ciclo de caja al corte (días)", "sql": "select ccc from ct_indicadores where es_corte", "expected": 82.3, "tolerance": 0.05},
+    {"title": "Ciclo de caja al corte (días)", "sql": "select ccc from ct_indicadores where es_corte", "expected": 82.2, "tolerance": 0.05},
     {"title": "Ciclo de caja al 30 de abril de 2025 (días)", "sql": "select ccc from ct_indicadores where fecha = date '2025-04-30'", "expected": 13.6, "tolerance": 0.05},
     {"title": "DIO al 30 de noviembre de 2026 (días)", "sql": "select dio from ct_indicadores where fecha = date '2026-11-30'", "expected": 77.6, "tolerance": 0.05},
     {"title": "Stock al corte", "sql": "select inventario from ct_indicadores where es_corte", "expected": 123319047813, "tolerance": 1},
