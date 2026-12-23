@@ -16,7 +16,7 @@
     {"op": "add_edge", "from": "nq-vence30", "to": "vence30"},
     {"op": "add_query", "ref": "q-acortados", "connectionId": "proyecto", "kind": "SQL", "statement": "select count(*) as \"Proveedores\" from ct_plazos where trimestre_actual and plazo_acortado", "title": "Proveedores con plazo acortado"},
     {"op": "add_node", "ref": "nq-acortados", "kind": "query", "x": 960, "y": 150, "queryId": "q-acortados"},
-    {"op": "add_node", "ref": "acortados", "kind": "live", "x": 960, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "Proveedores", "label": "Proveedores con plazo más corto que hace un año", "unit": "proveedores", "decimals": 0}}},
+    {"op": "add_node", "ref": "acortados", "kind": "live", "x": 960, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "Proveedores", "label": "Proveedores con plazo más corto que hace un año", "unit": "proveedores", "decimals": 0, "better": "lower"}}},
     {"op": "add_edge", "from": "nq-acortados", "to": "acortados"},
     {"op": "add_query", "ref": "q-por_proveedor", "connectionId": "proyecto", "kind": "SQL", "statement": "select proveedor_nombre as \"Proveedor\", tramo as \"Tramo\", round(sum(saldo) / 1e6, 1) as \"Saldo\" from ct_pagar group by proveedor_nombre, tramo, orden_tramo having sum(saldo) <> 0 order by orden_tramo, 3 desc", "title": "Saldo por proveedor"},
     {"op": "add_node", "ref": "nq-por_proveedor", "kind": "query", "x": 0, "y": 530, "queryId": "q-por_proveedor"},

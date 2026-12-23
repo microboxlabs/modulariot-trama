@@ -383,16 +383,18 @@
       "severity": "aviso",
       "sql": "select centro, material, descripcion, replace(format('{:,.0f}', cantidad_antigua), ',', '.') as unidades, umbral_dias, '$' || replace(format('{:,.0f}', valor_antiguo), ',', '.') as valor from ct_stock_material where stock_antiguo order by valor_antiguo desc",
       "key": ["centro", "material"],
-      "message": "En el centro {centro}, {unidades} unidades de {material} ({descripcion}) llevan más de {umbral_dias} días en bodega, por {valor}."
+      "message": "En el centro {centro}, {unidades} unidades de {material} ({descripcion}) llevan más de {umbral_dias} días en bodega, por {valor}.",
+      "labels": {"centro": "Centro", "material": "Material", "descripcion": "Descripción", "unidades": "Unidades antiguas", "umbral_dias": "Umbral (días)", "valor": "Valor del stock antiguo"}
     },
     {
       "id": "ciclo-sobre-meta",
       "title": "Ciclo de caja sobre la meta",
       "says": "El ciclo de caja de la fecha de corte supera la meta del parámetro.",
       "severity": "aviso",
-      "sql": "select 'ciclo de caja' as indicador, strftime(fecha, '%d/%m/%Y') as fecha, replace(format('{:.1f}', ccc), '.', ',') as dias, replace(format('{:g}', meta_ccc), '.', ',') as meta, replace(format('{:.1f}', dso), '.', ',') as dso, replace(format('{:.1f}', dio), '.', ',') as dio, replace(format('{:.1f}', dpo), '.', ',') as dpo from ct_indicadores where es_corte and sobre_meta",
+      "sql": "select 'Ciclo de caja' as indicador, strftime(fecha, '%d/%m/%Y') as fecha, replace(format('{:.1f}', ccc), '.', ',') as dias, replace(format('{:g}', meta_ccc), '.', ',') as meta, replace(format('{:.1f}', dso), '.', ',') as dso, replace(format('{:.1f}', dio), '.', ',') as dio, replace(format('{:.1f}', dpo), '.', ',') as dpo from ct_indicadores where es_corte and sobre_meta",
       "key": ["indicador"],
-      "message": "Al {fecha} el ciclo de caja es de {dias} días, sobre la meta de {meta}: DSO {dso}, DIO {dio} y DPO {dpo} días."
+      "message": "Al {fecha} el ciclo de caja es de {dias} días, sobre la meta de {meta}: DSO {dso}, DIO {dio} y DPO {dpo} días.",
+      "labels": {"indicador": "Indicador", "fecha": "Fecha", "dias": "Ciclo de caja (días)", "meta": "Meta (días)", "dso": "DSO (días)", "dio": "DIO (días)", "dpo": "DPO (días)"}
     },
     {
       "id": "plazo-proveedor-acortado",
@@ -401,7 +403,8 @@
       "severity": "aviso",
       "sql": "select proveedor, proveedor_nombre, trimestre, replace(format('{:.1f}', plazo_dias), '.', ',') as plazo, replace(format('{:.1f}', plazo_anio_anterior), '.', ',') as plazo_antes from ct_plazos where trimestre_actual and plazo_acortado order by monto desc",
       "key": ["proveedor"],
-      "message": "{proveedor_nombre} da {plazo} días de plazo en {trimestre}; un año antes daba {plazo_antes}."
+      "message": "{proveedor_nombre} da {plazo} días de plazo en {trimestre}; un año antes daba {plazo_antes}.",
+      "labels": {"proveedor": "Código de proveedor", "proveedor_nombre": "Proveedor", "trimestre": "Trimestre", "plazo": "Plazo (días)", "plazo_antes": "Plazo un año antes (días)"}
     }
   ]
 }
