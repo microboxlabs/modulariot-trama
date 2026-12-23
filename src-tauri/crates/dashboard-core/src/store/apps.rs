@@ -8,6 +8,7 @@ use crate::export::{ColumnKind, Ndjson};
 use crate::operations::OperationInput;
 use crate::rest::{Auth, Cache, OAuth, Session, Sink};
 use crate::run::{QueryResult, RunLimits};
+use crate::salesforce;
 use crate::sap;
 use crate::schema::{self, Caps, Schema};
 use crate::test_connection::ConnectionTest;
@@ -20,6 +21,7 @@ const RUN_PAGE_FACTOR: usize = 4;
 #[derive(Default)]
 pub(super) struct Caches {
     sap: Cache<sap::Metadata>,
+    salesforce: Cache<salesforce::Describe>,
 }
 
 fn who(kind: DataSourceKind) -> &'static str {
@@ -86,10 +88,20 @@ impl Store {
         })
     }
 
+    fn salesforce_conn(&self, tenant: &str, ds: &DataSource) -> Result<salesforce::Conn<'_>> {
+        Ok(salesforce::Conn {
+            target: Url::parse(&ds.target).map_err(|_| Error::invalid("The connection URL is not a URL").at(Stage::Config))?,
+            version: ds.setting("apiVersion").unwrap_or(crate::registry::SALESFORCE_API_VERSION).to_string(),
+            cache: &self.apps.salesforce,
+            key: format!("{tenant}\n{}\n{}", ds.id, ds.updated_at),
+        })
+    }
+
     async fn app_read(&self, tenant: &str, ds: &DataSource, cx: &Session<'_>, op: &OperationInput, sink: &mut Sink<'_>, page_bytes: usize) -> Result<(Vec<(String, ColumnKind)>, bool)> {
         let statement = op.statement.as_deref().unwrap_or_default();
         match ds.kind {
             DataSourceKind::SapOdata => sap::read(cx, &self.sap_conn(tenant, ds)?, statement, sink, page_bytes).await,
+            DataSourceKind::Salesforce => salesforce::read(cx, &self.salesforce_conn(tenant, ds)?, statement, sink, page_bytes).await,
             kind => Err(Error::new(ErrorKind::Unsupported, format!("{} cannot run here yet", kind.spec().label))),
         }
     }
@@ -104,7 +116,7 @@ impl Store {
     pub(super) async fn export_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: &OperationInput, out: &mut Ndjson, timeout: Duration) -> Result<(Vec<(String, ColumnKind)>, bool)> {
         let cx = self.app_session(tenant, ds, cred, timeout, false)?;
         let mut sink = Sink::Export(out);
-        self.app_read(tenant, ds, &cx, op, &mut sink, sap::EXPORT_PAGE_BYTES).await
+        self.app_read(tenant, ds, &cx, op, &mut sink, crate::rest::EXPORT_PAGE_BYTES).await
     }
 
     pub(super) async fn test_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> ConnectionTest {
@@ -112,6 +124,7 @@ impl Store {
             let cx = self.app_session(tenant, ds, cred, self.test_timeout, draft)?;
             match ds.kind {
                 DataSourceKind::SapOdata => sap::test(&cx, &self.sap_conn(tenant, ds)?).await,
+                DataSourceKind::Salesforce => salesforce::test(&cx, &self.salesforce_conn(tenant, ds)?).await,
                 kind => Err(Error::new(ErrorKind::Unsupported, format!("{} cannot be tested here yet", kind.spec().label))),
             }
         };
@@ -127,6 +140,7 @@ impl Store {
         let cx = self.app_session(tenant, ds, cred.as_ref(), schema::SCHEMA_TIMEOUT, false)?;
         match ds.kind {
             DataSourceKind::SapOdata => sap::schema(&cx, &self.sap_conn(tenant, ds)?, caps).await,
+            DataSourceKind::Salesforce => salesforce::schema(&cx, &self.salesforce_conn(tenant, ds)?, caps).await,
             kind => Err(Error::new(ErrorKind::Unsupported, format!("{} connections have no schema here yet", kind.spec().label))),
         }
     }

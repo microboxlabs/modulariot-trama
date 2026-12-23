@@ -191,7 +191,7 @@ export const TYPES: ConnectionType[] = [
   {
     id: "SALESFORCE",
     label: "Salesforce",
-    available: false,
+    available: true,
     blurb: "CRM: cuentas, oportunidades y casos con SOQL",
     fields: [
       { key: "target", type: "url", required: true, label: "URL de la instancia", placeholder: "https://miempresa.my.salesforce.com" },

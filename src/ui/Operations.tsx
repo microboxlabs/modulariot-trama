@@ -4,12 +4,14 @@ import {
   type Connection,
   type Operation,
   type OperationInput,
+  type OperationKind,
   type OperationParameter,
   type ParameterType,
   type ParameterValue,
   type RunPreview,
 } from "../dashboard/server";
 import { typeOf } from "../connections/registry";
+import { takesStatement } from "../board/document";
 
 const PREVIEW_ROWS = 50;
 
@@ -68,7 +70,15 @@ export function indent(text: string, start: number, end: number, outdent: boolea
   return { text: text.slice(0, lineStart) + text.slice(lineStart + n), start: Math.max(lineStart, start - n), end: Math.max(lineStart, end - n) };
 }
 
-function StatementEditor({ value, onChange, hint }: { value: string; onChange: (v: string) => void; hint: string }) {
+/** The statement field of each kind that takes one. */
+const STATEMENT: Partial<Record<OperationKind, { label: string; placeholder: string }>> = {
+  SQL: { label: "Consulta SQL, una sola, de lectura", placeholder: "select id, patente from viajes where dia = $1" },
+  SOQL: { label: "Consulta SOQL, una sola", placeholder: "SELECT Id, Name, Amount FROM Opportunity WHERE IsClosed = false" },
+  ODOO: { label: "Consulta de Odoo en JSON", placeholder: '{"model": "sale.order", "fields": ["name", "amount_total"], "domain": [["state", "=", "sale"]]}' },
+};
+
+function StatementEditor({ kind, value, onChange, hint }: { kind: OperationKind; value: string; onChange: (v: string) => void; hint: string }) {
+  const { label, placeholder } = STATEMENT[kind] ?? STATEMENT.SQL!;
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== "Tab") return;
     e.preventDefault();
@@ -79,9 +89,9 @@ function StatementEditor({ value, onChange, hint }: { value: string; onChange: (
   };
   return (
     <label className="conn-field">
-      <span>Consulta SQL, una sola, de lectura</span>
-      <textarea className="mono sql" rows={6} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder="select id, patente from viajes where dia = $1" />
-      <span className="conn-hint">Parámetros: {hint}. La base de datos rechaza cualquier escritura.</span>
+      <span>{label}</span>
+      <textarea className="mono sql" rows={6} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder={placeholder} />
+      <span className="conn-hint">{hint}</span>
     </label>
   );
 }
@@ -115,7 +125,7 @@ export function Operations({ connection, onRun }: { connection: Connection; onRu
       {error && <p className="ai-error" role="alert">{error}</p>}
       {list === null && !error && <p className="ai-muted">Cargando operaciones…</p>}
       {list?.length === 0 && editing !== "new" && (
-        <p className="conn-hint">Sin operaciones. Una operación es una lectura {kind === "SQL" ? "SQL" : "GET"} de esta conexión que los dashboards pueden usar.</p>
+        <p className="conn-hint">Sin operaciones. Una operación es una lectura {kind === "HTTP_GET" ? "GET" : kind} de esta conexión que los dashboards pueden usar.</p>
       )}
       {list?.map((op) =>
         editing === op.id ? (
@@ -180,7 +190,7 @@ function OperationRow({ connection, op, onEdit, onRun }: { connection: Connectio
             {!op.isActive && <span className="app-pill">Inactiva</span>}
           </div>
           <div className="conn-target">
-            {op.kind === "SQL" ? `SQL ${(op.statement ?? "").split("\n")[0].slice(0, 90)}` : `GET ${op.path}`}
+            {takesStatement(op.kind) ? `${op.kind} ${(op.statement ?? "").split("\n")[0].slice(0, 90)}` : `GET ${op.path}`}
             {op.parameters.length > 0 && ` · ${op.parameters.map((p) => (p.const !== undefined ? `${p.name}=${cellText(p.const)}` : p.required ? `${p.name}*` : p.name)).join(", ")}`}
           </div>
         </div>
@@ -305,6 +315,8 @@ function OperationEditor({ connection, existing, taken, onDone }: { connection: 
   const [name, setName] = useState(existing?.name ?? "");
   const [path, setPath] = useState(existing?.path ?? "");
   const kind = typeOf(connection.type).operation ?? "HTTP_GET";
+  const statementKind = takesStatement(kind);
+  const withParameters = kind === "SQL" || kind === "HTTP_GET";
   const [statement, setStatement] = useState(existing?.statement ?? "");
   const [active, setActive] = useState(existing?.isActive ?? true);
   const [params, setParams] = useState<ParamDraft[]>(existing?.parameters.map(draftOf) ?? []);
@@ -320,7 +332,7 @@ function OperationEditor({ connection, existing, taken, onDone }: { connection: 
     const input: OperationInput = {
       name: name.trim(),
       kind,
-      ...(kind === "SQL" ? { statement } : { path: path.trim() }),
+      ...(statementKind ? { statement } : { path: path.trim() }),
       isActive: active,
       parameters,
       ...(existing?.description ? { description: existing.description } : {}),
@@ -353,52 +365,59 @@ function OperationEditor({ connection, existing, taken, onDone }: { connection: 
       }}
     >
       <input className="conn-name" placeholder="Nombre, por ejemplo Viajes por día" value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-label="Nombre" />
-      {kind === "SQL" ? (
-        <StatementEditor value={statement} onChange={setStatement} hint={placeholderHint(connection.type)} />
+      {statementKind ? (
+        <StatementEditor
+          kind={kind}
+          value={statement}
+          onChange={setStatement}
+          hint={withParameters ? `Parámetros: ${placeholderHint(connection.type)}. La base de datos rechaza cualquier escritura.` : "Sin parámetros: escribe los valores en la consulta."}
+        />
       ) : (
         <label className="conn-field">
           <span>Ruta GET, relativa a {connection.target}</span>
           <input className="mono" placeholder="rpc/viajes_por_dia" value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} autoCapitalize="off" />
         </label>
       )}
-      <div className="conn-field">
-        <span>Parámetros</span>
-        {params.length === 0 && (
-          <p className="conn-hint">
-            Sin parámetros. {kind === "SQL" ? "Cada parámetro se pasa a la base de datos como valor, nunca como texto de la consulta" : "Cada parámetro se envía en la URL"}; un valor fijo no se puede cambiar desde un dashboard.
-          </p>
-        )}
-        {params.map((p, i) => (
-          <div key={i} className="conn-param">
-            <input className="mono" placeholder="nombre" aria-label="Nombre del parámetro" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} spellCheck={false} autoCapitalize="off" />
-            <select aria-label="Tipo" value={p.type} onChange={(e) => setParam(i, { type: e.target.value as ParameterType })}>
-              {(Object.keys(TYPE_LABEL) as ParameterType[]).map((t) => (
-                <option key={t} value={t}>
-                  {TYPE_LABEL[t]}
-                </option>
-              ))}
-            </select>
-            <input className="mono" placeholder="valor fijo (opcional)" aria-label="Valor fijo" value={p.fixed} onChange={(e) => setParam(i, { fixed: e.target.value })} spellCheck={false} autoCapitalize="off" />
-            <label className="conn-check" title="La consulta falla si falta">
-              <input type="checkbox" checked={p.required} disabled={p.fixed.trim() !== ""} onChange={(e) => setParam(i, { required: e.target.checked })} />
-              Obligatorio
-            </label>
-            <button type="button" className="link conn-danger" aria-label={`Quitar ${p.name || "parámetro"}`} onClick={() => setParams(params.filter((_, j) => j !== i))}>
-              Quitar
-            </button>
-          </div>
-        ))}
-        <button type="button" className="link conn-add" onClick={() => setParams([...params, { name: "", type: "string", required: false, fixed: "" }])}>
-          Agregar parámetro
-        </button>
-      </div>
+      {withParameters && (
+        <div className="conn-field">
+          <span>Parámetros</span>
+          {params.length === 0 && (
+            <p className="conn-hint">
+              Sin parámetros. {kind === "SQL" ? "Cada parámetro se pasa a la base de datos como valor, nunca como texto de la consulta" : "Cada parámetro se envía en la URL"}; un valor fijo no se puede cambiar desde un dashboard.
+            </p>
+          )}
+          {params.map((p, i) => (
+            <div key={i} className="conn-param">
+              <input className="mono" placeholder="nombre" aria-label="Nombre del parámetro" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} spellCheck={false} autoCapitalize="off" />
+              <select aria-label="Tipo" value={p.type} onChange={(e) => setParam(i, { type: e.target.value as ParameterType })}>
+                {(Object.keys(TYPE_LABEL) as ParameterType[]).map((t) => (
+                  <option key={t} value={t}>
+                    {TYPE_LABEL[t]}
+                  </option>
+                ))}
+              </select>
+              <input className="mono" placeholder="valor fijo (opcional)" aria-label="Valor fijo" value={p.fixed} onChange={(e) => setParam(i, { fixed: e.target.value })} spellCheck={false} autoCapitalize="off" />
+              <label className="conn-check" title="La consulta falla si falta">
+                <input type="checkbox" checked={p.required} disabled={p.fixed.trim() !== ""} onChange={(e) => setParam(i, { required: e.target.checked })} />
+                Obligatorio
+              </label>
+              <button type="button" className="link conn-danger" aria-label={`Quitar ${p.name || "parámetro"}`} onClick={() => setParams(params.filter((_, j) => j !== i))}>
+                Quitar
+              </button>
+            </div>
+          ))}
+          <button type="button" className="link conn-add" onClick={() => setParams([...params, { name: "", type: "string", required: false, fixed: "" }])}>
+            Agregar parámetro
+          </button>
+        </div>
+      )}
       <label className="conn-check">
         <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
         Activa
       </label>
       {error && <p className="ai-error" role="alert">{error}</p>}
       <div className="conn-buttons">
-        <button type="submit" className="primary small" disabled={busy || !name.trim() || !(kind === "SQL" ? statement.trim() : path.trim())}>
+        <button type="submit" className="primary small" disabled={busy || !name.trim() || !(statementKind ? statement.trim() : path.trim())}>
           {busy ? "Guardando…" : "Guardar"}
         </button>
         <button type="button" className="secondary small" onClick={onDone} disabled={busy}>

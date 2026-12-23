@@ -49,7 +49,6 @@ function useNow(ms = 1000) {
 
 const STATEMENT: Partial<Record<QueryKind, { label: string; placeholder: string }>> = {
   ODATA: { label: "Consulta OData: servicio, entity set y opciones", placeholder: "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,SoldToParty&$filter=SalesOrganization eq 'CL10'" },
-  SOQL: { label: "Consulta SOQL", placeholder: "SELECT Id, Name, Amount FROM Opportunity WHERE IsClosed = false" },
   ODOO: { label: "Consulta de Odoo en JSON", placeholder: '{"model": "sale.order", "fields": ["name", "amount_total"], "domain": [["state", "=", "sale"]]}' },
 };
 
@@ -70,7 +69,9 @@ function StatementField({ kind, draft, onDraft, onRun }: Readonly<{ kind: QueryK
 }
 
 function TextField({ query, connection, draft, onDraft, onRun, failure }: Readonly<{ query: BoardQuery; connection: Connection | undefined; draft: Draft; onDraft: (d: Draft) => void; onRun: () => void; failure: LiveFailure | undefined }>) {
-  if (query.kind === "SQL") return <SqlField connection={connection} text={draft.text} onText={(text) => onDraft({ ...draft, text })} onRun={onRun} failure={failure} />;
+  if (query.kind === "SQL" || query.kind === "SOQL") {
+    return <SqlField connection={connection} text={draft.text} onText={(text) => onDraft({ ...draft, text })} onRun={onRun} failure={failure} soql={query.kind === "SOQL"} />;
+  }
   if (STATEMENT[query.kind]) return <StatementField kind={query.kind} draft={draft} onDraft={onDraft} onRun={onRun} />;
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {

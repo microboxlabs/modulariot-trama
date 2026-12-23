@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+/// Bytes of one answer page of an export.
+pub(crate) const EXPORT_PAGE_BYTES: usize = 64 * 1024 * 1024;
 /// Bytes of an error answer read for its message.
 const MAX_ERROR_BODY: usize = 65_536;
 /// Longest wait for an OAuth2 token.

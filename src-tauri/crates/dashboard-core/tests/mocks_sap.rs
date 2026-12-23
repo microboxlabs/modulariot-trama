@@ -109,8 +109,9 @@ async fn errors_and_board_queries_are_refused() {
     let bad = export(&s, &id, "API_SALES_ORDER_SRV/A_SalesOrder?$filter=Nope eq 1", 10).await.unwrap_err();
     assert_eq!((bad.kind, bad.stage, bad.status), (ErrorKind::Upstream, Some(Stage::Query), Some(400)));
     assert!(bad.detail.as_deref().is_some_and(|d| !d.contains(PASSWORD)), "{bad:?}");
-    let missing = export(&s, &id, "API_NOTHING_SRV/A_Nothing", 10).await.unwrap_err();
-    assert_eq!((missing.stage, missing.status), (Some(Stage::Query), Some(404)));
+    let inactive = export(&s, &id, "API_NOTHING_SRV/A_Nothing", 10).await.unwrap_err();
+    assert_eq!((inactive.stage, inactive.status, inactive.code.as_deref()), (Some(Stage::Query), Some(403), Some("/IWFND/MED/170")));
+    assert!(inactive.message.starts_with("El servicio API_NOTHING_SRV no está activo en SAP"), "{inactive:?}");
 
     let query = json!({ "kind": "ODATA", "statement": "API_SALES_ORDER_SRV/A_SalesOrder?$top=1", "parameters": [] });
     let refused = s.run_query(T, &id, &query, &json!({}), RunLimits::default(), &me()).await.unwrap_err();

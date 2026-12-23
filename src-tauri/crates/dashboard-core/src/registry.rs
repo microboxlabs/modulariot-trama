@@ -259,7 +259,7 @@ pub const TYPES: &[TypeSpec] = &[
     TypeSpec {
         id: "SALESFORCE",
         label: "Salesforce",
-        available: false,
+        available: true,
         builtin: false,
         fields: &SALESFORCE_FIELDS,
         credentials: &[CredentialKind::OAuth2ClientCredentials, CredentialKind::Bearer],

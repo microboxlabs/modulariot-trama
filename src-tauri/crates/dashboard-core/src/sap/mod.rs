@@ -20,8 +20,6 @@ use std::sync::Arc;
 
 const MAX_METADATA: usize = 16 * 1024 * 1024;
 const MAX_SERVICE_DOCUMENT: usize = 4 * 1024 * 1024;
-/// Bytes of one page of an export.
-pub(crate) const EXPORT_PAGE_BYTES: usize = 64 * 1024 * 1024;
 
 const OPTIONS: &[&str] = &["$select", "$filter", "$orderby", "$top", "$skip", "$expand", "$search", "$apply", "$count", "$inlinecount"];
 const EXAMPLE: &str = "write the service and the entity set, such as API_BUSINESS_PARTNER/A_BusinessPartner?$select=BusinessPartner&$top=10";
@@ -326,10 +324,17 @@ fn vendor_error(body: &[u8]) -> (Option<String>, Option<String>) {
     (some(code), some(message))
 }
 
-/// The error a failed answer means, with SAP's message in `detail`.
-fn failure(cx: &Session<'_>, reply: &Reply) -> Error {
+/// SAP Gateway's code for a service that is not registered or not active, answered with 403 (or 404).
+const SERVICE_INACTIVE: &str = "/IWFND/MED/170";
+
+/// The error a failed answer means, with SAP's message in `detail`. `service`: the service asked
+/// for, named when Gateway says it is not active.
+fn failure(cx: &Session<'_>, reply: &Reply, service: &str) -> Error {
     let (code, message) = vendor_error(&reply.body);
     let e = match reply.status {
+        403 | 404 if code.as_deref() == Some(SERVICE_INACTIVE) => {
+            Error::new(ErrorKind::Upstream, format!("El servicio {service} no está activo en SAP. Pide a TI que lo active (transacción /IWFND/MAINT_SERVICE).")).at(Stage::Query)
+        }
         400 => Error::new(ErrorKind::Upstream, "SAP refused the statement").at(Stage::Query),
         401 => Error::new(ErrorKind::Upstream, "SAP refused the credential").at(Stage::Auth),
         403 => Error::new(ErrorKind::Upstream, "The credential has no permission for this in SAP").at(Stage::Auth),
@@ -360,7 +365,7 @@ async fn metadata(cx: &Session<'_>, conn: &Conn<'_>, service: &[String]) -> Resu
     let url = with_client(rest::join(&conn.target, &segments)?, conn);
     let reply = cx.send(&|h| h.get(url.clone()).header("accept", "application/xml"), MAX_METADATA).await?;
     if !reply.ok() {
-        return Err(failure(cx, &reply));
+        return Err(failure(cx, &reply, &name));
     }
     let meta = std::str::from_utf8(&reply.body).ok().and_then(Metadata::parse).ok_or_else(|| cx.upstream(format!("SAP did not answer the $metadata of {name} with an EDMX document")))?;
     let meta = Arc::new(meta);
@@ -431,7 +436,7 @@ pub(crate) async fn read(cx: &Session<'_>, conn: &Conn<'_>, text: &str, sink: &m
         while let Some(url) = next.take() {
             let reply = cx.send(&|h| h.get(url.clone()).header("accept", "application/json"), page_bytes).await?;
             if !reply.ok() {
-                return Err(failure(cx, &reply));
+                return Err(failure(cx, &reply, &service));
             }
             let body = reply.json().ok_or_else(|| cx.upstream("SAP did not answer with JSON"))?;
             let p = page(body).ok_or_else(|| cx.upstream("SAP's answer has no rows: neither d.results nor value"))?;
@@ -477,7 +482,7 @@ pub(crate) async fn test(cx: &Session<'_>, conn: &Conn<'_>) -> Result<String> {
         let url = with_client(conn.target.clone(), conn);
         let reply = cx.send(&|h| h.get(url.clone()).header("accept", "application/json"), MAX_SERVICE_DOCUMENT).await?;
         return match reply.status {
-            401 | 500.. => Err(failure(cx, &reply)),
+            401 | 500.. => Err(failure(cx, &reply, "")),
             _ => Ok("SAP took the logon; list a service in the connection to test one".into()),
         };
     };
@@ -487,8 +492,13 @@ pub(crate) async fn test(cx: &Session<'_>, conn: &Conn<'_>) -> Result<String> {
     let reply = cx.send(&|h| h.get(url.clone()).header("accept", "application/json"), MAX_SERVICE_DOCUMENT).await?;
     match reply.status {
         200..=299 => Ok(format!("SAP answered for {service}")),
-        404 => Err(Error::new(ErrorKind::Upstream, format!("SAP has no service {service} at this URL")).at(Stage::Config).with_status(404).with_detail(vendor_error(&reply.body).1.map(|m| cx.redact(&m)))),
-        _ => Err(failure(cx, &reply)),
+        404 if vendor_error(&reply.body).0.as_deref() != Some(SERVICE_INACTIVE) => {
+            Err(Error::new(ErrorKind::Upstream, format!("SAP has no service {service} at this URL")).at(Stage::Config).with_status(404).with_detail(vendor_error(&reply.body).1.map(|m| cx.redact(&m))))
+        }
+        _ => {
+            let e = failure(cx, &reply, service);
+            Err(if e.code.as_deref() == Some(SERVICE_INACTIVE) { e.at(Stage::Config) } else { e })
+        }
     }
 }
 

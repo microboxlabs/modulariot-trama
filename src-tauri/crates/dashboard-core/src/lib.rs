@@ -23,6 +23,7 @@ pub mod project;
 pub mod registry;
 mod rest;
 mod run;
+mod salesforce;
 mod sap;
 pub mod schema;
 mod sql;

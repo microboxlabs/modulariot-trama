@@ -493,7 +493,7 @@ To wait for a run, call `prep_status` every few seconds until `run.id` is the `r
 | `timeout`, `cancelled` | A statement, query or program ran 30 minutes, or the run was cancelled. | Narrow the work, or ask the person. |
 | `no_prep` | The board has no sources, steps or tables. | Use the board that holds them. |
 | `unsupported` | Data preparation needs the desktop app. | Tell the person. |
-| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL or SAP connection, or ask the person for an export file. |
+| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL, SAP or Salesforce connection, or ask the person for an export file. |
 | `project_source` | A query on `proyecto` feeds a source. | Build on the source or step behind that table, on the board that publishes it. |
 | `query` | The database refused the statement, or a column type cannot be exported. | Fix the statement; cast binary columns. |
 | `connection` | The database cannot be reached, or its settings are wrong. | `connection_test`, then tell the person. |
@@ -605,6 +605,7 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | `SQLITE` | a file the person picks | `SQL` |
 | `BIGQUERY` | `target`: `project.dataset`, or `dataset` when the service account names the project; `settings`: `maxBytesBilledGb` | `SQL`; see BigQuery |
 | `SAP_ODATA` | `target`: https URL of the OData root, such as `https://host/sap/opu/odata/sap/`; `settings`: `sapClient`, `services` (comma-separated, such as `API_SALES_ORDER_SRV`), `pageSize` | `ODATA`, only in data preparation; see SAP |
+| `SALESFORCE` | `target`: the org's My Domain URL, such as `https://example.my.salesforce.com`; `settings`: `apiVersion` (default `62.0`) | `SOQL`; see Salesforce |
 | `MAPBOX` | nothing; one per computer, holds the public map token | none: it gives `map` views their `basemap` tiles |
 
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
@@ -651,7 +652,20 @@ SAP is read only by the fixed queries of a data preparation or a recipe: a `sour
 | Paging | Trama reads every page, `pageSize` rows per request (default 1000), in key order unless the statement has `$orderby`. |
 | Types | From the service's `$metadata`: integers, decimals as numbers, booleans, dates, datetimes in UTC, times as `12:30:00`, everything else text. |
 | Schema | `connection_schema` lists one schema per service in `services`, with its entity sets and their properties. Without `services` it answers `not_supported`. |
-| Errors | `detail` holds SAP's message, `engineCode` its error code. |
+| Errors | `detail` holds SAP's message, `engineCode` its error code. `engineCode` `/IWFND/MED/170` means the service is not active in SAP Gateway: ask the person's IT team to activate it with transaction `/IWFND/MAINT_SERVICE`. |
+
+### Salesforce
+
+| Rule | Value |
+| --- | --- |
+| Credential | `OAUTH2_CLIENT_CREDENTIALS` of an external client app with the client credentials flow: `tokenUrl` `https://<My Domain>/services/oauth2/token`. Salesforce documents the client ID and secret in the request body: `clientAuth` `body`. Or `BEARER` with an access token. |
+| Statement | One SOQL `SELECT`, such as `SELECT Id, Name, Amount, StageName, CloseDate, Account.Name FROM Opportunity WHERE IsClosed = false`. No parameters: write values in the statement. |
+| Paging | Trama reads every page Salesforce gives. A board query stops at the run limits; add `LIMIT` or aggregate with `GROUP BY` for boards. |
+| Columns | The SELECT list in order. `Account.Owner.Name` is one column with that name; `attributes` is dropped. A subquery is one column of JSON text. `SELECT COUNT() …` gives one row with the column `count`. With `GROUP BY` or aggregate functions, columns are named by alias or `expr0`, `expr1`…: give every aggregate an alias. |
+| Types | From each object's `describe`: `int` as integers, `double`, `currency` and `percent` as numbers, booleans, dates, datetimes in UTC, everything else text. |
+| Refresh | At most every 60 seconds; each run uses the org's daily API requests. |
+| Schema | `connection_schema` lists the queryable objects (common sales objects first, then custom `__c` objects) with their fields, types and labels. A reference field names its relationship, such as `AccountId · Account → Account`: write `Account.Name`. |
+| Errors | `detail` holds Salesforce's message, `engineCode` its `errorCode`, `position` the place it points at. `REQUEST_LIMIT_EXCEEDED` answers `busy`. |
 
 No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 

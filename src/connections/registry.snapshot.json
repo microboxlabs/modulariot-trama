@@ -362,7 +362,7 @@
     {
       "id": "SALESFORCE",
       "label": "Salesforce",
-      "available": false,
+      "available": true,
       "fields": [
         {
           "key": "target",

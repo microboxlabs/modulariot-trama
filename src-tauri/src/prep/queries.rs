@@ -1,7 +1,7 @@
 //! Query sources: the board query that feeds a source, exported through the local
 //! dashboard store with the connection's credentials, pool, read-only transaction and
-//! audit record. SQL and SAP connections feed sources; ModularIoT, PostgREST (HTTP) and
-//! project queries cannot.
+//! audit record. SQL, SAP and Salesforce connections feed sources; ModularIoT, PostgREST
+//! (HTTP) and project queries cannot.
 
 use crate::dashboard::client::{Actor, DashboardClient};
 use dashboard_core::export::{ColumnKind, ExportLimits};
@@ -16,8 +16,8 @@ use trama_prep::{Cancel, ColumnType, Error, Export, ExportFuture, QuerySource, R
 const ACTOR: &str = "Preparación de datos";
 
 /// Query kinds whose rows `export_query` streams to a file.
-const EXPORT_KINDS: &[&str] = &["SQL", "ODATA"];
-const EXPORTING: &str = "SQL and SAP";
+const EXPORT_KINDS: &[&str] = &["SQL", "ODATA", "SOQL"];
+const EXPORTING: &str = "SQL, SAP and Salesforce";
 
 type Client = Box<dyn Fn() -> Result<DashboardClient, String> + Send + Sync>;
 
@@ -109,34 +109,58 @@ mod tests {
     use super::Queries;
     use crate::dashboard::client::Actor;
     use crate::dashboard::connections::{self, CredentialChange, SaveInput};
-    use serde_json::json;
+    use serde_json::{json, Value};
     use trama_prep::{Cancel, ColumnType, QuerySource, RecipeQuery};
 
-    /// Against the SAP simulator of `mocks/run.sh`; runs only with TRAMA_TEST_MOCKS=1.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_sap_query_feeds_a_source() {
-        if std::env::var("TRAMA_TEST_MOCKS").as_deref() != Ok("1") {
+    fn mocks_on() -> bool {
+        let on = std::env::var("TRAMA_TEST_MOCKS").as_deref() == Ok("1");
+        if !on {
             eprintln!("skipped: start mocks/run.sh and set TRAMA_TEST_MOCKS=1");
-            return;
         }
+        on
+    }
+
+    /// Saves a connection to a simulator of `mocks/run.sh` and exports `text` from it.
+    async fn export(kind: &str, target: &str, settings: Value, credential: Value, text: &str) -> trama_prep::Export {
         let dir = tempfile::tempdir().unwrap();
         let d = crate::live::tests::store(dir.path());
-        let credential = CredentialChange::Set { value: json!({ "kind": "BASIC", "username": "TRAMA_DEMO", "password": "demo-secret" }), name: None };
         let input = SaveInput {
             id: None,
-            name: "S/4HANA".into(),
-            kind: "SAP_ODATA".into(),
+            name: kind.into(),
+            kind: kind.into(),
             description: None,
             is_active: true,
-            target: Some("http://127.0.0.1:18082/sap/opu/odata/sap/".into()),
-            settings: json!({ "sapClient": "100" }).as_object().cloned(),
-            credential,
+            target: Some(target.into()),
+            settings: settings.as_object().cloned(),
+            credential: CredentialChange::Set { value: credential, name: None },
         };
         let id = connections::save(&d.client("local").unwrap(), &d.local.guard(), input, &Actor::person()).unwrap().datasource.id;
         let q = Queries::new(move || d.client("local"));
-        let query = RecipeQuery { connection_id: id, text: "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,TotalNetAmount&$top=1500".into(), parameters: vec![] };
-        let done = q.export(&query, &dir.path().join("pedidos.ndjson"), 10_000, &Cancel::default()).await.unwrap();
+        let query = RecipeQuery { connection_id: id, text: text.into(), parameters: vec![] };
+        q.export(&query, &dir.path().join("rows.ndjson"), 10_000, &Cancel::default()).await.unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sap_query_feeds_a_source() {
+        if !mocks_on() {
+            return;
+        }
+        let credential = json!({ "kind": "BASIC", "username": "TRAMA_DEMO", "password": "demo-secret" });
+        let text = "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,TotalNetAmount&$top=1500";
+        let done = export("SAP_ODATA", "http://127.0.0.1:18082/sap/opu/odata/sap/", json!({ "sapClient": "100" }), credential, text).await;
         assert_eq!((done.rows, done.cut), (1500, false));
         assert_eq!(done.columns, [("SalesOrder".to_string(), ColumnType::Text), ("TotalNetAmount".to_string(), ColumnType::Number)]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_salesforce_query_feeds_a_source() {
+        if !mocks_on() {
+            return;
+        }
+        let credential = json!({ "kind": "OAUTH2_CLIENT_CREDENTIALS", "tokenUrl": "http://127.0.0.1:18081/services/oauth2/token", "clientId": "trama-demo", "clientSecret": "demo-secret" });
+        let done = export("SALESFORCE", "http://127.0.0.1:18081", json!({ "apiVersion": "62.0" }), credential, "SELECT Id, Amount, Account.Name FROM Opportunity LIMIT 2500").await;
+        assert_eq!((done.rows, done.cut), (2500, false));
+        let columns = [("Id", ColumnType::Text), ("Amount", ColumnType::Number), ("Account.Name", ColumnType::Text)].map(|(n, t)| (n.to_string(), t));
+        assert_eq!(done.columns, columns);
     }
 }

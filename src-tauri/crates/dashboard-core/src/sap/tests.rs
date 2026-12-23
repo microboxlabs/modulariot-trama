@@ -160,7 +160,8 @@ fn handler(tokens: Arc<AtomicUsize>) -> fake_http::Handler {
             "ZPAGED_SRV/Orders" => orders(req, true),
             "ZV4_SRV/Orders" => v4_orders(req),
             "ZBROKEN_SRV/Orders" => v2_error(500, "/IWBEP/CM_MGW_RT/004", "Dump in the backend"),
-            other => xml_error(404, "/IWFND/MED/170", &format!("No service found for '{other}'")),
+            other if other.starts_with("ZGONE_SRV") => text(404, "text/html", "<html>Not found</html>"),
+            other => xml_error(403, "/IWFND/MED/170", &format!("No service found for '{other}'")),
         }
     })
 }
@@ -302,7 +303,8 @@ async fn errors_keep_the_sap_message_in_detail() {
     let broken = rows(&s, &id, "ZBROKEN_SRV/Orders").await.unwrap_err();
     assert_eq!((broken.stage, broken.status, broken.detail.as_deref()), (Some(Stage::Http), Some(500), Some("Internal & unexpected")));
     let missing = rows(&s, &id, "ZNONE_SRV/Orders").await.unwrap_err();
-    assert_eq!((missing.stage, missing.status, missing.code.as_deref()), (Some(Stage::Query), Some(404), Some("/IWFND/MED/170")));
+    assert_eq!((missing.kind, missing.stage, missing.status, missing.code.as_deref()), (ErrorKind::Upstream, Some(Stage::Query), Some(403), Some("/IWFND/MED/170")));
+    assert_eq!(missing.message, "El servicio ZNONE_SRV no está activo en SAP. Pide a TI que lo active (transacción /IWFND/MAINT_SERVICE).");
     let no_set = rows(&s, &id, "ZSALES_SRV/Invoices").await.unwrap_err();
     assert_eq!(no_set.stage, Some(Stage::Query));
     assert_eq!(no_set.detail.as_deref(), Some("Entity sets: Orders, Items"));
@@ -363,8 +365,12 @@ async fn tests_the_first_listed_service_or_the_root() {
     assert_eq!(doc.param("$format").as_deref(), Some("json"));
     let bare = connection(&s, &base, json!({ "sapClient": "100" }));
     assert!(s.test_datasource(T, &bare, &me()).await.unwrap().success, "the root answering 403 still took the logon");
-    let wrong = connection(&s, &base, json!({ "sapClient": "100", "services": "ZNONE_SRV" }));
-    let t = s.test_datasource(T, &wrong, &me()).await.unwrap();
+    let inactive = connection(&s, &base, json!({ "sapClient": "100", "services": "ZNONE_SRV" }));
+    let t = s.test_datasource(T, &inactive, &me()).await.unwrap();
+    assert_eq!((t.success, t.stage, t.status), (false, Some(Stage::Config), Some(403)));
+    assert!(t.message.starts_with("El servicio ZNONE_SRV no está activo en SAP"), "{t:?}");
+    let gone = connection(&s, &base, json!({ "sapClient": "100", "services": "ZGONE_SRV" }));
+    let t = s.test_datasource(T, &gone, &me()).await.unwrap();
     assert_eq!((t.success, t.stage, t.status), (false, Some(Stage::Config), Some(404)));
     let other_client = connection(&s, &base, json!({ "sapClient": "200", "services": "ZSALES_SRV" }));
     let t = s.test_datasource(T, &other_client, &me()).await.unwrap();

@@ -11,8 +11,8 @@ Unknown fields are refused.
 | `name` | string | Required. |
 | `type` | string | Required. A type below with `available` true. |
 | `isActive` | boolean | Required. |
-| `target` | string | `POSTGREST`: https base URL (http only on loopback), no userinfo or fragment. `SAP_ODATA`: the same, without a query string. `BIGQUERY`: `project.dataset` or `dataset`. Other types: derived, input ignored. |
-| `settings` | object | Database types, `BIGQUERY` and `SAP_ODATA`. The type's fields below. |
+| `target` | string | `POSTGREST`: https base URL (http only on loopback), no userinfo or fragment. `SAP_ODATA`, `SALESFORCE`: the same, without a query string. `BIGQUERY`: `project.dataset` or `dataset`. Other types: derived, input ignored. |
+| `settings` | object | Database types, `BIGQUERY`, `SAP_ODATA` and `SALESFORCE`. The type's fields below. |
 | `description` | string or `null` | Optional. |
 | `credentialRef` | string or `null` | Optional. The credential's kind must be one the type accepts. `SQLITE` takes none. |
 
@@ -29,11 +29,12 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
 | `BIGQUERY` | `target`, `maxBytesBilledGb` | `SERVICE_ACCOUNT`, `BEARER` (required) | token, read the dataset, dry run of `SELECT 1` | `SQL`. See BigQuery request. |
 | `SAP_ODATA` | `target`, `sapClient`, `services`, `pageSize` | `BASIC`, `OAUTH2_CLIENT_CREDENTIALS`, `BEARER` (required) | the first listed service, else `target` | `ODATA`, export only. See SAP request. |
+| `SALESFORCE` | `target`, `apiVersion` | `OAUTH2_CLIENT_CREDENTIALS`, `BEARER` (required) | `GET limits`, else the API version's resources | `SOQL`. See Salesforce request. |
 | `MODULARIOT` | none | none | none | `HTTP_GET`. `builtin`: part of the app, never created or stored. See ModularIoT. |
 | `PROJECT` | none | none | none | `SQL`. `builtin`, id `proyecto`: the tables the open project published, run by the app's data engine with the same row, byte and time limits. |
-| `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
+| `ODOO`, `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
 
-A type may set `minRefreshSeconds`, the shortest refresh interval of a board query on it: `BIGQUERY` 300. The poller raises a shorter interval to it.
+A type may set `minRefreshSeconds`, the shortest refresh interval of a board query on it: `BIGQUERY` 300, `SALESFORCE` 60. The poller raises a shorter interval to it.
 
 `preparationOnly: true` (`SAP_ODATA`): only `export_query` reads rows. `run_query`, `run_operation` and `put_operation` refuse it with `unsupported`, `code` `sap_preparation_only` (SAP API Policy §2.2.2). Test and schema stay allowed.
 
@@ -57,6 +58,7 @@ A type may set `minRefreshSeconds`, the shortest refresh interval of a board que
 | `sapClient` | `SAP_ODATA`. Optional. Sent as `sap-client` with every request. |
 | `services` | `SAP_ODATA`. Optional field type `list`: 1 to 50 names separated by commas, each up to 256 of `A-Z a-z 0-9 _ - . ; = /`, such as `API_SALES_ORDER_SRV` or `API_OUTBOUND_DELIVERY_SRV;v=0002`. The test and the schema read them. |
 | `pageSize` | `SAP_ODATA`. 1 to 5000, default 1000. Rows per request when paging. Field section `paging`. |
+| `apiVersion` | `SALESFORCE`. REST API version, default `62.0`: 1 to 3 digits, a dot, 1 or 2 digits. |
 
 Pool fields are whole numbers in field section `pool`. A datasource stored without them reads the defaults.
 
@@ -175,13 +177,13 @@ The body that creates or replaces an operation. Unknown fields are refused.
 | Field | Type | Rule |
 | --- | --- | --- |
 | `name` | string | Required. 1 to 200 characters. |
-| `kind` | `"HTTP_GET"`, `"SQL"` or `"ODATA"` | Required. Must be the datasource type's operation kind. |
+| `kind` | `"HTTP_GET"`, `"SQL"`, `"ODATA"` or `"SOQL"` | Required. Must be the datasource type's operation kind. |
 | `description` | string | Optional. |
 | `isActive` | boolean | Default `true`. An inactive operation does not run. |
 | `path` | string | `HTTP_GET` only, required. Relative to the datasource `target`. Segments of `A-Z a-z 0-9 _ . ~ -`, or a whole segment `{name}` naming a declared string or number parameter; no `..`, `?` or `#`. One leading `/` is dropped. At most 1,024 characters. |
 | `rows` | string | `HTTP_GET` only, optional. Dot path to the rows in the answer, 1 to 8 keys of `A-Z a-z 0-9 _ -`. With it the answer is shaped (Shaping). |
 | `paging` | object | `HTTP_GET` on `MODULARIOT` only, optional. `{"page", "size", "pageSize", "first"?}`: see Paging. Other connections refuse it with `unsupported`. |
-| `statement` | string | `SQL` and `ODATA`, required. One statement, at most 20,000 characters, trimmed. `ODATA` takes no parameters and no isolation other than the default. |
+| `statement` | string | `SQL`, `ODATA` and `SOQL`, required. One statement, at most 20,000 characters, trimmed. `ODATA` and `SOQL` take no parameters and no isolation other than the default. |
 | `parameters` | array of parameter | Default `[]`. At most 100. Names are unique. |
 | `isolation` | object | Default `{"credentialScoped": true}`. Or `{"tenantParameter": "<name>"}`, `HTTP_GET` only. |
 
@@ -317,6 +319,7 @@ A value that does not parse as its type is `null`.
 | SAP answer | Error |
 | --- | --- |
 | 400 | `upstream`, stage `query` |
+| 403 or 404 with code `/IWFND/MED/170` | `upstream`, stage `query`; on the test, stage `config`. The message names the inactive service and transaction `/IWFND/MAINT_SERVICE` |
 | 401, 403 | `upstream`, stage `auth` |
 | 404 | `upstream`, stage `query`; on the test, stage `config` |
 | 429 | `busy` |
@@ -329,13 +332,62 @@ A value that does not parse as its type is `null`.
 | Test | With `services`: `GET <first service>/`. Without: `GET target`, which fails only on 401 and 5xx. |
 | Schema | One schema per listed service: its entity sets as tables, their properties as columns with the EDM type and `sap:label`. Without `services`: `unsupported`. |
 
+## Salesforce request
+
+`SALESFORCE` reads SOQL through the REST API with `export_query`, `run_query` and `run_operation`.
+
+| Part | Value |
+| --- | --- |
+| Statement | One SOQL `SELECT`, sent as written. |
+| Request | `GET <target>/services/data/v<apiVersion>/query?q=<statement>`, `accept: application/json`. A 401 with an OAuth2 credential renews the token once. Redirects are not followed. |
+| Paging | Follows `nextRecordsUrl` until `done`. A link to another host is read from `target`'s host. |
+| End | No more records, `max_rows` (`cut: true`), or the time limit. A page is at most 64 MiB in an export and 4 × `max_bytes` in a run. |
+| Columns | The SELECT list in order, spelled as Salesforce spells the fields. A relationship field is one column, such as `Account.Owner.Name`; a `null` relationship gives `null` in its columns. `attributes` is dropped. A subquery is one column holding its records as JSON text. `FIELDS(ALL)`, `FIELDS(STANDARD)` and `FIELDS(CUSTOM)` give the object's fields. `SELECT COUNT() …` gives one row with the column `count`. |
+| Aggregates | With an aggregate function or `GROUP BY`, the columns are the keys of the first row: the alias, `exprN`, or the field's last name. |
+| Types | From `sobjects/<object>/describe` of the queried object and of each object a relationship path goes through, kept 10 minutes per connection version; at most 20 descriptions per read. Columns of `TYPEOF` and of statements this reader does not follow are typed by their first non-null value. |
+
+| Salesforce type | Column | Value |
+| --- | --- | --- |
+| `boolean` | boolean | |
+| `int`, `long` | integer | |
+| `double`, `currency`, `percent` | number | |
+| `date` | date | |
+| `datetime` | datetime | `2025-01-02T03:04:05.000+0000` becomes UTC |
+| `time` | text | `10:30:00.000Z` becomes `10:30:00` |
+| `address`, `location` | text | JSON |
+| Others | text | |
+| `COUNT`, `COUNT_DISTINCT`, `CALENDAR_YEAR` and the other date functions | integer | |
+| `SUM`, `AVG`, `convertCurrency` | number | |
+| `MIN`, `MAX` | the field's type | |
+| `DAY_ONLY` | date | |
+| `toLabel`, `FORMAT` | text | |
+
+A value that does not parse as its type is `null`.
+
+| Salesforce answer | Error |
+| --- | --- |
+| 400 | `upstream`, stage `query`; `position` from `ERROR at Row:R:Column:C` |
+| 401 | `upstream`, stage `auth` |
+| 403 with `REQUEST_LIMIT_EXCEEDED`, 429 | `busy` |
+| 403 | `upstream`, stage `auth` |
+| 404 on `query`, `limits` or `sobjects` | `upstream`, stage `config`: no such API version at `target` |
+| 414, 431 | `upstream`, stage `query` |
+| Other | `upstream`, stage `http` |
+
+`code` is Salesforce's `errorCode` and `detail` its `message`.
+
+| Part | Value |
+| --- | --- |
+| Test | `GET limits`; the message gives the API requests left today. Without the permission to read limits (403), `GET` of the API version's resources. |
+| Schema | One schema, `sobjects`: the queryable objects with their fields (name, Salesforce type, label; a reference adds its relationship name and target objects). Common sales objects come first, then custom objects (`__c`), then the rest, while the caps and the 20-second limit allow. |
+
 ## Query body
 
 A query is an operation that is not stored: a board keeps its text and runs it with `Store::run_query`. Unknown fields are refused.
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `kind` | `"HTTP_GET"`, `"SQL"` or `"ODATA"` | Required. Must be the datasource type's operation kind. |
+| `kind` | `"HTTP_GET"`, `"SQL"`, `"ODATA"` or `"SOQL"` | Required. Must be the datasource type's operation kind. |
 | `title` | string | Optional. The name in activity events; default `Consulta de pizarra`. 1 to 200 characters after trimming. |
 | `path` | string | As in the operation body. |
 | `statement` | string | As in the operation body. |
