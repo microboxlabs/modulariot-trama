@@ -253,7 +253,7 @@
       "ref": "q-propia-segmento",
       "connectionId": "proyecto",
       "kind": "SQL",
-      "statement": "select mes as \"Mes\", segmento as \"Segmento\", round(coalesce(sum(participacion) filter (where es_propia), 0), 1) as \"Participación (%)\" from anac_participacion group by mes, segmento order by mes, list_position(['Total', 'SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento)",
+      "statement": "select mes as \"Mes\", segmento as \"Segmento\", round(coalesce(sum(participacion) filter (where es_propia), 0), 1) as \"Participación (%)\" from anac_participacion group by mes, segmento order by mes, list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales', 'Total'], segmento)",
       "title": "Participación propia por segmento"
     },
     {
