@@ -14,6 +14,7 @@ mod prep;
 mod prefs;
 mod project_bundle;
 mod projects;
+mod recipes;
 pub mod sessions;
 mod secrets;
 mod sharing;
@@ -163,7 +164,9 @@ pub fn run() {
             prep::prep_approve,
             prep::prep_usage,
             prep::capability_status,
-            prep::capability_install
+            prep::capability_install,
+            recipes::recipes_installed_read,
+            recipes::recipes_installed_write
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");
