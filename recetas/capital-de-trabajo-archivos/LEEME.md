@@ -52,6 +52,7 @@ Fecha inicial de FBL5N y FBL1N: ejecute la lista con **Partidas abiertas** a la 
 | `movimientos_costo_venta` | 601,602 | Clases de movimiento de MB51 que suman el costo de ventas: salida por entrega y su anulación. |
 | `dias_ventana` | 90 | Días de facturación y de costo de ventas que usa cada cierre. |
 | `dias_stock_antiguo` | 120 | Días en bodega desde los que un lote es stock antiguo. |
+| `dias_cambio_plazo` | 10 | Cambio del plazo de pago de un proveedor respecto del trimestre anterior desde el que la pizarra Proveedores lo lista. |
 | `alza_ccc_dias` | 10 | Alza del ciclo de caja en tres meses que genera hallazgo. |
 | `dio_maximo` | 75 | Días de inventario sobre los que hay hallazgo. |
 | `baja_dpo_dias` | 10 | Baja de los días de pago en doce meses que genera hallazgo. |
@@ -87,7 +88,7 @@ Cada término sale de un archivo:
 | --- | --- |
 | Cartera abierta | FBL5N: partidas contabilizadas hasta la fecha y sin compensar a esa fecha |
 | Facturación bruta | FBL5N: partidas de las clases de `clases_factura`, con IVA como la cartera |
-| Deuda con proveedores | FBL1N: partidas abiertas a la fecha, con el signo cambiado |
+| Deuda con proveedores | FBL1N: partidas abiertas a la fecha, con el signo cambiado. Incluye el IVA de los proveedores nacionales. |
 | Stock valorizado | MB51: suma de Importe ML hasta la fecha |
 | Costo de ventas | MB51: Importe ML de las clases de `movimientos_costo_venta`, con el signo cambiado |
 
@@ -106,9 +107,17 @@ Cada término sale de un archivo:
 - La serie empieza en el mes de la primera partida de cliente. Las pizarras muestran los cierres cuya ventana de 90 días cae entera dentro de los archivos.
 - La cartera y la deuda de un cierre incluyen solo partidas contabilizadas dentro del período del archivo. Los cierres anteriores al primer cierre analizado pueden salir bajos.
 - El stock de cada cierre es la suma de los movimientos de MB51 desde el primero del archivo. Si MB51 parte con stock, el stock y el DIO salen bajos en esa cantidad.
+- La deuda con proveedores incluye el IVA de las facturas de proveedores nacionales y el costo de ventas no. El DPO sale algo más alto que con montos netos.
 - El costo de ventas son las salidas por entrega de MB51. Los consumos a centro de costo (201) bajan el stock pero no son costo de ventas.
 - Los anticipos y otras partidas de mayor especial quedan fuera si la lista se pide con tipo Partidas normales.
 - La moneda es la moneda local de la sociedad. Si hay varias sociedades en un archivo, se suman.
+
+## Clientes con años de historia en SAP
+
+MB51 desde la puesta en marcha puede tener millones de filas. En un piloto con un cliente así:
+
+1. Pida MB51 desde la fecha inicial, y el stock valorizado a esa fecha por centro, material y lote con MB5B (Stock en fecha de contabilización). La receta todavía no lee el archivo de MB5B: sin él, el stock y el DIO salen bajos en el valor del stock inicial.
+2. Como paso siguiente, concilie los saldos de clientes, proveedores e inventario con el mayor: FAGLB03 o FS10N de las cuentas asociadas de clientes y de proveedores y de las cuentas de existencias, a la fecha inicial y al corte.
 
 ## Totales para conciliar con SAP
 

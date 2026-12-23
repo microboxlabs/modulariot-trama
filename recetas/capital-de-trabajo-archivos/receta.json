@@ -51,6 +51,7 @@
     { "name": "movimientos_costo_venta", "type": "text", "title": "Clases de movimiento del costo de ventas", "default": "601,602", "help": "Clases de movimiento de MB51 que suman el costo de ventas, separadas por coma: la salida por entrega y su anulación." },
     { "name": "dias_ventana", "type": "number", "title": "Días de la ventana de facturación y costo", "default": 90, "help": "El DSO usa la facturación y el DIO y el DPO el costo de ventas de los días que terminan en cada cierre." },
     { "name": "dias_stock_antiguo", "type": "number", "title": "Días en bodega desde los que el stock es antiguo", "default": 120 },
+    { "name": "dias_cambio_plazo", "type": "number", "title": "Cambio de plazo de pago que muestra la pizarra Proveedores (días)", "default": 10, "help": "Cambio del plazo promedio de un proveedor respecto del trimestre anterior desde el que aparece en la tabla de cambios de plazo." },
     { "name": "alza_ccc_dias", "type": "number", "title": "Alza del ciclo de caja en tres meses que genera hallazgo (días)", "default": 10 },
     { "name": "dio_maximo", "type": "number", "title": "Días de inventario sobre los que hay hallazgo", "default": 75 },
     { "name": "baja_dpo_dias", "type": "number", "title": "Baja de los días de pago en doce meses que genera hallazgo (días)", "default": 10 }

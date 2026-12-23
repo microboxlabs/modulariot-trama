@@ -14,7 +14,7 @@
     {"op": "add_node", "ref": "nq-antiguo", "kind": "query", "x": 0, "y": 630, "queryId": "q-antiguo"},
     {"op": "add_node", "ref": "antiguo", "kind": "live", "x": 0, "y": 710, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "antiguo_pct", "label": "Stock con más de {{dias_stock_antiguo}} días en bodega al corte (% del valor)", "unit": "%", "decimals": 1, "sparkline": false}}},
     {"op": "add_edge", "from": "nq-antiguo", "to": "antiguo"},
-    {"op": "add_query", "ref": "q-tramos", "connectionId": "proyecto", "kind": "SQL", "statement": "select tramo, round(sum(valor) / 1e6) as valor_mm from cta_stock group by tramo, orden_tramo order by orden_tramo", "title": "Stock por antigüedad"},
+    {"op": "add_query", "ref": "q-tramos", "connectionId": "proyecto", "kind": "SQL", "statement": "select t.tramo, coalesce(round(sum(s.valor) / 1e6), 0) as valor_mm from (values (1, 'Hasta 30 días'), (2, '31 a 60 días'), (3, '61 a 90 días'), (4, '91 a 120 días'), (5, 'Más de 120 días')) as t(orden, tramo) left join cta_stock s on s.tramo = t.tramo group by t.orden, t.tramo order by t.orden", "title": "Stock por antigüedad"},
     {"op": "add_node", "ref": "nq-tramos", "kind": "query", "x": 320, "y": 630, "queryId": "q-tramos"},
     {"op": "add_node", "ref": "tramos", "kind": "live", "x": 320, "y": 710, "w": 920, "h": 300, "view": {"kind": "bars", "spec": {"category": "tramo", "value": "valor_mm", "label": "Valor del stock por días en bodega al corte (MM$)", "unit": "MM$", "decimals": 0}}},
     {"op": "add_edge", "from": "nq-tramos", "to": "tramos"},
