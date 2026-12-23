@@ -104,7 +104,24 @@ export function periodOf(times: readonly number[]): Period | null {
 /** An axis tick: compact, with only the decimals the step between `ticks` needs. */
 export function tickText(v: number, ticks: readonly number[]): string {
   const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
-  return compact(v, step < 1 ? Math.min(12, Math.ceil(-Math.log10(step))) : 0);
+  const top = ticks.reduce((a, t) => Math.max(a, Math.abs(t)), Math.abs(v));
+  const unit = TICK_UNITS.find(([at]) => top >= at);
+  if (!unit) return num(v, places(step));
+  if (v === 0) return "0";
+  return `${num(v / unit[1], places(step / unit[1]))} ${unit[2]}`;
+}
+
+/** Every tick of an axis takes the unit of its largest one: 0, 5 k, 10 k, 15 k. */
+const TICK_UNITS: [number, number, string][] = [
+  [1e9, 1e9, "mil M"],
+  [1e6, 1e6, "M"],
+  [1e4, 1e3, "k"],
+];
+
+/** Decimal places a step of 1, 2 or 5 times a power of ten needs. */
+function places(step: number): number {
+  for (let d = 0; d < 6; d++) if (Math.abs(Math.round(step * 10 ** d) - step * 10 ** d) < 1e-6) return d;
+  return 6;
 }
 
 export const INTERVALS: Record<"local" | "utc", Record<Period, TimeInterval>> = {
