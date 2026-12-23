@@ -142,7 +142,10 @@ export async function installRecipe(request: InstallRequest, deps: InstallDeps):
   const parameters = parameterValues(recipe, request.parameters);
   const connections = await bindingsOf(recipe, request.connections, deps);
   const names = new Set(recipe.tables.map((t) => t.name));
-  const taken = (await deps.tables()).filter((t) => names.has(t.name));
+  const named = (await deps.tables()).filter((t) => names.has(t.name));
+  // A deleted board's tables are free: the new board replaces them when it publishes.
+  const exists = await Promise.all(named.map((t) => deps.boardExists(t.board)));
+  const taken = named.filter((_, i) => exists[i]);
   if (taken.length) {
     const list = [...new Set(taken.map((t) => t.name))].join(", ");
     throw new RecipeError("table_name_taken", `Other boards of the project publish ${list}. Installing would replace their tables.`, { tables: taken });

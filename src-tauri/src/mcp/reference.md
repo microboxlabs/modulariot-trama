@@ -513,6 +513,7 @@ To wait for a run, call `prep_status` every few seconds until `run.id` is the `r
 The connection `proyecto` is built in and listed first. It reads the published tables of the open project, with no credential.
 
 - `connection_schema` lists the tables in schema `main` with their columns, types and descriptions; `prep_tables` adds rows and quality.
+- Deleting a board keeps the tables it published. Another board can publish a table with the same name, and that replaces the data.
 - Queries are DuckDB SQL, one SELECT, table names as published: `select semana, count(*) as viajes from viajes group by all`. The `data-preparation` method lists the dialect differences that matter.
 - Query parameters are refused (`not_supported`); write values into the statement.
 - The usual limits of a run apply (20 seconds by default, 5,000 rows, 2 MiB, 100 columns): aggregate in SQL.

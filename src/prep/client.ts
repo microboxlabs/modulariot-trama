@@ -30,6 +30,7 @@ export class PrepClient {
   private doc: BoardDoc | null = null;
   private derived: { recipe: Recipe; problems: RecipeProblem[] } | null = null;
   private published: PublishedTable[] = [];
+  private boards: ReadonlySet<string> | null = null;
   private asked = "";
   private timer: ReturnType<typeof setTimeout> | undefined;
   private off: () => void = () => {};
@@ -72,8 +73,26 @@ export class PrepClient {
     this.derive();
   }
 
+  /** The ids of the project's boards. A table published by a board not among them is free to publish again. */
+  setBoards(ids: readonly string[]) {
+    if (this.boards?.size === ids.length && ids.every((id) => this.boards!.has(id))) return;
+    this.boards = new Set(ids);
+    this.recheck();
+  }
+
+  /** Published tables whose board is in the project; all of them until `setBoards`. */
+  private claimed(): PublishedTable[] {
+    const boards = this.boards;
+    return boards ? this.published.filter((t) => boards.has(t.board)) : this.published;
+  }
+
+  private recheck() {
+    this.derived = this.doc ? deriveRecipe(this.doc, this.claimed()) : null;
+    this.changed();
+  }
+
   private derive() {
-    this.derived = this.doc ? deriveRecipe(this.doc, this.published) : null;
+    this.derived = this.doc ? deriveRecipe(this.doc, this.claimed()) : null;
     const recipe = this.derived?.recipe;
     const text = recipe?.nodes.length ? JSON.stringify(recipe) : "";
     if (text === this.asked) return;
@@ -261,7 +280,7 @@ export class PrepClient {
 
   /** The recipe of any board of the project, checked against the published tables. */
   recipeOf(doc: BoardDoc): { recipe: Recipe; problems: RecipeProblem[] } {
-    return deriveRecipe(doc, this.published);
+    return deriveRecipe(doc, this.claimed());
   }
 
   /** For agents, on any board of the project: its state, a run, a load. Their updates come as events. */
@@ -298,8 +317,7 @@ export class PrepClient {
   async tables(): Promise<Manifest[]> {
     const list = await this.transport.tables(this.project);
     this.published = list.map((t) => ({ name: t.name, board: t.board }));
-    this.derived = this.doc ? deriveRecipe(this.doc, this.published) : null;
-    this.changed();
+    this.recheck();
     return list;
   }
 

@@ -700,6 +700,7 @@ function Workspace({
   }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
   useEffect(() => prep.setDoc(doc), [prep, doc]);
+  useEffect(() => prep.setBoards(boards.map((b) => b.id)), [prep, boards]);
   const tableReaders = useMemo(() => new TableReaders((id) => storage.load(id)), [storage]);
   useEffect(() => void tableReaders.sync(boards), [tableReaders, boards]);
   const miniatures = useMemo(

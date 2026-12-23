@@ -7,6 +7,7 @@ import type { PrepTransport } from "../prep/transport";
 import { SAMPLE } from "../recipes/sample";
 import { catalogOf, simulatedRecipes, type RawPackage } from "../recipes/simulated";
 import { AgentDispatcher, type AgentEdit, type AgentHost, type Reply } from "./agent";
+import { revision } from "./patch";
 
 const ERP: RawPackage = {
   manifest: {
@@ -29,7 +30,7 @@ function memory() {
   return { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), items };
 }
 
-function setup(options: { published?: string[] } = {}) {
+function setup() {
   const disk = new Map<string, BoardDoc>();
   const edits: AgentEdit[] = [];
   const runs: string[] = [];
@@ -38,11 +39,12 @@ function setup(options: { published?: string[] } = {}) {
   disk.set(opened.id, opened);
   let shown: BoardStore | null = new BoardStore(opened);
   const shows: string[] = [];
+  const published: { name: string; board: string }[] = [];
   const transport = {
     listen: async () => () => {},
     listenProgress: async () => () => {},
     run: async (_p: string, r: { board: string }) => (runs.push(r.board), { runId: "r9" }),
-    tables: async () => (options.published ?? []).map((name) => ({ name, board: "b_otra", node: "n", description: "", columns: [], rows: 1, bytes: 1, quality: "complete", recipe: "x", publishedAt: "", checks: [] })),
+    tables: async () => published.map(({ name, board }) => ({ name, board, node: "n", description: "", columns: [], rows: 1, bytes: 1, quality: "complete", recipe: "x", publishedAt: "", checks: [] })),
   } as unknown as PrepTransport;
   const prep = PrepClient.create(transport, "p1");
   const pg = { id: "pg1", name: "ERP", type: "POSTGRESQL" } as Connection;
@@ -77,7 +79,7 @@ function setup(options: { published?: string[] } = {}) {
   };
   const d = new AgentDispatcher(host);
   const call = (tool: string, args: Record<string, unknown>) => d.handle({ tool, args, client: "claude-code" });
-  return { call, disk, edits, runs, store, shows, opened, shown: () => shown, host };
+  return { call, disk, edits, runs, store, shows, opened, shown: () => shown, host, published };
 }
 
 const ok = (r: Reply) => {
@@ -120,10 +122,20 @@ describe("recipe tools", () => {
     expect(disk.size).toBe(2);
   });
 
-  it("refuses a table name the project already publishes", async () => {
-    const { call, disk } = setup({ published: ["ej_entregas"] });
+  it("refuses a table name another board of the project publishes", async () => {
+    const { call, disk, opened, published } = setup();
+    published.push({ name: "ej_entregas", board: opened.id });
     expect(code(await call("recipe_install", { recipeId: SAMPLE.manifest.id }))).toBe("table_name_taken");
     expect(disk.size).toBe(1);
+  });
+
+  it("installs a recipe again after its boards were deleted, over the tables they published", async () => {
+    const { call, disk, runs, published } = setup();
+    const first = ok(await call("recipe_install", { recipeId: SAMPLE.manifest.id })).installed as { prepBoardId: string; boardIds: string[]; controlsBoardId: string };
+    published.push({ name: "ej_entregas", board: first.prepBoardId });
+    for (const id of [first.prepBoardId, ...first.boardIds, first.controlsBoardId]) ok(await call("board_delete", { boardId: id, ifMatch: revision(disk.get(id)!) }));
+    const again = ok(await call("recipe_install", { recipeId: SAMPLE.manifest.id })).installed as { prepBoardId: string };
+    expect(runs).toEqual([first.prepBoardId, again.prepBoardId]);
   });
 
   it("checks its arguments", async () => {

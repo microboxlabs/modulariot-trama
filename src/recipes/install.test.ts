@@ -206,10 +206,19 @@ describe("installRecipe", () => {
 
   it("refuses a table name another board publishes or declares", async () => {
     const { deps, disk, tables } = setup();
-    tables.push({ name: "rp_entregas", board: "b_otra" });
+    const other = emptyBoard("Otra");
+    disk.set(other.id, other);
+    tables.push({ name: "rp_entregas", board: other.id });
     const err = await installRecipe(REQUEST, deps).catch((e: unknown) => e);
-    expect(err).toMatchObject({ code: "table_name_taken", extra: { tables: [{ name: "rp_entregas", board: "b_otra" }] } });
-    expect(disk.size).toBe(0);
+    expect(err).toMatchObject({ code: "table_name_taken", extra: { tables: [{ name: "rp_entregas", board: other.id }] } });
+    expect(disk.size).toBe(1);
+  });
+
+  it("takes the table names a deleted board published", async () => {
+    const { deps, disk, tables } = setup();
+    tables.push({ name: "rp_entregas", board: "b_eliminada" });
+    const { installed } = await installRecipe(REQUEST, deps);
+    expect(nodesOf(disk.get(installed.prepBoardId)!, "table").map((n) => n.spec.name)).toEqual(["rp_entregas"]);
   });
 
   it("refuses a recipe installed in the project while one of its boards exists, and replaces a stale entry", async () => {
