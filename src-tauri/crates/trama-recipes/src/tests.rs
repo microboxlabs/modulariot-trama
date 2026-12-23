@@ -381,6 +381,50 @@ fn bind(bin: &Path, p: &Package) -> Result<HashMap<String, Vec<String>>, String>
     Ok(columns)
 }
 
+/// Columns a view's spec names: its key, value, category, series, time, sort, column list and formats.
+fn named_columns(view: &Value) -> Vec<String> {
+    let spec = &view["spec"];
+    let mut out: Vec<String> = ["key", "value", "category", "series", "time"].iter().filter_map(|k| spec[*k].as_str().map(String::from)).collect();
+    if view["kind"] == "table" {
+        out.extend(spec["sort"].as_str().map(String::from));
+    }
+    for list in [&spec["columns"], &spec["formats"]] {
+        for item in list.as_array().into_iter().flatten() {
+            out.extend(item.as_str().or(item["column"].as_str()).map(String::from));
+        }
+    }
+    out
+}
+
+#[test]
+fn every_view_names_only_columns_its_query_returns() {
+    let Some(bin) = duckdb() else {
+        eprintln!("skipped: no DuckDB CLI (set TRAMA_DUCKDB)");
+        return;
+    };
+    for p in catalog().iter().cloned() {
+        let columns = bind(&bin, &p).unwrap_or_else(|e| panic!("{}: {e}", p.id()));
+        for (i, tpl) in p.boards(&Bindings::default()).unwrap().iter().enumerate() {
+            let node_query: HashMap<&str, &str> =
+                tpl.ops.iter().filter(|o| o["op"] == "add_node").filter_map(|o| Some((o["ref"].as_str()?, o["queryId"].as_str()?))).collect();
+            let fed: HashMap<&str, &str> = tpl
+                .ops
+                .iter()
+                .filter(|o| o["op"] == "add_edge")
+                .filter_map(|o| Some((o["to"].as_str()?, *node_query.get(o["from"].as_str()?)?)))
+                .collect();
+            for node in tpl.ops.iter().filter(|o| o["op"] == "add_node" && o["kind"] == "live") {
+                let Some(r) = node["ref"].as_str() else { continue };
+                let Some(q) = node["queryId"].as_str().or(fed.get(r).copied()) else { continue };
+                let Some(have) = columns.get(&format!("board {i} \"{q}\"")) else { continue };
+                for name in named_columns(&node["view"]) {
+                    assert!(have.contains(&name), "{}: view {r} names column «{name}»; query {q} returns {have:?}", p.id());
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn steps_controls_and_board_queries_bind_in_duckdb() {
     let Some(bin) = duckdb() else {
