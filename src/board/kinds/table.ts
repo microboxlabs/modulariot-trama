@@ -326,40 +326,51 @@ function shownColumns(m: TableModel, s: TableSpec, level: Detail, widths: number
   return picked.sort((a, b) => a - b);
 }
 
-/** Width of each column with its header, and the least it may shrink to: numbers, times and codes keep the width of their values; text keeps 40 %; no column is narrower than the longest word of its header. */
-function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): { widths: number[]; floors: number[] } {
+/** Width of each column with its header on one line and on two, and the least it may shrink to: numbers, times and codes keep the width of their values; text keeps 40 %; no column is narrower than the longest word of its header. */
+function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): { widths: number[]; softs: number[]; floors: number[] } {
   const sample = m.order.slice(0, 60).map((k) => m.rows.get(k)!);
   const widths: number[] = [];
+  const softs: number[] = [];
   const floors: number[] = [];
   for (const i of shown) {
     const name = m.cols[i].name;
     ctx.font = font(size * 0.86, 600);
-    const head = ctx.measureText(name).width + 12;
-    const word = Math.max(...name.split(" ").map((w) => ctx.measureText(w).width)) + 12;
+    const width = (t: string) => ctx.measureText(t).width;
+    const words = name.split(" ");
+    const head = width(name) + 12;
+    const word = Math.max(...words.map(width)) + 12;
+    const two = Math.min(head, ...words.slice(1).map((_, k) => Math.max(width(words.slice(0, k + 1).join(" ")), width(words.slice(k + 1).join(" "))) + 12));
     ctx.font = font(size, 500);
     let values = 0;
     for (const row of sample) values = Math.max(values, ctx.measureText(cellLabel(m, s, row, i)).width);
     const w = Math.min(MAX_COL_W, Math.max(head, values) + COL_PAD * 2);
+    const soft = Math.min(w, Math.max(two, values) + COL_PAD * 2);
     const whole = m.cols[i].type !== "text" || formatOf(s, m.cols[i].name)?.display === "code";
     widths.push(w);
-    floors.push(Math.min(w, Math.max(MIN_COL_W, word + COL_PAD * 2, whole ? values + COL_PAD * 2 : w * 0.4)));
+    softs.push(soft);
+    floors.push(Math.min(soft, Math.max(MIN_COL_W, word + COL_PAD * 2, whole ? values + COL_PAD * 2 : w * 0.4)));
   }
-  return { widths, floors };
+  return { widths, softs, floors };
 }
 
-/** Columns fitted to the width. With room they grow in proportion; short of room each gives up width down to its floor, and the last columns are dropped until the rest fit. */
-function placeColumns(shown: number[], widths: number[], floors: number[], x: number, avail: number) {
-  let list = shown.map((i, j) => ({ i, w: widths[j], floor: floors[j] }));
-  const sum = (key: "w" | "floor") => list.reduce((a, c) => a + c[key], 0);
-  while (list.length > 1 && (avail / sum("w") < 0.6 || sum("floor") > avail)) list = list.slice(0, -1);
+/** Columns fitted to the width. With room they grow in proportion. Short of room, headers first take two lines, then each column gives up width down to its floor; the last columns other than `keep` are dropped until the rest fit. */
+function placeColumns(shown: number[], widths: number[], softs: number[], floors: number[], keep: Set<number>, x: number, avail: number) {
+  let list = shown.map((i, j) => ({ i, w: widths[j], soft: softs[j], floor: floors[j] }));
+  const sum = (key: "w" | "soft" | "floor") => list.reduce((a, c) => a + c[key], 0);
+  while (list.length > 1 && (avail / sum("soft") < 0.6 || sum("floor") > avail)) {
+    const j = list.findLastIndex((c) => !keep.has(c.i));
+    if (j < 0) break;
+    list = list.filter((_, k) => k !== j);
+  }
   const total = sum("w");
-  const slack = list.reduce((a, c) => a + c.w - c.floor, 0);
   const need = total - avail;
-  const least = total - slack;
+  const wrap = total - sum("soft");
+  const squeeze = sum("soft") - sum("floor");
   const sized = list.map((c) => {
     if (need <= 0) return c.w * Math.min(1.6, avail / total);
-    if (need <= slack) return c.w - (c.w - c.floor) * (need / slack);
-    return c.floor * (avail / least);
+    if (need <= wrap) return c.w - (c.w - c.soft) * (need / wrap);
+    if (need <= wrap + squeeze) return c.soft - (c.soft - c.floor) * ((need - wrap) / squeeze);
+    return c.floor * (avail / sum("floor"));
   });
   let cx = x;
   return list.map((c, j) => {
@@ -390,9 +401,10 @@ function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f:
   const dot = s.value && s.rules.length ? 14 : 0;
   const x = f.body.x + 6;
   const avail = f.body.w - 12 - dot;
-  const { widths, floors } = measureWidths(ctx, m, s, m.cols.map((_, i) => i), size);
+  const { widths, softs, floors } = measureWidths(ctx, m, s, m.cols.map((_, i) => i), size);
   const shown = shownColumns(m, s, level, widths, avail);
-  const cols = placeColumns(shown, shown.map((i) => widths[i]), shown.map((i) => floors[i]), x + dot, avail);
+  const keep = new Set(shown.filter((i) => m.cols[i].name === s.key || m.cols[i].name === s.value));
+  const cols = placeColumns(shown, shown.map((i) => widths[i]), shown.map((i) => softs[i]), shown.map((i) => floors[i]), keep, x + dot, avail);
   ctx.font = font(size * 0.86, 600);
   const wraps = cols.some((c) => headLines(ctx, headText(m, m.cols[c.i].name), c.w - COL_PAD * 2).length > 1);
   const headH = (level === "mid" ? 28 : 24) + (wraps ? Math.round(size * 1.1) : 0);

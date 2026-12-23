@@ -177,6 +177,26 @@ describe("table draw", () => {
     expect(out).toEqual(expect.arrayContaining(["Puesto", "Clase", "Facturas", "406.405"]));
   });
 
+  it("puts headers on two lines before it cuts a text cell", () => {
+    const rows = [{ Segmento: "Comerciales livianos", "Cambio frente al mes anterior (puntos)": 1.7, "Cambio frente al promedio de 3 meses (puntos)": 1.3 }];
+    const s = spec({ key: "Segmento", value: undefined });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 492, body: { x: 0, y: 32, w: 492, h: 288 } }));
+    expect(out).toContain("Comerciales livianos");
+  });
+
+  it("keeps the value column when it drops columns", () => {
+    const rows = [{ Marca: "ORVIK", Unidades: 690, "Participación": 4.8, Promedio: 6.1, Efecto: -1.3 }];
+    const s = spec({ key: "Marca", value: "Efecto" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 300, body: { x: 0, y: 32, w: 300, h: 288 } }));
+    expect(out.some((t) => t.startsWith("Efecto"))).toBe(true);
+  });
+
   it("updates and draws 5,000 rows quickly", () => {
     const rows = Array.from({ length: 5000 }, (_, i) => ({ unidad: `U${i}`, zona: `Z${i % 7}`, temp: ((i * 37) % 1000 / 10).toFixed(1), ts: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString() }));
     const t0 = performance.now();
