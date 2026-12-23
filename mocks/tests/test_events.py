@@ -237,16 +237,19 @@ class ExampleBindingsTest(ServerTest):
 
     def test_shipped_bindings(self):
         client = self.client
-        aviso = event()
+        scope = {"scopeKind": "trama_control", "scopeKey": "sap-pedido-a-cobro/planta-bajo-meta-otif"}
+        aviso = event("sap-pedido-a-cobro/planta-bajo-meta-otif/1200|2026-T4/2026-12-23T10:00:00Z/abierto", **scope,
+                      context={"receta": "sap-pedido-a-cobro", "control": "planta-bajo-meta-otif", "severidad": "aviso"})
         self.assertEqual(len(client.post(INTAKE, aviso, AUTH).json()["jobIds"]), 1)
-        critico = event(eventKey="cobranza/cartera-vencida/C-0043/2026-12-23T10:05:00Z/abierto",
-                        context=dict(aviso["context"], hallazgo="C-0043", severidad="critico"))
+        critico = event("mercado-automotor-anac/marca-propia-pierde/SUV|ORVIK/2026-12-23T10:05:00Z/abierto",
+                        scopeKind="trama_control", scopeKey="mercado-automotor-anac/marca-propia-pierde",
+                        context={"receta": "mercado-automotor-anac", "control": "marca-propia-pierde", "severidad": "critico"})
         self.assertEqual(len(client.post(INTAKE, critico, AUTH).json()["jobIds"]), 2)
-        cerrado = event(eventType="trama.hallazgo.cerrado",
-                        eventKey="cobranza/cartera-vencida/C-0042/2026-12-23T10:00:00Z/cerrado")
+        cerrado = event("sap-pedido-a-cobro/planta-bajo-meta-otif/1200|2026-T4/2026-12-23T10:00:00Z/cerrado",
+                        eventType="trama.hallazgo.cerrado", **scope)
         self.assertEqual(client.post(INTAKE, cerrado, AUTH).status, 204)
         names = [[b["name"] for b in e["bindings"]] for e in client.get("/_events").json()]
-        self.assertEqual(names, [["Correo a cobranzas"], ["Correo a cobranzas", "Caso en Torre de Control"], []])
+        self.assertEqual(names, [["Correo a logística"], ["Correo a gerencia de marcas", "Caso en Torre de Control"], []])
 
 
 if __name__ == "__main__":

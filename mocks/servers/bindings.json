@@ -1,15 +1,15 @@
 {
   "bindings": [
-    {
-      "id": "6b0f3c2e-8d41-4a7f-9c55-2f1e7a9d0b01",
-      "name": "Correo a cobranzas",
-      "eventType": "trama.hallazgo.abierto"
-    },
-    {
-      "id": "b7d9e4a1-3c62-4f08-8e1d-5a4c9f2b7e02",
-      "name": "Caso en Torre de Control",
-      "eventType": "trama.hallazgo.abierto",
-      "matchCondition": {"severidad": "critico"}
-    }
+    {"id": "6b0f3c2e-8d41-4a7f-9c55-2f1e7a9d0b01", "name": "Correo a crédito y cobranzas", "eventType": "trama.hallazgo.abierto", "scopeKind": "trama_control", "scopeKey": "sap-pedido-a-cobro/pedido-retenido"},
+    {"id": "0c3a6f51-2b7e-4d19-a8c4-7e1f5b9d2c03", "name": "Correo a crédito y cobranzas", "eventType": "trama.hallazgo.abierto", "scopeKind": "trama_control", "scopeKey": "sap-pedido-a-cobro/cliente-vencido-90"},
+    {"id": "4e8b2d17-9a35-4c60-b1f2-3d7a6e0c8f04", "name": "Correo a logística", "eventType": "trama.hallazgo.abierto", "scopeKind": "trama_control", "scopeKey": "sap-pedido-a-cobro/planta-bajo-meta-otif"},
+    {"id": "a2f7c9e3-5d18-4b06-9e4a-1c8b3f7d2a05", "name": "Correo a gerencia de marcas", "eventType": "trama.hallazgo.abierto", "matchCondition": {"receta": "mercado-automotor-anac"}},
+    {"id": "d5b1e8a4-7c29-4f3e-8a60-2b9d4c7e1f06", "name": "Correo a gerencia de marcas", "eventType": "trama.hallazgo.abierto", "matchCondition": {"receta": "mercado-automotor-inscripciones"}},
+    {"id": "f9c4a2d6-1e73-4b85-a3d7-8e2c5b1f9a07", "name": "Correo a gerencia comercial", "eventType": "trama.hallazgo.abierto", "matchCondition": {"receta": "salesforce-embudo"}},
+    {"id": "3b7e5c19-8d42-4a6f-b9e1-6c3a2d8f4b08", "name": "Correo a finanzas", "eventType": "trama.hallazgo.abierto", "matchCondition": {"receta": "diagnostico-capital-de-trabajo"}},
+    {"id": "8a1d6f3b-4c95-4e27-a8b3-5f2e9c7d1a09", "name": "Correo a finanzas", "eventType": "trama.hallazgo.abierto", "matchCondition": {"receta": "capital-de-trabajo-archivos"}},
+    {"id": "c6e2b9a7-3f14-4d58-9b2c-7a1e4d8f3c10", "name": "Correo a abastecimiento", "eventType": "trama.hallazgo.abierto", "matchCondition": {"receta": "sap-abastecimiento"}},
+    {"id": "e4a9d1c5-6b37-4f82-a5e9-2d7c3b8a6e11", "name": "Correo a gerencia general", "eventType": "trama.hallazgo.abierto", "matchCondition": {"receta": "odoo-margen-inventario"}},
+    {"id": "b7d9e4a1-3c62-4f08-8e1d-5a4c9f2b7e02", "name": "Caso en Torre de Control", "eventType": "trama.hallazgo.abierto", "matchCondition": {"severidad": "critico"}}
   ]
 }
