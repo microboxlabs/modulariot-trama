@@ -271,7 +271,17 @@
       "severity": "critico",
       "sql": "select region, segmento, replace(printf('%.1f', participacion_anterior), '.', ',') as antes, replace(printf('%.1f', participacion), '.', ',') as ahora, replace(printf('%.1f', -cambio_puntos), '.', ',') as puntos, replace(format('{:,}', mercado), ',', '.') as mercado, periodo, periodo_anterior from ins_celdas where cae order by cambio_puntos",
       "key": ["region", "segmento"],
-      "message": "Las marcas propias bajaron en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos menos, en un mercado de {mercado} inscripciones."
+      "message": "Las marcas propias bajaron en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos menos, en un mercado de {mercado} inscripciones.",
+      "labels": {
+        "region": "Región",
+        "segmento": "Segmento",
+        "puntos": "Puntos perdidos",
+        "ahora": "Participación (%)",
+        "antes": "Participación año anterior (%)",
+        "mercado": "Mercado (inscripciones)",
+        "periodo": "Período",
+        "periodo_anterior": "Período anterior"
+      }
     },
     {
       "id": "competidor-gana",
@@ -280,7 +290,17 @@
       "severity": "aviso",
       "sql": "select region, segmento, marca, replace(printf('%.1f', participacion_anterior), '.', ',') as antes, replace(printf('%.1f', participacion), '.', ',') as ahora, replace(printf('%.1f', cambio_puntos), '.', ',') as puntos, periodo, periodo_anterior from ins_marcas where gana order by cambio_puntos desc",
       "key": ["region", "segmento", "marca"],
-      "message": "{marca} subió en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos más, donde las marcas propias perdieron participación."
+      "message": "{marca} subió en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos más, donde las marcas propias perdieron participación.",
+      "labels": {
+        "region": "Región",
+        "segmento": "Segmento",
+        "marca": "Marca",
+        "puntos": "Puntos ganados",
+        "ahora": "Participación (%)",
+        "antes": "Participación año anterior (%)",
+        "periodo": "Período",
+        "periodo_anterior": "Período anterior"
+      }
     }
   ]
 }
