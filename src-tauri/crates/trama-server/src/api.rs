@@ -9,6 +9,7 @@ use crate::ids::{is_share_id, random_id};
 use crate::platform::Plan as OrgPlan;
 use crate::publish::{self, Plan, PublishRequest};
 use crate::readings;
+use crate::runners::Split;
 use crate::App;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -41,7 +42,7 @@ pub const PAGE_DEFAULT: usize = 20;
 pub const PAGE_MAX: usize = 100;
 const ASSET_GRACE: Duration = Duration::from_secs(3600);
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
@@ -69,7 +70,7 @@ pub(crate) fn organization(headers: &HeaderMap) -> ApiResult<Option<String>> {
 
 /// The caller in the organisation the request names. In platform mode the organisation is required
 /// and the caller must be a member of it.
-async fn signed_in(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
+pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
     let org = organization(headers)?;
     let who = app.tenancy.place(verified(app, headers).await?, org.as_deref()).await?;
     if app.tenancy.members_only() {
@@ -83,7 +84,7 @@ async fn signed_in(app: &App, headers: &HeaderMap) -> ApiResult<Identity> {
     Ok(who)
 }
 
-fn writes(app: &App, who: &Identity) -> ApiResult<()> {
+pub(crate) fn writes(app: &App, who: &Identity) -> ApiResult<()> {
     app.writes.check_key(&who.scope()).map_err(|_| ApiError::new("rate_limited", "Demasiadas solicitudes; espera un momento."))
 }
 
@@ -235,8 +236,8 @@ fn detail(app: &App, s: &Share) -> ApiResult<Value> {
     }
     let versions: Vec<Value> = app.db.versions(&s.id)?.into_iter().map(|(n, at)| json!({ "version": n, "createdAt": at })).collect();
     let board = document::check(&serde_json::from_str::<Value>(&v.document).map_err(ApiError::internal)?).map_err(|e| ApiError::internal(e.message))?;
-    let run = readings::server_run(&board, &v.connections);
-    let desktop: Vec<&String> = board.queries.keys().filter(|k| !run.contains(*k)).collect();
+    let split = app.runners.split(&s.owner_scope, &board, &v.connections);
+    let runner_queries: Vec<Value> = split.runner.iter().map(|(q, (id, name))| json!({ "query": q, "runner": id, "runnerName": name })).collect();
     Ok(json!({
         "id": s.id,
         "url": app.config.share_url(&s.id),
@@ -250,7 +251,8 @@ fn detail(app: &App, s: &Share) -> ApiResult<Value> {
         "invites": invites(app, &s.id)?,
         "thumbnailUrl": thumbnail_url(s, &v),
         "connections": connections,
-        "desktopQueries": desktop,
+        "desktopQueries": split.desktop,
+        "runnerQueries": runner_queries,
         "versions": versions,
     }))
 }
@@ -425,9 +427,25 @@ fn version_of(app: &App, share: &str, number: i64, plan: &Plan, connections: BTr
     })
 }
 
-fn live_plan(scope: &str, title: &str, version: &Version, board: &document::Board) -> LivePlan {
-    let run = readings::server_run(board, &version.connections);
-    LivePlan { version: version.version, scope: scope.into(), title: title.into(), queries: board.queries.iter().filter(|(k, _)| run.contains(*k)).map(|(k, q)| (k.clone(), q.clone())).collect() }
+/// Callers hold `app.runners.planning()` until the hub has the plan.
+fn live_plan(app: &App, scope: &str, title: &str, version: &Version, board: &document::Board) -> LivePlan {
+    let split = app.runners.split(scope, board, &version.connections);
+    LivePlan {
+        version: version.version,
+        scope: scope.into(),
+        title: title.into(),
+        connections: version.connections.iter().cloned().collect(),
+        queries: board.queries.iter().filter(|(k, _)| split.polled(k)).map(|(k, q)| (k.clone(), q.clone())).collect(),
+    }
+}
+
+/// Gives every room of `scope` the plan of its share's current version. Callers hold `app.runners.planning()`.
+pub(crate) fn replan(app: &App, scope: &str) {
+    for id in app.hub.rooms_of(scope) {
+        let Ok(share) = share_or_404(app, &id) else { continue };
+        let Ok((v, board, _)) = current(app, &share) else { continue };
+        app.hub.replan(&id, live_plan(app, &share.owner_scope, &share.title, &v, &board));
+    }
 }
 
 fn store_readings(app: &App, share: &str, plan: &Plan) -> ApiResult<()> {
@@ -579,7 +597,10 @@ pub async fn publish_version(State(app): S, Path(id): Path<String>, headers: Hea
     }
     store_readings(&app, &id, &plan)?;
     collect_garbage(&app, &share.owner_scope)?;
-    app.hub.publish(&id, live_plan(&share.owner_scope, &plan.board.title, &version, &plan.board));
+    {
+        let _planning = app.runners.planning();
+        app.hub.publish(&id, live_plan(&app, &share.owner_scope, &plan.board.title, &version, &plan.board));
+    }
     audit(&app, &id, Some(&who), "republish", Some(json!({ "version": number, "connections": version.connections })));
     Ok((StatusCode::CREATED, Json(detail(&app, &share_or_404(&app, &id)?)?)).into_response())
 }
@@ -590,14 +611,14 @@ pub struct DataRequest {
     data: std::collections::BTreeMap<String, Reading>,
 }
 
-/// New rows of the queries whose data the desktop sends. Rows of other queries are ignored; viewers get the rest at once.
+/// New rows of the queries whose data the desktop sends. Rows of queries the server or a runner runs are ignored; viewers get the rest at once.
 pub async fn put_data(State(app): S, Path(id): Path<String>, headers: HeaderMap, raw: Result<Bytes, BytesRejection>) -> ApiResult<Json<Value>> {
     let (_, share) = owned(&app, &headers, &id).await?;
     app.pushes.check_key(&id).map_err(|_| ApiError::new("rate_limited", "Los datos se envían a lo más cada 5 segundos."))?;
     let req: DataRequest = body(raw)?;
     let (v, board, _) = current(&app, &share)?;
-    let run = readings::server_run(&board, &v.connections);
-    let data = readings::check(req.data, |q| board.queries.contains_key(q) && !run.contains(q))?;
+    let desktop = app.runners.split(&share.owner_scope, &board, &v.connections).desktop;
+    let data = readings::check(req.data, |q| desktop.contains(q))?;
     let rows: Vec<(&str, &str)> = data.iter().map(|(q, _, text)| (q.as_str(), text.as_str())).collect();
     app.db.put_readings(&id, &rows)?;
     let stored: Vec<&String> = data.iter().map(|(q, _, _)| q).collect();
@@ -883,8 +904,8 @@ const VIEWER_QUERY_FIELDS: [&str; 4] = ["kind", "title", "refresh", "paused"];
 
 /// The document without what only the server needs to run it: statements, paths,
 /// parameter values and connection ids. `connectionId` is empty and `parameters` an empty list.
-/// A map keeps its detail lookup only when the server runs both its rows and the lookup.
-pub fn viewer_board(doc: &Value, board: &document::Board, run: &BTreeSet<String>) -> Value {
+/// A map keeps its detail lookup only when the share's poller runs both its rows and the lookup.
+pub fn viewer_board(doc: &Value, board: &document::Board, split: &Split) -> Value {
     let mut out = doc.clone();
     if let Some(queries) = out.get_mut("queries").and_then(Value::as_object_mut) {
         for q in queries.values_mut() {
@@ -897,7 +918,7 @@ pub fn viewer_board(doc: &Value, board: &document::Board, run: &BTreeSet<String>
     }
     if let Some(nodes) = out.get_mut("nodes").and_then(Value::as_object_mut) {
         for (id, n) in nodes.iter_mut() {
-            let runs = board.lookups.get(id).is_some_and(|l| run.contains(&l.source) && run.contains(&l.query));
+            let runs = board.lookups.get(id).is_some_and(|l| split.polled(&l.source) && split.polled(&l.query));
             if !runs {
                 if let Some(detail) = n.pointer_mut("/view/spec/detail").and_then(Value::as_object_mut) {
                     detail.remove("lookup");
@@ -908,14 +929,14 @@ pub fn viewer_board(doc: &Value, board: &document::Board, run: &BTreeSet<String>
     out
 }
 
-/// What a viewer receives on joining or after a new version: for queries the server runs, the stored rows
-/// while it has not read them yet and then its state; for the others, the rows the desktop sent.
-fn states(app: &App, share: &str, board: &document::Board, v: &Version, live: &[Update]) -> ApiResult<Vec<Update>> {
-    let mut stored: std::collections::BTreeMap<String, Reading> = app.db.readings(share)?.into_iter().filter_map(|(id, text)| serde_json::from_str(&text).ok().map(|r| (id, r))).collect();
-    let run = readings::server_run(board, &v.connections);
+/// What a viewer receives on joining, after a new version and after runners changed: for queries the poller
+/// runs, the stored rows while it has not read them yet and then its state; for the others, the rows the desktop sent.
+fn states(app: &App, share: &Share, board: &document::Board, v: &Version, live: &[Update]) -> ApiResult<Vec<Update>> {
+    let mut stored: std::collections::BTreeMap<String, Reading> = app.db.readings(&share.id)?.into_iter().filter_map(|(id, text)| serde_json::from_str(&text).ok().map(|r| (id, r))).collect();
+    let split = app.runners.split(&share.owner_scope, board, &v.connections);
     let mut out = Vec::new();
     for id in board.queries.keys() {
-        if !run.contains(id) {
+        if !split.polled(id) {
             out.extend(readings::update(board, id, stored.remove(id)));
             continue;
         }
@@ -934,7 +955,7 @@ pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> 
     let share = share_or_404(&app, &id)?;
     let (who, role) = viewer(&app, &headers, &share).await?;
     let (v, board, doc) = current(&app, &share)?;
-    let run = readings::server_run(&board, &v.connections);
+    let split = app.runners.split(&share.owner_scope, &board, &v.connections);
     if let Some(w) = &who {
         seen(&app, w);
     }
@@ -948,7 +969,7 @@ pub async fn view(State(app): S, Path(id): Path<String>, headers: HeaderMap) -> 
         "updatedAt": share.updated_at,
         "access": share.access,
         "role": role,
-        "board": viewer_board(&doc, &board, &run),
+        "board": viewer_board(&doc, &board, &split),
         "mapboxToken": mapbox,
         "thumbnailUrl": thumbnail_url(&share, &v),
     })))
@@ -1013,7 +1034,7 @@ pub struct EventsQuery {
 
 type SseEvent = axum::response::sse::Event;
 
-fn sse(name: &str, data: &impl Serialize) -> SseEvent {
+pub(crate) fn sse(name: &str, data: &impl Serialize) -> SseEvent {
     SseEvent::default().event(name).json_data(data).unwrap_or_else(|_| SseEvent::default().comment("unserializable"))
 }
 
@@ -1077,9 +1098,9 @@ fn updates(list: Vec<Update>) -> impl Iterator<Item = SseEvent> {
 impl Feed {
     /// The state of every query of the share's current version.
     fn resync(&self) -> Vec<Update> {
-        let found = self.app.db.share(&self.share).ok().flatten().and_then(|s| current(&self.app, &s).ok());
-        let Some((v, board, _)) = found else { return Vec::new() };
-        states(&self.app, &self.share, &board, &v, &self.app.hub.resync(&self.share)).unwrap_or_default()
+        let Some(share) = self.app.db.share(&self.share).ok().flatten() else { return Vec::new() };
+        let Ok((v, board, _)) = current(&self.app, &share) else { return Vec::new() };
+        states(&self.app, &share, &board, &v, &self.app.hub.resync(&self.share)).unwrap_or_default()
     }
 
     fn finish(&mut self, name: &str, data: Value) {
@@ -1149,7 +1170,7 @@ impl Feed {
                     }
                     Ok(Event::Recheck) => self.recheck_now().await,
                     Ok(Event::Revoked(reason)) => self.finish("revoked", json!({ "reason": reason })),
-                    Err(RecvError::Lagged(_)) => {
+                    Ok(Event::Resync) | Err(RecvError::Lagged(_)) => {
                         let all = self.resync();
                         self.pending.extend(updates(all));
                     }
@@ -1171,11 +1192,14 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
         None => viewer(&app, &headers, &share).await?,
     };
     let (v, board, _) = current(&app, &share)?;
-    let viewer = app.hub.join(&id, live_plan(&share.owner_scope, &share.title, &v, &board));
+    let viewer = {
+        let _planning = app.runners.planning();
+        app.hub.join(&id, live_plan(&app, &share.owner_scope, &share.title, &v, &board))
+    };
     let deadline = who.as_ref().map(|w| tokio::time::Instant::now() + Duration::from_secs(w.seconds_left()));
     let mut pending = VecDeque::new();
     pending.push_back(sse("ready", &json!({ "id": id, "version": viewer.version, "role": role, "queries": viewer.keys })));
-    pending.extend(updates(states(&app, &id, &board, &v, &viewer.snapshot)?));
+    pending.extend(updates(states(&app, &share, &board, &v, &viewer.snapshot)?));
     let recheck = match (app.tenancy.recheck_every(), &who) {
         (Some(every), Some(_)) => {
             let mut i = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
@@ -1212,8 +1236,8 @@ pub async fn lookup(State(app): S, Path(id): Path<String>, headers: HeaderMap, r
     let viewer_key = format!("{id}:{}", who.as_ref().map_or_else(|| "publico".to_string(), Identity::scope));
     app.lookups.check_key(&viewer_key).map_err(|_| ApiError::new("rate_limited", "Demasiadas consultas de detalle; espera un momento."))?;
     let (v, board, _) = current(&app, &share)?;
-    let run = readings::server_run(&board, &v.connections);
-    let plan = board.lookups.get(&req.node).filter(|l| run.contains(&l.source) && run.contains(&l.query)).ok_or_else(ApiError::not_found)?;
+    let split = app.runners.split(&share.owner_scope, &board, &v.connections);
+    let plan = board.lookups.get(&req.node).filter(|l| split.polled(&l.source) && split.polled(&l.query)).ok_or_else(ApiError::not_found)?;
     let not_live = || ApiError::new("not_live", "El mapa todavía no tiene lecturas; vuelve a intentarlo en un momento.");
     let reading = app.hub.latest(&id, share.version, &plan.source).ok_or_else(not_live)?;
     if !has_key(&reading, &plan.key, &req.key) {
@@ -1230,7 +1254,7 @@ pub async fn lookup(State(app): S, Path(id): Path<String>, headers: HeaderMap, r
 }
 
 /// An event stream that proxies pass through as it is written: no buffering, caching or compression.
-fn unbuffered(sse: impl IntoResponse) -> Response {
+pub(crate) fn unbuffered(sse: impl IntoResponse) -> Response {
     let mut res = sse.into_response();
     let h = res.headers_mut();
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));

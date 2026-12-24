@@ -22,6 +22,7 @@ pub mod newsletter;
 pub mod platform;
 pub mod publish;
 pub mod readings;
+pub mod runners;
 pub mod telemetry;
 pub mod tenancy;
 pub mod viewer;
@@ -66,6 +67,7 @@ pub struct App {
     pub verifier: Verifier,
     pub dev: Option<DevIssuer>,
     pub hub: Arc<Hub>,
+    pub runners: Arc<runners::Runners>,
     pub tickets: Tickets,
     pub policy: AddressPolicy,
     pub writes: DefaultKeyedRateLimiter<String>,
@@ -154,7 +156,8 @@ impl App {
             None => (Verifier::oidc(&config)?, None),
         };
         let per_minute = NonZeroU32::new(config.writes_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
-        let hub = Hub::new(store.clone(), config.grace(), tokio::runtime::Handle::current());
+        let runners = Arc::new(runners::Runners::default());
+        let hub = Hub::new(store.clone(), runners.clone(), config.grace(), tokio::runtime::Handle::current());
         let lookups = NonZeroU32::new(config.lookups_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
         let mailer = Mailer::from_config(&config)?;
         Ok(Arc::new(Self {
@@ -167,6 +170,7 @@ impl App {
             lookups: RateLimiter::keyed(Quota::per_minute(lookups)),
             pushes: RateLimiter::keyed(Quota::with_period(PUSH_PERIOD).expect("non-zero period").allow_burst(NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN))),
             hub,
+            runners,
             downloads,
             store,
             db,
@@ -255,6 +259,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/shares/{id}/invites/{email}", delete(api::remove_invite))
         .route("/api/shares/{id}/teams/{team}", delete(api::remove_team_invite))
         .route("/api/directory", get(api::directory))
+        .route("/api/runners", post(runners::create).get(runners::list))
+        .route("/api/runners/{id}", delete(runners::delete))
+        .route(trama_board::live::runner::STREAM_PATH, post(runners::stream))
+        .route(&format!("{}/{{job}}", trama_board::live::runner::JOBS_PATH), post(runners::result).layer(data_limit))
         .route("/api/connections", get(api::my_connections))
         .route("/api/view/{id}", get(api::view))
         .route("/api/view/{id}/thumbnail", get(api::view_thumbnail))

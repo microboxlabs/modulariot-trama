@@ -4,7 +4,7 @@ use crate::config::Config;
 use serde_json::{json, Map, Value};
 
 /// `(method, path, auth)`. Auth: `session` (a valid token), `owner` (the share's owner),
-/// `viewer` (owner, invited, organisation, or anyone on a link share), `none`, `dev`.
+/// `viewer` (owner, invited, organisation, or anyone on a link share), `runner` (a runner token), `none`, `dev`.
 pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("GET", "/healthz", "none"),
     ("GET", "/api/info", "none"),
@@ -24,6 +24,11 @@ pub const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("DELETE", "/api/shares/{id}", "owner"),
     ("GET", "/api/connections", "session"),
     ("GET", "/api/directory", "session"),
+    ("POST", "/api/runners", "session"),
+    ("GET", "/api/runners", "session"),
+    ("DELETE", "/api/runners/{id}", "session"),
+    ("POST", "/api/runner/stream", "runner"),
+    ("POST", "/api/runner/jobs/{job}", "runner"),
     ("GET", "/api/view/{id}", "viewer"),
     ("GET", "/api/view/{id}/thumbnail", "viewer"),
     ("GET", "/api/view/{id}/assets/{name}", "viewer"),
@@ -49,6 +54,8 @@ fn fixed_limits() -> Map<String, Value> {
         "maxAssetBytes": trama_board::assets::MAX_BYTES,
         "maxThumbnailBytes": crate::publish::MAX_THUMBNAIL_BYTES,
         "maxConnections": crate::publish::MAX_CONNECTIONS,
+        "maxRunners": crate::runners::MAX_RUNNERS,
+        "maxRunnerConnections": crate::runners::MAX_RUNNER_CONNECTIONS,
         "maxQueries": trama_board::live::MAX_QUERIES,
         "maxInvites": crate::api::MAX_INVITES,
         "maxEmailsPerRequest": crate::api::MAX_EMAILS,
