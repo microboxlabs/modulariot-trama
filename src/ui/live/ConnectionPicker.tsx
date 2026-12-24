@@ -1,4 +1,4 @@
-import type { BoardQuery } from "../../board/document";
+import type { BoardQuery, QueryKind } from "../../board/document";
 import { emptyQuery } from "../../board/query";
 import type { BoardStore } from "../../board/store";
 import { typeOf } from "../../connections/registry";
@@ -18,22 +18,29 @@ interface Props {
 
 const ALL = "all:";
 
+/** The kind of query the connection `to` runs, and its shortest refresh in seconds. */
+function targetOf(known: readonly Connection[] | null, to: string): { kind?: QueryKind; floor: number } {
+  const target = known?.find((c) => c.id === to);
+  return target ? { kind: kindOfConnection(target), floor: typeOf(target.type).minRefreshSeconds ?? 0 } : { floor: 0 };
+}
+
+/** A blank query of `kind` on `to`, with the title, pause and refresh of `q`. */
+function retyped(q: BoardQuery, to: string, kind: QueryKind, floor: number): BoardQuery {
+  const refresh = { ...q.refresh, everySeconds: Math.max(q.refresh.everySeconds, floor) };
+  return { ...emptyQuery(to, kind), refresh, ...(q.title ? { title: q.title } : {}), ...(q.paused ? { paused: true } : {}) };
+}
+
 /**
  * Points one query, or every query of the same kind that named the same missing connection, at `to`, as one step.
  * A blank query moved to a connection of another kind becomes a blank query of that kind.
  */
 export function pointQueries(store: BoardStore, queryId: string, to: string, everyone: boolean, known: readonly Connection[] | null) {
   const from = store.get().queries[queryId]?.connectionId;
-  const target = known?.find((c) => c.id === to);
-  const kind = target ? kindOfConnection(target) : undefined;
-  const floor = target ? (typeOf(target.type).minRefreshSeconds ?? 0) : 0;
+  const { kind, floor } = targetOf(known, to);
   store.edit((d) => {
     for (const [id, q] of Object.entries(d.queries)) {
       if (kind && kind !== q.kind) {
-        if (id === queryId && isBlank(q)) {
-          const refresh = { ...q.refresh, everySeconds: Math.max(q.refresh.everySeconds, floor) };
-          d.queries[id] = { ...emptyQuery(to, kind), refresh, ...(q.title ? { title: q.title } : {}), ...(q.paused ? { paused: true } : {}) };
-        }
+        if (id === queryId && isBlank(q)) d.queries[id] = retyped(q, to, kind, floor);
       } else if (id === queryId || (everyone && q.connectionId === from)) q.connectionId = to;
     }
   });

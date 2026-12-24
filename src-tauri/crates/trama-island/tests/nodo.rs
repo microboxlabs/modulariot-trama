@@ -246,13 +246,14 @@ async fn stop_waits_for_the_queries_in_progress() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_binary_exits_0_on_sigterm_1_when_refused_and_2_without_the_token() {
-    use std::io::{BufRead, Read};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    use tokio::process::Command;
     let s = setup();
     let file = s.root.join("nodo.toml");
     let serve = |token: Option<&str>| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_trama-island"));
-        c.args(["serve", "--config"]).arg(&file).env_remove("NODO_TOKEN").stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.args(["serve", "--config"]).arg(&file).env_remove("NODO_TOKEN").stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         if let Some(t) = token {
             c.env("NODO_TOKEN", t);
         }
@@ -262,10 +263,10 @@ async fn the_binary_exits_0_on_sigterm_1_when_refused_and_2_without_the_token() 
 
     let refusing = Server::start(vec![401]).await;
     std::fs::write(&file, config_text(&refusing.url)).unwrap();
-    let missing = serve(None).output().unwrap();
+    let missing = serve(None).output().await.unwrap();
     assert_eq!(missing.status.code(), Some(2));
     assert!(text(&missing.stderr).contains("NODO_TOKEN"), "{}", text(&missing.stderr));
-    let refused = serve(Some(TOKEN)).output().unwrap();
+    let refused = serve(Some(TOKEN)).output().await.unwrap();
     assert_eq!(refused.status.code(), Some(1));
     assert!(text(&refused.stderr).contains("rechazó la clave del nodo (401)"), "{}", text(&refused.stderr));
 
@@ -274,29 +275,15 @@ async fn the_binary_exits_0_on_sigterm_1_when_refused_and_2_without_the_token() 
     let mut child = serve(Some(TOKEN)).spawn().unwrap();
     let stream = server.stream().await;
     stream.send("ready", ready());
-    let stdout = child.stdout.take().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        let _ = std::io::BufReader::new(stdout).read_line(&mut line);
-        let _ = tx.send(line);
-    });
-    let connected = rx.recv_timeout(WAIT).expect("serve prints a line when connected");
+    let mut connected = String::new();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    tokio::time::timeout(WAIT, stdout.read_line(&mut connected)).await.expect("serve prints a line when connected").unwrap();
     assert_eq!(connected.trim(), format!("Nodo «Bodega central» conectado a {} · 1 conexión: inventario", server.url));
-    Command::new("kill").args(["-TERM", &child.id().to_string()]).status().unwrap();
-    let deadline = std::time::Instant::now() + WAIT;
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("serve did not exit after SIGTERM");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let pid = child.id().unwrap().to_string();
+    Command::new("kill").args(["-TERM", &pid]).status().await.unwrap();
+    let status = tokio::time::timeout(WAIT, child.wait()).await.expect("serve exits after SIGTERM").unwrap();
     let mut stderr = String::new();
-    child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    child.stderr.take().unwrap().read_to_string(&mut stderr).await.unwrap();
     assert_eq!(status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("Registro de consultas: ") && stderr.contains("espera las que están en curso"), "{stderr}");
 }
