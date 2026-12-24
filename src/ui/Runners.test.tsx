@@ -75,16 +75,35 @@ describe("Runners", () => {
 
     const choices = [...host.querySelectorAll(".runner-choice")];
     expect(choices.map((c) => c.textContent?.trim())).toEqual(["VentasPostgreSQL"]);
-    const config = () => host.querySelector(".runner-config")!.textContent!;
-    expect(config()).toContain('url = "https://trama.example.com"');
-    expect(config()).not.toContain("[connections.");
+    const config = () => host.querySelector(".runner-config")?.textContent;
+    expect(config()).toBeUndefined();
+    expect(host.textContent).toContain("Marca al menos una conexión.");
+    expect(button("Copiar archivo").disabled).toBe(true);
     act(() => choices[0].querySelector("input")!.click());
+    expect(host.textContent).not.toContain("Marca al menos una conexión.");
+    expect(config()).toContain('url = "https://trama.example.com"');
     expect(config()).toContain('[connections."c_ventas"]');
     expect(config()).not.toContain("secreto-de-prueba");
+    await act(async () => button("Copiar archivo").click());
+    expect(writeText).toHaveBeenLastCalledWith(config());
 
     await act(async () => button("Listo").click());
     expect(host.textContent).not.toContain("secreto-de-prueba");
     expect(api.runners).toHaveBeenCalledTimes(3);
+  });
+
+  it("offers no file when this computer has no connection a runner can serve", async () => {
+    const servable = local.splice(0, 1);
+    try {
+      await mount([]);
+      await act(async () => button("Agregar nodo").click());
+      act(() => type(host.querySelector<HTMLInputElement>("form input")!, "Planta"));
+      await act(async () => button("Crear nodo").click());
+      expect(host.textContent).toContain("Este computador no tiene conexiones que un nodo pueda atender.");
+      expect(button("Copiar archivo")).toBeUndefined();
+    } finally {
+      local.unshift(...servable);
+    }
   });
 
   it("removes a runner after the confirmation", async () => {

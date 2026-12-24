@@ -232,28 +232,30 @@ function Created({ runner, server, local, onDone }: Readonly<{ runner: CreatedRu
         <CopyButton text={runner.token} label="Copiar clave" done="Clave copiada" />
       </div>
       <h3>Archivo de configuración</h3>
-      <p className="ai-muted">Marca las conexiones que atiende el nodo. Cada secreto va en una variable de entorno de su equipo, nunca en el archivo.</p>
       {choices.length ? (
-        <div className="runner-choices">
-          {choices.map((c) => (
-            <label key={c.id} className="runner-choice">
-              <input type="checkbox" checked={picked.has(c.id)} disabled={!picked.has(c.id) && picked.size >= LIMITS.maxRunnerConnections} onChange={() => toggle(c.id)} />
-              <ServiceMark type={c.type} size={18} />
-              <span>{c.name}</span>
-              <span className="app-sub">{typeOf(c.type).label}</span>
-            </label>
-          ))}
-        </div>
+        <>
+          <p className="ai-muted">Marca las conexiones que atiende el nodo. Cada secreto va en una variable de entorno de su equipo, nunca en el archivo.</p>
+          <div className="runner-choices">
+            {choices.map((c) => (
+              <label key={c.id} className="runner-choice">
+                <input type="checkbox" checked={picked.has(c.id)} disabled={!picked.has(c.id) && picked.size >= LIMITS.maxRunnerConnections} onChange={() => toggle(c.id)} />
+                <ServiceMark type={c.type} size={18} />
+                <span>{c.name}</span>
+                <span className="app-sub">{typeOf(c.type).label}</span>
+              </label>
+            ))}
+          </div>
+          <div className="runner-copy">
+            {picked.size ? <pre className="runner-config">{config}</pre> : <p className="ai-muted runner-empty">Marca al menos una conexión.</p>}
+            <CopyButton text={config} label="Copiar archivo" done="Archivo copiado" disabled={!picked.size} />
+          </div>
+          <p className="ai-muted">
+            Guárdalo como <code>nodo.toml</code> en el equipo del nodo y ejecuta <code>trama-island serve --config nodo.toml</code> con la clave en la variable <code>{RUNNER_TOKEN_ENV}</code>.
+          </p>
+        </>
       ) : (
         <p className="ai-muted">Este computador no tiene conexiones que un nodo pueda atender.</p>
       )}
-      <div className="runner-copy">
-        <pre className="runner-config">{config}</pre>
-        <CopyButton text={config} label="Copiar archivo" done="Archivo copiado" />
-      </div>
-      <p className="ai-muted">
-        Guárdalo como <code>nodo.toml</code> en el equipo del nodo y ejecuta <code>trama-island serve --config nodo.toml</code> con la clave en la variable <code>{RUNNER_TOKEN_ENV}</code>.
-      </p>
       <span className="runner-actions">
         <button className="primary small" onClick={onDone}>
           Listo
@@ -263,7 +265,7 @@ function Created({ runner, server, local, onDone }: Readonly<{ runner: CreatedRu
   );
 }
 
-function CopyButton({ text, label, done }: Readonly<{ text: string; label: string; done: string }>) {
+function CopyButton({ text, label, done, disabled = false }: Readonly<{ text: string; label: string; done: string; disabled?: boolean }>) {
   const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   const copy = () =>
     navigator.clipboard.writeText(text).then(
@@ -273,7 +275,7 @@ function CopyButton({ text, label, done }: Readonly<{ text: string; label: strin
   let caption = label;
   if (result?.text === text) caption = result.ok ? done : "No se pudo copiar";
   return (
-    <button type="button" className="secondary small" onClick={() => void copy()}>
+    <button type="button" className="secondary small" disabled={disabled} onClick={() => void copy()}>
       {caption}
     </button>
   );

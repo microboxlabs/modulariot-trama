@@ -19,6 +19,7 @@
 }
 .runner-token { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .runner-config { max-height: 260px; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.runner-empty { flex: 1; align-self: center; }
 .runner-choices { display: flex; flex-direction: column; gap: 2px; }
 .runner-choice { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
 .runner-choice input { accent-color: var(--brandInk); }
