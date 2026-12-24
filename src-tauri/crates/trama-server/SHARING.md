@@ -22,6 +22,7 @@
 | `session` | A valid token. |
 | `owner` | A valid token of the user who published the share. |
 | `viewer` | The owner; a user whose verified email is invited (with `platform`: and who is a member of the share's organisation); a user of the owner's tenant who is in an invited team; with `organizacion` or `enlace`, a user of the owner's tenant; with `enlace`, anyone. |
+| `runner` | A runner token. See Runners. |
 | `dev` | Only exists with `--dev-auth`. |
 
 | `general access` | Meaning |
@@ -148,6 +149,11 @@ A null limit is unlimited. A `403` or `404` from the plan endpoint, or an answer
 | `DELETE /api/shares/{id}` | owner | `204` |
 | `GET /api/connections` | session | `200 {"items": SharedConnection[]}` |
 | `GET /api/directory?q=&limit=` | session | `200 {"items": DirectoryEntry[]}` |
+| `POST /api/runners` | session | `201 CreatedRunner` |
+| `GET /api/runners` | session | `200 {"items": RunnerSummary[]}` |
+| `DELETE /api/runners/{id}` | session | `204` |
+| `POST /api/runner/stream` | runner | `200 text/event-stream` |
+| `POST /api/runner/jobs/{job}` | runner | `204` |
 | `GET /api/view/{id}` | viewer | `200 View` |
 | `GET /api/view/{id}/thumbnail` | viewer | `200` image |
 | `GET /api/view/{id}/assets/{name}` | viewer | `200` image |
@@ -191,7 +197,7 @@ Rules, checked before anything is stored:
 | First publish of a board id this owner already shared | `already_shared`, `details.shareId`: publish to `/versions` instead |
 | `/versions` with another board id | `invalid_request` |
 
-A connection the server cannot run does not fail the publish. It is not stored, and its queries show the rows in `data` and later data requests. The server cannot run:
+A connection the server cannot run does not fail the publish. It is not stored. Its queries run on a runner of the owner that declares the connection (see Runners). Without one, they show the rows in `data` and later data requests. The server cannot run:
 
 | Connection | Reason |
 | --- | --- |
@@ -202,7 +208,7 @@ A connection the server cannot run does not fail the publish. It is not stored, 
 | A body or credential the dashboard rules refuse | |
 | An id this owner already published with another type | The stored connection keeps its type. |
 
-`ShareDetail.desktopQueries` lists the query ids whose rows come from the desktop.
+`ShareDetail.runnerQueries` lists `{query, runner, runnerName}` for each query a runner runs now. `ShareDetail.desktopQueries` lists the query ids whose rows come from the desktop.
 
 Then the server stores the credentials of the connections it runs, encrypted with its own key, stores those connections under their local ids in the owner scope (a later publish with the same id replaces them), saves the version, and replaces the share's readings with `data`. A new version replaces the current one for viewers at once; the newest `TRAMA_KEEP_VERSIONS` stay.
 
@@ -254,7 +260,7 @@ Ends open streams (`revoked`, reason `unpublished`), deletes the share, its vers
 
 Returns `View`: the current document for viewers, the owner's name, the viewer's role, and `mapboxToken`: `TRAMA_MAPBOX_PUBLIC_TOKEN` when the board has a map view, else `null`. Without it the viewer draws maps without tiles. Each call is recorded as a `view`.
 
-The document keeps nodes (filter nodes with their conditions), edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. A map keeps `detail.lookup` only when the server runs both its rows and the lookup query. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
+The document keeps nodes (filter nodes with their conditions), edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. A map keeps `detail.lookup` only when the server or a runner runs both its rows and the lookup query. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
 
 Images and the thumbnail need the same access. Fetch them with the `Authorization` header and show them through a blob URL. Assets answer only names the current version uses.
 
@@ -265,7 +271,7 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | Event | Data |
 | --- | --- |
 | `ready` | `{"id", "version", "role", "queries": [queryId]}`. First event. |
-| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. A query in `desktopQueries` has `origin` `snapshot`, status `vivo`, and `reading` and `readingAt` from the last rows the desktop sent; without rows it has no `reading`. A query the server runs gets the stored rows the same way until its first run. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
+| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. A query in `desktopQueries` has `origin` `snapshot`, status `vivo`, and `reading` and `readingAt` from the last rows the desktop sent; without rows it has no `reading`. A query the server or a runner runs gets the stored rows the same way until its first run. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
 | `version` | `{"version"}`. A new version replaced the current one: fetch `/api/view/{id}` again. Fresh `update` events follow. |
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
@@ -281,7 +287,7 @@ Body `{"node", "key"}`. Runs the lookup of map node `node` (`detail.lookup` in i
 | Check | Error |
 | --- | --- |
 | At most `TRAMA_LOOKUPS_PER_MINUTE` lookups per viewer of the share; anonymous viewers of a link share share one budget | `429 rate_limited` |
-| `node` is a map of the current version whose lookup query exists, declares the parameter and runs on the server; the map's own rows (its first input without a layer config) come from a query node directly or through filter nodes | `404 not_found` |
+| `node` is a map of the current version whose lookup query exists, declares the parameter and runs on the server or a runner; the map's own rows (its first input without a layer config) come from a query node directly or through filter nodes | `404 not_found` |
 | A viewer holds the event stream, so the map's query has a reading | `409 not_live` |
 | `key` is in the map's `key` column of that latest reading, and fits the parameter's type | `422 key_not_shown` |
 
@@ -291,6 +297,69 @@ The query runs as published with only that parameter bound to `key`, on the shar
 
 Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development issuer with `email_verified: true`.
 
+## Runners
+
+A runner is a process on the owner's network (`trama-island serve`). It runs the queries of the owner's shares on connections the server cannot run, with connections and credentials the server never receives. It opens one event stream, receives jobs on it, and posts each result back.
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /api/runners` | `{"name"}`, 1 to 80 characters after trimming. The caller's owner scope, placed in the organisation as for `POST /api/shares`. | `201 CreatedRunner` |
+| `GET /api/runners` | | `200 {"items": RunnerSummary[]}`: the caller's owner scope, newest first |
+| `DELETE /api/runners/{id}` | | `204`. `404` for a runner of another owner scope. Its stream ends with `revoked` `deleted`. |
+| `POST /api/runner/stream` | `Hello`, at most 64 KiB | `200 text/event-stream` |
+| `POST /api/runner/jobs/{job}` | `Outcome`, at most 8 MiB plus 64 KiB | `204`. `404` for a job that is not pending on this runner. |
+
+| Shape | Fields |
+| --- | --- |
+| `RunnerSummary` | `{id, name, createdAt, lastSeenAt, online, connections: [{id, type}]}`. `lastSeenAt` is `null` before the first stream. `connections` are the ones its last stream declared. |
+| `CreatedRunner` | `RunnerSummary` plus `token`. No other answer carries the token. |
+| `Hello` | `{connections: [{id, type}], version}`. 1 to 50 distinct ids, each a board connection id of at most 128 characters, each `type` a connection type name. Otherwise `400 invalid_request`. |
+| `Outcome` | `{"reading": Reading}` or `{"error": {kind, message, status?, stage?, code?, detail?, position?}}`. An unknown `kind` reads as `upstream`. |
+
+| Token | Rule |
+| --- | --- |
+| Format | `<runner id>.<secret>`. The runner id has the share id format. The secret is 32 random bytes in base64url without padding. |
+| Use | `Authorization: Bearer <token>` on the two runner endpoints. |
+| Storage | `sharing.db` keeps the SHA-256 of the secret. The server compares it in constant time. |
+| Refused | A wrong or malformed token, or the token of a deleted runner: `401 unauthenticated`. |
+
+Stream events:
+
+| Event | Data |
+| --- | --- |
+| `ready` | `{runner, name, connections: [id]}`. First event. |
+| `run` | `{job, share, board, request, limits: {maxRows, maxBytes, timeoutMs}}`. `request` is the query as published, with its statement or path and its parameter values. `board` is the share's title. |
+| `revoked` | `{"reason": "deleted"\|"replaced"\|"shutdown"}`. The stream ends. |
+
+A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS`, with the response headers of viewer events. A runner has one stream: a new one ends the previous one with `revoked` `replaced`. Opening a stream saves the declared connections and sets `lastSeenAt`. Each posted result sets `lastSeenAt` again.
+
+| Result | Job ends with | Answer |
+| --- | --- | --- |
+| `reading` within the reading limits of a publish | The reading | `204` |
+| `error` | That error. Viewers see the fixed texts of `update` errors. | `204` |
+| Not an `Outcome`, more than 5 000 rows or 100 columns, or `at` not ISO-8601 | `invalid` | `400 invalid_request` |
+| A reading over 8 MiB | `limit` | `413 body_too_large` |
+| No result within the query's `timeoutSeconds` plus 10 s | `upstream`, stage `timeout` | A later post: `404` |
+| The stream ends first | `upstream` | A later post: `404` |
+
+Each query of a share's current version runs on one side:
+
+| Query's connection | Runs on |
+| --- | --- |
+| Uploaded with the version | The server |
+| Declared by an open stream of a runner of the share's owner scope; the newest stream when several declare it | That runner, through the share's poller |
+| Neither | The desktop: rows of `data` and `PUT /data` |
+
+`ShareDetail`, `GET /api/view/{id}`, viewer events, `PUT /data` and map lookups use this split. When a runner stream of an owner scope opens or ends, or its owner deletes a runner, the poller of each share of that owner scope restarts with the new split. Viewers then receive an `update` for every query again, without a `version` event. A job for a connection no runner serves fails with `unsupported`.
+
+| Runner limit | Value |
+| --- | --- |
+| Runners per owner scope | 10, then `409 runner_limit` |
+| Connections per stream | 50 |
+| Jobs in flight per runner | 32. More fail with `busy`; the poller tries again 5 s later. |
+| Runs at once per runner connection | 2 |
+| Refresh floor of a runner connection | The floor of its declared type, as for an uploaded connection of that type |
+
 ## Errors
 
 | Code | Status |
@@ -299,7 +368,7 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | `unauthenticated`, `ticket_invalid` | 401 |
 | `forbidden`, `not_member`, `email_unverified`, `plan_required`, `plan_limit` | 403 |
 | `not_found` | 404 |
-| `already_shared`, `not_live` | 409 |
+| `already_shared`, `not_live`, `runner_limit` | 409 |
 | `body_too_large` | 413 |
 | `upload_list_mismatch`, `connection_unused`, `credential_not_listed`, `asset_missing`, `too_many_invites`, `invitee_not_member`, `key_not_shown` | 422 |
 | `rate_limited` | 429 |
@@ -320,7 +389,8 @@ Publish errors about one connection or credential carry `details.connectionId` o
 | Board document | 4 MiB, 200 queries, 5 000 nodes |
 | Thumbnail | 1 MiB |
 | Requests per client address | `TRAMA_RATE_PER_IP` per second, bursts of 3×. See Client address. |
-| Writes per user | `TRAMA_WRITES_PER_MINUTE` (publish, images, access, invites, unpublish) |
+| Writes per user | `TRAMA_WRITES_PER_MINUTE` (publish, images, access, invites, unpublish, runners) |
+| Runners | See Runners |
 | Map lookups per viewer and share | `TRAMA_LOOKUPS_PER_MINUTE` (default 30) |
 
 ### Client address
@@ -389,7 +459,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 | Path in `TRAMA_DATA_DIR` | Content |
 | --- | --- |
 | `connections.db` | Dashboard store: uploaded connections and credentials (AES-256-GCM), keyed by owner scope. |
-| `sharing.db` | `shares`, `share_versions`, `share_version_connections` (the connections the server runs), `share_version_assets`, `share_readings` (the last rows per share and query), `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`. |
+| `sharing.db` | `shares`, `share_versions`, `share_version_connections` (the connections the server runs), `share_version_assets`, `share_readings` (the last rows per share and query), `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`, `runners` (with the SHA-256 of each token's secret). |
 | `files/assets/<scope hash>/<name>` | Images. |
 | `files/thumbnails/<shareId>/<version>.<ext>` | Thumbnails. |
 
