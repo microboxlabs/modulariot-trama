@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -85,7 +85,7 @@ fn summary(r: &Report) -> String {
     line
 }
 
-fn island(path: &PathBuf) -> Result<Island, String> {
+fn island(path: &Path) -> Result<Island, String> {
     let config = Config::load(path)?;
     Island::new(config, &|name| std::env::var(name).ok())
 }

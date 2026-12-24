@@ -166,6 +166,7 @@ fn package(rc: &RecipeConfig, config: &Config) -> Result<Package, String> {
 impl Island {
     /// Secrets and the ModularIoT token come from `env`.
     pub fn new(config: Config, env: &dyn Fn(&str) -> Option<String>) -> Result<Island, String> {
+        let duckdb = config.duckdb.clone().ok_or("Falta duckdb en la configuración: run y verify necesitan la ruta del CLI de DuckDB 2.0.1")?;
         let recipes = config.recipes.iter().map(|rc| package(rc, &config).map(|p| (rc.clone(), p))).collect::<Result<Vec<_>, _>>()?;
         let connections = Arc::new(Connections::open(&config, env)?);
         let sender = match &config.modulariot {
@@ -176,7 +177,7 @@ impl Island {
             None => None,
         };
         std::fs::create_dir_all(&config.project).map_err(|e| format!("{}: {e}", config.project.display()))?;
-        let engine = EngineDir::new(&config.duckdb)?;
+        let engine = EngineDir::new(&duckdb)?;
         let caps = Arc::new(Capabilities::new(engine.0.clone()));
         let approvals = Arc::new(Approvals::new(engine.0.join("aprobaciones.json")));
         let prep = Prep::new(caps, Arc::new(Source(connections.clone())), approvals);

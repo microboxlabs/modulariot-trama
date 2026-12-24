@@ -227,6 +227,10 @@ fn config_errors_name_what_to_fix() {
     let engine = PathBuf::from("/no/existe/duckdb");
     let missing = Island::new(config(&s, &engine, None), &env).err().unwrap();
     assert!(missing.contains("/no/existe/duckdb"), "{missing}");
+    let mut no_engine = config(&s, &engine, None);
+    no_engine.duckdb = None;
+    let refused = Island::new(no_engine, &env).err().unwrap();
+    assert!(refused.contains("Falta duckdb"), "{refused}");
     let no_token = Island::new(config(&s, &engine, Some("http://127.0.0.1:9")), &|_| None).err().unwrap();
     assert!(no_token.contains("ISLA_TOKEN"), "{no_token}");
     let mut wrong = config(&s, &engine, None);
