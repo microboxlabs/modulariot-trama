@@ -271,14 +271,14 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | Event | Data |
 | --- | --- |
 | `ready` | `{"id", "version", "role", "queries": [queryId]}`. First event. |
-| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. A query in `desktopQueries` has `origin` `snapshot`, status `vivo`, and `reading` and `readingAt` from the last rows the desktop sent; without rows it has no `reading`. A query the server or a runner runs gets the stored rows the same way until its first run. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
+| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. A query in `desktopQueries` has `origin` `snapshot`, status `vivo`, and `reading` and `readingAt` from the last rows the desktop sent or a runner read; without rows it has no `reading`. A query the server or a runner runs gets the stored rows the same way until its first run. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage, and by side for other stages («La consulta falló en el servidor.» or «La consulta falló en el nodo.»); `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
 | `version` | `{"version"}`. A new version replaced the current one: fetch `/api/view/{id}` again. Fresh `update` events follow. |
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
 
 A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS` (default 20, below the usual 60 s proxy idle timeout). The response carries `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and is never compressed. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them. A viewer's changes to filter conditions narrow the rows already sent to that browser and never reach the server. The one exception is the map lookup below, which binds a key the map already shows.
 
-One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings stay in memory only.
+One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings of server queries stay in memory only. Readings of runner queries are also stored, as the desktop's rows are.
 
 ### `POST /api/view/{id}/lookup`
 
@@ -351,6 +351,8 @@ Each query of a share's current version runs on one side:
 | Neither | The desktop: rows of `data` and `PUT /data` |
 
 `ShareDetail`, `GET /api/view/{id}`, viewer events, `PUT /data` and map lookups use this split. When a runner stream of an owner scope opens or ends, or its owner deletes a runner, the poller of each share of that owner scope restarts with the new split. Viewers then receive an `update` for every query again, without a `version` event. A job for a connection no runner serves fails with `unsupported`.
+
+Each reading of a runner query is stored in `share_readings`, in the format of the desktop's rows. Rows that did not change get only their new time. A viewer who opens the share while the runner is offline, or before its first run, gets the last rows with `origin` `snapshot` and their `readingAt`. A new version replaces the stored rows with its `data`.
 
 | Runner limit | Value |
 | --- | --- |
@@ -459,7 +461,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 | Path in `TRAMA_DATA_DIR` | Content |
 | --- | --- |
 | `connections.db` | Dashboard store: uploaded connections and credentials (AES-256-GCM), keyed by owner scope. |
-| `sharing.db` | `shares`, `share_versions`, `share_version_connections` (the connections the server runs), `share_version_assets`, `share_readings` (the last rows per share and query), `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`, `runners` (with the SHA-256 of each token's secret). |
+| `sharing.db` | `shares`, `share_versions`, `share_version_connections` (the connections the server runs), `share_version_assets`, `share_readings` (the last rows per share and query, from the desktop or a runner), `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`, `runners` (with the SHA-256 of each token's secret). |
 | `files/assets/<scope hash>/<name>` | Images. |
 | `files/thumbnails/<shareId>/<version>.<ext>` | Thumbnails. |
 
