@@ -33,23 +33,23 @@ token_env = "TRAMA_RUNNER_TOKEN"
 [connections."c_ventas"]
 type = "POSTGRESQL"
 settings = { host = "db.ejemplo.com", port = 5432, database = "ventas", tls = "verify-full" }
-credential = { kind = "USERNAME_PASSWORD", username = "lector" }
-# Contraseña: agrega password_env = "VARIABLE" a credential y guarda el valor en esa variable de entorno.
+credential = { kind = "USERNAME_PASSWORD", username = "lector", password_env = "VENTAS_PASSWORD" }
+# Contraseña: va en la variable de entorno VENTAS_PASSWORD.
 
 # CRM · Salesforce
 [connections."c_crm"]
 type = "SALESFORCE"
 target = "http://127.0.0.1:18081"
 settings = { apiVersion = "62.0" }
-credential = { kind = "OAUTH2_CLIENT_CREDENTIALS", tokenUrl = "http://127.0.0.1:18081/services/oauth2/token", clientId = "trama-demo" }
-# Client secret: agrega clientSecret_env = "VARIABLE" a credential y guarda el valor en esa variable de entorno.
+credential = { kind = "OAUTH2_CLIENT_CREDENTIALS", tokenUrl = "http://127.0.0.1:18081/services/oauth2/token", clientId = "trama-demo", clientSecret_env = "CRM_CLIENT_SECRET" }
+# Client secret: va en la variable de entorno CRM_CLIENT_SECRET.
 
 # Flota · PostgREST
 [connections."c_flota"]
 type = "POSTGREST"
 target = "https://datos.ejemplo.com/rest/v1"
-credential = { kind = "BEARER" }
-# Token: agrega token_env = "VARIABLE" a credential y guarda el valor en esa variable de entorno.
+credential = { kind = "BEARER", token_env = "FLOTA_TOKEN" }
+# Token: va en la variable de entorno FLOTA_TOKEN.
 
 # Bodega · SQLite
 [connections."c_bodega"]
@@ -65,7 +65,18 @@ settings = { path = "/datos/bodega.db" }
     });
     const text = runnerConfig("https://trama.example.com", [leaky]);
     for (const leak of ["s3cret", "…et-2", "clave ="]) expect(text).not.toContain(leak);
-    expect(text).toContain('credential = { kind = "USERNAME_PASSWORD", username = "lector" }\n');
+    expect(text).toContain('credential = { kind = "USERNAME_PASSWORD", username = "lector", password_env = "VENTAS_PASSWORD" }\n');
+  });
+
+  it("names one environment variable per required secret, unique within the file", () => {
+    const twin = conn("c_ventas_2", "Ventas", "POSTGRESQL", { credential: credential("USERNAME_PASSWORD", { username: "lector" }) });
+    const odd = conn("c_odd", "2º Almacén (Ñuñoa)", "POSTGREST", { credential: credential("BEARER") });
+    const tunnel = conn("c_tunel", "Túnel", "POSTGRESQL", { credential: credential("SSH_KEY", { username: "lector" }) });
+    const text = runnerConfig("https://trama.example.com", [sales, twin, odd, tunnel]);
+    const settings = text.split("\n").filter((l) => !l.startsWith("#")).join("\n");
+    const vars = [...settings.matchAll(/_env = "([A-Z0-9_]+)"/g)].map((m) => m[1]);
+    expect(vars).toEqual(["TRAMA_RUNNER_TOKEN", "VENTAS_PASSWORD", "VENTAS_PASSWORD_2", "C_2_ALMACEN_NUNOA_TOKEN", "TUNEL_PRIVATE_KEY"]);
+    expect(text).toContain('# Frase de la clave (opcional): agrega passphrase_env = "VARIABLE" a credential y guarda el valor en esa variable de entorno.\n');
   });
 
   it("escapes strings and comments, so a name, id or target cannot add a line", () => {

@@ -1,5 +1,5 @@
 // The config file of `trama-island serve` for a runner. It holds no secret: the runner reads each
-// secret field from an environment variable that the person adds.
+// secret field from an environment variable that the file names.
 import { kindOf, typeOf } from "../connections/registry";
 import type { Connection } from "../dashboard/server";
 
@@ -21,11 +21,12 @@ export function runnerConfig(server: string, connections: readonly Connection[])
     `url = ${tomlString(server)}`,
     `token_env = ${tomlString(RUNNER_TOKEN_ENV)}`,
   ];
-  for (const c of connections) lines.push("", ...block(c));
+  const taken = new Set([RUNNER_TOKEN_ENV]);
+  for (const c of connections) lines.push("", ...block(c, taken));
   return `${lines.join("\n")}\n`;
 }
 
-function block(c: Connection): string[] {
+function block(c: Connection, taken: Set<string>): string[] {
   const type = typeOf(c.type);
   const out = [`# ${comment(c.name)} · ${type.label}`, `[connections.${tomlString(c.id)}]`, `type = ${tomlString(c.type)}`];
   if (type.fields.some((f) => f.key === "target")) out.push(`target = ${tomlString(c.target)}`);
@@ -36,11 +37,24 @@ function block(c: Connection): string[] {
   const kind = kindOf(c.credential.kind);
   const plain = new Set(kind.fields.filter((f) => !f.secret).map((f) => f.key));
   const fields = Object.entries(c.credential.fields ?? {}).filter(([k]) => plain.has(k));
-  out.push(`credential = ${inline([["kind", c.credential.kind], ...fields])}`);
-  for (const f of kind.fields.filter((f) => f.secret)) {
-    out.push(`# ${f.label}${f.optional ? " (opcional)" : ""}: agrega ${f.key}_env = "VARIABLE" a credential y guarda el valor en esa variable de entorno.`);
+  const secrets = kind.fields.filter((f) => f.secret);
+  const required = secrets.filter((f) => !f.optional).map((f) => ({ f, env: envName(c.name, f.key, taken) }));
+  out.push(`credential = ${inline([["kind", c.credential.kind], ...fields, ...required.map(({ f, env }): [string, string] => [`${f.key}_env`, env])])}`);
+  for (const { f, env } of required) out.push(`# ${f.label}: va en la variable de entorno ${env}.`);
+  for (const f of secrets.filter((f) => f.optional)) {
+    out.push(`# ${f.label} (opcional): agrega ${f.key}_env = "VARIABLE" a credential y guarda el valor en esa variable de entorno.`);
   }
   return out;
+}
+
+/** VENTAS_PASSWORD for the password of «Ventas»; a number is added when the name is taken in the file. */
+function envName(name: string, key: string, taken: Set<string>): string {
+  const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "CONEXION";
+  const stem = `${/^\d/.test(base) ? `C_${base}` : base}_${key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()}`;
+  let env = stem;
+  for (let n = 2; taken.has(env); n++) env = `${stem}_${n}`;
+  taken.add(env);
+  return env;
 }
 
 /** Keys come from the registry tables, so they are bare keys. */
