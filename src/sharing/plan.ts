@@ -5,6 +5,7 @@ import { boardAssets } from "../board/assets";
 import { isPrepNode } from "../board/prep";
 import { queryTitle } from "../board/query";
 import type { Connection, CredentialKind, DataSourceKind } from "../dashboard/server";
+import type { ShareDetail } from "./contract";
 
 export interface Problem {
   reason: string;
@@ -132,9 +133,19 @@ export function publishLine(plan: Pick<PublishPlan, "connections">): string {
   return server.length ? `Se publica con ${runs} y los datos que leyó este equipo` : "Se publica con los datos que leyó este equipo";
 }
 
-/** How a connection's data reaches the people who open the link. */
-export function connectionLine(c: PlanConnection): string {
-  if (!c.server) return "Datos leídos en este equipo; se actualizan mientras Trama está abierta";
+/** The name of the runner that runs each connection's queries, by connection id. `board` is the share's current version. */
+export function runnerNames(share: Pick<ShareDetail, "runnerQueries">, board: Pick<BoardDoc, "queries">): Map<string, string> {
+  return new Map(
+    share.runnerQueries.flatMap((r) => {
+      const id = board.queries[r.query]?.connectionId;
+      return id ? [[id, r.runnerName] as const] : [];
+    }),
+  );
+}
+
+/** How a connection's data reaches the people who open the link. `runner`: the name of the runner that runs its queries. */
+export function connectionLine(c: PlanConnection, runner?: string): string {
+  if (!c.server) return runner ? `Las actualiza el nodo «${runner}»` : "Datos leídos en este equipo; se actualizan mientras Trama está abierta";
   return c.credential ? `Credencial «${c.credential.name}» · ${credentialKindLabel(c.credential.kind)}` : "Sin credencial";
 }
 

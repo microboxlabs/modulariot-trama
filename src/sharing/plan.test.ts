@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardDoc } from "../board/document";
 import type { Connection } from "../dashboard/server";
-import { connectionLine, firstProblem, privateHost, publishLine, publishPlan, withoutPrep } from "./plan";
+import { connectionLine, firstProblem, privateHost, publishLine, publishPlan, runnerNames, withoutPrep } from "./plan";
 
 const conn = (id: string, type: Connection["type"], extra: Partial<Connection> = {}): Connection => ({
   id, name: `Conexión ${id}`, type, isActive: true, target: "", updatedAt: "", status: "active", origin: "local",
@@ -64,6 +64,20 @@ describe("publishPlan", () => {
     expect(plan.connectionIds).toEqual(["bq"]);
     expect(plan.credentialRefs).toEqual(["cred-bq"]);
     expect(connectionLine(plan.connections.find((c) => c.id === "lite")!)).toBe("Datos leídos en este equipo; se actualizan mientras Trama está abierta");
+  });
+
+  it("names the runner that runs a connection's queries", () => {
+    const local = [conn("lite", "SQLITE", { settings: { path: "/tmp/x.db" } }), conn("lan", "POSTGRESQL", { settings: { host: "192.168.1.20" } }), conn("bq", "BIGQUERY", { target: "acme.sales" })];
+    const doc = board({ q_lite: { connectionId: "lite" }, q_lan: { connectionId: "lan" }, q_bq: { connectionId: "bq" } });
+    const runners = runnerNames({ runnerQueries: [{ query: "q_lan", runner: "R", runnerName: "Bodega" }, { query: "q_gone", runner: "R", runnerName: "Bodega" }] }, doc);
+    expect([...runners]).toEqual([["lan", "Bodega"]]);
+    const plan = publishPlan(doc, local);
+    expect(Object.fromEntries(plan.connections.map((c) => [c.id, connectionLine(c, runners.get(c.id))]))).toEqual({
+      lite: "Datos leídos en este equipo; se actualizan mientras Trama está abierta",
+      lan: "Las actualiza el nodo «Bodega»",
+      bq: "Credencial «Credencial bq» · usuario y contraseña",
+    });
+    expect(connectionLine(plan.connections.find((c) => c.id === "bq")!, "Bodega")).toBe("Credencial «Credencial bq» · usuario y contraseña");
   });
 
   it("sends the rows of a query on the project data, like a file on this computer", () => {

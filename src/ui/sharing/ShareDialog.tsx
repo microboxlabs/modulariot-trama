@@ -11,7 +11,7 @@ import {
   accessOptions, COPY_LABEL, elsewhereOf, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Elsewhere, type Principal, type Problem, type Screen, type Suggestion,
 } from "../../sharing/dialog";
 import { fileName, saveFile } from "../../export/save";
-import { connectionLine, firstProblem, publishLine, publishPlan, type Problem as PlanProblem, type PublishPlan } from "../../sharing/plan";
+import { connectionLine, firstProblem, publishLine, publishPlan, runnerNames, type Problem as PlanProblem, type PublishPlan } from "../../sharing/plan";
 import { boardData } from "../../sharing/snapshot";
 import { runPublish } from "../../sharing/publish";
 import type { Sharing } from "../../sharing/session";
@@ -214,6 +214,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
 
   const screen = screenOf(state, share, doc, published, import.meta.env.DEV, elsewhere);
   const plan = useMemo(() => (live.connections ? publishPlan(doc, live.connections, allow) : null), [doc, live.connections, liveVersion, allow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runners = useMemo(() => (share && published ? runnerNames(share, published) : new Map<string, string>()), [share, published]);
 
   const run = async (what: Busy, fn: () => Promise<void>) => {
     setBusy(what);
@@ -340,6 +341,7 @@ export function ShareDialog({ anchor, sharing, auth, doc, assets, live, view, on
         access={currentAccess}
         org={org}
         plan={plan}
+        runners={runners}
         changed={screen.kind === "published" && screen.changed}
         error={error}
         confirmUnpublish={confirmUnpublish}
@@ -502,6 +504,8 @@ interface ShareFormProps {
   access: GeneralAccess;
   org: string | null;
   plan: PublishPlan | null;
+  /** The runner name of each connection whose queries a runner runs, by connection id. */
+  runners: ReadonlyMap<string, string>;
   changed: boolean;
   error: Problem | null;
   confirmUnpublish: boolean;
@@ -542,7 +546,7 @@ function ShareForm(p: Readonly<ShareFormProps>) {
         <AccessPicker value={p.access} org={p.org} onChange={p.onAccess} />
       </section>
       {plan && (!published || p.changed || blocked) && (
-        <PublishLine plan={plan} blocked={blocked} />
+        <PublishLine plan={plan} runners={p.runners} blocked={blocked} />
       )}
       {p.error && <ProblemLine problem={p.error} />}
       <ShareFoot {...p} blocked={blocked} />
@@ -707,7 +711,7 @@ function AccessPicker({ value, org, onChange }: Readonly<{ value: GeneralAccess;
   );
 }
 
-function PublishLine({ plan, blocked }: Readonly<{ plan: PublishPlan; blocked: PlanProblem | null }>) {
+function PublishLine({ plan, runners, blocked }: Readonly<{ plan: PublishPlan; runners: ReadonlyMap<string, string>; blocked: PlanProblem | null }>) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const images = plan.images.length;
@@ -733,7 +737,7 @@ function PublishLine({ plan, blocked }: Readonly<{ plan: PublishPlan; blocked: P
               <ServiceMark type={c.type} size={18} />
               <span className="share-person">
                 <span>{c.name}</span>
-                <span className="share-muted">{connectionLine(c)}</span>
+                <span className="share-muted">{connectionLine(c, runners.get(c.id))}</span>
               </span>
             </li>
           ))}
