@@ -11,16 +11,15 @@ export function servable(c: Connection): boolean {
   return t.available && !t.builtin && !!t.operation && !t.preparationOnly;
 }
 
-/** The TOML config of a runner of the sharing server at `server` that serves `connections`. */
 export function runnerConfig(server: string, connections: readonly Connection[]): string {
   const lines = [
     "# Nodo de Trama: trama-island serve --config nodo.toml",
     `# La clave del nodo va en la variable de entorno ${RUNNER_TOKEN_ENV}.`,
-    `project = ${str("~/trama-nodo")}  # datos/isla/consultas.jsonl registra cada consulta`,
+    `project = ${tomlString("~/trama-nodo")}  # datos/isla/consultas.jsonl registra cada consulta`,
     "",
     "[server]",
-    `url = ${str(server)}`,
-    `token_env = ${str(RUNNER_TOKEN_ENV)}`,
+    `url = ${tomlString(server)}`,
+    `token_env = ${tomlString(RUNNER_TOKEN_ENV)}`,
   ];
   for (const c of connections) lines.push("", ...block(c));
   return `${lines.join("\n")}\n`;
@@ -28,8 +27,8 @@ export function runnerConfig(server: string, connections: readonly Connection[])
 
 function block(c: Connection): string[] {
   const type = typeOf(c.type);
-  const out = [`# ${comment(c.name)} · ${type.label}`, `[connections.${str(c.id)}]`, `type = ${str(c.type)}`];
-  if (type.fields.some((f) => f.key === "target")) out.push(`target = ${str(c.target)}`);
+  const out = [`# ${comment(c.name)} · ${type.label}`, `[connections.${tomlString(c.id)}]`, `type = ${tomlString(c.type)}`];
+  if (type.fields.some((f) => f.key === "target")) out.push(`target = ${tomlString(c.target)}`);
   const keys = new Set(type.fields.map((f) => f.key).filter((k) => k !== "target"));
   const settings = Object.entries(c.settings ?? {}).filter(([k]) => keys.has(k));
   if (settings.length) out.push(`settings = ${inline(settings)}`);
@@ -46,13 +45,12 @@ function block(c: Connection): string[] {
 
 /** Keys come from the registry tables, so they are bare keys. */
 function inline(entries: [string, string | number][]): string {
-  return `{ ${entries.map(([k, v]) => `${k} = ${typeof v === "number" && Number.isFinite(v) ? String(v) : str(String(v))}`).join(", ")} }`;
+  return `{ ${entries.map(([k, v]) => `${k} = ${typeof v === "number" && Number.isFinite(v) ? String(v) : tomlString(String(v))}`).join(", ")} }`;
 }
 
 const ESCAPES: Record<string, string> = { '"': '\\"', "\\": "\\\\", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r" };
 
-/** A TOML basic string. */
-function str(s: string): string {
+function tomlString(s: string): string {
   let out = "";
   for (const ch of s) {
     const code = ch.codePointAt(0)!;

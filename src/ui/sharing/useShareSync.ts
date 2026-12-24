@@ -5,8 +5,7 @@ import { elsewhereOf } from "../../sharing/dialog";
 import type { Sharing } from "../../sharing/session";
 import { desktopQueries, ShareSync } from "../../sharing/sync";
 
-/** While the open board is shared, sends the rows this computer reads for its `desktopQueries`, at most every `floorSeconds`.
- * When the server stores only some of them, the share detail is read again, so queries a runner took over stop being sent. */
+/** While the open board is shared, sends the rows this computer reads for its `desktopQueries`, at most every `floorSeconds`. */
 export function useShareSync(sharing: Sharing, doc: BoardDoc | null, live: LiveClient, floorSeconds: number) {
   const state = useSyncExternalStore(sharing.subscribe, sharing.get);
   const revision = useSyncExternalStore(sharing.subscribe, () => sharing.revision);
