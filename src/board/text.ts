@@ -15,12 +15,12 @@ function breakWord(word: string, maxWidth: number, measure: Measure): string[] {
   return parts;
 }
 
-export const isSpace = (s: string) => /^[^\S\u00a0\u202f]+$/.test(s);
+export const isSpace = (s: string) => /^(?:(?![\u00a0\u202f])\s)+$/.test(s);
 
 /** Words and the runs of space between them where a line may break; a no-break space and the space before "%" do not break. */
 export function breakParts(text: string): string[] {
   const out: string[] = [];
-  for (const part of text.split(/([^\S\u00a0\u202f]+)/)) {
+  for (const part of text.split(/((?:(?![\u00a0\u202f])\s)+)/)) {
     if (!part) continue;
     const n = out.length;
     if (part.startsWith("%") && n >= 2 && isSpace(out[n - 1])) out.splice(n - 2, 2, `${out[n - 2]} ${part}`);

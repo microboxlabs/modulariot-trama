@@ -87,7 +87,8 @@ const SIGNS: Record<string, [string, string]> = { "1": ["▲", "+"], "-1": ["▼
 
 export function changeColor(sign: number, better: IndicatorSpec["better"]): string {
   if (sign === 0) return THEME.faint;
-  return (better === "lower" ? -sign : sign) > 0 ? THEME.okText : THEME.danger;
+  const good = (better === "lower" ? -sign : sign) > 0;
+  return good ? THEME.okText : THEME.danger;
 }
 
 /** The change from the previous value. A percentage changes in points, with no relative change beside it. */
@@ -227,7 +228,8 @@ export const kind: LiveKind<IndicatorSpec, IndicatorModel> = {
     if (m.value === null) return `${name}: sin datos.`;
     const c = change(m, s);
     const at = m.at !== null ? ` (${formatTime(m.at)})` : "";
-    const delta = c ? `, ${c.text} frente ${m.before.startsWith("el ") ? "al " + m.before.slice(3) : "a " + m.before}` : "";
+    const to = m.before.startsWith("el ") ? "al " + m.before.slice(3) : "a " + m.before;
+    const delta = c ? `, ${c.text} frente ${to}` : "";
     return `${name}: ${withUnit(formatNumber(m.value, m.decimals), s)}${delta}${at}.`;
   },
 };

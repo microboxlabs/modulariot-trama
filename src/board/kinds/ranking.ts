@@ -121,9 +121,11 @@ function groups(m: RankingModel, s: RankingSpec): string[] {
 
 const LEGEND_H = 18;
 
+const legendRoom = (m: RankingModel, s: RankingSpec) => (groups(m, s).length ? LEGEND_H : 0);
+
 function layoutOf(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame): Layout {
   const far = f.lod === "far";
-  const top = far ? farTitle(ctx, kind.title(s), f) : f.body.y + 8 + (groups(m, s).length ? LEGEND_H : 0);
+  const top = far ? farTitle(ctx, kind.title(s), f) : f.body.y + 8 + legendRoom(m, s);
   const x = f.body.x + (far ? Math.max(10, f.h * 0.06) : 12);
   const w = f.body.w - (x - f.body.x) * 2;
   const h = f.body.y + f.body.h - top - (far ? Math.max(10, f.h * 0.06) : 10);

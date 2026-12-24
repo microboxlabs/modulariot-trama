@@ -104,6 +104,16 @@ const EVERY_S = 3600;
 const TIMEOUT_S = 60;
 const QUERY_KIND: Record<string, string> = { SAP_ODATA: "ODATA", SALESFORCE: "SOQL", ODOO: "ODOO" };
 
+function stepSpec(s: RawManifest["steps"][number], code: string) {
+  const extra = { ...(s.main ? { main: s.main } : {}), ...(s.key ? { key: s.key } : {}), ...(s.checks?.length ? { checks: s.checks } : {}) };
+  return { name: s.name, title: s.title, technique: s.technique, says: s.says, language: "sql", code, ...extra };
+}
+
+function tableSpec(t: RawManifest["tables"][number]) {
+  const extra = { ...(t.columns && Object.keys(t.columns).length ? { columns: t.columns } : {}), ...(t.checks?.length ? { checks: t.checks } : {}) };
+  return { name: t.name, title: t.title, description: t.description, ...extra };
+}
+
 /** The preparation board: per source a query node on its connection (none for a file), then steps and tables, left to right. */
 export function prepTemplate(m: RawManifest, files: RawPackage["files"], b: Bindings): BoardTemplate {
   const depth = new Map<string, number>(m.sources.map((s) => [s.name, 0]));
@@ -125,22 +135,21 @@ export function prepTemplate(m: RawManifest, files: RawPackage["files"], b: Bind
     const spec = { name: s.name, title: s.title, origin: { type: file ? "file" : "query" }, expects: { columns: s.expects ?? [] }, ...(file && s.example ? { example: s.example } : {}) };
     if (!file) {
       const kind = QUERY_KIND[system.type] ?? "SQL";
-      ops.push({ op: "add_query", ref: `q-${i}`, connectionId: b.connections[s.system], kind, statement: sql(s.statement ?? ""), title: s.title, everySeconds: EVERY_S, timeoutSeconds: TIMEOUT_S });
-      ops.push({ op: "add_node", ref: `nq-${i}`, kind: "query", x: QUERY_X, y: at.y + (SOURCE_H - PILL_H) / 2, queryId: `q-${i}` });
+      ops.push(
+        { op: "add_query", ref: `q-${i}`, connectionId: b.connections[s.system], kind, statement: sql(s.statement ?? ""), title: s.title, everySeconds: EVERY_S, timeoutSeconds: TIMEOUT_S },
+        { op: "add_node", ref: `nq-${i}`, kind: "query", x: QUERY_X, y: at.y + (SOURCE_H - PILL_H) / 2, queryId: `q-${i}` },
+      );
     }
     ops.push({ op: "add_node", ref: s.name, kind: "source", ...at, spec });
     if (!file) ops.push({ op: "add_edge", from: `nq-${i}`, to: s.name });
   });
   for (const s of m.steps) {
     const code = files[s.code];
-    const extra = { ...(s.main ? { main: s.main } : {}), ...(s.key ? { key: s.key } : {}), ...(s.checks?.length ? { checks: s.checks } : {}) };
-    ops.push({ op: "add_node", ref: s.name, kind: "step", ...place(s.name), spec: { name: s.name, title: s.title, technique: s.technique, says: s.says, language: "sql", code: sql(typeof code === "string" ? code.trim() : ""), ...extra } });
+    ops.push({ op: "add_node", ref: s.name, kind: "step", ...place(s.name), spec: stepSpec(s, sql(typeof code === "string" ? code.trim() : "")) });
     for (const input of s.inputs) ops.push({ op: "add_edge", from: input, to: s.name });
   }
   for (const t of m.tables) {
-    const extra = { ...(t.columns && Object.keys(t.columns).length ? { columns: t.columns } : {}), ...(t.checks?.length ? { checks: t.checks } : {}) };
-    ops.push({ op: "add_node", ref: t.name, kind: "table", ...place(t.name), spec: { name: t.name, title: t.title, description: t.description, ...extra } });
-    ops.push({ op: "add_edge", from: t.input, to: t.name });
+    ops.push({ op: "add_node", ref: t.name, kind: "table", ...place(t.name), spec: tableSpec(t) }, { op: "add_edge", from: t.input, to: t.name });
   }
   return { title: `Preparación · ${m.title}`, ops };
 }
@@ -149,13 +158,19 @@ const SEVERITY: Record<string, string> = { critico: "[Crítico]{.red}", aviso: "
 
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
+function trimSemicolons(sql: string): string {
+  let end = sql.length;
+  while (sql[end - 1] === ";") end--;
+  return sql.slice(0, end);
+}
+
 /** The control's SELECT on its board: with `labels`, only those columns, under their headers. */
 function boardStatement(c: RawControl): string {
   const sql = c.sql.trim();
   const labels = Object.entries(c.labels ?? {});
   if (!labels.length) return sql;
   const columns = labels.map(([column, label]) => `${ident(column)} as ${ident(label)}`).join(", ");
-  return `select ${columns} from (\n${sql.replace(/;+$/, "")}\n)`;
+  return `select ${columns} from (\n${trimSemicolons(sql)}\n)`;
 }
 
 /** Per control a note and a table of its findings, read from the project's tables. */

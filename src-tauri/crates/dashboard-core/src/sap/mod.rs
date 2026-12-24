@@ -402,6 +402,26 @@ fn request_url(base: &Url, st: &Statement, conn: &Conn<'_>, window: Option<(u64,
     url
 }
 
+async fn fetch_page(cx: &Session<'_>, url: &Url, page_bytes: usize, service: &str) -> Result<Page> {
+    let reply = cx.send(&|h| h.get(url.clone()).header("accept", "application/json"), page_bytes).await?;
+    if !reply.ok() {
+        return Err(failure(cx, &reply, service));
+    }
+    let body = reply.json().ok_or_else(|| cx.upstream("SAP did not answer with JSON"))?;
+    page(body).ok_or_else(|| cx.upstream("SAP's answer has no rows: neither d.results nor value"))
+}
+
+fn next_url(cx: &Session<'_>, conn: &Conn<'_>, url: &Url, link: &str) -> Result<Url> {
+    let mut follow = with_client(cx.follow(url, link)?, conn);
+    if follow == *url {
+        return Err(cx.upstream("SAP answered a next-page link to the same page"));
+    }
+    if !follow.query_pairs().any(|(n, _)| n == "$format") {
+        follow.query_pairs_mut().append_pair("$format", "json");
+    }
+    Ok(follow)
+}
+
 /// Reads the statement into `sink`: windows of `$top`/`$skip` of the page size (within the
 /// statement's own `$top`), each followed through SAP's next-page links. The columns, and whether
 /// an export stopped at its row limit.
@@ -434,12 +454,7 @@ pub(crate) async fn read(cx: &Session<'_>, conn: &Conn<'_>, text: &str, sink: &m
         let mut next = Some(request_url(&base, &st, conn, window, order.as_deref()));
         let mut count = 0u64;
         while let Some(url) = next.take() {
-            let reply = cx.send(&|h| h.get(url.clone()).header("accept", "application/json"), page_bytes).await?;
-            if !reply.ok() {
-                return Err(failure(cx, &reply, &service));
-            }
-            let body = reply.json().ok_or_else(|| cx.upstream("SAP did not answer with JSON"))?;
-            let p = page(body).ok_or_else(|| cx.upstream("SAP's answer has no rows: neither d.results nor value"))?;
+            let p = fetch_page(cx, &url, page_bytes, &service).await?;
             let c = cols.get_or_insert_with(|| discovered(&meta, &ty, p.rows.first()));
             let columns = kinds(c);
             if count == 0 && read == 0 {
@@ -452,20 +467,7 @@ pub(crate) async fn read(cx: &Session<'_>, conn: &Conn<'_>, text: &str, sink: &m
                     break 'windows;
                 }
             }
-            next = match p.next {
-                Some(link) => {
-                    let follow = with_client(cx.follow(&url, &link)?, conn);
-                    if follow == url {
-                        return Err(cx.upstream("SAP answered a next-page link to the same page"));
-                    }
-                    let mut follow = follow;
-                    if !follow.query_pairs().any(|(n, _)| n == "$format") {
-                        follow.query_pairs_mut().append_pair("$format", "json");
-                    }
-                    Some(follow)
-                }
-                None => None,
-            };
+            next = p.next.map(|link| next_url(cx, conn, &url, &link)).transpose()?;
         }
         read += count;
         if single || count != top {

@@ -13,7 +13,7 @@ import { Modal } from "../Modal";
 import { NotesBody } from "../ReleaseNotes";
 import {
   bound, boardToOpen, candidates, createdBoards, entryBoards, errorText, files, initialState, installRequest, liveEntry, loadErrorText, recipeOf, reduce, runEnded,
-  type ConnectionChoice, type RecipesState,
+  type Action, type ConnectionChoice, type RecipesState,
 } from "./state";
 import "./recipes.css";
 
@@ -39,7 +39,9 @@ export const canCreate = (type: string): type is TypeId => TYPES.some((t) => t.i
 const typeLabel = (type: string) => TYPES.find((t) => t.id === type)?.label ?? type;
 
 function SystemChip({ system }: Readonly<{ system: RecipeSystem }>) {
-  const mark = system.type === FILE_SYSTEM ? <FileIcon /> : system.type in LOGOS ? <ServiceMark type={system.type as TypeId} size={16} /> : null;
+  let mark: ReactNode = null;
+  if (system.type === FILE_SYSTEM) mark = <FileIcon />;
+  else if (system.type in LOGOS) mark = <ServiceMark type={system.type as TypeId} size={16} />;
   return <span className="recipe-system">{mark}{system.label}</span>;
 }
 
@@ -178,7 +180,7 @@ function ParameterField({ parameter: p, value, problem, onChange }: Readonly<{
       </div>
     );
   }
-  const type = p.type === "number" ? "number" : p.type === "date" ? "date" : "text";
+  const type = p.type === "number" || p.type === "date" ? p.type : "text";
   return (
     <div className="recipe-field">
       <label className="recipe-label" htmlFor={id}>{p.title}</label>
@@ -186,6 +188,30 @@ function ParameterField({ parameter: p, value, problem, onChange }: Readonly<{
         aria-invalid={problem ? true : undefined} onChange={(e) => onChange(e.target.value)} />
       {problem ? <p className="recipe-problem">{problem}</p> : help}
     </div>
+  );
+}
+
+function ConnectionSelect({ id, system, options, value, onPick, onNewConnection }: Readonly<{
+  id: string;
+  system: RecipeSystem;
+  options: ConnectionChoice[];
+  value: string;
+  onPick: (role: string, id: string) => void;
+  onNewConnection: (type: string) => void;
+}>) {
+  if (!options.length) {
+    return (
+      <div className="recipe-none">
+        <span>No hay conexiones de {typeLabel(system.type)}.</span>
+        <button type="button" className="secondary small" onClick={() => onNewConnection(system.type)}>Crear conexión</button>
+      </div>
+    );
+  }
+  return (
+    <select id={id} className="dialog-input" value={value} onChange={(e) => onPick(system.role, e.target.value)}>
+      <option value="">Elige una conexión</option>
+      {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+    </select>
   );
 }
 
@@ -219,16 +245,8 @@ function InstallForm({ recipe, state, formId, onPick, onSet, onNewConnection, on
                 <label className="recipe-label" htmlFor={options.length ? id : undefined}>{s.label}</label>
                 {state.connections === null ? (
                   <p className="recipe-hint">Buscando conexiones…</p>
-                ) : options.length ? (
-                  <select id={id} className="dialog-input" value={state.form.connections[s.role] ?? ""} onChange={(e) => onPick(s.role, e.target.value)}>
-                    <option value="">Elige una conexión</option>
-                    {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
                 ) : (
-                  <div className="recipe-none">
-                    <span>No hay conexiones de {typeLabel(s.type)}.</span>
-                    <button type="button" className="secondary small" onClick={() => onNewConnection(s.type)}>Crear conexión</button>
-                  </div>
+                  <ConnectionSelect id={id} system={s} options={options} value={state.form.connections[s.role] ?? ""} onPick={onPick} onNewConnection={onNewConnection} />
                 )}
                 {s.requires.length > 0 && <p className="recipe-hint">Debe permitir leer: {s.requires.join(", ")}.</p>}
               </div>
@@ -272,6 +290,15 @@ function Progress({ phase }: Readonly<{ phase: "boards" | "prep" }>) {
       {step("Preparando datos…", phase === "prep", false)}
     </ol>
   );
+}
+
+type Crumb = { label: string; go?: () => void };
+
+function crumbsOf(recipe: CatalogRecipe | null, view: RecipesState["view"], busy: boolean, dispatch: (action: Action) => void): Crumb[] {
+  if (!recipe) return [{ label: "Recetas" }];
+  const list = { label: "Recetas", go: busy ? undefined : () => dispatch({ type: "list" }) };
+  if (view.kind !== "install") return [list, { label: recipe.title }];
+  return [list, { label: recipe.title, go: busy ? undefined : () => dispatch({ type: "back" }) }, { label: "Instalar" }];
 }
 
 export function RecipesDialog({ backend, dispatcher, prep, boards, listConnections = localConnections, saved, onOpenBoard, onNewConnection, onClose }: Readonly<Props>) {
@@ -332,9 +359,7 @@ export function RecipesDialog({ backend, dispatcher, prep, boards, listConnectio
     else dispatch({ type: "installed", result: reply.ok as InstallResult });
   };
 
-  let crumbs: { label: string; go?: () => void }[] = [{ label: "Recetas" }];
-  if (recipe) crumbs = [{ label: "Recetas", go: busy ? undefined : () => dispatch({ type: "list" }) }, { label: recipe.title }];
-  if (recipe && state.view.kind === "install") crumbs = [...crumbs.slice(0, 1), { label: recipe.title, go: busy ? undefined : () => dispatch({ type: "back" }) }, { label: "Instalar" }];
+  const crumbs = crumbsOf(recipe, state.view, busy, dispatch);
 
   let body: ReactNode;
   let foot: ReactNode = null;

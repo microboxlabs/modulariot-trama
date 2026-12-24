@@ -52,27 +52,39 @@ fn word(t: &Tok, w: &str) -> bool {
     matches!(t, Tok::Word(x) if x.eq_ignore_ascii_case(w))
 }
 
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn quoted_end(chars: &[char], mut i: usize) -> usize {
+    i += 1;
+    while i < chars.len() && chars[i] != '\'' {
+        i += if chars[i] == '\\' { 2 } else { 1 };
+    }
+    i + 1
+}
+
+fn word_end(chars: &[char], mut i: usize) -> usize {
+    while i < chars.len() && (name_char(chars[i]) || (chars[i] == '.' && chars.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic() || *n == '_'))) {
+        i += 1;
+    }
+    i
+}
+
 fn tokens(text: &str) -> Vec<Tok> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
-    let name = |c: char| c.is_ascii_alphanumeric() || c == '_';
     while i < chars.len() {
         let c = chars[i];
         if c.is_whitespace() {
             i += 1;
         } else if c == '\'' {
-            i += 1;
-            while i < chars.len() && chars[i] != '\'' {
-                i += if chars[i] == '\\' { 2 } else { 1 };
-            }
-            i += 1;
+            i = quoted_end(&chars, i);
             out.push(Tok::Other);
         } else if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
-            while i < chars.len() && (name(chars[i]) || (chars[i] == '.' && chars.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic() || *n == '_'))) {
-                i += 1;
-            }
+            i = word_end(&chars, i);
             out.push(Tok::Word(chars[start..i].iter().collect()));
         } else {
             out.push(match c {
@@ -83,7 +95,7 @@ fn tokens(text: &str) -> Vec<Tok> {
             });
             i += 1;
             if c.is_ascii_digit() {
-                while i < chars.len() && (name(chars[i]) || matches!(chars[i], '.' | '-' | ':' | '+')) {
+                while i < chars.len() && (name_char(chars[i]) || matches!(chars[i], '.' | '-' | ':' | '+')) {
                     i += 1;
                 }
             }

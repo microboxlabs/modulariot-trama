@@ -61,7 +61,7 @@ pub(crate) fn first_word(sql: &str) -> String {
         } else if let Some(r) = t.strip_prefix('(') {
             s = r;
         } else {
-            return t.chars().take_while(|c| c.is_ascii_alphabetic()).collect::<String>().to_lowercase();
+            return t.chars().take_while(char::is_ascii_alphabetic).collect::<String>().to_lowercase();
         }
     }
 }
@@ -335,20 +335,7 @@ impl Package {
             let at = format!("steps[{i}]");
             text(r, MANIFEST, &format!("{at}.title"), &st.title, MAX_NODE_TITLE);
             text(r, MANIFEST, &format!("{at}.says"), &st.says, MAX_SAYS);
-            if st.inputs.is_empty() {
-                r.add(MANIFEST, format!("{at}.inputs"), "step_needs_input", format!("Step \"{}\" has no input", st.name));
-            }
-            let mut seen = HashSet::new();
-            for (j, input) in st.inputs.iter().enumerate() {
-                let field = format!("{at}.inputs[{j}]");
-                match names.get(input.as_str()) {
-                    _ if input == &st.name => r.add(MANIFEST, field, "cycle", format!("Step \"{}\" reads itself", st.name)),
-                    None => r.add(MANIFEST, field, "unknown_input", format!("Step \"{}\" reads \"{input}\", which is not a source or step of the recipe", st.name)),
-                    Some(Kind::Table) => r.add(MANIFEST, field, "unknown_input", format!("Step \"{}\" reads table \"{input}\"; a table feeds no step", st.name)),
-                    Some(_) if !seen.insert(input.as_str()) => r.add(MANIFEST, field, "duplicate_input", format!("Step \"{}\" lists \"{input}\" twice", st.name)),
-                    Some(_) => {}
-                }
-            }
+            check_step_inputs(r, &at, st, names);
             match &st.main {
                 Some(main) if !st.inputs.contains(main) => {
                     r.add(MANIFEST, format!("{at}.main"), "unknown_main", format!("main \"{main}\" is not one of the inputs of \"{}\"", st.name));
@@ -358,19 +345,7 @@ impl Package {
                 }
                 _ => {}
             }
-            if let Some(key) = &st.key {
-                if key.is_empty() || key.iter().any(|k| k.trim().is_empty()) {
-                    r.add(MANIFEST, format!("{at}.key"), "bad_key", "key names one or more columns");
-                }
-                let main = st.main.as_deref().or_else(|| (st.inputs.len() == 1).then(|| st.inputs[0].as_str()));
-                if let Some(source) = main.and_then(|n| sources.get(n)) {
-                    for (j, k) in key.iter().enumerate() {
-                        if !source.expects.iter().any(|c| &c.name == k) {
-                            r.add(MANIFEST, format!("{at}.key[{j}]"), "unknown_key", format!("Key column \"{k}\" is not a column source \"{}\" expects", source.name));
-                        }
-                    }
-                }
-            }
+            check_step_key(r, &at, st, &sources);
             check_checks(r, MANIFEST, &at, &st.checks);
             if !(st.code.starts_with("pasos/") && st.code.ends_with(".sql")) {
                 r.add(MANIFEST, format!("{at}.code"), "bad_code_path", format!("code \"{}\" must be a file pasos/<name>.sql", st.code));
@@ -500,19 +475,7 @@ impl Package {
                     r.add(MANIFEST, format!("{at}.key[{j}]"), "missing_label", format!("Key column \"{k}\" has no label; the controls board shows only the labelled columns"));
                 }
             }
-            let mut headers = HashSet::new();
-            for (column, label) in &c.labels {
-                let field = format!("{at}.labels.{column}");
-                match label.as_str() {
-                    _ if column.trim().is_empty() => r.add(MANIFEST, field, "bad_label", "A label names a column of the control"),
-                    Some(h) if !h.trim().is_empty() && h.chars().count() <= MAX_TITLE => {
-                        if !headers.insert(h) {
-                            r.add(MANIFEST, field, "duplicate_label", format!("Two columns have the label \"{h}\""));
-                        }
-                    }
-                    _ => r.add(MANIFEST, field, "bad_label", format!("A label is a text of 1 to {MAX_TITLE} characters")),
-                }
-            }
+            check_control_labels(r, &at, &c.labels);
             if let Some(why) = message_problem(&c.message) {
                 r.add(MANIFEST, format!("{at}.message"), "bad_message", why);
             }
@@ -566,6 +529,54 @@ impl Package {
                     r.add(EXPECTED, format!("{at}.tolerance"), "bad_expected", "tolerance is a number of zero or more, for a number expected");
                 }
             }
+        }
+    }
+}
+
+fn check_step_inputs(r: &mut Report, at: &str, st: &crate::manifest::Step, names: &HashMap<&str, Kind>) {
+    if st.inputs.is_empty() {
+        r.add(MANIFEST, format!("{at}.inputs"), "step_needs_input", format!("Step \"{}\" has no input", st.name));
+    }
+    let mut seen = HashSet::new();
+    for (j, input) in st.inputs.iter().enumerate() {
+        let field = format!("{at}.inputs[{j}]");
+        match names.get(input.as_str()) {
+            _ if input == &st.name => r.add(MANIFEST, field, "cycle", format!("Step \"{}\" reads itself", st.name)),
+            None => r.add(MANIFEST, field, "unknown_input", format!("Step \"{}\" reads \"{input}\", which is not a source or step of the recipe", st.name)),
+            Some(Kind::Table) => r.add(MANIFEST, field, "unknown_input", format!("Step \"{}\" reads table \"{input}\"; a table feeds no step", st.name)),
+            Some(_) if !seen.insert(input.as_str()) => r.add(MANIFEST, field, "duplicate_input", format!("Step \"{}\" lists \"{input}\" twice", st.name)),
+            Some(_) => {}
+        }
+    }
+}
+
+fn check_step_key(r: &mut Report, at: &str, st: &crate::manifest::Step, sources: &HashMap<&str, &crate::manifest::Source>) {
+    let Some(key) = &st.key else { return };
+    if key.is_empty() || key.iter().any(|k| k.trim().is_empty()) {
+        r.add(MANIFEST, format!("{at}.key"), "bad_key", "key names one or more columns");
+    }
+    let main = st.main.as_deref().or_else(|| (st.inputs.len() == 1).then(|| st.inputs[0].as_str()));
+    if let Some(source) = main.and_then(|n| sources.get(n)) {
+        for (j, k) in key.iter().enumerate() {
+            if !source.expects.iter().any(|c| &c.name == k) {
+                r.add(MANIFEST, format!("{at}.key[{j}]"), "unknown_key", format!("Key column \"{k}\" is not a column source \"{}\" expects", source.name));
+            }
+        }
+    }
+}
+
+fn check_control_labels(r: &mut Report, at: &str, labels: &serde_json::Map<String, Value>) {
+    let mut headers = HashSet::new();
+    for (column, label) in labels {
+        let field = format!("{at}.labels.{column}");
+        match label.as_str() {
+            _ if column.trim().is_empty() => r.add(MANIFEST, field, "bad_label", "A label names a column of the control"),
+            Some(h) if !h.trim().is_empty() && h.chars().count() <= MAX_TITLE => {
+                if !headers.insert(h) {
+                    r.add(MANIFEST, field, "duplicate_label", format!("Two columns have the label \"{h}\""));
+                }
+            }
+            _ => r.add(MANIFEST, field, "bad_label", format!("A label is a text of 1 to {MAX_TITLE} characters")),
         }
     }
 }

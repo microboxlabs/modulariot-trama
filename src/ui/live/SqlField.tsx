@@ -88,6 +88,7 @@ export function SqlField({ connection, text, onText, onRun, failure, soql }: Rea
   const namespace = useMemo(() => (schema.schema && dialect ? namespaceOf(schema.schema, dialect) : undefined), [schema.schema, dialect]);
   const errorAt = useMemo(() => (failure?.position ? { offset: offsetOfPosition(text, failure.position) } : null), [failure]); // eslint-disable-line react-hooks/exhaustive-deps
   const plain = <PlainSql text={text} onText={onText} onRun={onRun} soql={soql} />;
+  const placeholders = connection ? placeholderHint(connection.type) : "$1 o ?";
   return (
     <div className="qn-field">
       <span>{title}</span>
@@ -97,7 +98,7 @@ export function SqlField({ connection, text, onText, onRun, failure, soql }: Rea
             errorAt={errorAt} placeholder={placeholder} label={label} />
         </Suspense>
       ) : plain}
-      <span className="qn-hint">{soql ? "Sin parámetros: escribe los valores en la consulta" : `Parámetros: ${connection ? placeholderHint(connection.type) : "$1 o ?"}`}. ⌘↵ ejecuta.</span>
+      <span className="qn-hint">{soql ? "Sin parámetros: escribe los valores en la consulta" : `Parámetros: ${placeholders}`}. ⌘↵ ejecuta.</span>
       {dialect && <SchemaLine state={schema} onRefresh={refresh} />}
     </div>
   );

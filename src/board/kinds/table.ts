@@ -385,7 +385,10 @@ function placeColumns(shown: number[], widths: number[], softs: number[], floors
 }
 
 /** A header's text, with the sort arrow kept on the same line as the last word. */
-const headText = (m: TableModel, name: string) => name + (name === m.sortBy ? (m.desc ? "\u00a0↓" : "\u00a0↑") : "");
+function headText(m: TableModel, name: string): string {
+  if (name !== m.sortBy) return name;
+  return name + (m.desc ? "\u00a0↓" : "\u00a0↑");
+}
 
 function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): Layout {
   const level = detail(f);

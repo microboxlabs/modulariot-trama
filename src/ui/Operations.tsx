@@ -77,7 +77,7 @@ const STATEMENT: Partial<Record<OperationKind, { label: string; placeholder: str
   ODOO: { label: "Consulta de Odoo en JSON", placeholder: '{"model": "sale.order", "fields": ["name", "amount_total"], "domain": [["state", "=", "sale"]]}' },
 };
 
-function StatementEditor({ kind, value, onChange, hint }: { kind: OperationKind; value: string; onChange: (v: string) => void; hint: string }) {
+function StatementEditor({ kind, value, onChange, hint }: Readonly<{ kind: OperationKind; value: string; onChange: (v: string) => void; hint: string }>) {
   const { label, placeholder } = STATEMENT[kind] ?? STATEMENT.SQL!;
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== "Tab") return;

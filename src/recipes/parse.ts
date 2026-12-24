@@ -10,7 +10,7 @@ const texts = (v: unknown): string[] => {
 };
 const objects = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObj) : []);
 const isValue = (v: unknown): v is ParameterValue => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
-const KINDS: ParameterKind[] = ["text", "number", "date", "boolean"];
+const KINDS = new Set<ParameterKind>(["text", "number", "date", "boolean"]);
 
 /** `YYYY-MM-DD` naming a day that exists. */
 export function isDate(text: string): boolean {
@@ -35,7 +35,7 @@ function boardTitles(raw: Record<string, unknown>, manifest: Record<string, unkn
 }
 
 function parameterOf(p: Record<string, unknown>): RecipeParameter {
-  const type = KINDS.includes(p.type as ParameterKind) ? (p.type as ParameterKind) : "text";
+  const type = KINDS.has(p.type as ParameterKind) ? (p.type as ParameterKind) : "text";
   return {
     name: text(p.name),
     type,

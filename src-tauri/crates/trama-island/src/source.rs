@@ -88,7 +88,7 @@ impl Connections {
         let (body, values) = board.body();
         let limits = ExportLimits { max_rows, timeout: trama_prep::source::QUERY_TIMEOUT };
         let done = self.store.export_query(TENANT, id, &body, &values, target, limits, &Actor::agent(ACTOR, None)).await.map_err(|e| coded(e, id))?;
-        let read = Read { rows: done.rows, bytes: std::fs::metadata(target).map(|m| m.len()).unwrap_or(0) };
+        let read = Read { rows: done.rows, bytes: tokio::fs::metadata(target).await.map(|m| m.len()).unwrap_or(0) };
         self.reads.lock().unwrap_or_else(PoisonError::into_inner).insert((id.to_string(), query.text.clone()), read);
         Ok(Export { columns: done.columns.into_iter().map(|(n, k)| (n, column_type(k))).collect(), rows: done.rows, cut: done.cut })
     }
