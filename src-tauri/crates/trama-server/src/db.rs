@@ -711,6 +711,12 @@ impl Db {
         tx.commit()
     }
 
+    /// Sets `at` of the stored reading of a query whose rows did not change.
+    pub fn touch_reading(&self, share_id: &str, query_id: &str, at: &str) -> rusqlite::Result<()> {
+        self.db().execute("UPDATE share_readings SET reading = json_set(reading, '$.at', ?3) WHERE share_id = ?1 AND query_id = ?2", [share_id, query_id, at])?;
+        Ok(())
+    }
+
     fn upsert_readings(tx: &Connection, share_id: &str, rows: &[(&str, &str)]) -> rusqlite::Result<()> {
         for (query, reading) in rows {
             tx.execute(

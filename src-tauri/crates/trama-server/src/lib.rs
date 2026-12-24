@@ -157,7 +157,7 @@ impl App {
         };
         let per_minute = NonZeroU32::new(config.writes_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
         let runners = Arc::new(runners::Runners::default());
-        let hub = Hub::new(store.clone(), runners.clone(), config.grace(), tokio::runtime::Handle::current());
+        let hub = Hub::new(store.clone(), db.clone(), runners.clone(), config.grace(), tokio::runtime::Handle::current());
         let lookups = NonZeroU32::new(config.lookups_per_minute.max(1)).unwrap_or(NonZeroU32::MIN);
         let mailer = Mailer::from_config(&config)?;
         Ok(Arc::new(Self {

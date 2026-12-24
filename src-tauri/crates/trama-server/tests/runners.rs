@@ -25,7 +25,11 @@ fn queries(statements: &[&str], timeout_seconds: u64) -> Value {
 }
 
 fn reading(v: Value) -> Value {
-    json!({ "reading": { "columns": ["v"], "rows": [{ "v": v }], "at": "2026-12-24T12:00:00.000Z", "rowCount": 1, "truncated": false } })
+    read_at(v, "2026-12-24T12:00:00.000Z")
+}
+
+fn read_at(v: Value, at: &str) -> Value {
+    json!({ "reading": { "columns": ["v"], "rows": [{ "v": v }], "at": at, "rowCount": 1, "truncated": false } })
 }
 
 fn code(body: &Value) -> &str {
@@ -216,8 +220,9 @@ async fn a_runner_runs_the_queries_of_the_connections_it_declares() {
     let failed = |q: &str| (states[q]["error"]["kind"].as_str().unwrap().to_string(), states[q]["error"]["message"].as_str().unwrap().to_string());
     assert_eq!(failed("q_2"), ("credential".into(), "La base de datos rechazó la credencial.".into()));
     assert!(!states["q_2"].to_string().contains("pg_hba"), "the runner's message stays on the server");
-    assert_eq!(failed("q_3").0, "invalid");
-    assert_eq!((failed("q_4").0, failed("q_5").0), ("limit".into(), "limit".into()));
+    let on_runner = "La consulta falló en el nodo.".to_string();
+    assert_eq!(failed("q_3"), ("invalid".into(), on_runner.clone()));
+    assert_eq!((failed("q_4"), failed("q_5")), (("limit".into(), on_runner.clone()), ("limit".into(), on_runner)));
     let (status, body) = c.post("/api/runner/jobs/nada", Some(&token), reading(json!(1))).await;
     assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
     assert!(runner_list(&c, &owner).await[0]["lastSeenAt"].as_str().unwrap() > seen_at_open.as_str(), "a result updates lastSeenAt");
@@ -231,8 +236,8 @@ async fn a_runner_runs_the_queries_of_the_connections_it_declares() {
     assert_eq!(revoked, json!({ "reason": "deleted" }));
     assert!(node.next().await.is_none(), "the stream ends");
     assert_eq!(split(&c, &owner, &id).await, (all, json!([])));
-    let back = update(&mut view, "q_1", unread).await;
-    assert_eq!(back["origin"], "snapshot", "the viewer receives the desktop's state again");
+    let back = update(&mut view, "q_1", |u| u["origin"] == "snapshot").await;
+    assert_eq!(rows(&back), vec![json!({ "v": 7 })], "the viewer receives the last rows the runner read, as desktop rows");
     running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -286,9 +291,56 @@ async fn a_second_stream_replaces_the_first_and_a_closed_stream_returns_the_quer
         }
     };
     tokio::time::timeout(Duration::from_secs(10), offline).await.expect("the server notices the closed stream");
-    update(&mut view, "q_1", unread).await;
+    update(&mut view, "q_1", |u| u["origin"] == "snapshot" && rows(u) == vec![json!({ "v": 2 })]).await;
     assert_eq!(split(&c, &owner, &id).await, (json!(["q_1"]), json!([])));
     assert_eq!(runner_list(&c, &owner).await[0]["id"], runner.as_str());
+    running.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn viewers_get_the_last_rows_a_runner_read() {
+    let dir = temp("runners-rows");
+    let running = server_with(&dir, false, |c| c.sse_heartbeat_seconds = 1).await;
+    let c = Client::new(&running);
+    let owner = issuer().await.token("owner-k", Some("ownerk@example.com"), Some("org-a"));
+    let (_, token) = create(&c, &owner, "Planta este").await;
+    let mut doc = queries(&["select 1 as v"], 10);
+    doc["queries"]["q_1"]["refresh"]["everySeconds"] = 10.into();
+    let id = publish_share(&c, &owner, doc).await;
+    let events = format!("/api/view/{id}/events");
+    let mut node = stream(&c, &token).await;
+    let mut view = c.events(&events, Some(&owner)).await;
+    let (first, again) = ("2026-12-24T12:00:00.000Z", "2026-12-24T12:00:10.000Z");
+    for at in [first, again] {
+        let run = node.until("a run", |n, _| n == "run").await;
+        assert_eq!(answer(&c, &token, &run, read_at(json!(7), at)).await.0, StatusCode::NO_CONTENT);
+        update(&mut view, "q_1", |u| u["readingAt"] == at).await;
+    }
+    drop(view);
+    drop(node);
+    let offline = async {
+        while runner_list(&c, &owner).await[0]["online"] == true {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), offline).await.expect("the server notices the closed stream");
+
+    let mut late = c.events(&events, Some(&owner)).await;
+    let kept = update(&mut late, "q_1", |u| u.get("reading").is_some()).await;
+    assert_eq!((kept["origin"].as_str(), kept["readingAt"].as_str()), (Some("snapshot"), Some(again)), "the rows read again keep their new time");
+    assert_eq!(rows(&kept), vec![json!({ "v": 7 })]);
+    drop(late);
+
+    let mut node = stream(&c, &token).await;
+    let mut early = c.events(&events, Some(&owner)).await;
+    let before = update(&mut early, "q_1", |u| u.get("reading").is_some()).await;
+    assert_eq!((before["origin"].as_str(), before["readingAt"].as_str(), rows(&before)), (Some("snapshot"), Some(again), vec![json!({ "v": 7 })]), "before the runner's first run");
+    let run = node.until("a run", |n, _| n == "run").await;
+    assert_eq!(answer(&c, &token, &run, read_at(json!(8), "2026-12-24T12:01:00.000Z")).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(rows(&update(&mut early, "q_1", |u| u.get("reading").is_some()).await), vec![json!({ "v": 8 })]);
+    let stored: Value = serde_json::from_str(&running.app.db.readings(&id).unwrap()[0].1).unwrap();
+    assert_eq!((stored["at"].as_str(), &stored["rows"]), (Some("2026-12-24T12:01:00.000Z"), &json!([{ "v": 8 }])));
     running.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }

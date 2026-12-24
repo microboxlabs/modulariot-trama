@@ -180,8 +180,9 @@ impl Events {
         Self { stream: Box::pin(res.bytes_stream()), buf: String::new() }
     }
 
-    /// The next named event and its data, or None when the stream ended.
+    /// The next named event and its data, or None when the stream ended. Comment lines do not extend the wait.
     pub async fn next(&mut self) -> Option<(String, Value)> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
             if let Some(end) = self.buf.find("\n\n") {
                 let block: String = self.buf.drain(..end + 2).collect();
@@ -200,7 +201,7 @@ impl Events {
                 assert!(!data.contains(SECRET));
                 return Some((name, serde_json::from_str(&data).unwrap_or(Value::Null)));
             }
-            match tokio::time::timeout(Duration::from_secs(20), self.stream.next()).await.expect("an event within 20 s") {
+            match tokio::time::timeout_at(deadline, self.stream.next()).await.expect("an event within 30 s") {
                 Some(Ok(bytes)) => self.buf.push_str(&String::from_utf8_lossy(&bytes)),
                 _ => return None,
             }

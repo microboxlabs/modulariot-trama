@@ -2,6 +2,7 @@
 //! grace period after the last one leaves. Viewers receive its updates
 //! through a broadcast channel.
 
+use crate::db::Db;
 use crate::runners::Runners;
 use dashboard_core::{Actor, RunLimits, Store, DEFAULT_CONCURRENCY};
 use std::collections::{BTreeSet, HashMap};
@@ -82,14 +83,45 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct RoomSink {
     tx: broadcast::Sender<Event>,
     open: Arc<Mutex<bool>>,
+    db: Arc<Db>,
+    share: String,
+    /// Keys of the queries a runner runs. Their readings are also stored, as the desktop's rows are.
+    runner: BTreeSet<String>,
+    /// The reading time last stored per key.
+    stored: Mutex<HashMap<String, String>>,
+}
+
+impl RoomSink {
+    /// Stores the rows of a runner query, or only their new time when the rows did not change.
+    fn keep(&self, u: &Update) {
+        let Some(at) = u.reading.as_ref().map(|r| &r.at).or(u.reading_at.as_ref()) else { return };
+        let mut stored = lock(&self.stored);
+        if stored.get(&u.key) == Some(at) {
+            return;
+        }
+        let written = match &u.reading {
+            Some(r) => serde_json::to_string(r).map_err(|e| e.to_string()).and_then(|text| self.db.put_readings(&self.share, &[(&u.key, &text)]).map_err(|e| e.to_string())),
+            None => self.db.touch_reading(&self.share, &u.key, at).map_err(|e| e.to_string()),
+        };
+        match written {
+            Ok(()) => {
+                stored.insert(u.key.clone(), at.clone());
+            }
+            Err(e) => tracing::warn!(share = %self.share, key = %u.key, error = %e, "could not store the rows of a runner query"),
+        }
+    }
 }
 
 impl Sink for RoomSink {
     fn send(&self, update: &Update) {
         let open = lock(&self.open);
-        if *open {
-            let _ = self.tx.send(Event::Update(Box::new(update.clone())));
+        if !*open {
+            return;
         }
+        if self.runner.contains(&update.key) {
+            self.keep(update);
+        }
+        let _ = self.tx.send(Event::Update(Box::new(update.clone())));
     }
 }
 
@@ -111,6 +143,7 @@ struct Room {
 pub struct Hub {
     rooms: Mutex<HashMap<String, Room>>,
     store: Arc<Store>,
+    db: Arc<Db>,
     runners: Arc<Runners>,
     grace: Duration,
     runtime: tokio::runtime::Handle,
@@ -144,8 +177,8 @@ fn stop(share: &str, room: &mut Room) {
 }
 
 impl Hub {
-    pub fn new(store: Arc<Store>, runners: Arc<Runners>, grace: Duration, runtime: tokio::runtime::Handle) -> Arc<Self> {
-        Arc::new(Self { rooms: Mutex::default(), store, runners, grace, runtime })
+    pub fn new(store: Arc<Store>, db: Arc<Db>, runners: Arc<Runners>, grace: Duration, runtime: tokio::runtime::Handle) -> Arc<Self> {
+        Arc::new(Self { rooms: Mutex::default(), store, db, runners, grace, runtime })
     }
 
     fn rooms(&self) -> MutexGuard<'_, HashMap<String, Room>> {
@@ -155,7 +188,9 @@ impl Hub {
     fn start(&self, share: &str, plan: &LivePlan, tx: &broadcast::Sender<Event>) -> Running {
         let source = Arc::new(ShareSource { store: self.store.clone(), runners: self.runners.clone(), scope: plan.scope.clone(), connections: plan.connections.clone() });
         let open = Arc::new(Mutex::new(true));
-        let poller = Poller::new(self.runtime.clone(), source, Arc::new(RoomSink { tx: tx.clone(), open: open.clone() }), Cache::disabled(), MIN_INTERVAL_S);
+        let runner = plan.queries.iter().filter(|(_, q)| !plan.connections.contains(&q.query.connection_id)).map(|(k, _)| k.clone()).collect();
+        let sink = RoomSink { tx: tx.clone(), open: open.clone(), db: self.db.clone(), share: share.into(), runner, stored: Mutex::default() };
+        let poller = Poller::new(self.runtime.clone(), source, Arc::new(sink), Cache::disabled(), MIN_INTERVAL_S);
         let queries = plan
             .queries
             .iter()

@@ -931,9 +931,8 @@ pub fn viewer_board(doc: &Value, board: &document::Board, split: &Split) -> Valu
 
 /// What a viewer receives on joining, after a new version and after runners changed: for queries the poller
 /// runs, the stored rows while it has not read them yet and then its state; for the others, the rows the desktop sent.
-fn states(app: &App, share: &Share, board: &document::Board, v: &Version, live: &[Update]) -> ApiResult<Vec<Update>> {
+fn states(app: &App, share: &Share, board: &document::Board, split: &Split, live: &[Update]) -> ApiResult<Vec<Update>> {
     let mut stored: std::collections::BTreeMap<String, Reading> = app.db.readings(&share.id)?.into_iter().filter_map(|(id, text)| serde_json::from_str(&text).ok().map(|r| (id, r))).collect();
-    let split = app.runners.split(&share.owner_scope, board, &v.connections);
     let mut out = Vec::new();
     for id in board.queries.keys() {
         if !split.polled(id) {
@@ -1043,6 +1042,8 @@ struct Feed {
     share: String,
     who: Option<Identity>,
     viewer: crate::hub::Viewer,
+    /// Keys of the queries a runner runs, as of the last full state sent.
+    runner: BTreeSet<String>,
     pending: VecDeque<SseEvent>,
     deadline: Option<tokio::time::Instant>,
     recheck: Option<tokio::time::Interval>,
@@ -1067,23 +1068,24 @@ async fn tick(every: &mut Option<tokio::time::Interval>) {
     }
 }
 
-/// The fixed text viewers read for a failed run.
-fn viewer_message(f: &Failure) -> &'static str {
+/// The fixed text viewers read for a failed run, on the server or on a runner.
+fn viewer_message(f: &Failure, on_runner: bool) -> &'static str {
     let stage = serde_json::to_value(f.stage).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
     match (f.kind, stage.as_str()) {
         (_, "timeout") => "La consulta no terminó a tiempo.",
         (_, "dns" | "tcp" | "tls") => "El servidor no alcanza la base de datos.",
         ("credential", _) | (_, "auth" | "credential") => "La base de datos rechazó la credencial.",
+        _ if on_runner => "La consulta falló en el nodo.",
         _ => "La consulta falló en el servidor.",
     }
 }
 
 /// A failed run as viewers see it: when, the stage and a fixed text. The engine's message and detail
 /// can name tables, hosts or parts of the statement, so they stay on the server.
-pub fn viewer_update(u: &Update) -> Update {
+pub fn viewer_update(u: &Update, on_runner: bool) -> Update {
     let mut u = u.clone();
     if let Some(f) = u.error.as_mut() {
-        f.message = viewer_message(f).into();
+        f.message = viewer_message(f, on_runner).into();
         f.detail = None;
         f.position = None;
         f.engine_code = None;
@@ -1091,16 +1093,19 @@ pub fn viewer_update(u: &Update) -> Update {
     u
 }
 
-fn updates(list: Vec<Update>) -> impl Iterator<Item = SseEvent> {
-    list.into_iter().map(|u| sse("update", &viewer_update(&u)))
+fn updates<'a>(list: Vec<Update>, runner: &'a BTreeSet<String>) -> impl Iterator<Item = SseEvent> + 'a {
+    list.into_iter().map(|u| sse("update", &viewer_update(&u, runner.contains(&u.key))))
 }
 
 impl Feed {
-    /// The state of every query of the share's current version.
-    fn resync(&self) -> Vec<Update> {
-        let Some(share) = self.app.db.share(&self.share).ok().flatten() else { return Vec::new() };
-        let Ok((v, board, _)) = current(&self.app, &share) else { return Vec::new() };
-        states(&self.app, &share, &board, &v, &self.app.hub.resync(&self.share)).unwrap_or_default()
+    /// Queues the state of every query of the share's current version.
+    fn resync(&mut self) {
+        let Some(share) = self.app.db.share(&self.share).ok().flatten() else { return };
+        let Ok((v, board, _)) = current(&self.app, &share) else { return };
+        let split = self.app.runners.split(&share.owner_scope, &board, &v.connections);
+        let all = states(&self.app, &share, &board, &split, &self.app.hub.resync(&self.share)).unwrap_or_default();
+        self.runner = split.runner.into_keys().collect();
+        self.pending.extend(updates(all, &self.runner));
     }
 
     fn finish(&mut self, name: &str, data: Value) {
@@ -1161,19 +1166,15 @@ impl Feed {
                 () = expiry => self.finish("expired", json!({})),
                 () = tick(&mut self.recheck) => self.recheck_now().await,
                 got = self.viewer.rx.recv() => match got {
-                    Ok(Event::Update(u)) => return Some(sse("update", &viewer_update(&u))),
+                    Ok(Event::Update(u)) => return Some(sse("update", &viewer_update(&u, self.runner.contains(&u.key)))),
                     Ok(Event::Version(v)) => {
                         self.viewer.version = v;
                         self.pending.push_back(sse("version", &json!({ "version": v })));
-                        let all = self.resync();
-                        self.pending.extend(updates(all));
+                        self.resync();
                     }
                     Ok(Event::Recheck) => self.recheck_now().await,
                     Ok(Event::Revoked(reason)) => self.finish("revoked", json!({ "reason": reason })),
-                    Ok(Event::Resync) | Err(RecvError::Lagged(_)) => {
-                        let all = self.resync();
-                        self.pending.extend(updates(all));
-                    }
+                    Ok(Event::Resync) | Err(RecvError::Lagged(_)) => self.resync(),
                     Err(RecvError::Closed) => self.done = true,
                 },
             }
@@ -1199,7 +1200,10 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
     let deadline = who.as_ref().map(|w| tokio::time::Instant::now() + Duration::from_secs(w.seconds_left()));
     let mut pending = VecDeque::new();
     pending.push_back(sse("ready", &json!({ "id": id, "version": viewer.version, "role": role, "queries": viewer.keys })));
-    pending.extend(updates(states(&app, &share, &board, &v, &viewer.snapshot)?));
+    let split = app.runners.split(&share.owner_scope, &board, &v.connections);
+    let all = states(&app, &share, &board, &split, &viewer.snapshot)?;
+    let runner: BTreeSet<String> = split.runner.into_keys().collect();
+    pending.extend(updates(all, &runner));
     let recheck = match (app.tenancy.recheck_every(), &who) {
         (Some(every), Some(_)) => {
             let mut i = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
@@ -1210,7 +1214,7 @@ pub async fn events(State(app): S, Path(id): Path<String>, headers: HeaderMap, Q
     };
     let checked = who.as_ref().and_then(|w| app.tenancy.checked_at(w)).unwrap_or_else(std::time::Instant::now);
     let heartbeat = app.config.heartbeat();
-    let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, pending, deadline, recheck, checked, done: false };
+    let state = Feed { shutdown: app.shutdown.clone(), app, share: id, who, viewer, runner, pending, deadline, recheck, checked, done: false };
     let stream = futures_util::stream::unfold(state, |mut st| async move { st.next().await.map(|e| (Ok::<_, Infallible>(e), st)) });
     Ok(unbuffered(Sse::new(stream).keep_alive(KeepAlive::new().interval(heartbeat))))
 }
@@ -1249,7 +1253,7 @@ pub async fn lookup(State(app): S, Path(id): Path<String>, headers: HeaderMap, r
     audit(&app, &id, who.as_ref(), "lookup", Some(json!({ "node": req.node, "query": plan.query })));
     match run.await {
         Ok(r) => Ok(Json(json!({ "columns": r.columns, "row": r.rows.into_iter().next(), "at": r.at }))),
-        Err(e) => Err(ApiError::new("lookup_failed", viewer_message(&Failure::from_error(&e)))),
+        Err(e) => Err(ApiError::new("lookup_failed", viewer_message(&Failure::from_error(&e), split.runner.contains_key(&plan.query)))),
     }
 }
 
@@ -1260,4 +1264,27 @@ pub(crate) fn unbuffered(sse: impl IntoResponse) -> Response {
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
     h.insert(header::HeaderName::from_static("x-accel-buffering"), HeaderValue::from_static("no"));
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dashboard_core::{Error, ErrorKind, Stage};
+
+    fn failure(kind: ErrorKind, stage: Option<Stage>) -> Failure {
+        let mut e = Error::new(kind, "texto del motor");
+        e.stage = stage;
+        Failure::from_error(&e)
+    }
+
+    #[test]
+    fn viewers_read_whether_the_server_or_a_runner_failed() {
+        let query = failure(ErrorKind::Upstream, Some(Stage::Query));
+        assert_eq!(viewer_message(&query, false), "La consulta falló en el servidor.");
+        assert_eq!(viewer_message(&query, true), "La consulta falló en el nodo.");
+        for on_runner in [false, true] {
+            assert_eq!(viewer_message(&failure(ErrorKind::Upstream, Some(Stage::Timeout)), on_runner), "La consulta no terminó a tiempo.");
+            assert_eq!(viewer_message(&failure(ErrorKind::Credential, None), on_runner), "La base de datos rechazó la credencial.");
+        }
+    }
 }
