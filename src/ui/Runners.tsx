@@ -138,9 +138,9 @@ function RunnerRow({ runner, names, remove }: Readonly<{ runner: RunnerSummary; 
         {runner.connections.length > 0 && (
           <ul className="runner-conns" aria-label="Conexiones que atiende">
             {runner.connections.map((c) => (
-              <li key={c.id} title={typeOf(c.type).label}>
+              <li key={c.id} title={names.has(c.id) ? typeOf(c.type).label : c.id}>
                 <ServiceMark type={c.type} size={16} />
-                {names.get(c.id) ?? c.id}
+                {names.get(c.id) ?? `${typeOf(c.type).label} · no está en este computador`}
               </li>
             ))}
           </ul>

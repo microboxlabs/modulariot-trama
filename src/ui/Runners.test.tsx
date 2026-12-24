@@ -56,7 +56,9 @@ describe("Runners", () => {
   it("lists each runner with its state and the connections it serves", async () => {
     await mount([online, fresh]);
     expect(row("Bodega").textContent).toContain("Conectado");
-    expect([...row("Bodega").querySelectorAll(".runner-conns li")].map((li) => li.textContent?.trim())).toEqual(["Ventas", "c_crm"]);
+    const conns = [...row("Bodega").querySelectorAll(".runner-conns li")];
+    expect(conns.map((li) => li.textContent?.trim())).toEqual(["Ventas", "Salesforce · no está en este computador"]);
+    expect(conns[1].getAttribute("title")).toBe("c_crm");
     expect(row("Planta").textContent).toContain("Desconectado · nunca se conectó");
   });
 
