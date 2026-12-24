@@ -11,7 +11,7 @@ import {
   accessOptions, COPY_LABEL, elsewhereOf, fromInvite, initials, invitees, membersLabel, parseEmails, principalKey, problemOf, screenOf, statusLine, suggestions, whoCanOpen, type Elsewhere, type Principal, type Problem, type Screen, type Suggestion,
 } from "../../sharing/dialog";
 import { fileName, saveFile } from "../../export/save";
-import { connectionLine, firstProblem, publishLine, publishPlan, runnerNames, type Problem as PlanProblem, type PublishPlan } from "../../sharing/plan";
+import { connectionLine, firstProblem, publishedLine, publishLine, publishPlan, runnerNames, type Problem as PlanProblem, type PublishPlan } from "../../sharing/plan";
 import { boardData } from "../../sharing/snapshot";
 import { runPublish } from "../../sharing/publish";
 import type { Sharing } from "../../sharing/session";
@@ -545,9 +545,7 @@ function ShareForm(p: Readonly<ShareFormProps>) {
         <h3 id={`${titleId}-access`}>Acceso general</h3>
         <AccessPicker value={p.access} org={p.org} onChange={p.onAccess} />
       </section>
-      {plan && (!published || p.changed || blocked) && (
-        <PublishLine plan={plan} runners={p.runners} blocked={blocked} />
-      )}
+      {plan && <PublishLine plan={plan} runners={p.runners} blocked={blocked} published={!!published && !p.changed && !blocked} />}
       {p.error && <ProblemLine problem={p.error} />}
       <ShareFoot {...p} blocked={blocked} />
     </>
@@ -711,10 +709,13 @@ function AccessPicker({ value, org, onChange }: Readonly<{ value: GeneralAccess;
   );
 }
 
-function PublishLine({ plan, runners, blocked }: Readonly<{ plan: PublishPlan; runners: ReadonlyMap<string, string>; blocked: PlanProblem | null }>) {
+/** `published`: the board is published and has no changes, so the line says who updates its data. */
+function PublishLine({ plan, runners, blocked, published }: Readonly<{ plan: PublishPlan; runners: ReadonlyMap<string, string>; blocked: PlanProblem | null; published: boolean }>) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
-  const images = plan.images.length;
+  const line = published ? publishedLine(plan, runners) : publishLine(plan);
+  if (line === null) return null;
+  const images = published ? 0 : plan.images.length;
   const hasDetails = plan.connections.length > 0 || images > 0 || plan.board.length > 1;
   return (
     <div className="share-line">
@@ -722,7 +723,7 @@ function PublishLine({ plan, runners, blocked }: Readonly<{ plan: PublishPlan; r
         {blocked ? (
           <span className="share-problem" role="alert">{blocked.reason} {blocked.fix}</span>
         ) : (
-          <span className="share-muted">{publishLine(plan)}</span>
+          <span className="share-muted">{line}</span>
         )}
         {hasDetails && (
           <button type="button" className="link" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((o) => !o)}>

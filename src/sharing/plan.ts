@@ -133,6 +133,25 @@ export function publishLine(plan: Pick<PublishPlan, "connections">): string {
   return server.length ? `Se publica con ${runs} y los datos que leyó este equipo` : "Se publica con los datos que leyó este equipo";
 }
 
+/** The line of a published board without changes: who updates its data now. Null without connections. */
+export function publishedLine(plan: Pick<PublishPlan, "connections">, runners: ReadonlyMap<string, string>): string | null {
+  const nodes = new Set<string>();
+  let server = false;
+  let computer = false;
+  for (const c of plan.connections) {
+    const runner = runners.get(c.id);
+    if (c.server) server = true;
+    else if (runner) nodes.add(runner);
+    else computer = true;
+  }
+  const places = Number(server) + Number(computer) + nodes.size;
+  if (places === 0) return null;
+  if (places > 1) return "Los datos se actualizan desde varios lugares";
+  if (server) return "El servidor actualiza los datos";
+  if (computer) return "Los datos se actualizan mientras Trama está abierta en este equipo";
+  return `El nodo «${[...nodes][0]}» actualiza los datos`;
+}
+
 /** The name of the runner that runs each connection's queries, by connection id. `board` is the share's current version. */
 export function runnerNames(share: Pick<ShareDetail, "runnerQueries">, board: Pick<BoardDoc, "queries">): Map<string, string> {
   return new Map(
