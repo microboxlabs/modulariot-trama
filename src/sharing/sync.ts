@@ -1,6 +1,7 @@
 // While a shared board is open here, its queries in `desktopQueries` send the rows this computer reads to the
-// sharing server. A query edited since the publish sends nothing until the board is published again. When the
-// server leaves sent rows out, a runner took those queries over: the queries to send are read again.
+// sharing server. A query edited since the publish sends nothing until the board is published again. The queries
+// to send are read again every minute and when the server leaves sent rows out, because they change when a runner
+// connects or goes offline.
 import { queryKey, type BoardDoc, type BoardQuery } from "../board/document";
 import type { QueryState } from "../live/client";
 import { ShareError, type SharingApi } from "./api";
@@ -20,16 +21,25 @@ export interface SyncOptions {
   now?: () => number;
 }
 
-/** The queries of the share's current version whose rows this computer sends, by id. */
-export async function desktopQueries(api: Pick<SharingApi, "detail" | "publishedBoard">, shareId: string): Promise<Record<string, BoardQuery>> {
-  const [detail, board] = await Promise.all([api.detail(shareId), api.publishedBoard(shareId)]);
-  return Object.fromEntries(detail.desktopQueries.flatMap((id) => (board.queries[id] ? [[id, board.queries[id]]] : [])));
+const RELOAD_MS = 60_000;
+
+/** A reader of the queries of the share's current version whose rows this computer sends, by id. It fetches the board again only for a new version. */
+export function desktopQueries(api: Pick<SharingApi, "detail" | "publishedBoard">, shareId: string): () => Promise<Record<string, BoardQuery>> {
+  let board: { version: number; doc: BoardDoc } | undefined;
+  return async () => {
+    const detail = await api.detail(shareId);
+    if (board?.version !== detail.version) board = { version: detail.version, doc: await api.publishedBoard(shareId) };
+    const { queries } = board.doc;
+    return Object.fromEntries(detail.desktopQueries.flatMap((id) => (queries[id] ? [[id, queries[id]]] : [])));
+  };
 }
 
 export class ShareSync {
   private readonly sent = new Map<string, string>();
   private published: Record<string, BoardQuery>;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private reloadTimer: ReturnType<typeof setInterval> | undefined;
+  private reloads = 0;
   private last = -Infinity;
   private off: () => void = () => {};
   private stopped = true;
@@ -41,6 +51,7 @@ export class ShareSync {
   start() {
     this.stopped = false;
     this.off = this.o.live.subscribe(() => this.schedule());
+    this.reloadTimer = setInterval(() => this.reload(), RELOAD_MS);
     this.schedule();
   }
 
@@ -48,6 +59,7 @@ export class ShareSync {
     this.stopped = true;
     this.off();
     clearTimeout(this.timer);
+    clearInterval(this.reloadTimer);
     this.timer = undefined;
   }
 
@@ -95,11 +107,14 @@ export class ShareSync {
     }
   }
 
-  /** A failed read leaves `published` as it was; the next send that leaves rows out reads it again. */
-  private reload() {
+  /** Reads the queries to send again. Only the latest read counts; a failed read keeps the queries as they were. */
+  reload() {
+    const n = ++this.reloads;
     this.o.reload().then(
       (published) => {
+        if (n !== this.reloads) return;
         this.published = published;
+        this.schedule();
       },
       () => {},
     );
