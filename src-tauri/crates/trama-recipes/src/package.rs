@@ -6,6 +6,7 @@ use crate::validate::{EXPECTED, LEEME, MANIFEST};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::Path;
 
 const TEXT: &[&str] = &["json", "md", "sql"];
@@ -88,7 +89,7 @@ fn read_dir(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> std:
         }
         if path.is_dir() {
             read_dir(root, &path, out)?;
-        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| TEXT.contains(&e)) {
+        } else if path.extension().and_then(OsStr::to_str).is_some_and(|e| TEXT.contains(&e)) {
             let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
             out.insert(rel, std::fs::read_to_string(&path)?);
         }

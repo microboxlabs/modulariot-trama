@@ -1,6 +1,7 @@
 //! Embeds every `recetas/<id>/` folder of the repository: one `include_str!` per
 //! text file, so a changed recipe file rebuilds the crate.
 
+use std::ffi::OsStr;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +17,7 @@ fn files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
         }
         if path.is_dir() {
             files(root, &path, out);
-        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| TEXT.contains(&e)) {
+        } else if path.extension().and_then(OsStr::to_str).is_some_and(|e| TEXT.contains(&e)) {
             let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
             out.push((rel, path));
         }

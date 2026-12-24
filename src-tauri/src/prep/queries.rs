@@ -112,6 +112,8 @@ mod tests {
     use serde_json::{json, Value};
     use trama_prep::{Cancel, ColumnType, QuerySource, RecipeQuery};
 
+    const DEMO: &str = "demo-secret";
+
     fn mocks_on() -> bool {
         let on = std::env::var("TRAMA_TEST_MOCKS").as_deref() == Ok("1");
         if !on {
@@ -145,7 +147,7 @@ mod tests {
         if !mocks_on() {
             return;
         }
-        let credential = json!({ "kind": "BASIC", "username": "TRAMA_DEMO", "password": "demo-secret" });
+        let credential = json!({ "kind": "BASIC", "username": "TRAMA_DEMO", "password": DEMO });
         let text = "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,TotalNetAmount&$top=1500";
         let done = export("SAP_ODATA", "http://127.0.0.1:18082/sap/opu/odata/sap/", json!({ "sapClient": "100" }), credential, text).await;
         assert_eq!((done.rows, done.cut), (1500, false));
@@ -157,7 +159,7 @@ mod tests {
         if !mocks_on() {
             return;
         }
-        let credential = json!({ "kind": "OAUTH2_CLIENT_CREDENTIALS", "tokenUrl": "http://127.0.0.1:18081/services/oauth2/token", "clientId": "trama-demo", "clientSecret": "demo-secret" });
+        let credential = json!({ "kind": "OAUTH2_CLIENT_CREDENTIALS", "tokenUrl": "http://127.0.0.1:18081/services/oauth2/token", "clientId": "trama-demo", "clientSecret": DEMO });
         let done = export("SALESFORCE", "http://127.0.0.1:18081", json!({ "apiVersion": "62.0" }), credential, "SELECT Id, Amount, Account.Name FROM Opportunity LIMIT 2500").await;
         assert_eq!((done.rows, done.cut), (2500, false));
         let columns = [("Id", ColumnType::Text), ("Amount", ColumnType::Number), ("Account.Name", ColumnType::Text)].map(|(n, t)| (n.to_string(), t));
@@ -169,7 +171,7 @@ mod tests {
         if !mocks_on() {
             return;
         }
-        let credential = json!({ "kind": "USERNAME_PASSWORD", "username": "demo@example.com", "password": "demo-secret" });
+        let credential = json!({ "kind": "USERNAME_PASSWORD", "username": "demo@example.com", "password": DEMO });
         let text = r#"{"model": "sale.order.line", "fields": ["order_id", "price_subtotal"], "limit": 2500}"#;
         let done = export("ODOO", "http://127.0.0.1:18083", json!({ "database": "demo", "api": "json2" }), credential, text).await;
         assert_eq!((done.rows, done.cut), (2500, false));

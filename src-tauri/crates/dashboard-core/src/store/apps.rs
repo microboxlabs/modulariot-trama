@@ -27,6 +27,12 @@ pub(super) struct Caches {
     odoo_uids: Cache<i64>,
 }
 
+struct AppConnection<'a> {
+    tenant: &'a str,
+    ds: &'a DataSource,
+    cred: Option<&'a (String, CredentialInput)>,
+}
+
 fn who(kind: DataSourceKind) -> &'static str {
     match kind {
         DataSourceKind::Salesforce => "Salesforce",
@@ -137,7 +143,8 @@ impl Store {
         })
     }
 
-    async fn app_read(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, cx: &Session<'_>, op: &OperationInput, sink: &mut Sink<'_>, page_bytes: usize) -> Result<(Vec<(String, ColumnKind)>, bool)> {
+    async fn app_read(&self, app: AppConnection<'_>, cx: &Session<'_>, op: &OperationInput, sink: &mut Sink<'_>, page_bytes: usize) -> Result<(Vec<(String, ColumnKind)>, bool)> {
+        let AppConnection { tenant, ds, cred } = app;
         let statement = op.statement.as_deref().unwrap_or_default();
         match ds.kind {
             DataSourceKind::SapOdata => sap::read(cx, &self.sap_conn(tenant, ds)?, statement, sink, page_bytes).await,
@@ -150,14 +157,14 @@ impl Store {
     pub(super) async fn run_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: &OperationInput, limits: RunLimits) -> Result<QueryResult> {
         let cx = self.app_session(tenant, ds, cred, limits.timeout, false)?;
         let mut sink = Sink::run(limits);
-        self.app_read(tenant, ds, cred, &cx, op, &mut sink, limits.max_bytes.saturating_mul(RUN_PAGE_FACTOR)).await?;
+        self.app_read(AppConnection { tenant, ds, cred }, &cx, op, &mut sink, limits.max_bytes.saturating_mul(RUN_PAGE_FACTOR)).await?;
         sink.result()
     }
 
     pub(super) async fn export_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, op: &OperationInput, out: &mut Ndjson, timeout: Duration) -> Result<(Vec<(String, ColumnKind)>, bool)> {
         let cx = self.app_session(tenant, ds, cred, timeout, false)?;
         let mut sink = Sink::Export(out);
-        self.app_read(tenant, ds, cred, &cx, op, &mut sink, crate::rest::EXPORT_PAGE_BYTES).await
+        self.app_read(AppConnection { tenant, ds, cred }, &cx, op, &mut sink, crate::rest::EXPORT_PAGE_BYTES).await
     }
 
     pub(super) async fn test_app(&self, tenant: &str, ds: &DataSource, cred: Option<&(String, CredentialInput)>, draft: bool) -> ConnectionTest {
