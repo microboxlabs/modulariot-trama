@@ -7,6 +7,7 @@ pub mod findings;
 pub mod installed;
 pub mod run;
 pub mod source;
+pub mod sse;
 pub mod verify;
 
 pub use config::Config;
