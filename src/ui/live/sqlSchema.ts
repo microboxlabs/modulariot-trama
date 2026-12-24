@@ -10,9 +10,15 @@ export const isSqlDialect = (t: string | undefined): t is SqlDialectId =>
 
 const quoteOf = (d: SqlDialectId) => (d === "MYSQL" || d === "MARIADB" ? "`" : '"');
 
+function plainName(d: SqlDialectId): RegExp {
+  if (d === "MYSQL" || d === "MARIADB") return /^[a-z_][a-z_\d$]*$/i;
+  if (d === "SALESFORCE") return /^\w+$/;
+  return /^[a-z_][a-z_\d]*$/;
+}
+
 /** A completion that inserts the name quoted when the engine would fold or reject it bare. */
 function named(label: string, type: string, detail: string, d: SqlDialectId, info?: string): Completion {
-  const plain = d === "MYSQL" || d === "MARIADB" ? /^[a-z_][a-z_\d$]*$/i : d === "SALESFORCE" ? /^\w+$/ : /^[a-z_][a-z_\d]*$/;
+  const plain = plainName(d);
   const q = quoteOf(d);
   const c: Completion = plain.test(label) ? { label, type, detail } : { label, type, detail, apply: `${q}${label}${q}` };
   return info ? { ...c, info } : c;

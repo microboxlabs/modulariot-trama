@@ -72,6 +72,8 @@ const inputOf = (p: RecipeParameter): string | boolean => {
   return p.default === null ? "" : String(p.default);
 };
 
+const onlyOne = (list: ConnectionChoice[]) => (list.length === 1 ? list[0] : null);
+
 /** The connection of each role: the one kept when it still exists, a new one of the type, or the only one. */
 function chooseConnections(recipe: CatalogRecipe, list: ConnectionChoice[], kept: Record<string, string>, before: ConnectionChoice[] | null): Record<string, string> {
   const known = new Set(before?.map((c) => c.id));
@@ -79,7 +81,7 @@ function chooseConnections(recipe: CatalogRecipe, list: ConnectionChoice[], kept
     const options = candidates(s, list);
     if (options.some((c) => c.id === kept[s.role])) return [s.role, kept[s.role]];
     const added = before ? options.filter((c) => !known.has(c.id)) : [];
-    const pick = added.length === 1 ? added[0] : options.length === 1 ? options[0] : null;
+    const pick = onlyOne(added) ?? onlyOne(options);
     return [s.role, pick?.id ?? ""];
   }));
 }

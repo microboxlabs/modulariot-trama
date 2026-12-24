@@ -40,7 +40,7 @@ export function checkOps(ops: unknown[], catalog: Catalog, floor: RefreshFloor |
 async function projectTables(host: AgentHost): Promise<{ name: string; board: string }[]> {
   const published = (await host.prep?.()?.tables().catch(() => null)) ?? [];
   const open = host.current()?.get();
-  const docs = await Promise.all((await host.list()).map((b) => (b.id === open?.id ? open : host.load(b.id).catch(() => null))));
+  const docs = await Promise.all((await host.list()).map((b) => (b.id === open?.id ? Promise.resolve(open) : host.load(b.id).catch(() => null))));
   const declared = docs.flatMap((d: BoardDoc | null) => (d ? Object.values(d.nodes).filter(isTableNode).map((n) => ({ name: prepName(n), board: d.id })) : []));
   return [...published.map((t) => ({ name: t.name, board: t.board })), ...declared];
 }

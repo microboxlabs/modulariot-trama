@@ -52,14 +52,16 @@ const STATEMENT: Partial<Record<QueryKind, { label: string; placeholder: string 
   ODOO: { label: "Consulta de Odoo en JSON", placeholder: '{"model": "sale.order", "fields": ["name", "amount_total"], "domain": [["state", "=", "sale"]]}' },
 };
 
+const runOnCmdEnter = (onRun: () => void) => (e: React.KeyboardEvent) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    onRun();
+  }
+};
+
 function StatementField({ kind, draft, onDraft, onRun }: Readonly<{ kind: QueryKind; draft: Draft; onDraft: (d: Draft) => void; onRun: () => void }>) {
   const { label, placeholder } = STATEMENT[kind]!;
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      onRun();
-    }
-  };
+  const onKeyDown = runOnCmdEnter(onRun);
   return (
     <label className="qn-field">
       <span>{label}</span>
@@ -74,12 +76,7 @@ function TextField({ query, connection, draft, onDraft, onRun, failure }: Readon
     return <SqlField connection={connection} text={draft.text} onText={(text) => onDraft({ ...draft, text })} onRun={onRun} failure={failure} soql={query.kind === "SOQL"} />;
   }
   if (STATEMENT[query.kind]) return <StatementField kind={query.kind} draft={draft} onDraft={onDraft} onRun={onRun} />;
-  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      onRun();
-    }
-  };
+  const onKeyDown = runOnCmdEnter(onRun);
   return (
     <label className="qn-field">
       <span>Ruta GET{connection ? `, relativa a ${connection.target}` : ""}</span>
@@ -212,10 +209,28 @@ function scheduleText(query: BoardQuery, state: QueryState | undefined, now: num
   return parts.join(" · ");
 }
 
+function minimumText(minEvery: number, typeFloor: number, floor: { seconds: number; plan: string | null }): string {
+  return floor.plan && floor.seconds > typeFloor ? `s (mínimo ${minEvery} en tu plan ${floor.plan})` : `s (mínimo ${minEvery})`;
+}
+
 function shownReading(probe: Probe, state: QueryState | undefined): { reading: Reading; live: boolean } | null {
   const liveAt = state?.reading ? Date.parse(state.reading.at) : -Infinity;
   if (probe.reading && Date.parse(probe.reading.at) >= liveAt) return { reading: probe.reading, live: false };
   return state?.reading ? { reading: state.reading, live: true } : null;
+}
+
+function PreparationActions({ dirty, onSave }: Readonly<{ dirty: boolean; onSave: () => void }>) {
+  return (
+    <>
+      <div className="qn-actions">
+        <button className="primary small" disabled={!dirty} onClick={onSave} title="⌘↵">Guardar</button>
+      </div>
+      <p className="qn-status">
+        {dirty ? "Cambios sin guardar · " : ""}
+        Se lee al preparar los datos: conecta esta consulta a una fuente de la preparación.
+      </p>
+    </>
+  );
 }
 
 /** The open query node: connection, text, parameters, interval, actions, a few rows and the error. Editing does not run; Ejecutar does. */
@@ -229,8 +244,9 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const [limit, setLimit] = useState(String(timeoutOf(query)));
   const connections = live.connections;
   const connection = connections?.find((c) => c.id === query.connectionId);
-  const typeFloor = Math.max(MIN_REFRESH_S, connection ? (typeOf(connection.type).minRefreshSeconds ?? 0) : 0);
-  const preparationOnly = !!connection && !!typeOf(connection.type).preparationOnly;
+  const connectionType = connection ? typeOf(connection.type) : undefined;
+  const typeFloor = Math.max(MIN_REFRESH_S, connectionType?.minRefreshSeconds ?? 0);
+  const preparationOnly = !!connectionType?.preparationOnly;
   const minEvery = Math.max(typeFloor, floor.seconds);
   const committed = useRef(query);
 
@@ -349,22 +365,14 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
       </div>
       {picking && connection && <OperationPicker connectionId={connection.id} onPick={pick} />}
       {preparationOnly ? (
-        <>
-          <div className="qn-actions">
-            <button className="primary small" disabled={!dirty} onClick={run} title="⌘↵">Guardar</button>
-          </div>
-          <p className="qn-status">
-            {dirty ? "Cambios sin guardar · " : ""}
-            Se lee al preparar los datos: conecta esta consulta a una fuente de la preparación.
-          </p>
-        </>
+        <PreparationActions dirty={dirty} onSave={run} />
       ) : (
         <>
           <ParamEditor draft={draft} onDraft={editDraft} />
           <div className="qn-row qn-every">
             <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
             <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-            <span>{floor.plan && floor.seconds > typeFloor ? `s (mínimo ${minEvery} en tu plan ${floor.plan})` : `s (mínimo ${minEvery})`}</span>
+            <span>{minimumText(minEvery, typeFloor, floor)}</span>
           </div>
           <div className="qn-row qn-every">
             <label htmlFor={`qt-${nodeId}`}>Límite de tiempo</label>

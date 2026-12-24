@@ -285,23 +285,24 @@ function inkOn(color: string, alpha: number): string {
   return ink;
 }
 
+function drawText(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Extract<Shape, { kind: "text" }>, g: Geometry) {
+  ctx.font = font(10.5, 550);
+  ctx.textAlign = "center";
+  ctx.textBaseline = sh.dot === null ? "middle" : "bottom";
+  const lift = sh.dot === null ? 0 : g.radius(sh.dot) + 3;
+  if (sh.on) {
+    ctx.fillStyle = inkOn(sh.on.tone ? sideColor(SIDE[sh.on.tone]) : colorOf(m, null), sh.on.fill);
+    ctx.fillText(sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
+  } else {
+    ctx.fillStyle = THEME.muted;
+    haloText(ctx, sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
+  }
+  ctx.textAlign = "left";
+}
+
 function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow | Poly>, g: Geometry, f: Frame) {
   if (sh.kind === "rule") return drawRule(ctx, sh, g, f);
-  if (sh.kind === "text") {
-    ctx.font = font(10.5, 550);
-    ctx.textAlign = "center";
-    ctx.textBaseline = sh.dot === null ? "middle" : "bottom";
-    const lift = sh.dot === null ? 0 : g.radius(sh.dot) + 3;
-    if (sh.on) {
-      ctx.fillStyle = inkOn(sh.on.tone ? sideColor(SIDE[sh.on.tone]) : colorOf(m, null), sh.on.fill);
-      ctx.fillText(sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
-    } else {
-      ctx.fillStyle = THEME.muted;
-      haloText(ctx, sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
-    }
-    ctx.textAlign = "left";
-    return;
-  }
+  if (sh.kind === "text") return drawText(ctx, m, sh, g);
   const color = colorOf(m, sh.color);
   ctx.strokeStyle = color;
   ctx.lineJoin = "round";

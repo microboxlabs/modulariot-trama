@@ -6,6 +6,7 @@ import { installedValue, parseCatalog, parseExpansion, parseInstalled } from "./
 import type { CatalogRecipe, RecipeBackend } from "./types";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A command failure as a coded error: `{code, message}` as an object or as JSON text, or plain text. */
 export function commandError(cmd: string, e: unknown): RecipeError {
@@ -17,8 +18,8 @@ export function commandError(cmd: string, e: unknown): RecipeError {
       v = e;
     }
   }
-  if (isObj(v) && typeof v.code === "string") return new RecipeError(v.code, String(v.message ?? v.code));
-  const text = typeof v === "string" ? v : e instanceof Error ? e.message : String(e);
+  if (isObj(v) && typeof v.code === "string") return new RecipeError(v.code, typeof v.message === "string" ? v.message : v.code);
+  const text = typeof v === "string" ? v : messageOf(e);
   if (/not found|unknown command/i.test(text) && text.includes(cmd)) {
     return new RecipeError("unavailable", `This Trama build has no ${cmd} command yet.`);
   }
