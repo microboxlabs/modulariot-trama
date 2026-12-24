@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trama_island::{log_path, verify, Config, Island, Report};
+use tokio::sync::watch;
+use trama_island::{log_path, query_log_path, verify, Config, Exit, Island, Report, Runner};
 
 const USAGE: &str = "Uso:
   trama-island run --config <isla.toml> [--once | --every 15m]
-  trama-island verify --config <isla.toml>";
+  trama-island verify --config <isla.toml>
+  trama-island serve --config <nodo.toml>";
 
 const MIN_EVERY: Duration = Duration::from_secs(10);
 
@@ -15,6 +15,7 @@ const MIN_EVERY: Duration = Duration::from_secs(10);
 enum Command {
     Run { config: PathBuf, every: Option<Duration> },
     Verify { config: PathBuf },
+    Serve { config: PathBuf },
 }
 
 /// `90s`, `15m`, `1h`.
@@ -56,6 +57,8 @@ fn parse(args: &[String]) -> Result<Command, String> {
         "run" => Ok(Command::Run { config, every }),
         "verify" if once || every.is_some() => Err("verify ejecuta una vez; no lleva --once ni --every".into()),
         "verify" => Ok(Command::Verify { config }),
+        "serve" if once || every.is_some() => Err("serve no lleva --once ni --every".into()),
+        "serve" => Ok(Command::Serve { config }),
         other => Err(format!("Comando desconocido: {other}")),
     }
 }
@@ -90,10 +93,9 @@ fn island(path: &Path) -> Result<Island, String> {
     Island::new(config, &|name| std::env::var(name).ok())
 }
 
-/// The first Ctrl-C or SIGTERM stops after the current run; a second Ctrl-C exits.
-fn stop_signal() -> Arc<AtomicBool> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = stop.clone();
+/// True after the first Ctrl-C or SIGTERM, which prints `notice`; a second Ctrl-C exits.
+fn stop_signal(notice: &'static str) -> watch::Receiver<bool> {
+    let (stop, stopped) = watch::channel(false);
     tokio::spawn(async move {
         #[cfg(unix)]
         {
@@ -105,12 +107,12 @@ fn stop_signal() -> Arc<AtomicBool> {
         }
         #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
-        flag.store(true, Ordering::SeqCst);
-        eprintln!("La isla se detiene al terminar la ejecución en curso. Ctrl-C otra vez para salir ya.");
+        stop.send_replace(true);
+        eprintln!("{notice}");
         let _ = tokio::signal::ctrl_c().await;
         std::process::exit(130);
     });
-    stop
+    stopped
 }
 
 async fn run(config: PathBuf, every: Option<Duration>) -> ExitCode {
@@ -127,17 +129,15 @@ async fn run(config: PathBuf, every: Option<Duration>) -> ExitCode {
         println!("{}", summary(&r));
         return if r.status == "ok" { ExitCode::SUCCESS } else { ExitCode::from(1) };
     };
-    let stop = stop_signal();
+    let mut stop = stop_signal("La isla se detiene al terminar la ejecución en curso. Ctrl-C otra vez para salir ya.");
     loop {
         let started = Instant::now();
         println!("{}", summary(&island.run().await));
         let wait = every.saturating_sub(started.elapsed());
-        let until = Instant::now() + wait;
-        while Instant::now() < until && !stop.load(Ordering::SeqCst) {
-            tokio::time::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_millis(500))).await;
-        }
-        if stop.load(Ordering::SeqCst) {
-            return ExitCode::SUCCESS;
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|s| *s) => return ExitCode::SUCCESS,
+            _ = tokio::time::sleep(wait) => {}
         }
     }
 }
@@ -163,12 +163,36 @@ async fn verify(config: PathBuf) -> ExitCode {
     }
 }
 
+async fn serve(path: PathBuf) -> ExitCode {
+    let started = Config::load(&path).and_then(|config| {
+        let log = query_log_path(&config.project);
+        Runner::new(config, &|name| std::env::var(name).ok()).map(|runner| (runner, log))
+    });
+    let (runner, log) = match started {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    eprintln!("Registro de consultas: {}", log.display());
+    let stop = stop_signal("El nodo deja de recibir consultas y espera las que están en curso, hasta 30 s. Ctrl-C otra vez para salir ya.");
+    match runner.serve(stop).await {
+        Exit::Stopped => ExitCode::SUCCESS,
+        Exit::Refused(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse(&args) {
         Ok(Command::Run { config, every }) => run(config, every).await,
         Ok(Command::Verify { config }) => verify(config).await,
+        Ok(Command::Serve { config }) => serve(config).await,
         Err(e) => {
             eprintln!("{e}\n\n{USAGE}");
             ExitCode::from(2)
@@ -190,6 +214,8 @@ mod tests {
         assert_eq!(parse(&args("run --config isla.toml --once")), Ok(Command::Run { config: "isla.toml".into(), every: None }));
         assert_eq!(parse(&args("run --every 15m --config a.toml")), Ok(Command::Run { config: "a.toml".into(), every: Some(Duration::from_secs(900)) }));
         assert_eq!(parse(&args("verify --config a.toml")), Ok(Command::Verify { config: "a.toml".into() }));
+        assert_eq!(parse(&args("serve --config nodo.toml")), Ok(Command::Serve { config: "nodo.toml".into() }));
+        assert!(parse(&args("serve --config nodo.toml --every 1h")).is_err());
         assert_eq!(duration("1h"), Ok(Duration::from_secs(3600)));
         assert_eq!(duration("45s"), Ok(Duration::from_secs(45)));
         assert!(duration("5s").is_err());
