@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { emptyQuery } from "../../board/query";
 import { simulatedServer } from "../../dashboard/simulated";
-import { compatible, operationsOf } from "./catalog";
+import { emptyBoard } from "../../board/document";
+import { BoardStore } from "../../board/store";
+import { choicesFor, compatible, kindOfConnection, operationsOf } from "./catalog";
+import { pointQueries } from "./ConnectionPicker";
 import { differs, draftOf, partsOf } from "./draft";
 import { metaLine } from "../../board/querynode";
 import { namespaceOf, offsetOfPosition } from "./sqlSchema";
@@ -24,6 +27,29 @@ describe("stored operations for a query node", () => {
     const bq = { ...list[0], type: "BIGQUERY" as const };
     expect(compatible([bq], "SQL")).toEqual([bq]);
     expect(compatible(list, "HTTP_GET").map((c) => c.type)).toEqual(expect.arrayContaining(["POSTGREST"]));
+  });
+});
+
+describe("the connection of a query node", () => {
+  it("offers every connection that runs queries while the query is blank", async () => {
+    const list = await simulatedServer({ fixtures: true }).listConnections();
+    const blank = emptyQuery("sim-sensores", "SQL");
+    expect(choicesFor(list, blank).map((c) => c.type)).toEqual(expect.arrayContaining(["POSTGRESQL", "POSTGREST"]));
+    expect(choicesFor(list, { ...blank, statement: "select 1" }).every((c) => kindOfConnection(c) === "SQL")).toBe(true);
+  });
+
+  it("turns a blank query into a blank query of the new connection's kind, and leaves one with text alone", async () => {
+    const [pg] = (await simulatedServer({ fixtures: true }).listConnections()).filter((c) => c.type === "POSTGRESQL");
+    const sf = { ...pg, id: "sf", type: "SALESFORCE" as const };
+    const store = new BoardStore(emptyBoard());
+    store.edit((d) => {
+      d.queries.q = { ...emptyQuery(pg.id, "SQL"), title: "Ventas" };
+      d.queries.r = { ...emptyQuery(pg.id, "SQL"), statement: "select 1" };
+    });
+    pointQueries(store, "q", "sf", false, [pg, sf]);
+    expect(store.get().queries.q).toMatchObject({ connectionId: "sf", kind: "SOQL", statement: "", title: "Ventas", refresh: { everySeconds: 60 } });
+    pointQueries(store, "r", "sf", false, [pg, sf]);
+    expect(store.get().queries.r).toMatchObject({ connectionId: pg.id, kind: "SQL", statement: "select 1" });
   });
 });
 

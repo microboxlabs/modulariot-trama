@@ -1,27 +1,40 @@
 import type { BoardQuery } from "../../board/document";
+import { emptyQuery } from "../../board/query";
 import type { BoardStore } from "../../board/store";
+import { typeOf } from "../../connections/registry";
 import type { Connection } from "../../dashboard/server";
 import type { LiveClient } from "../../live/client";
-import { rememberConnection } from "./catalog";
+import { isBlank, kindOfConnection, rememberConnection } from "./catalog";
 
 interface Props {
   store: BoardStore;
   live: LiveClient;
   queryId: string;
   query: BoardQuery;
-  /** Connections of the query's kind. */
+  /** Connections the query can move to (`choicesFor`). */
   options: Connection[];
   compact?: boolean;
 }
 
 const ALL = "all:";
 
-/** Points one query, or every query that named the same missing connection, at `to`, as one step. */
+/**
+ * Points one query, or every query of the same kind that named the same missing connection, at `to`, as one step.
+ * A blank query moved to a connection of another kind becomes a blank query of that kind.
+ */
 export function pointQueries(store: BoardStore, queryId: string, to: string, everyone: boolean, known: readonly Connection[] | null) {
   const from = store.get().queries[queryId]?.connectionId;
+  const target = known?.find((c) => c.id === to);
+  const kind = target ? kindOfConnection(target) : undefined;
+  const floor = target ? (typeOf(target.type).minRefreshSeconds ?? 0) : 0;
   store.edit((d) => {
     for (const [id, q] of Object.entries(d.queries)) {
-      if (id === queryId || (everyone && q.connectionId === from)) q.connectionId = to;
+      if (kind && kind !== q.kind) {
+        if (id === queryId && isBlank(q)) {
+          const refresh = { ...q.refresh, everySeconds: Math.max(q.refresh.everySeconds, floor) };
+          d.queries[id] = { ...emptyQuery(to, kind), refresh, ...(q.title ? { title: q.title } : {}), ...(q.paused ? { paused: true } : {}) };
+        }
+      } else if (id === queryId || (everyone && q.connectionId === from)) q.connectionId = to;
     }
   });
   rememberConnection(to, known);
@@ -59,7 +72,7 @@ export function ConnectionPicker({ store, live, queryId, query, options, compact
             {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </optgroup>
           <optgroup label={`Esta y ${others} ${others === 1 ? "consulta más" : "consultas más"} con la misma conexión`}>
-            {options.map((c) => <option key={c.id} value={ALL + c.id}>{c.name}</option>)}
+            {options.filter((c) => kindOfConnection(c) === query.kind).map((c) => <option key={c.id} value={ALL + c.id}>{c.name}</option>)}
           </optgroup>
         </>
       ) : (

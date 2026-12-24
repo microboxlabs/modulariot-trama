@@ -9,7 +9,7 @@ import { errorText, runText, shownStatus, STATUS_LABEL, toFailure, type LiveClie
 import { ago, cellText, profile, type Reading } from "../../live/data";
 import { ServiceMark, StatusIcon } from "../connections/marks";
 import { typeOf } from "../../connections/registry";
-import { compatible, operationsOf } from "./catalog";
+import { choicesFor, operationsOf } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
 import { RefreshFloor } from "../planContext";
 import { SqlField } from "./SqlField";
@@ -330,7 +330,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const shown = shownReading(probe, state);
   const failure = probe.error ?? (probe.reading ? undefined : state?.error);
   const failedText = probe.error ? (probe.text ?? "") : (query.statement ?? "");
-  const options = compatible(connections, query.kind);
+  const options = choicesFor(connections, query);
 
   return (
     <div className="qn-body" data-scroll="">
