@@ -179,6 +179,8 @@ function NewRunner({ api, onCreated, onCancel }: Readonly<{ api: RunnersProps["a
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  useEffect(() => nameField.current?.focus(), []);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -193,8 +195,8 @@ function NewRunner({ api, onCreated, onCancel }: Readonly<{ api: RunnersProps["a
   return (
     <form className="runner-panel" aria-label="Agregar nodo" onSubmit={submit}>
       <label className="runner-label">
-        Nombre del nodo
-        <input className="dialog-input" value={name} maxLength={80} placeholder="Servidor de la bodega" autoFocus onChange={(e) => setName(e.target.value)} />
+        <span>Nombre del nodo</span>
+        <input ref={nameField} className="dialog-input" value={name} maxLength={80} placeholder="Servidor de la bodega" onChange={(e) => setName(e.target.value)} />
       </label>
       {error && (
         <p className="ai-error" role="alert">

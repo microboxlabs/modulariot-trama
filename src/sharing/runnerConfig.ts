@@ -39,7 +39,8 @@ function block(c: Connection, taken: Set<string>): string[] {
   const fields = Object.entries(c.credential.fields ?? {}).filter(([k]) => plain.has(k));
   const secrets = kind.fields.filter((f) => f.secret);
   const required = secrets.filter((f) => !f.optional).map((f) => ({ f, env: envName(c.name, f.key, taken) }));
-  out.push(`credential = ${inline([["kind", c.credential.kind], ...fields, ...required.map(({ f, env }): [string, string] => [`${f.key}_env`, env])])}`);
+  const envFields = required.map(({ f, env }): [string, string] => [f.key + "_env", env]);
+  out.push(`credential = ${inline([["kind", c.credential.kind], ...fields, ...envFields])}`);
   for (const { f, env } of required) out.push(`# ${f.label}: va en la variable de entorno ${env}.`);
   for (const f of secrets.filter((f) => f.optional)) {
     out.push(`# ${f.label} (opcional): agrega ${f.key}_env = "VARIABLE" a credential y guarda el valor en esa variable de entorno.`);
@@ -49,30 +50,28 @@ function block(c: Connection, taken: Set<string>): string[] {
 
 /** VENTAS_PASSWORD for the password of «Ventas»; a number is added when the name is taken in the file. */
 function envName(name: string, key: string, taken: Set<string>): string {
-  const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "CONEXION";
-  const stem = `${/^\d/.test(base) ? `C_${base}` : base}_${key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()}`;
+  const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean).join("_") || "CONEXION";
+  const head = /^\d/.test(base) ? "C_" + base : base;
+  const stem = `${head}_${key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()}`;
   let env = stem;
-  for (let n = 2; taken.has(env); n++) env = `${stem}_${n}`;
+  let n = 1;
+  while (taken.has(env)) {
+    n += 1;
+    env = `${stem}_${n}`;
+  }
   taken.add(env);
   return env;
 }
 
 /** Keys come from the registry tables, so they are bare keys. */
 function inline(entries: [string, string | number][]): string {
-  return `{ ${entries.map(([k, v]) => `${k} = ${typeof v === "number" && Number.isFinite(v) ? String(v) : tomlString(String(v))}`).join(", ")} }`;
+  const pairs = entries.map(([k, v]) => `${k} = ${typeof v === "number" && Number.isFinite(v) ? String(v) : tomlString(String(v))}`);
+  return "{ " + pairs.join(", ") + " }";
 }
 
-const ESCAPES: Record<string, string> = { '"': '\\"', "\\": "\\\\", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r" };
-
+/** A TOML basic string: JSON's escapes are valid TOML escapes, and TOML also needs DEL escaped. */
 function tomlString(s: string): string {
-  let out = "";
-  for (const ch of s) {
-    const code = ch.codePointAt(0)!;
-    if (ESCAPES[ch]) out += ESCAPES[ch];
-    else if (code < 0x20 || code === 0x7f) out += `\\u${code.toString(16).padStart(4, "0")}`;
-    else out += ch;
-  }
-  return `"${out}"`;
+  return JSON.stringify(s).replaceAll("\u007f", String.raw`\u007f`);
 }
 
 /** TOML comments end at a newline and take no other control character. */
