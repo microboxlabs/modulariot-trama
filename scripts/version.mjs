@@ -13,6 +13,7 @@ export const TAG_PREFIX = "v";
 const crates = [
   { manifest: "src-tauri/Cargo.toml", name: "trama" },
   { manifest: "src-tauri/crates/dashboard-core/Cargo.toml", name: "dashboard-core" },
+  { manifest: "src-tauri/crates/trama-island/Cargo.toml", name: "trama-island" },
 ];
 
 const read = (root, path) => readFileSync(join(root, path), "utf8");

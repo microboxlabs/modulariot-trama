@@ -445,7 +445,7 @@ export function islandsApi(client: PlatformClient, slug: string): IslandsApi {
   };
 }
 
-export const ISLAND_IMAGE = "ghcr.io/microboxlabs/trama-island:0.1.0";
+export const ISLAND_IMAGE = `ghcr.io/microboxlabs/trama-island:${__APP_VERSION__}`;
 
 /** A shell word as is when it holds only safe characters, else in single quotes. */
 const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", String.raw`'\''`)}'`);
