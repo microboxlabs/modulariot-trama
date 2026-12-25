@@ -112,6 +112,15 @@ pub struct Config {
     #[arg(long, env = "TRAMA_OIDC_VIEWER_SCOPE", default_value = "openid profile email")]
     pub viewer_scope: String,
 
+    /// Sign-in providers the web viewer offers, one button each: `Label:connection` pairs, comma separated.
+    /// Without them the viewer sends the person to the issuer's own sign-in page.
+    #[arg(long, env = "TRAMA_OIDC_VIEWER_CONNECTIONS", value_delimiter = ',')]
+    pub viewer_connections: Vec<String>,
+
+    /// The web viewer also offers sign-in with a code sent by e-mail (connection `email`).
+    #[arg(long, env = "TRAMA_OIDC_VIEWER_PASSWORDLESS", default_value_t = false)]
+    pub viewer_passwordless: bool,
+
     #[arg(long, env = "TRAMA_OIDC_LEEWAY_SECONDS", default_value_t = 60)]
     pub leeway_seconds: u64,
 

@@ -33,8 +33,10 @@ describe("viewer gate", () => {
     const url = authorizationUrl(as, oidc.login, "https://visor.example.com/auth/callback", { challenge: "CH", state: "ST", nonce: "NO", silent: false });
     expect(Object.fromEntries(url.searchParams)).toEqual({
       client_id: "visor", redirect_uri: "https://visor.example.com/auth/callback", response_type: "code", scope: "openid profile email",
-      code_challenge: "CH", code_challenge_method: "S256", state: "ST", nonce: "NO",
+      code_challenge: "CH", code_challenge_method: "S256", state: "ST", nonce: "NO", ui_locales: "es",
     });
+    const chosen = authorizationUrl(as, oidc.login, "https://visor.example.com/auth/callback", { challenge: "CH", state: "ST", nonce: "NO", silent: false, connection: "google-oauth2" });
+    expect(chosen.searchParams.get("connection")).toBe("google-oauth2");
     expect(authorizationUrl(as, oidc.login, "https://visor.example.com/auth/callback", { challenge: "CH", state: "ST", nonce: "NO", silent: true }).searchParams.get("prompt")).toBe("none");
   });
 

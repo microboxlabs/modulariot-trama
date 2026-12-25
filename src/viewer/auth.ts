@@ -7,9 +7,13 @@ const lib = () => import("oauth4webapi");
 
 export const CALLBACK_PATH = "/auth/callback";
 export const SIGNED_OUT_PATH = "/auth/signed-out";
+/** The issuer's connection for a code sent by e-mail; its page asks for the address and the code. */
+export const EMAIL_CONNECTION = "email";
 const PENDING = "trama-viewer:pending";
 const SIGNED_OUT = "trama-viewer:signed-out";
 const SILENT_AT = "trama-viewer:silent-at";
+const NOTICE = "trama-viewer:notice";
+export const SIGN_IN_NOT_DONE = "No se completó el inicio de sesión. Intenta de nuevo o elige otra opción.";
 const MARGIN_MS = 5000;
 /** Answers of a `prompt=none` request that mean the person has to sign in themselves. */
 const NEEDS_INTERACTION = new Set(["login_required", "interaction_required", "consent_required", "account_selection_required"]);
@@ -70,6 +74,13 @@ export function silentAllowed(now = Date.now()): boolean {
   return Number.isNaN(elapsed) || elapsed >= 60_000;
 }
 
+/** The notice of a sign-in that came back without a session, once. */
+export function takeNotice(): string | null {
+  const notice = read(NOTICE);
+  write(NOTICE, null);
+  return notice;
+}
+
 /** The share to go back to after signing out. */
 export const signedOutReturn = (): string | null => {
   const back = read(SIGNED_OUT);
@@ -83,7 +94,7 @@ async function server(login: LoginConfig): Promise<oauth.AuthorizationServer> {
 }
 
 /** The authorization request URL: code flow, S256 challenge, state, nonce; `prompt=none` when silent. */
-export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorization_endpoint">, login: LoginConfig, redirectUri: string, p: { challenge: string; state: string; nonce: string; silent: boolean }): URL {
+export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorization_endpoint">, login: LoginConfig, redirectUri: string, p: { challenge: string; state: string; nonce: string; silent: boolean; connection?: string }): URL {
   if (!as.authorization_endpoint) throw new Error("El proveedor de identidad no publica su dirección de inicio de sesión.");
   const url = new URL(as.authorization_endpoint);
   url.searchParams.set("client_id", login.clientId);
@@ -94,17 +105,19 @@ export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorizat
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("state", p.state);
   url.searchParams.set("nonce", p.nonce);
+  url.searchParams.set("ui_locales", "es");
+  if (p.connection) url.searchParams.set("connection", p.connection);
   if (p.silent) url.searchParams.set("prompt", "none");
   return url;
 }
 
-export async function beginLogin(login: LoginConfig, returnTo: string, { silent = false } = {}) {
+export async function beginLogin(login: LoginConfig, returnTo: string, { silent = false, connection }: { silent?: boolean; connection?: string } = {}) {
   const oauth = await lib();
   const as = await server(login);
   const verifier = oauth.generateRandomCodeVerifier();
   const state = oauth.generateRandomState();
   const nonce = oauth.generateRandomNonce();
-  const url = authorizationUrl(as, login, location.origin + CALLBACK_PATH, { challenge: await oauth.calculatePKCECodeChallenge(verifier), state, nonce, silent });
+  const url = authorizationUrl(as, login, location.origin + CALLBACK_PATH, { challenge: await oauth.calculatePKCECodeChallenge(verifier), state, nonce, silent, connection });
   write(PENDING, JSON.stringify({ verifier, state, nonce, returnTo, silent } satisfies Pending));
   if (silent) write(SILENT_AT, String(Date.now()));
   else write(SIGNED_OUT, null);
@@ -121,7 +134,8 @@ export async function idTokenSession(as: oauth.AuthorizationServer, client: oaut
 }
 
 /** Finishes the redirect back from the issuer and returns the path to go back to. A silent try the
- * person must answer themselves ends without a session. */
+ * person must answer themselves ends without a session; so does an interactive try the person cancels
+ * or the provider refuses, which leaves a notice for the sign-in buttons. */
 export async function completeLogin(login: LoginConfig): Promise<string> {
   const raw = read(PENDING);
   write(PENDING, null);
@@ -135,8 +149,12 @@ export async function completeLogin(login: LoginConfig): Promise<string> {
   try {
     params = oauth.validateAuthResponse(as, client, new URL(location.href), pending.state);
   } catch (e) {
-    if (pending.silent && e instanceof oauth.AuthorizationResponseError && NEEDS_INTERACTION.has(e.error)) return returnTo;
-    throw e;
+    if (!(e instanceof oauth.AuthorizationResponseError)) throw e;
+    if (pending.silent && NEEDS_INTERACTION.has(e.error)) return returnTo;
+    if (pending.silent) throw e;
+    write(SILENT_AT, String(Date.now()));
+    write(NOTICE, SIGN_IN_NOT_DONE);
+    return returnTo;
   }
   const response = await oauth.authorizationCodeGrantRequest(as, client, oauth.None(), params, location.origin + CALLBACK_PATH, pending.verifier);
   const s = await idTokenSession(as, client, response, pending.nonce);

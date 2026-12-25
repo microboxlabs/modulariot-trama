@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readAppearance, resolve, setAppearance } from "../theme";
 import { sharingApi } from "../sharing/api";
-import type { Info } from "../sharing/contract";
+import type { Info, LoginConfig } from "../sharing/contract";
 import { SharedView } from "../ui/sharing/SharedView";
 import { TramaMark } from "../ui/Logo";
-import { beginLogin, CALLBACK_PATH, completeLogin, hasSession, keepToken, SIGNED_OUT_PATH, signedOutReturn, signOut, silentAllowed, viewerToken } from "./auth";
+import { Legal } from "../ui/Legal";
+import { MailLogo, ProviderLogo } from "../ui/ProviderLogo";
+import { beginLogin, CALLBACK_PATH, EMAIL_CONNECTION, takeNotice, completeLogin, hasSession, keepToken, SIGNED_OUT_PATH, signedOutReturn, signOut, silentAllowed, viewerToken } from "./auth";
 import { shareIdOf, signInStep, type Gate } from "./gate";
 
 const ContrastIcon = () => (
@@ -55,9 +57,39 @@ function useFocusOnMount<T extends HTMLElement>() {
   return ref;
 }
 
-function OidcSignInButton({ onClick }: Readonly<{ onClick: () => void }>) {
+/** One sign-in at a time: a second click while the first redirect is being prepared does nothing. */
+export function OidcSignIn({ login, begin }: Readonly<{ login: LoginConfig; begin: (connection?: string) => Promise<void> }>) {
   const ref = useFocusOnMount<HTMLButtonElement>();
-  return <button ref={ref} className="signin" onClick={onClick}>Iniciar sesión</button>;
+  const [busy, setBusy] = useState(false);
+  const [notice] = useState(takeNotice);
+  const start = (connection?: string) => {
+    if (busy) return;
+    setBusy(true);
+    begin(connection).catch(() => setBusy(false));
+  };
+  const providers = login.connections ?? [];
+  const note = notice && <output className="dialog-description signin-notice">{notice}</output>;
+  if (providers.length === 0 && !login.passwordless) return <>{note}<button ref={ref} className="signin" disabled={busy} onClick={() => start()}>Iniciar sesión</button><Legal /></>;
+  return (
+    <>
+      {note}
+      <div className="signin-providers">
+        {providers.map((c, i) => (
+          <button key={c.connection} ref={i === 0 ? ref : undefined} type="button" className="secondary signin-provider" disabled={busy} onClick={() => start(c.connection)}>
+            <ProviderLogo label={c.label} connection={c.connection} />
+            <span>Continuar con {c.label}</span>
+          </button>
+        ))}
+        {login.passwordless && (
+          <button ref={providers.length === 0 ? ref : undefined} type="button" className="secondary signin-provider" disabled={busy} onClick={() => start(EMAIL_CONNECTION)}>
+            <MailLogo />
+            <span>Continuar con correo</span>
+          </button>
+        )}
+      </div>
+      <Legal />
+    </>
+  );
 }
 
 function GateMessage({ error, path, back }: Readonly<{ error: string | null; path: string; back: string | null }>) {
@@ -119,9 +151,10 @@ export function ViewerApp() {
       <>
         <h1>{lead}</h1>
         <p className="shared-muted">Inicia sesión con tu cuenta de ModularIoT para verla.</p>
-        <OidcSignInButton onClick={() => {
-          beginLogin(info.login!, path).catch(fail);
-        }} />
+        <OidcSignIn login={info.login} begin={(connection) => beginLogin(info.login!, path, { connection }).catch((e: unknown) => {
+          fail(e);
+          throw e;
+        })} />
       </>
     );
     return (

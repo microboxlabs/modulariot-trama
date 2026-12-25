@@ -2,8 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { OTPInput, REGEXP_ONLY_DIGITS } from "input-otp";
 import { looksLikeEmail } from "../auth/auth0";
 import type { Auth } from "../auth/useAuth";
-import { BRAND } from "../brand";
-import { openExternal } from "./external";
+import { Legal } from "./Legal";
 import { TramaMark } from "./Logo";
 import { ProviderLogo } from "./ProviderLogo";
 
@@ -26,16 +25,6 @@ export function AccessFrame({ label, children }: Readonly<{ label: string; child
       </main>
     </div>
   );
-}
-
-function Legal() {
-  const link = (path: string, text: string) => (
-    <a href={`${BRAND.site}/${path}`} onClick={(e) => {
-      e.preventDefault();
-      openExternal(e.currentTarget.href);
-    }}>{text}</a>
-  );
-  return <p className="access-legal">Al continuar aceptas los {link("terms", "Términos")} y la {link("privacy", "Política de privacidad")}.</p>;
 }
 
 /** A full window with no close button: without a session there is no app behind it. */
