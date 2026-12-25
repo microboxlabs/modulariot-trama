@@ -23,11 +23,11 @@ afterEach(() => {
   host.remove();
 });
 
-function mount() {
+function mount(federated: AccessAuth["federated"] = async () => {}) {
   const sendCode = vi.fn(async () => {});
   const withCode = vi.fn(async () => {});
   const noop = async () => {};
-  const auth = { state: { status: "signedOut" }, form, federated: noop, sendCode, withCode, signIn: noop, cancel: () => {}, confirmEmail: noop, signOut: noop } as AccessAuth;
+  const auth = { state: { status: "signedOut" }, form, federated, sendCode, withCode, signIn: noop, cancel: () => {}, confirmEmail: noop, signOut: noop } as AccessAuth;
   act(() => root.render(<SignInScreen auth={auth} />));
   return { sendCode, withCode };
 }
@@ -88,5 +88,18 @@ describe("sign-in with a code by e-mail", () => {
     const input = host.querySelector<HTMLInputElement>('input[name="code"]')!;
     await act(async () => type(input, "123456"));
     expect(withCode).toHaveBeenCalledWith(EMAIL, "123456");
+  });
+});
+
+describe("sign-in with a provider", () => {
+  it("locks the screen until the provider's sign-in settles and shows its failure", async () => {
+    let fail = (_: Error) => {};
+    mount(() => new Promise<void>((_, no) => (fail = no)));
+    act(() => button("Continuar con Google").click());
+    expect(button("Continuar con Google").disabled).toBe(true);
+    expect(emailInput()!.disabled).toBe(true);
+    await act(async () => fail(new Error("No se pudo conectar.")));
+    expect(button("Continuar con Google").disabled).toBe(false);
+    expect(host.querySelector(".signin-error")?.textContent).toBe("No se pudo conectar.");
   });
 });

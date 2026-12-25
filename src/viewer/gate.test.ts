@@ -46,6 +46,7 @@ describe("viewer gate", () => {
     expect(signInStep(expired, true)).toBe("silent");
     expect(signInStep(expired, false)).toBe("prompt");
     expect(signInStep({ kind: "signIn", method: "dev", expired: true }, true)).toBe("prompt");
+    expect(signInStep({ kind: "signIn", method: "oidc" }, true, true)).toBe("prompt");
   });
 
   it("signs out at the issuer when it publishes an end-session endpoint", () => {

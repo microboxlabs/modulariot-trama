@@ -117,7 +117,7 @@ pub struct Config {
     #[arg(long, env = "TRAMA_OIDC_VIEWER_CONNECTIONS", value_delimiter = ',')]
     pub viewer_connections: Vec<String>,
 
-    /// The web viewer also offers sign-in with a code sent by e-mail (connection `email`).
+    /// The web viewer also offers sign-in with a code sent by e-mail (connection `email`, Authentication API).
     #[arg(long, env = "TRAMA_OIDC_VIEWER_PASSWORDLESS", default_value_t = false)]
     pub viewer_passwordless: bool,
 

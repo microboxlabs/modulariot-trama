@@ -60,7 +60,7 @@ import { Sharing } from "../sharing/session";
 import { ShareDialog } from "./sharing/ShareDialog";
 import { ExportDialog, type ExportScope } from "./ExportDialog";
 import { SharedExplorer, SharedSidebar } from "./sharing/SharedExplorer";
-import { SharedView } from "./sharing/SharedView";
+import { GateCard, SharedView } from "./sharing/SharedView";
 import type { ListScope, Organization, ShareListItem } from "../sharing/contract";
 import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { LiveClient } from "../live/client";
@@ -136,7 +136,7 @@ function boardShortcut(e: KeyboardEvent, key: string, mod: boolean, t: ShortcutT
   return commands[key];
 }
 
-const sessionExpired = () => <p className="shared-muted">Tu sesión venció. Inicia sesión de nuevo desde la barra lateral.</p>;
+const sessionExpired = () => <GateCard><p className="shared-muted">Tu sesión venció. Inicia sesión de nuevo desde la barra lateral.</p></GateCard>;
 
 export function App() {
   const auth = useAuth();

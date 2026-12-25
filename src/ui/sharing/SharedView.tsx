@@ -18,6 +18,7 @@ interface Props {
   /** Changes after signing in, to load the board again. */
   session: number;
   actions?: ReactNode;
+  /** The whole page of a sign-in gate. */
   signIn: (gate: Extract<Gate, { kind: "signIn" }>) => ReactNode;
   onTitle?: (title: string) => void;
 }
@@ -44,6 +45,17 @@ function LiveState({ live, view, feed }: Readonly<{ live: LiveClient | null; vie
 }
 
 /** A shared board with its header, or why it cannot be shown. */
+export function GateCard({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <div className="shared-gate">
+      <div className="shared-gate-card">
+        <TramaMark size={36} />
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function SharedView({ api, shareId, info, session, actions, signIn, onTitle }: Readonly<Props>) {
   const [gate, setGate] = useState<Gate>({ kind: "loading" });
   const [feed, setFeed] = useState<FeedStatus>({ kind: "connecting" });
@@ -105,21 +117,14 @@ export function SharedView({ api, shareId, info, session, actions, signIn, onTit
     return () => window.removeEventListener("keydown", onKey);
   }, [gate.kind, fullscreen, setFullscreen]);
 
+  if (gate.kind === "signIn") return signIn(gate);
   if (gate.kind !== "board") {
     let content: ReactNode;
     if (gate.kind === "loading") content = <p className="shared-muted" aria-busy="true">Cargando…</p>;
-    else if (gate.kind === "signIn") content = signIn(gate);
     else if (gate.kind === "ended") content = <><h1>{GATE_TEXT.unpublished.title}</h1><p className="shared-muted">{GATE_TEXT.unpublished.text}</p></>;
     else if (gate.kind === "error") content = <><h1>No se pudo abrir la pizarra</h1><p className="shared-muted">{gate.message}</p></>;
     else content = <><h1>{GATE_TEXT[gate.kind].title}</h1><p className="shared-muted">{GATE_TEXT[gate.kind].text}</p></>;
-    return (
-      <div className="shared-gate">
-        <div className="shared-gate-card">
-          <TramaMark size={36} />
-          {content}
-        </div>
-      </div>
-    );
+    return <GateCard>{content}</GateCard>;
   }
 
   const view = gate.view;

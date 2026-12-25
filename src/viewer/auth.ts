@@ -1,14 +1,11 @@
 // Web viewer sign-in: Authorization Code with PKCE and a nonce at the issuer the server names (oauth4webapi).
 // The ID token is the session and stays in memory; only the pending request survives the redirect.
-import type * as oauth from "oauth4webapi";
+import * as oauth from "oauth4webapi";
+import { codeSignIn, startEmailCode } from "../auth/auth0";
 import type { LoginConfig } from "../sharing/contract";
-
-const lib = () => import("oauth4webapi");
 
 export const CALLBACK_PATH = "/auth/callback";
 export const SIGNED_OUT_PATH = "/auth/signed-out";
-/** The issuer's connection for a code sent by e-mail; its page asks for the address and the code. */
-export const EMAIL_CONNECTION = "email";
 const PENDING = "trama-viewer:pending";
 const SIGNED_OUT = "trama-viewer:signed-out";
 const SILENT_AT = "trama-viewer:silent-at";
@@ -81,14 +78,20 @@ export function takeNotice(): string | null {
   return notice;
 }
 
-/** The share to go back to after signing out. */
-export const signedOutReturn = (): string | null => {
+const signedOutReturn = (): string | null => {
   const back = read(SIGNED_OUT);
   return back && safePath(back) !== "/" ? back : null;
 };
 
+/** The path to show. After signing out it is the board, which offers the sign-in buttons again. */
+export function landingPath(pathname: string): string {
+  const back = pathname === SIGNED_OUT_PATH ? signedOutReturn() : null;
+  if (!back) return pathname;
+  history.replaceState(null, "", back);
+  return back;
+}
+
 async function server(login: LoginConfig): Promise<oauth.AuthorizationServer> {
-  const oauth = await lib();
   const issuer = new URL(login.issuer);
   return oauth.processDiscoveryResponse(issuer, await oauth.discoveryRequest(issuer, { algorithm: "oidc" }));
 }
@@ -112,7 +115,6 @@ export function authorizationUrl(as: Pick<oauth.AuthorizationServer, "authorizat
 }
 
 export async function beginLogin(login: LoginConfig, returnTo: string, { silent = false, connection }: { silent?: boolean; connection?: string } = {}) {
-  const oauth = await lib();
   const as = await server(login);
   const verifier = oauth.generateRandomCodeVerifier();
   const state = oauth.generateRandomState();
@@ -124,9 +126,20 @@ export async function beginLogin(login: LoginConfig, returnTo: string, { silent 
   location.assign(url);
 }
 
+const oidc = (login: LoginConfig) => ({ issuer: login.issuer, clientId: login.clientId });
+
+/** E-mails a sign-in code through the issuer's Authentication API, as the desktop app does. */
+export const sendEmailCode = (login: LoginConfig, email: string) => startEmailCode(oidc(login), email, fetch, login.scope);
+
+/** Signs in with the e-mailed code; its ID token becomes the session. */
+export async function signInWithCode(login: LoginConfig, email: string, code: string) {
+  const tokens = await codeSignIn(await server(login), oidc(login), email, code, fetch, { scope: login.scope, redirectUri: location.origin + CALLBACK_PATH });
+  write(SIGNED_OUT, null);
+  keepToken(tokens.idToken, tokens.expiresAt);
+}
+
 /** The ID token of a token endpoint answer, checked for issuer, audience, expiry and `nonce`. */
 export async function idTokenSession(as: oauth.AuthorizationServer, client: oauth.Client, response: Response, nonce: string): Promise<Session> {
-  const oauth = await lib();
   const result = await oauth.processAuthorizationCodeResponse(as, client, response, { expectedNonce: nonce, requireIdToken: true });
   const claims = oauth.getValidatedIdTokenClaims(result);
   if (!result.id_token || !claims) throw new Error("El proveedor de identidad no entregó la sesión.");
@@ -142,7 +155,6 @@ export async function completeLogin(login: LoginConfig): Promise<string> {
   const pending = JSON.parse(raw ?? "null") as Pending | null;
   if (!pending) throw new Error("No hay un inicio de sesión en curso.");
   const returnTo = safePath(pending.returnTo);
-  const oauth = await lib();
   const as = await server(login);
   const client: oauth.Client = { client_id: login.clientId };
   let params: URLSearchParams;

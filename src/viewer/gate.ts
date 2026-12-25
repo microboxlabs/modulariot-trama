@@ -41,8 +41,10 @@ export function gateOf(error: unknown, info: Pick<Info, "devAuth" | "login"> | n
   return { kind: "error", message: error.message };
 }
 
-/** How a sign-in gate proceeds: through the issuer's session without the person, or with a button. */
-export const signInStep = (gate: Extract<Gate, { kind: "signIn" }>, silentAllowed: boolean): "silent" | "prompt" => (gate.method === "oidc" && silentAllowed ? "silent" : "prompt");
+/** How a sign-in gate proceeds: through the issuer's session without the person, or with a button. Never silent
+ * while a token is in memory: an e-mail code session has no issuer session to come back to. */
+export const signInStep = (gate: Extract<Gate, { kind: "signIn" }>, silentAllowed: boolean, hasToken = false): "silent" | "prompt" =>
+  gate.method === "oidc" && silentAllowed && !hasToken ? "silent" : "prompt";
 
 /** A live feed that ended turns into a gate; an expired session asks to sign in again. */
 export function gateOfEnd(reason: EndReason, info: Pick<Info, "devAuth" | "login"> | null): Gate {
