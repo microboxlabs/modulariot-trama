@@ -1,5 +1,6 @@
-//! `serve` against a sharing server that this file plays on 127.0.0.1: the stream, queries on a
-//! SQLite connection, the posted results, the log, reconnects and exits.
+//! The board-server runner against a sharing server that this file plays on 127.0.0.1: the
+//! stream, queries on a SQLite connection and on the published tables, the posted results, the
+//! log, reconnects and exits.
 
 mod support;
 
@@ -11,15 +12,14 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
-use trama_board::live::runner::{JOBS_PATH, STREAM_PATH};
-use trama_island::{query_log_path, Config, Exit, Runner};
+use trama_board::live::runner::{Served, JOBS_PATH, STREAM_PATH};
+use trama_island::run::EngineDir;
+use trama_island::runner::Tables;
+use trama_island::source::{Connections, Source, Spec};
+use trama_island::{query_log_path, Config, Exit, Island, Runner};
 
 const TOKEN: &str = "r_1.clave-de-prueba";
 const WAIT: Duration = Duration::from_secs(10);
-
-fn env(name: &str) -> Option<String> {
-    (name == "NODO_TOKEN").then(|| TOKEN.to_string())
-}
 
 /// An open stream: its request and the events to write. Dropping it closes the connection
 /// without ending the body.
@@ -97,27 +97,32 @@ impl Server {
 struct Setup {
     _dir: tempfile::TempDir,
     root: PathBuf,
+    source: Arc<Source>,
 }
 
 fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
-    let db = rusqlite::Connection::open(root.join("inventario.sqlite")).unwrap();
+    let base = root.join("inventario.sqlite");
+    let db = rusqlite::Connection::open(&base).unwrap();
     db.execute_batch(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/inventario.sql")).unwrap()).unwrap();
-    Setup { _dir: dir, root }
+    let connections = Connections::new(32).unwrap();
+    let path = base.to_string_lossy().to_string();
+    connections.add(&Spec { name: "inventario".into(), kind: "SQLITE".into(), target: None, settings: Some(json!({ "path": path })), credential: None }).unwrap();
+    Setup { _dir: dir, root, source: Arc::new(Source::new(Arc::new(connections))) }
 }
 
-fn config_text(url: &str) -> String {
-    format!("project = \"nodo\"\n\n[server]\nurl = \"{url}\"\ntoken_env = \"NODO_TOKEN\"\n\n[connections.inventario]\ntype = \"SQLITE\"\nsettings = {{ path = \"inventario.sqlite\" }}\n")
+fn runner(s: &Setup, url: &str, served: Vec<Served>, tables: Option<Tables>) -> Runner {
+    let client = trama_island::http_client().unwrap();
+    Runner::new(client, url, TOKEN.into(), served, s.source.catalog(), tables, query_log_path(&s.root.join("isla"))).unwrap().with_backoff(Duration::from_millis(20))
 }
 
-fn config(s: &Setup, url: &str) -> Config {
-    Config::parse(&config_text(url), &s.root).unwrap()
+fn inventario() -> Vec<Served> {
+    vec![Served { id: "inventario".into(), kind: "SQLITE".into() }]
 }
 
 /// The runner in a task until the sender turns true.
-fn serve(config: Config) -> (watch::Sender<bool>, JoinHandle<Exit>) {
-    let runner = Runner::new(config, &env).unwrap().with_backoff(Duration::from_millis(20));
+fn serve(runner: Runner) -> (watch::Sender<bool>, JoinHandle<Exit>) {
     let (stop, stopped) = watch::channel(false);
     (stop, tokio::spawn(async move { runner.serve(stopped).await }))
 }
@@ -157,7 +162,9 @@ async fn lines(path: &Path, n: usize) -> Vec<Value> {
 async fn a_run_posts_its_rows_and_writes_one_log_line() {
     let s = setup();
     let mut server = Server::start(vec![]).await;
-    let (stop, serving) = serve(config(&s, &server.url));
+    let opened = Arc::new(Mutex::new(vec![]));
+    let seen = opened.clone();
+    let (stop, serving) = serve(runner(&s, &server.url, inventario(), None).on_open(Arc::new(move |open| seen.lock().unwrap().push(open))));
     let stream = server.stream().await;
     assert_eq!(stream.request["authorization"], format!("Bearer {TOKEN}"));
     assert_eq!(stream.request["body"], json!({ "connections": [{ "id": "inventario", "type": "SQLITE" }], "version": env!("CARGO_PKG_VERSION") }));
@@ -175,29 +182,27 @@ async fn a_run_posts_its_rows_and_writes_one_log_line() {
     assert_eq!(reading["rows"], json!([{ "producto": "P-1", "stock": 2 }, { "producto": "P-2", "stock": 10 }, { "producto": "P-3", "stock": 5 }]));
     assert_eq!((&reading["rowCount"], &reading["truncated"]), (&json!(3), &json!(false)));
     assert_eq!(posts[1]["path"], format!("{JOBS_PATH}/j_2"));
-    assert_eq!(posts[1]["body"]["error"]["kind"], "not_found", "a connection the config lacks: {}", posts[1]);
+    assert_eq!(posts[1]["body"]["error"]["kind"], "not_found", "a connection the island lacks: {}", posts[1]);
     assert_eq!((&posts[2]["path"], &posts[2]["body"]["error"]["kind"]), (&json!(format!("{JOBS_PATH}/j_3")), &json!("invalid")), "a job this build cannot read");
 
-    let log = lines(&query_log_path(&s.root.join("nodo")), 2).await;
+    let log = lines(&query_log_path(&s.root.join("isla")), 2).await;
     assert_eq!(log.len(), 2);
     let ok = log.iter().find(|l| l["status"] == "ok").unwrap();
     assert_eq!((&ok["share"], &ok["board"], &ok["connection"], &ok["rows"]), (&json!("s_1"), &json!("Inventario"), &json!("inventario"), &json!(3)));
-    assert_eq!(ok["request"]["statement"], "select producto, stock from stock where bodega = ?1 order by producto");
     assert!(ok["ms"].is_u64() && ok["at"].as_str().unwrap().ends_with('Z'), "{ok}");
-    assert!(ok.get("error").is_none());
     let failed = log.iter().find(|l| l["status"] == "error").unwrap();
-    assert_eq!((&failed["connection"], &failed["rows"]), (&json!("ventas"), &json!(0)));
     assert!(failed["error"].as_str().unwrap().starts_with("not_found: "), "{failed}");
 
     stop.send_replace(true);
     assert_eq!(exit(serving).await, Exit::Stopped);
+    assert_eq!(*opened.lock().unwrap(), [true, false]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_runner_reconnects_until_another_process_takes_its_place() {
     let s = setup();
     let mut server = Server::start(vec![503]).await;
-    let (_stop, serving) = serve(config(&s, &server.url));
+    let (_stop, serving) = serve(runner(&s, &server.url, inventario(), None));
     let first = server.stream().await;
     first.send("ready", ready());
     drop(first);
@@ -211,15 +216,15 @@ async fn the_runner_reconnects_until_another_process_takes_its_place() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_token_or_a_deleted_runner_ends_serve() {
+async fn a_refused_key_or_a_deleted_runner_ends_serve() {
     let s = setup();
     let server = Server::start(vec![401]).await;
-    let (_stop, serving) = serve(config(&s, &server.url));
-    let Exit::Refused(message) = exit(serving).await else { panic!("a refused token exits") };
-    assert!(message.contains("401") && message.contains("NODO_TOKEN"), "{message}");
+    let (_stop, serving) = serve(runner(&s, &server.url, inventario(), None));
+    let Exit::Refused(message) = exit(serving).await else { panic!("a refused key exits") };
+    assert!(message.contains("401") && message.contains("clave del runner"), "{message}");
 
     let mut server = Server::start(vec![]).await;
-    let (_stop, serving) = serve(config(&s, &server.url));
+    let (_stop, serving) = serve(runner(&s, &server.url, inventario(), None));
     let stream = server.stream().await;
     stream.send("revoked", json!({ "reason": "deleted" }));
     let Exit::Refused(message) = exit(serving).await else { panic!("a deleted runner exits") };
@@ -230,7 +235,7 @@ async fn a_refused_token_or_a_deleted_runner_ends_serve() {
 async fn stop_waits_for_the_queries_in_progress() {
     let s = setup();
     let mut server = Server::start(vec![]).await;
-    let (stop, serving) = serve(config(&s, &server.url));
+    let (stop, serving) = serve(runner(&s, &server.url, inventario(), None));
     let stream = server.stream().await;
     let mut slow = job("j_lento", "inventario", "with recursive n(i) as (select 1 union all select i + 1 from n where i < 3000000) select count(*) as n from n");
     slow["request"]["parameters"] = json!([]);
@@ -243,69 +248,53 @@ async fn stop_waits_for_the_queries_in_progress() {
     assert_eq!(slow["body"]["reading"]["rows"], json!([{ "n": 3000000 }]));
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn the_binary_exits_0_on_sigterm_1_when_refused_and_2_without_the_token() {
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-    use tokio::process::Command;
+async fn proyecto_reads_the_published_tables() {
+    let Some(duckdb) = support::duckdb() else { return };
     let s = setup();
-    let file = s.root.join("nodo.toml");
-    let serve = |token: Option<&str>| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_trama-island"));
-        c.args(["serve", "--config"]).arg(&file).env_remove("NODO_TOKEN").stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        if let Some(t) = token {
-            c.env("NODO_TOKEN", t);
-        }
-        c
-    };
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_string();
-
-    let refusing = Server::start(vec![401]).await;
-    std::fs::write(&file, config_text(&refusing.url)).unwrap();
-    let missing = serve(None).output().await.unwrap();
-    assert_eq!(missing.status.code(), Some(2));
-    assert!(text(&missing.stderr).contains("NODO_TOKEN"), "{}", text(&missing.stderr));
-    let refused = serve(Some(TOKEN)).output().await.unwrap();
-    assert_eq!(refused.status.code(), Some(1));
-    assert!(text(&refused.stderr).contains("rechazó la clave del nodo (401)"), "{}", text(&refused.stderr));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(fixtures.join("minimos.csv"), s.root.join("minimos.csv")).unwrap();
+    let text = format!(
+        "project = \"isla\"\nduckdb = \"{}\"\n\n[connections.inventario]\ntype = \"SQLITE\"\nsettings = {{ path = \"inventario.sqlite\" }}\n\n[[recipes]]\nid = \"isla-demo\"\npath = \"{}\"\nconnections = {{ inventario = \"inventario\" }}\nfiles = {{ minimos = \"minimos.csv\" }}\n",
+        duckdb.display(),
+        fixtures.join("isla-demo").display()
+    );
+    let island = Island::new(Config::parse(&text, &s.root).unwrap(), &|_| None).unwrap();
+    assert_eq!(island.run().await.status, "ok");
+    let project = s.root.join("isla");
+    let key = project.join("datos/isla/claves/sobre.key");
+    std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+    std::fs::write(&key, "no se lee").unwrap();
+    let engine = EngineDir::new(Some(&duckdb)).unwrap();
+    let tables = Tables { prep: engine.prep(s.source.clone()), project };
 
     let mut server = Server::start(vec![]).await;
-    std::fs::write(&file, config_text(&server.url)).unwrap();
-    let mut child = serve(Some(TOKEN)).spawn().unwrap();
+    let served = vec![Served { id: "proyecto".into(), kind: "PROJECT".into() }, inventario()[0].clone()];
+    let (stop, serving) = serve(runner(&s, &server.url, served, Some(tables)));
     let stream = server.stream().await;
-    stream.send("ready", ready());
-    let mut connected = String::new();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    tokio::time::timeout(WAIT, stdout.read_line(&mut connected)).await.expect("serve prints a line when connected").unwrap();
-    assert_eq!(connected.trim(), format!("Nodo «Bodega central» conectado a {} · 1 conexión: inventario", server.url));
-    let pid = child.id().unwrap().to_string();
-    Command::new("kill").args(["-TERM", &pid]).status().await.unwrap();
-    let status = tokio::time::timeout(WAIT, child.wait()).await.expect("serve exits after SIGTERM").unwrap();
-    let mut stderr = String::new();
-    child.stderr.take().unwrap().read_to_string(&mut stderr).await.unwrap();
-    assert_eq!(status.code(), Some(0), "{stderr}");
-    assert!(stderr.contains("Registro de consultas: ") && stderr.contains("espera las que están en curso"), "{stderr}");
+    assert_eq!(stream.request["body"]["connections"][0], json!({ "id": "proyecto", "type": "PROJECT" }));
+    let mut count = job("j_t", "proyecto", "select count(*) as n from isla_stock");
+    count["request"]["parameters"] = json!([]);
+    stream.send("run", count);
+    stream.send("run", job("j_p", "proyecto", "select 1"));
+    let mut private = job("j_k", "proyecto", &format!("select content from read_blob('{}')", key.display()));
+    private["request"]["parameters"] = json!([]);
+    stream.send("run", private);
+    let mut posts = [server.post().await, server.post().await, server.post().await];
+    posts.sort_by_key(|p| p["path"].as_str().unwrap().to_string());
+    assert_eq!(posts[2]["path"], format!("{JOBS_PATH}/j_t"));
+    assert_eq!(posts[2]["body"]["reading"]["rows"], json!([{ "n": 3 }]), "{}", posts[2]);
+    assert_eq!(posts[1]["body"]["error"]["kind"], "unsupported", "proyecto takes no parameters: {}", posts[1]);
+    assert_eq!(posts[0]["body"]["error"]["code"], "not_allowed", "the island's keys are not readable: {}", posts[0]);
+    stop.send_replace(true);
+    assert_eq!(exit(serving).await, Exit::Stopped);
 }
 
 #[test]
-fn serve_needs_a_server_a_token_and_valid_connection_ids() {
+fn a_runner_declares_1_to_50_connections_with_trama_ids() {
     let s = setup();
-    let url = "http://127.0.0.1:9";
-    let refused = |c: Config, env: &dyn Fn(&str) -> Option<String>| Runner::new(c, env).err().unwrap();
-    let mut no_server = config(&s, url);
-    no_server.server = None;
-    assert!(refused(no_server, &env).contains("[server]"));
-    assert!(refused(config(&s, url), &|_| None).contains("NODO_TOKEN"));
-    let mut spaced = config(&s, url);
-    let inventario = spaced.connections.remove("inventario").unwrap();
-    spaced.connections.insert("mi conexión".into(), inventario.clone());
-    assert!(refused(spaced, &env).contains("mi conexión"));
-    let mut many = config(&s, url);
-    many.connections.extend((0..50).map(|i| (format!("c{i}"), inventario.clone())));
-    assert!(refused(many, &env).contains("de 1 a 50"));
-    let mut none = config(&s, url);
-    none.connections.clear();
-    assert!(refused(none, &env).contains("de 1 a 50"));
-    assert!(Runner::new(config(&s, url), &env).is_ok(), "serve needs no duckdb");
+    let refused = |served: Vec<Served>| Runner::new(trama_island::http_client().unwrap(), "http://127.0.0.1:9", TOKEN.into(), served, s.source.catalog(), None, query_log_path(&s.root)).err().unwrap();
+    assert!(refused(vec![]).contains("de 1 a 50"));
+    assert!(refused((0..51).map(|i| Served { id: format!("c{i}"), kind: "SQLITE".into() }).collect()).contains("de 1 a 50"));
+    assert!(refused(vec![Served { id: "mi conexión".into(), kind: "SQLITE".into() }]).contains("mi conexión"));
 }

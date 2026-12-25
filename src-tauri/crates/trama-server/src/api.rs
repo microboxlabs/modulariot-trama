@@ -1073,10 +1073,10 @@ fn viewer_message(f: &Failure, on_runner: bool) -> &'static str {
     let stage = serde_json::to_value(f.stage).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
     match (f.kind, stage.as_str()) {
         (_, "timeout") => "La consulta no terminó a tiempo.",
-        (_, "dns" | "tcp" | "tls") if on_runner => "El nodo no alcanza la base de datos.",
+        (_, "dns" | "tcp" | "tls") if on_runner => "La isla no alcanza la base de datos.",
         (_, "dns" | "tcp" | "tls") => "El servidor no alcanza la base de datos.",
         ("credential", _) | (_, "auth" | "credential") => "La base de datos rechazó la credencial.",
-        _ if on_runner => "La consulta falló en el nodo.",
+        _ if on_runner => "La consulta falló en la isla.",
         _ => "La consulta falló en el servidor.",
     }
 }
@@ -1282,10 +1282,10 @@ mod tests {
     fn viewers_read_whether_the_server_or_a_runner_failed() {
         let query = failure(ErrorKind::Upstream, Some(Stage::Query));
         assert_eq!(viewer_message(&query, false), "La consulta falló en el servidor.");
-        assert_eq!(viewer_message(&query, true), "La consulta falló en el nodo.");
+        assert_eq!(viewer_message(&query, true), "La consulta falló en la isla.");
         let unreachable = failure(ErrorKind::Upstream, Some(Stage::Tcp));
         assert_eq!(viewer_message(&unreachable, false), "El servidor no alcanza la base de datos.");
-        assert_eq!(viewer_message(&unreachable, true), "El nodo no alcanza la base de datos.");
+        assert_eq!(viewer_message(&unreachable, true), "La isla no alcanza la base de datos.");
         for on_runner in [false, true] {
             assert_eq!(viewer_message(&failure(ErrorKind::Upstream, Some(Stage::Timeout)), on_runner), "La consulta no terminó a tiempo.");
             assert_eq!(viewer_message(&failure(ErrorKind::Credential, None), on_runner), "La base de datos rechazó la credencial.");

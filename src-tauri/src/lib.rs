@@ -8,6 +8,7 @@ mod dashboard;
 #[cfg(debug_assertions)]
 pub mod demo;
 pub mod dictation;
+mod islands;
 mod live;
 mod menu;
 mod platform_http;
@@ -150,6 +151,8 @@ pub fn run() {
             dashboard::mapbox_public_token,
             dashboard::platform_session_set,
             sharing::share_publish,
+            islands::island_seal_connection,
+            islands::island_seal_board_server,
             live::live_watch,
             live::live_refresh,
             live::live_read,

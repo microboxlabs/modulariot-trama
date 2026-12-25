@@ -74,7 +74,7 @@ describe("publishPlan", () => {
     const plan = publishPlan(doc, local);
     expect(Object.fromEntries(plan.connections.map((c) => [c.id, connectionLine(c, runners.get(c.id))]))).toEqual({
       lite: "Datos leídos en este equipo; se actualizan mientras Trama está abierta",
-      lan: "Las actualiza el nodo «Bodega»",
+      lan: "Las actualiza la isla «Bodega»",
       bq: "Credencial «Credencial bq» · usuario y contraseña",
     });
     expect(connectionLine(plan.connections.find((c) => c.id === "bq")!, "Bodega")).toBe("Credencial «Credencial bq» · usuario y contraseña");
@@ -83,7 +83,7 @@ describe("publishPlan", () => {
   it("says who updates the data of a published board", () => {
     const local = [conn("lan", "POSTGRESQL", { settings: { host: "192.168.1.20" } }), conn("bq", "BIGQUERY", { target: "acme.sales" })];
     const line = (queries: Record<string, { connectionId: string }>, runners: [string, string][] = []) => publishedLine(publishPlan(board(queries), local), new Map(runners));
-    expect(line({ q: { connectionId: "lan" } }, [["lan", "Bodega"]])).toBe("El nodo «Bodega» actualiza los datos");
+    expect(line({ q: { connectionId: "lan" } }, [["lan", "Bodega"]])).toBe("La isla «Bodega» actualiza los datos");
     expect(line({ q: { connectionId: "lan" } })).toBe("Los datos se actualizan mientras Trama está abierta en este equipo");
     expect(line({ q: { connectionId: "bq" } })).toBe("El servidor actualiza los datos");
     expect(line({ q1: { connectionId: "lan" }, q2: { connectionId: "bq" } }, [["lan", "Bodega"]])).toBe("Los datos se actualizan desde varios lugares");

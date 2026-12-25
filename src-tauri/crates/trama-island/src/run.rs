@@ -1,5 +1,5 @@
-//! One island run: each recipe's preparation and controls, the events of new and closed
-//! findings, the state file and one line of the run log.
+//! One recipe run: its preparation and controls, the findings they open and close, and the
+//! code and stage of a failure. `Island` runs the recipes of a `run` config once.
 
 use crate::config::{Config, RecipeConfig};
 use crate::events::{Outcome, Sender};
@@ -9,7 +9,7 @@ use crate::source::{Connections, Source};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -86,17 +86,36 @@ pub struct EventCount {
     pub pending: usize,
 }
 
-/// The engine capability folder `Prep` expects, pointing at the configured DuckDB.
-struct EngineDir(PathBuf);
+/// Why a run failed: the code and stage of its run report, and the message of the local log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub code: &'static str,
+    pub stage: &'static str,
+    pub message: String,
+}
+
+impl Failure {
+    pub fn new(code: &'static str, stage: &'static str, message: impl Into<String>) -> Failure {
+        Failure { code, stage, message: message.into() }
+    }
+}
+
+/// The engine capability folder `Prep` expects, pointing at the DuckDB CLI.
+pub struct EngineDir(PathBuf);
 
 impl EngineDir {
-    fn new(duckdb: &Path) -> Result<EngineDir, String> {
+    /// Without `duckdb` the folder has no engine, and runs fail with `engine_missing`.
+    pub fn new(duckdb: Option<&Path>) -> Result<EngineDir, String> {
         static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("trama-island-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let io = |e: std::io::Error| format!("{}: {e}", dir.display());
+        std::fs::create_dir_all(&dir).map_err(io)?;
+        let Some(duckdb) = duckdb else { return Ok(EngineDir(dir)) };
         if !duckdb.is_file() {
-            return Err(format!("No está el motor DuckDB en {} (duckdb en la configuración)", duckdb.display()));
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!("No está el motor DuckDB en {}", duckdb.display()));
         }
         let spec = trama_prep::capability::spec("engine").map_err(|e| e.message)?;
-        let dir = std::env::temp_dir().join(format!("trama-island-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let home = spec.home(&dir);
         let io = |e: std::io::Error| format!("{}: {e}", home.display());
         std::fs::create_dir_all(&home).map_err(io)?;
@@ -108,6 +127,11 @@ impl EngineDir {
         std::fs::write(home.join(trama_prep::capability::MARKER), b"isla").map_err(io)?;
         Ok(EngineDir(dir))
     }
+
+    pub fn prep(&self, source: Arc<Source>) -> Prep {
+        let caps = Arc::new(Capabilities::new(self.0.clone()));
+        Prep::new(caps, source, Arc::new(Approvals::new(self.0.join("aprobaciones.json"))))
+    }
 }
 
 impl Drop for EngineDir {
@@ -116,50 +140,227 @@ impl Drop for EngineDir {
     }
 }
 
+fn problems_text(ps: &[Problem]) -> String {
+    ps.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")
+}
+
+/// A recipe folder on disk, which must hold the recipe `id`.
+pub fn load_package(dir: &Path, id: &str) -> Result<Package, String> {
+    let p = Package::load(dir).map_err(|ps| problems_text(&ps))?;
+    p.validate().map_err(|ps| problems_text(&ps))?;
+    if p.id() != id {
+        return Err(format!("{}: esa carpeta tiene la receta {}, no {id}", dir.display(), p.id()));
+    }
+    Ok(p)
+}
+
+/// The recipe from the catalog of this build, then from `recipes_dir/<id>`.
+pub fn find_package(id: &str, recipes_dir: Option<&Path>) -> Result<Package, Failure> {
+    if let Some(p) = trama_recipes::package(id) {
+        return Ok(p.clone());
+    }
+    let dir = recipes_dir.map(|d| d.join(id)).filter(|d| d.is_dir()).ok_or_else(|| Failure::new("recipe_not_found", "plan", format!("La receta {id} no está en el catálogo de esta versión ni en recipes_dir")))?;
+    load_package(&dir, id).map_err(|e| Failure::new("recipe_not_found", "plan", e))
+}
+
+/// The bindings against the package: the roles, the type of each bound connection (`kind_of`)
+/// and the FILE roles.
+pub fn check_bindings(pkg: &Package, bindings: &Bindings, files: &BTreeMap<String, PathBuf>, kind_of: &dyn Fn(&str) -> Option<String>) -> Result<(), Failure> {
+    let invalid = |m: String| Failure::new("binding_invalid", "plan", m);
+    pkg.prep_recipe(bindings).map_err(|e| invalid(e.to_string()))?;
+    let systems = &pkg.manifest().systems;
+    for (role, connection) in &bindings.connections {
+        let system = systems.iter().find(|s| &s.role == role).map(|s| s.kind.as_str()).unwrap_or_default();
+        let kind = kind_of(connection).unwrap_or_default();
+        if query_kind(system) != query_kind(&kind) {
+            return Err(invalid(format!("el rol {role} es {system} y la conexión {connection} es {kind}")));
+        }
+    }
+    for role in files.keys() {
+        if !systems.iter().any(|s| &s.role == role && s.kind == FILE) {
+            return Err(invalid(format!("files.{role} no es un sistema FILE de la receta")));
+        }
+    }
+    Ok(())
+}
+
+/// What one recipe run uses.
+pub(crate) struct Work<'a> {
+    pub prep: &'a Prep,
+    pub source: &'a Source,
+    pub project: &'a Path,
+    pub package: &'a Package,
+    pub bindings: &'a Bindings,
+    pub files: &'a BTreeMap<String, PathBuf>,
+    pub cancel: &'a Cancel,
+}
+
+fn stage_of(spec: &Spec) -> &'static str {
+    match spec {
+        Spec::Source(_) => "source",
+        Spec::Step(_) => "step",
+        Spec::Table(_) => "publish",
+    }
+}
+
+fn failed_code(spec: &Spec) -> &'static str {
+    match spec {
+        Spec::Source(_) => "source_failed",
+        Spec::Step(_) | Spec::Table(_) => "step_failed",
+    }
+}
+
+/// The preparation of the recipe; `r` gets its board, sources and tables. A cancelled run
+/// fails with `timeout` at the stage it reached.
+pub(crate) async fn prepare(w: &Work<'_>, r: &mut RecipeReport) -> Result<(), Failure> {
+    let id = w.package.id();
+    let mut recipe = w.package.prep_recipe(w.bindings).map_err(|e| Failure::new("binding_invalid", "plan", e.to_string()))?;
+    if let Some((board, names)) = installed::ids(w.project, id) {
+        installed::apply(&mut recipe, board, &names);
+    }
+    r.board = recipe.board.clone();
+    let on_state: OnState = Arc::new(|_| {});
+    let m = w.package.manifest();
+    for s in &m.sources {
+        let (Some(file), Some(node)) = (w.files.get(&s.system), recipe.nodes.iter().find(|n| n.name == s.name)) else { continue };
+        if !file.is_file() {
+            return Err(Failure::new("file_missing", "source", format!("Fuente {}: no está el archivo {}", s.name, file.display())));
+        }
+        if w.cancel.is_cancelled() {
+            return Err(Failure::new("timeout", "source", "La ejecución se detuvo"));
+        }
+        w.prep.load_file_with_cancel(w.project, &recipe, &node.id, file, on_state.clone(), w.cancel).await.map_err(|e| Failure::new("source_failed", "source", format!("Fuente {}: {}", s.name, e.message)))?;
+    }
+    let reload: Vec<String> = recipe.nodes.iter().filter(|n| matches!(&n.spec, Spec::Source(s) if matches!(s.origin, Origin::Query { .. }))).map(|n| n.id.clone()).collect();
+    let options = RunOptions { nodes: None, reload: Some(reload), sample: Some(false) };
+    let handle = w.prep.run(w.project, recipe.clone(), options, on_state).map_err(|e| match e.code.as_str() {
+        "engine_missing" | "busy" => Failure::new("internal", "plan", e.message),
+        _ => Failure::new("binding_invalid", "plan", e.message),
+    })?;
+    let wait = handle.wait();
+    tokio::pin!(wait);
+    let finished = tokio::select! {
+        s = &mut wait => s,
+        _ = w.cancel.cancelled() => {
+            w.prep.cancel(w.project, &recipe.board);
+            wait.await
+        }
+    };
+    let state = finished.map_err(|e| Failure::new("internal", "step", e.message))?;
+    let queries: Vec<(String, String)> = recipe.queries.values().map(|q| (q.connection_id.clone(), q.text.clone())).collect();
+    let reads = w.source.take(&queries);
+    for n in &recipe.nodes {
+        let Spec::Source(s) = &n.spec else { continue };
+        let node = state.nodes.get(&n.id);
+        let query = match &s.origin {
+            Origin::Query { query_id: Some(q) } => recipe.queries.get(q),
+            _ => None,
+        };
+        let source = match query {
+            Some(q) => {
+                let read = reads.get(&(q.connection_id.clone(), q.text.clone())).cloned().unwrap_or_default();
+                SourceReport { source: n.name.clone(), connection: Some(q.connection_id.clone()), rows: read.rows, bytes: read.bytes }
+            }
+            None => SourceReport {
+                source: n.name.clone(),
+                connection: None,
+                rows: node.and_then(|n| n.rows_out).unwrap_or(0),
+                bytes: node.and_then(|n| n.load.as_ref()).and_then(|l| l.bytes).unwrap_or(0),
+            },
+        };
+        r.sources.push(source);
+    }
+    for t in w.prep.tables(w.project).into_iter().filter(|t| t.board == recipe.board) {
+        r.tables.push(TableReport { table: t.name, rows: t.rows, bytes: t.bytes });
+    }
+    let mut first: Option<Failure> = None;
+    let mut problems = vec![];
+    for n in &recipe.nodes {
+        let status = state.nodes.get(&n.id).map(|s| (s.status, s.error.as_ref().map(|e| e.message.clone())));
+        let failure = match status {
+            Some((NodeStatus::Done, _)) => continue,
+            _ if w.cancel.is_cancelled() => Failure::new("timeout", stage_of(&n.spec), format!("{} no terminó a tiempo", n.name)),
+            Some((NodeStatus::Error, message)) => Failure::new(failed_code(&n.spec), stage_of(&n.spec), format!("{}: {}", n.name, message.unwrap_or_default())),
+            Some((NodeStatus::WaitingFile, _)) => {
+                let role = m.sources.iter().find(|s| s.name == n.name).map(|s| s.system.as_str()).unwrap_or_default();
+                Failure::new("file_missing", "source", format!("La fuente {} espera su archivo: agrega files.{role} a la receta", n.name))
+            }
+            Some((NodeStatus::NeedsReview, _)) => Failure::new("step_failed", "step", format!("{} necesita que una persona apruebe su programa", n.name)),
+            _ => Failure::new(failed_code(&n.spec), stage_of(&n.spec), format!("{} no se ejecutó", n.name)),
+        };
+        problems.push(failure.message.clone());
+        first.get_or_insert(failure);
+    }
+    let done = state.run.as_ref().is_some_and(|i| i.status == RunStatus::Done);
+    match first {
+        None if done => Ok(()),
+        None if w.cancel.is_cancelled() => Err(Failure::new("timeout", "step", "La ejecución se detuvo")),
+        None => Err(Failure::new("internal", "step", "La preparación no terminó")),
+        Some(mut f) => {
+            f.message = format!("La preparación falló: {}", problems.join("; "));
+            Err(f)
+        }
+    }
+}
+
+/// The rows of a control, at most `MAX_FINDINGS`, and whether it had more.
+pub(crate) async fn evaluate(prep: &Prep, project: &Path, c: &Control, cancel: &Cancel) -> Result<(Vec<Map<String, Value>>, bool), String> {
+    let reading = prep.project_query(project, &c.sql, MAX_FINDINGS, CONTROL_TIMEOUT, cancel).await.map_err(|e| e.message)?;
+    if let Some(k) = c.key.iter().find(|k| !reading.rows.columns.iter().any(|col| &col.name == *k)) {
+        return Err(format!("la columna clave {k} no está en su resultado"));
+    }
+    let mut rows = reading.rows.rows;
+    let cut = rows.len() as u64 > MAX_FINDINGS;
+    rows.truncate(MAX_FINDINGS as usize);
+    Ok((rows, cut))
+}
+
+/// Sends the pending events of `state`; returns how many went and the errors.
+pub(crate) async fn send_events(sender: &Sender, state: &mut State, project: &str, count: &mut EventCount) -> Vec<String> {
+    let mut sent = HashSet::new();
+    let mut errors = vec![];
+    for e in findings::pending(state, project) {
+        match sender.send(&e).await {
+            Outcome::Sent => {
+                sent.insert(e.event_key);
+                count.sent += 1;
+            }
+            Outcome::Refused(m) => {
+                count.failed += 1;
+                errors.push(m);
+            }
+            Outcome::Unauthorized(m) | Outcome::Failed(m) => {
+                count.failed += 1;
+                errors.push(m);
+                break;
+            }
+        }
+    }
+    findings::settle(state, &sent);
+    count.pending = findings::pending(state, project).len();
+    errors
+}
+
 pub struct Island {
     pub config: Config,
     pub(crate) recipes: Vec<(RecipeConfig, Package)>,
     pub(crate) prep: Prep,
-    connections: Arc<Connections>,
+    source: Arc<Source>,
     sender: Option<Sender>,
     _engine: EngineDir,
-}
-
-fn problems_text(ps: &[Problem]) -> String {
-    ps.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")
 }
 
 fn bindings(rc: &RecipeConfig) -> Bindings {
     Bindings { connections: rc.connections.clone(), parameters: rc.parameters_json() }
 }
 
-/// The recipe's package, its bindings checked against the connections of the config.
 fn package(rc: &RecipeConfig, config: &Config) -> Result<Package, String> {
     let p = match &rc.path {
-        Some(dir) => {
-            let p = Package::load(dir).map_err(|ps| problems_text(&ps))?;
-            p.validate().map_err(|ps| problems_text(&ps))?;
-            if p.id() != rc.id {
-                return Err(format!("{}: esa carpeta tiene la receta {}, no {}", dir.display(), p.id(), rc.id));
-            }
-            p
-        }
+        Some(dir) => load_package(dir, &rc.id)?,
         None => trama_recipes::package(&rc.id).cloned().ok_or_else(|| format!("La receta {} no está en el catálogo de esta versión", rc.id))?,
     };
-    p.prep_recipe(&bindings(rc)).map_err(|e| e.to_string())?;
-    let systems = &p.manifest().systems;
-    for (role, connection) in &rc.connections {
-        let system = systems.iter().find(|s| &s.role == role).map(|s| s.kind.as_str()).unwrap_or_default();
-        let kind = config.connections.get(connection).map(|c| c.kind.as_str()).unwrap_or_default();
-        if query_kind(system) != query_kind(kind) {
-            return Err(format!("recipes {}: el rol {role} es {system} y la conexión {connection} es {kind}", rc.id));
-        }
-    }
-    for role in rc.files.keys() {
-        if !systems.iter().any(|s| &s.role == role && s.kind == FILE) {
-            return Err(format!("recipes {}: files.{role} no es un sistema FILE de la receta", rc.id));
-        }
-    }
+    let kind_of = |name: &str| config.connections.get(name).map(|c| c.kind.clone());
+    check_bindings(&p, &bindings(rc), &rc.files, &kind_of).map_err(|f| format!("recipes {}: {}", rc.id, f.message))?;
     Ok(p)
 }
 
@@ -168,20 +369,23 @@ impl Island {
     pub fn new(config: Config, env: &dyn Fn(&str) -> Option<String>) -> Result<Island, String> {
         let duckdb = config.duckdb.clone().ok_or("Falta duckdb en la configuración: run y verify necesitan la ruta del CLI de DuckDB 2.0.1")?;
         let recipes = config.recipes.iter().map(|rc| package(rc, &config).map(|p| (rc.clone(), p))).collect::<Result<Vec<_>, _>>()?;
-        let connections = Arc::new(Connections::open(&config, env)?);
+        let used: HashSet<&String> = config.recipes.iter().flat_map(|r| r.connections.values()).collect();
+        let connections = Connections::new(1)?;
+        for (name, c) in config.connections.iter().filter(|(name, _)| used.contains(name)) {
+            connections.add(&c.spec(name, env)?).map_err(|e| format!("connections.{name}: {e}"))?;
+        }
         let sender = match &config.modulariot {
             Some(m) => {
                 let token = env(&m.token_env).filter(|t| !t.is_empty()).ok_or_else(|| format!("Falta la variable de entorno {} con el token de ModularIoT", m.token_env))?;
-                Some(Sender::new(m, token))
+                Some(Sender::modulariot(m, token)?)
             }
             None => None,
         };
         std::fs::create_dir_all(&config.project).map_err(|e| format!("{}: {e}", config.project.display()))?;
-        let engine = EngineDir::new(&duckdb)?;
-        let caps = Arc::new(Capabilities::new(engine.0.clone()));
-        let approvals = Arc::new(Approvals::new(engine.0.join("aprobaciones.json")));
-        let prep = Prep::new(caps, Arc::new(Source(connections.clone())), approvals);
-        Ok(Island { config, recipes, prep, connections, sender, _engine: engine })
+        let engine = EngineDir::new(Some(&duckdb)).map_err(|e| format!("{e} (duckdb en la configuración)"))?;
+        let source = Arc::new(Source::new(Arc::new(connections)));
+        let prep = engine.prep(source.clone());
+        Ok(Island { config, recipes, prep, source, sender, _engine: engine })
     }
 
     pub fn with_backoff(mut self, backoff: Duration) -> Island {
@@ -207,13 +411,16 @@ impl Island {
         };
         let at = state.next_run(now).to_rfc3339_opts(SecondsFormat::Secs, true);
         report.started_at = at.clone();
+        let cancel = Cancel::default();
         for (rc, pkg) in &self.recipes {
             let t = Instant::now();
             let mut r = RecipeReport { recipe: rc.id.clone(), ..Default::default() };
-            match self.prepare(rc, pkg, &mut r).await {
+            let b = bindings(rc);
+            let work = Work { prep: &self.prep, source: &self.source, project: &self.config.project, package: pkg, bindings: &b, files: &rc.files, cancel: &cancel };
+            match prepare(&work, &mut r).await {
                 Ok(()) => {
                     for c in &pkg.manifest().controls {
-                        match self.evaluate(c).await {
+                        match evaluate(&self.prep, &self.config.project, c, &cancel).await {
                             Ok((rows, cut)) => {
                                 findings::apply(&mut state, &rc.id, c, &rows, cut, &at);
                                 r.controls += 1;
@@ -225,7 +432,7 @@ impl Island {
                         }
                     }
                 }
-                Err(e) => r.errors.push(e),
+                Err(f) => r.errors.push(f.message),
             }
             r.findings_open = state.open_count(&rc.id);
             r.seconds = t.elapsed().as_secs_f64();
@@ -237,114 +444,17 @@ impl Island {
             report.errors.push(format!("No se pudo guardar el estado de la isla: {e}"));
             return self.finish(report, started);
         }
-        self.send(&mut state, &mut report).await;
+        if let Some(sender) = &self.sender {
+            let errors = send_events(sender, &mut state, &self.config.project_name(), &mut report.events).await;
+            report.errors.extend(errors);
+        } else {
+            report.events.pending = findings::pending(&state, &self.config.project_name()).len();
+        }
         if let Err(e) = state.save(&state_file) {
             report.errors.push(format!("No se pudo guardar el estado de la isla: {e}"));
         }
         report.findings_open = state.open.len();
         self.finish(report, started)
-    }
-
-    async fn prepare(&self, rc: &RecipeConfig, pkg: &Package, r: &mut RecipeReport) -> Result<(), String> {
-        let project = &self.config.project;
-        let mut recipe = pkg.prep_recipe(&bindings(rc)).map_err(|e| e.to_string())?;
-        if let Some((board, names)) = installed::ids(project, &rc.id) {
-            installed::apply(&mut recipe, board, &names);
-        }
-        r.board = recipe.board.clone();
-        let on_state: OnState = Arc::new(|_| {});
-        let m = pkg.manifest();
-        for s in &m.sources {
-            let (Some(file), Some(node)) = (rc.files.get(&s.system), recipe.nodes.iter().find(|n| n.name == s.name)) else { continue };
-            self.prep.load_file(project, &recipe, &node.id, file, on_state.clone()).await.map_err(|e| format!("Fuente {}: {}", s.name, e.message))?;
-        }
-        let reload = recipe.nodes.iter().filter(|n| matches!(&n.spec, Spec::Source(s) if matches!(s.origin, Origin::Query { .. }))).map(|n| n.id.clone()).collect();
-        let options = RunOptions { nodes: None, reload: Some(reload), sample: Some(false) };
-        let handle = self.prep.run(project, recipe.clone(), options, on_state).map_err(|e| e.message)?;
-        let state = handle.wait().await.map_err(|e| e.message)?;
-        let reads = self.connections.take_reads();
-        for n in &recipe.nodes {
-            let Spec::Source(s) = &n.spec else { continue };
-            let node = state.nodes.get(&n.id);
-            let query = match &s.origin {
-                Origin::Query { query_id: Some(q) } => recipe.queries.get(q),
-                _ => None,
-            };
-            let source = match query {
-                Some(q) => {
-                    let read = reads.get(&(q.connection_id.clone(), q.text.clone())).cloned().unwrap_or_default();
-                    SourceReport { source: n.name.clone(), connection: Some(q.connection_id.clone()), rows: read.rows, bytes: read.bytes }
-                }
-                None => SourceReport {
-                    source: n.name.clone(),
-                    connection: None,
-                    rows: node.and_then(|n| n.rows_out).unwrap_or(0),
-                    bytes: node.and_then(|n| n.load.as_ref()).and_then(|l| l.bytes).unwrap_or(0),
-                },
-            };
-            r.sources.push(source);
-        }
-        let mut problems = vec![];
-        for n in &recipe.nodes {
-            let status = state.nodes.get(&n.id).map(|s| (s.status, s.error.as_ref().map(|e| e.message.clone())));
-            match status {
-                Some((NodeStatus::Done, _)) => {}
-                Some((NodeStatus::Error, message)) => problems.push(format!("{}: {}", n.name, message.unwrap_or_default())),
-                Some((NodeStatus::WaitingFile, _)) => {
-                    let role = m.sources.iter().find(|s| s.name == n.name).map(|s| s.system.as_str()).unwrap_or_default();
-                    problems.push(format!("La fuente {} espera su archivo: agrega files.{role} a la receta en la configuración", n.name));
-                }
-                _ => problems.push(format!("{} no se ejecutó", n.name)),
-            }
-        }
-        for t in self.prep.tables(project).into_iter().filter(|t| t.board == recipe.board) {
-            r.tables.push(TableReport { table: t.name, rows: t.rows, bytes: t.bytes });
-        }
-        let done = state.run.as_ref().is_some_and(|i| i.status == RunStatus::Done);
-        if done && problems.is_empty() {
-            Ok(())
-        } else if problems.is_empty() {
-            Err("La preparación no terminó".into())
-        } else {
-            Err(format!("La preparación falló: {}", problems.join("; ")))
-        }
-    }
-
-    async fn evaluate(&self, c: &Control) -> Result<(Vec<Map<String, Value>>, bool), String> {
-        let reading = self.prep.project_query(&self.config.project, &c.sql, MAX_FINDINGS, CONTROL_TIMEOUT, &Cancel::default()).await.map_err(|e| e.message)?;
-        if let Some(k) = c.key.iter().find(|k| !reading.rows.columns.iter().any(|col| &col.name == *k)) {
-            return Err(format!("la columna clave {k} no está en su resultado"));
-        }
-        let mut rows = reading.rows.rows;
-        let cut = rows.len() as u64 > MAX_FINDINGS;
-        rows.truncate(MAX_FINDINGS as usize);
-        Ok((rows, cut))
-    }
-
-    async fn send(&self, state: &mut State, report: &mut Report) {
-        let project = self.config.project_name();
-        let mut sent = HashSet::new();
-        if let Some(sender) = &self.sender {
-            for e in findings::pending(state, &project) {
-                match sender.send(&e).await {
-                    Outcome::Sent => {
-                        sent.insert(e.event_key);
-                        report.events.sent += 1;
-                    }
-                    Outcome::Refused(m) => {
-                        report.events.failed += 1;
-                        report.errors.push(m);
-                    }
-                    Outcome::Unauthorized(m) | Outcome::Failed(m) => {
-                        report.events.failed += 1;
-                        report.errors.push(m);
-                        break;
-                    }
-                }
-            }
-        }
-        findings::settle(state, &sent);
-        report.events.pending = findings::pending(state, &project).len();
     }
 
     fn finish(&self, mut report: Report, started: Instant) -> Report {
@@ -353,7 +463,7 @@ impl Island {
         report.bytes_read = report.recipes.iter().flat_map(|r| &r.sources).map(|s| s.bytes).sum();
         let failed = !report.errors.is_empty() || report.recipes.iter().any(|r| !r.errors.is_empty());
         report.status = if failed { "error" } else { "ok" };
-        if let Err(e) = append_log(&log_path(&self.config.project), &report) {
+        if let Err(e) = append_line(&log_path(&self.config.project), &report) {
             report.status = "error";
             report.errors.push(format!("No se pudo escribir el registro de ejecuciones: {e}"));
         }
@@ -361,11 +471,12 @@ impl Island {
     }
 }
 
-fn append_log(path: &Path, report: &Report) -> std::io::Result<()> {
+/// One JSON line at the end of `path`.
+pub(crate) fn append_line<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut line = serde_json::to_string(report).map_err(std::io::Error::other)?;
+    let mut line = serde_json::to_string(value).map_err(std::io::Error::other)?;
     line.push('\n');
     std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(line.as_bytes())
 }

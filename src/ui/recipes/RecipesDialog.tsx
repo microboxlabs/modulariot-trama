@@ -164,7 +164,7 @@ function Details({ recipe, installedBoards, version, onOpenBoard }: Readonly<{
   );
 }
 
-function ParameterField({ parameter: p, value, problem, onChange }: Readonly<{
+export function ParameterField({ parameter: p, value, problem, onChange }: Readonly<{
   parameter: RecipeParameter;
   value: string | boolean | undefined;
   problem?: string;

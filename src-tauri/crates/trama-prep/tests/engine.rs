@@ -665,6 +665,22 @@ async fn large_sources_run_a_sample_pass_first() {
 }
 
 #[tokio::test]
+async fn a_cancelled_or_dropped_file_load_frees_the_board() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("load_cancel");
+    let r = recipe(vec![file_source("n1", "a")]);
+    let csv = write(&p, "trabajo/a.csv", "x\n1\n");
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert_eq!(prep.load_file_with_cancel(&p, &r, "n1", &csv, common::quiet(), &cancelled).await.unwrap_err().code, "cancelled");
+    assert!(tokio::time::timeout(Duration::from_millis(1), prep.load_file(&p, &r, "n1", &csv, common::quiet())).await.is_err(), "the load is dropped while it runs");
+    prep.load_file(&p, &r, "n1", &csv, common::quiet()).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_run_can_be_cancelled_and_a_second_run_is_busy() {
     if !live() {
         return;
@@ -818,6 +834,9 @@ async fn project_queries_read_published_tables_with_a_row_cap() {
     assert_eq!(prep.project_query(&p, "select 1; select 2", 10, t, &c).await.unwrap_err().code, "not_one_select");
     let outside = prep.project_query(&p, &format!("select * from read_csv({})", sql(&p.join("trabajo/trips.csv"))), 10, t, &c).await.unwrap_err();
     assert_eq!(outside.code, "not_allowed");
+    let key = write(&p, "datos/isla/claves/sobre.key", "no se lee");
+    let private = prep.project_query(&p, &format!("select content from read_blob({})", sql(&key)), 10, t, &c).await.unwrap_err();
+    assert_eq!(private.code, "not_allowed", "a project query reads only the published tables");
     let schema = prep.project_schema(&p);
     assert_eq!(schema[0].name, "fleet_totals");
     assert_eq!(schema[0].columns.iter().map(|c| (c.name.as_str(), c.kind)).collect::<Vec<_>>(), [("fleet", ColumnType::Text), ("trips", ColumnType::Integer), ("amount", ColumnType::Number)]);

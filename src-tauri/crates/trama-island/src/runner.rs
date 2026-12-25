@@ -1,37 +1,40 @@
-//! `serve`: a runner of shared boards. It keeps a stream open to the sharing server, runs the
-//! queries the server sends on the connections of the config and posts each result back.
+//! The runner of shared boards: a stream open to the board server. Each query it sends runs on
+//! the island's connections, or on the published tables for `proyecto`, and its result is
+//! posted back.
 
-use crate::config::Config;
 use crate::events::network;
-use crate::source::Connections;
+use crate::source::{current, Catalog};
 use crate::sse::{Event, Parser};
-use dashboard_core::{Actor, Error, ErrorKind, RunLimits};
+use dashboard_core::operations::{parse_query, OperationKind};
+use dashboard_core::{Actor, Error, ErrorKind, RunLimits, Stage};
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde::Serialize;
 use serde_json::Value;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{watch, Semaphore};
 use trama_board::document::{is_id, MAX_ID};
 use trama_board::live::runner::{Failure, Hello, Job, Outcome, Ready, Revoked, Served, JOBS_PATH, STREAM_PATH};
-use trama_board::live::{now, reading_of, Query};
+use trama_board::live::{now, reading_of, Quality, Query, Reading};
+use trama_prep::{Cancel, Prep};
 
 /// Queries in progress at once; a query beyond them is answered `busy`.
 pub const MAX_JOBS: u32 = 32;
 pub const MAX_CONNECTIONS: usize = 50;
-const ACTOR: &str = "Nodo Trama";
+/// The connection id of the published tables.
+pub const PROJECT: &str = dashboard_core::project::CONNECTION_ID;
+pub const PROJECT_TYPE: &str = "PROJECT";
+const ACTOR: &str = "Isla Trama";
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const MAX_WAIT: Duration = Duration::from_secs(60);
-/// A stream open this long sets the wait back to the first one.
-const STABLE: Duration = Duration::from_secs(60);
+/// A connection open this long sets the wait back to the first one.
+pub const STABLE: Duration = Duration::from_secs(60);
 /// This long without a byte ends the stream; the server writes a comment every
 /// `TRAMA_SSE_HEARTBEAT_SECONDS`, 20 by default.
 const SILENCE: Duration = Duration::from_secs(90);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long Ctrl-C or SIGTERM waits for the queries in progress.
+/// How long a stop waits for the queries in progress.
 const DRAIN: Duration = Duration::from_secs(30);
 
 pub fn query_log_path(project: &Path) -> PathBuf {
@@ -40,9 +43,8 @@ pub fn query_log_path(project: &Path) -> PathBuf {
 
 #[derive(Debug, PartialEq)]
 pub enum Exit {
-    /// Ctrl-C or SIGTERM.
     Stopped,
-    /// The server refused the stream or the token, removed the runner, or another process took its place.
+    /// The server refused the stream or the key, removed the runner, or another process took its place.
     Refused(String),
 }
 
@@ -52,19 +54,19 @@ enum End {
     Exit(String),
 }
 
-/// The wait before each reconnection, doubling from the first up to `MAX_WAIT`.
-struct Backoff {
+/// The wait before each reconnection, doubling from the first up to 60 s.
+pub struct Backoff {
     first: Duration,
     next: Duration,
 }
 
 impl Backoff {
-    fn new(first: Duration) -> Backoff {
+    pub fn new(first: Duration) -> Backoff {
         Backoff { first, next: first }
     }
 
-    /// `lasted`: how long the stream that ended was open; zero when none opened.
-    fn wait(&mut self, lasted: Duration) -> Duration {
+    /// `lasted`: how long the connection that ended was open; zero when none opened.
+    pub fn wait(&mut self, lasted: Duration) -> Duration {
         if lasted >= STABLE {
             self.next = self.first;
         }
@@ -74,9 +76,17 @@ impl Backoff {
     }
 }
 
+/// The published tables `proyecto` queries read.
+#[derive(Clone)]
+pub struct Tables {
+    pub prep: Prep,
+    pub project: PathBuf,
+}
+
 /// What the task of each query uses.
 struct Jobs {
-    connections: Connections,
+    catalog: Catalog,
+    tables: Option<Tables>,
     client: reqwest::Client,
     url: String,
     token: String,
@@ -85,12 +95,14 @@ struct Jobs {
     slots: Arc<Semaphore>,
 }
 
+/// Called with true when the server accepts the stream, false when it ends.
+pub type OnOpen = Arc<dyn Fn(bool) + Send + Sync>;
+
 pub struct Runner {
     jobs: Arc<Jobs>,
     served: Vec<Served>,
-    url: String,
-    token_env: String,
     first_wait: Duration,
+    on_open: OnOpen,
 }
 
 /// One line of `consultas.jsonl`.
@@ -108,7 +120,7 @@ struct Line<'a> {
     error: Option<String>,
 }
 
-/// `error.message` of a sharing server answer, or the answer's text.
+/// `error.message` of a board server answer, or the answer's text.
 fn server_message(body: &str) -> String {
     let parsed = serde_json::from_str::<Value>(body).ok();
     let text = parsed.as_ref().and_then(|v| v["error"]["message"].as_str()).unwrap_or(body.trim());
@@ -123,7 +135,7 @@ fn failure_text(f: &Failure) -> String {
     }
 }
 
-fn shown(d: Duration) -> String {
+pub(crate) fn shown(d: Duration) -> String {
     if d < Duration::from_secs(1) {
         format!("{} ms", d.as_millis())
     } else {
@@ -132,40 +144,57 @@ fn shown(d: Duration) -> String {
 }
 
 /// Returns once `stop` is true or its sender is gone.
-async fn stopped(stop: &mut watch::Receiver<bool>) {
+pub(crate) async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|s| *s).await;
 }
 
+fn coded(kind: ErrorKind, stage: Stage, code: &str, message: impl Into<String>) -> Error {
+    Error { kind, message: message.into(), status: None, stage: Some(stage), code: Some(code.into()), detail: None, position: None }
+}
+
+fn engine_error(e: trama_prep::Error, timeout: Duration) -> Error {
+    match e.code.as_str() {
+        "engine_missing" => coded(ErrorKind::Unsupported, Stage::Config, "engine_missing", "La isla no tiene el motor DuckDB para leer sus tablas"),
+        "timeout" => coded(ErrorKind::Limit, Stage::Timeout, "timeout", format!("The statement did not finish within {} seconds", timeout.as_secs())),
+        "io" => Error { kind: ErrorKind::Storage, code: Some(e.code), ..Error::new(ErrorKind::Storage, e.message) },
+        _ => coded(ErrorKind::Upstream, Stage::Query, &e.code, e.message),
+    }
+}
+
+fn quality(q: Option<trama_prep::Quality>) -> Option<Quality> {
+    match q? {
+        trama_prep::Quality::Example => Some(Quality::Example),
+        trama_prep::Quality::Sample => Some(Quality::Sample),
+        trama_prep::Quality::Complete => None,
+    }
+}
+
 impl Runner {
-    /// The token and the secrets come from `env`.
-    pub fn new(config: Config, env: &dyn Fn(&str) -> Option<String>) -> Result<Runner, String> {
-        let server = config.server.clone().ok_or("Falta [server] en la configuración: serve necesita url y token_env")?;
-        let n = config.connections.len();
+    /// `served`: the connections to declare, 1 to 50 with Trama ids.
+    pub fn new(client: reqwest::Client, url: &str, token: String, served: Vec<Served>, catalog: Catalog, tables: Option<Tables>, log: PathBuf) -> Result<Runner, String> {
+        let n = served.len();
         if !(1..=MAX_CONNECTIONS).contains(&n) {
-            return Err(format!("Un nodo sirve de 1 a {MAX_CONNECTIONS} conexiones; la configuración tiene {n}"));
+            return Err(format!("Un runner sirve de 1 a {MAX_CONNECTIONS} conexiones; hay {n}"));
         }
-        if let Some(id) = config.connections.keys().find(|id| !is_id(id)) {
-            return Err(format!("connections.\"{id}\" no es un id de conexión de Trama (letras, números, _, - y .; hasta {MAX_ID} caracteres): copia los bloques que muestra Trama al agregar el nodo"));
+        if let Some(s) = served.iter().find(|s| !is_id(&s.id)) {
+            return Err(format!("\"{}\" no es un id de conexión de Trama (letras, números, _, - y .; hasta {MAX_ID} caracteres)", s.id));
         }
-        let token = env(&server.token_env).filter(|t| !t.is_empty()).ok_or_else(|| format!("Falta la variable de entorno {} con la clave del nodo (server.token_env)", server.token_env))?;
-        let connections = Connections::open_all(&config, MAX_JOBS as usize, env)?;
-        let served = connections.served()?;
-        let log = query_log_path(&config.project);
-        let dir = log.parent().unwrap_or(&config.project);
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let client = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| format!("No se pudo crear el cliente HTTP: {e}"))?;
-        let url = server.url.trim_end_matches('/').to_string();
-        let jobs = Jobs { connections, client, url: url.clone(), token, log, writing: Mutex::new(()), slots: Arc::new(Semaphore::new(MAX_JOBS as usize)) };
-        Ok(Runner { jobs: Arc::new(jobs), served, url, token_env: server.token_env, first_wait: FIRST_WAIT })
+        if let Some(dir) = log.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let url = url.trim_end_matches('/').to_string();
+        let jobs = Jobs { catalog, tables, client, url, token, log, writing: Mutex::new(()), slots: Arc::new(Semaphore::new(MAX_JOBS as usize)) };
+        Ok(Runner { jobs: Arc::new(jobs), served, first_wait: FIRST_WAIT, on_open: Arc::new(|_| {}) })
     }
 
     /// The first wait before reconnecting; it doubles up to 60 s.
     pub fn with_backoff(mut self, first: Duration) -> Runner {
         self.first_wait = first;
+        self
+    }
+
+    pub fn on_open(mut self, f: OnOpen) -> Runner {
+        self.on_open = f;
         self
     }
 
@@ -181,7 +210,9 @@ impl Runner {
             let (end, lasted) = match opened {
                 Ok(mut response) => {
                     let since = Instant::now();
-                    match self.read(&mut response, &mut stop).await {
+                    let read = self.read(&mut response, &mut stop).await;
+                    (self.on_open)(false);
+                    match read {
                         Some(end) => (end, since.elapsed()),
                         None => {
                             // The stream stays open until the queries in progress post their results.
@@ -209,25 +240,26 @@ impl Runner {
 
     async fn open(&self) -> Result<reqwest::Response, End> {
         let hello = Hello { connections: self.served.clone(), version: env!("CARGO_PKG_VERSION").into() };
+        let url = &self.jobs.url;
         let request = self
             .jobs
             .client
-            .post(format!("{}{STREAM_PATH}", self.url))
+            .post(format!("{url}{STREAM_PATH}"))
             .bearer_auth(&self.jobs.token)
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT, "text/event-stream")
             .body(serde_json::to_vec(&hello).unwrap_or_default());
         let response = match tokio::time::timeout(ANSWER_TIMEOUT, request.send()).await {
             Ok(Ok(r)) => r,
-            Ok(Err(e)) => return Err(End::Retry(format!("Sin conexión con el servidor ({})", network(&e)))),
-            Err(_) => return Err(End::Retry(format!("El servidor no respondió en {} s", ANSWER_TIMEOUT.as_secs()))),
+            Ok(Err(e)) => return Err(End::Retry(format!("Sin conexión con el servidor de pizarras ({})", network(&e)))),
+            Err(_) => return Err(End::Retry(format!("El servidor de pizarras no respondió en {} s", ANSWER_TIMEOUT.as_secs()))),
         };
         match response.status().as_u16() {
             200..=299 => Ok(response),
-            status @ (401 | 403) => Err(End::Exit(format!("El servidor rechazó la clave del nodo ({status}): revisa la variable {} (server.token_env)", self.token_env))),
-            404 => Err(End::Exit(format!("{}{STREAM_PATH} respondió 404: revisa server.url", self.url))),
-            status @ 500..=599 => Err(End::Retry(format!("El servidor respondió {status}"))),
-            status => Err(End::Exit(format!("El servidor rechazó el flujo ({status}): {}", server_message(&response.text().await.unwrap_or_default())))),
+            status @ (401 | 403) => Err(End::Exit(format!("El servidor de pizarras rechazó la clave del runner ({status}): crea la clave otra vez en Trama"))),
+            404 => Err(End::Exit(format!("{url}{STREAM_PATH} respondió 404: revisa la dirección del servidor de pizarras"))),
+            status @ 500..=599 => Err(End::Retry(format!("El servidor de pizarras respondió {status}"))),
+            status => Err(End::Exit(format!("El servidor de pizarras rechazó el flujo ({status}): {}", server_message(&response.text().await.unwrap_or_default())))),
         }
     }
 
@@ -242,9 +274,9 @@ impl Runner {
             };
             let bytes = match chunk {
                 Ok(Ok(Some(bytes))) => bytes,
-                Ok(Ok(None)) => return Some(End::Retry("El servidor cerró el flujo".into())),
-                Ok(Err(e)) => return Some(End::Retry(format!("Se cortó el flujo ({})", network(&e)))),
-                Err(_) => return Some(End::Retry(format!("El servidor no envió nada en {} s", SILENCE.as_secs()))),
+                Ok(Ok(None)) => return Some(End::Retry("El servidor de pizarras cerró el flujo".into())),
+                Ok(Err(e)) => return Some(End::Retry(format!("Se cortó el flujo con el servidor de pizarras ({})", network(&e)))),
+                Err(_) => return Some(End::Retry(format!("El servidor de pizarras no envió nada en {} s", SILENCE.as_secs()))),
             };
             for event in parser.feed(&bytes) {
                 if let Some(end) = self.event(event) {
@@ -259,17 +291,18 @@ impl Runner {
             "ready" => match serde_json::from_str::<Ready>(&event.data) {
                 Ok(r) => {
                     let n = r.connections.len();
-                    println!("Nodo «{}» conectado a {} · {n} {}: {}", r.name, self.url, if n == 1 { "conexión" } else { "conexiones" }, r.connections.join(", "));
+                    println!("Runner «{}» conectado a {} · {n} {}: {}", r.name, self.jobs.url, if n == 1 { "conexión" } else { "conexiones" }, r.connections.join(", "));
+                    (self.on_open)(true);
                 }
-                Err(e) => eprintln!("El aviso de conexión del servidor no se entiende: {e}"),
+                Err(e) => eprintln!("El aviso de conexión del servidor de pizarras no se entiende: {e}"),
             },
             "run" => self.start(&event.data),
             "revoked" => {
                 let reason = serde_json::from_str::<Revoked>(&event.data).map(|r| r.reason).unwrap_or_default();
                 return Some(match reason.as_str() {
-                    "deleted" => End::Exit("Este nodo se quitó en Trama: su clave ya no sirve".into()),
-                    "replaced" => End::Exit("Otro proceso se conectó con la clave de este nodo; este se detiene".into()),
-                    _ => End::Retry("El servidor se está deteniendo".into()),
+                    "deleted" => End::Exit("El runner se quitó en Trama: su clave ya no sirve".into()),
+                    "replaced" => End::Exit("Otro proceso se conectó con la clave de este runner; este se detiene".into()),
+                    _ => End::Retry("El servidor de pizarras se está deteniendo".into()),
                 });
             }
             _ => {}
@@ -282,9 +315,9 @@ impl Runner {
         let job = match serde_json::from_str::<Job>(data) {
             Ok(job) => job,
             Err(e) => {
-                eprintln!("Una consulta del servidor no se entiende: {e}");
+                eprintln!("Una consulta del servidor de pizarras no se entiende: {e}");
                 let Some(id) = serde_json::from_str::<Value>(data).ok().and_then(|v| v["job"].as_str().map(str::to_string)) else { return };
-                let failure = Error::new(ErrorKind::Invalid, format!("El nodo no entiende la consulta ({e}); actualiza trama-island"));
+                let failure = Error::new(ErrorKind::Invalid, format!("La isla no entiende la consulta ({e}); actualiza trama-island"));
                 tokio::spawn(async move { jobs.post(&id, &Outcome::Error(Failure::from(&failure))).await });
                 return;
             }
@@ -302,7 +335,7 @@ impl Runner {
     async fn stop(&self) -> Exit {
         if tokio::time::timeout(DRAIN, self.jobs.slots.acquire_many(MAX_JOBS)).await.is_err() {
             let left = MAX_JOBS as usize - self.jobs.slots.available_permits();
-            eprintln!("El nodo se detuvo con {left} consultas en curso");
+            eprintln!("El runner se detuvo con {left} consultas en curso");
         }
         Exit::Stopped
     }
@@ -312,12 +345,16 @@ impl Jobs {
     async fn run(&self, job: Job) {
         let at = now();
         let started = Instant::now();
-        let actor = Actor::agent(ACTOR, Some(job.board.clone()).filter(|b| !b.is_empty()));
-        let result = self.connections.run_query(&job.request, RunLimits::from(job.limits), &actor).await;
+        let result = match (&self.tables, job.request.connection_id.as_str()) {
+            (Some(tables), PROJECT) => self.project(tables, &job).await,
+            _ => {
+                let actor = Actor::agent(ACTOR, Some(job.board.clone()).filter(|b| !b.is_empty()));
+                current(&self.catalog).run_query(&job.request, RunLimits::from(job.limits), &actor).await.map(reading_of)
+            }
+        };
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let (outcome, rows) = match result {
-            Ok(r) => {
-                let reading = reading_of(r);
+            Ok(reading) => {
                 let rows = reading.row_count;
                 (Outcome::Reading(reading), rows)
             }
@@ -326,8 +363,25 @@ impl Jobs {
         self.answer(&job, &at, ms, rows, outcome).await;
     }
 
+    /// One SQL statement without parameters on the published tables.
+    async fn project(&self, tables: &Tables, job: &Job) -> Result<Reading, Error> {
+        let (body, _) = job.request.body();
+        let op = parse_query(&body)?;
+        if op.kind != OperationKind::Sql {
+            return Err(Error::new(ErrorKind::Unsupported, "The project connection runs SQL queries"));
+        }
+        if !op.parameters.is_empty() {
+            return Err(Error::new(ErrorKind::Unsupported, "Queries on the project connection take no parameters"));
+        }
+        let limits = RunLimits::from(job.limits);
+        let statement = op.statement.as_deref().unwrap_or_default();
+        let reading = tables.prep.project_query(&tables.project, statement, limits.max_rows as u64, limits.timeout, &Cancel::default()).await.map_err(|e| engine_error(e, limits.timeout))?;
+        let result = dashboard_core::rows_within(reading.rows.rows, &limits)?;
+        Ok(Reading { quality: quality(reading.quality), ..reading_of(result) })
+    }
+
     async fn busy(&self, job: Job) {
-        let e = Error::new(ErrorKind::Busy, format!("El nodo ya ejecuta {MAX_JOBS} consultas; reintenta en un momento"));
+        let e = Error::new(ErrorKind::Busy, format!("La isla ya ejecuta {MAX_JOBS} consultas; reintenta en un momento"));
         self.answer(&job, &now(), 0, 0, Outcome::Error(Failure::from(&e))).await;
     }
 
@@ -349,7 +403,10 @@ impl Jobs {
             status: if errors.is_empty() { "ok" } else { "error" },
             error: (!errors.is_empty()).then(|| errors.join("; ")),
         };
-        self.log(&line);
+        let _one_writer = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(e) = crate::run::append_line(&self.log, &line) {
+            eprintln!("No se pudo escribir el registro de consultas {}: {e}", self.log.display());
+        }
     }
 
     async fn post(&self, job: &str, outcome: &Outcome) -> Result<(), String> {
@@ -366,18 +423,8 @@ impl Jobs {
         let response = answer.map_err(|e| format!("No se pudo enviar el resultado ({})", network(&e)))?;
         match response.status().as_u16() {
             200..=299 => Ok(()),
-            404 => Err("El servidor ya no espera este resultado (404)".into()),
-            status => Err(format!("El servidor rechazó el resultado ({status}): {}", server_message(&response.text().await.unwrap_or_default()))),
-        }
-    }
-
-    fn log(&self, line: &Line) {
-        let mut text = serde_json::to_string(line).unwrap_or_default();
-        text.push('\n');
-        let _one_writer = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        let written = std::fs::OpenOptions::new().create(true).append(true).open(&self.log).and_then(|mut f| f.write_all(text.as_bytes()));
-        if let Err(e) = written {
-            eprintln!("No se pudo escribir el registro de consultas {}: {e}", self.log.display());
+            404 => Err("El servidor de pizarras ya no espera este resultado (404)".into()),
+            status => Err(format!("El servidor de pizarras rechazó el resultado ({status}): {}", server_message(&response.text().await.unwrap_or_default()))),
         }
     }
 }
@@ -387,7 +434,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_wait_doubles_up_to_a_minute_and_a_long_stream_resets_it() {
+    fn the_wait_doubles_up_to_a_minute_and_a_long_connection_resets_it() {
         let mut b = Backoff::new(FIRST_WAIT);
         let waits: Vec<u64> = (0..8).map(|_| b.wait(Duration::ZERO).as_secs()).collect();
         assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);

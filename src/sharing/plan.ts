@@ -149,7 +149,7 @@ export function publishedLine(plan: Pick<PublishPlan, "connections">, runners: R
   if (places > 1) return "Los datos se actualizan desde varios lugares";
   if (server) return "El servidor actualiza los datos";
   if (computer) return "Los datos se actualizan mientras Trama está abierta en este equipo";
-  return `El nodo «${[...nodes][0]}» actualiza los datos`;
+  return `La isla «${[...nodes][0]}» actualiza los datos`;
 }
 
 /** The name of the runner that runs each connection's queries, by connection id. `board` is the share's current version. */
@@ -164,7 +164,7 @@ export function runnerNames(share: Pick<ShareDetail, "runnerQueries">, board: Pi
 
 /** How a connection's data reaches the people who open the link. `runner`: the name of the runner that runs its queries. */
 export function connectionLine(c: PlanConnection, runner?: string): string {
-  if (!c.server) return runner ? `Las actualiza el nodo «${runner}»` : "Datos leídos en este equipo; se actualizan mientras Trama está abierta";
+  if (!c.server) return runner ? `Las actualiza la isla «${runner}»` : "Datos leídos en este equipo; se actualizan mientras Trama está abierta";
   return c.credential ? `Credencial «${c.credential.name}» · ${credentialKindLabel(c.credential.kind)}` : "Sin credencial";
 }
 

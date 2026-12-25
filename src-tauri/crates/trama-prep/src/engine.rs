@@ -51,11 +51,16 @@ pub(crate) struct Script {
     statements: Vec<(String, bool)>,
     /// Files outside `datos/` this call may read, such as a file being profiled.
     pub(crate) read_files: Vec<PathBuf>,
+    /// The only folder of `datos/` this call may use; all of `datos/` when `None`.
+    within: Option<&'static str>,
 }
 
 impl Script {
     pub(crate) fn reading(read_files: Vec<PathBuf>) -> Self {
-        Self { statements: vec![], read_files }
+        Self { read_files, ..Self::default() }
+    }
+    pub(crate) fn within(folder: &'static str) -> Self {
+        Self { within: Some(folder), ..Self::default() }
     }
     pub(crate) fn exec(&mut self, sql: impl Into<String>) -> &mut Self {
         self.statements.push((sql.into(), false));
@@ -146,7 +151,7 @@ impl Engine {
     }
 
     async fn run_in(&self, datos: &Path, scratch: &Path, script: Script, cancel: &Cancel, timeout: Duration) -> Result<Vec<Vec<Map<String, Value>>>> {
-        let mut text = lockdown(datos, scratch, &script.read_files);
+        let mut text = lockdown(datos, script.within, scratch, &script.read_files);
         let expected = script.statements.iter().filter(|(_, o)| *o).count();
         for (sql, _) in &script.statements {
             text.push_str(sql);
@@ -190,8 +195,9 @@ impl Engine {
 /// configuration; the temporary directory can no longer change once external access is off.
 /// `INSTALL` downloads into an allowed extension directory even with external access
 /// off, so the extension directory is the project folder, which is not allowed.
-fn lockdown(datos: &Path, scratch: &Path, read_files: &[PathBuf]) -> String {
-    let dir = format!("{}{}", datos.to_string_lossy(), std::path::MAIN_SEPARATOR);
+fn lockdown(datos: &Path, within: Option<&str>, scratch: &Path, read_files: &[PathBuf]) -> String {
+    let allowed = within.map_or_else(|| datos.to_path_buf(), |w| datos.join(w));
+    let dir = format!("{}{}", allowed.to_string_lossy(), std::path::MAIN_SEPARATOR);
     let project = datos.parent().unwrap_or(datos);
     let files: Vec<String> = read_files.iter().map(|f| sqltext::path(f)).collect();
     format!(
