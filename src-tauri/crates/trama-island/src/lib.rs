@@ -4,9 +4,11 @@
 pub mod config;
 pub mod events;
 pub mod findings;
+pub mod identity;
 pub mod installed;
 pub mod opamp;
 pub mod run;
+pub mod seal;
 pub mod serve;
 pub mod source;
 pub mod sse;

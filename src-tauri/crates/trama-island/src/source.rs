@@ -4,7 +4,7 @@
 use crate::config::Config;
 use dashboard_core::export::{ColumnKind, ExportLimits};
 use dashboard_core::{Actor, ErrorKind, QueryResult, RunLimits, Stage, Store};
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
@@ -15,6 +15,37 @@ use trama_prep::{Cancel, ColumnType, Error, Export, ExportFuture, QuerySource, R
 
 pub const TENANT: &str = "isla";
 const ACTOR: &str = "Isla Trama";
+
+/// A connection with its credential, as the store takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spec {
+    pub name: String,
+    pub kind: String,
+    pub target: Option<String>,
+    pub settings: Option<Value>,
+    pub credential: Option<Value>,
+}
+
+impl Spec {
+    /// The datasource body of `dashboard-core`. An empty target or settings object is left out:
+    /// PostgREST refuses settings, and database types derive the target from them.
+    pub fn datasource(&self) -> Value {
+        let mut body = Map::new();
+        body.insert("name".into(), Value::String(self.name.clone()));
+        body.insert("type".into(), Value::String(self.kind.clone()));
+        body.insert("isActive".into(), Value::Bool(true));
+        if let Some(t) = self.target.as_ref().filter(|t| !t.trim().is_empty()) {
+            body.insert("target".into(), Value::String(t.clone()));
+        }
+        if let Some(s) = self.settings.as_ref().filter(|s| !s.is_null() && s.as_object().is_none_or(|o| !o.is_empty())) {
+            body.insert("settings".into(), s.clone());
+        }
+        if self.credential.is_some() {
+            body.insert("credentialRef".into(), Value::String(self.name.clone()));
+        }
+        Value::Object(body)
+    }
+}
 
 /// What one query read from its connection.
 #[derive(Clone, Debug, Default, PartialEq)]
