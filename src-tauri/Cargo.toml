@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+crypto_box = { version = "0.9.1", features = ["seal"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dashboard-core = { path = "crates/dashboard-core" }
 trama-board = { path = "crates/trama-board" }
