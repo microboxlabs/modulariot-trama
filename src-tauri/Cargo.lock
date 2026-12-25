@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "dashboard-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -7050,7 +7050,7 @@ dependencies = [
 
 [[package]]
 name = "trama"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -7104,7 +7104,7 @@ dependencies = [
 
 [[package]]
 name = "trama-island"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",

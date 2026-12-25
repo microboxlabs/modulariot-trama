@@ -3,7 +3,7 @@ members = ["crates/dashboard-core", "crates/trama-board", "crates/trama-island",
 
 [package]
 name = "trama"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 
 [lib]
