@@ -91,7 +91,7 @@ export class BoardServerLinks {
   private async clean(deps: LinkDeps): Promise<void> {
     if (this.cleaning || !this.undeleted.size) return;
     this.cleaning = true;
-    for (const id of [...this.undeleted]) await this.drop(deps, id);
+    for (const id of this.undeleted) await this.drop(deps, id);
     this.cleaning = false;
   }
 
