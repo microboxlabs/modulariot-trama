@@ -239,6 +239,20 @@ impl Store {
         Ok(())
     }
 
+    /// Sends HTTP requests through the proxy named by `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`,
+    /// except for the hosts in `NO_PROXY`. Refused after `restrict`: the address policy would not
+    /// see the addresses the proxy connects to.
+    pub fn use_proxy_from_env(&mut self) -> Result<()> {
+        if self.policy.is_some() {
+            return Err(Error::new(ErrorKind::Storage, "A restricted store does not use a proxy"));
+        }
+        self.http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| Error::new(ErrorKind::Storage, format!("HTTP client: {e}")))?;
+        Ok(())
+    }
+
     /// Runs the store starts at once across all connections; `MAX_CONCURRENT` by default.
     pub fn set_max_running(&mut self, runs: usize) {
         self.running = Semaphore::new(runs.max(1));
@@ -1288,6 +1302,7 @@ mod tests {
     async fn a_restricted_store_refuses_local_files_and_refused_addresses() {
         let mut s = store();
         s.restrict(Arc::new(crate::net::is_public)).unwrap();
+        assert!(s.use_proxy_from_env().is_err(), "a proxy would connect to addresses the policy never sees");
         async fn run(s: &Store, id: String) -> Result<QueryResult> {
             s.run_query("a", &id, &json!({ "kind": "SQL", "statement": "select 1" }), &json!({}), RunLimits::default(), &Actor::person()).await
         }

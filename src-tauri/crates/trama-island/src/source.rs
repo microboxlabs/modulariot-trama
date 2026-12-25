@@ -83,6 +83,7 @@ impl Connections {
     /// An empty store that runs up to `runs` queries at once.
     pub fn new(runs: usize) -> Result<Connections, String> {
         let mut store = Store::open_in_memory(&random_key()).map_err(|e| e.message)?;
+        store.use_proxy_from_env().map_err(|e| e.message)?;
         store.set_max_running(runs);
         Ok(Connections { store })
     }
