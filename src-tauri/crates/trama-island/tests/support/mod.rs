@@ -27,7 +27,8 @@ pub struct Events {
     received: Arc<Mutex<Vec<Value>>>,
 }
 
-async fn request(sock: &mut TcpStream) -> Option<Value> {
+/// One HTTP/1.1 request: its path, authorization header and JSON body.
+pub async fn request(sock: &mut TcpStream) -> Option<Value> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
     let (head, length) = loop {

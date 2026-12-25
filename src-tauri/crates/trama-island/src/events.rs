@@ -36,7 +36,7 @@ fn error_text(body: &str) -> String {
 }
 
 /// A reqwest error without its URL.
-fn network(e: &reqwest::Error) -> &'static str {
+pub(crate) fn network(e: &reqwest::Error) -> &'static str {
     if e.is_timeout() {
         "tiempo agotado"
     } else if e.is_connect() {

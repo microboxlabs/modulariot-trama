@@ -273,7 +273,8 @@ async fn a_download_counts_once_per_full_installer_answer() {
     assert_eq!(site.get("/downloads/0.3.0/Trama_0.3.0_x64-setup.exe", &[("referer", "https://www.bing.com/")]).await.status(), StatusCode::OK);
     assert_eq!(site.get("/downloads/0.3.0/Trama_0.3.0_amd64.AppImage", &[]).await.status(), StatusCode::OK);
 
-    let skipped: Vec<(Method, &str, Vec<(&str, &str)>, StatusCode)> = vec![
+    type Request<'a> = (Method, &'a str, Vec<(&'a str, &'a str)>, StatusCode);
+    let skipped: Vec<Request> = vec![
         (Method::HEAD, dmg, vec![], StatusCode::OK),
         (Method::GET, dmg, vec![("range", "bytes=4-")], StatusCode::PARTIAL_CONTENT),
         (Method::GET, dmg, vec![("if-none-match", etag.as_str())], StatusCode::NOT_MODIFIED),

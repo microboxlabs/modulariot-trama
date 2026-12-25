@@ -41,7 +41,7 @@ async fn a_recipe_runs_and_verifies_against_the_simulators() {
     let mut config = Config::load(&crate_dir.join("examples/simuladores.toml")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     config.project = dir.path().join("proyecto");
-    config.duckdb = engine;
+    config.duckdb = Some(engine);
     let tests = crate_dir.join("../../../recetas").join(package.folder()).join("pruebas");
     let mut connections = BTreeMap::new();
     let mut files = BTreeMap::new();

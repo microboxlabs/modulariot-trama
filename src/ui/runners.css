@@ -1,0 +1,26 @@
+.runners { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.runners code { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.runners p code { white-space: nowrap; }
+.runners-add { align-self: flex-start; margin-bottom: 6px; }
+.runner-mark { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--hover); color: var(--muted); }
+.runner-mark.on { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--okText); }
+.runner-conns { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--ink); }
+.runner-conns li { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.runner-panel { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; padding: 14px 16px; border-radius: 12px; box-shadow: 0 0 0 1px var(--lineStrong); }
+.runner-panel h3 { margin: 6px 0 0; font-size: 13px; font-weight: 650; }
+.runner-panel h3:first-child { margin-top: 0; }
+.runner-panel p { margin: 0; line-height: 1.45; }
+.runner-label { display: flex; flex-direction: column; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.runner-label .dialog-input { font-weight: 400; color: var(--ink); }
+.runner-copy { display: flex; align-items: flex-start; gap: 8px; }
+.runner-token, .runner-config {
+  flex: 1; min-width: 0; margin: 0; padding: 8px 10px; border-radius: 8px;
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink);
+}
+.runner-token { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.runner-config { max-height: 260px; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.runner-empty { flex: 1; align-self: center; }
+.runner-choices { display: flex; flex-direction: column; gap: 2px; }
+.runner-choice { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.runner-choice input { accent-color: var(--brandInk); }
+.runner-actions { display: flex; align-items: center; gap: 8px; }

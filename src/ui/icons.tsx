@@ -76,6 +76,14 @@ export const GaugeIcon = () => (
   </svg>
 );
 
+export const ServerIcon = () => (
+  <svg {...line}>
+    <rect x="2.3" y="2.5" width="11.4" height="4.6" rx="1.3" />
+    <rect x="2.3" y="8.9" width="11.4" height="4.6" rx="1.3" />
+    <path d="M4.9 4.8h.01M4.9 11.2h.01" />
+  </svg>
+);
+
 export const InfoIcon = () => (
   <svg {...line}>
     <circle cx="8" cy="8" r="6" />

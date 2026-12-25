@@ -14,7 +14,7 @@ dashboard-core = { path = "../dashboard-core" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 trama-board = { path = "../trama-board" }
 trama-prep = { path = "../trama-prep" }
@@ -23,4 +23,4 @@ trama-recipes = { path = "../trama-recipes" }
 [dev-dependencies]
 rusqlite = { version = "0.43", features = ["bundled", "column_decltype", "limits"] }
 tempfile = "3"
-tokio = { version = "1", features = ["io-util", "net"] }
+tokio = { version = "1", features = ["io-util", "net", "process"] }

@@ -5,8 +5,9 @@ import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
 import { AiSettings } from "./AiSettings";
 import { Connections, PlugIcon, type ConnectionTarget, type NewConnectionTarget } from "./Connections";
-import { ContrastIcon, GaugeIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
+import { ContrastIcon, GaugeIcon, InfoIcon, ServerIcon, SparkIcon, UserIcon } from "./icons";
 import { PlanScreen, type PlanScreenProps } from "./PlanScreen";
+import { Runners, type RunnersProps } from "./Runners";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
 import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
@@ -15,13 +16,14 @@ import { browserStorage } from "../sharing/organizations";
 import { telemetry, usageStatsConfigured } from "../telemetry/telemetry";
 import { openExternal } from "./external";
 
-export type SettingsSection = "cuenta" | "plan" | "ia" | "conexiones" | "apariencia" | "acerca";
+export type SettingsSection = "cuenta" | "plan" | "ia" | "conexiones" | "nodos" | "apariencia" | "acerca";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Element }[] = [
   { id: "cuenta", label: "Cuenta", icon: UserIcon },
   { id: "plan", label: "Tu plan", icon: GaugeIcon },
   { id: "ia", label: "IA", icon: SparkIcon },
   { id: "conexiones", label: "Conexiones", icon: PlugIcon },
+  { id: "nodos", label: "Nodos", icon: ServerIcon },
   { id: "apariencia", label: "Apariencia", icon: ContrastIcon },
   { id: "acerca", label: "Acerca de", icon: InfoIcon },
 ];
@@ -36,10 +38,12 @@ interface Props {
   plan?: PlanScreenProps;
   /** Opens Conexiones on this connection, or on the form for a new one. */
   connection?: ConnectionTarget | NewConnectionTarget | null;
+  /** Present when the build has a sharing server and there is a session. */
+  runners?: RunnersProps;
 }
 
-export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connection }: Readonly<Props>) {
-  const sections = plan ? SECTIONS : SECTIONS.filter((s) => s.id !== "plan");
+export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connection, runners }: Readonly<Props>) {
+  const sections = SECTIONS.filter((s) => (s.id !== "plan" || plan) && (s.id !== "nodos" || runners));
   const [chosen, setChosen] = useState(initial);
   useEffect(() => {
     if (connection) setChosen("conexiones");
@@ -71,6 +75,7 @@ export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connec
         {section === "plan" && plan && <PlanScreen {...plan} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
         {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} target={connection} />}
+        {section === "nodos" && runners && <Runners {...runners} />}
         {section === "apariencia" && <AppearancePicker />}
         {section === "acerca" && (
           <div className="about">

@@ -1701,6 +1701,7 @@ function Workspace({
             setOnboarding("open");
           }}
           plan={platform && account ? planScreen : undefined}
+          runners={sharing.api && sharingState.status === "ready" ? { api: sharing.api, server: sharing.api.base } : undefined}
           initial={settings} connection={connectionTarget} onClose={() => {
             setSettings(null);
             setConnectionTarget(null);

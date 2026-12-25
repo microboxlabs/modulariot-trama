@@ -39,6 +39,7 @@ export const ERRORS = {
   not_found: 404,
   already_shared: 409,
   not_live: 409,
+  runner_limit: 409,
   body_too_large: 413,
   upload_list_mismatch: 422,
   connection_unused: 422,
@@ -63,6 +64,8 @@ export const LIMITS = {
   maxAssetBytes: 10_485_760,
   maxThumbnailBytes: 1_048_576,
   maxConnections: 50,
+  maxRunners: 10,
+  maxRunnerConnections: 50,
   maxQueries: 200,
   maxInvites: 100,
   maxEmailsPerRequest: 50,
@@ -72,7 +75,8 @@ export const LIMITS = {
   ticketSeconds: 60,
 } as const;
 
-export type Auth = "none" | "session" | "owner" | "viewer" | "dev";
+/** `runner`: a runner token. */
+export type Auth = "none" | "session" | "owner" | "viewer" | "runner" | "dev";
 export interface Endpoint {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
@@ -98,6 +102,11 @@ export const ENDPOINTS: Endpoint[] = [
   { method: "DELETE", path: "/api/shares/{id}", auth: "owner" },
   { method: "GET", path: "/api/connections", auth: "session" },
   { method: "GET", path: "/api/directory", auth: "session" },
+  { method: "POST", path: "/api/runners", auth: "session" },
+  { method: "GET", path: "/api/runners", auth: "session" },
+  { method: "DELETE", path: "/api/runners/{id}", auth: "session" },
+  { method: "POST", path: "/api/runner/stream", auth: "runner" },
+  { method: "POST", path: "/api/runner/jobs/{job}", auth: "runner" },
   { method: "GET", path: "/api/view/{id}", auth: "viewer" },
   { method: "GET", path: "/api/view/{id}/thumbnail", auth: "viewer" },
   { method: "GET", path: "/api/view/{id}/assets/{name}", auth: "viewer" },
@@ -237,7 +246,15 @@ export interface ShareDetail {
   connections: SharedConnection[];
   /** Query ids of the current version whose rows this computer sends. */
   desktopQueries: string[];
+  /** Queries of the current version that a runner of the owner runs. */
+  runnerQueries: RunnerQuery[];
   versions: { version: number; createdAt: string }[];
+}
+
+export interface RunnerQuery {
+  query: string;
+  runner: string;
+  runnerName: string;
 }
 
 export type ListScope = "mine" | "withMe";
@@ -285,6 +302,29 @@ export type DirectoryEntry =
 export interface AssetUploaded {
   name: string;
   size: number;
+}
+
+// ---- runners
+
+/** A connection a runner declared: the id board queries name, and its type. */
+export interface RunnerConnection {
+  id: string;
+  type: DataSourceKind;
+}
+
+export interface RunnerSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  online: boolean;
+  /** The connections it declared last. */
+  connections: RunnerConnection[];
+}
+
+/** `token` is in this answer only. */
+export interface CreatedRunner extends RunnerSummary {
+  token: string;
 }
 
 // ---- viewers

@@ -40,6 +40,7 @@
     "not_found": 404,
     "already_shared": 409,
     "not_live": 409,
+    "runner_limit": 409,
     "body_too_large": 413,
     "upload_list_mismatch": 422,
     "connection_unused": 422,
@@ -146,6 +147,31 @@
       "auth": "session"
     },
     {
+      "method": "POST",
+      "path": "/api/runners",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runners",
+      "auth": "session"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/runners/{id}",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/runner/stream",
+      "auth": "runner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/runner/jobs/{job}",
+      "auth": "runner"
+    },
+    {
       "method": "GET",
       "path": "/api/view/{id}",
       "auth": "viewer"
@@ -189,6 +215,8 @@
     "maxAssetBytes": 10485760,
     "maxThumbnailBytes": 1048576,
     "maxConnections": 50,
+    "maxRunners": 10,
+    "maxRunnerConnections": 50,
     "maxQueries": 200,
     "maxInvites": 100,
     "maxEmailsPerRequest": 50,

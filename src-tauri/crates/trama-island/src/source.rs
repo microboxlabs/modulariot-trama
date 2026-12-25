@@ -1,14 +1,15 @@
-//! The island's connections: an in-memory `dashboard-core` store and the query source of
-//! the preparation, which exports through it as the desktop app does.
+//! The island's connections: an in-memory `dashboard-core` store. The preparation exports
+//! through it as the desktop app does; `serve` runs board queries on it.
 
 use crate::config::Config;
 use dashboard_core::export::{ColumnKind, ExportLimits};
-use dashboard_core::{Actor, ErrorKind, Stage, Store};
+use dashboard_core::{Actor, ErrorKind, QueryResult, RunLimits, Stage, Store};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use trama_board::live::runner::Served;
 use trama_board::live::Query;
 use trama_prep::{Cancel, ColumnType, Error, Export, ExportFuture, QuerySource, RecipeQuery};
 
@@ -35,16 +36,39 @@ fn random_key() -> String {
 impl Connections {
     /// The store with the connections the recipes of `config` bind; secrets come from `env`.
     pub fn open(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Result<Connections, String> {
-        let store = Store::open_in_memory(&random_key()).map_err(|e| e.message)?;
-        let actor = Actor::agent(ACTOR, None);
         let used: BTreeSet<&String> = config.recipes.iter().flat_map(|r| r.connections.values()).collect();
-        for (name, c) in config.connections.iter().filter(|(name, _)| used.contains(name)) {
+        let store = Store::open_in_memory(&random_key()).map_err(|e| e.message)?;
+        Self::with(store, config, &|name| used.contains(name), env)
+    }
+
+    /// The store with every connection of `config`, running up to `runs` queries at once.
+    pub fn open_all(config: &Config, runs: usize, env: &dyn Fn(&str) -> Option<String>) -> Result<Connections, String> {
+        let mut store = Store::open_in_memory(&random_key()).map_err(|e| e.message)?;
+        store.set_max_running(runs);
+        Self::with(store, config, &|_| true, env)
+    }
+
+    fn with(store: Store, config: &Config, wanted: &dyn Fn(&String) -> bool, env: &dyn Fn(&str) -> Option<String>) -> Result<Connections, String> {
+        let actor = Actor::agent(ACTOR, None);
+        for (name, c) in config.connections.iter().filter(|(name, _)| wanted(name)) {
             if let Some(body) = c.credential_body(name, env)? {
                 store.put_credential(TENANT, name, &body, &actor).map_err(|e| format!("connections.{name}.credential: {}", e.message))?;
             }
             store.put_datasource(TENANT, name, &c.datasource(name), &actor).map_err(|e| format!("connections.{name}: {}", e.message))?;
         }
         Ok(Connections { store, reads: Mutex::new(BTreeMap::new()) })
+    }
+
+    /// The id and type of each connection in the store.
+    pub fn served(&self) -> Result<Vec<Served>, String> {
+        let all = self.store.list_datasources(TENANT).map_err(|e| e.message)?;
+        Ok(all.into_iter().map(|d| Served { id: d.id, kind: d.kind.as_str().into() }).collect())
+    }
+
+    /// Runs a board query, recorded under `actor`.
+    pub async fn run_query(&self, query: &Query, limits: RunLimits, actor: &Actor) -> Result<QueryResult, dashboard_core::Error> {
+        let (body, values) = query.body();
+        self.store.run_query(TENANT, &query.connection_id, &body, &values, limits, actor).await
     }
 
     /// The query kind of a connection: SQL, ODATA, SOQL or ODOO.

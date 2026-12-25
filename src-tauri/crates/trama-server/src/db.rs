@@ -1,5 +1,5 @@
-//! Shares, versions, invitations, uploaded images and the audit trail, in one
-//! SQLite file. Columns use TEXT, INTEGER and ISO-8601 text only, so the
+//! Shares, versions, invitations, uploaded images, runners and the audit trail,
+//! in one SQLite file. Columns use TEXT, INTEGER and ISO-8601 text only, so the
 //! tables move to PostgreSQL as they are (AUTOINCREMENT becomes IDENTITY).
 
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+use trama_board::live::runner::Served;
 
 pub enum CreateShare {
     Created,
@@ -182,6 +183,16 @@ CREATE TABLE IF NOT EXISTS telemetry_events (
 );
 CREATE INDEX IF NOT EXISTS telemetry_by_name ON telemetry_events (name, at);
 CREATE INDEX IF NOT EXISTS telemetry_by_installation ON telemetry_events (installation, at);
+CREATE TABLE IF NOT EXISTS runners (
+  id           TEXT PRIMARY KEY,
+  owner_scope  TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  secret_hash  TEXT NOT NULL,
+  connections  TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  last_seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS runners_by_owner ON runners (owner_scope, created_at);
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -336,6 +347,37 @@ pub struct TeamInvite {
     pub name: Option<String>,
     pub role: String,
     pub invited_at: String,
+}
+
+/// A runner of an owner scope. `secret_hash` is the hex SHA-256 of its token's secret.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Runner {
+    pub id: String,
+    pub owner_scope: String,
+    pub name: String,
+    pub secret_hash: String,
+    /// The connections it declared when its last stream opened.
+    pub connections: Vec<Served>,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+}
+
+/// Emails, and teams with their names.
+pub type Invitees = (Vec<String>, Vec<(String, Option<String>)>);
+
+const RUNNER_COLUMNS: &str = "id, owner_scope, name, secret_hash, connections, created_at, last_seen_at";
+
+fn runner(row: &Row) -> rusqlite::Result<Runner> {
+    let connections: String = row.get(4)?;
+    Ok(Runner {
+        id: row.get(0)?,
+        owner_scope: row.get(1)?,
+        name: row.get(2)?,
+        secret_hash: row.get(3)?,
+        connections: serde_json::from_str(&connections).unwrap_or_default(),
+        created_at: row.get(5)?,
+        last_seen_at: row.get(6)?,
+    })
 }
 
 /// A person this server saw sign in, for invite suggestions within their tenant.
@@ -572,7 +614,7 @@ impl Db {
     }
 
     /// People and teams `scope` invited to any of its shares, most recent first: `(email, None)` or `(team, name)`.
-    pub fn recent_invitees(&self, scope: &str, limit: usize) -> rusqlite::Result<(Vec<String>, Vec<(String, Option<String>)>)> {
+    pub fn recent_invitees(&self, scope: &str, limit: usize) -> rusqlite::Result<Invitees> {
         let db = self.db();
         let lim = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut people = db.prepare(
@@ -669,6 +711,12 @@ impl Db {
         tx.commit()
     }
 
+    /// Sets `at` of the stored reading of a query whose rows did not change.
+    pub fn touch_reading(&self, share_id: &str, query_id: &str, at: &str) -> rusqlite::Result<()> {
+        self.db().execute("UPDATE share_readings SET reading = json_set(reading, '$.at', ?3) WHERE share_id = ?1 AND query_id = ?2", [share_id, query_id, at])?;
+        Ok(())
+    }
+
     fn upsert_readings(tx: &Connection, share_id: &str, rows: &[(&str, &str)]) -> rusqlite::Result<()> {
         for (query, reading) in rows {
             tx.execute(
@@ -729,6 +777,45 @@ impl Db {
         }
         tx.commit()?;
         Ok(names)
+    }
+
+    /// Stores `r` unless its owner scope already has `max` runners; true when stored.
+    pub fn create_runner(&self, r: &Runner, max: usize) -> rusqlite::Result<bool> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n: i64 = tx.query_row("SELECT COUNT(*) FROM runners WHERE owner_scope = ?1", [&r.owner_scope], |row| row.get(0))?;
+        if usize::try_from(n).unwrap_or(usize::MAX) >= max {
+            return Ok(false);
+        }
+        let connections = serde_json::to_string(&r.connections).unwrap_or_else(|_| "[]".into());
+        tx.execute(
+            &format!("INSERT INTO runners ({RUNNER_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
+            params![r.id, r.owner_scope, r.name, r.secret_hash, connections, r.created_at, r.last_seen_at],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn runner(&self, id: &str) -> rusqlite::Result<Option<Runner>> {
+        self.db().query_row(&format!("SELECT {RUNNER_COLUMNS} FROM runners WHERE id = ?1"), [id], runner).optional()
+    }
+
+    /// The runners of `scope`, newest first.
+    pub fn runners(&self, scope: &str) -> rusqlite::Result<Vec<Runner>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!("SELECT {RUNNER_COLUMNS} FROM runners WHERE owner_scope = ?1 ORDER BY created_at DESC, id DESC"))?;
+        let rows = stmt.query_map([scope], runner)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_runner(&self, id: &str, scope: &str) -> rusqlite::Result<bool> {
+        Ok(self.db().execute("DELETE FROM runners WHERE id = ?1 AND owner_scope = ?2", [id, scope])? > 0)
+    }
+
+    /// Sets when the runner was last heard from and, when given, the connections it declared; false when it is gone.
+    pub fn runner_seen(&self, id: &str, at: &str, connections: Option<&[Served]>) -> rusqlite::Result<bool> {
+        let connections = connections.map(|c| serde_json::to_string(c).unwrap_or_else(|_| "[]".into()));
+        Ok(self.db().execute("UPDATE runners SET last_seen_at = ?2, connections = COALESCE(?3, connections) WHERE id = ?1", params![id, at, connections])? > 0)
     }
 
     pub fn audit(&self, share_id: &str, at: &str, actor: Option<(&str, Option<&str>)>, action: &str, detail: Option<&str>) -> rusqlite::Result<()> {
