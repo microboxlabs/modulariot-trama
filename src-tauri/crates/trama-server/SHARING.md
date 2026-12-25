@@ -299,7 +299,7 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 
 ## Runners
 
-A runner is a process on the owner's network (`trama-island serve`). It runs the queries of the owner's shares on connections the server cannot run, with connections and credentials the server never receives. It opens one event stream, receives jobs on it, and posts each result back.
+A runner is a Trama island (`trama-island agent`) on the owner's network. The desktop app creates the runner and sends its token to the island, sealed for it, through the platform. It runs the queries of the owner's shares on connections the server cannot run, with connections and credentials the server never receives. It opens one event stream, receives jobs on it, and posts each result back.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
