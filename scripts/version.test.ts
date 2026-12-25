@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { check, set, versions } from "./version.mjs";
 
 const repo = join(__dirname, "..");
-const files = ["package.json", "src-tauri/tauri.conf.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/crates/dashboard-core/Cargo.toml"];
+const files = ["package.json", "src-tauri/tauri.conf.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/crates/dashboard-core/Cargo.toml", "src-tauri/crates/trama-island/Cargo.toml"];
 
 function copy() {
   const root = mkdtempSync(join(tmpdir(), "trama-version-"));
