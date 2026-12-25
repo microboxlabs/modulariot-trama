@@ -122,14 +122,14 @@ async fn owners_create_list_and_delete_runners() {
         let (status, body) = c.post("/api/runners", Some(&owner), json!({ "name": name })).await;
         assert_eq!((status, code(&body)), (StatusCode::BAD_REQUEST, "invalid_request"));
     }
-    assert_eq!(c.post("/api/runners", Some(&owner), json!({ "name": "Nodo", "extra": 1 })).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(c.post("/api/runners", None, json!({ "name": "Nodo" })).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(c.post("/api/runners", Some(&owner), json!({ "name": "Isla", "extra": 1 })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(c.post("/api/runners", None, json!({ "name": "Isla" })).await.0, StatusCode::UNAUTHORIZED);
     for i in 2..10 {
-        create(&c, &owner, &format!("Nodo {i}")).await;
+        create(&c, &owner, &format!("Isla {i}")).await;
     }
     let (status, body) = c.post("/api/runners", Some(&owner), json!({ "name": "Once" })).await;
     assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "runner_limit"));
-    create(&c, &colleague, "Nodo de un colega").await;
+    create(&c, &colleague, "Isla de un colega").await;
 
     let refused = |res: reqwest::Response| async move {
         let status = res.status();
@@ -156,7 +156,7 @@ async fn owners_create_list_and_delete_runners() {
     assert_eq!(c.call(Method::DELETE, &path, Some(&owner), None).await.0, StatusCode::NO_CONTENT);
     assert_eq!(c.call(Method::DELETE, &path, Some(&owner), None).await.0, StatusCode::NOT_FOUND);
     assert_eq!(refused(open(&c, &token, PG).await).await, unauthenticated, "a deleted runner's token");
-    create(&c, &owner, "Nodo nuevo").await;
+    create(&c, &owner, "Isla nueva").await;
 
     let text = String::from_utf8_lossy(&logs().0.lock().unwrap()).to_string();
     assert!(!text.contains(secret), "the token's secret is in no log line");
@@ -220,7 +220,7 @@ async fn a_runner_runs_the_queries_of_the_connections_it_declares() {
     let failed = |q: &str| (states[q]["error"]["kind"].as_str().unwrap().to_string(), states[q]["error"]["message"].as_str().unwrap().to_string());
     assert_eq!(failed("q_2"), ("credential".into(), "La base de datos rechazó la credencial.".into()));
     assert!(!states["q_2"].to_string().contains("pg_hba"), "the runner's message stays on the server");
-    let on_runner = "La consulta falló en el nodo.".to_string();
+    let on_runner = "La consulta falló en la isla.".to_string();
     assert_eq!(failed("q_3"), ("invalid".into(), on_runner.clone()));
     assert_eq!((failed("q_4"), failed("q_5")), (("limit".into(), on_runner.clone()), ("limit".into(), on_runner)));
     let (status, body) = c.post("/api/runner/jobs/nada", Some(&token), reading(json!(1))).await;

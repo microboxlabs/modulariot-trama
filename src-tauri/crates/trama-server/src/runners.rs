@@ -101,7 +101,7 @@ fn newest<'a>(streams: &'a HashMap<String, Stream>, scope: &str, connection: &st
 }
 
 fn gone() -> Error {
-    Error::new(ErrorKind::Upstream, "El nodo se desconectó.")
+    Error::new(ErrorKind::Upstream, "La isla se desconectó.")
 }
 
 impl Runners {
@@ -174,7 +174,7 @@ impl Runners {
                 Ok(Ok(result)) => result,
                 Ok(Err(_)) => Err(gone()),
                 Err(_) => {
-                    let mut e = Error::new(ErrorKind::Upstream, "El nodo no respondió a tiempo.");
+                    let mut e = Error::new(ErrorKind::Upstream, "La isla no respondió a tiempo.");
                     e.stage = Some(Stage::Timeout);
                     Err(e)
                 }
@@ -188,9 +188,9 @@ impl Runners {
             .iter_mut()
             .filter(|(_, s)| s.serves(scope, &query.connection_id))
             .max_by_key(|(_, s)| s.serial)
-            .ok_or_else(|| Error::new(ErrorKind::Unsupported, "Ningún nodo atiende esta conexión."))?;
+            .ok_or_else(|| Error::new(ErrorKind::Unsupported, "Ninguna isla atiende esta conexión."))?;
         if stream.jobs.len() >= MAX_JOBS {
-            return Err(Error::new(ErrorKind::Busy, "El nodo tiene demasiadas consultas en curso."));
+            return Err(Error::new(ErrorKind::Busy, "La isla tiene demasiadas consultas en curso."));
         }
         let job = random_id();
         let (tx, rx) = oneshot::channel();
@@ -236,7 +236,7 @@ impl Drop for Pending {
 // ---- tokens
 
 fn refused() -> ApiError {
-    ApiError::new("unauthenticated", "La clave del nodo no es válida.")
+    ApiError::new("unauthenticated", "La clave de la isla no es válida.")
 }
 
 fn digest(secret: &str) -> String {
@@ -285,12 +285,12 @@ pub async fn create(State(app): S, headers: HeaderMap, raw: Result<Bytes, BytesR
     let req: CreateRequest = api::body(raw)?;
     let name = req.name.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME {
-        return Err(ApiError::invalid(format!("El nombre del nodo tiene de 1 a {MAX_NAME} caracteres.")));
+        return Err(ApiError::invalid(format!("El nombre de la isla tiene de 1 a {MAX_NAME} caracteres.")));
     }
     let (secret, secret_hash) = new_secret();
     let runner = Runner { id: random_id(), owner_scope: who.scope(), name: name.into(), secret_hash, connections: Vec::new(), created_at: api::now(), last_seen_at: None };
     if !app.db.create_runner(&runner, MAX_RUNNERS)? {
-        return Err(ApiError::new("runner_limit", format!("Puedes tener a lo más {MAX_RUNNERS} nodos. Quita uno para agregar otro.")));
+        return Err(ApiError::new("runner_limit", format!("Puedes tener a lo más {MAX_RUNNERS} islas conectadas. Quita una para agregar otra.")));
     }
     tracing::info!(runner = %runner.id, "runner created");
     let mut created = summary(&app, &runner);
@@ -329,12 +329,12 @@ fn remove(app: &App, id: &str, scope: &str) -> ApiResult<()> {
 
 fn check(hello: &Hello) -> ApiResult<()> {
     if hello.connections.is_empty() || hello.connections.len() > MAX_RUNNER_CONNECTIONS {
-        return Err(ApiError::invalid(format!("Un nodo atiende de 1 a {MAX_RUNNER_CONNECTIONS} conexiones.")));
+        return Err(ApiError::invalid(format!("Una isla atiende de 1 a {MAX_RUNNER_CONNECTIONS} conexiones.")));
     }
     let mut seen = BTreeSet::new();
     for c in &hello.connections {
         if !document::is_id(&c.id) || !seen.insert(c.id.as_str()) {
-            return Err(ApiError::invalid("Cada conexión del nodo necesita un identificador válido y distinto.").with("connectionId", &c.id));
+            return Err(ApiError::invalid("Cada conexión de la isla necesita un identificador válido y distinto.").with("connectionId", &c.id));
         }
         if DataSourceKind::parse(&c.kind).is_none() {
             return Err(ApiError::invalid(format!("«{}» no es un tipo de conexión.", c.kind)).with("connectionId", &c.id));
@@ -434,8 +434,8 @@ pub async fn stream(State(app): S, headers: HeaderMap, raw: Result<Bytes, BytesR
 
 /// What the job ends with, and the refusal the runner receives when the body is not a valid outcome.
 fn outcome(raw: Result<Bytes, BytesRejection>) -> (Result<Reading, Error>, Option<ApiError>) {
-    let too_large = || (Err(Error::new(ErrorKind::Limit, "La lectura del nodo pesa más de 8 MB.")), Some(ApiError::new("body_too_large", "La lectura pesa más de 8 MB.")));
-    let invalid = |refusal: ApiError| (Err(Error::new(ErrorKind::Invalid, "El nodo envió una lectura no válida.")), Some(refusal));
+    let too_large = || (Err(Error::new(ErrorKind::Limit, "La lectura de la isla pesa más de 8 MB.")), Some(ApiError::new("body_too_large", "La lectura pesa más de 8 MB.")));
+    let invalid = |refusal: ApiError| (Err(Error::new(ErrorKind::Invalid, "La isla envió una lectura no válida.")), Some(refusal));
     let posted: Outcome = match api::body(raw) {
         Ok(o) => o,
         Err(e) if e.code == "body_too_large" => return too_large(),
@@ -469,7 +469,7 @@ mod tests {
     use serde_json::json;
 
     fn runner(id: &str, scope: &str) -> Runner {
-        Runner { id: id.into(), owner_scope: scope.into(), name: format!("Nodo {id}"), secret_hash: digest("s"), connections: vec![], created_at: api::now(), last_seen_at: None }
+        Runner { id: id.into(), owner_scope: scope.into(), name: format!("Isla {id}"), secret_hash: digest("s"), connections: vec![], created_at: api::now(), last_seen_at: None }
     }
 
     fn served(ids: &[(&str, &str)]) -> Vec<Served> {
@@ -500,7 +500,7 @@ mod tests {
         let _c = runners.open(&runner("c", "t:o:u:2"), served(&[("c-erp", "ODOO")]));
         let split = runners.split("t:o:u:1", &board(), &["c-pg".into()]);
         assert_eq!(split.server.iter().collect::<Vec<_>>(), ["q_pg"], "the server first");
-        assert_eq!(split.runner.get("q_crm"), Some(&("b".to_string(), "Nodo b".to_string())), "the newest stream");
+        assert_eq!(split.runner.get("q_crm"), Some(&("b".to_string(), "Isla b".to_string())), "the newest stream");
         assert_eq!(split.desktop.iter().collect::<Vec<_>>(), ["q_erp"], "another owner's runner serves nobody else");
         assert!(split.polled("q_pg") && split.polled("q_crm") && !split.polled("q_erp"));
         assert_eq!((runners.min_interval("t:o:u:1", "c-crm"), runners.min_interval("t:o:u:2", "c-erp")), (60, 60));
@@ -530,7 +530,7 @@ mod tests {
         let busy = runners.run("s", &board, &query("c-crm"), limits).await.unwrap_err();
         assert_eq!(busy.kind, ErrorKind::Busy);
         let unknown = runners.run("s", &board, &query("c-otra"), limits).await.unwrap_err();
-        assert_eq!((unknown.kind, unknown.message.as_str()), (ErrorKind::Unsupported, "Ningún nodo atiende esta conexión."));
+        assert_eq!((unknown.kind, unknown.message.as_str()), (ErrorKind::Unsupported, "Ninguna isla atiende esta conexión."));
 
         let Ok(Push::Run(job)) = rx.try_recv() else { panic!("a run") };
         assert_eq!((job.share.as_str(), job.board.as_str(), job.request.connection_id.as_str()), ("share", "Planta", "c-crm"));
@@ -545,7 +545,7 @@ mod tests {
 
         runners.remove("a").unwrap().end("deleted");
         for run in runs {
-            assert_eq!(run.await.unwrap_err().message, "El nodo se desconectó.");
+            assert_eq!(run.await.unwrap_err().message, "La isla se desconectó.");
         }
     }
 
