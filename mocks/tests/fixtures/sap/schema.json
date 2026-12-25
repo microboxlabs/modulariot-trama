@@ -1,0 +1,218 @@
+{
+  "services": {
+    "API_SALES_ORDER_SRV": {
+      "version": 2,
+      "label": "Sales Order (A2X)",
+      "entitySets": {
+        "A_SalesOrder": {
+          "entityType": "A_SalesOrderType",
+          "label": "Sales Order",
+          "keys": [
+            "SalesOrder"
+          ],
+          "properties": {
+            "SalesOrder": {
+              "type": "Edm.String",
+              "maxLength": 10,
+              "label": "Sales Order"
+            },
+            "SalesOrderType": {
+              "type": "Edm.String",
+              "maxLength": 4,
+              "label": "Sales Document Type"
+            },
+            "SalesOrganization": {
+              "type": "Edm.String",
+              "maxLength": 4,
+              "label": "Sales Organization"
+            },
+            "SoldToParty": {
+              "type": "Edm.String",
+              "maxLength": 10,
+              "label": "Sold-to Party"
+            },
+            "CreationDate": {
+              "type": "Edm.DateTime",
+              "displayFormat": "Date",
+              "label": "Created On"
+            },
+            "LastChangeDateTime": {
+              "type": "Edm.DateTimeOffset",
+              "label": "Last Changed"
+            },
+            "TransactionCurrency": {
+              "type": "Edm.String",
+              "maxLength": 5,
+              "label": "Document Currency"
+            },
+            "TotalNetAmount": {
+              "type": "Edm.Decimal",
+              "precision": 16,
+              "scale": 3,
+              "unit": "TransactionCurrency",
+              "label": "Net Value"
+            },
+            "OverallSDProcessStatus": {
+              "type": "Edm.String",
+              "maxLength": 1,
+              "label": "Overall Status"
+            },
+            "RequestedDeliveryDate": {
+              "type": "Edm.DateTime",
+              "displayFormat": "Date",
+              "label": "Requested Delivery Date"
+            }
+          }
+        },
+        "A_SalesOrderItem": {
+          "entityType": "A_SalesOrderItemType",
+          "label": "Sales Order Item",
+          "keys": [
+            "SalesOrder",
+            "SalesOrderItem"
+          ],
+          "properties": {
+            "SalesOrder": {
+              "type": "Edm.String",
+              "maxLength": 10
+            },
+            "SalesOrderItem": {
+              "type": "Edm.String",
+              "maxLength": 6
+            },
+            "Material": {
+              "type": "Edm.String",
+              "maxLength": 40
+            },
+            "RequestedQuantity": {
+              "type": "Edm.Decimal",
+              "precision": 15,
+              "scale": 3
+            },
+            "RequestedQuantityUnit": {
+              "type": "Edm.String",
+              "maxLength": 3
+            },
+            "NetAmount": {
+              "type": "Edm.Decimal",
+              "precision": 16,
+              "scale": 3
+            },
+            "TransactionCurrency": {
+              "type": "Edm.String",
+              "maxLength": 5
+            }
+          }
+        }
+      }
+    },
+    "API_BUSINESS_PARTNER": {
+      "version": 2,
+      "entitySets": {
+        "A_BusinessPartner": {
+          "entityType": "A_BusinessPartnerType",
+          "keys": [
+            "BusinessPartner"
+          ],
+          "properties": {
+            "BusinessPartner": {
+              "type": "Edm.String",
+              "maxLength": 10
+            },
+            "BusinessPartnerUUID": {
+              "type": "Edm.Guid"
+            },
+            "BusinessPartnerFullName": {
+              "type": "Edm.String",
+              "maxLength": 81
+            },
+            "BusinessPartnerCategory": {
+              "type": "Edm.String",
+              "maxLength": 1
+            },
+            "CreationDate": {
+              "type": "Edm.DateTime",
+              "displayFormat": "Date"
+            },
+            "CreationTime": {
+              "type": "Edm.Time"
+            },
+            "BusinessPartnerIsBlocked": {
+              "type": "Edm.Boolean"
+            }
+          }
+        }
+      }
+    },
+    "CE_SALESORDER_0001": {
+      "version": 4,
+      "entitySets": {
+        "SalesOrder": {
+          "entityType": "SalesOrderType",
+          "keys": [
+            "SalesOrder"
+          ],
+          "properties": {
+            "SalesOrder": {
+              "type": "Edm.String",
+              "maxLength": 10
+            },
+            "SoldToParty": {
+              "type": "Edm.String",
+              "maxLength": 10
+            },
+            "CreationDate": {
+              "type": "Edm.Date"
+            },
+            "LastChangeDateTime": {
+              "type": "Edm.DateTimeOffset"
+            },
+            "TotalNetAmount": {
+              "type": "Edm.Decimal",
+              "precision": 16,
+              "scale": 3
+            },
+            "TransactionCurrency": {
+              "type": "Edm.String",
+              "maxLength": 5
+            }
+          }
+        }
+      }
+    },
+    "API_OUTBOUND_DELIVERY_SRV;v=0002": {
+      "version": 2,
+      "entitySets": {
+        "A_OutbDeliveryHeader": {
+          "entityType": "A_OutbDeliveryHeaderType",
+          "keys": [
+            "DeliveryDocument"
+          ],
+          "properties": {
+            "DeliveryDocument": {
+              "type": "Edm.String",
+              "maxLength": 10
+            },
+            "ShipToParty": {
+              "type": "Edm.String",
+              "maxLength": 10
+            },
+            "PlannedGoodsIssueDate": {
+              "type": "Edm.DateTime",
+              "displayFormat": "Date"
+            },
+            "ActualGoodsMovementDate": {
+              "type": "Edm.DateTime",
+              "displayFormat": "Date"
+            },
+            "HeaderGrossWeight": {
+              "type": "Edm.Decimal",
+              "precision": 15,
+              "scale": 3
+            }
+          }
+        }
+      }
+    }
+  }
+}

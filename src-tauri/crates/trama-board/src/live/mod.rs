@@ -4,6 +4,7 @@
 
 pub mod cache;
 pub mod poller;
+pub mod runner;
 
 use dashboard_core::{Error, ErrorKind, QueryResult, RunLimits, Stage, MAX_ROWS, MAX_TIMEOUT};
 use serde::{Deserialize, Serialize};

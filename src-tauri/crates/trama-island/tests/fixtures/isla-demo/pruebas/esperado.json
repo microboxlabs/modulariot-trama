@@ -1,0 +1,7 @@
+{
+  "tables": { "isla_stock": { "rows": 3 } },
+  "values": [
+    { "title": "Unidades en la bodega", "sql": "select sum(stock) from isla_stock", "expected": 17 },
+    { "title": "Productos bajo el mínimo", "sql": "select count(*) from isla_stock where stock < minimo", "expected": 2 }
+  ]
+}

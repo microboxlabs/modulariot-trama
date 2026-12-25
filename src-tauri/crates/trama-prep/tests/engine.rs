@@ -240,6 +240,40 @@ async fn csv_tsv_json_and_parquet_load_typed() {
 }
 
 #[tokio::test]
+async fn txt_files_load_with_the_detected_delimiter_and_encoding() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("txt");
+    let fbl5n = "Sociedad\tCliente\tNombre 1\tClase de documento\tNº documento\tEjercicio\tPosición\tFecha de contabilización\tVencimiento neto\tImporte en ML\tMoneda local\tFecha de compensación\tReferencia\r\n\
+                 CL10\t2100001\tAutomotora Quillay\tRV\t9000000101\t2026\t1\t15.11.2026\t15.12.2026\t38.104.000\tCLP\t22.12.2026\t90000101\r\n\
+                 CL10\t2100001\tAutomotora Quillay\tDZ\t1400000055\t2026\t1\t22.12.2026\t22.12.2026\t38.104.000-\tCLP\t22.12.2026\t\r\n";
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(fbl5n.encode_utf16().flat_map(u16::to_le_bytes));
+    let sap = p.join("trabajo/FBL5N.txt");
+    std::fs::write(&sap, &utf16).unwrap();
+    let profile = prep.file_profile(&p, &sap, &Default::default()).await.unwrap();
+    assert_eq!((profile.encoding.as_deref(), profile.delimiter.as_deref(), profile.rows, profile.columns.len()), (Some("utf-16"), Some("\t"), 2, 13));
+    let page = load_and_read(&prep, &p, &sap, json!({ "type": "file" })).await;
+    assert_eq!(rows_of(&page, "Nombre 1"), [json!("Automotora Quillay"), json!("Automotora Quillay")]);
+    assert_eq!(rows_of(&page, "Importe en ML"), [json!("38.104.000"), json!("38.104.000-")]);
+    assert_eq!((kind(&page, "Fecha de contabilización"), page.rows[0]["Fecha de contabilización"].clone()), (ColumnType::Date, json!("2026-11-15")));
+    assert_eq!(kind(&page, "Posición"), ColumnType::Integer);
+
+    for (name, d) in [("semi.txt", ";"), ("pipe.txt", "|"), ("comma.txt", ",")] {
+        let f = write(&p, &format!("trabajo/{name}"), &format!("Material{d}Centro{d}Cantidad\nORV-GLA-01{d}1100{d}5\nMIR-CIE-01{d}1200{d}3-\n"));
+        let profile = prep.file_profile(&p, &f, &Default::default()).await.unwrap();
+        assert_eq!((profile.delimiter.as_deref(), profile.columns.len()), (Some(d), 3), "{name}");
+    }
+    let cp1252 = p.join("trabajo/MB51.txt");
+    std::fs::write(&cp1252, b"Material;Posici\xf3n;Cantidad\nR-1001;1;50\nR-1001;2;5-\n").unwrap();
+    let page = load_and_read(&prep, &p, &cp1252, json!({ "type": "file" })).await;
+    assert_eq!(rows_of(&page, "Cantidad"), [json!("50"), json!("5-")]);
+    assert_eq!(kind(&page, "Posición"), ColumnType::Integer);
+}
+
+#[tokio::test]
 async fn excel_xlsx_and_ods_load_typed_with_a_later_header_row() {
     if !live() {
         return;
@@ -631,6 +665,22 @@ async fn large_sources_run_a_sample_pass_first() {
 }
 
 #[tokio::test]
+async fn a_cancelled_or_dropped_file_load_frees_the_board() {
+    if !live() {
+        return;
+    }
+    let prep = prep().await;
+    let p = project("load_cancel");
+    let r = recipe(vec![file_source("n1", "a")]);
+    let csv = write(&p, "trabajo/a.csv", "x\n1\n");
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert_eq!(prep.load_file_with_cancel(&p, &r, "n1", &csv, common::quiet(), &cancelled).await.unwrap_err().code, "cancelled");
+    assert!(tokio::time::timeout(Duration::from_millis(1), prep.load_file(&p, &r, "n1", &csv, common::quiet())).await.is_err(), "the load is dropped while it runs");
+    prep.load_file(&p, &r, "n1", &csv, common::quiet()).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_run_can_be_cancelled_and_a_second_run_is_busy() {
     if !live() {
         return;
@@ -784,6 +834,9 @@ async fn project_queries_read_published_tables_with_a_row_cap() {
     assert_eq!(prep.project_query(&p, "select 1; select 2", 10, t, &c).await.unwrap_err().code, "not_one_select");
     let outside = prep.project_query(&p, &format!("select * from read_csv({})", sql(&p.join("trabajo/trips.csv"))), 10, t, &c).await.unwrap_err();
     assert_eq!(outside.code, "not_allowed");
+    let key = write(&p, "datos/isla/claves/sobre.key", "no se lee");
+    let private = prep.project_query(&p, &format!("select content from read_blob({})", sql(&key)), 10, t, &c).await.unwrap_err();
+    assert_eq!(private.code, "not_allowed", "a project query reads only the published tables");
     let schema = prep.project_schema(&p);
     assert_eq!(schema[0].name, "fleet_totals");
     assert_eq!(schema[0].columns.iter().map(|c| (c.name.as_str(), c.kind)).collect::<Vec<_>>(), [("fleet", ColumnType::Text), ("trips", ColumnType::Integer), ("amount", ColumnType::Number)]);

@@ -1,0 +1,36 @@
+{
+  "tables": {
+    "ab_gasto_proveedor": {"rows": 18},
+    "ab_gasto_anual": {"rows": 54},
+    "ab_entregas": {"rows": 7518},
+    "ab_atrasos": {"rows": 75},
+    "ab_pendientes": {"rows": 394},
+    "ab_facturas": {"rows": 1573},
+    "ab_precios": {"rows": 7690},
+    "ab_totales": {"rows": 190}
+  },
+  "values": [
+    {"title": "Participación de Orvik Motor Works en el gasto (%)", "sql": "select participacion from ab_gasto_proveedor where proveedor = '2000001'", "expected": 36.0, "tolerance": 0.05},
+    {"title": "Participación acumulada de los 4 proveedores de mayor gasto (%)", "sql": "select participacion_acumulada from ab_gasto_proveedor where puesto = 4", "expected": 91.8, "tolerance": 0.05},
+    {"title": "Proveedores clase A", "sql": "select count(*) from ab_gasto_proveedor where clase = 'A'", "expected": 3},
+    {"title": "Gasto neto de Taruka Industrial en 2026", "sql": "select sum(gasto_neto) from ab_gasto_anual where proveedor = '2000002' and anio = 2026", "expected": 176295719780, "tolerance": 1},
+    {"title": "Parte de Distribuidora Repuestos Lenga en el gasto del grupo R01 (%)", "sql": "select round(100 * sum(gasto_neto) filter (where proveedor = '2000201') / sum(gasto_neto), 1) from ab_gasto_anual where grupo_compras = 'R01'", "expected": 42.4, "tolerance": 0.05},
+    {"title": "Facturas con fecha anterior a su pedido", "sql": "select count(*) from ab_facturas where antes_del_pedido", "expected": 101},
+    {"title": "Monto con IVA de las facturas con fecha anterior a su pedido", "sql": "select sum(monto_bruto) from ab_facturas where antes_del_pedido", "expected": 65828522429, "tolerance": 1},
+    {"title": "Facturas de Agencia de Aduanas Rara con fecha anterior a su pedido", "sql": "select count(*) from ab_facturas where proveedor = '2000102' and antes_del_pedido", "expected": 55},
+    {"title": "Facturas con fecha anterior a su pedido en los 12 meses al corte", "sql": "select count(*) from ab_facturas where ultimos_12_meses and antes_del_pedido", "expected": 47},
+    {"title": "Proveedores sobre los umbrales de facturas anteriores al pedido", "sql": "select count(*) from (select proveedor from ab_facturas where ultimos_12_meses group by proveedor having count(*) filter (where antes_del_pedido) >= 3 and 100.0 * count(*) filter (where antes_del_pedido) / count(*) >= 20)", "expected": 2},
+    {"title": "Posiciones de Taruka Industrial atrasadas en 2026-S2 (%)", "sql": "select pct_atrasadas from ab_atrasos where proveedor = '2000002' and semestre = '2026-S2'", "expected": 100.0, "tolerance": 0.05},
+    {"title": "Días de atraso promedio de Taruka Industrial en 2026-S2", "sql": "select dias_atraso_promedio from ab_atrasos where proveedor = '2000002' and semestre = '2026-S2'", "expected": 16.7, "tolerance": 0.05},
+    {"title": "Posiciones de Orvik Motor Works atrasadas en 2025-S2 (%)", "sql": "select pct_atrasadas from ab_atrasos where proveedor = '2000001' and semestre = '2025-S2'", "expected": 17.4, "tolerance": 0.05},
+    {"title": "Días de atraso por entrada de Taruka Industrial en el centro 1200 desde julio de 2026", "sql": "select round(avg(dias_atraso), 1) from (select distinct documento_entrada, dias_atraso from ab_entregas where proveedor = '2000002' and centro = '1200' and fecha_entrada >= date '2026-07-01')", "expected": 19.1, "tolerance": 0.05},
+    {"title": "Proveedores sobre el umbral de atraso en el semestre del corte", "sql": "select count(*) from ab_atrasos where semestre_actual and sobre_umbral", "expected": 1},
+    {"title": "Pedidos pendientes de entrega al corte", "sql": "select count(distinct pedido) from ab_pendientes", "expected": 42},
+    {"title": "Posiciones de Distribuidora Repuestos Lenga con alza en 2026", "sql": "select count(*) from ab_precios where proveedor = '2000201' and anio = 2026 and alza", "expected": 36},
+    {"title": "Posiciones de Distribuidora Repuestos Lenga comparadas en 2026", "sql": "select count(*) from ab_precios where proveedor = '2000201' and anio = 2026", "expected": 251},
+    {"title": "Sobrecosto de Distribuidora Repuestos Lenga en 2026", "sql": "select sum(sobrecosto) from ab_precios where proveedor = '2000201' and anio = 2026", "expected": 96832288, "tolerance": 1},
+    {"title": "Posiciones con alza de otros proveedores", "sql": "select count(*) from ab_precios where alza and proveedor <> '2000201'", "expected": 0},
+    {"title": "Facturas leídas de noviembre de 2026", "sql": "select filas from ab_totales where fuente = 'Facturas de proveedor' and mes = date '2026-11-01'", "expected": 64},
+    {"title": "Monto con IVA de las facturas de noviembre de 2026", "sql": "select total from ab_totales where fuente = 'Facturas de proveedor' and mes = date '2026-11-01'", "expected": 49934220784, "tolerance": 1}
+  ]
+}

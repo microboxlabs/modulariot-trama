@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { emptyQuery } from "../../board/query";
 import { simulatedServer } from "../../dashboard/simulated";
-import { compatible, operationsOf } from "./catalog";
+import { emptyBoard } from "../../board/document";
+import { BoardStore } from "../../board/store";
+import { choicesFor, compatible, kindOfConnection, operationsOf } from "./catalog";
+import { pointQueries } from "./ConnectionPicker";
 import { differs, draftOf, partsOf } from "./draft";
 import { metaLine } from "../../board/querynode";
 import { namespaceOf, offsetOfPosition } from "./sqlSchema";
@@ -27,6 +30,29 @@ describe("stored operations for a query node", () => {
   });
 });
 
+describe("the connection of a query node", () => {
+  it("offers every connection that runs queries while the query is blank", async () => {
+    const list = await simulatedServer({ fixtures: true }).listConnections();
+    const blank = emptyQuery("sim-sensores", "SQL");
+    expect(choicesFor(list, blank).map((c) => c.type)).toEqual(expect.arrayContaining(["POSTGRESQL", "POSTGREST"]));
+    expect(choicesFor(list, { ...blank, statement: "select 1" }).every((c) => kindOfConnection(c) === "SQL")).toBe(true);
+  });
+
+  it("turns a blank query into a blank query of the new connection's kind, and leaves one with text alone", async () => {
+    const [pg] = (await simulatedServer({ fixtures: true }).listConnections()).filter((c) => c.type === "POSTGRESQL");
+    const sf = { ...pg, id: "sf", type: "SALESFORCE" as const };
+    const store = new BoardStore(emptyBoard());
+    store.edit((d) => {
+      d.queries.q = { ...emptyQuery(pg.id, "SQL"), title: "Ventas" };
+      d.queries.r = { ...emptyQuery(pg.id, "SQL"), statement: "select 1" };
+    });
+    pointQueries(store, "q", "sf", false, [pg, sf]);
+    expect(store.get().queries.q).toMatchObject({ connectionId: "sf", kind: "SOQL", statement: "", title: "Ventas", refresh: { everySeconds: 60 } });
+    pointQueries(store, "r", "sf", false, [pg, sf]);
+    expect(store.get().queries.r).toMatchObject({ connectionId: pg.id, kind: "SQL", statement: "select 1" });
+  });
+});
+
 describe("query drafts", () => {
   const q = { ...emptyQuery("c", "SQL"), statement: "select $1::int as v", parameters: [{ name: "n", type: "number" as const, required: true, value: 3 }] };
 
@@ -43,6 +69,13 @@ describe("query drafts", () => {
     expect(partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "tres" }] })).toMatch(/no es un número/);
     expect(partsOf("SQL", { ...d, params: [{ ...d.params[0], value: "" }] })).toMatch(/obligatorio/);
     expect(partsOf("SQL", { ...d, params: [d.params[0], { ...d.params[0], key: "x" }] })).toMatch(/dos veces/);
+  });
+
+  it("checks the JSON of an Odoo query before running it", () => {
+    const d = { ...draftOf(q), params: [] };
+    expect(partsOf("ODOO", { ...d, text: '{"model": "sale.order", "fields": ["name"]' })).toMatch(/^El JSON no es válido: /);
+    expect(partsOf("ODOO", { ...d, text: '{"model": "sale.order"}' })).toMatch(/"model" y una lista "fields"/);
+    expect(partsOf("ODOO", { ...d, text: '{"model": "sale.order", "fields": ["name"], "domain": [["state", "=", "sale"]]}' })).toMatchObject({ statement: expect.stringContaining("sale.order") });
   });
 });
 

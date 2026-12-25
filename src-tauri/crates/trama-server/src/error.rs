@@ -21,6 +21,7 @@ pub const CODES: &[(&str, u16)] = &[
     ("not_found", 404),
     ("already_shared", 409),
     ("not_live", 409),
+    ("runner_limit", 409),
     ("body_too_large", 413),
     ("upload_list_mismatch", 422),
     ("connection_unused", 422),
@@ -33,6 +34,7 @@ pub const CODES: &[(&str, u16)] = &[
     ("internal", 500),
     ("lookup_failed", 502),
     ("directory_unavailable", 503),
+    ("newsletter_unavailable", 503),
 ];
 
 #[derive(Debug)]

@@ -167,11 +167,17 @@ export function farTitleH(h: number): number {
 export function legend(ctx: CanvasRenderingContext2D, items: { label: string; color: string }[], x: number, y: number, maxW: number): number {
   ctx.font = font(10.5, 550);
   ctx.textBaseline = "middle";
+  const width = (cap: number) => items.reduce((a, it) => a + 26 + ctx.measureText(fit(ctx, it.label, cap)).width, 0);
+  const cap = LEGEND_CAPS.find((c) => width(c) <= maxW) ?? LEGEND_CAPS.at(-1)!;
   let lx = x;
-  for (const it of items) {
-    const text = fit(ctx, it.label, 120);
+  for (const [i, it] of items.entries()) {
+    const text = fit(ctx, it.label, cap);
     const w = 14 + ctx.measureText(text).width;
-    if (lx + w > x + maxW) break;
+    if (lx + w > x + maxW) {
+      ctx.fillStyle = THEME.faint;
+      ctx.fillText(`+${items.length - i}`, lx, y + 6.5);
+      break;
+    }
     ctx.fillStyle = it.color;
     ctx.beginPath();
     ctx.roundRect(lx, y + 2, 8, 8, 2);
@@ -182,6 +188,19 @@ export function legend(ctx: CanvasRenderingContext2D, items: { label: string; co
   }
   return 16;
 }
+
+/** Text on one line, or on two when it does not fit in `w`; what still does not fit ends in «…». */
+export function twoLines(ctx: CanvasRenderingContext2D, text: string, w: number): string[] {
+  if (ctx.measureText(text).width <= w) return [text];
+  const words = text.split(" ");
+  if (words.length === 1) return [fit(ctx, text, w)];
+  let n = 1;
+  while (n < words.length - 1 && ctx.measureText(words.slice(0, n + 1).join(" ")).width <= w) n++;
+  return [fit(ctx, words.slice(0, n).join(" "), w), fit(ctx, words.slice(n).join(" "), w)];
+}
+
+/** Widest label of a legend item, tried in turn until every item fits. */
+const LEGEND_CAPS = [Infinity, 120, 90, 64, 44];
 
 /** Small muted text at the bottom right of the body, for notes such as "40 de 512 filas". */
 export function cornerNote(ctx: CanvasRenderingContext2D, text: string, f: { body: { x: number; y: number; w: number; h: number } }) {

@@ -1,4 +1,5 @@
 import type { Rect } from "../document";
+import { breakParts, isSpace } from "../text";
 import { assetName, type Block, type Inline, type TextRun } from "./markdown";
 import { FAMILY, METRICS, MONO, type Color, type NoteStyle } from "./style";
 
@@ -112,9 +113,8 @@ class NoteLayouter {
   private runPieces(r: TextRun, px: number, bold: boolean): Piece[] {
     const font = r.code ? fontOf(this.style, px * 0.9, false, false, true) : fontOf(this.style, px, bold || !!r.bold, !!r.italic);
     const out: Piece[] = [];
-    for (const part of r.text.split(/(\s+)/)) {
-      if (!part) continue;
-      const space = /^\s+$/.test(part);
+    for (const part of breakParts(r.text)) {
+      const space = isSpace(part);
       const text = space ? " " : part;
       out.push({ text, run: r, font, w: this.measure(font, text), space });
     }

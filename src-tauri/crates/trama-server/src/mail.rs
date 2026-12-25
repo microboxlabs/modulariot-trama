@@ -15,7 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Mailer {
     http: reqwest::Client,
-    endpoint: String,
+    base: String,
     key: String,
     from: String,
     notify_to: Vec<String>,
@@ -23,17 +23,17 @@ pub struct Mailer {
 }
 
 #[derive(Serialize)]
-struct Email<'a> {
-    from: &'a str,
-    to: Vec<&'a str>,
-    subject: &'a str,
-    text: String,
-    html: String,
+pub(crate) struct Email<'a> {
+    pub from: &'a str,
+    pub to: Vec<&'a str>,
+    pub subject: &'a str,
+    pub text: String,
+    pub html: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    reply_to: Option<&'a str>,
+    pub reply_to: Option<&'a str>,
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -48,11 +48,11 @@ fn escape(s: &str) -> String {
     out
 }
 
-fn domain(email: &str) -> &str {
+pub(crate) fn domain(email: &str) -> &str {
     email.rsplit_once('@').map_or("", |(_, d)| d)
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
@@ -65,7 +65,7 @@ impl Mailer {
             (Some(k), Some(f)) => (k, f.to_string()),
             (None, None) => return Ok(None),
             _ => {
-                tracing::warn!("beta request mail is off: set both TRAMA_RESEND_API_KEY and TRAMA_MAIL_FROM");
+                tracing::warn!("mail is off (beta requests and newsletter): set both TRAMA_RESEND_API_KEY and TRAMA_MAIL_FROM");
                 return Ok(None);
             }
         };
@@ -74,18 +74,45 @@ impl Mailer {
             return Err("TRAMA_RESEND_URL must be an http(s) URL".into());
         }
         let http = reqwest::Client::builder().timeout(TIMEOUT).redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
-        Ok(Some(Self { http, endpoint: format!("{url}/emails"), key, from, notify_to: config.beta_notify_to(), site: config.public_base_url.trim_end_matches('/').to_string() }))
+        Ok(Some(Self { http, base: url.to_string(), key, from, notify_to: config.beta_notify_to(), site: config.public_base_url.trim_end_matches('/').to_string() }))
     }
 
     /// `kind` and the address make the idempotency key, so a retry after a lost answer does not send the mail twice.
     async fn send(&self, kind: &str, address: &str, email: &Email<'_>) -> Result<(), String> {
         let digest: String = Sha256::digest(address.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        let res = self.http.post(&self.endpoint).bearer_auth(&self.key).header("Idempotency-Key", format!("beta-{kind}-{digest}")).json(email).send().await.map_err(|e| e.without_url().to_string())?;
+        self.send_keyed(&format!("beta-{kind}-{digest}"), email).await
+    }
+
+    pub(crate) async fn send_keyed(&self, idempotency_key: &str, email: &Email<'_>) -> Result<(), String> {
+        let res =
+            self.http.post(format!("{}/emails", self.base)).bearer_auth(&self.key).header("Idempotency-Key", idempotency_key).json(email).send().await.map_err(|e| e.without_url().to_string())?;
         if res.status().is_success() {
             Ok(())
         } else {
             Err(format!("Resend answered {}", res.status().as_u16()))
         }
+    }
+
+    /// A Resend API call with the key; the address only travels in the path or body, never in errors.
+    pub(crate) async fn api(&self, method: reqwest::Method, segments: &[&str], body: Option<serde_json::Value>) -> Result<(reqwest::StatusCode, serde_json::Value), String> {
+        let mut url = reqwest::Url::parse(&self.base).map_err(|e| e.to_string())?;
+        url.path_segments_mut().map_err(|()| "TRAMA_RESEND_URL cannot take a path".to_string())?.pop_if_empty().extend(segments);
+        let mut req = self.http.request(method, url).bearer_auth(&self.key);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        let res = req.send().await.map_err(|e| e.without_url().to_string())?;
+        let status = res.status();
+        let body = res.json().await.unwrap_or(serde_json::Value::Null);
+        Ok((status, body))
+    }
+
+    pub(crate) fn sender(&self) -> &str {
+        &self.from
+    }
+
+    pub(crate) fn site(&self) -> &str {
+        &self.site
     }
 
     fn notice<'a>(&'a self, r: &'a BetaRequest) -> Email<'a> {
@@ -163,7 +190,11 @@ pub fn spawn_retries(app: Arc<App>, mut shutdown: watch::Receiver<bool>) {
             }
             app.beta.retain_recent();
             app.telemetry.retain_recent();
-            retry(&app).await;
+            app.newsletter.retain_recent();
+            crate::newsletter::forget(&app);
+            if app.config.site_dir.is_some() || app.config.blog_dir.is_some() {
+                retry(&app).await;
+            }
         }
     });
 }

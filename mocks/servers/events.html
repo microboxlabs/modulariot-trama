@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModularIoT · eventos recibidos</title>
+<style>
+  :root { color-scheme: light; }
+  body {
+    margin: 0;
+    background: #f5f6f8;
+    color: #1f2933;
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #5f6b7a; margin: 0 0 20px; }
+  .count { color: #5f6b7a; font-size: 13px; margin-bottom: 12px; }
+  .card { background: #fff; border: 1px solid #e1e5ea; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+  .top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; color: #5f6b7a; }
+  .badge { border-radius: 999px; padding: 1px 9px; font-weight: 600; font-size: 12px; }
+  .aviso { background: #fef3c7; color: #92400e; }
+  .critico { background: #fee2e2; color: #b91c1c; }
+  .otra { background: #eef1f4; color: #3e4c59; }
+  .msg { font-size: 16px; font-weight: 600; margin: 8px 0 4px; }
+  .meta { font-size: 13px; color: #5f6b7a; }
+  .canales { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .canal { font-size: 12px; border-radius: 6px; padding: 2px 8px; background: #e6f0fc; color: #1c4f9c; }
+  .canal.repetido, .canal.ninguno { background: #eef1f4; color: #52606d; }
+  .vacio { color: #5f6b7a; padding: 24px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Eventos recibidos</h1>
+  <p class="sub">Hallazgos que Trama informó a ModularIoT. La lista se actualiza cada 2 segundos.</p>
+  <div class="count" id="count"></div>
+  <div id="list"></div>
+</main>
+<script>
+const list = document.getElementById("list");
+const count = document.getElementById("count");
+const SEVERIDAD = { aviso: ["Aviso", "aviso"], critico: ["Crítico", "critico"], "crítico": ["Crítico", "critico"] };
+let firma = null;
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function hora(iso) {
+  const d = new Date(iso);
+  const h = d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  return d.toDateString() === new Date().toDateString() ? h : d.toLocaleDateString("es-CL") + " " + h;
+}
+
+function tipo(eventType) {
+  if (eventType.endsWith(".abierto")) return "Hallazgo abierto";
+  if (eventType.endsWith(".cerrado")) return "Hallazgo cerrado";
+  return eventType;
+}
+
+function tarjeta(ev) {
+  const ctx = ev.context || {};
+  const card = el("article", "card");
+  const top = el("div", "top");
+  top.append(el("span", null, hora(ev.receivedAt)));
+  const sev = SEVERIDAD[String(ctx.severidad || "").toLowerCase()];
+  if (sev) top.append(el("span", "badge " + sev[1], sev[0]));
+  else if (ctx.severidad) top.append(el("span", "badge otra", String(ctx.severidad)));
+  top.append(el("span", null, tipo(ev.eventType)));
+  card.append(top);
+  card.append(el("div", "msg", ctx.mensaje ? String(ctx.mensaje) : "(sin mensaje)"));
+  const partes = [];
+  if (ctx.receta) partes.push("Receta: " + ctx.receta);
+  if (ctx.control) partes.push("Control: " + ctx.control);
+  if (!partes.length && ev.scopeKey) partes.push(ev.scopeKey);
+  card.append(el("div", "meta", partes.join(" · ")));
+  const canales = el("div", "canales");
+  if (!ev.bindings.length) canales.append(el("span", "canal ninguno", "Sin canal asociado"));
+  for (const b of ev.bindings) {
+    canales.append(el("span", b.new ? "canal" : "canal repetido", (b.new ? "Enviado a " : "Ya enviado a ") + b.name));
+  }
+  card.append(canales);
+  return card;
+}
+
+async function refrescar() {
+  let eventos;
+  try {
+    const resp = await fetch("/_events", { cache: "no-store" });
+    if (!resp.ok) throw new Error(String(resp.status));
+    eventos = await resp.json();
+  } catch (e) {
+    firma = null;
+    count.textContent = "No se pudo leer la lista de eventos. Reintentando…";
+    return;
+  }
+  const nueva = eventos.length + "|" + (eventos.length ? eventos[eventos.length - 1].receivedAt : "");
+  if (nueva === firma) return;
+  firma = nueva;
+  count.textContent = eventos.length === 1 ? "1 evento" : eventos.length + " eventos";
+  const tarjetas = eventos.slice().reverse().map(tarjeta);
+  list.replaceChildren(...(tarjetas.length ? tarjetas : [el("p", "vacio", "Todavía no llegan eventos.")]));
+}
+
+refrescar();
+setInterval(refrescar, 2000);
+</script>
+</body>
+</html>

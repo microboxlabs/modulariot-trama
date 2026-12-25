@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 // Keeps the app version in package.json and the Rust crates in step.
 // tauri.conf.json reads its version from package.json.
-//   node scripts/version.mjs check [--tag desktop-vX.Y.Z]
+//   node scripts/version.mjs check [--tag vX.Y.Z]
 //   node scripts/version.mjs set X.Y.Z
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
-export const TAG_PREFIX = "desktop-v";
+export const TAG_PREFIX = "v";
 
 const crates = [
   { manifest: "src-tauri/Cargo.toml", name: "trama" },
   { manifest: "src-tauri/crates/dashboard-core/Cargo.toml", name: "dashboard-core" },
+  { manifest: "src-tauri/crates/trama-island/Cargo.toml", name: "trama-island" },
 ];
 
 const read = (root, path) => readFileSync(join(root, path), "utf8");
@@ -93,7 +94,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     console.log(versions(root)["package.json"]);
   } else {
-    console.error("Usage: node scripts/version.mjs check [--tag desktop-vX.Y.Z] | set X.Y.Z");
+    console.error("Usage: node scripts/version.mjs check [--tag vX.Y.Z] | set X.Y.Z");
     process.exit(2);
   }
 }

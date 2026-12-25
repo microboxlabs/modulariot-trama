@@ -1,0 +1,33 @@
+{
+  "tables": {
+    "ct_indicadores": {"rows": 24},
+    "ct_variacion": {"rows": 4},
+    "ct_stock_lotes": {"rows": 623},
+    "ct_stock_material": {"rows": 198},
+    "ct_cobrar": {"rows": 57},
+    "ct_pagar": {"rows": 91},
+    "ct_plazos": {"rows": 144},
+    "ct_totales": {"rows": 201}
+  },
+  "values": [
+    {"title": "DSO al corte (días)", "sql": "select dso from ct_indicadores where es_corte", "expected": 49.8, "tolerance": 0.05},
+    {"title": "DIO al corte (días)", "sql": "select dio from ct_indicadores where es_corte", "expected": 85.2, "tolerance": 0.05},
+    {"title": "DPO al corte (días)", "sql": "select dpo from ct_indicadores where es_corte", "expected": 52.8, "tolerance": 0.05},
+    {"title": "Ciclo de caja al corte (días)", "sql": "select ccc from ct_indicadores where es_corte", "expected": 82.2, "tolerance": 0.05},
+    {"title": "Ciclo de caja al 30 de abril de 2025 (días)", "sql": "select ccc from ct_indicadores where fecha = date '2025-04-30'", "expected": 13.6, "tolerance": 0.05},
+    {"title": "DIO al 30 de noviembre de 2026 (días)", "sql": "select dio from ct_indicadores where fecha = date '2026-11-30'", "expected": 77.6, "tolerance": 0.05},
+    {"title": "Stock al corte", "sql": "select inventario from ct_indicadores where es_corte", "expected": 123319047813, "tolerance": 1},
+    {"title": "Stock al corte, suma de las entradas", "sql": "select sum(valor) from ct_stock_lotes", "expected": 123319047813, "tolerance": 1},
+    {"title": "Vehículos en stock al corte", "sql": "select sum(cantidad) from ct_stock_lotes where lote is not null", "expected": 8764},
+    {"title": "Stock con más de 120 días", "sql": "select sum(valor) from ct_stock_lotes where antiguo", "expected": 8030146000, "tolerance": 1},
+    {"title": "Centros y materiales con stock de más de 120 días", "sql": "select count(*) from ct_stock_material where stock_antiguo", "expected": 6},
+    {"title": "Cobertura de MIR-CIE-01 en el centro 1100 (días)", "sql": "select cobertura_dias from ct_stock_material where centro = '1100' and material = 'MIR-CIE-01'", "expected": 630, "tolerance": 0.5},
+    {"title": "Cuentas por cobrar al corte", "sql": "select sum(saldo) from ct_cobrar", "expected": 103201005460, "tolerance": 1},
+    {"title": "Cuentas por cobrar vencidas hace más de 90 días", "sql": "select sum(vencido_mas_90) from ct_cobrar", "expected": 1673381570, "tolerance": 1},
+    {"title": "Cuentas por pagar al corte", "sql": "select sum(saldo) from ct_pagar", "expected": 76334997385, "tolerance": 1},
+    {"title": "Caja usada en 12 meses", "sql": "select uso_de_caja from ct_variacion where componente = 'Total'", "expected": 90284726156, "tolerance": 1},
+    {"title": "Caja usada por el inventario en 12 meses", "sql": "select uso_de_caja from ct_variacion where componente = 'Inventario'", "expected": 44785096648, "tolerance": 1},
+    {"title": "Proveedores con plazo acortado", "sql": "select count(*) from ct_plazos where trimestre_actual and plazo_acortado", "expected": 3},
+    {"title": "Plazo de Orvik Motor Works en 2026-T4 (días)", "sql": "select plazo_dias from ct_plazos where proveedor = '2000001' and trimestre = '2026-T4'", "expected": 45.0, "tolerance": 0.05}
+  ]
+}

@@ -39,7 +39,8 @@ export type Shape =
   /** `tips` has null at a position the series has no row for. */
   | { kind: "area"; points: [x: number, y0: number, y1: number][]; tips: (TipData | null)[]; color: string | null }
   /** `dot`: size of a dot at the same position, which the text is drawn above; null without one. */
-  | { kind: "text"; x: number; y: number; text: string; dot: number | null }
+  /** `on` is the cell under the text, for text written inside a cell. */
+  | { kind: "text"; x: number; y: number; text: string; dot: number | null; on?: { fill: number; tone: "down" | "up" | null } }
   /**
    * Quartiles of the rows of a category: the box from `q1` to `q3`, the whiskers out to `lo` and `hi`.
    * With `tone` it is a candle: the box goes from the open to the close and takes the colour of its direction.
@@ -58,12 +59,13 @@ export interface Cell {
   tone: "up" | "down" | null;
 }
 
-/** What the opacity of the cells means: the values at its ends; `diverging` when it grows away from zero in two colours. */
+/** What the opacity of the cells means: the values at its ends; `diverging` when it grows away from zero in two colours, `reversed` when the colours of the two sides swap. */
 export interface Ramp {
   label: string;
   lo: number;
   hi: number;
   diverging: boolean;
+  reversed: boolean;
   decimals: number;
 }
 
@@ -714,17 +716,18 @@ function densityLayer(c: Ctx, m: MarkOf<"density">): { shapes: Shape[]; phrase: 
 }
 
 /** How values become colour: more opaque the further from the low end, or from zero in two colours when they have both signs. */
-function tones(values: number[], palette: "auto" | "sequential" | "diverging") {
+function tones(values: number[], palette: "auto" | "sequential" | "diverging" | "diverging_reversed") {
   const [lo = 0, hi = 1] = extent(values);
-  const diverging = palette === "diverging" || (palette === "auto" && lo < 0 && hi > 0);
+  const reversed = palette === "diverging_reversed";
+  const diverging = palette === "diverging" || reversed || (palette === "auto" && lo < 0 && hi > 0);
   const far = Math.max(Math.abs(lo), Math.abs(hi)) || 1;
   const share = (v: number) => (diverging ? Math.abs(v) / far : (v - lo) / (hi - lo || 1));
-  const side = (v: number) => (v < 0 ? ("down" as const) : ("up" as const));
+  const side = (v: number) => (v < 0 !== reversed ? ("down" as const) : ("up" as const));
   return {
     lo,
     hi,
     look: (v: number) => ({ fill: 0.06 + 0.88 * Math.max(0, Math.min(1, share(v))), cell: { tone: diverging ? side(v) : null } }),
-    ends: { lo: diverging ? -far : lo, hi: diverging ? far : hi, diverging },
+    ends: { lo: diverging ? -far : lo, hi: diverging ? far : hi, diverging, reversed },
   };
 }
 
@@ -755,7 +758,11 @@ const REDUCE: Record<MarkOf<"cell">["reduce"], (values: number[]) => number | un
 
 /** One rectangle per pair of categories, more opaque the further its value is from the low end, or from zero when the colours diverge. */
 function cellLayer(c: Ctx, m: MarkOf<"cell">): { shapes: Shape[]; phrase: string; ramp: Ramp | null } {
-  const reduce = (rows: readonly Row[]) => REDUCE[m.reduce](rows.flatMap((row) => toNumber(row[m.value]) ?? [])) ?? null;
+  const reduce = (rows: readonly Row[]) => {
+    const values = rows.flatMap((row) => toNumber(row[m.value]) ?? []);
+    // Blank when no row has a number: the sum of nothing is 0.
+    return values.length || m.reduce === "count" ? (REDUCE[m.reduce](values) ?? null) : null;
+  };
   const placed = (rows: readonly Row[]) => rows.filter((row) => c.x.pos(row[m.x]) !== null && c.y.pos(row[m.y]) !== null);
   const at = (row: Row) => `${c.x.pos(row[m.x])}|${c.y.pos(row[m.y])}`;
   const group = (rows: readonly Row[], key: (row: Row) => string) => [...rollup(placed(rows), (g) => ({ v: reduce(g), row: g[0] }), key)];
@@ -771,7 +778,7 @@ function cellLayer(c: Ctx, m: MarkOf<"cell">): { shapes: Shape[]; phrase: string
     const tip = { title: `${c.x.text(row[m.x])} · ${c.y.text(row[m.y])}`, lines: [{ label: m.value, value: num(v, decimals) }] };
     return { kind: "poly", id, rings: [[[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]], line: false, color: null, tip, ...look(v) };
   });
-  const texts = m.label ? capped(c, cells, MAX_TEXTS, "textos").map(({ v, row }): Shape => ({ kind: "text", x: c.x.pos(row[m.x])!, y: c.y.pos(row[m.y])!, text: num(v, decimals), dot: null })) : [];
+  const texts = m.label ? capped(c, cells, MAX_TEXTS, "textos").map(({ v, row }): Shape => ({ kind: "text", x: c.x.pos(row[m.x])!, y: c.y.pos(row[m.y])!, text: num(v, decimals), dot: null, on: { fill: look(v).fill, tone: look(v).cell.tone } })) : [];
   const ramp = cells.length ? { label: m.value, ...ends, decimals } : null;
   return { shapes: [...shapes, ...texts], phrase: `${num(cells.length)} celdas de ${m.value} por ${m.x} y ${m.y}, de ${num(lo, decimals)} a ${num(hi, decimals)}`, ramp };
 }

@@ -1,0 +1,221 @@
+{
+  "title": "Mercado automotor · modelos más vendidos",
+  "ops": [
+    {
+      "op": "add_node",
+      "ref": "titulo",
+      "kind": "note",
+      "x": 0,
+      "y": 0,
+      "w": 640,
+      "h": 200,
+      "text": "## Modelos más vendidos\n\nANAC publica cada mes los 20 modelos más vendidos del año en cada segmento, con sus unidades del mes. Un modelo fuera de ese ranking no aparece.\n\nEn los rankings, los modelos de las marcas propias van en naranjo y la competencia en azul."
+    },
+    {
+      "op": "add_query",
+      "ref": "q-modelos-suv",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'SUV' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "title": "Modelos SUV"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-modelos-suv",
+      "kind": "query",
+      "x": 0,
+      "y": 250,
+      "queryId": "q-modelos-suv"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-modelos-suv",
+      "kind": "live",
+      "x": 0,
+      "y": 330,
+      "w": 760,
+      "h": 340,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "SUV: unidades del último mes",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
+          "decimals": 0,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-modelos-suv",
+      "to": "v-modelos-suv"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-modelos-camionetas",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'Camionetas' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "title": "Modelos Camionetas"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-modelos-camionetas",
+      "kind": "query",
+      "x": 800,
+      "y": 250,
+      "queryId": "q-modelos-camionetas"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-modelos-camionetas",
+      "kind": "live",
+      "x": 800,
+      "y": 330,
+      "w": 760,
+      "h": 340,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "Camionetas: unidades del último mes",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
+          "decimals": 0,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-modelos-camionetas",
+      "to": "v-modelos-camionetas"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-modelos-pasajeros",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'Pasajeros' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "title": "Modelos Pasajeros"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-modelos-pasajeros",
+      "kind": "query",
+      "x": 0,
+      "y": 730,
+      "queryId": "q-modelos-pasajeros"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-modelos-pasajeros",
+      "kind": "live",
+      "x": 0,
+      "y": 810,
+      "w": 760,
+      "h": 340,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "Pasajeros: unidades del último mes",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
+          "decimals": 0,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-modelos-pasajeros",
+      "to": "v-modelos-pasajeros"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-modelos-comerciales",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca_modelo as \"Modelo\", unidades as \"Unidades\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_modelos where segmento = 'Comerciales' and mes = (select max(mes) from anac_modelos) order by unidades desc",
+      "title": "Modelos Comerciales"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-modelos-comerciales",
+      "kind": "query",
+      "x": 800,
+      "y": 730,
+      "queryId": "q-modelos-comerciales"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-modelos-comerciales",
+      "kind": "live",
+      "x": 800,
+      "y": 810,
+      "w": 760,
+      "h": 340,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "Comerciales: unidades del último mes",
+          "key": "Modelo",
+          "value": "Unidades",
+          "category": "Tipo",
+          "decimals": 0,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-modelos-comerciales",
+      "to": "v-modelos-comerciales"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-tabla",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with m as (select *, lag(unidades) over w as anterior, lag(mes) over w as mes_anterior from anac_modelos window w as (partition by segmento, marca, modelo order by mes)) select segmento as \"Segmento\", puesto as \"Puesto\", marca as \"Marca\", modelo as \"Modelo\", unidades as \"Unidades\", case when date_diff('month', mes_anterior, mes) = 1 then anterior end as \"Unidades mes anterior\" from m where mes = (select max(mes) from anac_modelos) order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), puesto",
+      "title": "Modelos del último mes"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-tabla",
+      "kind": "query",
+      "x": 0,
+      "y": 1210,
+      "queryId": "q-tabla"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-tabla",
+      "kind": "live",
+      "x": 0,
+      "y": 1290,
+      "w": 1560,
+      "h": 520,
+      "view": {
+        "kind": "table",
+        "spec": {
+          "label": "Modelos del ranking en el último mes",
+          "formats": [
+            {
+              "column": "Unidades",
+              "display": "bar"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-tabla",
+      "to": "v-tabla"
+    }
+  ]
+}

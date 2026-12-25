@@ -19,6 +19,12 @@ export interface ConnectionTarget {
   seq: number;
 }
 
+/** The form for a new connection of `type`. */
+export interface NewConnectionTarget {
+  type: TypeId;
+  seq: number;
+}
+
 type Tab = "connections" | "credentials";
 type View =
   | { kind: "list" }
@@ -375,7 +381,7 @@ function ConnectionBody({ view, connection, credentials, nav, onSignIn }: Readon
   );
 }
 
-export function Connections({ onSignIn, target }: Readonly<{ onSignIn?: () => void; target?: ConnectionTarget | null }> = {}) {
+export function Connections({ onSignIn, target }: Readonly<{ onSignIn?: () => void; target?: ConnectionTarget | NewConnectionTarget | null }> = {}) {
   const server = localServer();
   const [tab, setTab] = useState<Tab>("connections");
   const [view, setView] = useState<View>({ kind: "list" });
@@ -399,6 +405,10 @@ export function Connections({ onSignIn, target }: Readonly<{ onSignIn?: () => vo
     if (!target) return;
     setTab("connections");
     setQuery("");
+    if ("type" in target) {
+      setView({ kind: "new", type: target.type });
+      return;
+    }
     setConnections(null);
     setView(target.focus === "credential" ? { kind: "edit", id: target.id, credential: true } : { kind: "connection", id: target.id });
     reload();

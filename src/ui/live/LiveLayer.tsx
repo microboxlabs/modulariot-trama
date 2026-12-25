@@ -9,7 +9,7 @@ import { isExpanded, layerInputsOf, queryTitle, sourceOf } from "../../board/que
 import { metaLine } from "../../board/querynode";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
-import { shownStatus, type LiveClient } from "../../live/client";
+import { isIdle, shownStatus, type LiveClient } from "../../live/client";
 import type { NodeAction } from "../../board/kinds/types";
 import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
@@ -48,6 +48,7 @@ interface Props {
   onAttach: (refs: NodeRef[]) => void;
   onOpenConnections: () => void;
   onExport: (scope: ExportScope) => void;
+  onColors: () => void;
 }
 
 const FoldIcon = () => (
@@ -120,7 +121,7 @@ function exportEntry(shownIds: string[], onExport: (scope: ExportScope) => void)
 }
 
 /** The editors of open query nodes, the node menus and a text list of the live board for assistive tech. */
-export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport }: Readonly<Props>) {
+export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, overlay, mode, onEdit, onToast, onAttach, onOpenConnections, onExport, onColors }: Readonly<Props>) {
   const doc = useSyncExternalStore(store.subscribe, store.get);
   useSyncExternalStore(live.subscribe, () => live.version);
   useSyncExternalStore(view.feeds.subscribe, () => view.feeds.version);
@@ -230,7 +231,7 @@ export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, ov
     const q = doc.queries[n.queryId];
     return [
       { label: isExpanded(n) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(n.id), needs: "expand" },
-      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: shownStatus(live.state(n.queryId)) === "sin_definir", needs: "refresh" },
+      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: isIdle(shownStatus(live.state(n.queryId))), needs: "refresh" },
       { label: q?.paused ? "Reanudar" : "Pausar", run: () => togglePause(store, n.queryId), needs: "editQuery" },
       { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }), needs: "add" },
       "sep",
@@ -294,13 +295,14 @@ export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, ov
         </div>
       )}
       {boardMenu && (
-        <div className="board-menu" style={{ left: Math.min(boardMenu.x, window.innerWidth - 248), top: Math.min(boardMenu.y, window.innerHeight - 120) }}>
+        <div className="board-menu" style={{ left: Math.min(boardMenu.x, window.innerWidth - 248), top: Math.min(boardMenu.y, window.innerHeight - 150) }}>
           <Menu
             label="Pizarra"
             items={[
               { label: "Agregar componente…", aside: PALETTE_KEYS, run: () => view.onPalette?.({ at: boardMenu.at }) },
               { label: "Nueva nota", run: () => view.addNoteAt(boardMenu.at) },
               "sep",
+              { label: "Colores de la pizarra…", run: onColors },
               { label: "Exportar como imagen…", run: () => onExport({ kind: "board" }) },
             ]}
             onClose={() => setBoardMenu(null)}

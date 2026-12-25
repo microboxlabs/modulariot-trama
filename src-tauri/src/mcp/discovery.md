@@ -118,3 +118,4 @@ Call `discovery_guide` with `method` set to one of these names. Call `data-prepa
 | `material-flow` | The question is about goods that move between places: stock, warehouse stages, shipments, transport, delivery promise, losses, lead times or logistics cost. |
 | `financial-flow` | The question is about the money that follows goods or services: time to bill and to collect, what is delivered and not billed, amounts against the agreed tariff, margin by lane, client or service, what is owed to carriers and suppliers, or money held in stock. |
 | `data-preparation` | Never alone. A step of the plan needs data from files, from systems one query cannot join, with codes that differ between systems, or a series that must be rebuilt. |
+| `recipes` | The person names business systems and a question that a recipe of `recipe_list` answers, or asks for a ready-made analysis of their systems. |

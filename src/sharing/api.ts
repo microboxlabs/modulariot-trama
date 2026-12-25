@@ -1,6 +1,6 @@
 // HTTP client of the sharing server (SHARING.md). Secrets never pass here: publishing with credentials runs natively.
 import type { BoardDoc } from "../board/document";
-import type { ApiError, DataRequest, DirectoryEntry, GeneralAccess, Identity, Info, Invitees, ListScope, Organization, ShareDetail, SharePage, Ticket, View } from "./contract";
+import type { ApiError, CreatedRunner, DataRequest, DirectoryEntry, GeneralAccess, Identity, Info, Invitees, ListScope, Organization, RunnerSummary, ShareDetail, SharePage, Ticket, View } from "./contract";
 
 export class ShareError extends Error {
   constructor(
@@ -40,6 +40,10 @@ export interface SharingApi {
   putAsset(name: string, blob: Blob): Promise<void>;
   /** New rows of the share's `desktopQueries`; returns the ids stored. */
   putData(id: string, data: DataRequest["data"]): Promise<string[]>;
+  /** The caller's runners, newest first. */
+  runners(): Promise<RunnerSummary[]>;
+  createRunner(name: string): Promise<CreatedRunner>;
+  deleteRunner(id: string): Promise<void>;
   view(id: string): Promise<View>;
   /** An image the server holds for viewers: a thumbnail URL from the API or an asset of a share. */
   image(path: string): Promise<Blob>;
@@ -103,6 +107,11 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
       await call("PUT", `/api/assets/${encodeURIComponent(name)}`, { raw: blob });
     },
     putData: async (id, data) => (await json<{ stored: string[] }>("PUT", `/api/shares/${serverId(id)}/data`, { data })).stored,
+    runners: async () => (await json<{ items: RunnerSummary[] }>("GET", "/api/runners")).items,
+    createRunner: (name) => json("POST", "/api/runners", { name }),
+    deleteRunner: async (id) => {
+      await call("DELETE", `/api/runners/${serverId(id)}`);
+    },
     view: (id) => json("GET", `/api/view/${encodeURIComponent(id)}`),
     image: async (path) => {
       if (!isViewPath(root, path)) throw new ShareError(0, "invalid_request", "Ruta de imagen no válida.");
@@ -124,7 +133,7 @@ export function sharingApi(base: string, token: TokenSource, fetcher: typeof fet
 
 const SERVER_ID = /^[0-9A-Za-z]{22}$/;
 
-/** Share ids and tickets are 22 base62 characters (SHARING.md); any other value is refused before it reaches a URL. */
+/** Share ids, runner ids and tickets are 22 base62 characters (SHARING.md); any other value is refused before it reaches a URL. */
 export function serverId(value: string): string {
   if (!SERVER_ID.test(value)) throw new ShareError(0, "invalid_request", "Identificador no válido.");
   return value;

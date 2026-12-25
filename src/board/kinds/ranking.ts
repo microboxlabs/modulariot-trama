@@ -3,7 +3,7 @@ import type { Reading } from "../../live/data";
 import { cellText } from "../../live/data";
 import { THEME } from "../../theme";
 import { KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
+import { farTitle, fit, font, legend, measureCtx, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
 import { compact, full, num, withUnit } from "./format";
 import { detail, Glide, Marks, progress, type Mark } from "./marks";
 import { decimalsIn, latestByKey, missingColumn } from "./rows";
@@ -82,6 +82,8 @@ function update(prev: RankingModel | null, r: Reading, s: RankingSpec, t: number
   });
   m.bars.set([...entries.values()].map((e) => [e.key, { y: e.rank, v: e.value }] as const), t);
   m.entries = entries;
+  // Group colours follow the groups' alphabetical order, so two rankings with the same groups share colours.
+  if (s.category) m.colors.keep([...new Set(latest.map((e) => cellText(e.row[s.category!]) || "—"))].sort((a, b) => a.localeCompare(b, "es")));
   const values = top.map((e) => e.value!);
   const lo = Math.min(0, ...values);
   const hi = Math.max(0, ...values);
@@ -110,9 +112,20 @@ interface Layout {
   size: number;
 }
 
+/** Groups of the shown bars, in the order their colours were given; none with rules or with a single group. */
+function groups(m: RankingModel, s: RankingSpec): string[] {
+  if (!s.category || s.rules.length) return [];
+  const all = [...new Set([...m.entries.values()].map((e) => e.category ?? "—"))].sort((a, b) => a.localeCompare(b, "es"));
+  return all.length > 1 ? all : [];
+}
+
+const LEGEND_H = 18;
+
+const legendRoom = (m: RankingModel, s: RankingSpec) => (groups(m, s).length ? LEGEND_H : 0);
+
 function layoutOf(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f: Frame): Layout {
   const far = f.lod === "far";
-  const top = far ? farTitle(ctx, kind.title(s), f) : f.body.y + 8;
+  const top = far ? farTitle(ctx, kind.title(s), f) : f.body.y + 8 + legendRoom(m, s);
   const x = f.body.x + (far ? Math.max(10, f.h * 0.06) : 12);
   const w = f.body.w - (x - f.body.x) * 2;
   const h = f.body.y + f.body.h - top - (far ? Math.max(10, f.h * 0.06) : 10);
@@ -232,6 +245,10 @@ function draw(ctx: CanvasRenderingContext2D, m: RankingModel, s: RankingSpec, f:
   const moving = m.x.step(f);
   const busy = m.bars.step(f.t, f.reduced) || moving;
   const L = layoutOf(ctx, m, s, f);
+  if (f.lod !== "far") {
+    const items = groups(m, s).map((g) => ({ label: g, color: m.colors.color(g) }));
+    if (items.length) legend(ctx, items, L.x, L.y - LEGEND_H, L.w);
+  }
   const hover = detail(f) === "far" ? null : hoveredKey(m, L, f.hover);
   ctx.save();
   ctx.beginPath();

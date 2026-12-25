@@ -22,6 +22,7 @@
 | `session` | A valid token. |
 | `owner` | A valid token of the user who published the share. |
 | `viewer` | The owner; a user whose verified email is invited (with `platform`: and who is a member of the share's organisation); a user of the owner's tenant who is in an invited team; with `organizacion` or `enlace`, a user of the owner's tenant; with `enlace`, anyone. |
+| `runner` | A runner token. See Runners. |
 | `dev` | Only exists with `--dev-auth`. |
 
 | `general access` | Meaning |
@@ -148,6 +149,11 @@ A null limit is unlimited. A `403` or `404` from the plan endpoint, or an answer
 | `DELETE /api/shares/{id}` | owner | `204` |
 | `GET /api/connections` | session | `200 {"items": SharedConnection[]}` |
 | `GET /api/directory?q=&limit=` | session | `200 {"items": DirectoryEntry[]}` |
+| `POST /api/runners` | session | `201 CreatedRunner` |
+| `GET /api/runners` | session | `200 {"items": RunnerSummary[]}` |
+| `DELETE /api/runners/{id}` | session | `204` |
+| `POST /api/runner/stream` | runner | `200 text/event-stream` |
+| `POST /api/runner/jobs/{job}` | runner | `204` |
 | `GET /api/view/{id}` | viewer | `200 View` |
 | `GET /api/view/{id}/thumbnail` | viewer | `200` image |
 | `GET /api/view/{id}/assets/{name}` | viewer | `200` image |
@@ -191,7 +197,7 @@ Rules, checked before anything is stored:
 | First publish of a board id this owner already shared | `already_shared`, `details.shareId`: publish to `/versions` instead |
 | `/versions` with another board id | `invalid_request` |
 
-A connection the server cannot run does not fail the publish. It is not stored, and its queries show the rows in `data` and later data requests. The server cannot run:
+A connection the server cannot run does not fail the publish. It is not stored. Its queries run on a runner of the owner that declares the connection (see Runners). Without one, they show the rows in `data` and later data requests. The server cannot run:
 
 | Connection | Reason |
 | --- | --- |
@@ -202,7 +208,7 @@ A connection the server cannot run does not fail the publish. It is not stored, 
 | A body or credential the dashboard rules refuse | |
 | An id this owner already published with another type | The stored connection keeps its type. |
 
-`ShareDetail.desktopQueries` lists the query ids whose rows come from the desktop.
+`ShareDetail.runnerQueries` lists `{query, runner, runnerName}` for each query a runner runs now. `ShareDetail.desktopQueries` lists the query ids whose rows come from the desktop.
 
 Then the server stores the credentials of the connections it runs, encrypted with its own key, stores those connections under their local ids in the owner scope (a later publish with the same id replaces them), saves the version, and replaces the share's readings with `data`. A new version replaces the current one for viewers at once; the newest `TRAMA_KEEP_VERSIONS` stay.
 
@@ -254,7 +260,7 @@ Ends open streams (`revoked`, reason `unpublished`), deletes the share, its vers
 
 Returns `View`: the current document for viewers, the owner's name, the viewer's role, and `mapboxToken`: `TRAMA_MAPBOX_PUBLIC_TOKEN` when the board has a map view, else `null`. Without it the viewer draws maps without tiles. Each call is recorded as a `view`.
 
-The document keeps nodes (filter nodes with their conditions), edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. A map keeps `detail.lookup` only when the server runs both its rows and the lookup query. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
+The document keeps nodes (filter nodes with their conditions), edges, frames and, per query, `kind`, `title`, `refresh` and `paused`. A map keeps `detail.lookup` only when the server or a runner runs both its rows and the lookup query. Every query has `connectionId: ""` and `parameters: []`; `statement`, `path` and parameter values are removed. Owners read the document as published with `GET /api/shares/{id}/board`. Query ids stay, and `update` events use them.
 
 Images and the thumbnail need the same access. Fetch them with the `Authorization` header and show them through a blob URL. Assets answer only names the current version uses.
 
@@ -265,14 +271,14 @@ Images and the thumbnail need the same access. Fetch them with the `Authorizatio
 | Event | Data |
 | --- | --- |
 | `ready` | `{"id", "version", "role", "queries": [queryId]}`. First event. |
-| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. A query in `desktopQueries` has `origin` `snapshot`, status `vivo`, and `reading` and `readingAt` from the last rows the desktop sent; without rows it has no `reading`. A query the server runs gets the stored rows the same way until its first run. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage and `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
+| `update` | The desktop's `LiveUpdate` shape. `key` is the board's query id. A query in `desktopQueries` has `origin` `snapshot`, status `vivo`, and `reading` and `readingAt` from the last rows the desktop sent or a runner read; without rows it has no `reading`. A query the server or a runner runs gets the stored rows the same way until its first run. `error` keeps `at`, `kind`, `stage` and `status`; `message` is a fixed Spanish text by stage, and by side for other stages («La consulta falló en el servidor.» or «La consulta falló en la isla.»); `detail`, `position` and `engineCode` are removed, since the engine's text can name tables or hosts. `reading` comes when the rows changed or with the first state. Sent for each query right after `ready`. |
 | `version` | `{"version"}`. A new version replaced the current one: fetch `/api/view/{id}` again. Fresh `update` events follow. |
 | `revoked` | `{"reason": "unpublished"\|"access"\|"shutdown"}`. The stream ends. |
 | `expired` | `{}` at the token's `exp`: reconnect with a new token. `{"reason": "unverified"}` after the offline grace with `platform`: reconnect when the platform answers. The stream ends. |
 
 A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS` (default 20, below the usual 60 s proxy idle timeout). The response carries `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`, and is never compressed. Viewers cannot send SQL, connection ids or parameter values; queries run as the published version defines them. A viewer's changes to filter conditions narrow the rows already sent to that browser and never reach the server. The one exception is the map lookup below, which binds a key the map already shows.
 
-One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings stay in memory only.
+One poller runs per share version, shared by all its viewers. It starts with the first viewer and stops `TRAMA_VIEWER_GRACE_SECONDS` after the last one leaves. Each connection runs at most its pool size at once, each query within its `timeoutSeconds`, and the server at most `TRAMA_MAX_RUNNING` runs. Readings of server queries stay in memory only. Readings of runner queries are also stored, as the desktop's rows are.
 
 ### `POST /api/view/{id}/lookup`
 
@@ -281,7 +287,7 @@ Body `{"node", "key"}`. Runs the lookup of map node `node` (`detail.lookup` in i
 | Check | Error |
 | --- | --- |
 | At most `TRAMA_LOOKUPS_PER_MINUTE` lookups per viewer of the share; anonymous viewers of a link share share one budget | `429 rate_limited` |
-| `node` is a map of the current version whose lookup query exists, declares the parameter and runs on the server; the map's own rows (its first input without a layer config) come from a query node directly or through filter nodes | `404 not_found` |
+| `node` is a map of the current version whose lookup query exists, declares the parameter and runs on the server or a runner; the map's own rows (its first input without a layer config) come from a query node directly or through filter nodes | `404 not_found` |
 | A viewer holds the event stream, so the map's query has a reading | `409 not_live` |
 | `key` is in the map's `key` column of that latest reading, and fits the parameter's type | `422 key_not_shown` |
 
@@ -291,6 +297,71 @@ The query runs as published with only that parameter bound to `key`, on the shar
 
 Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development issuer with `email_verified: true`.
 
+## Runners
+
+A runner is a Trama island (`trama-island agent`) on the owner's network. The desktop app creates the runner and sends its token to the island, sealed for it, through the platform. It runs the queries of the owner's shares on connections the server cannot run, with connections and credentials the server never receives. It opens one event stream, receives jobs on it, and posts each result back.
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /api/runners` | `{"name"}`, 1 to 80 characters after trimming. The caller's owner scope, placed in the organisation as for `POST /api/shares`. | `201 CreatedRunner` |
+| `GET /api/runners` | | `200 {"items": RunnerSummary[]}`: the caller's owner scope, newest first |
+| `DELETE /api/runners/{id}` | | `204`. `404` for a runner of another owner scope. Its stream ends with `revoked` `deleted`. |
+| `POST /api/runner/stream` | `Hello`, at most 64 KiB | `200 text/event-stream` |
+| `POST /api/runner/jobs/{job}` | `Outcome`, at most 8 MiB plus 64 KiB | `204`. `404` for a job that is not pending on this runner. |
+
+| Shape | Fields |
+| --- | --- |
+| `RunnerSummary` | `{id, name, createdAt, lastSeenAt, online, connections: [{id, type}]}`. `lastSeenAt` is `null` before the first stream. `connections` are the ones its last stream declared. |
+| `CreatedRunner` | `RunnerSummary` plus `token`. No other answer carries the token. |
+| `Hello` | `{connections: [{id, type}], version}`. 1 to 50 distinct ids, each a board connection id of at most 128 characters, each `type` a connection type name. Otherwise `400 invalid_request`. |
+| `Outcome` | `{"reading": Reading}` or `{"error": {kind, message, status?, stage?, code?, detail?, position?}}`. An unknown `kind` reads as `upstream`. |
+
+| Token | Rule |
+| --- | --- |
+| Format | `<runner id>.<secret>`. The runner id has the share id format. The secret is 32 random bytes in base64url without padding. |
+| Use | `Authorization: Bearer <token>` on the two runner endpoints. |
+| Storage | `sharing.db` keeps the SHA-256 of the secret. The server compares it in constant time. |
+| Refused | A wrong or malformed token, or the token of a deleted runner: `401 unauthenticated`. |
+
+Stream events:
+
+| Event | Data |
+| --- | --- |
+| `ready` | `{runner, name, connections: [id]}`. First event. |
+| `run` | `{job, share, board, request, limits: {maxRows, maxBytes, timeoutMs}}`. `request` is the query as published, with its statement or path and its parameter values. `board` is the share's title. |
+| `revoked` | `{"reason": "deleted"\|"replaced"\|"shutdown"}`. The stream ends. |
+
+A comment line is sent every `TRAMA_SSE_HEARTBEAT_SECONDS`, with the response headers of viewer events. A runner has one stream: a new one ends the previous one with `revoked` `replaced`. Opening a stream saves the declared connections and sets `lastSeenAt`. Each posted result sets `lastSeenAt` again.
+
+| Result | Job ends with | Answer |
+| --- | --- | --- |
+| `reading` within the reading limits of a publish | The reading | `204` |
+| `error` | That error. Viewers see the fixed texts of `update` errors. | `204` |
+| Not an `Outcome`, more than 5 000 rows or 100 columns, or `at` not ISO-8601 | `invalid` | `400 invalid_request` |
+| A reading over 8 MiB | `limit` | `413 body_too_large` |
+| No result within the query's `timeoutSeconds` plus 10 s | `upstream`, stage `timeout` | A later post: `404` |
+| The stream ends first | `upstream` | A later post: `404` |
+
+Each query of a share's current version runs on one side:
+
+| Query's connection | Runs on |
+| --- | --- |
+| Uploaded with the version | The server |
+| Declared by an open stream of a runner of the share's owner scope; the newest stream when several declare it | That runner, through the share's poller |
+| Neither | The desktop: rows of `data` and `PUT /data` |
+
+`ShareDetail`, `GET /api/view/{id}`, viewer events, `PUT /data` and map lookups use this split. When a runner stream of an owner scope opens or ends, or its owner deletes a runner, the poller of each share of that owner scope restarts with the new split. Viewers then receive an `update` for every query again, without a `version` event. A job for a connection no runner serves fails with `unsupported`.
+
+Each reading of a runner query is stored in `share_readings`, in the format of the desktop's rows. Rows that did not change get only their new time. A viewer who opens the share while the runner is offline, or before its first run, gets the last rows with `origin` `snapshot` and their `readingAt`. A new version replaces the stored rows with its `data`.
+
+| Runner limit | Value |
+| --- | --- |
+| Runners per owner scope | 10, then `409 runner_limit` |
+| Connections per stream | 50 |
+| Jobs in flight per runner | 32. More fail with `busy`; the poller tries again 5 s later. |
+| Runs at once per runner connection | 2 |
+| Refresh floor of a runner connection | The floor of its declared type, as for an uploaded connection of that type |
+
 ## Errors
 
 | Code | Status |
@@ -299,13 +370,14 @@ Body `{"sub", "email"?, "name"?, "tenant"?}`. Returns a token of the development
 | `unauthenticated`, `ticket_invalid` | 401 |
 | `forbidden`, `not_member`, `email_unverified`, `plan_required`, `plan_limit` | 403 |
 | `not_found` | 404 |
-| `already_shared`, `not_live` | 409 |
+| `already_shared`, `not_live`, `runner_limit` | 409 |
 | `body_too_large` | 413 |
 | `upload_list_mismatch`, `connection_unused`, `credential_not_listed`, `asset_missing`, `too_many_invites`, `invitee_not_member`, `key_not_shown` | 422 |
 | `rate_limited` | 429 |
 | `internal` | 500 |
 | `lookup_failed` | 502 |
 | `directory_unavailable` | 503 |
+| `newsletter_unavailable` | 503 |
 
 Publish errors about one connection or credential carry `details.connectionId` or `details.credentialRef`.
 
@@ -319,7 +391,8 @@ Publish errors about one connection or credential carry `details.connectionId` o
 | Board document | 4 MiB, 200 queries, 5 000 nodes |
 | Thumbnail | 1 MiB |
 | Requests per client address | `TRAMA_RATE_PER_IP` per second, bursts of 3×. See Client address. |
-| Writes per user | `TRAMA_WRITES_PER_MINUTE` (publish, images, access, invites, unpublish) |
+| Writes per user | `TRAMA_WRITES_PER_MINUTE` (publish, images, access, invites, unpublish, runners) |
+| Runners | See Runners |
 | Map lookups per viewer and share | `TRAMA_LOOKUPS_PER_MINUTE` (default 30) |
 
 ### Client address
@@ -388,7 +461,7 @@ The server's dashboard store is restricted (CONTRACT.md, Restricted store): ever
 | Path in `TRAMA_DATA_DIR` | Content |
 | --- | --- |
 | `connections.db` | Dashboard store: uploaded connections and credentials (AES-256-GCM), keyed by owner scope. |
-| `sharing.db` | `shares`, `share_versions`, `share_version_connections` (the connections the server runs), `share_version_assets`, `share_readings` (the last rows per share and query), `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`. |
+| `sharing.db` | `shares`, `share_versions`, `share_version_connections` (the connections the server runs), `share_version_assets`, `share_readings` (the last rows per share and query, from the desktop or a runner), `share_invites`, `share_team_invites`, `owner_assets`, `share_audit`, `directory_people`, `beta_requests`, `runners` (with the SHA-256 of each token's secret). |
 | `files/assets/<scope hash>/<name>` | Images. |
 | `files/thumbnails/<shareId>/<version>.<ext>` | Thumbnails. |
 
@@ -473,6 +546,101 @@ Requests are stored in `sharing.db`, table `beta_requests`, without the client a
 
 A mail that Resend does not accept adds one to `attempts`. Every 5 minutes the server sends again the missing mails of rows with fewer than 5 attempts, including rows stored while mail was off.
 
+## Blog
+
+A static Hugo and Pagefind build, served at `/blog/` from `TRAMA_BLOG_DIR`. The build and its upload belong to `microboxlabs/trama-content`. In GKE the folder is a read-only GCS mount.
+
+```
+<TRAMA_BLOG_DIR>/
+  current.txt          64 lowercase hex characters, optional final line break
+  releases/<id>/       one Hugo output per release; <id> is the SHA-256 the release is named by
+    index.html
+    <slug>/index.html
+    404.html           optional
+    pagefind/...
+```
+
+**Publish:** upload `releases/<id>/` completely, then write `<id>` to `current.txt`. **Roll back:** write the previous `<id>`. The server reads `current.txt` again after `TRAMA_BLOG_REFRESH_SECONDS` (5): the first request after that period gets the cached release and starts the read, later requests get the new one.
+
+| Request | Answer |
+| --- | --- |
+| `GET /blog` | `308` to `/blog/`, query kept |
+| `GET /blog/` | `index.html` of the active release |
+| `GET /blog/<path>/` | `<path>/index.html` |
+| `GET /blog/<path>` | The file; `308` to `/blog/<path>/` (query kept) when it is a folder with `index.html` |
+| `GET /newsletter`, `/newsletter/` | `307` to `/blog/newsletter/` when that page exists; else `404` |
+| `HEAD` | As `GET`, without the body. Other methods: `405`. |
+| Not found | `404` with the release's `404.html`, or a plain `404` without one. `Cache-Control: no-store`. |
+| Mount timeout (3 s), or no release loaded because the mount failed | `503`, `Retry-After: 30` |
+
+| Rule | Value |
+| --- | --- |
+| Paths | Every segment is ASCII letters, digits, `.`, `-` or `_`, and does not start with `.`. Others answer `404` without file access. Links that resolve outside the release answer `404`. Folders are never listed. |
+| Releases | Only the release named in `current.txt` is reachable. `/blog/releases/...` and `/blog/<id>/...` answer `404`. |
+| Last good release | A `current.txt` that cannot be read (except when it does not exist), an invalid id, a missing folder or a release without `index.html` keep the release served before. A missing `current.txt` turns the blog off. |
+| Homepage | Links marked `data-blog hidden` lose `hidden` while a release is loaded. The homepage uses the cached state and never waits for the mount. |
+| `/robots.txt` | The site's file. Lines containing `/blog/` are removed while no release is loaded or `TRAMA_BLOG_DIR` is unset. `Cache-Control: no-cache`, no validators. |
+| Validators | `ETag` from the release id, size and modification time; no `Last-Modified`. A rollback changes the `ETag`. |
+| `Cache-Control` | `no-cache` for `.html`, `.xml`, `.json`, `.txt` and `pagefind*` files; `public, max-age=300` for the rest |
+| Types | `.html` `text/html; charset=utf-8`, `.xml` `application/xml; charset=utf-8`, `.wasm` `application/wasm`, Pagefind `.pf_fragment`, `.pf_index`, `.pf_meta`, `.pagefind` `application/octet-stream`; others by extension |
+
+| Response | `Content-Security-Policy` |
+| --- | --- |
+| HTML pages | `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` |
+| `pagefind/pagefind-worker.js` | `default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'` |
+| Other files | `default-src 'none'; frame-ancestors 'none'; sandbox` |
+
+Pages must load scripts, styles, fonts and images from the blog itself; inline scripts are blocked.
+
+**Local test:**
+
+```sh
+id=$(printf 'local' | shasum -a 256 | cut -d' ' -f1)
+mkdir -p /tmp/trama-blog/releases/$id && cp -R <hugo public folder>/. /tmp/trama-blog/releases/$id/
+printf '%s\n' "$id" > /tmp/trama-blog/current.txt
+TRAMA_BLOG_DIR=/tmp/trama-blog TRAMA_BLOG_REFRESH_SECONDS=1 TRAMA_STATIC_DIR=dist-viewer TRAMA_SITE_DIR=dist-site \
+  TRAMA_SECRET_KEY="$(openssl rand -base64 32)" cargo run --manifest-path src-tauri/Cargo.toml -p trama-server -- --dev-auth --data-dir /tmp/trama-server
+```
+
+Then open `http://127.0.0.1:8787/blog/`.
+
+## Newsletter
+
+Voluntary subscription to the blog's newsletter, with confirmation by mail. The form is on `/blog/newsletter/`. The mail and the confirmation pages are in English. Routed when `TRAMA_SITE_DIR` or `TRAMA_BLOG_DIR` is set; otherwise `404 not_found`. Not part of the sharing contract snapshot.
+
+| Method and path | Success |
+| --- | --- |
+| `POST /api/newsletter/subscribe` | `202 {"status":"received"}`. Body `{"email","website"?}`. |
+| `GET /newsletter/confirm?token=` | `200` page with a button; changes nothing, so mail scanners that open links do not confirm |
+| `POST /newsletter/confirm` | Form field `token`. Adds the address to the segment and answers `200`. |
+
+| Variable | Purpose |
+| --- | --- |
+| `TRAMA_NEWSLETTER_SEGMENT_ID` | Resend segment of confirmed subscribers |
+| `TRAMA_RESEND_API_KEY`, `TRAMA_MAIL_FROM` | As for beta requests |
+| `TRAMA_RESEND_URL` | Base URL of the Resend API; point it at a fake server in tests |
+| `TRAMA_PUBLIC_BASE_URL` | Base of the link in the mail |
+
+Without the segment, the key or the sender, subscribe answers `503 newsletter_unavailable`. Beta requests and the blog work as before.
+
+| Rule | Value |
+| --- | --- |
+| `email` | As for beta requests |
+| `website` | Honeypot: when not empty, `202` and nothing is stored or sent |
+| Same answer | `202` for new, pending, confirmed and unsubscribed addresses. The link is mailed in the background. |
+| Link | 44 random letters and digits, valid 24 hours. `sharing.db` keeps only its SHA-256. A new link replaces the previous one. |
+| Repeats | A pending address gets at most one link every 10 minutes and three in any 24-hour period. A confirmed address gets no link. The previous link stays active until Resend accepts the replacement. |
+| Before mailing | `GET /contacts/{email}`. Email requires a missing contact or an explicit `unsubscribed: false` in the response. |
+| Confirm | `GET /contacts/{email}`; not found: `POST /contacts` with `unsubscribed: false` and the segment; found and subscribed: `POST /contacts/{email}/segments/{segment}`; found and unsubscribed: nothing changes |
+| Beta requests | Never subscribed |
+| Errors (subscribe) | `400 invalid_request`, `413 body_too_large`, `429 rate_limited`, `503 newsletter_unavailable` |
+| Confirm pages | `200` confirmed (also when used again); `404` unknown or replaced link; `409` unsubscribed contact, left unsubscribed; `410` expired; `503` temporary failure or a send or confirmation in progress. Retry the same link. |
+| Rate | 5 subscribe requests per hour per client address, besides `TRAMA_RATE_PER_IP` |
+| Retention | Requests never confirmed are deleted 7 days after the link expires. Confirmed rows keep the address, the confirmation time and the attribution. |
+| Logs | Only the mail domain; never the address or the link |
+
+Unsubscribing happens in Resend, through the link in each newsletter. To subscribe an address that unsubscribed, change the contact in Resend.
+
 ## Telemetry
 
 Product events from the desktop app, sent while its usage statistics switch is on. Always routed. Not part of the sharing contract snapshot; `src/telemetry/events.snapshot.json` mirrors the event list.
@@ -496,24 +664,30 @@ Events are stored in `sharing.db`, table `telemetry_events`, one row per event, 
 
 ## Site statistics
 
-The server writes one log line per counted event of the public site, with target `trama_web` and message `web event`. Nothing is stored. Page views and beta requests need `TRAMA_SITE_DIR`; downloads are counted whenever `/downloads` serves files. With `TRAMA_LOG_FORMAT=json` the fields are under `fields`, which Cloud Logging shows as `jsonPayload.fields.*`. A `RUST_LOG` filter must keep target `trama_web` at `info`.
+The server writes one log line per counted event of the public site, with target `trama_web` and message `web event`. Nothing is stored. Page views and beta requests need `TRAMA_SITE_DIR`, blog views need `TRAMA_BLOG_DIR`; downloads are counted whenever `/downloads` serves files. With `TRAMA_LOG_FORMAT=json` the fields are under `fields`, which Cloud Logging shows as `jsonPayload.fields.*`. A `RUST_LOG` filter must keep target `trama_web` at `info`.
 
 | Event (`web_event`) | Written when | Other fields |
 | --- | --- | --- |
-| `page_view` | `200` or `304` for `GET /`, `/download.html` or `/telemetry.html` | `origin`, `page`: `home`, `download` or `telemetry` |
-| `download_start` | Full `200` for `GET /downloads/{version}/{file}` of an installer, without `Range` | `origin`, `platform`: `macos`, `windows` or `linux`; `package`: `dmg`, `exe`, `msi`, `appimage`, `deb` or `rpm` |
-| `beta_request` | `POST /api/beta-requests` stores a new address | `origin` |
+| `page_view` | `200` or `304` for `GET /`, `/download.html`, `/telemetry.html` or an HTML page under `/blog/` | `origin`; `page`: `home`, `download`, `telemetry`, `blog`, `article` or `newsletter`; `article` on article pages |
+| `download_start` | Full `200` for `GET /downloads/{version}/{file}` of an installer, without `Range` | `origin`, `platform`: `macos`, `windows` or `linux`; `package`: `dmg`, `exe`, `msi`, `appimage`, `deb` or `rpm`; `article` |
+| `beta_request` | `POST /api/beta-requests` stores a new address | `origin`, `article` |
+| `newsletter_request` | `POST /api/newsletter/subscribe` stores a new address | `origin`, `article` |
+| `newsletter_confirm` | `POST /newsletter/confirm` adds the address to the segment | `origin` and `article` of the request, not of the confirming browser |
+
+`article` appears only when known.
 
 | Rule | Value |
 | --- | --- |
 | `origin` | `google` (`google.<tld>`, `google.com.<cc>`, `google.co.<cc>` and their subdomains, the Google Android app), `bing` (`bing.com` and subdomains), `referral` (another host) or `direct` |
 | Origin source | The `Referer` host when it is not this server; else the `trama_origin` cookie; else `direct`. Legacy page redirects use `Referrer-Policy: strict-origin`. |
 | Cookie | `trama_origin=<google\|bing\|referral>; Max-Age=1800; Path=/; HttpOnly; SameSite=Lax` (`Secure` with an `https` base URL), set on a page view with an outside `Referer`. That response gets `Cache-Control: private, no-cache`. |
-| Not counted | `HEAD`; user agents that do not start with `Mozilla/` or name a robot, preview, monitor or script (this includes the app's updater); prefetches (`Sec-Purpose`, `Purpose`, `X-Moz`); `DNT: 1` or `Sec-GPC: 1`, which also set no cookie; redirects, `206`, `304` downloads, errors, updater archives, signatures, `latest.json`, `SHA256SUMS.txt`; repeated and honeypot beta requests |
+| Article | `/blog/<slug>/` with `<slug>` of 1 to 80 lowercase ASCII letters, digits and hyphens, not starting with a hyphen, and not `archive`, `tags`, `categories`, `authors`, `series`, `page`, `search`, `pagefind` or `newsletter` |
+| Article cookie | `trama_article=<slug>`, same attributes as `trama_origin`, set on each counted article view. Conversions log it only when the slug is a top-level folder of the active release (listed when the release is loaded, no file access per event). |
+| Not counted | `HEAD`; user agents that do not start with `Mozilla/` or name a robot, preview, monitor or script (this includes the app's updater); prefetches (`Sec-Purpose`, `Purpose`, `X-Moz`); `DNT: 1` or `Sec-GPC: 1`, which also set no cookie; redirects, `206`, `304` downloads, errors, updater archives, signatures, `latest.json`, `SHA256SUMS.txt`; repeated and honeypot beta and newsletter requests |
 | Request span | The line also carries the request span of the server log: `method` and `path`, without the query |
-| Never written | Client address, user agent, `Referer` URL, query strings, cookies other than the origin, form fields |
+| Never written | Client address, user agent, `Referer` URL, query strings, cookies other than the origin and article, form fields, email addresses, newsletter tokens |
 
-Count the events of a GCP project's logs: `scripts/web-stats.sh <project> [freshness, default 30d]`. It prints `count,event,origin,page,platform`.
+Count the events of a GCP project's logs: `scripts/web-stats.sh <project> [freshness, default 30d]`. It prints `count,event,origin,page,platform,article`.
 
 ## Platform changes required
 

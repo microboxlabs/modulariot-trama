@@ -36,6 +36,8 @@ const TOOL_TEXT: Record<string, string> = {
   story_export: "Preparando un documento",
   board_create: "Creando una pizarra",
   board_delete: "Eliminando una pizarra",
+  recipe_list: "Mirando las recetas",
+  recipe_install: "Instalando una receta",
 };
 
 /** Last thing each agent did, for the live indicator. */

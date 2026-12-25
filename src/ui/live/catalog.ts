@@ -1,5 +1,5 @@
 import { typeOf } from "../../connections/registry";
-import type { QueryKind } from "../../board/document";
+import type { BoardQuery, QueryKind } from "../../board/document";
 import type { StoredOperation } from "../../board/query";
 import type { Connection, DashboardServer } from "../../dashboard/server";
 
@@ -10,6 +10,13 @@ export const kindOfConnection = (c: Pick<Connection, "type">): QueryKind | undef
 
 /** Connections a query of `kind` can move to. */
 export const compatible = (list: readonly Connection[] | null, kind: QueryKind) => (list ?? []).filter((c) => kindOfConnection(c) === kind);
+
+/** A query with no text and no parameters yet. */
+export const isBlank = (q: Pick<BoardQuery, "statement" | "path" | "parameters">) => !(q.statement ?? q.path ?? "").trim() && q.parameters.length === 0;
+
+/** Connections a query can move to: every one that runs queries while the query is blank, else those of its kind. */
+export const choicesFor = (list: readonly Connection[] | null, q: BoardQuery) =>
+  isBlank(q) ? (list ?? []).filter((c) => kindOfConnection(c)) : compatible(list, q.kind);
 
 /**
  * The stored operations of a connection, read from the server on every call.
@@ -44,8 +51,8 @@ export function rememberConnection(id: string, known: readonly Connection[] | nu
   }
 }
 
-/** The connection a new query starts on: the last one used if it still exists, else the first that runs queries. */
+/** The connection a new query starts on: the last one used if it still exists, else the first that runs queries live. */
 export function startConnection(list: readonly Connection[] | null): Connection | undefined {
   const runs = (list ?? []).filter((c) => kindOfConnection(c));
-  return runs.find((c) => c.id === lastConnection()) ?? runs[0];
+  return runs.find((c) => c.id === lastConnection()) ?? runs.find((c) => !typeOf(c.type).preparationOnly) ?? runs[0];
 }

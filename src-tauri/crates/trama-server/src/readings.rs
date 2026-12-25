@@ -1,12 +1,17 @@
 //! Rows the owner's desktop read for each query, stored per share and sent to viewers.
 
 use crate::error::{ApiError, ApiResult};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use trama_board::document::Board;
 use trama_board::live::{Origin, Reading, Status, Update};
 
 /// All readings of one publish or one data request together.
 pub const MAX_DATA_BYTES: usize = 8 * 1024 * 1024;
+
+/// At most `MAX_ROWS` rows and `MAX_COLUMNS` columns, and `at` in RFC 3339.
+pub fn valid(r: &Reading) -> bool {
+    r.rows.len() <= dashboard_core::MAX_ROWS && r.columns.len() <= dashboard_core::MAX_COLUMNS && chrono::DateTime::parse_from_rfc3339(&r.at).is_ok()
+}
 
 /// The readings of queries in `keep`, checked and serialised; others are dropped.
 pub fn check(data: BTreeMap<String, Reading>, keep: impl Fn(&str) -> bool) -> ApiResult<Vec<(String, Reading, String)>> {
@@ -17,7 +22,7 @@ pub fn check(data: BTreeMap<String, Reading>, keep: impl Fn(&str) -> bool) -> Ap
         if !keep(&id) {
             continue;
         }
-        if r.rows.len() > dashboard_core::MAX_ROWS || r.columns.len() > dashboard_core::MAX_COLUMNS || chrono::DateTime::parse_from_rfc3339(&r.at).is_err() {
+        if !valid(&r) {
             return Err(bad().with("queryId", &id));
         }
         let text = serde_json::to_string(&r).map_err(ApiError::internal)?;
@@ -48,9 +53,4 @@ pub fn update(board: &Board, id: &str, reading: Option<Reading>) -> Option<Updat
         running_since: None,
         queued: false,
     })
-}
-
-/// Query ids of `board` whose connection the server holds for this version: the rest show the desktop's rows.
-pub fn server_run(board: &Board, connections: &[String]) -> BTreeSet<String> {
-    board.queries.iter().filter(|(_, q)| connections.contains(&q.query.connection_id)).map(|(k, _)| k.clone()).collect()
 }

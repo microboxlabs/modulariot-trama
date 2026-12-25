@@ -320,6 +320,106 @@
       "minRefreshSeconds": 300
     },
     {
+      "id": "SAP_ODATA",
+      "label": "SAP OData",
+      "available": true,
+      "fields": [
+        {
+          "key": "target",
+          "type": "url",
+          "required": true
+        },
+        {
+          "key": "sapClient",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "services",
+          "type": "list",
+          "required": false
+        },
+        {
+          "key": "pageSize",
+          "type": "integer",
+          "required": false,
+          "default": 1000,
+          "min": 1,
+          "max": 5000,
+          "section": "paging"
+        }
+      ],
+      "credentials": [
+        "BASIC",
+        "OAUTH2_CLIENT_CREDENTIALS",
+        "BEARER"
+      ],
+      "credentialRequired": true,
+      "test": "sap_odata",
+      "operation": "ODATA",
+      "preparationOnly": true
+    },
+    {
+      "id": "SALESFORCE",
+      "label": "Salesforce",
+      "available": true,
+      "fields": [
+        {
+          "key": "target",
+          "type": "url",
+          "required": true
+        },
+        {
+          "key": "apiVersion",
+          "type": "text",
+          "required": false,
+          "default": "62.0"
+        }
+      ],
+      "credentials": [
+        "OAUTH2_CLIENT_CREDENTIALS",
+        "BEARER"
+      ],
+      "credentialRequired": true,
+      "test": "salesforce",
+      "operation": "SOQL",
+      "minRefreshSeconds": 60
+    },
+    {
+      "id": "ODOO",
+      "label": "Odoo",
+      "available": true,
+      "fields": [
+        {
+          "key": "target",
+          "type": "url",
+          "required": true
+        },
+        {
+          "key": "database",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "api",
+          "type": "choice",
+          "required": false,
+          "default": "json2",
+          "choices": [
+            "json2",
+            "jsonrpc"
+          ]
+        }
+      ],
+      "credentials": [
+        "USERNAME_PASSWORD"
+      ],
+      "credentialRequired": true,
+      "test": "odoo",
+      "operation": "ODOO",
+      "minRefreshSeconds": 60
+    },
+    {
       "id": "MAPBOX",
       "label": "Mapbox",
       "available": true,

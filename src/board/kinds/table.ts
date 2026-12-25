@@ -3,7 +3,7 @@ import { z } from "zod";
 import { cellText, datesOnly, profile, toNumber, toTime, type ColumnType, type Reading, type Row } from "../../live/data";
 import { THEME } from "../../theme";
 import { categorical, KeyColors, rulesSchema, STATE_LABEL, stateColor, stateOfValue, withAlpha, type State } from "./color";
-import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, type Tip, type TipLine, missingMessage } from "./draw";
+import { cornerNote, farTitle, fit, font, measureCtx, message, noise, sampleReading, tooltip, twoLines, type Tip, type TipLine, missingMessage } from "./draw";
 import { dateOnly, dayMonth, hm, num, withUnit } from "./format";
 import { detail, Marks, progress, type Detail } from "./marks";
 import { actionItems, actionsSchema, formatsSchema, type ActionItem, type ColumnFormat } from "./actions";
@@ -116,7 +116,7 @@ function columnsOf(r: Reading, s: TableSpec): Col[] {
   const names = s.columns ?? r.columns.slice(0, 12);
   const types = new Map(profile(r).map((c) => [c.name, c.type]));
   return names.map((name) => {
-    const type = types.get(name) ?? "text";
+    const type = formatOf(s, name)?.display === "code" ? "text" : (types.get(name) ?? "text");
     const decimals = name === s.value && s.decimals !== null ? s.decimals : decimalsIn(r.rows, name, 3);
     return { name, type, decimals: type === "number" ? decimals : 0, dates: type === "time" && datesOnly(r.rows, name) };
   });
@@ -267,7 +267,8 @@ function update(prev: TableModel | null, r: Reading, s: TableSpec, t: number): T
   }
   m.lastChange = lastChange;
   if (!m.userSort) {
-    m.sortBy = s.sort ?? s.value;
+    const by = s.sort ?? s.value;
+    m.sortBy = by && m.cols.some((c) => c.name === by) ? by : null;
     m.desc = s.desc;
   }
   sortRows(m, t);
@@ -310,54 +311,99 @@ const ACT = 18;
 const MAX_COL_W = 220;
 const MIN_COL_W = 44;
 
-/** Columns shown at `level`: all in near view; the key, the value and two more in mid view. */
-function shownColumns(m: TableModel, s: TableSpec, level: Detail): number[] {
+/** Columns shown at `level`: all in near view; in mid view the key, the value, two more and then the others in order while they fit `avail`. */
+function shownColumns(m: TableModel, s: TableSpec, level: Detail, widths: number[], avail: number): number[] {
   const all = m.cols.map((_, i) => i);
   if (level !== "mid") return all;
   const first = all.filter((i) => m.cols[i].name === s.key || m.cols[i].name === s.value);
   const rest = all.filter((i) => !first.includes(i));
-  return [...first, ...rest.slice(0, 2)].sort((a, b) => a - b);
-}
-
-function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): number[] {
-  const sample = m.order.slice(0, 60).map((k) => m.rows.get(k)!);
-  return shown.map((i) => {
-    ctx.font = font(size * 0.86, 600);
-    let w = ctx.measureText(m.cols[i].name).width + 12;
-    ctx.font = font(size, 500);
-    for (const row of sample) w = Math.max(w, ctx.measureText(cellLabel(m, s, row, i)).width);
-    return Math.min(MAX_COL_W, w + COL_PAD * 2);
-  });
-}
-
-/** Columns fitted to the width: shrunk in proportion, and those past the edge dropped. */
-function placeColumns(shown: number[], widths: number[], x: number, avail: number) {
-  let total = widths.reduce((a, b) => a + b, 0);
-  let list = shown.map((i, j) => ({ i, w: widths[j] }));
-  while (list.length > 1 && avail / total < 0.6 && total - list.at(-1)!.w > 0) {
-    total -= list.at(-1)!.w;
-    list = list.slice(0, -1);
+  let used = first.reduce((a, i) => a + widths[i], 0);
+  const picked = [...first];
+  for (const [n, i] of rest.entries()) {
+    if (n >= 2 && used + widths[i] > avail) break;
+    picked.push(i);
+    used += widths[i];
   }
-  const k = Math.min(1.6, avail / total);
+  return picked.sort((a, b) => a - b);
+}
+
+/** Width of each column with its header on one line and on two, and the least it may shrink to: numbers, times and codes keep the width of their values; text keeps 40 %; no column is narrower than the longest word of its header. */
+function measureWidths(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, shown: number[], size: number): { widths: number[]; softs: number[]; floors: number[] } {
+  const sample = m.order.slice(0, 60).map((k) => m.rows.get(k)!);
+  const widths: number[] = [];
+  const softs: number[] = [];
+  const floors: number[] = [];
+  for (const i of shown) {
+    const name = m.cols[i].name;
+    ctx.font = font(size * 0.86, 600);
+    const width = (t: string) => ctx.measureText(t).width;
+    const words = name.split(" ");
+    const head = width(name) + 12;
+    const word = Math.max(...words.map(width)) + 12;
+    const two = Math.min(head, ...words.slice(1).map((_, k) => Math.max(width(words.slice(0, k + 1).join(" ")), width(words.slice(k + 1).join(" "))) + 12));
+    ctx.font = font(size, 500);
+    const fmt = formatOf(s, name);
+    const pill = fmt?.tone ? 10 : 0;
+    let values = 0;
+    for (const row of sample) values = Math.max(values, ctx.measureText(cellLabel(m, s, row, i)).width + pill + (row.cellStates[i] ? 5 : 0));
+    const w = Math.min(MAX_COL_W, Math.max(head, values) + COL_PAD * 2);
+    const soft = Math.min(w, Math.max(two, values) + COL_PAD * 2);
+    const whole = m.cols[i].type !== "text" || fmt?.display === "code" || fmt?.tone === true;
+    widths.push(w);
+    softs.push(soft);
+    floors.push(Math.min(soft, Math.max(MIN_COL_W, word + COL_PAD * 2, whole ? values + COL_PAD * 2 : w * 0.4)));
+  }
+  return { widths, softs, floors };
+}
+
+/** Columns fitted to the width. With room they grow in proportion. Short of room, headers first take two lines, then each column gives up width down to its floor; the last columns other than `keep` are dropped until the rest fit. */
+function placeColumns(shown: number[], widths: number[], softs: number[], floors: number[], keep: Set<number>, x: number, avail: number) {
+  let list = shown.map((i, j) => ({ i, w: widths[j], soft: softs[j], floor: floors[j] }));
+  const sum = (key: "w" | "soft" | "floor") => list.reduce((a, c) => a + c[key], 0);
+  while (list.length > 1 && (avail / sum("soft") < 0.6 || sum("floor") > avail)) {
+    const j = list.findLastIndex((c) => !keep.has(c.i));
+    if (j < 0) break;
+    list = list.filter((_, k) => k !== j);
+  }
+  const total = sum("w");
+  const need = total - avail;
+  const wrap = total - sum("soft");
+  const squeeze = sum("soft") - sum("floor");
+  const sized = list.map((c) => {
+    if (need <= 0) return c.w * Math.min(1.6, avail / total);
+    if (need <= wrap) return c.w - (c.w - c.soft) * (need / wrap);
+    if (need <= wrap + squeeze) return c.soft - (c.soft - c.floor) * ((need - wrap) / squeeze);
+    return c.floor * (avail / sum("floor"));
+  });
   let cx = x;
-  return list.map((c) => {
-    const w = Math.max(MIN_COL_W, c.w * k);
+  return list.map((c, j) => {
+    const w = Math.max(MIN_COL_W, sized[j]);
     const out = { i: c.i, x: cx, w };
     cx += w;
     return out;
   });
 }
 
+/** A header's text, with the sort arrow kept on the same line as the last word. */
+function headText(m: TableModel, name: string): string {
+  if (name !== m.sortBy) return name;
+  return name + (m.desc ? "\u00a0↓" : "\u00a0↑");
+}
+
 function layoutOf(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: Frame): Layout {
   const level = detail(f);
   const size = level === "mid" ? 14 : 12;
-  const headH = level === "mid" ? 28 : 24;
   const rowH = level === "mid" ? 28 : 22;
   const dot = s.value && s.rules.length ? 14 : 0;
   const x = f.body.x + 6;
   const avail = f.body.w - 12 - dot;
-  const shown = shownColumns(m, s, level);
-  const cols = placeColumns(shown, measureWidths(ctx, m, s, shown, size), x + dot, avail);
+  const { widths, softs, floors } = measureWidths(ctx, m, s, m.cols.map((_, i) => i), size);
+  const shown = shownColumns(m, s, level, widths, avail);
+  const keep = new Set(shown.filter((i) => m.cols[i].name === s.key || m.cols[i].name === s.value));
+  const cols = placeColumns(shown, shown.map((i) => widths[i]), shown.map((i) => softs[i]), shown.map((i) => floors[i]), keep, x + dot, avail);
+  ctx.font = font(size * 0.86, 600);
+  const wraps = cols.some((c) => twoLines(ctx, headText(m, m.cols[c.i].name), c.w - COL_PAD * 2).length > 1);
+  const headH = (level === "mid" ? 28 : 24) + (wraps ? Math.round(size * 1.1) : 0);
   const top = f.body.y;
   const bottom = f.body.y + f.body.h - 18;
   const areaH = Math.max(0, bottom - top - headH);
@@ -423,13 +469,12 @@ function drawHeader(ctx: CanvasRenderingContext2D, m: TableModel, L: Layout, f: 
   ctx.textBaseline = "middle";
   for (const c of L.cols) {
     const col = m.cols[c.i];
-    const sorted = col.name === m.sortBy;
-    const arrow = m.desc ? " ↓" : " ↑";
-    const text = fit(ctx, col.name + (sorted ? arrow : ""), c.w - COL_PAD * 2);
-    ctx.fillStyle = sorted || hover === `col:${col.name}` ? THEME.ink : THEME.muted;
+    const lines = twoLines(ctx, headText(m, col.name), c.w - COL_PAD * 2);
+    ctx.fillStyle = col.name === m.sortBy || hover === `col:${col.name}` ? THEME.ink : THEME.muted;
     const right = col.type === "number";
     ctx.textAlign = right ? "right" : "left";
-    ctx.fillText(text, right ? c.x + c.w - COL_PAD : c.x + COL_PAD, L.top + L.headH / 2);
+    const tx = right ? c.x + c.w - COL_PAD : c.x + COL_PAD;
+    lines.forEach((line, k) => ctx.fillText(line, tx, L.top + L.headH / 2 + (k - (lines.length - 1) / 2) * L.size * 1.1));
   }
   ctx.textAlign = "left";
 }
@@ -550,7 +595,7 @@ function footText(m: TableModel, L: Layout): string {
   const parts: string[] = [];
   const below = Math.floor(m.topNow + L.areaH / L.rowH + 0.05);
   const more = m.order.length - Math.min(below, m.order.length);
-  if (more > 0) parts.push(`y ${num(more)} filas más`);
+  if (more > 0) parts.push(more === 1 ? "y 1 fila más" : `y ${num(more)} filas más`);
   if (m.total > m.rows.size) parts.push(`${num(m.rows.size)} de ${num(m.total)} leídas`);
   if (m.sortBy) parts.push(`ordenadas por ${m.sortBy} ${m.desc ? "↓" : "↑"}`);
   return parts.join(" · ");
@@ -698,7 +743,7 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TableModel, s: TableSpec, f: 
     ctx.fillStyle = THEME.faint;
     ctx.textAlign = "right";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(`y ${num(left)} filas más`, pad + w, f.h - pad);
+    ctx.fillText(left === 1 ? "y 1 fila más" : `y ${num(left)} filas más`, pad + w, f.h - pad);
     ctx.textAlign = "left";
   }
 }

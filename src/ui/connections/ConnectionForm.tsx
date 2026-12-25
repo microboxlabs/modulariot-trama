@@ -231,16 +231,17 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
   const main = type.fields.filter((f) => !f.section);
   const pool = type.fields.filter((f) => f.section === "pool");
   const cost = type.fields.filter((f) => f.section === "cost");
+  const paging = type.fields.filter((f) => f.section === "paging");
   const field = (f: TypeField) =>
     f.key === "caCert" && !verifiesCertificate(values.tls) ? null : (
-      <label key={f.key} className={`conn-field f-${f.key}`}>
+      <label key={f.key} className={`conn-field f-${f.key}${f.type === "url" || f.type === "list" ? " f-wide" : ""}`}>
         <span>
           {f.label}
           {!f.required && f.default === undefined ? " (opcional)" : ""}
         </span>
         <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
         {f.key === "tls" && TLS_HINT[values.tls] && <span className="conn-hint">{TLS_HINT[values.tls]}</span>}
-        {f.section && f.hint && <span className="conn-hint">{f.hint}</span>}
+        {f.hint && <span className="conn-hint">{f.hint}</span>}
       </label>
     );
 
@@ -295,6 +296,13 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
         </details>
       )}
 
+      {paging.length > 0 && (
+        <details className="conn-advanced">
+          <summary>Avanzado · Paginación</summary>
+          <div className="field-grid">{paging.map(field)}</div>
+        </details>
+      )}
+
       {accepted.length > 0 && (
         <div className="conn-field">
           <span>Credencial</span>
@@ -333,6 +341,7 @@ export function ConnectionForm({ type, existing, credentials, onDone, onChangeTy
             <>
               {accepted.length > 1 && <Gallery compact items={kindItems(accepted)} label="Tipo de credencial" selected={newKind} onPick={pickKind} />}
               {type.id === "MAPBOX" && <p className="conn-hint">Pega el token público (pk.…) de tu cuenta de Mapbox. Trama no acepta tokens secretos (sk.…). Los mapas de todas las pizarras usan esta conexión.</p>}
+              {type.id === "ODOO" && <p className="conn-hint">Usuario: el correo con que entras a Odoo. Contraseña: una clave de API, que creas en Odoo en Preferencias → Seguridad de la cuenta → Nueva clave API.</p>}
               <div ref={secretFields}>
                 <CredentialFields kind={newKind} fields={secret} onChange={setSecret} preset={type.preset?.[newKind]} />
               </div>

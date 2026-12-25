@@ -115,6 +115,13 @@ describe("note layout", () => {
     expect(l.cut).toBe(false);
   });
 
+  it("keeps a number and its % sign on one line", () => {
+    const items = layoutNote(parseNote("Meta: 85 %."), DEFAULT_STYLE, 91, 200, measure, noImages).items;
+    const y = (s: string) => items.find((i) => i.k === "text" && i.text.includes(s))?.y;
+    expect(y("%")).toBeDefined();
+    expect(y("%")).toBe(y("85"));
+  });
+
   it("centres and right-aligns lines", () => {
     const at = (align: "left" | "center" | "right") => (layoutNote(parseNote("hola"), { ...DEFAULT_STYLE, align }, 220, 140, measure, noImages).items[0] as { x: number }).x;
     expect(at("left")).toBe(14);

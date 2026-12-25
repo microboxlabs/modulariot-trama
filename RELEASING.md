@@ -1,6 +1,6 @@
 # Releasing Trama
 
-A release is a draft GitHub Release with the installers of the three systems, the signed updater files, one `latest.json` and `SHA256SUMS.txt`. You publish the draft by hand.
+One tag `vX.Y.Z` releases the app and the sharing server from the same commit. The tag builds a draft GitHub Release with the installers of the three systems, the signed updater files, one `latest.json` and `SHA256SUMS.txt`, and the server image `ghcr.io/microboxlabs/trama-server:X.Y.Z`. You publish the draft by hand; publishing releases the app update and deploys the server.
 
 ## Systems
 
@@ -34,8 +34,9 @@ The updater key is separate from code signing. Every system needs it to update i
 
 | File | Purpose |
 |---|---|
-| `.github/workflows/release-desktop.yml` | Builds on a `desktop-vX.Y.Z` tag (draft release) or by manual run (artifacts only) |
-| `.github/workflows/release-desktop-publish.yml` | Copies the files to the public update location when you publish the draft |
+| `.github/workflows/release-desktop.yml` | **Release (app and server)**: builds the app on a `vX.Y.Z` tag (draft release) or by manual run (artifacts only) |
+| `.github/workflows/server-image.yml` | Builds the server image: `X.Y.Z` on the tag, `sha-<short>` and `latest` on `trunk` |
+| `.github/workflows/release-desktop-publish.yml` | **Publish release**: when you publish the draft, copies the files to the public update location, then deploys the server image `X.Y.Z` |
 | `scripts/version.mjs` | Sets and checks the app version |
 | `scripts/release-notes.mjs` | Drafts, checks and prints the notes of a version |
 | `scripts/updates.mjs` | Collects the build of one system into a download folder and writes `latest.json`; `merge` joins the three folders |
@@ -148,10 +149,10 @@ Open issues are left out. The script lists them, the left-out issues, and merged
 6. Tag the merge commit on `trunk` and push the tag:
 
    ```sh
-   git tag desktop-vX.Y.Z && git push origin desktop-vX.Y.Z
+   git tag vX.Y.Z && git push origin vX.Y.Z
    ```
 
-7. Wait for **Release desktop (macOS, Windows, Linux)**. The `macos` job checks the version against the tag and the notes, builds the universal app, signs, notarizes and staples it, and creates the draft release. The `desktop` jobs build Windows and Linux and smoke test them. The last job merges the three folders and uploads every file, `latest.json` and `SHA256SUMS.txt` to the draft.
+7. Wait for **Release (app and server)** and **Server Image** of the tag. The `macos` job checks the version against the tag and the notes, builds the universal app, signs, notarizes and staples it, and creates the draft release. The `desktop` jobs build Windows and Linux and smoke test them. The last job merges the three folders and uploads every file, `latest.json` and `SHA256SUMS.txt` to the draft.
 8. Smoke test each system. Check every download with `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` first.
 
    | System | Test |
@@ -161,8 +162,24 @@ Open issues are left out. The script lists them, the left-out issues, and merged
    | Linux (Ubuntu 22.04 or later, GNOME or KDE) | Install the `.deb` or run the AppImage. Sign in, open a board, connect an AI app |
 
    The workflow already checks on Windows and Linux that the installed app stays up for 20 s and that `trama mcp` answers. The Linux job keeps a screenshot in the `smoke-linux` artifact.
-9. Publish the draft release. If `TRAMA_UPDATES_TARGET` is set, **Publish desktop update** copies the files to the update location and installed apps see the version on their next check. Publishing the draft is the only step that reaches users. Publishing also closes the milestone `TRAMA-X.Y.Z`. It does not create the next milestone or move open issues; do that by hand.
-10. Check the run's last line: `ok: …/downloads/latest.json is X.Y.Z`. Open `https://trama.modulariot.com/downloads/Trama-latest.dmg`; it downloads the new DMG.
+9. Publish the draft release. If `TRAMA_UPDATES_TARGET` is set, **Publish release** copies the files to the update location and installed apps see the version on their next check. Then its `server` job deploys `trama-server:X.Y.Z` (see Server). Publishing the draft is the only step that reaches users. Publishing also closes the milestone `TRAMA-X.Y.Z`. It does not create the next milestone or move open issues; do that by hand.
+10. Check the `publish` job's last line: `ok: …/downloads/latest.json is X.Y.Z`. Open `https://trama.modulariot.com/downloads/Trama-latest.dmg`; it downloads the new DMG.
+11. Check the `server` job: it links the deploy run, which ends green. Open a shared board.
+
+Tags up to 0.2.2 are named `desktop-vX.Y.Z`; the server was deployed by hand then.
+
+## Server
+
+The `server` job of **Publish release** waits up to 30 minutes for the image `X.Y.Z`, then runs **Deploy Trama** in `microboxlabs/miot-deployments` with `image_tag=X.Y.Z` and waits for it. That run deploys with Helm, checks the public URL, rolls back on failure, and writes the tag into its manifest. A failed deploy fails the job; the app update is already out.
+
+| Setting | Value |
+|---|---|
+| Variable `TRAMA_SERVER_ENVIRONMENT` | Environment of `miot-deployments` to deploy, the name of its `config/trama/<environment>.json` |
+| Secrets `DEPLOY_APP_ID`, `DEPLOY_APP_PRIVATE_KEY` | A GitHub App installed on `miot-deployments` with Actions: read and write |
+
+Without them the job fails and says which is missing.
+
+To deploy again or deploy another version, run **Deploy Trama** in `miot-deployments` with that `image_tag`.
 
 ## Unsigned release
 
@@ -177,7 +194,7 @@ With `TRAMA_ALLOW_UNSIGNED_RELEASE=true`, a tag without the Apple or updater sec
 
 Set the variable back to empty once the signing secrets exist.
 
-A manual run of **Release desktop (macOS, Windows, Linux)** builds the chosen branch without a release. Use it to test the build and the secrets. The `all-systems-X.Y.Z` artifact holds the merged folder.
+A manual run of **Release (app and server)** builds the chosen branch without a release. Use it to test the build and the secrets. The `all-systems-X.Y.Z` artifact holds the merged folder.
 
 ## Update hosting
 
@@ -197,7 +214,7 @@ The repository is private, so its release files cannot be downloaded by the app.
 2. `POST /api/admin/downloads/<version>/publish` with the SHA-256 of every file. The server checks names and checksums, then switches `latest.json` and the `Trama-latest.*` links in one rename. A failed check changes nothing public.
 3. Reads `/downloads/latest.json` and the first KiB of each installer without the token.
 
-A version that is already published answers `409`; the script then only runs step 3. To run it again, use **Publish desktop update** with the tag (manual run).
+A version that is already published answers `409`; the script then only runs step 3. To run it again, use **Publish release** with the tag (manual run). A manual run does not deploy the server.
 
 | Public URL | Content |
 |---|---|
@@ -213,7 +230,7 @@ The download page of the site reads `latest.json` and `SHA256SUMS.txt` of the cu
 
 **Self-hosted sharing servers.** Installed apps check the endpoint built into them. An app built with the default endpoint updates from `trama.modulariot.com` whatever sharing server it uses. For a build that updates from another server, set `TRAMA_UPDATE_ENDPOINT` and `TRAMA_DOWNLOAD_BASE_URL` to that server and `TRAMA_UPDATES_TARGET=server:<its URL>`.
 
-**Public releases repository.** Still supported: `TRAMA_UPDATES_TARGET=github:microboxlabs/trama-releases`, `TRAMA_DOWNLOAD_BASE_URL=https://github.com/microboxlabs/trama-releases/releases/download/desktop-v{version}`, `TRAMA_UPDATE_ENDPOINT=https://github.com/microboxlabs/trama-releases/releases/latest/download/latest.json`, and the `TRAMA_UPDATES_TOKEN` secret. With this target, `latest.json` is not switched atomically: upload it last.
+**Public releases repository.** Still supported: `TRAMA_UPDATES_TARGET=github:microboxlabs/trama-releases`, `TRAMA_DOWNLOAD_BASE_URL=https://github.com/microboxlabs/trama-releases/releases/download/v{version}`, `TRAMA_UPDATE_ENDPOINT=https://github.com/microboxlabs/trama-releases/releases/latest/download/latest.json`, and the `TRAMA_UPDATES_TOKEN` secret. With this target, `latest.json` is not switched atomically: upload it last.
 
 **Trust.** The server does not hold the updater key. Installed apps install only archives whose signature matches the public key in the app. A leaked `TRAMA_RELEASE_TOKEN` can publish files and change `latest.json`, but not install code on installed apps. A first DMG download is protected only by the Developer ID signature and notarization. If the token leaks, replace it on the server and in the secret, restart the server, and check its `audit.jsonl`.
 
@@ -276,6 +293,7 @@ The updater does not install a lower version.
   ```
 
   The first call switches `latest.json` and `Trama-latest.dmg`. The second lists the published versions and the current one. Only the kept versions can be promoted. With a `github:` target, replace `latest.json` in the releases repository with the previous release's file.
+- **Server:** run **Deploy Trama** in `miot-deployments` with the previous `image_tag`.
 - **Fix it:** release the next patch with the revert. Apps on the bad version update to it.
 - **One user:** download an earlier DMG from `https://trama.modulariot.com/downloads/<version>/Trama_<version>_universal.dmg` and install it over the app.
 

@@ -591,7 +591,7 @@ export function simulatedServer({ fixtures = false, platform = platformApiBase()
       const conn = rows.get(connectionId);
       if (!conn) throw Object.assign(new Error("Datasource not found"), { kind: "not_found" });
       if (query.kind !== typeOf(conn.type).operation) throw new Error(`A ${typeOf(conn.type).label} connection runs ${typeOf(conn.type).operation} operations, not ${query.kind}`);
-      if (!(query.kind === "SQL" ? query.statement : query.path)?.trim()) throw new Error("The query has no text");
+      if (!(query.kind === "HTTP_GET" ? query.path : query.statement)?.trim()) throw new Error("The query has no text");
       checkDeclared(query, parameters);
       await sleepLike(query, options?.timeoutSeconds ?? DEFAULT_TIMEOUT_S);
       const op = { name: query.title ?? "Consulta de pizarra", ...query };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { copySelection, instantiate } from "./clipboard";
 import { emptyBoard, noteNode } from "./document";
-import { distanceToRoute, edgeBlocked, route, routeToPoint } from "./edges";
+import { bezier, distanceToRoute, edgeBlocked, route, routeToPoint } from "./edges";
 import {
   MIN_H,
   MIN_W,
@@ -64,6 +64,15 @@ describe("edge routing", () => {
     expect([v.from, v.to]).toEqual(["bottom", "top"]);
   });
 
+  it("leaves from the bottom when the target's top midpoint is behind the right side", () => {
+    const r = route(box("a", 0, 0, 450, 88), box("b", 0, 128, 705, 575));
+    expect([r.from, r.to]).toEqual(["bottom", "top"]);
+    const xs = Array.from({ length: 17 }, (_, i) => bezier(r, i / 16).x);
+    const ys = Array.from({ length: 17 }, (_, i) => bezier(r, i / 16).y);
+    expect(xs.every((x, i) => i === 0 || x >= xs[i - 1] - 0.01)).toBe(true);
+    expect(ys.every((y, i) => i === 0 || y >= ys[i - 1] - 0.01)).toBe(true);
+  });
+
   it("bends out along the side normals", () => {
     const r = route(box("a", 0, 0), box("b", 300, 0));
     expect(r.c0.x).toBeGreaterThan(r.p0.x);
@@ -103,6 +112,10 @@ describe("text wrapping", () => {
 
   it("splits a word longer than the line", () => {
     expect(wrapText("abcdefghijkl", 50, measure)).toEqual(["abcde", "fghij", "kl"]);
+  });
+
+  it("keeps a number and its % sign on one line", () => {
+    expect(wrapText("Meta: 85 %.", 80, measure)).toEqual(["Meta:", "85 %."]);
   });
 
   it("ellipsizes the last visible line when text overflows", () => {

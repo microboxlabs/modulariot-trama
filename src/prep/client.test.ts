@@ -84,6 +84,24 @@ describe("PrepClient", () => {
     expect(client.problems("p").map((p) => p.code)).toEqual(["step_needs_input"]);
     expect(client.problems("s")).toEqual([]);
   });
+
+  it("lets the open board take a table name whose board was deleted", async () => {
+    const f = fake();
+    const tables = async () => [{ name: "viajes", board: "b_2" }];
+    const client = PrepClient.create({ ...f.transport, tables } as unknown as PrepTransport, "p1");
+    const d = doc();
+    d.nodes.t = { ...prepNode("table", { name: "viajes", description: "Una fila por viaje." }, 400, 0, 2), id: "t" };
+    d.edges.e = { id: "e", from: "s", to: "t" };
+    client.setDoc(d);
+    await client.tables();
+    const taken = () => client.problems("t").map((p) => p.code);
+    expect(taken()).toEqual(["table_name_taken"]);
+    client.setBoards(["b_1", "b_2"]);
+    expect(taken()).toEqual(["table_name_taken"]);
+    client.setBoards(["b_1"]);
+    expect(taken()).toEqual([]);
+    expect(client.recipeOf(d).problems).toEqual([]);
+  });
 });
 
 describe("prepError", () => {

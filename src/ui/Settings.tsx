@@ -4,9 +4,10 @@ import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
 import { AiSettings } from "./AiSettings";
-import { Connections, PlugIcon, type ConnectionTarget } from "./Connections";
-import { ContrastIcon, GaugeIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
+import { Connections, PlugIcon, type ConnectionTarget, type NewConnectionTarget } from "./Connections";
+import { ContrastIcon, GaugeIcon, InfoIcon, ServerIcon, SparkIcon, UserIcon } from "./icons";
 import { PlanScreen, type PlanScreenProps } from "./PlanScreen";
+import { Islands, type IslandsProps } from "./islands/Islands";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
 import { LynxWordmark, TramaMark } from "./Logo";
 import { Modal } from "./Modal";
@@ -15,13 +16,14 @@ import { browserStorage } from "../sharing/organizations";
 import { telemetry, usageStatsConfigured } from "../telemetry/telemetry";
 import { openExternal } from "./external";
 
-export type SettingsSection = "cuenta" | "plan" | "ia" | "conexiones" | "apariencia" | "acerca";
+export type SettingsSection = "cuenta" | "plan" | "ia" | "conexiones" | "islas" | "apariencia" | "acerca";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: () => React.JSX.Element }[] = [
   { id: "cuenta", label: "Cuenta", icon: UserIcon },
   { id: "plan", label: "Tu plan", icon: GaugeIcon },
   { id: "ia", label: "IA", icon: SparkIcon },
   { id: "conexiones", label: "Conexiones", icon: PlugIcon },
+  { id: "islas", label: "Islas", icon: ServerIcon },
   { id: "apariencia", label: "Apariencia", icon: ContrastIcon },
   { id: "acerca", label: "Acerca de", icon: InfoIcon },
 ];
@@ -34,12 +36,14 @@ interface Props {
   onClose: () => void;
   /** Present when the build has a platform and someone is signed in. */
   plan?: PlanScreenProps;
-  /** Opens Conexiones on this connection. */
-  connection?: ConnectionTarget | null;
+  /** Opens Conexiones on this connection, or on the form for a new one. */
+  connection?: ConnectionTarget | NewConnectionTarget | null;
+  /** Present when the build has a platform and an organization is active. */
+  islands?: IslandsProps;
 }
 
-export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connection }: Readonly<Props>) {
-  const sections = plan ? SECTIONS : SECTIONS.filter((s) => s.id !== "plan");
+export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connection, islands }: Readonly<Props>) {
+  const sections = SECTIONS.filter((s) => (s.id !== "plan" || plan) && (s.id !== "islas" || islands));
   const [chosen, setChosen] = useState(initial);
   useEffect(() => {
     if (connection) setChosen("conexiones");
@@ -65,12 +69,13 @@ export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connec
         ))}
       </nav>
       <section className="settings-body" aria-label={title}>
-        {section !== "conexiones" && <h2>{title}</h2>}
+        {section !== "conexiones" && section !== "islas" && <h2>{title}</h2>}
         {section === "cuenta" && <AccountSection auth={auth} />}
         {section === "cuenta" && usageStatsConfigured() && <UsageSwitch />}
         {section === "plan" && plan && <PlanScreen {...plan} />}
         {section === "ia" && <AiSettings apps={apps} onReset={onAiReset} />}
         {section === "conexiones" && <Connections onSignIn={auth.configured ? () => void auth.signIn() : undefined} target={connection} />}
+        {section === "islas" && islands && <Islands key={islands.organization} {...islands} />}
         {section === "apariencia" && <AppearancePicker />}
         {section === "acerca" && (
           <div className="about">

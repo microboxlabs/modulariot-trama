@@ -38,6 +38,16 @@ pub(crate) struct Active {
 }
 
 pub(crate) type Registry = Arc<Mutex<HashMap<(PathBuf, String), Active>>>;
+
+/// Frees the board when the file load ends, also when its future is dropped.
+struct Loading<'a>(&'a Registry, (PathBuf, String));
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.1);
+    }
+}
+
 /// The last finished run of each board since the app started.
 pub(crate) type LastRuns = Arc<Mutex<HashMap<(PathBuf, String), RunInfo>>>;
 
@@ -115,6 +125,11 @@ impl Prep {
     /// Loads a file into a source node; the node's `origin` options apply. While it loads, the
     /// node is `running` with `load` naming the file (its `id` empty), and `on_state` gets that state.
     pub async fn load_file(&self, project: &Path, recipe: &Recipe, node: &str, file: &Path, on_state: OnState) -> Result<PrepState> {
+        self.load_file_with_cancel(project, recipe, node, file, on_state, &Cancel::default()).await
+    }
+
+    /// `load_file` that stops with `cancelled` when `cancel` fires.
+    pub async fn load_file_with_cancel(&self, project: &Path, recipe: &Recipe, node: &str, file: &Path, on_state: OnState, cancel: &Cancel) -> Result<PrepState> {
         let engine = self.engine()?;
         let layout = Layout::new(project);
         segment(&recipe.board)?;
@@ -139,10 +154,11 @@ impl Prep {
             reading.load = Some(crate::types::LoadInfo { id: String::new(), file: Some(crate::files::file_name(file)), sheet: sheet.clone(), bytes: Some(layout::file_size(file)) });
             state.nodes.insert(node.to_string(), reading);
             on_state(&state);
-            active.insert(k.clone(), Active { id: String::new(), cancel: Cancel::default(), state });
+            active.insert(k.clone(), Active { id: String::new(), cancel: cancel.clone(), state });
         }
-        let result = source::load_file(&engine, &layout, &recipe.board, node, file, &options, &Cancel::default()).await;
-        self.active.lock().unwrap_or_else(PoisonError::into_inner).remove(&k);
+        let loading = Loading(&self.active, k);
+        let result = source::load_file(&engine, &layout, &recipe.board, node, file, &options, cancel).await;
+        drop(loading);
         let saved = result.and_then(|loaded| save_load(&layout, &recipe.board, node, loaded));
         let state = self.state(project, recipe)?;
         on_state(&state);
@@ -206,6 +222,17 @@ pub(crate) fn published(layout: &Layout) -> Vec<Manifest> {
     let mut out: Vec<Manifest> = entries.flatten().filter_map(|e| layout::read_json(&e.path().join("manifiesto.json"))).collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// Published tables whose board still has its file in `pizarras/`. A deleted board's
+/// names are free to publish again; a project without `pizarras/` keeps them all.
+pub(crate) fn claimed(layout: &Layout) -> Vec<Manifest> {
+    let boards = layout.boards();
+    let mut tables = published(layout);
+    if boards.is_dir() {
+        tables.retain(|m| boards.join(format!("{}.trama", m.board)).is_file());
+    }
+    tables
 }
 
 /// The state from the files on disk: stored results whose fingerprint still matches are

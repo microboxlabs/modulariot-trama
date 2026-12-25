@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { check, set, versions } from "./version.mjs";
 
 const repo = join(__dirname, "..");
-const files = ["package.json", "src-tauri/tauri.conf.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/crates/dashboard-core/Cargo.toml"];
+const files = ["package.json", "src-tauri/tauri.conf.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/crates/dashboard-core/Cargo.toml", "src-tauri/crates/trama-island/Cargo.toml"];
 
 function copy() {
   const root = mkdtempSync(join(tmpdir(), "trama-version-"));
@@ -23,8 +23,8 @@ describe("app version", () => {
     const root = copy();
     set(root, "0.4.2");
     expect(new Set(Object.values(versions(root)))).toEqual(new Set(["0.4.2", "(package.json)"]));
-    expect(check(root, "desktop-v0.4.2")).toEqual([]);
-    expect(check(root, "desktop-v0.4.3")).toEqual([expect.stringMatching(/does not match/)]);
+    expect(check(root, "v0.4.2")).toEqual([]);
+    expect(check(root, "v0.4.3")).toEqual([expect.stringMatching(/does not match/)]);
     expect(readFileSync(join(root, "src-tauri/Cargo.lock"), "utf8")).toContain('name = "trama"\nversion = "0.4.2"');
   });
 

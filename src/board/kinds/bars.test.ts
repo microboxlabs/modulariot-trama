@@ -177,6 +177,32 @@ describe("bars draw", () => {
     }
   });
 
+  it("leaves room left of the value axis for its widest label", () => {
+    const s = sp({ series: null });
+    const m = bars.update(null, reading([{ c: "a", v: 480000 }, { c: "b", v: 120000 }]), s, 0);
+    const lefts: number[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (text: string, x: number) => {
+      if (/^\d{3}\.\d{3}$/.test(text)) lefts.push(ctx.textAlign === "right" ? x - text.length * 6 : x);
+    };
+    bars.draw(ctx, m, s, frame({ t: 100, reduced: true }));
+    expect(lefts.length).toBeGreaterThan(0);
+    expect(Math.min(...lefts)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("names the series in the legend in the order their bars are drawn", () => {
+    const legendOf = (s: BarsSpec) => {
+      const out: string[] = [];
+      const ctx = fakeCtx();
+      ctx.fillText = (text: string) => void out.push(text);
+      bars.draw(ctx, bars.update(null, reading(sales), s, 0), s, frame({ t: 100, reduced: true }));
+      return out.filter((t) => t === "a" || t === "b");
+    };
+    expect(legendOf(sp({ mode: "grouped" }))).toEqual(["a", "b"]);
+    expect(legendOf(sp({ mode: "stacked" }))).toEqual(["b", "a"]);
+    expect(legendOf(sp({ mode: "stacked", orientation: "horizontal" }))).toEqual(["a", "b"]);
+  });
+
   it("hits the segment under the pointer, the bar's column above it and nothing outside the plot", () => {
     const s = sp();
     const m = bars.update(null, reading(sales), s, 0);
@@ -238,6 +264,33 @@ describe("bars axes", () => {
     const s = sp({ ...flat, xAxis: "top", xTitle: "ventas", yTitle: "región" });
     expect(at(s, "ventas →").y).toBeLessThan(at(s, "0").y);
     expect(at(s, "región")).toBeDefined();
+  });
+
+  it("leaves room right of horizontal bars for the total of the longest one", () => {
+    const t = texts(sp(flat), [{ c: "Automotora Bandurria", v: 1500000 }, { c: "b", v: 434 }]).find((x) => x.text === "1.500.000")!;
+    expect(t.x + 6.2 * t.text.length).toBeLessThanOrEqual(520);
+  });
+
+  it("writes the total of the longest horizontal bar outside the plot's clip", () => {
+    const calls: string[] = [];
+    const ctx = fakeCtx();
+    ctx.clip = () => void calls.push("clip");
+    ctx.restore = () => void calls.push("restore");
+    ctx.fillText = (text: string) => void calls.push(text);
+    const s = sp(flat);
+    const f: Frame = { w: 520, h: 300, body: { x: 0, y: 32, w: 520, h: 268 }, px: 1, lod: "near", t: 100, dt: 0.016, reduced: true, hover: null };
+    bars.draw(ctx, bars.update(null, reading([{ c: "Orvik", v: 406405 }, { c: "Taruka", v: 349762 }]), s, -Infinity), s, f);
+    const clipped = calls.slice(calls.indexOf("clip"), calls.indexOf("restore", calls.indexOf("clip")));
+    expect(calls).toContain("406.405");
+    expect(clipped).not.toContain("406.405");
+  });
+
+  it("writes the value of each grouped bar when every value fits its bar", () => {
+    const rows = [{ c: "1100", s: "Taruka", v: 14.2 }, { c: "1200", s: "Taruka", v: 19.1 }, { c: "1300", s: "Taruka", v: 14.6 }];
+    const shown = texts(sp({ series: "s", mode: "grouped", decimals: 1 }), rows).map((t) => t.text);
+    expect(shown).toEqual(expect.arrayContaining(["14,2", "19,1", "14,6"]));
+    const many = Array.from({ length: 40 }, (_, i) => ({ c: `c${i}`, s: i % 2 ? "a" : "b", v: 1000.5 + i }));
+    expect(texts(sp({ series: "s", mode: "grouped", decimals: 1 }), many).map((t) => t.text)).not.toContain("1.000,5");
   });
 
   it("reads shares from 0 to 1 as percentages", () => {

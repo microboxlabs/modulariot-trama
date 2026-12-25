@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_TIMEOUT_S, MAX_REFRESH_S, MAX_TIMEOUT_S, MIN_REFRESH_S, MIN_TIMEOUT_S, timeoutOf, type BoardQuery, type ParameterType, type ParameterValue } from "../../board/document";
+import { DEFAULT_TIMEOUT_S, MAX_REFRESH_S, MAX_TIMEOUT_S, MIN_REFRESH_S, MIN_TIMEOUT_S, queryText, timeoutOf, type BoardQuery, type ParameterType, type ParameterValue, type QueryKind } from "../../board/document";
 import { fitView } from "../../board/kinds/fit";
 import { fromOperation, queryBody, valuesOf, viewsOf, type StoredOperation } from "../../board/query";
 import type { BoardStore } from "../../board/store";
@@ -9,7 +9,7 @@ import { errorText, runText, shownStatus, STATUS_LABEL, toFailure, type LiveClie
 import { ago, cellText, profile, type Reading } from "../../live/data";
 import { ServiceMark, StatusIcon } from "../connections/marks";
 import { typeOf } from "../../connections/registry";
-import { compatible, operationsOf } from "./catalog";
+import { choicesFor, operationsOf } from "./catalog";
 import { ConnectionPicker } from "./ConnectionPicker";
 import { RefreshFloor } from "../planContext";
 import { SqlField } from "./SqlField";
@@ -47,14 +47,36 @@ function useNow(ms = 1000) {
   return now;
 }
 
+const STATEMENT: Partial<Record<QueryKind, { label: string; placeholder: string }>> = {
+  ODATA: { label: "Consulta OData: servicio, entity set y opciones", placeholder: "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,SoldToParty&$filter=SalesOrganization eq 'CL10'" },
+  ODOO: { label: "Consulta de Odoo en JSON", placeholder: '{"model": "sale.order", "fields": ["name", "amount_total"], "domain": [["state", "=", "sale"]]}' },
+};
+
+const runOnCmdEnter = (onRun: () => void) => (e: React.KeyboardEvent) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    onRun();
+  }
+};
+
+function StatementField({ kind, draft, onDraft, onRun }: Readonly<{ kind: QueryKind; draft: Draft; onDraft: (d: Draft) => void; onRun: () => void }>) {
+  const { label, placeholder } = STATEMENT[kind]!;
+  const onKeyDown = runOnCmdEnter(onRun);
+  return (
+    <label className="qn-field">
+      <span>{label}</span>
+      <textarea className="mono qn-sql" data-scroll="" rows={5} value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} onKeyDown={onKeyDown} spellCheck={false} autoCapitalize="off" placeholder={placeholder} data-query-text="" />
+      {kind === "ODOO" && <span className="qn-hint">"model" y "fields" son obligatorios; "domain", "order", "limit" y "context", opcionales. Un campo many2one trae también la columna campo.name. ⌘↵ ejecuta.</span>}
+    </label>
+  );
+}
+
 function TextField({ query, connection, draft, onDraft, onRun, failure }: Readonly<{ query: BoardQuery; connection: Connection | undefined; draft: Draft; onDraft: (d: Draft) => void; onRun: () => void; failure: LiveFailure | undefined }>) {
-  if (query.kind === "SQL") return <SqlField connection={connection} text={draft.text} onText={(text) => onDraft({ ...draft, text })} onRun={onRun} failure={failure} />;
-  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      onRun();
-    }
-  };
+  if (query.kind === "SQL" || query.kind === "SOQL") {
+    return <SqlField connection={connection} text={draft.text} onText={(text) => onDraft({ ...draft, text })} onRun={onRun} failure={failure} soql={query.kind === "SOQL"} />;
+  }
+  if (STATEMENT[query.kind]) return <StatementField kind={query.kind} draft={draft} onDraft={onDraft} onRun={onRun} />;
+  const onKeyDown = runOnCmdEnter(onRun);
   return (
     <label className="qn-field">
       <span>Ruta GET{connection ? `, relativa a ${connection.target}` : ""}</span>
@@ -187,10 +209,28 @@ function scheduleText(query: BoardQuery, state: QueryState | undefined, now: num
   return parts.join(" · ");
 }
 
+function minimumText(minEvery: number, typeFloor: number, floor: { seconds: number; plan: string | null }): string {
+  return floor.plan && floor.seconds > typeFloor ? `s (mínimo ${minEvery} en tu plan ${floor.plan})` : `s (mínimo ${minEvery})`;
+}
+
 function shownReading(probe: Probe, state: QueryState | undefined): { reading: Reading; live: boolean } | null {
   const liveAt = state?.reading ? Date.parse(state.reading.at) : -Infinity;
   if (probe.reading && Date.parse(probe.reading.at) >= liveAt) return { reading: probe.reading, live: false };
   return state?.reading ? { reading: state.reading, live: true } : null;
+}
+
+function PreparationActions({ dirty, onSave }: Readonly<{ dirty: boolean; onSave: () => void }>) {
+  return (
+    <>
+      <div className="qn-actions">
+        <button className="primary small" disabled={!dirty} onClick={onSave} title="⌘↵">Guardar</button>
+      </div>
+      <p className="qn-status">
+        {dirty ? "Cambios sin guardar · " : ""}
+        Se lee al preparar los datos: conecta esta consulta a una fuente de la preparación.
+      </p>
+    </>
+  );
 }
 
 /** The open query node: connection, text, parameters, interval, actions, a few rows and the error. Editing does not run; Ejecutar does. */
@@ -204,7 +244,9 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const [limit, setLimit] = useState(String(timeoutOf(query)));
   const connections = live.connections;
   const connection = connections?.find((c) => c.id === query.connectionId);
-  const typeFloor = Math.max(MIN_REFRESH_S, connection ? (typeOf(connection.type).minRefreshSeconds ?? 0) : 0);
+  const connectionType = connection ? typeOf(connection.type) : undefined;
+  const typeFloor = Math.max(MIN_REFRESH_S, connectionType?.minRefreshSeconds ?? 0);
+  const preparationOnly = !!connectionType?.preparationOnly;
   const minEvery = Math.max(typeFloor, floor.seconds);
   const committed = useRef(query);
 
@@ -235,9 +277,22 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
       if (q) fn(q);
     });
 
+  const keep = (p: Exclude<typeof parts, string>) => (d: BoardQuery) => {
+    delete d.statement;
+    delete d.path;
+    delete d.title;
+    Object.assign(d, p);
+  };
+
   const run = () => {
     if (typeof parts === "string") {
       setProbe({ busy: false, error: { at: new Date().toISOString(), kind: "invalid", message: parts } });
+      return;
+    }
+    if (preparationOnly) {
+      edit(keep(parts));
+      drafts.delete(nodeId);
+      setProbe({ busy: false });
       return;
     }
     const next: BoardQuery = { ...query, ...parts };
@@ -250,10 +305,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
         store.edit((d) => {
           const q = d.queries[queryId];
           if (!q) return;
-          delete q.statement;
-          delete q.path;
-          delete q.title;
-          Object.assign(q, parts);
+          keep(parts)(q);
           for (const v of viewsOf(d, nodeId)) {
             const fitted = fitView(v.view, reading);
             if (fitted) d.nodes[v.id].view = fitted;
@@ -294,7 +346,7 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
   const shown = shownReading(probe, state);
   const failure = probe.error ?? (probe.reading ? undefined : state?.error);
   const failedText = probe.error ? (probe.text ?? "") : (query.statement ?? "");
-  const options = compatible(connections, query.kind);
+  const options = choicesFor(connections, query);
 
   return (
     <div className="qn-body" data-scroll="">
@@ -312,27 +364,33 @@ export function QueryEditor({ store, view, live, nodeId, queryId, query, state }
         <button type="button" className="link" disabled={!connection} onClick={() => setPicking(!picking)}>{picking ? "Cerrar operaciones" : "Copiar desde operación guardada…"}</button>
       </div>
       {picking && connection && <OperationPicker connectionId={connection.id} onPick={pick} />}
-      <ParamEditor draft={draft} onDraft={editDraft} />
-      <div className="qn-row qn-every">
-        <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
-        <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-        <span>{floor.plan && floor.seconds > typeFloor ? `s (mínimo ${minEvery} en tu plan ${floor.plan})` : `s (mínimo ${minEvery})`}</span>
-      </div>
-      <div className="qn-row qn-every">
-        <label htmlFor={`qt-${nodeId}`}>Límite de tiempo</label>
-        <input id={`qt-${nodeId}`} inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} onBlur={commitLimit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-        <span>s (hasta {MAX_TIMEOUT_S})</span>
-      </div>
-      <div className="qn-actions">
-        <button className="primary small" disabled={probe.busy || !connection} onClick={run} title="⌘↵">{probe.busy ? "Ejecutando…" : "Ejecutar"}</button>
-        <button className="secondary small" disabled={!connection || dirty} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
-        <button className="secondary small" onClick={() => togglePause(store, queryId)}>{query.paused ? "Reanudar" : "Pausar"}</button>
-        <button className="secondary small" onClick={() => view.onPalette?.({ viewsOnly: true, queryNodeId: nodeId })}>Agregar vista…</button>
-      </div>
-      <p className="qn-status">
-        {dirty ? "Cambios sin ejecutar · la pizarra sigue con la última consulta que corrió · " : ""}
-        {scheduleText(query, state, now)}
-      </p>
+      {preparationOnly ? (
+        <PreparationActions dirty={dirty} onSave={run} />
+      ) : (
+        <>
+          <ParamEditor draft={draft} onDraft={editDraft} />
+          <div className="qn-row qn-every">
+            <label htmlFor={`qe-${nodeId}`}>Actualizar cada</label>
+            <input id={`qe-${nodeId}`} inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value)} onBlur={commitEvery} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+            <span>{minimumText(minEvery, typeFloor, floor)}</span>
+          </div>
+          <div className="qn-row qn-every">
+            <label htmlFor={`qt-${nodeId}`}>Límite de tiempo</label>
+            <input id={`qt-${nodeId}`} inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} onBlur={commitLimit} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+            <span>s (hasta {MAX_TIMEOUT_S})</span>
+          </div>
+          <div className="qn-actions">
+            <button className="primary small" disabled={probe.busy || !connection} onClick={run} title="⌘↵">{probe.busy ? "Ejecutando…" : "Ejecutar"}</button>
+            <button className="secondary small" disabled={!connection || dirty} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
+            <button className="secondary small" onClick={() => togglePause(store, queryId)}>{query.paused ? "Reanudar" : "Pausar"}</button>
+            <button className="secondary small" onClick={() => view.onPalette?.({ viewsOnly: true, queryNodeId: nodeId })}>Agregar vista…</button>
+          </div>
+          <p className="qn-status">
+            {dirty ? "Cambios sin ejecutar · la pizarra sigue con la última consulta que corrió · " : ""}
+            {scheduleText(query, state, now)}
+          </p>
+        </>
+      )}
       {failure && <ErrorBox error={failure} statement={failedText} />}
       {shown && <Preview reading={shown.reading} live={shown.live} />}
     </div>
@@ -348,7 +406,7 @@ function parameterText(value: ParameterValue | undefined): string {
 export function QueryReader({ live, queryId, query, state }: Readonly<{ live: LiveClient; queryId: string; query: BoardQuery; state: QueryState | undefined }>) {
   const now = useNow();
   const connection = live.connections?.find((c) => c.id === query.connectionId);
-  const text = query.kind === "SQL" ? query.statement : query.path;
+  const text = queryText(query);
   return (
     <div className="qn-body" data-scroll="">
       <div className="qn-row">
@@ -361,10 +419,16 @@ export function QueryReader({ live, queryId, query, state }: Readonly<{ live: Li
       {query.parameters.length > 0 && (
         <p className="qn-hint">{query.parameters.map((p) => `${p.name} = ${parameterText(p.value)}`).join(" · ")}</p>
       )}
-      <div className="qn-actions">
-        <button className="secondary small" disabled={!connection} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
-      </div>
-      <p className="qn-status">Cada {query.refresh.everySeconds} s · límite {timeoutOf(query)} s · {scheduleText(query, state, now)}</p>
+      {connection && typeOf(connection.type).preparationOnly ? (
+        <p className="qn-status">Se lee al preparar los datos</p>
+      ) : (
+        <>
+          <div className="qn-actions">
+            <button className="secondary small" disabled={!connection} onClick={() => live.refresh(queryId)}>Actualizar ahora</button>
+          </div>
+          <p className="qn-status">Cada {query.refresh.everySeconds} s · límite {timeoutOf(query)} s · {scheduleText(query, state, now)}</p>
+        </>
+      )}
       {state?.error && <ErrorBox error={state.error} statement={query.statement ?? ""} />}
       {state?.reading && <Preview reading={state.reading} live />}
     </div>

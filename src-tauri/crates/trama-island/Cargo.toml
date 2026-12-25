@@ -1,0 +1,39 @@
+[package]
+name = "trama-island"
+version = "0.2.3"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "trama-island"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+crypto_box = { version = "0.9.1", features = ["seal"] }
+dashboard-core = { path = "../dashboard-core" }
+ed25519-dalek = { version = "3", features = ["pkcs8"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+prost = "0.14.6"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+reqwest-websocket = "0.6"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.8"
+trama-board = { path = "../trama-board" }
+trama-prep = { path = "../trama-prep" }
+trama-recipes = { path = "../trama-recipes" }
+uuid = { version = "1", features = ["v7"] }
+
+[dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled", "column_decltype", "limits"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "process"] }
+tungstenite = "0.28"

@@ -5,7 +5,7 @@ import { BASEMAPS, TRAFFIC, defaultLayer, type MapSpec } from "../../board/kinds
 import { waitingLines } from "../../board/live";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
-import { failureLines, shownStatus, type QueryState } from "../../live/client";
+import { failureLines, isIdle, shownStatus, type QueryState } from "../../live/client";
 import { Menu, type MenuEntry } from "../Menu";
 import { MAP_BUTTONS_MIN_K } from "./MapSearch";
 
@@ -44,7 +44,7 @@ export function layerNote(state: QueryState | undefined, path: string | undefine
     return { text: path && /(^|\/)places(\/|$)/.test(path) ? PLACES_FORBIDDEN : "Tu usuario no tiene permiso para ver estos datos", failed: true };
   }
   if (status === "error" && state?.error) return { text: failureLines(state.error, state.timeoutSeconds)[0], failed: true };
-  if (status === "falta_credencial" || status === "falta_conexion" || status === "sin_definir") return { text: waitingLines(status, state)[0], failed: status !== "sin_definir" };
+  if (status === "falta_credencial" || status === "falta_conexion" || isIdle(status)) return { text: waitingLines(status, state)[0], failed: !isIdle(status) };
   if (!state?.reading) return { text: "Cargando…", failed: false };
   if (model?.missing) return { text: `La consulta no tiene la columna «${model.missing}»`, failed: true };
   if (!state.reading.rows.length) return { text: "Sin datos", failed: false };

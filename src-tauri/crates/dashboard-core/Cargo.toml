@@ -1,6 +1,6 @@
 [package]
 name = "dashboard-core"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 publish = false
 
@@ -12,6 +12,7 @@ futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
 jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "rust_crypto"] }
 oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest"] }
+quick-xml = "0.42"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 rusqlite = { version = "0.43", features = ["bundled", "column_decltype", "limits"] }
 serde = { version = "1.0.229", features = ["derive"] }

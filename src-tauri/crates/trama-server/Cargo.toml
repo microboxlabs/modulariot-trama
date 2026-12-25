@@ -9,7 +9,7 @@ name = "trama-server"
 path = "src/main.rs"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "tower-log"] }
+axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio", "tower-log"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.6", features = ["derive", "env"] }
@@ -30,7 +30,7 @@ subtle = "2.6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "io-util"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["cors", "fs", "limit", "set-header", "trace"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "limit", "set-header", "timeout", "trace"] }
 tower_governor = { version = "0.8", default-features = false, features = ["axum"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

@@ -15,6 +15,8 @@ pub enum FieldType {
     Path,
     Choice,
     Integer,
+    /// Names separated by commas.
+    List,
 }
 
 #[derive(Serialize, Clone, Copy, Debug)]
@@ -52,6 +54,9 @@ pub enum TestKind {
     SqlConnect,
     SqliteOpen,
     Bigquery,
+    SapOdata,
+    Salesforce,
+    Odoo,
     None,
 }
 
@@ -75,6 +80,10 @@ pub struct TypeSpec {
     /// Shortest refresh interval of a board query on this type, above the board-wide minimum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_refresh_seconds: Option<u32>,
+    /// Rows are read only by the fixed queries of a data preparation (`export_query`): board queries,
+    /// `query_run` and stored operations are refused with engine code `sap_preparation_only`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preparation_only: bool,
 }
 
 const PG_TLS: &[&str] = &["disable", "allow", "prefer", "require", "verify-ca", "verify-full"];
@@ -94,6 +103,14 @@ pub const POOL_LIFETIME: (&str, u32, u32, u32) = ("poolLifetimeSeconds", 1800, 6
 pub const BIGQUERY_BILLED_GB: (&str, u32, u32, u32) = ("maxBytesBilledGb", 1, 1, 100);
 /// Board queries on BigQuery run at most this often.
 pub const BIGQUERY_MIN_REFRESH_S: u32 = 300;
+
+/// SAP OData rows per page when the statement has no `$top`: (key, default, min, max).
+pub const SAP_PAGE_SIZE: (&str, u32, u32, u32) = ("pageSize", 1000, 1, 5000);
+/// The Salesforce REST API version a connection calls by default.
+pub const SALESFORCE_API_VERSION: &str = "62.0";
+/// Board queries on Salesforce and Odoo run at most this often.
+pub const APP_MIN_REFRESH_S: u32 = 60;
+pub const ODOO_APIS: &[&str] = &["json2", "jsonrpc"];
 
 const fn integer(field: (&'static str, u32, u32, u32), section: &'static str) -> Field {
     let (key, default, min, max) = field;
@@ -117,6 +134,22 @@ const fn sql_fields(port: u16, database_required: bool, tls: &'static [&'static 
         pool(POOL_LIFETIME),
     ]
 }
+
+const SAP_FIELDS: [Field; 4] = [
+    f("target", FieldType::Url, true),
+    f("sapClient", FieldType::Text, false),
+    f("services", FieldType::List, false),
+    integer(SAP_PAGE_SIZE, "paging"),
+];
+const SALESFORCE_FIELDS: [Field; 2] = [
+    f("target", FieldType::Url, true),
+    Field { default: Some(FieldDefault::Text(SALESFORCE_API_VERSION)), ..f("apiVersion", FieldType::Text, false) },
+];
+const ODOO_FIELDS: [Field; 3] = [
+    f("target", FieldType::Url, true),
+    f("database", FieldType::Text, true),
+    Field { default: Some(FieldDefault::Text("json2")), choices: ODOO_APIS, ..f("api", FieldType::Choice, false) },
+];
 
 const PG_FIELDS: [Field; 9] = sql_fields(5432, true, PG_TLS);
 const MYSQL_FIELDS: [Field; 9] = sql_fields(3306, false, MYSQL_TLS);
@@ -143,6 +176,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::HttpGet,
         operation: Some("HTTP_GET"),
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "POSTGRESQL",
@@ -155,6 +189,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::SqlConnect,
         operation: Some("SQL"),
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "MYSQL",
@@ -167,6 +202,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::SqlConnect,
         operation: Some("SQL"),
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "MARIADB",
@@ -179,6 +215,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::SqlConnect,
         operation: Some("SQL"),
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "SQLITE",
@@ -191,6 +228,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::SqliteOpen,
         operation: Some("SQL"),
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "BIGQUERY",
@@ -203,6 +241,46 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::Bigquery,
         operation: Some("SQL"),
         min_refresh_seconds: Some(BIGQUERY_MIN_REFRESH_S),
+        preparation_only: false,
+    },
+    TypeSpec {
+        id: "SAP_ODATA",
+        label: "SAP OData",
+        available: true,
+        builtin: false,
+        fields: &SAP_FIELDS,
+        credentials: &[CredentialKind::Basic, CredentialKind::OAuth2ClientCredentials, CredentialKind::Bearer],
+        credential_required: true,
+        test: TestKind::SapOdata,
+        operation: Some("ODATA"),
+        min_refresh_seconds: None,
+        preparation_only: true,
+    },
+    TypeSpec {
+        id: "SALESFORCE",
+        label: "Salesforce",
+        available: true,
+        builtin: false,
+        fields: &SALESFORCE_FIELDS,
+        credentials: &[CredentialKind::OAuth2ClientCredentials, CredentialKind::Bearer],
+        credential_required: true,
+        test: TestKind::Salesforce,
+        operation: Some("SOQL"),
+        min_refresh_seconds: Some(APP_MIN_REFRESH_S),
+        preparation_only: false,
+    },
+    TypeSpec {
+        id: "ODOO",
+        label: "Odoo",
+        available: true,
+        builtin: false,
+        fields: &ODOO_FIELDS,
+        credentials: LOGIN,
+        credential_required: true,
+        test: TestKind::Odoo,
+        operation: Some("ODOO"),
+        min_refresh_seconds: Some(APP_MIN_REFRESH_S),
+        preparation_only: false,
     },
     TypeSpec {
         id: "MAPBOX",
@@ -215,6 +293,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::HttpGet,
         operation: None,
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "MODULARIOT",
@@ -227,6 +306,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::None,
         operation: Some("HTTP_GET"),
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "PROJECT",
@@ -239,6 +319,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::None,
         operation: Some("SQL"),
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "SQLSERVER",
@@ -251,6 +332,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::None,
         operation: None,
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "MONGODB",
@@ -263,6 +345,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::None,
         operation: None,
         min_refresh_seconds: None,
+        preparation_only: false,
     },
     TypeSpec {
         id: "REDIS",
@@ -275,6 +358,7 @@ pub const TYPES: &[TypeSpec] = &[
         test: TestKind::None,
         operation: None,
         min_refresh_seconds: None,
+        preparation_only: false,
     },
 ];
 

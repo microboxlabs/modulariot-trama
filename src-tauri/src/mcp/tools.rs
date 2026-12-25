@@ -23,6 +23,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("material-flow", include_str!("methods/material-flow.md")),
     ("financial-flow", include_str!("methods/financial-flow.md")),
     ("data-preparation", include_str!("methods/data-preparation.md")),
+    ("recipes", include_str!("methods/recipes.md")),
 ];
 
 /// The conduct text without a method, the method's text with one.
@@ -230,7 +231,7 @@ fn with_style(mut schema: Value) -> Value {
 
 fn op_schema() -> Value {
     let num = |d: &str| json!({ "type": "number", "description": d });
-    let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters." });
+    let statement = json!({ "type": "string", "description": "SQL connections: one read-only statement, at most 20000 characters. SAP_ODATA: <service>/<entity set>?<options>, read only by data preparation. SALESFORCE: one SOQL SELECT. ODOO: a JSON object {\"model\", \"fields\", \"domain\", \"order\", \"limit\", \"context\"}; a many2one field also gives <field>.name." });
     let path = json!({ "type": "string", "description": "HTTP_GET connections: path relative to the connection URL, for example \"rpc/trips_by_day\"; a whole segment {name} takes that parameter." });
     let rows = json!({ "type": ["string", "null"], "description": "HTTP_GET: dot path to the rows in the answer, such as \"data\"; null clears it." });
     let paging = json!({ "type": ["object", "null"], "description": "HTTP_GET on modulariot: read every page in one run. page and size are two query parameter names the query does not declare; Trama asks pages first, first+1, … until one has fewer than pageSize rows (at most 10 pages and 5,000 rows). null clears it.", "properties": { "page": { "type": "string" }, "size": { "type": "string" }, "pageSize": { "type": "integer", "minimum": 1, "maximum": 5000 }, "first": { "enum": [0, 1], "description": "First page number. Default 0." } }, "required": ["page", "size", "pageSize"], "additionalProperties": false });
@@ -364,7 +365,7 @@ fn op_schema() -> Value {
                     "op": { "const": "add_query" },
                     "ref": { "type": "string", "description": "Optional name, usable as queryId by later operations in this patch." },
                     "connectionId": { "type": "string", "description": "From connection_list." },
-                    "kind": { "enum": ["SQL", "HTTP_GET"], "description": "Default: the connection type's query kind; must match it." },
+                    "kind": { "enum": ["SQL", "HTTP_GET", "ODATA", "SOQL", "ODOO"], "description": "Default: the connection type's query kind; must match it." },
                     "statement": statement,
                     "path": path,
                     "rows": rows,
@@ -526,7 +527,7 @@ pub fn all() -> Vec<Tool> {
         ).with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
         tool(
             "live_node_read",
-            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open. On the open board, a query that has not run yet runs once and the call waits up to 15 s for its rows.",
+            "Read what a query, filter or live node shows now: its query (connection, kind, text, parameters), a one-line summary, its state (cargando, vivo, atrasado, sin_conexion, error, falta_credencial, falta_conexion, sin_definir, al_preparar), the time of the reading, the error if any, and the last rows of the reading (default 50, max 500) with truncated true when rows were left out. Uses the cached reading when the board is not open. On the open board, a query that has not run yet runs once and the call waits up to 15 s for its rows.",
             json!({
                 "type": "object",
                 "properties": {
@@ -682,7 +683,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "connection_types",
-            "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested and its operation kind (HTTP_GET or SQL). Also lists credential kinds and their fields, secret fields marked.",
+            "List the connection types Trama knows: id, label, available (false for types coming later), fields with type, required and default, accepted credential kinds, how it is tested, its operation kind (HTTP_GET, SQL, ODATA, SOQL or ODOO) and preparationOnly (rows read only by data preparation). Also lists credential kinds and their fields, secret fields marked.",
             json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             true,
         ),
@@ -867,7 +868,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_file_profile",
-            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV), row count, per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and its first 5 distinct non-empty values in file order, and 5 preview rows. A workbook is profiled one sheet at a time: the first, or options.sheet; a file with several sheets needs one source per sheet. Nothing is loaded. Call it before prep_load_file, and pass the options you would give the source to see their effect. A date or number typed text has a format the reader did not recognise.",
+            "Profile a data file inside the project folder before loading it: format, sheets (Excel), header row, encoding and delimiter (CSV, TSV, TXT), row count, per column its name, type (text, number, integer, date, datetime, boolean), share of rows with a value and its first 5 distinct non-empty values in file order, and 5 preview rows. A workbook is profiled one sheet at a time: the first, or options.sheet; a file with several sheets needs one source per sheet. Nothing is loaded. Call it before prep_load_file, and pass the options you would give the source to see their effect. A date or number typed text has a format the reader did not recognise.",
             json!({
                 "type": "object",
                 "properties": {
@@ -881,7 +882,7 @@ pub fn all() -> Vec<Tool> {
         ),
         tool(
             "prep_load_file",
-            "Load a data file inside the project folder into a source node of a board (CSV, TSV, JSON, NDJSON, Parquet, Excel). The file is copied into the project data with a typed copy; the source's origin options (sheet, headerRow, delimiter, encoding) apply. Its descendants become stale: call prep_run next. Returns the prep_status answer for the board. Fails with busy while the board runs.",
+            "Load a data file inside the project folder into a source node of a board (CSV, TSV, TXT with a detected delimiter, JSON, NDJSON, Parquet, Excel). The file is copied into the project data with a typed copy; the source's origin options (sheet, headerRow, delimiter, encoding) apply. Its descendants become stale: call prep_run next. Returns the prep_status answer for the board. Fails with busy while the board runs.",
             json!({
                 "type": "object",
                 "properties": {
@@ -963,6 +964,38 @@ pub fn all() -> Vec<Tool> {
                 "additionalProperties": false
             }),
             true,
+        ),
+        tool(
+            "recipe_list",
+            "Recipes of the catalog and the recipes installed in the open project. Per recipe: id, version, title, summary, the questions it answers, the systems it reads (role, connection type, what each must give), its parameters with defaults, the tables it publishes, its boards and controls, and its readme. installed lists the entries of recetas.json: recipeId, version, the connection of each role, parameters and board ids.",
+            json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "recipe_install",
+            "Install a recipe in the open project. Trama creates the board \"Preparación · <title>\" with a query on the bound connection for each source, the steps and the tables; then the recipe's analysis boards and the board \"Controles · <title>\"; records them in recetas.json and starts the preparation. A FILE role takes no connection: its source waits for the person's file. Returns installed {recipeId, version, prepBoardId, boardIds, controlsBoardId} and runId; follow the run with prep_status.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "recipeId": { "type": "string", "description": "A recipe id from recipe_list." },
+                    "connections": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "The connection id (from connection_list) of each system role that is not FILE: {\"<role>\": \"<connectionId>\"}. The connection's type must be the role's type."
+                    },
+                    "parameters": {
+                        "type": "object",
+                        "description": "Values of the parameters to change: {\"<name>\": value}. A parameter left out takes its default."
+                    }
+                },
+                "required": ["recipeId", "connections"],
+                "additionalProperties": false
+            }),
+            false,
         ),
     ]
 }

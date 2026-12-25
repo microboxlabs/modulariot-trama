@@ -225,6 +225,8 @@ impl Inner {
     /// Runs once with the configuration current when it gets its turn; `manual` runs it even while paused or hidden.
     async fn run_once(&self, key: &str, start: &Config, manual: bool, shared: &Mutex<Shared>, rx: &watch::Receiver<Config>) -> Ran {
         let _permits = self.permits(key, start, shared).await;
+        // Asked before locking `shared`: the app answers from the main thread, which may be waiting for that lock in `refresh` or `read`.
+        let visible = manual || self.source.window_visible();
         let cfg = {
             let mut s = lock(shared);
             s.queued = false;
@@ -232,7 +234,7 @@ impl Inner {
             if unwanted(rx) {
                 return Ran::Skipped;
             }
-            if cfg.query.connection_id != start.query.connection_id || !(manual || (cfg.active() && self.source.window_visible())) {
+            if cfg.query.connection_id != start.query.connection_id || !(manual || (cfg.active() && visible)) {
                 self.sink.send(&view(key, &s, Some(&cfg), false));
                 return Ran::Skipped;
             }

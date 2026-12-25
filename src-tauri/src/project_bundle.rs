@@ -1,6 +1,7 @@
 use crate::attachments;
 use crate::board_assets;
 use crate::projects::{folder_name, valid_board_id, BOARDS, WORK};
+use crate::recipes::INSTALLED_FILE;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -21,7 +22,7 @@ const MAX_ENTRIES: usize = 50_000;
 const MAX_DEPTH: usize = 64;
 /// Prepared data of the project; its engine scratch folder `.tmp` stays behind.
 const DATA: &str = trama_prep::layout::DATOS;
-const ROOTS: [&str; 6] = [BOARDS, WORK, attachments::DIR, DATA, "AGENTS.md", "CLAUDE.md"];
+const ROOTS: [&str; 7] = [BOARDS, WORK, attachments::DIR, DATA, "AGENTS.md", "CLAUDE.md", INSTALLED_FILE];
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -263,7 +264,7 @@ fn allowed_entry(path: &Path, directory: bool) -> bool {
             Some(".tmp") => false,
             Some(_) => true,
         },
-        Some("AGENTS.md" | "CLAUDE.md") => !directory && parts.next().is_none(),
+        Some("AGENTS.md" | "CLAUDE.md" | INSTALLED_FILE) => !directory && parts.next().is_none(),
         _ => false,
     }
 }
@@ -421,6 +422,10 @@ mod tests {
             ("datos/tablas/viajes/datos.parquet", b"PAR1datos".to_vec()),
             ("AGENTS.md", b"# Notas del proyecto".to_vec()),
             ("CLAUDE.md", b"# Material del proyecto".to_vec()),
+            (
+                INSTALLED_FILE,
+                br#"{"format":1,"installed":[{"recipeId":"ejemplo","prepBoardId":"b_1","boardIds":["b_2"]}]}"#.to_vec(),
+            ),
         ];
         for (name, bytes) in &files {
             fs::write(source.join(name), bytes).unwrap();
@@ -466,6 +471,7 @@ mod tests {
             (4, VERSION, "pizarras/b_1/0123456789abcdef0123456789abcdef.png", "<html>"),
             (5, VERSION, "pizarras/b_1/../../fuera.png", "sobrescribir"),
             (6, VERSION, "pizarras/b_1/sub/0123456789abcdef0123456789abcdef.png", "x"),
+            (7, VERSION, "recetas.json/otro.json", "{}"),
         ] {
             let path = test.path().join(format!("{index}.tramaz"));
             let mut zip = ZipWriter::new(File::create(&path).unwrap());

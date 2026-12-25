@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyBoard, type BoardDoc } from "../board/document";
 import type { Connection } from "../dashboard/server";
-import { failureMessage, LiveClient, queryKey, runText, shownStatus, type LiveTransport, type LiveUpdate, type LookupRequest, type WatchRequest } from "./client";
+import { metaLine } from "../board/querynode";
+import { waitingLines } from "../board/live";
+import { boardStatus, failureMessage, LiveClient, queryKey, runText, shownStatus, type LiveTransport, type LiveUpdate, type LookupRequest, type WatchRequest } from "./client";
 
 function fake() {
   const requests: WatchRequest[] = [];
@@ -51,6 +53,42 @@ describe("LiveClient", () => {
     expect(live.state("q1")).toEqual(live.state("q2"));
     expect(live.state("blank")?.status).toBe("sin_definir");
     expect(live.state("gone")?.status).toBe("falta_conexion");
+  });
+
+  it("never runs a query on a connection read only by data preparation, and says so without an error", async () => {
+    const f = fake();
+    const live = LiveClient.create(f.transport, async () => [...CONNECTIONS, { id: "sap", name: "S/4HANA", type: "SAP_ODATA" }] as Connection[]);
+    const doc = board();
+    doc.queries.sap = { connectionId: "sap", kind: "ODATA", statement: "API_SALES_ORDER_SRV/A_SalesOrder", parameters: [], refresh: { everySeconds: 60 } };
+    doc.nodes.n_sap = { id: "n_sap", kind: "query", x: 0, y: 0, w: 280, h: 56, z: 1, spec: {}, queryId: "sap" };
+    live.setDoc(doc);
+    live.setVisible(["sap", "q1"]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(f.requests.flatMap((r) => r.queries.map((q) => q.connectionId))).toEqual(["c"]);
+    const state = live.state("sap");
+    expect(state?.status).toBe("al_preparar");
+    expect(await live.readOrRun(doc.queries.sap, 50)).toBeNull();
+    expect(f.requests).toHaveLength(1);
+    expect(waitingLines("al_preparar", state)[0]).toBe("Se lee al preparar los datos");
+    expect(metaLine({ connection: { name: "S/4HANA", type: "SAP_ODATA" }, status: "al_preparar", state, now: 0, query: doc.queries.sap })).toBe("S/4HANA · se lee al preparar los datos");
+    expect(boardStatus([{ status: "al_preparar", paused: false }, { status: "vivo", paused: false }])).toEqual({ label: "En vivo", tone: "ok" });
+  });
+
+  it("leaves to data preparation a query whose nodes only feed preparation sources", async () => {
+    const f = fake();
+    const live = LiveClient.create(f.transport, async () => CONNECTIONS);
+    const doc = board();
+    doc.nodes.src = { id: "src", kind: "source", x: 400, y: 0, w: 280, h: 104, z: 1, spec: {} };
+    doc.edges.e1 = { id: "e1", from: "n_q1", to: "src" };
+    doc.queries.q1.statement = "select w from t";
+    live.setDoc(doc);
+    live.setVisible(["q1", "q2"]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(live.state("q1")?.status).toBe("al_preparar");
+    expect(f.requests[0].queries.map((q) => q.statement)).toEqual(["select v from t"]);
+    doc.nodes.n_q1b = { ...doc.nodes.n_q1, id: "n_q1b" };
+    live.setDoc({ ...doc });
+    expect(live.state("q1")?.status).not.toBe("al_preparar");
   });
 
   it("sends the pause kept in the document and runs nothing before the connections are known", async () => {

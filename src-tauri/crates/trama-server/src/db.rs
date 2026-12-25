@@ -1,5 +1,5 @@
-//! Shares, versions, invitations, uploaded images and the audit trail, in one
-//! SQLite file. Columns use TEXT, INTEGER and ISO-8601 text only, so the
+//! Shares, versions, invitations, uploaded images, runners and the audit trail,
+//! in one SQLite file. Columns use TEXT, INTEGER and ISO-8601 text only, so the
 //! tables move to PostgreSQL as they are (AUTOINCREMENT becomes IDENTITY).
 
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+use trama_board::live::runner::Served;
 
 pub enum CreateShare {
     Created,
@@ -154,6 +155,20 @@ CREATE TABLE IF NOT EXISTS beta_requests (
   confirmed_at TEXT,
   attempts     INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS newsletter_subscriptions (
+  email              TEXT PRIMARY KEY,
+  token_hash         TEXT UNIQUE,
+  expires_at         TEXT NOT NULL,
+  pending_hash       TEXT UNIQUE,
+  pending_until      TEXT,
+  last_sent_at       TEXT,
+  previous_sent_at   TEXT,
+  third_sent_at      TEXT,
+  confirming_until   TEXT,
+  origin             TEXT,
+  article            TEXT,
+  confirmed_at       TEXT
+);
 CREATE TABLE IF NOT EXISTS telemetry_events (
   id           INTEGER PRIMARY KEY,
   received_at  TEXT NOT NULL,
@@ -168,6 +183,16 @@ CREATE TABLE IF NOT EXISTS telemetry_events (
 );
 CREATE INDEX IF NOT EXISTS telemetry_by_name ON telemetry_events (name, at);
 CREATE INDEX IF NOT EXISTS telemetry_by_installation ON telemetry_events (installation, at);
+CREATE TABLE IF NOT EXISTS runners (
+  id           TEXT PRIMARY KEY,
+  owner_scope  TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  secret_hash  TEXT NOT NULL,
+  connections  TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  last_seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS runners_by_owner ON runners (owner_scope, created_at);
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +205,36 @@ pub struct BetaRequest {
     pub notified_at: Option<String>,
     pub confirmed_at: Option<String>,
     pub attempts: i64,
+}
+
+pub struct NewsletterRequest<'a> {
+    pub email: &'a str,
+    pub token_hash: &'a str,
+    pub expires_at: &'a str,
+    pub now: &'a str,
+    pub pending_until: &'a str,
+    pub origin: Option<&'a str>,
+    pub article: Option<&'a str>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum NewsletterOutcome {
+    /// First request of the address: mail the token.
+    New,
+    /// A pending address asked again: mail the new token.
+    Again,
+    /// Confirmed, or mailed too recently or too often: nothing to send.
+    Skip,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewsletterRow {
+    pub email: String,
+    pub expires_at: String,
+    pub confirmed_at: Option<String>,
+    pub pending: bool,
+    pub origin: Option<String>,
+    pub article: Option<String>,
 }
 
 const BETA_COLUMNS: &str = "email, name, company, use, created_at, notified_at, confirmed_at, attempts";
@@ -292,6 +347,37 @@ pub struct TeamInvite {
     pub name: Option<String>,
     pub role: String,
     pub invited_at: String,
+}
+
+/// A runner of an owner scope. `secret_hash` is the hex SHA-256 of its token's secret.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Runner {
+    pub id: String,
+    pub owner_scope: String,
+    pub name: String,
+    pub secret_hash: String,
+    /// The connections it declared when its last stream opened.
+    pub connections: Vec<Served>,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+}
+
+/// Emails, and teams with their names.
+pub type Invitees = (Vec<String>, Vec<(String, Option<String>)>);
+
+const RUNNER_COLUMNS: &str = "id, owner_scope, name, secret_hash, connections, created_at, last_seen_at";
+
+fn runner(row: &Row) -> rusqlite::Result<Runner> {
+    let connections: String = row.get(4)?;
+    Ok(Runner {
+        id: row.get(0)?,
+        owner_scope: row.get(1)?,
+        name: row.get(2)?,
+        secret_hash: row.get(3)?,
+        connections: serde_json::from_str(&connections).unwrap_or_default(),
+        created_at: row.get(5)?,
+        last_seen_at: row.get(6)?,
+    })
 }
 
 /// A person this server saw sign in, for invite suggestions within their tenant.
@@ -528,7 +614,7 @@ impl Db {
     }
 
     /// People and teams `scope` invited to any of its shares, most recent first: `(email, None)` or `(team, name)`.
-    pub fn recent_invitees(&self, scope: &str, limit: usize) -> rusqlite::Result<(Vec<String>, Vec<(String, Option<String>)>)> {
+    pub fn recent_invitees(&self, scope: &str, limit: usize) -> rusqlite::Result<Invitees> {
         let db = self.db();
         let lim = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut people = db.prepare(
@@ -625,6 +711,12 @@ impl Db {
         tx.commit()
     }
 
+    /// Sets `at` of the stored reading of a query whose rows did not change.
+    pub fn touch_reading(&self, share_id: &str, query_id: &str, at: &str) -> rusqlite::Result<()> {
+        self.db().execute("UPDATE share_readings SET reading = json_set(reading, '$.at', ?3) WHERE share_id = ?1 AND query_id = ?2", [share_id, query_id, at])?;
+        Ok(())
+    }
+
     fn upsert_readings(tx: &Connection, share_id: &str, rows: &[(&str, &str)]) -> rusqlite::Result<()> {
         for (query, reading) in rows {
             tx.execute(
@@ -687,6 +779,45 @@ impl Db {
         Ok(names)
     }
 
+    /// Stores `r` unless its owner scope already has `max` runners; true when stored.
+    pub fn create_runner(&self, r: &Runner, max: usize) -> rusqlite::Result<bool> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n: i64 = tx.query_row("SELECT COUNT(*) FROM runners WHERE owner_scope = ?1", [&r.owner_scope], |row| row.get(0))?;
+        if usize::try_from(n).unwrap_or(usize::MAX) >= max {
+            return Ok(false);
+        }
+        let connections = serde_json::to_string(&r.connections).unwrap_or_else(|_| "[]".into());
+        tx.execute(
+            &format!("INSERT INTO runners ({RUNNER_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
+            params![r.id, r.owner_scope, r.name, r.secret_hash, connections, r.created_at, r.last_seen_at],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn runner(&self, id: &str) -> rusqlite::Result<Option<Runner>> {
+        self.db().query_row(&format!("SELECT {RUNNER_COLUMNS} FROM runners WHERE id = ?1"), [id], runner).optional()
+    }
+
+    /// The runners of `scope`, newest first.
+    pub fn runners(&self, scope: &str) -> rusqlite::Result<Vec<Runner>> {
+        let db = self.db();
+        let mut stmt = db.prepare(&format!("SELECT {RUNNER_COLUMNS} FROM runners WHERE owner_scope = ?1 ORDER BY created_at DESC, id DESC"))?;
+        let rows = stmt.query_map([scope], runner)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_runner(&self, id: &str, scope: &str) -> rusqlite::Result<bool> {
+        Ok(self.db().execute("DELETE FROM runners WHERE id = ?1 AND owner_scope = ?2", [id, scope])? > 0)
+    }
+
+    /// Sets when the runner was last heard from and, when given, the connections it declared; false when it is gone.
+    pub fn runner_seen(&self, id: &str, at: &str, connections: Option<&[Served]>) -> rusqlite::Result<bool> {
+        let connections = connections.map(|c| serde_json::to_string(c).unwrap_or_else(|_| "[]".into()));
+        Ok(self.db().execute("UPDATE runners SET last_seen_at = ?2, connections = COALESCE(?3, connections) WHERE id = ?1", params![id, at, connections])? > 0)
+    }
+
     pub fn audit(&self, share_id: &str, at: &str, actor: Option<(&str, Option<&str>)>, action: &str, detail: Option<&str>) -> rusqlite::Result<()> {
         self.db().execute(
             "INSERT INTO share_audit (share_id, at, actor_sub, actor_tenant, action, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -736,6 +867,90 @@ impl Db {
             params![email, notified, confirmed, failed, at],
         )?;
         Ok(())
+    }
+
+    pub fn newsletter_request(&self, r: &NewsletterRequest<'_>, cooldown_since: &str, window_since: &str) -> rusqlite::Result<NewsletterOutcome> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let new = tx.execute(
+            "INSERT INTO newsletter_subscriptions (email, expires_at, pending_hash, pending_until, origin, article) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(email) DO NOTHING",
+            params![r.email, r.expires_at, r.token_hash, r.pending_until, r.origin, r.article],
+        )?;
+        let outcome = if new == 1 {
+            NewsletterOutcome::New
+        } else {
+            let updated = tx.execute(
+                "UPDATE newsletter_subscriptions SET pending_hash = ?2, pending_until = ?3
+                 WHERE email = ?1 AND confirmed_at IS NULL
+                   AND (pending_until IS NULL OR pending_until <= ?4)
+                   AND (confirming_until IS NULL OR confirming_until <= ?4)
+                   AND (last_sent_at IS NULL OR last_sent_at <= ?5)
+                   AND (third_sent_at IS NULL OR third_sent_at <= ?6)",
+                params![r.email, r.token_hash, r.pending_until, r.now, cooldown_since, window_since],
+            )?;
+            if updated == 1 { NewsletterOutcome::Again } else { NewsletterOutcome::Skip }
+        };
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    pub fn newsletter_by_token(&self, hash: &str, at: &str) -> rusqlite::Result<Option<NewsletterRow>> {
+        self.db().query_row(
+            "SELECT email, expires_at, confirmed_at, IFNULL(pending_hash = ?1, 0), origin, article FROM newsletter_subscriptions
+             WHERE token_hash = ?1 OR (pending_hash = ?1 AND pending_until > ?2)",
+            params![hash, at],
+            |row| Ok(NewsletterRow { email: row.get(0)?, expires_at: row.get(1)?, confirmed_at: row.get(2)?, pending: row.get(3)?, origin: row.get(4)?, article: row.get(5)? }),
+        ).optional()
+    }
+
+    pub fn newsletter_send_finished(&self, hash: &str, expires_at: &str, sent_at: Option<&str>) -> rusqlite::Result<()> {
+        let db = self.db();
+        if let Some(sent_at) = sent_at {
+            db.execute(
+                "UPDATE newsletter_subscriptions SET token_hash = pending_hash, expires_at = ?2, pending_hash = NULL, pending_until = NULL,
+                 third_sent_at = previous_sent_at, previous_sent_at = last_sent_at, last_sent_at = ?3 WHERE pending_hash = ?1",
+                params![hash, expires_at, sent_at],
+            )?;
+        } else {
+            db.execute("UPDATE newsletter_subscriptions SET pending_hash = NULL, pending_until = NULL WHERE pending_hash = ?1", [hash])?;
+        }
+        Ok(())
+    }
+
+    pub fn newsletter_reserve_confirmation(&self, hash: &str, at: &str, until: &str) -> rusqlite::Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE newsletter_subscriptions SET confirming_until = ?3, pending_hash = NULL, pending_until = NULL
+             WHERE token_hash = ?1 AND confirmed_at IS NULL AND expires_at > ?2
+               AND (pending_until IS NULL OR pending_until <= ?2)
+               AND (confirming_until IS NULL OR confirming_until <= ?2)",
+            params![hash, at, until],
+        )? == 1)
+    }
+
+    pub fn newsletter_finish_confirmation(&self, hash: &str, until: &str, confirmed_at: Option<&str>) -> rusqlite::Result<bool> {
+        Ok(self.db().execute(
+            "UPDATE newsletter_subscriptions SET confirming_until = NULL, confirmed_at = ?3
+             WHERE token_hash = ?1 AND confirming_until = ?2",
+            params![hash, until, confirmed_at],
+        )? == 1)
+    }
+
+    pub fn newsletter_row(&self, email: &str) -> rusqlite::Result<Option<(Option<String>, i64)>> {
+        self.db().query_row(
+            "SELECT confirmed_at, (last_sent_at IS NOT NULL) + (previous_sent_at IS NOT NULL) + (third_sent_at IS NOT NULL)
+             FROM newsletter_subscriptions WHERE email = ?1",
+            [email],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()
+    }
+
+    pub fn newsletter_forget(&self, before: &str, at: &str) -> rusqlite::Result<usize> {
+        self.db().execute(
+            "DELETE FROM newsletter_subscriptions WHERE confirmed_at IS NULL AND expires_at < ?1
+             AND (pending_until IS NULL OR pending_until <= ?2)",
+            params![before, at],
+        )
     }
 
     pub fn add_telemetry(&self, from: &TelemetrySource, rows: &[TelemetryRow]) -> rusqlite::Result<()> {

@@ -74,8 +74,9 @@ async fn index(app: &App, mapbox: bool) -> Response {
 pub async fn home(State(app): S, method: Method, headers: HeaderMap) -> Response {
     if let Some(dir) = &app.config.site_dir {
         if let Ok(html) = tokio::fs::read(dir.join("index.html")).await {
+            let html = if app.blog.as_ref().is_some_and(|b| b.available_now()) { show_blog_links(html) } else { html };
             let mut res = page(&app, html, false);
-            web_stats::page_view(&app, &method, &headers, Page::Home, &mut res);
+            web_stats::page_view(&app, &method, &headers, Page::Home, None, &mut res);
             return res;
         }
     }
@@ -130,9 +131,35 @@ pub async fn file(State(app): S, req: Request) -> Response {
     if let Some((p, method, headers)) = site_page {
         // Without it a browser may reuse the page from its cache, and the view is not counted.
         res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-        web_stats::page_view(&app, &method, &headers, p, &mut res);
+        web_stats::page_view(&app, &method, &headers, p, None, &mut res);
     }
     res
+}
+
+/// `/robots.txt` of the site, without its `/blog/` lines while the blog has no release.
+pub async fn robots(State(app): S) -> Response {
+    let Some(dir) = &app.config.site_dir else { return unknown_path() };
+    let Ok(text) = tokio::fs::read_to_string(dir.join("robots.txt")).await else { return unknown_path() };
+    let blog = match &app.blog {
+        Some(b) => b.release().await.is_some(),
+        None => false,
+    };
+    let text: String = text.lines().filter(|l| blog || !l.contains("/blog/")).map(|l| format!("{l}\n")).collect();
+    let mut res = text.into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
+}
+
+/// The site marks its blog links `data-blog hidden`; the homepage shows them while the blog has a release.
+const HIDDEN_BLOG_LINK: &str = "data-blog hidden";
+
+fn show_blog_links(html: Vec<u8>) -> Vec<u8> {
+    match String::from_utf8(html) {
+        Ok(text) => text.replace(HIDDEN_BLOG_LINK, "data-blog").into_bytes(),
+        Err(e) => e.into_bytes(),
+    }
 }
 
 /// The relative path of `path` when every segment is a plain, visible file name.

@@ -9,6 +9,7 @@ import type { Shape } from "./plot.data";
 import { arrow, box, candle, cells, density, hexbin } from "./plot.presets";
 import type { PlotSpec } from "./plot.schema";
 import type { Frame } from "./types";
+import { THEME } from "../../theme";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({ columns, rows, at: "2026-12-12T10:00:00Z", rowCount: rows.length, truncated: false });
 const parse = (raw: unknown) => plot.schema.parse(raw);
@@ -504,6 +505,20 @@ describe("plot update", () => {
     expect(plot.update(null, reading(sparse), sp([{ type: "bar", x: "t", y: "n" }]), 0).x.labels).toHaveLength(4);
   });
 
+  it("writes a cell's value in white on a dark cell and in ink on a light one, without an outline", () => {
+    const k = cells.schema.parse({ x: "hora", y: "dia", value: "v", labels: true });
+    const m = cells.update(null, reading([{ hora: "08", dia: "lun", v: 0 }, { hora: "09", dia: "lun", v: 7 }, { hora: "08", dia: "mar", v: 1 }, { hora: "09", dia: "mar", v: 10 }]), k, 0);
+    const drawn: [string, string][] = [];
+    let outlines = 0;
+    const ctx = fakeCtx();
+    const c = ctx as unknown as { fillText: (t: string) => void; strokeText: () => void; fillStyle: string };
+    c.fillText = (t) => void drawn.push([t, c.fillStyle]);
+    c.strokeText = () => void outlines++;
+    cells.draw(ctx, m, k, frame);
+    expect(drawn.filter(([t]) => t === "7" || t === "1")).toEqual([["7", THEME.card], ["1", THEME.ink]]);
+    expect(outlines).toBe(0);
+  });
+
   it("draws one cell per pair of categories, coloured by its value", () => {
     const rows = [
       { dia: "lun", hora: "08", v: 2 },
@@ -529,7 +544,12 @@ describe("plot update", () => {
 
     const signed = plot.update(null, reading([{ a: "x", b: "y", v: -5 }, { a: "x", b: "z", v: 10 }]), sp([{ type: "cell", x: "a", y: "b", value: "v" }]), 0);
     expect((signed.layers[0] as Poly[]).map((c) => c.cell!.tone)).toEqual(["down", "up"]);
-    expect(signed.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true });
+    expect(signed.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true, reversed: false });
+    const flipped = plot.update(null, reading([{ a: "x", b: "y", v: -5 }, { a: "x", b: "z", v: 10 }]), sp([{ type: "cell", x: "a", y: "b", value: "v", palette: "diverging_reversed" }]), 0);
+    expect((flipped.layers[0] as Poly[]).map((c) => c.cell!.tone)).toEqual(["up", "down"]);
+    expect(flipped.ramp).toMatchObject({ lo: -10, hi: 10, diverging: true, reversed: true });
+    const blank = plot.update(null, reading([{ a: "x", b: "y", v: -5 }, { a: "x", b: "z", v: null }]), sp([{ type: "cell", x: "a", y: "b", value: "v", label: true }]), 0);
+    expect(blank.layers[0].map((s) => s.kind)).toEqual(["poly", "text"]);
 
     const many = Array.from({ length: 150 }, (_, i) => ({ anio: `${1880 + i}-01-01`, fila: "global", v: i }));
     const stripes = plot.update(null, reading(many), sp([{ type: "cell", x: "anio", y: "fila", value: "v" }]), 0);

@@ -1,4 +1,5 @@
-//! Files a source reads: CSV, TSV, JSON and Parquet are read by the engine;
+//! Files a source reads: CSV, TSV, JSON and Parquet are read by the engine; a `.txt`
+//! file is read as a CSV with the delimiter the engine detects (tab, `;`, `,` or `|`).
 //! Excel workbooks (`.xlsx`, `.xls`, `.xlsb`, `.ods`) are read with calamine into
 //! typed NDJSON that the engine then reads.
 
@@ -28,12 +29,12 @@ pub fn extension(path: &Path) -> String {
 
 pub fn format_of(path: &Path) -> Result<Format> {
     match extension(path).as_str() {
-        "csv" => Ok(Format::Csv),
+        "csv" | "txt" => Ok(Format::Csv),
         "tsv" | "tab" => Ok(Format::Tsv),
         "json" | "ndjson" | "jsonl" => Ok(Format::Json),
         "parquet" => Ok(Format::Parquet),
         "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" => Ok(Format::Excel),
-        other => Err(Error::new("unsupported_format", format!("File {} has extension \"{other}\"; load CSV, TSV, JSON, Parquet or Excel files", file_name(path)))),
+        other => Err(Error::new("unsupported_format", format!("File {} has extension \"{other}\"; load CSV, TSV, TXT, JSON, Parquet or Excel files", file_name(path)))),
     }
 }
 
@@ -380,6 +381,15 @@ pub fn rows_to_ndjson(rows: &[Vec<Value>], columns: &[(String, ColumnType)], tar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_files_read_as_csv_and_other_extensions_are_refused() {
+        assert_eq!(format_of(Path::new("FBL5N.txt")).unwrap(), Format::Csv);
+        assert_eq!(format_of(Path::new("MB51.TXT")).unwrap(), Format::Csv);
+        let e = format_of(Path::new("lista.dat")).unwrap_err();
+        assert_eq!(e.code, "unsupported_format");
+        assert!(e.message.contains("TXT"), "{}", e.message);
+    }
 
     #[test]
     fn names_are_unique_and_never_empty() {

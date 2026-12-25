@@ -1,14 +1,14 @@
-name: Publish desktop update
+name: Publish release
 
-# Runs when the owner publishes a draft desktop release. Until vars.TRAMA_UPDATES_TARGET is set
-# it does nothing, and installed apps keep the version they have.
+# Runs when the owner publishes a draft release: publishes the app update, then deploys the server
+# image of the same tag. Until vars.TRAMA_UPDATES_TARGET is set it does nothing.
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish again, e.g. desktop-v0.2.0"
+        description: "Release tag to publish again, e.g. v0.2.3"
         required: true
         type: string
 
@@ -17,12 +17,20 @@ permissions:
 
 jobs:
   publish:
-    if: vars.TRAMA_UPDATES_TARGET != '' && startsWith(github.event.release.tag_name || inputs.tag, 'desktop-v')
+    if: vars.TRAMA_UPDATES_TARGET != '' && (startsWith(github.event.release.tag_name || inputs.tag, 'v') || startsWith(github.event.release.tag_name || inputs.tag, 'desktop-v'))
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       TARGET: ${{ vars.TRAMA_UPDATES_TARGET }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Version of the tag
+        id: version
+        run: |
+          version="${TAG#desktop-}"
+          echo "version=${version#v}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         if: startsWith(vars.TRAMA_UPDATES_TARGET, 'server:')
 
@@ -48,17 +56,19 @@ jobs:
         if: startsWith(vars.TRAMA_UPDATES_TARGET, 'github:')
         env:
           GH_TOKEN: ${{ secrets.TRAMA_UPDATES_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           repo="${TARGET#github:}"
           gh release view "$TAG" -R "$repo" >/dev/null 2>&1 \
-            || gh release create "$TAG" -R "$repo" --title "Trama ${TAG#desktop-v}" --notes "Trama ${TAG#desktop-v} para macOS, Windows y Linux." --latest
+            || gh release create "$TAG" -R "$repo" --title "Trama $VERSION" --notes "Trama $VERSION para macOS, Windows y Linux." --latest
           gh release upload "$TAG" -R "$repo" updates/* --clobber
 
       - name: Publish to a Trama sharing server
         if: startsWith(vars.TRAMA_UPDATES_TARGET, 'server:')
         env:
           TRAMA_RELEASE_TOKEN: ${{ secrets.TRAMA_RELEASE_TOKEN }}
-        run: node scripts/publish-server.mjs --server "${TARGET#server:}" --version "${TAG#desktop-v}" --dir updates
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/publish-server.mjs --server "${TARGET#server:}" --version "$VERSION" --dir updates
 
       - name: Refuse an unknown target
         if: ${{ !startsWith(vars.TRAMA_UPDATES_TARGET, 'github:') && !startsWith(vars.TRAMA_UPDATES_TARGET, 'server:') }}
@@ -68,7 +78,7 @@ jobs:
 
   milestone:
     name: Close the released milestone
-    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'desktop-v') && !github.event.release.prerelease
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -79,7 +89,7 @@ jobs:
       - name: Close TRAMA-X.Y.Z
         run: |
           set -euo pipefail
-          released="TRAMA-${TAG#desktop-v}"
+          released="TRAMA-${TAG#v}"
           repo="repos/$GITHUB_REPOSITORY"
           ms="$(gh api --paginate --slurp "$repo/milestones?state=all&per_page=100" \
             | jq -c --arg t "$released" '[add // [] | .[] | select(.title == $t)] | first // empty')"
@@ -97,3 +107,74 @@ jobs:
           else
             echo "Milestone $released is already closed"
           fi
+
+  server:
+    name: Deploy the server
+    needs: publish
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+      ENVIRONMENT: ${{ vars.TRAMA_SERVER_ENVIRONMENT }}
+      IMAGE: ghcr.io/microboxlabs/trama-server
+      DEPLOY_REPO: microboxlabs/miot-deployments
+    steps:
+      - name: Check the deploy settings
+        env:
+          APP_ID: ${{ secrets.DEPLOY_APP_ID }}
+          APP_KEY: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
+        run: |
+          missing=()
+          [[ -n "$ENVIRONMENT" ]] || missing+=("variable TRAMA_SERVER_ENVIRONMENT")
+          [[ -n "$APP_ID" ]] || missing+=("secret DEPLOY_APP_ID")
+          [[ -n "$APP_KEY" ]] || missing+=("secret DEPLOY_APP_PRIVATE_KEY")
+          if (( ${#missing[@]} )); then
+            echo "::error::The server of $VERSION was not deployed. Missing: ${missing[*]}. See RELEASING.md, section Server."
+            exit 1
+          fi
+
+      - name: Wait for the server image
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin >/dev/null
+          for _ in $(seq 1 60); do
+            if docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then exit 0; fi
+            sleep 30
+          done
+          echo "::error::$IMAGE:$VERSION does not exist after 30 minutes. Check the Server Image run of the tag."
+          exit 1
+
+      - name: Token for the deployment repository
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.DEPLOY_APP_ID }}
+          private-key: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
+          owner: microboxlabs
+          repositories: miot-deployments
+
+      - name: Deploy and wait
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run deploy-trama.yml -R "$DEPLOY_REPO" --ref trunk \
+            -f target_environment="$ENVIRONMENT" -f image_tag="$VERSION" -f dry_run=false
+          title="Deploy Trama $VERSION to $ENVIRONMENT"
+          for _ in $(seq 1 30); do
+            run="$(gh run list -R "$DEPLOY_REPO" -w deploy-trama.yml -e workflow_dispatch -L 20 \
+              --json databaseId,displayTitle,createdAt \
+              --jq "[.[] | select(.displayTitle == \"$title\" and .createdAt >= \"$since\")][0].databaseId // empty")"
+            [[ -n "$run" ]] && break
+            sleep 5
+          done
+          [[ -n "${run:-}" ]] || { echo "::error::The deploy run did not start"; exit 1; }
+          echo "Deploy: https://github.com/$DEPLOY_REPO/actions/runs/$run"
+          gh run watch "$run" -R "$DEPLOY_REPO" --interval 20 --exit-status

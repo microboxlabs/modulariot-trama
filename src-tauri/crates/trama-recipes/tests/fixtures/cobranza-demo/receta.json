@@ -1,0 +1,138 @@
+{
+  "format": 1,
+  "id": "cobranza-demo",
+  "version": "1.0.0",
+  "title": "Pedidos, facturas y metas por región",
+  "summary": "Cruza los pedidos del ERP con las cuentas del CRM, las facturas de contabilidad y las metas por región.",
+  "questions": [
+    "¿Qué pedidos no tienen factura?",
+    "¿Cuánto vende cada región contra su meta?"
+  ],
+  "systems": [
+    { "role": "erp", "type": "SAP_ODATA", "label": "ERP de pedidos", "requires": ["API_SALES_ORDER_SRV/A_SalesOrder"] },
+    { "role": "crm", "type": "SALESFORCE", "label": "CRM de cuentas", "requires": ["Account"] },
+    { "role": "contabilidad", "type": "ODOO", "label": "Contabilidad", "requires": ["account.move"], "notes": "Solo facturas de cliente." },
+    { "role": "metas", "type": "FILE", "label": "Planilla de metas", "requires": ["Columnas region y meta"] }
+  ],
+  "parameters": [
+    { "name": "desde", "type": "date", "title": "Pedidos desde", "default": "2026-01-01" },
+    { "name": "minimo", "type": "number", "title": "Monto mínimo", "default": 0, "help": "Deja fuera los pedidos de monto menor." },
+    { "name": "excluir", "type": "text", "title": "Región que se deja fuera", "default": "Sin región" }
+  ],
+  "sources": [
+    {
+      "name": "pedidos_sap",
+      "title": "Pedidos del ERP",
+      "system": "erp",
+      "statement": "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,SoldToParty,TotalNetAmount,CreationDate&$filter=CreationDate ge datetime'{{desde}}T00:00:00'",
+      "expects": [
+        { "name": "SalesOrder", "type": "text" },
+        { "name": "SoldToParty", "type": "text" },
+        { "name": "TotalNetAmount", "type": "number" },
+        { "name": "CreationDate", "type": "date" }
+      ]
+    },
+    {
+      "name": "cuentas_crm",
+      "title": "Cuentas del CRM",
+      "system": "crm",
+      "statement": "SELECT Id, Name, AccountNumber, Region__c FROM Account WHERE Region__c != '{{excluir}}'",
+      "expects": [
+        { "name": "Id", "type": "text" },
+        { "name": "Name", "type": "text" },
+        { "name": "AccountNumber", "type": "text" },
+        { "name": "Region__c", "type": "text" }
+      ]
+    },
+    {
+      "name": "facturas_odoo",
+      "title": "Facturas de cliente",
+      "system": "contabilidad",
+      "statement": "{\"model\": \"account.move\", \"fields\": [\"name\", \"invoice_origin\", \"amount_total\", \"payment_state\"], \"domain\": [[\"move_type\", \"=\", \"out_invoice\"], [\"invoice_date\", \">=\", \"{{desde}}\"]]}",
+      "expects": [
+        { "name": "name", "type": "text" },
+        { "name": "invoice_origin", "type": "text" },
+        { "name": "amount_total", "type": "number" },
+        { "name": "payment_state", "type": "text" }
+      ]
+    },
+    {
+      "name": "metas_region",
+      "title": "Metas por región",
+      "system": "metas",
+      "expects": [
+        { "name": "region", "type": "text" },
+        { "name": "meta", "type": "number" }
+      ],
+      "example": { "rows": [["Norte", 5000], ["Sur", 3000]] }
+    }
+  ],
+  "steps": [
+    {
+      "name": "pedidos_limpios",
+      "title": "Pedidos con monto y fecha",
+      "technique": "clean",
+      "says": "Da nombre a las columnas y deja fuera los pedidos bajo el monto mínimo.",
+      "inputs": ["pedidos_sap"],
+      "code": "pasos/pedidos_limpios.sql",
+      "key": ["SalesOrder"],
+      "checks": [{ "type": "complete", "columns": ["pedido"] }]
+    },
+    {
+      "name": "pedidos_cruzados",
+      "title": "Pedido, cuenta y factura",
+      "technique": "join",
+      "says": "Une cada pedido con su cuenta del CRM y su factura.",
+      "inputs": ["pedidos_limpios", "cuentas_crm", "facturas_odoo"],
+      "code": "pasos/pedidos_cruzados.sql",
+      "main": "pedidos_limpios",
+      "key": ["pedido"]
+    },
+    {
+      "name": "ventas_region",
+      "title": "Ventas por región",
+      "technique": "group",
+      "says": "Suma los pedidos por región y agrega la meta.",
+      "inputs": ["pedidos_cruzados", "metas_region"],
+      "code": "pasos/ventas_region.sql"
+    }
+  ],
+  "tables": [
+    {
+      "name": "cob_pedidos",
+      "title": "Pedidos con factura",
+      "input": "pedidos_cruzados",
+      "description": "Un pedido por fila, con su cuenta y su factura cuando la tiene.",
+      "columns": { "pedido": "Número de pedido del ERP", "factura": "Número de factura; vacío si no tiene" },
+      "checks": [{ "type": "unique", "columns": ["pedido"] }]
+    },
+    {
+      "name": "cob_ventas_region",
+      "title": "Ventas por región",
+      "input": "ventas_region",
+      "description": "Monto de pedidos y meta de cada región."
+    }
+  ],
+  "boards": ["pizarras/1-resumen.json"],
+  "controls": [
+    {
+      "id": "pedido-sin-factura",
+      "title": "Pedidos sin factura",
+      "says": "Pedidos del ERP que no tienen factura en contabilidad.",
+      "severity": "critico",
+      "sql": "select pedido, cliente, monto from cob_pedidos where factura is null",
+      "key": ["pedido"],
+      "message": "El pedido {pedido} de {cliente} no tiene factura ({monto}).",
+      "labels": { "pedido": "Pedido", "cliente": "Cliente", "monto": "Monto neto" }
+    },
+    {
+      "id": "region-bajo-meta",
+      "title": "Regiones bajo la meta",
+      "says": "Regiones cuyo monto de pedidos no alcanza la meta.",
+      "severity": "aviso",
+      "sql": "select region, monto, meta from cob_ventas_region where monto < meta",
+      "key": ["region"],
+      "message": "La región {region} lleva {monto} de una meta de {meta}."
+    }
+  ]
+}

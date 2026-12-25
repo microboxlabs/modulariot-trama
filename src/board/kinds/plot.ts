@@ -1,3 +1,4 @@
+import { interpolateRgb } from "d3-interpolate";
 import { scaleLinear, type ScaleLinear } from "d3-scale";
 import { THEME } from "../../theme";
 import { AXES, axesOptions, axisTitles, bandAxis, linearAxis, logAxis, namesRoom, plotBox, slantBox, timeAxis, titleRoom, SCALES, scalesOptions, type Box, type Side } from "./axes";
@@ -257,18 +258,51 @@ function drawRect(ctx: CanvasRenderingContext2D, color: string, sh: Extract<Shap
   if (sh.label && detail(f) !== "far") rectLabel(ctx, sh, r);
 }
 
+/** Relative luminance of a CSS colour. */
+function luminance(css: string): number {
+  const [r, g, b] = interpolateRgb(css, css)(0)
+    .match(/[\d.]+/g)!
+    .map((v) => {
+      const c = Number(v) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const inks = new Map<string, string>();
+
+/** The card colour or ink, whichever contrasts more with `color` laid at `alpha` over the card. */
+function inkOn(color: string, alpha: number): string {
+  const id = `${THEME.card}|${color}|${alpha.toFixed(2)}`;
+  let ink = inks.get(id);
+  if (!ink) {
+    const under = luminance(interpolateRgb(THEME.card, color)(alpha));
+    const ratio = (l: number) => (Math.max(l, under) + 0.05) / (Math.min(l, under) + 0.05);
+    ink = ratio(luminance(THEME.card)) > ratio(luminance(THEME.ink)) ? THEME.card : THEME.ink;
+    if (inks.size > 512) inks.clear();
+    inks.set(id, ink);
+  }
+  return ink;
+}
+
+function drawText(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Extract<Shape, { kind: "text" }>, g: Geometry) {
+  ctx.font = font(10.5, 550);
+  ctx.textAlign = "center";
+  ctx.textBaseline = sh.dot === null ? "middle" : "bottom";
+  const lift = sh.dot === null ? 0 : g.radius(sh.dot) + 3;
+  if (sh.on) {
+    ctx.fillStyle = inkOn(sh.on.tone ? sideColor(SIDE[sh.on.tone]) : colorOf(m, null), sh.on.fill);
+    ctx.fillText(sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
+  } else {
+    ctx.fillStyle = THEME.muted;
+    haloText(ctx, sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
+  }
+  ctx.textAlign = "left";
+}
+
 function drawBasic(ctx: CanvasRenderingContext2D, m: PlotModel, sh: Exclude<Shape, BoxShape | Arrow | Poly>, g: Geometry, f: Frame) {
   if (sh.kind === "rule") return drawRule(ctx, sh, g, f);
-  if (sh.kind === "text") {
-    ctx.font = font(10.5, 550);
-    ctx.fillStyle = THEME.muted;
-    ctx.textAlign = "center";
-    ctx.textBaseline = sh.dot === null ? "middle" : "bottom";
-    const lift = sh.dot === null ? 0 : g.radius(sh.dot) + 3;
-    haloText(ctx, sh.text, g.sx(sh.x), g.sy(sh.y) - lift);
-    ctx.textAlign = "left";
-    return;
-  }
+  if (sh.kind === "text") return drawText(ctx, m, sh, g);
   const color = colorOf(m, sh.color);
   ctx.strokeStyle = color;
   ctx.lineJoin = "round";
@@ -419,8 +453,9 @@ function drawRamp(ctx: CanvasRenderingContext2D, ramp: Ramp, f: Frame, top: numb
   const x1 = f.body.x + f.body.w - right - 12 - ctx.measureText(hi).width - 6;
   const x0 = x1 - 72;
   const strip = ctx.createLinearGradient(x0, 0, x1, 0);
+  const [below, above] = ramp.reversed ? (["hi", "lo"] as const) : (["lo", "hi"] as const);
   const stops: [number, string][] = ramp.diverging
-    ? [[0, withAlpha(sideColor("lo"), 0.94)], [0.5, withAlpha(sideColor("lo"), 0.06)], [0.5, withAlpha(sideColor("hi"), 0.06)], [1, withAlpha(sideColor("hi"), 0.94)]]
+    ? [[0, withAlpha(sideColor(below), 0.94)], [0.5, withAlpha(sideColor(below), 0.06)], [0.5, withAlpha(sideColor(above), 0.06)], [1, withAlpha(sideColor(above), 0.94)]]
     : [[0, withAlpha(THEME.brandInk, 0.06)], [1, withAlpha(THEME.brandInk, 0.94)]];
   for (const [at, color] of stops) strip.addColorStop(at, color);
   ctx.fillStyle = strip;

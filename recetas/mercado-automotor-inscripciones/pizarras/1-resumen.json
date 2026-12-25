@@ -1,0 +1,33 @@
+{
+  "title": "Resumen · Inscripciones",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Mercado automotor: inscripciones\n\nInscripciones de vehículos nuevos del archivo del proveedor. Marcas propias: {{marcas_propias}}. Se comparan los últimos {{meses_ventana}} meses del archivo con los mismos meses del año anterior. Una celda es una región en un segmento."},
+    {"op": "add_query", "ref": "q-participacion", "connectionId": "proyecto", "kind": "SQL", "statement": "select mes as \"Mes\", round(100.0 * coalesce(sum(inscripciones) filter (where es_propia), 0) / sum(inscripciones), 1) as \"Participación (%)\" from ins_inscripciones group by mes order by mes", "title": "Participación propia por mes"},
+    {"op": "add_node", "ref": "nq-participacion", "kind": "query", "x": 0, "y": 150, "queryId": "q-participacion"},
+    {"op": "add_node", "ref": "participacion", "kind": "live", "x": 0, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "Participación (%)", "time": "Mes", "label": "Participación de las marcas propias en el país, último mes", "unit": "%", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-participacion", "to": "participacion"},
+    {"op": "add_query", "ref": "q-cambio", "connectionId": "proyecto", "kind": "SQL", "statement": "select round(100.0 * sum(propias) / sum(mercado) - 100.0 * sum(propias_anterior) / sum(mercado_anterior), 1) as \"Cambio (puntos)\" from ins_celdas", "title": "Cambio de participación propia"},
+    {"op": "add_node", "ref": "nq-cambio", "kind": "query", "x": 320, "y": 150, "queryId": "q-cambio"},
+    {"op": "add_node", "ref": "cambio", "kind": "live", "x": 320, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "Cambio (puntos)", "label": "Cambio de participación propia, últimos {{meses_ventana}} meses vs. año anterior", "unit": "puntos", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-cambio", "to": "cambio"},
+    {"op": "add_query", "ref": "q-caidas", "connectionId": "proyecto", "kind": "SQL", "statement": "select count(*) as \"Celdas\" from ins_celdas where cae", "title": "Celdas donde cae la participación propia"},
+    {"op": "add_node", "ref": "nq-caidas", "kind": "query", "x": 640, "y": 150, "queryId": "q-caidas"},
+    {"op": "add_node", "ref": "caidas", "kind": "live", "x": 640, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "Celdas", "label": "Celdas con caída mayor a {{umbral_puntos}} puntos, últimos {{meses_ventana}} meses", "decimals": 0, "better": "lower"}}},
+    {"op": "add_edge", "from": "nq-caidas", "to": "caidas"},
+    {"op": "add_query", "ref": "q-crecimiento", "connectionId": "proyecto", "kind": "SQL", "statement": "select round(100.0 * (sum(acumulado) - sum(acumulado_anterior)) / sum(acumulado_anterior), 1) as \"Variación (%)\" from ins_celdas", "title": "Variación del mercado en el año"},
+    {"op": "add_node", "ref": "nq-crecimiento", "kind": "query", "x": 960, "y": 150, "queryId": "q-crecimiento"},
+    {"op": "add_node", "ref": "crecimiento", "kind": "live", "x": 960, "y": 230, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "Variación (%)", "label": "Variación del mercado en el año, vs. mismos meses del año anterior", "unit": "%", "decimals": 1}}},
+    {"op": "add_edge", "from": "nq-crecimiento", "to": "crecimiento"},
+    {"op": "add_query", "ref": "q-mapa", "connectionId": "proyecto", "kind": "SQL", "statement": "select segmento as \"Segmento\", region as \"Región\", case when mercado >= {{mercado_minimo}} then cambio_puntos end as \"Cambio (puntos)\" from ins_celdas order by sum(mercado) over (partition by region) desc, sum(mercado) over (partition by segmento) desc", "title": "Cambio de participación propia por región y segmento"},
+    {"op": "add_node", "ref": "nq-mapa", "kind": "query", "x": 0, "y": 450, "queryId": "q-mapa"},
+    {"op": "add_node", "ref": "mapa", "kind": "live", "x": 0, "y": 530, "w": 800, "h": 560, "view": {"kind": "cells", "spec": {"x": "Segmento", "y": "Región", "value": "Cambio (puntos)", "palette": "diverging_reversed", "labels": true, "sort": "data", "label": "Cambio de participación propia, últimos {{meses_ventana}} meses vs. año anterior (puntos)"}}},
+    {"op": "add_edge", "from": "nq-mapa", "to": "mapa"},
+    {"op": "add_node", "ref": "blancos", "kind": "note", "x": 840, "y": 450, "w": 400, "h": 100, "text": "Las celdas en blanco tienen menos de {{mercado_minimo}} inscripciones en los últimos {{meses_ventana}} meses. Los controles no las evalúan."},
+    {"op": "add_node", "ref": "donde", "kind": "note", "x": 840, "y": 590, "w": 400, "h": 250, "text": "### Dónde mirar\n\n- **Participación**: dónde cae la participación propia y qué marca la toma.\n- **Segmentos**: qué segmentos crecen en cada región.\n- **Versiones**: cómo cambia la mezcla de versiones de los modelos propios.\n- **Controles**: hallazgos abiertos de cada control."},
+    {"op": "add_node", "ref": "conciliar", "kind": "note", "x": 0, "y": 1130, "w": 1240, "h": 110, "text": "### Totales para conciliar con el sistema\n\nFilas e inscripciones leídas del archivo, por mes. Compárelas con el total mensual del informe del proveedor. Una diferencia indica un archivo incompleto o filas repetidas."},
+    {"op": "add_query", "ref": "q-totales", "connectionId": "proyecto", "kind": "SQL", "statement": "select mes as \"Mes\", inscripciones as \"Inscripciones\", filas as \"Filas\", regiones as \"Regiones\", marcas as \"Marcas\", modelos as \"Modelos\" from ins_totales order by mes desc", "title": "Totales para conciliar con el sistema"},
+    {"op": "add_node", "ref": "nq-totales", "kind": "query", "x": 0, "y": 1280, "queryId": "q-totales"},
+    {"op": "add_node", "ref": "totales", "kind": "live", "x": 0, "y": 1360, "w": 1240, "h": 420, "view": {"kind": "table", "spec": {"key": "Mes", "value": "Inscripciones", "columns": ["Mes", "Inscripciones", "Filas", "Regiones", "Marcas", "Modelos"], "sort": "Mes", "desc": true, "decimals": 0, "label": "Filas e inscripciones leídas del archivo por mes"}}},
+    {"op": "add_edge", "from": "nq-totales", "to": "totales"}
+  ]
+}

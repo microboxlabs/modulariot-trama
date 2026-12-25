@@ -5,7 +5,10 @@ pub mod apps;
 mod attachments;
 mod board_assets;
 mod dashboard;
+#[cfg(debug_assertions)]
+pub mod demo;
 pub mod dictation;
+mod islands;
 mod live;
 mod menu;
 mod platform_http;
@@ -14,6 +17,7 @@ mod prep;
 mod prefs;
 mod project_bundle;
 mod projects;
+mod recipes;
 pub mod sessions;
 mod secrets;
 mod sharing;
@@ -147,6 +151,8 @@ pub fn run() {
             dashboard::mapbox_public_token,
             dashboard::platform_session_set,
             sharing::share_publish,
+            islands::island_seal_connection,
+            islands::island_seal_board_server,
             live::live_watch,
             live::live_refresh,
             live::live_read,
@@ -163,7 +169,11 @@ pub fn run() {
             prep::prep_approve,
             prep::prep_usage,
             prep::capability_status,
-            prep::capability_install
+            prep::capability_install,
+            recipes::recipes_catalog,
+            recipes::recipe_expand,
+            recipes::recipes_installed_read,
+            recipes::recipes_installed_write
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app");

@@ -1,0 +1,86 @@
+{
+  "tables": {
+    "anac_participacion": { "rows": 68 },
+    "anac_modelos": { "rows": 7 }
+  },
+  "values": [
+    {
+      "title": "Unidades del mercado en noviembre de 2026",
+      "sql": "select sum(unidades) from anac_participacion where segmento = 'Total' and mes = date '2026-11-01'",
+      "expected": 2100
+    },
+    {
+      "title": "Unidades del año 2026 (agosto a noviembre)",
+      "sql": "select sum(unidades) from anac_participacion where segmento = 'Total' and year(mes) = 2026",
+      "expected": 8000
+    },
+    {
+      "title": "Participación de ARVENA en SUV, noviembre: 250 de 1000",
+      "sql": "select participacion from anac_participacion where segmento = 'SUV' and marca = 'ARVENA' and mes = date '2026-11-01'",
+      "expected": 25.0,
+      "tolerance": 0.0001
+    },
+    {
+      "title": "Cambio de ARVENA en SUV frente a octubre: 25 - 30",
+      "sql": "select cambio_mes from anac_participacion where segmento = 'SUV' and marca = 'ARVENA' and mes = date '2026-11-01'",
+      "expected": -5.0,
+      "tolerance": 0.0001
+    },
+    {
+      "title": "Promedio de 3 meses de BOLTERA en SUV: (40 + 40 + 42) / 3",
+      "sql": "select promedio_3m from anac_participacion where segmento = 'SUV' and marca = 'BOLTERA' and mes = date '2026-11-01'",
+      "expected": 40.6667,
+      "tolerance": 0.0001
+    },
+    {
+      "title": "Cambio de BOLTERA en SUV frente a su promedio de 3 meses, con ambos redondeados a 1 decimal: 45,0 - 40,7",
+      "sql": "select cambio_3m from anac_participacion where segmento = 'SUV' and marca = 'BOLTERA' and mes = date '2026-11-01'",
+      "expected": 4.3,
+      "tolerance": 0.0001
+    },
+    {
+      "title": "CALIXTA en Pasajeros en septiembre, mes sin fila en el archivo: 0 %",
+      "sql": "select participacion from anac_participacion where segmento = 'Pasajeros' and marca = 'CALIXTA' and mes = date '2026-09-01'",
+      "expected": 0.0,
+      "tolerance": 0.0001
+    },
+    {
+      "title": "Cambio de CALIXTA en Pasajeros frente a su promedio de 3 meses: 25 - (30 + 0 + 30) / 3",
+      "sql": "select cambio_3m from anac_participacion where segmento = 'Pasajeros' and marca = 'CALIXTA' and mes = date '2026-11-01'",
+      "expected": 5.0,
+      "tolerance": 0.0001
+    },
+    {
+      "title": "Participación de BOLTERA en el mercado total, noviembre: 740 de 2100",
+      "sql": "select participacion from anac_participacion where segmento = 'Total' and marca = 'BOLTERA' and mes = date '2026-11-01'",
+      "expected": 35.2381,
+      "tolerance": 0.0001
+    },
+    {
+      "title": "Promedio de 3 meses vacío antes de noviembre (faltan meses anteriores)",
+      "sql": "select count(*) from anac_participacion where mes < date '2026-11-01' and promedio_3m is not null",
+      "expected": 0
+    },
+    {
+      "title": "Las participaciones de cada segmento y mes suman 100 %",
+      "sql": "select max(abs(s - 100)) from (select sum(participacion) as s from anac_participacion group by mes, segmento)",
+      "expected": 0,
+      "tolerance": 0.000001
+    },
+    {
+      "title": "Sin marcas propias con el parámetro vacío",
+      "sql": "select count(*) from anac_participacion where es_propia",
+      "expected": 0
+    },
+    {
+      "title": "Competidores que ganan 2 puntos o más con 200 unidades o más en noviembre: BOLTERA SUV y DORAVI Camionetas",
+      "sql": "select count(*) from anac_participacion where not es_propia and marca <> 'OTROS' and segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and cambio_3m >= 2 and unidades >= 200",
+      "expected": 2
+    },
+    {
+      "title": "Modelo más vendido de SUV en noviembre",
+      "sql": "select modelo from anac_modelos where segmento = 'SUV' and mes = date '2026-11-01' and puesto = 1",
+      "expected": "PEUMO"
+    }
+  ]
+}

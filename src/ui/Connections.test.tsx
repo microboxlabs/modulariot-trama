@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Connection } from "../dashboard/server";
-import { Connections, type ConnectionTarget } from "./Connections";
+import { Connections, type ConnectionTarget, type NewConnectionTarget } from "./Connections";
 
 const sales = {
   id: "c1",
@@ -39,7 +39,7 @@ afterEach(() => {
   host.remove();
 });
 
-async function open(target: ConnectionTarget) {
+async function open(target: ConnectionTarget | NewConnectionTarget) {
   await act(async () => root.render(<Connections target={target} />));
   await act(async () => {});
 }
@@ -59,5 +59,12 @@ describe("Connections opened by connection_open", () => {
     await open({ id: "c1", focus: "details", seq: 1 });
     expect(host.querySelector(".detail")?.getAttribute("aria-label")).toBe("Ventas");
     expect(host.querySelector("form.conn-editor")).toBeNull();
+  });
+});
+
+describe("Connections opened on a new connection", () => {
+  it("shows the form for a new connection of the type", async () => {
+    await open({ type: "MYSQL", seq: 1 });
+    expect(host.querySelector("form.conn-editor")?.getAttribute("aria-label")).toBe("Nueva conexión MySQL");
   });
 });

@@ -2,22 +2,28 @@ import { bisector, extent, group } from "d3-array";
 import { scaleLinear, scaleTime, type ScaleTime } from "d3-scale";
 import { line } from "d3-shape";
 import { z } from "zod";
-import { cellText, datesOnly, decimalsOf, formatCompact, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
+import { cellText, datesOnly, decimalsOf, formatNumber, formatTime, toNumber, toTime, type Reading } from "../../live/data";
 import { clamp, easeOutCubic } from "../motion";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, type NumberScale, type TitleRoom } from "./axes";
-import { fit, font, message, sampleRows, seriesColor, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
+import { AXES, axesOptions, axesShape, axisTitles, declaredY, numberAxis, numberDomain, numberScale, plotBox as boxIn, scaleOptions, scalesShape, tickAt, titleRoom, valueRoom, type NumberScale, type TitleRoom } from "./axes";
+import { KeyColors } from "./color";
+import { fit, font, legend, message, sampleRows, sparkline, tooltip, type TipLine, missingMessage } from "./draw";
 import { FLOW_MAX_S, Glide } from "./marks";
-import { dateOnly } from "./format";
+import { dateOnly, dayMonthShort, monthShort, withUnit } from "./format";
 import type { Frame, LiveKind } from "./types";
 
 const hourMinute = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const withSeconds = new Intl.DateTimeFormat("es", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-const dayMonth = new Intl.DateTimeFormat("es", { day: "numeric", month: "short" });
+const LONG_SPAN_MS = 200 * 86_400_000;
 
-/** Axis label: the date at midnight, seconds only when the tick has them. */
-function tickLabel(d: Date): string {
-  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) return dayMonth.format(d);
+/** Axis label: the date at midnight, seconds only when the tick has them. Over long spans, month starts
+ *  read as the month, January and the first tick also give the year. */
+export function tickLabel(d: Date, spanMs = 0, first = false): string {
+  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) {
+    if (spanMs < LONG_SPAN_MS || d.getDate() !== 1) return dayMonthShort(d);
+    if (d.getMonth() === 0) return String(d.getFullYear());
+    return first ? `${monthShort(d)} ${d.getFullYear()}` : monthShort(d);
+  }
   return d.getSeconds() ? withSeconds.format(d) : hourMinute.format(d);
 }
 
@@ -52,7 +58,9 @@ interface Series {
 }
 
 export interface TimeSeriesModel {
+  /** In the order each series first appears in the reading. */
   series: Series[];
+  colors: KeyColors;
   x: Glide;
   y: Glide;
   decimals: number;
@@ -140,14 +148,16 @@ function seriesOf(r: Reading, s: TimeSeriesSpec, live: TimeSeriesModel | null, n
     const steps = points.slice(1).map((p, i) => p.t - points[i].t);
     series.push({ key, points, gap: 3 * median(steps) });
   }
-  series.sort((a, b) => a.key.localeCompare(b.key, "es"));
   return { series, own };
 }
+
+/** Brand ink for a single series; otherwise the colour the series keeps across readings. */
+const colorOf = (m: TimeSeriesModel, key: string) => (m.series.length <= 1 ? THEME.brandInk : m.colors.color(key));
 
 function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now: number): TimeSeriesModel {
   const missing = [s.time, s.value, s.series].find((c) => c && !r.columns.includes(c));
   if (missing) {
-    return { series: [], x: new Glide(0, 1), y: new Glide(0, 1), decimals: 0, dates: false, missing, rows: r.rows.length, readAt: now, enteredAt: -Infinity };
+    return { series: [], colors: new KeyColors(), x: new Glide(0, 1), y: new Glide(0, 1), decimals: 0, dates: false, missing, rows: r.rows.length, readAt: now, enteredAt: -Infinity };
   }
   const live = prev && !prev.missing ? prev : null;
   let decimals = 0;
@@ -169,7 +179,9 @@ function update(prev: TimeSeriesModel | null, r: Reading, s: TimeSeriesSpec, now
   x.to(tlo, thi, snap, advanced ? Math.min(since ?? 0, FLOW_MAX_S) : 0);
   y.to(ylo, yhi, snap);
   const entered = Number.isFinite(now) && own.some((p) => p.born === now);
-  return { series, x, y, decimals, dates: datesOnly(r.rows, s.time), missing: null, rows: r.rows.length, readAt: now, enteredAt: entered ? now : (live?.enteredAt ?? -Infinity) };
+  const colors = live?.colors ?? new KeyColors();
+  colors.keep(series.map((sr) => sr.key));
+  return { series, colors, x, y, decimals, dates: datesOnly(r.rows, s.time), missing: null, rows: r.rows.length, readAt: now, enteredAt: entered ? now : (live?.enteredAt ?? -Infinity) };
 }
 
 const shown = (p: Point, f: Frame) => {
@@ -205,7 +217,7 @@ function visible(points: Point[], lo: number, hi: number, columns: number): Poin
 /** "key" plus `sep`, or nothing for the unnamed series. */
 const keyed = (key: string, sep: string) => (key ? key + sep : "");
 
-const valueText = (v: number, m: TimeSeriesModel, s: TimeSeriesSpec) => formatNumber(v, m.decimals) + (s.unit ? " " + s.unit : "");
+const valueText = (v: number, m: TimeSeriesModel, s: TimeSeriesSpec) => withUnit(formatNumber(v, m.decimals), s.unit);
 
 function lastValue(m: TimeSeriesModel): { v: number; t: number; key: string } | null {
   for (const x of m.series) {
@@ -217,10 +229,10 @@ function lastValue(m: TimeSeriesModel): { v: number; t: number; key: string } | 
   return null;
 }
 
-function plotBox(f: Frame, legend: boolean, s: TimeSeriesSpec) {
+function plotBox(f: Frame, legend: boolean, s: TimeSeriesSpec, m: TimeSeriesModel) {
   const b = f.body;
   const top = b.y + Math.max(PAD.top + (legend ? 16 : 0), titleRoom(s));
-  return boxIn({ x: b.x, y: top, w: b.w, h: b.y + b.h - top }, s, PAD.left);
+  return boxIn({ x: b.x, y: top, w: b.w, h: b.y + b.h - top }, s, s.yScale === "log" ? PAD.left : valueRoom(m.y.lo, m.y.hi, PAD.left));
 }
 
 function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
@@ -231,20 +243,25 @@ function drawFar(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSerie
   ctx.fillStyle = THEME.muted;
   ctx.textBaseline = "top";
   ctx.fillText(fit(ctx, kind.title(s), f.w - pad * 2 - labelSize), pad, pad);
-  const size = clamp(Math.min(f.h * 0.3, f.w * 0.15), 12, 160);
-  ctx.font = font(size, 650);
-  ctx.fillStyle = THEME.ink;
-  ctx.fillText(fit(ctx, last ? valueText(last.v, m, s) : "—", f.w - pad * 2), pad, pad + labelSize * 1.3);
-  const box = { x: pad, y: f.h * 0.62, w: f.w - pad * 2, h: f.h * 0.38 - pad };
-  m.series.forEach((x, i) => {
+  // With several series one big number would not say whose it is.
+  const single = m.series.length <= 1;
+  if (single) {
+    const size = clamp(Math.min(f.h * 0.3, f.w * 0.15), 12, 160);
+    ctx.font = font(size, 650);
+    ctx.fillStyle = THEME.ink;
+    ctx.fillText(fit(ctx, last ? valueText(last.v, m, s) : "—", f.w - pad * 2), pad, pad + labelSize * 1.3);
+  }
+  const top = single ? f.h * 0.62 : pad + labelSize * 1.8;
+  const box = { x: pad, y: top, w: f.w - pad * 2, h: f.h - pad - top };
+  m.series.forEach((x) => {
     const pts = visible(x.points, m.x.tlo, m.x.thi, 60);
-    sparkline(ctx, pts.map((p) => shown(p, f)), box, seriesColor(i, m.series.length), Math.max(1.5, 2 * f.px));
+    sparkline(ctx, pts.map((p) => shown(p, f)), box, colorOf(m, x.key), Math.max(1.5, 2 * f.px));
   });
 }
 
 function hovered(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
   if (!f.hover || f.lod !== "near") return null;
-  const box = plotBox(f, m.series.length > 1, s);
+  const box = plotBox(f, m.series.length > 1, s, m);
   const { x: hx, y: hy } = f.hover;
   if (hx < box.x || hx > box.x + box.w || hy < box.y || hy > box.y + box.h) return null;
   const x = scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]);
@@ -258,14 +275,14 @@ function hovered(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame) {
   }
   if (!best) return null;
   const t = best.t;
-  const values = m.series.map((sr, i) => ({ key: sr.key, color: seriesColor(i, m.series.length), p: sr.points.find((p) => p.t === t) ?? null }));
+  const values = m.series.map((sr) => ({ key: sr.key, color: colorOf(m, sr.key), p: sr.points.find((p) => p.t === t) ?? null }));
   return { t, values, box, x };
 }
 
 type Scales = { box: { x: number; y: number; w: number; h: number }; x: ScaleTime<number, number>; y: NumberScale };
 
 function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
-  const box = plotBox(f, m.series.length > 1, s);
+  const box = plotBox(f, m.series.length > 1, s, m);
   return {
     box,
     x: scaleTime().domain([m.x.lo, m.x.hi]).range([box.x, box.x + box.w]),
@@ -274,10 +291,12 @@ function scalesOf(m: TimeSeriesModel, s: TimeSeriesSpec, f: Frame): Scales {
 }
 
 function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeriesSpec, { box, x, y }: Scales, px: number) {
-  numberAxis(ctx, y, { side: s.yAxis, box, px, text: (v) => (Math.abs(v) >= 10_000 ? formatCompact(v) : formatNumber(v, Math.min(m.decimals, 2))) });
+  numberAxis(ctx, y, { side: s.yAxis, box, px });
   const midnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0;
-  for (const tk of x.ticks(Math.max(2, Math.floor(box.w / 90))).filter((d) => !m.dates || midnight(d))) {
-    const text = tickLabel(tk);
+  const span = m.x.hi - m.x.lo;
+  const ticks = x.ticks(Math.max(2, Math.floor(box.w / 90))).filter((d) => !m.dates || midnight(d));
+  for (const [i, tk] of ticks.entries()) {
+    const text = tickLabel(tk, span, i === 0);
     const half = ctx.measureText(text).width / 2;
     ctx.fillText(text, ...tickAt(ctx, box, s.xAxis, clamp(x(tk), box.x + half, box.x + box.w + 12 - half)));
   }
@@ -285,19 +304,9 @@ function drawAxes(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
 }
 
 function drawLegend(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, box: Scales["box"], f: Frame, used: TitleRoom) {
-  const end = Math.min(box.x + box.w, f.body.x + f.body.w - used.right) - 30;
-  let lx = Math.max(box.x, f.body.x + 12 + used.left);
-  ctx.font = font(10.5, 600);
-  ctx.textBaseline = "middle";
-  m.series.forEach((sr, i) => {
-    if (lx > end) return;
-    ctx.fillStyle = seriesColor(i, m.series.length);
-    ctx.fillRect(lx, f.body.y + PAD.top + 4, 8, 3);
-    ctx.fillStyle = THEME.muted;
-    const text = fit(ctx, sr.key, 110);
-    ctx.fillText(text, lx + 12, f.body.y + PAD.top + 5);
-    lx += 22 + ctx.measureText(text).width;
-  });
+  const x = Math.max(box.x, f.body.x + 12 + used.left);
+  const end = Math.min(box.x + box.w, f.body.x + f.body.w - used.right);
+  legend(ctx, m.series.map((sr) => ({ label: sr.key, color: colorOf(m, sr.key) })), x, f.body.y + PAD.top - 1.5, end - x);
 }
 
 /** Points with a null between two that are further apart than `gap`, so the line breaks there. */
@@ -370,7 +379,7 @@ function drawNear(ctx: CanvasRenderingContext2D, m: TimeSeriesModel, s: TimeSeri
   ctx.rect(sc.box.x, sc.box.y - 4, sc.box.w + 4, sc.box.h + 8);
   ctx.clip();
   const columns = Math.max(16, Math.floor(sc.box.w / f.px));
-  m.series.forEach((sr, i) => drawSeries(ctx, m, sr, seriesColor(i, m.series.length), sc, f, columns));
+  m.series.forEach((sr) => drawSeries(ctx, m, sr, colorOf(m, sr.key), sc, f, columns));
   ctx.restore();
   drawHover(ctx, m, s, sc, f);
 }

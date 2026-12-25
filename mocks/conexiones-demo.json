@@ -1,0 +1,26 @@
+[
+  {
+    "name": "SAP S/4HANA (simulador)",
+    "type": "SAP_ODATA",
+    "description": "Simulador local de SAP S/4HANA: mocks/run.sh",
+    "target": "http://127.0.0.1:18082/sap/opu/odata/sap/",
+    "settings": { "sapClient": "100", "pageSize": 1000 },
+    "credential": { "mode": "set", "name": "SAP (simulador)", "value": { "kind": "BASIC", "username": "TRAMA_DEMO", "password": "demo-secret" } }
+  },
+  {
+    "name": "Salesforce (simulador)",
+    "type": "SALESFORCE",
+    "description": "Simulador local de Salesforce: mocks/run.sh",
+    "target": "http://127.0.0.1:18081",
+    "settings": { "apiVersion": "62.0" },
+    "credential": { "mode": "set", "name": "Salesforce (simulador)", "value": { "kind": "OAUTH2_CLIENT_CREDENTIALS", "tokenUrl": "http://127.0.0.1:18081/services/oauth2/token", "clientId": "trama-demo", "clientSecret": "demo-secret" } }
+  },
+  {
+    "name": "Odoo (simulador)",
+    "type": "ODOO",
+    "description": "Simulador local de Odoo: mocks/run.sh",
+    "target": "http://127.0.0.1:18083",
+    "settings": { "database": "demo", "api": "json2" },
+    "credential": { "mode": "set", "name": "Odoo (simulador)", "value": { "kind": "USERNAME_PASSWORD", "username": "demo@example.com", "password": "demo-secret" } }
+  }
+]

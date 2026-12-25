@@ -1,0 +1,332 @@
+{
+  "format": 1,
+  "id": "sap-pedido-a-cobro",
+  "version": "1.0.0",
+  "title": "Del pedido al cobro en SAP S/4HANA",
+  "summary": "Sigue cada pedido de venta de SAP hasta su salida, factura y pago. Mide entregas completas y a tiempo (OTIF) por centro, pedidos retenidos por crédito, antigüedad de la cartera y DSO por mes.",
+  "questions": [
+    "¿Qué porcentaje de los pedidos sale completo y a tiempo, y en qué centro falla?",
+    "¿Por qué fallan los pedidos que no cumplen: atraso, salida incompleta o crédito?",
+    "¿Qué pedidos están retenidos por crédito y hace cuántos días?",
+    "¿Cuántos días más tarda en salir un pedido que pasa por revisión de crédito?",
+    "¿Cuánta cartera está vencida, en qué tramos y de qué clientes?",
+    "¿Cómo evoluciona el DSO mes a mes?"
+  ],
+  "systems": [
+    {
+      "role": "sap",
+      "type": "SAP_ODATA",
+      "label": "SAP S/4HANA: ventas, entregas y cuentas por cobrar",
+      "requires": [
+        "API_SALES_ORDER_SRV/A_SalesOrder",
+        "API_SALES_ORDER_SRV/A_SalesOrderItem",
+        "API_OUTBOUND_DELIVERY_SRV;v=0002/A_OutbDeliveryHeader",
+        "API_OUTBOUND_DELIVERY_SRV;v=0002/A_OutbDeliveryItem",
+        "API_OPLACCTGDOCITEMCUBE_SRV/A_OperationalAcctgDocItemCube",
+        "API_BUSINESS_PARTNER/A_Customer"
+      ],
+      "notes": "Un usuario de comunicación con permiso de lectura en estos servicios. Trama lee SAP solo al preparar los datos: cuando usted ejecuta la preparación o, en la ejecución programada, una vez al día. Las pizarras leen las tablas publicadas, nunca SAP."
+    }
+  ],
+  "parameters": [
+    { "name": "desde", "type": "date", "title": "Leer documentos desde", "default": "2025-01-01", "help": "Fecha de creación o contabilización. Use una fecha anterior a la factura impaga más antigua; si no, la cartera queda incompleta." },
+    { "name": "tipo_pedido", "type": "text", "title": "Clase de pedido de venta", "default": "OR", "help": "SalesOrderType de los pedidos que se miden, como OR o ZOR." },
+    { "name": "sociedad", "type": "text", "title": "Sociedad", "default": "CL10", "help": "CompanyCode de las partidas de clientes. La cartera y el DSO usan la moneda de esta sociedad." },
+    { "name": "tolerancia_dias", "type": "number", "title": "Días de tolerancia para «a tiempo»", "default": 0, "help": "Días enteros después de la fecha pedida que aún cuentan como a tiempo." },
+    { "name": "dias_retencion", "type": "number", "title": "Días de retención por crédito que generan alerta", "default": 3 },
+    { "name": "meta_otif", "type": "number", "title": "Meta de OTIF (%)", "default": 85 }
+  ],
+  "sources": [
+    {
+      "name": "pedidos_sap",
+      "title": "Pedidos de venta",
+      "system": "sap",
+      "statement": "API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,SalesOrderType,SoldToParty,CreationDate,RequestedDeliveryDate,TotalNetAmount,TransactionCurrency,TotalCreditCheckStatus,OverallSDDocumentRejectionSts&$filter=CreationDate ge datetime'{{desde}}T00:00:00' and SalesOrderType eq '{{tipo_pedido}}'",
+      "expects": [
+        { "name": "SalesOrder", "type": "text" },
+        { "name": "SalesOrderType", "type": "text" },
+        { "name": "SoldToParty", "type": "text" },
+        { "name": "CreationDate", "type": "date" },
+        { "name": "RequestedDeliveryDate", "type": "date" },
+        { "name": "TotalNetAmount", "type": "number" },
+        { "name": "TransactionCurrency", "type": "text" },
+        { "name": "TotalCreditCheckStatus", "type": "text" },
+        { "name": "OverallSDDocumentRejectionSts", "type": "text" }
+      ]
+    },
+    {
+      "name": "posiciones_sap",
+      "title": "Posiciones de los pedidos",
+      "system": "sap",
+      "statement": "API_SALES_ORDER_SRV/A_SalesOrderItem?$select=SalesOrder,SalesOrderItem,Material,RequestedQuantity,NetAmount,ProductionPlant,SalesDocumentRjcnReason",
+      "expects": [
+        { "name": "SalesOrder", "type": "text" },
+        { "name": "SalesOrderItem", "type": "text" },
+        { "name": "Material", "type": "text" },
+        { "name": "RequestedQuantity", "type": "number" },
+        { "name": "NetAmount", "type": "number" },
+        { "name": "ProductionPlant", "type": "text" },
+        { "name": "SalesDocumentRjcnReason", "type": "text" }
+      ]
+    },
+    {
+      "name": "entregas_sap",
+      "title": "Entregas de salida",
+      "system": "sap",
+      "statement": "API_OUTBOUND_DELIVERY_SRV;v=0002/A_OutbDeliveryHeader?$select=DeliveryDocument,CreationDate,ActualGoodsMovementDate,OverallGoodsMovementStatus&$filter=CreationDate ge datetime'{{desde}}T00:00:00'",
+      "expects": [
+        { "name": "DeliveryDocument", "type": "text" },
+        { "name": "CreationDate", "type": "datetime" },
+        { "name": "ActualGoodsMovementDate", "type": "datetime" },
+        { "name": "OverallGoodsMovementStatus", "type": "text" }
+      ]
+    },
+    {
+      "name": "entrega_posiciones_sap",
+      "title": "Posiciones de las entregas",
+      "system": "sap",
+      "statement": "API_OUTBOUND_DELIVERY_SRV;v=0002/A_OutbDeliveryItem?$select=DeliveryDocument,DeliveryDocumentItem,ReferenceSDDocument,ReferenceSDDocumentItem,ActualDeliveryQuantity",
+      "expects": [
+        { "name": "DeliveryDocument", "type": "text" },
+        { "name": "DeliveryDocumentItem", "type": "text" },
+        { "name": "ReferenceSDDocument", "type": "text" },
+        { "name": "ReferenceSDDocumentItem", "type": "text" },
+        { "name": "ActualDeliveryQuantity", "type": "number" }
+      ]
+    },
+    {
+      "name": "partidas_sap",
+      "title": "Partidas de clientes",
+      "system": "sap",
+      "statement": "API_OPLACCTGDOCITEMCUBE_SRV/A_OperationalAcctgDocItemCube?$select=CompanyCode,FiscalYear,AccountingDocument,AccountingDocumentItem,AccountingDocumentType,Customer,PostingDate,NetDueDate,ClearingDate,AmountInCompanyCodeCurrency,ReferenceDocumentType,BillingDocument,SalesDocument&$filter=CompanyCode eq '{{sociedad}}' and FinancialAccountType eq 'D' and PostingDate ge datetime'{{desde}}T00:00:00'",
+      "expects": [
+        { "name": "CompanyCode", "type": "text" },
+        { "name": "FiscalYear", "type": "text" },
+        { "name": "AccountingDocument", "type": "text" },
+        { "name": "AccountingDocumentItem", "type": "text" },
+        { "name": "AccountingDocumentType", "type": "text" },
+        { "name": "Customer", "type": "text" },
+        { "name": "PostingDate", "type": "date" },
+        { "name": "NetDueDate", "type": "date" },
+        { "name": "ClearingDate", "type": "date" },
+        { "name": "AmountInCompanyCodeCurrency", "type": "number" },
+        { "name": "ReferenceDocumentType", "type": "text" },
+        { "name": "BillingDocument", "type": "text" },
+        { "name": "SalesDocument", "type": "text" }
+      ]
+    },
+    {
+      "name": "clientes_sap",
+      "title": "Clientes",
+      "system": "sap",
+      "statement": "API_BUSINESS_PARTNER/A_Customer?$select=Customer,CustomerName",
+      "expects": [
+        { "name": "Customer", "type": "text" },
+        { "name": "CustomerName", "type": "text" }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "pedidos_limpios",
+      "title": "Pedidos vigentes",
+      "technique": "clean",
+      "says": "Da nombres en español a las columnas y deja fuera los pedidos rechazados por completo.",
+      "inputs": ["pedidos_sap"],
+      "code": "pasos/pedidos_limpios.sql",
+      "checks": [
+        { "type": "unique", "columns": ["pedido"] },
+        { "type": "complete", "columns": ["fecha_pedida"] }
+      ]
+    },
+    {
+      "name": "partidas_limpias",
+      "title": "Partidas de clientes con nombres claros",
+      "technique": "clean",
+      "says": "Da nombres en español a las partidas y marca las que vienen de una factura de ventas.",
+      "inputs": ["partidas_sap"],
+      "code": "pasos/partidas_limpias.sql",
+      "checks": [{ "type": "unique", "columns": ["documento", "ejercicio", "posicion"] }]
+    },
+    {
+      "name": "fecha_corte",
+      "title": "Fecha de corte",
+      "technique": "compute",
+      "says": "Toma como fecha de corte el día más reciente con pedidos o partidas.",
+      "inputs": ["pedidos_limpios", "partidas_limpias"],
+      "code": "pasos/fecha_corte.sql"
+    },
+    {
+      "name": "salidas",
+      "title": "Salidas de mercancía por posición",
+      "technique": "join",
+      "says": "Une cada posición de entrega con su entrega para saber cuándo salió la mercancía.",
+      "inputs": ["entrega_posiciones_sap", "entregas_sap"],
+      "code": "pasos/salidas.sql"
+    },
+    {
+      "name": "posiciones_estado",
+      "title": "Cantidad pedida, salida y a tiempo por posición",
+      "technique": "group",
+      "says": "Suma por posición del pedido lo que salió hasta el corte y lo que salió a tiempo.",
+      "inputs": ["posiciones_sap", "pedidos_limpios", "salidas"],
+      "code": "pasos/posiciones_estado.sql",
+      "checks": [{ "type": "unique", "columns": ["pedido", "posicion"] }]
+    },
+    {
+      "name": "pedidos_o2c",
+      "title": "Pedido, salida, factura y cobro",
+      "technique": "join",
+      "says": "Junta en una fila por pedido su centro, sus salidas, su estado de crédito, su factura y su pago.",
+      "inputs": ["pedidos_limpios", "posiciones_estado", "salidas", "partidas_limpias", "clientes_sap", "fecha_corte"],
+      "code": "pasos/pedidos_o2c.sql",
+      "main": "pedidos_limpios",
+      "key": ["pedido"]
+    },
+    {
+      "name": "otif_planta",
+      "title": "OTIF por centro y trimestre",
+      "technique": "group",
+      "says": "Cuenta por centro y trimestre los pedidos que ya debían salir y cuántos salieron completos y a tiempo.",
+      "inputs": ["pedidos_o2c"],
+      "code": "pasos/otif_planta.sql"
+    },
+    {
+      "name": "cartera_abierta",
+      "title": "Cartera abierta al corte",
+      "technique": "filter",
+      "says": "Deja las partidas de clientes abiertas a la fecha de corte y calcula sus días de atraso.",
+      "inputs": ["partidas_limpias", "clientes_sap", "fecha_corte"],
+      "code": "pasos/cartera_abierta.sql"
+    },
+    {
+      "name": "dso_mensual",
+      "title": "DSO por mes",
+      "technique": "compute",
+      "says": "Calcula al cierre de cada mes la cartera abierta, la facturación de 90 días y el DSO.",
+      "inputs": ["partidas_limpias", "fecha_corte"],
+      "code": "pasos/dso_mensual.sql"
+    },
+    {
+      "name": "totales_lectura",
+      "title": "Totales de lo leído",
+      "technique": "stack",
+      "says": "Cuenta las filas y suma los montos leídos de cada fuente por mes, para compararlos con SAP.",
+      "inputs": ["pedidos_sap", "posiciones_sap", "entregas_sap", "entrega_posiciones_sap", "partidas_sap", "clientes_sap"],
+      "code": "pasos/totales_lectura.sql"
+    }
+  ],
+  "tables": [
+    {
+      "name": "pc_pedidos",
+      "title": "Pedidos del pedido al cobro",
+      "input": "pedidos_o2c",
+      "description": "Un pedido de venta por fila, de la clase y desde la fecha elegidas, con su salida de mercancía, su estado de crédito, su factura y su pago.",
+      "columns": {
+        "planta": "Centro de la primera posición del pedido.",
+        "fecha_pedida": "Fecha de entrega solicitada por el cliente (RequestedDeliveryDate).",
+        "estado_credito": "TotalCreditCheckStatus: A aprobado, B retenido, C aprobado en parte, D liberado por el área de crédito.",
+        "dias_retenido": "Días desde la creación hasta el corte de un pedido aún retenido por crédito.",
+        "retencion_critica": "Verdadero cuando el pedido lleva retenido más días que el parámetro de retención.",
+        "dias_limite_retencion": "Valor del parámetro de retención, para el mensaje del control.",
+        "dias_a_primera_entrega": "Días desde la creación del pedido hasta la creación de su primera entrega.",
+        "evaluable": "Verdadero cuando la fecha pedida más la tolerancia es anterior a la fecha de corte.",
+        "otif": "Verdadero cuando todas las posiciones salieron completas hasta la fecha pedida más la tolerancia.",
+        "resultado": "Completo y a tiempo, Completo con atraso, Incompleto, Sin salida, Retenido por crédito o Por vencer.",
+        "facturado": "Monto bruto de las facturas del pedido, en moneda de la sociedad.",
+        "cobrado": "Parte de lo facturado compensada hasta el corte.",
+        "dias_pedido_a_cobro": "Días desde la creación del pedido hasta el pago de su última factura; vacío si falta pagar.",
+        "corte": "Fecha de corte del cálculo."
+      },
+      "checks": [{ "type": "unique", "columns": ["pedido"] }]
+    },
+    {
+      "name": "pc_otif_planta",
+      "title": "OTIF por centro y trimestre",
+      "input": "otif_planta",
+      "description": "Una fila por centro y trimestre de la fecha pedida, con los pedidos cuya fecha pedida ya pasó.",
+      "columns": {
+        "otif_pct": "Pedidos completos y a tiempo sobre los pedidos del trimestre, en porcentaje.",
+        "meta_pct": "Meta de OTIF del parámetro, en porcentaje.",
+        "bajo_meta": "Verdadero cuando el OTIF está bajo la meta.",
+        "trimestre_actual": "Verdadero en el trimestre de la fecha de corte."
+      },
+      "checks": [{ "type": "unique", "columns": ["planta", "trimestre"] }]
+    },
+    {
+      "name": "pc_cartera",
+      "title": "Cartera abierta al corte",
+      "input": "cartera_abierta",
+      "description": "Una partida de cliente abierta por fila a la fecha de corte: facturas impagas, notas de crédito y pagos sin aplicar.",
+      "columns": {
+        "monto": "Monto en moneda de la sociedad; los pagos sin aplicar restan.",
+        "dias_vencido": "Días desde el vencimiento neto hasta el corte; cero o menos es por vencer.",
+        "tramo": "Por vencer, 1 a 30, 31 a 60, 61 a 90 o Más de 90 días."
+      },
+      "checks": [{ "type": "unique", "columns": ["documento", "ejercicio", "posicion"] }]
+    },
+    {
+      "name": "pc_dso_mes",
+      "title": "DSO por mes",
+      "input": "dso_mensual",
+      "description": "Un cierre de mes por fila, más la fecha de corte, con la cartera abierta, la facturación bruta de 90 días y el DSO.",
+      "columns": {
+        "cartera": "Partidas de clientes abiertas a esa fecha.",
+        "facturado_90d": "Facturas de ventas contabilizadas en los 90 días que terminan en esa fecha.",
+        "dso": "cartera / facturado_90d × 90.",
+        "vencido_90": "Parte de la cartera vencida hace más de 90 días.",
+        "ventana_completa": "Falso cuando los 90 días empiezan antes de la primera partida leída; el DSO de esa fecha sale bajo."
+      },
+      "checks": [{ "type": "unique", "columns": ["fecha"] }]
+    },
+    {
+      "name": "pc_totales",
+      "title": "Totales para conciliar con el sistema",
+      "input": "totales_lectura",
+      "description": "Filas y totales de cada fuente leída, por mes de su fecha principal, para compararlos con los informes de SAP.",
+      "columns": {
+        "entidad": "Servicio y conjunto de entidades de SAP.",
+        "mes": "Primer día del mes de campo_fecha; vacío en fuentes sin fecha.",
+        "total": "Suma de campo_total en las filas del mes."
+      }
+    }
+  ],
+  "boards": [
+    "pizarras/1-resumen.json",
+    "pizarras/2-entregas.json",
+    "pizarras/3-credito.json",
+    "pizarras/4-cartera.json"
+  ],
+  "controls": [
+    {
+      "id": "pedido-retenido",
+      "title": "Clientes con pedidos retenidos por crédito sobre el plazo",
+      "says": "Un hallazgo por cliente con pedidos bloqueados por crédito por más días que el parámetro de retención: cuántos, por cuánto y desde hace cuánto. Libere o rechace sus pedidos.",
+      "severity": "critico",
+      "sql": "select cliente, any_value(cliente_nombre) as cliente_nombre, case when count(*) = 1 then '1 pedido' else count(*) || ' pedidos' end as pedidos, '$' || replace(format('{:,}', cast(round(sum(monto_neto)) as bigint)), ',', '.') as monto, max(dias_retenido) as dias, any_value(dias_limite_retencion) as limite, array_to_string(list(pedido order by dias_retenido desc, pedido)[1:5], ', ') || case when count(*) > 5 then ' y ' || (count(*) - 5) || ' más' else '' end as lista from pc_pedidos where retencion_critica group by cliente order by sum(monto_neto) desc",
+      "key": ["cliente"],
+      "message": "{cliente_nombre} tiene {pedidos} con retención de crédito de más de {limite} días, por {monto} netos; el más antiguo lleva {dias} días ({lista}).",
+      "labels": {"cliente": "Código de cliente", "cliente_nombre": "Cliente", "pedidos": "Pedidos retenidos", "monto": "Monto neto", "dias": "Días del más antiguo", "limite": "Límite (días)", "lista": "Pedidos"}
+    },
+    {
+      "id": "cliente-vencido-90",
+      "title": "Clientes con cartera vencida a más de 90 días",
+      "says": "Clientes con partidas vencidas hace más de 90 días a la fecha de corte.",
+      "severity": "critico",
+      "sql": "select cliente, cliente_nombre, count(*) as partidas, '$' || replace(format('{:,}', cast(round(sum(monto)) as bigint)), ',', '.') as vencido from pc_cartera where dias_vencido > 90 group by cliente, cliente_nombre having sum(monto) > 0",
+      "key": ["cliente"],
+      "message": "{cliente_nombre} tiene {vencido} vencidos hace más de 90 días en {partidas} partidas.",
+      "labels": {"cliente": "Código de cliente", "cliente_nombre": "Cliente", "partidas": "Partidas", "vencido": "Monto vencido"}
+    },
+    {
+      "id": "planta-bajo-meta-otif",
+      "title": "Centros bajo la meta de OTIF en el trimestre",
+      "says": "Centros cuyo OTIF en lo que va del trimestre está bajo la meta. Cuenta los pedidos cuya fecha pedida más la tolerancia es anterior al corte.",
+      "severity": "aviso",
+      "sql": "select planta, trimestre, otif_pct, meta_pct, pedidos from pc_otif_planta where trimestre_actual and bajo_meta",
+      "key": ["planta", "trimestre"],
+      "message": "El centro {planta} lleva {otif_pct} % de OTIF en {trimestre}, bajo la meta de {meta_pct} % ({pedidos} pedidos).",
+      "labels": {"planta": "Centro", "trimestre": "Trimestre", "otif_pct": "OTIF (%)", "meta_pct": "Meta (%)", "pedidos": "Pedidos"}
+    }
+  ]
+}

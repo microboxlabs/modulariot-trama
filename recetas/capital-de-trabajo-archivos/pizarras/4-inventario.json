@@ -1,0 +1,26 @@
+{
+  "title": "Inventario · Capital de trabajo",
+  "ops": [
+    {"op": "add_node", "ref": "titulo", "kind": "note", "x": 0, "y": 0, "w": 1240, "h": 110, "text": "## Inventario\n\nStock = suma de los importes de MB51 hasta cada fecha. Su antigüedad cuenta los días desde la entrada del lote hasta el corte; en materiales sin lote, desde las últimas entradas."},
+    {"op": "add_query", "ref": "q-dio", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, dio from cta_capital_mes where ventana_completa order by fecha", "title": "DIO por mes"},
+    {"op": "add_node", "ref": "nq-dio", "kind": "query", "x": 0, "y": 150, "queryId": "q-dio"},
+    {"op": "add_node", "ref": "dio", "kind": "live", "x": 0, "y": 230, "w": 600, "h": 280, "view": {"kind": "timeseries", "spec": {"time": "fecha", "value": "dio", "label": "DIO al cierre de cada mes (días)", "unit": "días"}}},
+    {"op": "add_edge", "from": "nq-dio", "to": "dio"},
+    {"op": "add_query", "ref": "q-stock", "connectionId": "proyecto", "kind": "SQL", "statement": "select fecha, round(stock / 1e6) as stock_mm from cta_capital_mes order by fecha", "title": "Valor del stock por mes"},
+    {"op": "add_node", "ref": "nq-stock", "kind": "query", "x": 640, "y": 150, "queryId": "q-stock"},
+    {"op": "add_node", "ref": "stock", "kind": "live", "x": 640, "y": 230, "w": 600, "h": 280, "view": {"kind": "timeseries", "spec": {"time": "fecha", "value": "stock_mm", "label": "Valor del stock al cierre de cada mes (MM$)", "unit": "MM$"}}},
+    {"op": "add_edge", "from": "nq-stock", "to": "stock"},
+    {"op": "add_query", "ref": "q-antiguo", "connectionId": "proyecto", "kind": "SQL", "statement": "select max(corte) as corte, round(100 * sum(valor) filter (where antiguo) / sum(valor), 1) as antiguo_pct from cta_stock", "title": "Stock antiguo"},
+    {"op": "add_node", "ref": "nq-antiguo", "kind": "query", "x": 0, "y": 630, "queryId": "q-antiguo"},
+    {"op": "add_node", "ref": "antiguo", "kind": "live", "x": 0, "y": 710, "w": 280, "h": 180, "view": {"kind": "indicator", "spec": {"value": "antiguo_pct", "label": "Stock con más de {{dias_stock_antiguo}} días en bodega al corte (% del valor)", "unit": "%", "decimals": 1, "sparkline": false}}},
+    {"op": "add_edge", "from": "nq-antiguo", "to": "antiguo"},
+    {"op": "add_query", "ref": "q-tramos", "connectionId": "proyecto", "kind": "SQL", "statement": "select t.tramo, coalesce(round(sum(s.valor) / 1e6), 0) as valor_mm from (values (1, 'Hasta 30 días'), (2, '31 a 60 días'), (3, '61 a 90 días'), (4, '91 a 120 días'), (5, 'Más de 120 días')) as t(orden, tramo) left join cta_stock s on s.tramo = t.tramo group by t.orden, t.tramo order by t.orden", "title": "Stock por antigüedad"},
+    {"op": "add_node", "ref": "nq-tramos", "kind": "query", "x": 320, "y": 630, "queryId": "q-tramos"},
+    {"op": "add_node", "ref": "tramos", "kind": "live", "x": 320, "y": 710, "w": 920, "h": 300, "view": {"kind": "bars", "spec": {"category": "tramo", "value": "valor_mm", "label": "Valor del stock por días en bodega al corte (MM$)", "unit": "MM$", "decimals": 0}}},
+    {"op": "add_edge", "from": "nq-tramos", "to": "tramos"},
+    {"op": "add_query", "ref": "q-lotes", "connectionId": "proyecto", "kind": "SQL", "statement": "select centro as \"Centro\", material as \"Material\", any_value(material_texto) as \"Descripción\", cast(sum(cantidad) as double) as \"Unidades\", round(sum(valor) / 1e6, 1) as \"Valor (MM$)\", min(entrada) as \"Entrada más antigua\", max(dias_en_stock) as \"Días en bodega\" from cta_stock where antiguo group by centro, material order by \"Valor (MM$)\" desc", "title": "Stock antiguo por centro y material"},
+    {"op": "add_node", "ref": "nq-lotes", "kind": "query", "x": 0, "y": 1130, "queryId": "q-lotes"},
+    {"op": "add_node", "ref": "lotes", "kind": "live", "x": 0, "y": 1210, "w": 1240, "h": 340, "view": {"kind": "table", "spec": {"columns": ["Centro", "Material", "Descripción", "Unidades", "Valor (MM$)", "Entrada más antigua", "Días en bodega"], "sort": "Valor (MM$)", "desc": true, "label": "Stock con más de {{dias_stock_antiguo}} días en bodega al corte, por centro y material", "formats": [{"column": "Centro", "rules": [], "display": "code", "tone": false}, {"column": "Material", "rules": [], "display": "code", "tone": false}, {"column": "Valor (MM$)", "display": "bar"}]}}},
+    {"op": "add_edge", "from": "nq-lotes", "to": "lotes"}
+  ]
+}

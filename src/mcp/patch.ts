@@ -11,6 +11,7 @@ import {
   OPEN,
   ORGANIZATION_SCOPED,
   PILL,
+  takesStatement,
   topZ,
   type BoardDoc,
   type BoardEdge,
@@ -400,9 +401,9 @@ class Planner {
 
   private queryText(kind: QueryKind, q: Partial<BoardQuery>): Pick<BoardQuery, "statement" | "path"> | undefined {
     const { statement, path } = this.raw;
-    const wrong = kind === "SQL" ? path : statement;
+    const wrong = takesStatement(kind) ? path : statement;
     if (wrong !== undefined) {
-      this.fail("kind_mismatch", kind === "SQL" ? "A SQL query takes statement, not path." : "An HTTP_GET query takes path, not statement.");
+      this.fail("kind_mismatch", takesStatement(kind) ? `A ${kind} query takes statement, not path.` : "An HTTP_GET query takes path, not statement.");
       return undefined;
     }
     if (kind === "SQL") {
@@ -412,10 +413,21 @@ class Planner {
       else return { statement: s.trim() };
       return undefined;
     }
+    if (takesStatement(kind)) {
+      const s = statement ?? q.statement;
+      if (typeof s !== "string" || !s.trim() || s.length > MAX_STATEMENT) this.fail("invalid_statement", `statement must be one ${kind} query of 1 to ${MAX_STATEMENT} characters.`);
+      else return { statement: s.trim() };
+      return undefined;
+    }
     const p = path ?? q.path;
     if (typeof p !== "string" || !validPath(p)) this.fail("invalid_path", "path is relative, such as rpc/trips_by_day: letters, digits, _ . ~ - and /, or a whole segment {parameter}; no .., ? or #.");
     else return { path: p.replace(/^\//, "") };
     return undefined;
+  }
+
+  /** ODATA, SOQL and ODOO queries carry their values in the statement. */
+  private checkNoParameters(kind: QueryKind | undefined, parameters: QueryParameter[]) {
+    if (kind && kind !== "SQL" && kind !== "HTTP_GET" && parameters.length) this.fail("invalid_parameters", `A ${kind} query takes no parameters; write the values in the statement.`);
   }
 
   /** `{name}` segments must name declared string or number parameters. */
@@ -672,6 +684,7 @@ class Planner {
     const rows = this.queryRows(kind);
     const paging = this.queryPaging(kind, this.raw.connectionId as string, parameters);
     if (kind && text) this.checkPathParameters({ kind, path: text.path, parameters });
+    this.checkNoParameters(kind, parameters);
     if (this.problems.length > before || !kind || !text) return;
     const id = this.newId("q");
     const refresh = { everySeconds: seconds, ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) };
@@ -702,6 +715,7 @@ class Planner {
     const rows = this.queryRows(kind);
     const paging = this.queryPaging(kind, (this.raw.connectionId as string | undefined) ?? q.connectionId, parameters ?? q.parameters);
     this.checkPathParameters({ kind: q.kind, path: text?.path ?? q.path, parameters: parameters ?? q.parameters });
+    this.checkNoParameters(kind, parameters ?? q.parameters);
     if (this.problems.length > before) return;
     if (!QUERY_FIELDS.some((k) => this.raw[k] !== undefined)) {
       this.fail("nothing_to_update", `Give at least one of ${QUERY_FIELDS.join(", ")}.`);
