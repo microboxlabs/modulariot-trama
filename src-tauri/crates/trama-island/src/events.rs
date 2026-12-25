@@ -1,38 +1,35 @@
-//! POST of findings to ModularIoT: `/api/v1/orgs/{org}/integrations/events`.
+//! POST of findings to `/api/v1/orgs/{org}/integrations/events`.
 
 use crate::config::Modulariot;
 use crate::findings::Event;
+use std::sync::Arc;
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The bearer of each request.
+pub type Token = Arc<dyn Fn() -> String + Send + Sync>;
+
 pub struct Sender {
     client: reqwest::Client,
     endpoint: String,
-    token: String,
+    token: Token,
     attempts: u32,
     backoff: Duration,
+    /// What to check after a 401 or 403.
+    hint: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     /// 2xx: 202 with the jobs it created, 204 when no binding matched.
     Sent,
-    /// 400 with ModularIoT's `error` text, or another 4xx but 401 and 403.
+    /// 400 with the platform's `error` text, or another 4xx but 401 and 403.
     Refused(String),
     /// 401 or 403: the rest of the run's events would fail too.
     Unauthorized(String),
     /// 5xx or the network on every attempt.
     Failed(String),
-}
-
-/// `error` of a JSON answer, or the answer's text.
-fn error_text(body: &str) -> String {
-    let text = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v.get("error").map(|e| e.as_str().map_or_else(|| e.to_string(), str::to_string)))
-        .unwrap_or_else(|| body.trim().to_string());
-    text.chars().take(500).collect()
 }
 
 /// A reqwest error without its URL.
@@ -47,10 +44,14 @@ pub(crate) fn network(e: &reqwest::Error) -> &'static str {
 }
 
 impl Sender {
-    pub fn new(m: &Modulariot, token: String) -> Sender {
-        let endpoint = format!("{}/api/v1/orgs/{}/integrations/events", m.url.trim_end_matches('/'), m.org);
-        let client = reqwest::Client::builder().timeout(TIMEOUT).build().unwrap_or_default();
-        Sender { client, endpoint, token, attempts: m.attempts, backoff: Duration::from_secs(1) }
+    pub fn new(client: reqwest::Client, platform: &str, org: &str, token: Token, attempts: u32, hint: &str) -> Sender {
+        let endpoint = format!("{}/api/v1/orgs/{org}/integrations/events", platform.trim_end_matches('/'));
+        Sender { client, endpoint, token, attempts: attempts.max(1), backoff: Duration::from_secs(1), hint: hint.into() }
+    }
+
+    /// The `[modulariot]` of a `run` config, with its M2M token.
+    pub fn modulariot(m: &Modulariot, token: String) -> Result<Sender, String> {
+        Ok(Sender::new(crate::http_client()?, &m.url, &m.org, Arc::new(move || token.clone()), m.attempts, "revisa la variable de modulariot.token_env y modulariot.org"))
     }
 
     /// The wait before the second attempt; it doubles after each attempt.
@@ -66,11 +67,11 @@ impl Sender {
             if attempt > 0 {
                 tokio::time::sleep(self.backoff * 2u32.saturating_pow(attempt - 1)).await;
             }
-            let answer = self.client.post(&self.endpoint).bearer_auth(&self.token).header(reqwest::header::CONTENT_TYPE, "application/json").body(body.clone()).send().await;
-            let response = match answer {
+            let request = self.client.post(&self.endpoint).bearer_auth((self.token)()).timeout(TIMEOUT).header(reqwest::header::CONTENT_TYPE, "application/json");
+            let response = match request.body(body.clone()).send().await {
                 Ok(r) => r,
                 Err(e) => {
-                    last = format!("ModularIoT no responde ({}) tras {} intentos", network(&e), attempt + 1);
+                    last = format!("La plataforma no responde ({}) tras {} intentos", network(&e), attempt + 1);
                     continue;
                 }
             };
@@ -78,9 +79,9 @@ impl Sender {
             let text = response.text().await.unwrap_or_default();
             match status {
                 200..=299 => return Outcome::Sent,
-                401 | 403 => return Outcome::Unauthorized(format!("ModularIoT rechazó el token ({status}): revisa la variable de modulariot.token_env y modulariot.org")),
-                400..=499 => return Outcome::Refused(format!("ModularIoT rechazó el evento {} ({status}): {}", event.event_key, error_text(&text))),
-                _ => last = format!("ModularIoT respondió {status} tras {} intentos: {}", attempt + 1, error_text(&text)),
+                401 | 403 => return Outcome::Unauthorized(format!("La plataforma rechazó la credencial de los hallazgos ({status}): {}", self.hint)),
+                400..=499 => return Outcome::Refused(format!("La plataforma rechazó el evento {} ({status}): {}", event.event_key, crate::identity::error_text(&text))),
+                _ => last = format!("La plataforma respondió {status} tras {} intentos: {}", attempt + 1, crate::identity::error_text(&text)),
             }
         }
         Outcome::Failed(last)
@@ -89,7 +90,7 @@ impl Sender {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::identity::error_text;
 
     #[test]
     fn the_error_text_is_the_json_error_or_the_body() {

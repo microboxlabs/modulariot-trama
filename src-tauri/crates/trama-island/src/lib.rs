@@ -1,5 +1,5 @@
-//! Trama island: runs recipes unattended on a schedule and sends the findings of their
-//! controls to ModularIoT, and serves the queries of shared boards as a runner. See README.md.
+//! Trama island: runs recipes and sends the findings of their controls, and serves the queries
+//! of shared boards as a runner. See README.md.
 
 pub mod config;
 pub mod events;
@@ -10,13 +10,28 @@ pub mod opamp;
 pub mod outbox;
 pub mod plan;
 pub mod run;
+pub mod runner;
 pub mod schedule;
 pub mod seal;
-pub mod serve;
 pub mod source;
 pub mod sse;
 pub mod verify;
 
 pub use config::Config;
 pub use run::{log_path, state_path, Island, Report};
-pub use serve::{query_log_path, Exit, Runner};
+pub use runner::{query_log_path, Exit, Runner};
+
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// An HTTP client of the island. Proxies come from `HTTPS_PROXY` and `NO_PROXY`.
+pub fn http_client() -> Result<reqwest::Client, String> {
+    static TLS: std::sync::Once = std::sync::Once::new();
+    TLS.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("No se pudo crear el cliente HTTP: {e}"))
+}
