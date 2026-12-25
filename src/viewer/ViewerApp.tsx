@@ -102,9 +102,9 @@ export function ViewerApp() {
   }, [info, path, fail]);
 
   const signIn = (gate: Extract<Gate, { kind: "signIn" }>) => {
-    if (signInStep(gate, silentAllowed()) === "silent") return <GateCard><SilentSignIn run={silent} /></GateCard>;
+    if (signInStep(gate, silentAllowed(), viewerToken() !== null) === "silent") return <GateCard><SilentSignIn run={silent} /></GateCard>;
     if (gate.method === "oidc" && info?.login) return (
-      <ViewerSignIn login={info.login} path={path} expired={gate.expired} onError={fail} onSession={() => setSession((n) => n + 1)} />
+      <ViewerSignIn login={info.login} path={path} expired={gate.expired} onSession={() => setSession((n) => n + 1)} />
     );
     const lead = gate.expired ? "Tu sesión venció." : "Esta pizarra necesita una sesión.";
     if (gate.method === "dev" && info) return (

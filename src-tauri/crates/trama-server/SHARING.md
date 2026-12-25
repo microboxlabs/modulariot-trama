@@ -411,8 +411,8 @@ The viewer runs Authorization Code with PKCE, `state` and `nonce`, scope `TRAMA_
 | Moment | Viewer |
 | --- | --- |
 | A board answers `401`, or the session expires (`expired` event) | Redirects to the issuer with `prompt=none`. With a session at the issuer it comes back signed in. |
-| The issuer answers `login_required` or similar, or a silent try ran less than a minute ago | Shows the app's sign-in screen: one button per `TRAMA_OIDC_VIEWER_CONNECTIONS` provider, plus the e-mail field with `TRAMA_OIDC_VIEWER_PASSWORDLESS`. A button redirects without `prompt`, with `connection` set, so the issuer goes straight to that provider. The e-mail field calls `/passwordless/start` and the passwordless OTP grant, as the app does. With neither setting it shows "Continuar", a redirect to the issuer's own page. |
-| Page reload | The token is gone; the first `401` signs in again through the issuer's session. |
+| The issuer answers `login_required` or similar, or a silent try ran less than a minute ago | Shows the app's sign-in screen: one button per `TRAMA_OIDC_VIEWER_CONNECTIONS` provider, plus the e-mail field with `TRAMA_OIDC_VIEWER_PASSWORDLESS`. A button redirects without `prompt`, with `connection` set, so the issuer goes straight to that provider. The e-mail field calls `/passwordless/start` and the passwordless OTP grant with `redirect_uri` `<base URL>/auth/callback`, as the app does; the client needs that grant. With neither setting it shows "Continuar", a redirect to the issuer's own page. |
+| Page reload | The token is gone; the first `401` signs in again through the issuer's session. A sign-in with the e-mail code opens no issuer session, so after a reload the person asks for a new code. |
 | "Cerrar sesión" | Forgets the token and redirects to the issuer's `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`. Without that endpoint it goes to `/auth/signed-out` directly. No silent sign-in until the person signs in again. |
 
 Register at the identity provider (this server creates nothing there). `<base>` is `TRAMA_PUBLIC_BASE_URL`:

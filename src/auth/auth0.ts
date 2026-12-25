@@ -112,9 +112,10 @@ async function grant(as: oauth.AuthorizationServer, config: OidcConfig, grantTyp
 export const startEmailCode = (config: OidcConfig, email: string, fetcher: Fetcher) =>
   post(config, "/passwordless/start", { client_id: config.clientId, connection: "email", email: email.trim(), send: "code", authParams: { scope: OIDC_SCOPE } }, fetcher, "codeStart");
 
-/** `redirect_uri` is required by the endpoint; it is one of the registered loopback callbacks. */
-export const codeSignIn = (as: oauth.AuthorizationServer, config: OidcConfig, email: string, code: string, fetcher: Fetcher, scope = OIDC_SCOPE) =>
-  grant(as, config, OTP_GRANT, { username: email.trim(), otp: code.trim(), realm: "email", redirect_uri: `http://127.0.0.1:${LOOPBACK_PORTS[0]}/callback` }, fetcher, "code", scope);
+/** `redirect_uri` is required by the endpoint and must be a registered callback: the app's first loopback one by default. */
+export const codeSignIn = (as: oauth.AuthorizationServer, config: OidcConfig, email: string, code: string, fetcher: Fetcher,
+  { scope = OIDC_SCOPE, redirectUri = `http://127.0.0.1:${LOOPBACK_PORTS[0]}/callback` }: { scope?: string; redirectUri?: string } = {}) =>
+  grant(as, config, OTP_GRANT, { username: email.trim(), otp: code.trim(), realm: "email", redirect_uri: redirectUri }, fetcher, "code", scope);
 
 /** Database and e-mail code accounts whose ID token says the address is not confirmed yet. */
 export function needsVerification(idToken: string): boolean {

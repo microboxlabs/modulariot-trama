@@ -90,10 +90,7 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
   let body: ReactNode;
   if (!form) {
     body = (
-      <button type="button" className="signin access-wide" ref={focusOnMount} disabled={locked} onClick={() => {
-        setTried(true);
-        void auth.signIn();
-      }}>Continuar</button>
+      <button type="button" className="signin access-wide" ref={focusOnMount} disabled={locked} onClick={() => void run(auth.signIn)}>Continuar</button>
     );
   } else if (sentTo) {
     title = "Revisa tu correo";
@@ -116,10 +113,7 @@ export function SignInScreen({ auth }: Readonly<{ auth: AccessAuth }>) {
     const providers = form.connections.length > 0 && (
       <div className="signin-providers">
         {form.connections.map((c) => (
-          <button key={c.connection} type="button" className="secondary signin-provider" disabled={locked} onClick={() => {
-            setTried(true);
-            void auth.federated(c.connection);
-          }}>
+          <button key={c.connection} type="button" className="secondary signin-provider" disabled={locked} onClick={() => void run(() => auth.federated(c.connection))}>
             <ProviderLogo label={c.label} connection={c.connection} />
             <span>Continuar con {c.label}</span>
           </button>

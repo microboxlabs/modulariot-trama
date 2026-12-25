@@ -75,7 +75,7 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_SITE_DIR` | none | Public site (`dist-site`, `/app/site` in the image). Its `index.html` answers `/` in place of the viewer's page; its other files answer by path after the viewer bundle's. Needs `TRAMA_STATIC_DIR`. |
 | `TRAMA_OIDC_VIEWER_CLIENT_ID`, `TRAMA_OIDC_VIEWER_SCOPE` | none, `openid profile email` | Public client the web viewer signs in with (Authorization Code with PKCE; sends its ID token). See SHARING.md, Web viewer sign-in. |
 | `TRAMA_OIDC_VIEWER_CONNECTIONS` | none | Sign-in providers of the web viewer, one button each: `Label:connection` pairs, comma separated (`Google:google-oauth2,GitHub:github`), the same format as the app's `MIOT_OIDC_CONNECTIONS`. Without it and `TRAMA_OIDC_VIEWER_PASSWORDLESS` the viewer opens the issuer's own sign-in page. |
-| `TRAMA_OIDC_VIEWER_PASSWORDLESS` | `false` | `true` adds the app's e-mail field: the viewer asks the issuer's Authentication API to e-mail a code (connection `email`) and signs in with it. |
+| `TRAMA_OIDC_VIEWER_PASSWORDLESS` | `false` | `true` adds the app's e-mail field: the viewer asks the issuer's Authentication API to e-mail a code (connection `email`) and signs in with it. The viewer's client needs the Passwordless OTP grant and `<base URL>/auth/callback` among its callbacks. |
 | `TRAMA_VIEWER_CSP` | computed per page | Replaces the viewer pages' Content-Security-Policy. |
 | `TRAMA_KEEP_VERSIONS` | `5` | Versions kept per share. |
 | `TRAMA_VIEWER_GRACE_SECONDS` | `30` | Queries keep running this long after the last viewer leaves. |

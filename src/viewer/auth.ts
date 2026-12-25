@@ -133,7 +133,7 @@ export const sendEmailCode = (login: LoginConfig, email: string) => startEmailCo
 
 /** Signs in with the e-mailed code; its ID token becomes the session. */
 export async function signInWithCode(login: LoginConfig, email: string, code: string) {
-  const tokens = await codeSignIn(await server(login), oidc(login), email, code, fetch, login.scope);
+  const tokens = await codeSignIn(await server(login), oidc(login), email, code, fetch, { scope: login.scope, redirectUri: location.origin + CALLBACK_PATH });
   write(SIGNED_OUT, null);
   keepToken(tokens.idToken, tokens.expiresAt);
 }

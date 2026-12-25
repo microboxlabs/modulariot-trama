@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoginConfig } from "../sharing/contract";
-import { completeLogin, hasSession, landingPath, signInWithCode, SIGN_IN_NOT_DONE, silentAllowed, takeNotice } from "./auth";
+import { completeLogin, hasSession, landingPath, sendEmailCode, signInWithCode, SIGN_IN_NOT_DONE, silentAllowed, takeNotice } from "./auth";
 
 const login: LoginConfig = { issuer: "https://id.example.com/", clientId: "visor-web", scope: "openid profile email" };
 const BOARD = "/Ab12Cd34Ef56Gh78Ij90Kl";
@@ -65,12 +65,20 @@ describe("after signing out", () => {
 });
 
 describe("e-mail code", () => {
-  it("asks the issuer for a code and signs in with it, without a refresh token", async () => {
+  it("asks the issuer to e-mail a code", async () => {
+    await sendEmailCode(login, " ana@example.com ");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe("https://id.example.com/passwordless/start");
+    expect(JSON.parse(requests[0].body)).toMatchObject({ client_id: "visor-web", connection: "email", email: "ana@example.com", send: "code" });
+  });
+
+  it("signs in with the code at the viewer's callback, without a refresh token", async () => {
     sessionStorage.setItem("trama-viewer:signed-out", BOARD);
     await signInWithCode(login, " ana@example.com ", "123456");
     const grant = new URLSearchParams(requests.find((r) => r.url.endsWith("/oauth/token"))!.body);
     expect(grant.get("grant_type")).toBe("http://auth0.com/oauth/grant-type/passwordless/otp");
     expect([grant.get("username"), grant.get("otp"), grant.get("realm")]).toEqual(["ana@example.com", "123456", "email"]);
+    expect(grant.get("redirect_uri")).toBe(`${location.origin}/auth/callback`);
     expect(grant.get("scope")).toBe("openid profile email");
     expect(hasSession()).toBe(true);
     expect(silentAllowed()).toBe(true);
