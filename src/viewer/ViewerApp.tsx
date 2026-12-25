@@ -4,8 +4,9 @@ import { sharingApi } from "../sharing/api";
 import type { Info, LoginConfig } from "../sharing/contract";
 import { SharedView } from "../ui/sharing/SharedView";
 import { TramaMark } from "../ui/Logo";
-import { ProviderLogo } from "../ui/ProviderLogo";
-import { beginLogin, CALLBACK_PATH, completeLogin, hasSession, keepToken, SIGNED_OUT_PATH, signedOutReturn, signOut, silentAllowed, viewerToken } from "./auth";
+import { Legal } from "../ui/Legal";
+import { MailLogo, ProviderLogo } from "../ui/ProviderLogo";
+import { beginLogin, CALLBACK_PATH, EMAIL_CONNECTION, completeLogin, hasSession, keepToken, SIGNED_OUT_PATH, signedOutReturn, signOut, silentAllowed, viewerToken } from "./auth";
 import { shareIdOf, signInStep, type Gate } from "./gate";
 
 const ContrastIcon = () => (
@@ -56,19 +57,28 @@ function useFocusOnMount<T extends HTMLElement>() {
   return ref;
 }
 
-function OidcSignIn({ login, begin }: Readonly<{ login: LoginConfig; begin: (connection?: string) => void }>) {
+export function OidcSignIn({ login, begin }: Readonly<{ login: LoginConfig; begin: (connection?: string) => void }>) {
   const ref = useFocusOnMount<HTMLButtonElement>();
   const providers = login.connections ?? [];
-  if (providers.length === 0) return <button ref={ref} className="signin" onClick={() => begin()}>Iniciar sesión</button>;
+  if (providers.length === 0 && !login.passwordless) return <><button ref={ref} className="signin" onClick={() => begin()}>Iniciar sesión</button><Legal /></>;
   return (
-    <div className="signin-providers">
-      {providers.map((c, i) => (
-        <button key={c.connection} ref={i === 0 ? ref : undefined} type="button" className="secondary signin-provider" onClick={() => begin(c.connection)}>
-          <ProviderLogo label={c.label} connection={c.connection} />
-          <span>Continuar con {c.label}</span>
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="signin-providers">
+        {providers.map((c, i) => (
+          <button key={c.connection} ref={i === 0 ? ref : undefined} type="button" className="secondary signin-provider" onClick={() => begin(c.connection)}>
+            <ProviderLogo label={c.label} connection={c.connection} />
+            <span>Continuar con {c.label}</span>
+          </button>
+        ))}
+        {login.passwordless && (
+          <button ref={providers.length === 0 ? ref : undefined} type="button" className="secondary signin-provider" onClick={() => begin(EMAIL_CONNECTION)}>
+            <MailLogo />
+            <span>Continuar con correo</span>
+          </button>
+        )}
+      </div>
+      <Legal />
+    </>
   );
 }
 

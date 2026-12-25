@@ -143,6 +143,8 @@ export interface LoginConfig {
   scope: string;
   /** Sign-in providers, one button each. Empty: the issuer's own sign-in page. */
   connections?: { label: string; connection: string }[];
+  /** Sign-in with a code sent by e-mail, through the issuer's page (connection `email`). */
+  passwordless?: boolean;
 }
 
 export interface Info {

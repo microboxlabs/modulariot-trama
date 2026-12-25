@@ -7,6 +7,8 @@ const lib = () => import("oauth4webapi");
 
 export const CALLBACK_PATH = "/auth/callback";
 export const SIGNED_OUT_PATH = "/auth/signed-out";
+/** The issuer's connection for a code sent by e-mail; its page asks for the address and the code. */
+export const EMAIL_CONNECTION = "email";
 const PENDING = "trama-viewer:pending";
 const SIGNED_OUT = "trama-viewer:signed-out";
 const SILENT_AT = "trama-viewer:silent-at";

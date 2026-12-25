@@ -1171,6 +1171,7 @@ async fn id_tokens_of_every_configured_client_are_accepted() {
         c.oidc_audience = vec![AUDIENCE.into(), " visor-web ".into()];
         c.viewer_client_id = Some("visor-web".into());
         c.viewer_connections = vec!["Google:google-oauth2".into(), " GitHub : github ".into(), "sin-etiqueta".into(), "Otro:a b".into()];
+        c.viewer_passwordless = true;
     })
     .await;
     let c = Client::new(&running);
@@ -1189,6 +1190,7 @@ async fn id_tokens_of_every_configured_client_are_accepted() {
         json!({
             "issuer": iss.url, "clientId": "visor-web", "scope": "openid profile email",
             "connections": [{ "label": "Google", "connection": "google-oauth2" }, { "label": "GitHub", "connection": "github" }],
+            "passwordless": true,
         })
     );
     running.stop().await;

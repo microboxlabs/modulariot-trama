@@ -117,6 +117,10 @@ pub struct Config {
     #[arg(long, env = "TRAMA_OIDC_VIEWER_CONNECTIONS", value_delimiter = ',')]
     pub viewer_connections: Vec<String>,
 
+    /// The web viewer also offers sign-in with a code sent by e-mail (connection `email`).
+    #[arg(long, env = "TRAMA_OIDC_VIEWER_PASSWORDLESS", default_value_t = false)]
+    pub viewer_passwordless: bool,
+
     #[arg(long, env = "TRAMA_OIDC_LEEWAY_SECONDS", default_value_t = 60)]
     pub leeway_seconds: u64,
 

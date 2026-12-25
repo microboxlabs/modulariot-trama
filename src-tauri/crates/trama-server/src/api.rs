@@ -280,7 +280,10 @@ pub async fn info(State(app): S) -> Json<Value> {
     let c = &app.config;
     let login = match (&c.oidc_issuer, &c.viewer_client_id) {
         (Some(issuer), Some(client_id)) if app.dev.is_none() => {
-            json!({ "issuer": issuer, "clientId": client_id, "scope": c.viewer_scope, "connections": connections(&c.viewer_connections) })
+            json!({
+                "issuer": issuer, "clientId": client_id, "scope": c.viewer_scope,
+                "connections": connections(&c.viewer_connections), "passwordless": c.viewer_passwordless,
+            })
         }
         _ => Value::Null,
     };
