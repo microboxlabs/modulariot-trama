@@ -447,8 +447,10 @@ export function islandsApi(client: PlatformClient, slug: string): IslandsApi {
 
 export const ISLAND_IMAGE = `ghcr.io/microboxlabs/trama-island:${__APP_VERSION__}`;
 
+const QUOTE_IN_QUOTES = String.raw`'\''`;
+
 /** A shell word as is when it holds only safe characters, else in single quotes. */
-const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", String.raw`'\''`)}'`);
+const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", QUOTE_IN_QUOTES)}'`);
 
 /** The command that installs a CUSTOMER_NETWORK island with Docker. */
 export function dockerCommand(platform: string, token: string): string {

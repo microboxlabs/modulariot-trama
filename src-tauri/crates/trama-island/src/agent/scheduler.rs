@@ -9,6 +9,7 @@ use crate::outbox::{RunError, RunReport, RunSource, RunTable};
 use crate::runner::stopped;
 use crate::run::{check_bindings, evaluate, find_package, log_path, prepare, send_events, state_path, EventCount, Failure, RecipeReport, Work, MAX_FINDINGS};
 use crate::schedule::{agenda_path, Pick};
+use crate::source::Source;
 use chrono::{SecondsFormat, Utc};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -40,7 +41,7 @@ pub(crate) async fn run(agent: Arc<Agent>, mut stop: watch::Receiver<bool>) {
             let mut agenda = agent.agenda.lock().unwrap_or_else(PoisonError::into_inner);
             let mut changed = agenda.start_schedules(&applied.plan, now);
             let before = agenda.requests.len();
-            agenda.prune(now);
+            agenda.prune(&applied.plan, now);
             changed |= agenda.requests.len() != before;
             let busy: HashSet<String> = running.keys().cloned().collect();
             let free = applied.plan.limits.concurrent_runs.saturating_sub(running.len());
@@ -103,7 +104,7 @@ async fn one(agent: Arc<Agent>, applied: Arc<Applied>, pick: Pick, cancel: Cance
     let started = Instant::now();
     let mut r = RecipeReport { recipe: pick.recipe.clone(), ..Default::default() };
     let limit = Duration::from_secs(applied.plan.limits.run_seconds);
-    let (mut result, timed_out) = {
+    let (result, timed_out) = {
         let work = execute(&agent, &applied, &pick, &cancel, &mut r);
         tokio::pin!(work);
         tokio::select! {
@@ -114,13 +115,13 @@ async fn one(agent: Arc<Agent>, applied: Arc<Applied>, pick: Pick, cancel: Cance
             }
         }
     };
-    if let Err(f) = &mut result {
-        if timed_out {
-            f.code = "timeout";
-            f.message = format!("La ejecución pasó de {} s y se detuvo. {}", limit.as_secs(), f.message);
-        } else if cancel.is_cancelled() {
-            *f = Failure::new("internal", f.stage, format!("La isla se detuvo durante la ejecución. {}", f.message));
-        }
+    let result = match result {
+        Ok(()) if timed_out => Err(Failure::new("timeout", "findings", format!("La ejecución pasó de {} s y terminó después del límite", limit.as_secs()))),
+        Err(f) if timed_out => Err(Failure { code: "timeout", message: format!("La ejecución pasó de {} s y se detuvo. {}", limit.as_secs(), f.message), ..f }),
+        Err(f) if cancel.is_cancelled() => Err(Failure::new("internal", f.stage, format!("La isla se detuvo durante la ejecución. {}", f.message))),
+        other => other,
+    };
+    if let Err(f) = &result {
         if !r.errors.contains(&f.message) {
             r.errors.insert(0, f.message.clone());
         }
@@ -176,15 +177,19 @@ async fn execute(agent: &Agent, applied: &Applied, pick: &Pick, cancel: &Cancel,
     let package = find_package(&entry.recipe, agent.install.recipes_dir.as_deref())?;
     let bindings = Bindings { connections: entry.connections.clone(), parameters: entry.parameters.clone() };
     check_bindings(&package, &bindings, &entry.files, &|name| applied.connections.type_name(name))?;
-    let work = Work { prep: &agent.prep, source: &agent.source, project: &agent.data, package: &package, bindings: &bindings, files: &entry.files, cancel };
+    let source = Arc::new(Source::new(applied.connections.clone()));
+    let prep = agent.engine.prep(source.clone());
+    let work = Work { prep: &prep, source: &source, project: &agent.data, package: &package, bindings: &bindings, files: &entry.files, cancel };
     prepare(&work, r).await?;
     let mut evaluated = Vec::new();
     let mut first: Option<Failure> = None;
     for c in &package.manifest().controls {
-        match evaluate(&agent.prep, &agent.data, c, cancel).await {
+        match evaluate(&prep, &agent.data, c, cancel).await {
             Ok((rows, cut)) => {
                 if cut {
-                    r.errors.push(format!("El control {} dio más de {MAX_FINDINGS} hallazgos: se usan los primeros y no se cierra ninguno", c.id));
+                    let f = Failure::new("control_failed", "control", format!("El control {} dio más de {MAX_FINDINGS} hallazgos: se usan los primeros y no se cierra ninguno", c.id));
+                    r.errors.push(f.message.clone());
+                    first.get_or_insert(f);
                 }
                 r.controls += 1;
                 evaluated.push((c, rows, cut));

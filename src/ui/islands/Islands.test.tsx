@@ -6,18 +6,22 @@ import type { Connection } from "../../dashboard/server";
 import { ADMINS_ONLY, dockerCommand, IslandError, islandMessage, type Island, type IslandsApi, type PlanVersion, type Run } from "../../platform/islands";
 import type { Sealer } from "../../platform/seal";
 import type { CatalogRecipe } from "../../recipes/types";
+import { ShareError } from "../../sharing/api";
 import type { CreatedRunner } from "../../sharing/contract";
 import { REFRESH_MS } from "./IslandPage";
 import { Islands } from "./Islands";
+import { choices } from "./PlanRecipes";
 
-const local = vi.hoisted(() => [
-  { id: "c_ventas", name: "Ventas", type: "POSTGRESQL", target: "db.ejemplo.com:5432/ventas", credential: null },
-  { id: "c_mapa", name: "Mapa", type: "MAPBOX", target: "", credential: null },
-]);
+const listConnections = vi.hoisted(() =>
+  vi.fn(async () => [
+    { id: "c_ventas", name: "Ventas", type: "POSTGRESQL", target: "db.ejemplo.com:5432/ventas", credential: null },
+    { id: "c_mapa", name: "Mapa", type: "MAPBOX", target: "", credential: null },
+  ]),
+);
 
 vi.mock("../../dashboard/server", async (original) => ({
   ...(await original<typeof import("../../dashboard/server")>()),
-  localServer: () => ({ listConnections: async () => local as unknown as Connection[] }),
+  localServer: () => ({ listConnections: listConnections as unknown as () => Promise<Connection[]> }),
 }));
 
 const PLATFORM = "https://plataforma.example.com";
@@ -44,6 +48,8 @@ const RECIPE: CatalogRecipe = {
   controls: [],
   readme: "",
 };
+
+const STOCK: CatalogRecipe = { ...RECIPE, id: "stock", title: "Stock", systems: [], parameters: [] };
 
 const island = (over: Partial<Island> = {}): Island => ({
   id: "i1",
@@ -150,9 +156,9 @@ afterEach(() => {
 
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
 
-async function mount(api: IslandsApi, boards = true) {
+async function mount(api: IslandsApi, boards = true, catalog: () => Promise<CatalogRecipe[]> = async () => [RECIPE]) {
   await act(async () =>
-    root.render(<Islands api={api} organization="acme" platform={PLATFORM} boards={boards ? { api: runners, server: "https://trama.example.com" } : null} catalog={async () => [RECIPE]} sealer={sealer} />),
+    root.render(<Islands api={api} organization="acme" platform={PLATFORM} boards={boards ? { api: runners, server: "https://trama.example.com" } : null} catalog={catalog} sealer={sealer} />),
   );
   await settle();
 }
@@ -377,9 +383,96 @@ describe("Islas", () => {
     await click(button("Quitar isla"));
     await click(host.querySelector<HTMLButtonElement>('[role="alertdialog"] button.danger'));
     expect(api.remove).toHaveBeenCalledWith("i1");
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Se quitó «Bodega», pero su acceso a las pizarras compartidas sigue activo. No se pudo contactar al servidor. Reintentar");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Se quitó «Bodega», pero no se pudo cerrar su acceso a las pizarras compartidas. No se pudo contactar al servidor. Reintentar");
     await click(button("Reintentar"));
     expect(runners.deleteRunner).toHaveBeenLastCalledWith(RUNNER);
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not report the runner of a removed island as deleted when the sharing server does not find it", async () => {
+    const { api } = fake([island()]);
+    runners.deleteRunner.mockRejectedValueOnce(new ShareError(404, "not_found", "No existe."));
+    await mount(api);
+    await openIsland("Bodega");
+    await click(button("Quitar isla"));
+    await click(host.querySelector<HTMLButtonElement>('[role="alertdialog"] button.danger'));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "Se quitó «Bodega», pero no se pudo cerrar su acceso a las pizarras compartidas. El servidor de pizarras compartidas no lo encuentra en tu cuenta: puede ser de otra persona. Reintentar",
+    );
+  });
+
+  it("shows a list that arrives after the next refresh started, and never an older one after a newer", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { api } = fake([]);
+      const answers: ((list: Island[]) => void)[] = [];
+      api.list.mockImplementation(() => new Promise<Island[]>((resolve) => answers.push(resolve)));
+      await mount(api);
+      await act(async () => vi.advanceTimersByTime(REFRESH_MS));
+      await act(async () => answers[0]([island()]));
+      expect(rows()).toEqual(["Bodega, Conectada"]);
+      await act(async () => vi.advanceTimersByTime(REFRESH_MS));
+      await act(async () => answers[2]([island({ name: "Planta" })]));
+      await act(async () => answers[1]([island({ name: "Vieja" })]));
+      expect(rows()).toEqual(["Planta, Conectada"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says when this computer's connections or the recipe catalog do not load, and loads them again", async () => {
+    const entry = { recipe: "ventas-cobro", connections: { erp: "erp-local" }, parameters: {}, files: {}, schedule: { every: "6h" } };
+    const plan: PlanVersion = { number: 2, hash: "h2", document: { format: 1, recipes: [entry], requests: [], limits: {}, serveTables: false }, createdAt: null, createdBy: null };
+    const { api } = fake([island()], plan);
+    listConnections.mockRejectedValueOnce(new Error("Sin respuesta."));
+    const catalog = vi.fn<() => Promise<CatalogRecipe[]>>().mockRejectedValueOnce(new Error("Sin catálogo.")).mockResolvedValue([RECIPE]);
+    await mount(api, true, catalog);
+    await openIsland("Bodega");
+    expect(host.textContent).toContain("No se pudieron leer las conexiones de este computador: Sin respuesta.");
+    expect(host.textContent).toContain("No se pudo leer el catálogo de recetas: Sin catálogo.");
+    expect(labelled("Editar Ventas a cobro")).toBeNull();
+    await click(button("Reintentar"));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(labelled("Editar Ventas a cobro")).not.toBeNull();
+    expect(host.querySelector('select[aria-label="Conexión de este computador"]')?.textContent).toContain("Ventas · PostgreSQL");
+  });
+
+  it("does not offer an install connection that a sealed connection of the same name replaces", () => {
+    const sealedCrm = island({ connections: [{ name: "erp-local", type: "SALESFORCE", encryptionKeyId: KEY_ID, updatedAt: null }] });
+    expect(choices(sealedCrm, [], "POSTGRESQL")).toEqual([]);
+    expect(choices(sealedCrm, [], "SALESFORCE").map((c) => c.name)).toEqual(["erp-local"]);
+    expect(choices(island(), [], "POSTGRESQL").map((c) => c.name)).toEqual(["erp-local"]);
+  });
+
+  it("says when the plan does not load again after a change, and loads it on Reintentar", async () => {
+    const entry = { recipe: "ventas-cobro", connections: { erp: "erp-local" }, parameters: {}, files: {}, schedule: { every: "6h" } };
+    const plan: PlanVersion = { number: 2, hash: "h2", document: { format: 1, recipes: [entry], requests: [], limits: {}, serveTables: false }, createdAt: null, createdBy: null };
+    const { api, state } = fake([island()], plan);
+    await mount(api);
+    await openIsland("Bodega");
+    api.plan.mockImplementationOnce(async () => structuredClone(state.plan)).mockRejectedValueOnce(new Error("No se pudo contactar a la plataforma."));
+    await click(labelled("Quitar Ventas a cobro"));
+    expect(api.savePlan).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("No se pudo contactar a la plataforma. Reintentar");
+    expect(host.querySelector('ul[aria-label="Recetas de la isla"]')?.textContent).toContain("Ventas a cobro");
+    await click(button("Reintentar"));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Sin recetas en el plan.");
+  });
+
+  it("opens the recipe whose Editar was pressed while another one is open", async () => {
+    const ventas = { recipe: "ventas-cobro", connections: { erp: "erp-local" }, parameters: { desde: "2026-01-01" }, files: { extracto: "/datos/a.xlsx" }, schedule: { every: "6h" } };
+    const stock = { recipe: "stock", connections: {}, parameters: {}, files: {}, schedule: { every: "2h" } };
+    const plan: PlanVersion = { number: 2, hash: "h2", document: { format: 1, recipes: [ventas, stock], requests: [], limits: {}, serveTables: false }, createdAt: null, createdBy: null };
+    const { api } = fake([island()], plan);
+    await mount(api, true, async () => [RECIPE, STOCK]);
+    await openIsland("Bodega");
+    await click(labelled("Editar Ventas a cobro"));
+    expect(host.querySelector('section[aria-label="Editar Ventas a cobro"]')).not.toBeNull();
+    await click(labelled("Editar Stock"));
+    expect(host.querySelector('section[aria-label="Editar Ventas a cobro"]')).toBeNull();
+    expect(host.querySelector('section[aria-label="Editar Stock"]')).not.toBeNull();
+    await click(button("Guardar receta"));
+    expect(api.savePlan).toHaveBeenCalledWith("i1", expect.objectContaining({ recipes: [ventas, stock] }));
   });
 });

@@ -94,15 +94,16 @@ pub(crate) mod tests {
     #[test]
     fn a_connection_opens_with_the_island_key_and_must_match_its_entry() {
         let k = key();
+        let secret = uuid::Uuid::now_v7().to_string();
         let plaintext = json!({
             "format": 1, "name": "c-erp", "type": "POSTGRESQL", "target": "db.local:5432/ventas",
             "settings": { "host": "db.local", "port": 5432, "database": "ventas", "tls": "verify-full" },
-            "credential": { "kind": "USERNAME_PASSWORD", "username": "lector", "password": "clave-de-prueba" }
+            "credential": { "kind": "USERNAME_PASSWORD", "username": "lector", "password": secret }
         });
         let sealed = seal(&k, &plaintext);
         let spec = connection(&k, "c-erp", "POSTGRESQL", &sealed).unwrap();
         assert_eq!((spec.name.as_str(), spec.kind.as_str(), spec.target.as_deref()), ("c-erp", "POSTGRESQL", Some("db.local:5432/ventas")));
-        assert_eq!(spec.credential.as_ref().unwrap()["password"], "clave-de-prueba");
+        assert_eq!(spec.credential.as_ref().unwrap()["password"], secret);
         assert_eq!(spec.settings.as_ref().unwrap()["host"], "db.local");
 
         assert!(connection(&k, "c-otra", "POSTGRESQL", &sealed).unwrap_err().contains("otra conexión"));

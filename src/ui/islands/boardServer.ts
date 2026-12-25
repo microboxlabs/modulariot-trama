@@ -28,7 +28,7 @@ function message(e: unknown): string {
 }
 
 /** Ignores a runner the sharing server no longer has, or that belongs to someone else. */
-export async function deleteRunner(runners: Pick<SharingApi, "deleteRunner">, id: string): Promise<void> {
+async function deleteRunner(runners: Pick<SharingApi, "deleteRunner">, id: string): Promise<void> {
   try {
     await runners.deleteRunner(id);
   } catch (e) {
@@ -36,10 +36,12 @@ export async function deleteRunner(runners: Pick<SharingApi, "deleteRunner">, id
   }
 }
 
-/** One attempt per island and key: a failed one waits for `retry` or a new key. */
+/** One attempt per island and key: a failed one waits for `retry` or a new key. A runner it could not delete is deleted again on each `sync`. */
 export class BoardServerLinks {
   private readonly states = new Map<string, LinkState>();
   private readonly listeners = new Set<() => void>();
+  private readonly undeleted = new Set<string>();
+  private cleaning = false;
   version = 0;
 
   /** `deps` returns null while the sharing server is not ready. */
@@ -54,11 +56,13 @@ export class BoardServerLinks {
 
   stateOf(island: Island): LinkState | null {
     const state = this.states.get(island.id);
-    return state && state.key === island.encryptionKeyId ? state : null;
+    return state?.key === island.encryptionKeyId ? state : null;
   }
 
   sync(islands: readonly Island[]): void {
-    if (!this.deps()) return;
+    const deps = this.deps();
+    if (!deps) return;
+    void this.clean(deps);
     for (const island of islands) {
       if (needsBoardServer(island) && !this.stateOf(island)) void this.link(island);
     }
@@ -75,22 +79,42 @@ export class BoardServerLinks {
     this.listeners.forEach((fn) => fn());
   }
 
+  private async drop(deps: LinkDeps, id: string): Promise<void> {
+    try {
+      await deleteRunner(deps.runners, id);
+      this.undeleted.delete(id);
+    } catch {
+      this.undeleted.add(id);
+    }
+  }
+
+  private async clean(deps: LinkDeps): Promise<void> {
+    if (this.cleaning || !this.undeleted.size) return;
+    this.cleaning = true;
+    for (const id of [...this.undeleted]) await this.drop(deps, id);
+    this.cleaning = false;
+  }
+
   private async link(island: Island): Promise<void> {
     const deps = this.deps()!;
     const key = island.encryptionKeyId!;
-    this.set(island.id, { key, status: "working" });
+    const attempt: LinkState = { key, status: "working" };
+    this.set(island.id, attempt);
+    const finish = (state: LinkState) => {
+      if (this.states.get(island.id) === attempt) this.set(island.id, state);
+    };
     let runner: CreatedRunner | null = null;
     try {
       runner = await deps.runners.createRunner([...island.name.trim()].slice(0, RUNNER_NAME_MAX).join(""));
       const { sealed } = await deps.sealer.boardServer(deps.server, runner.token, island.encryptionKey!);
       await deps.islands.putBoardServer(island.id, { runnerId: runner.id, sealed, encryptionKeyId: key });
     } catch (e) {
-      if (runner) await deleteRunner(deps.runners, runner.id).catch(() => {});
-      this.set(island.id, { key, status: "failed", message: message(e) });
+      if (runner) await this.drop(deps, runner.id);
+      finish({ key, status: "failed", message: message(e) });
       return;
     }
-    this.set(island.id, { key, status: "done" });
+    finish({ key, status: "done" });
     const old = island.boardServer?.runnerId;
-    if (old && old !== runner.id) await deleteRunner(deps.runners, old).catch(() => {});
+    if (old && old !== runner.id) await this.drop(deps, old);
   }
 }

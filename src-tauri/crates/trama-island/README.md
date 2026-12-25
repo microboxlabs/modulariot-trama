@@ -33,7 +33,7 @@ TRAMA_PLATFORM_URL=http://localhost:8080 TRAMA_ISLAND_ENROLLMENT=<token> \
 | --- | --- |
 | `TRAMA_PLATFORM_URL` | Platform base URL: https, or http to localhost or 127.0.0.1. Read on the first start; the identity file keeps it. |
 | `TRAMA_ISLAND_ENROLLMENT` | The enrollment token. Read only while the island has no identity. |
-| `HTTPS_PROXY`, `NO_PROXY` | Proxy for the platform and the board server. Queries to connections do not use it. |
+| `HTTPS_PROXY`, `NO_PROXY` | Proxy for the platform, the board server and the connections over HTTP: every type except PostgreSQL, MySQL, MariaDB and SQLite. Put in `NO_PROXY` the hosts to reach without the proxy. |
 
 | Exit code | When |
 | --- | --- |
@@ -70,7 +70,7 @@ Relative paths start at the install file's folder.
 
 ### What the agent does
 
-1. On the first start it creates its keys, enrolls with the token and saves its identity. Later starts reuse them. To enroll again, delete `datos/isla/identidad.json` (and `datos/isla/claves/` for new keys) and start with a new token.
+1. On the first start it creates its keys, enrolls with the token and saves its identity. Later starts reuse them. To enroll again, delete `datos/isla/identidad.json` (and `datos/isla/claves/` for new keys) and start with a new token. The new enrollment moves the plan, agenda, findings state and unsent reports of the previous one to `datos/isla/anterior-<time>/`.
 2. It keeps a WebSocket open to `<platform>/api/v1/trama/opamp`. After an error it waits 1 s, doubling up to 60 s; the wait goes back to 1 s after a connection that lasted 60 s. After a 401 or a revocation it tries every 5 minutes and logs that once.
 3. It applies each plan the platform sends and saves it in `datos/isla/plan.json`. A plan that does not parse is reported as failed, and the current plan stays. When the platform is unreachable it goes on with the saved plan.
 4. It runs each recipe of the plan on its schedule, and each run request once, also after a restart. A recipe that fell behind while the island was stopped runs once.
@@ -95,7 +95,7 @@ A recipe never runs twice at once. `limits.concurrentRuns` caps the runs at once
 | `file_missing` | `source` | A file of `files` does not exist, or a file source has no file. |
 | `source_failed` | `source` | A query or a file load failed. |
 | `step_failed` | `step`, `publish` | A step or a table failed, or a step waits for a person to approve its program. |
-| `control_failed` | `control` | A control's query failed. |
+| `control_failed` | `control` | A control's query failed, or it gave more than 10 000 rows. |
 | `timeout` | where it stopped | The run passed `limits.runSeconds`. |
 | `internal` | any | No DuckDB, the island stopped during the run, or the findings were not saved or not sent. |
 

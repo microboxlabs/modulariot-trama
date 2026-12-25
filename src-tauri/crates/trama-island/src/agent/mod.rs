@@ -29,6 +29,9 @@ use std::time::Duration;
 use tokio::sync::{watch, Notify};
 use trama_prep::Prep;
 
+/// How long a stop waits for run reports in flight.
+const LAST_SEND: Duration = Duration::from_secs(10);
+
 /// Reads an environment variable.
 pub type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
@@ -108,7 +111,7 @@ pub(crate) struct Agent {
     sequence: AtomicU64,
     started: u64,
     timing: Timing,
-    _engine: EngineDir,
+    engine: EngineDir,
 }
 
 fn unix_nanos() -> u64 {
@@ -198,6 +201,25 @@ fn saved_plan(data: &std::path::Path, key: &crypto_box::SecretKey, local: &[Loca
     Applied::new(plan, saved.hash_bytes(), &sealed, key, local).map(Some)
 }
 
+/// Moves the plan, agenda, findings and unsent reports of a previous enrollment to
+/// `datos/isla/anterior-<time>/`, so a new identity does not take them over.
+async fn set_aside(data: &std::path::Path) -> Result<(), String> {
+    let mut aside: Option<PathBuf> = None;
+    for file in [plan::saved_path(data), agenda_path(data), state_path(data), outbox::path(data)] {
+        if !tokio::fs::try_exists(&file).await.unwrap_or(false) {
+            continue;
+        }
+        let folder = aside.get_or_insert_with(|| identity::folder(data).join(format!("anterior-{}", Timestamp::now().strftime("%Y%m%dT%H%M%SZ"))));
+        tokio::fs::create_dir_all(&folder).await.map_err(|e| format!("{}: {e}", folder.display()))?;
+        let to = folder.join(file.file_name().unwrap_or_default());
+        tokio::fs::rename(&file, &to).await.map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    if let Some(folder) = aside {
+        say(format!("El plan y el estado de la inscripción anterior quedan en {}", folder.display()));
+    }
+    Ok(())
+}
+
 /// The identity and keys of an enrolled island, or a first enrollment. `None`: stopped while
 /// waiting for the platform.
 async fn enrolled(options: &Options, client: &reqwest::Client, stop: &mut watch::Receiver<bool>) -> Result<Option<Enrolled>, Fatal> {
@@ -222,6 +244,7 @@ async fn enrolled(options: &Options, client: &reqwest::Client, stop: &mut watch:
     loop {
         match identity::enroll(client, &platform, token, &keys).await {
             Ok(identity) => {
+                set_aside(data).await.map_err(fatal(1))?;
                 identity.save(data).map_err(fatal(1))?;
                 say(format!("Isla «{}» inscrita en {}", identity.name, identity.organization.name));
                 return Ok(Some(Enrolled::new(identity, keys)));
@@ -239,11 +262,20 @@ async fn enrolled(options: &Options, client: &reqwest::Client, stop: &mut watch:
     }
 }
 
-/// Sends the run reports after each run and every `reports_every` while some wait.
+/// Sends the run reports after each run and every `reports_every` while some wait. After a stop
+/// the reports being sent have `LAST_SEND`; those not sent stay in the outbox.
 async fn reports(agent: Arc<Agent>, mut stop: watch::Receiver<bool>) {
     let mut failing: Option<String> = None;
     loop {
-        send_reports(&agent, &mut failing).await;
+        let send = send_reports(&agent, &mut failing);
+        tokio::pin!(send);
+        tokio::select! {
+            _ = &mut send => {}
+            _ = stopped(&mut stop) => {
+                let _ = tokio::time::timeout(LAST_SEND, send).await;
+                return;
+            }
+        }
         tokio::select! {
             _ = stopped(&mut stop) => return,
             _ = agent.flush.notified() => {}
@@ -271,7 +303,7 @@ pub async fn run(options: Options, stop: watch::Receiver<bool>) -> Result<Ending
     let client = crate::http_client().map_err(fatal(1))?;
     let data = options.data.clone();
     let folder = identity::folder(&data);
-    std::fs::create_dir_all(&folder).map_err(|e| Fatal { code: 1, message: format!("{}: {e}", folder.display()) })?;
+    tokio::fs::create_dir_all(&folder).await.map_err(|e| Fatal { code: 1, message: format!("{}: {e}", folder.display()) })?;
     let mut waiting = stop.clone();
     let Some(island) = enrolled(&options, &client, &mut waiting).await? else { return Ok(Ending::Stopped) };
     let island = Arc::new(island);
@@ -335,7 +367,7 @@ pub async fn run(options: Options, stop: watch::Receiver<bool>) -> Result<Ending
         sequence: AtomicU64::new(0),
         started: unix_nanos(),
         timing: options.timing,
-        _engine: engine,
+        engine,
     });
 
     let (quit, quitting) = watch::channel(false);
@@ -358,7 +390,7 @@ pub async fn run(options: Options, stop: watch::Receiver<bool>) -> Result<Ending
     let _ = scheduler.await;
     let _ = boards.await;
     let _ = sender.await;
-    let _ = tokio::time::timeout(Duration::from_secs(10), send_reports(&agent, &mut None)).await;
+    let _ = tokio::time::timeout(LAST_SEND, send_reports(&agent, &mut None)).await;
     disconnect.send_replace(true);
     let _ = tokio::time::timeout(Duration::from_secs(10), opamp).await;
     let ending = *ending.lock().unwrap_or_else(PoisonError::into_inner);

@@ -57,10 +57,14 @@ describe("island texts", () => {
     expect(planLine({ ...plan, applyStatus: "FAILED", applyError: "El plan no se pudo leer." })).toBe("El plan falló: El plan no se pudo leer.");
   });
 
-  it("names a failed recipe from the island's health", () => {
+  it("names a failed recipe from the island's health, also while the plan is healthy", () => {
     const health = { healthy: false, lastError: null, components: { recetas: { healthy: false, lastError: "ventas: source_failed" }, pizarras: { healthy: true, lastError: null } } };
     expect(healthLine(island({ health }))).toBe("Recetas: ventas, falló la lectura de una fuente");
-    expect(healthLine(island({ health: { ...health, healthy: true } }))).toBeNull();
+    expect(healthLine(island({ health: { ...health, healthy: true } }))).toBe("Recetas: ventas, falló la lectura de una fuente");
+    const fine = { healthy: true, lastError: null, components: { recetas: { healthy: true, lastError: null } } };
+    expect(healthLine(island({ health: fine }))).toBeNull();
+    expect(healthLine(island({ health: { ...fine, healthy: false, lastError: "El plan no se pudo leer" } }))).toBe("El plan no se pudo leer");
+    expect(healthLine(island({ health: null }))).toBeNull();
   });
 
   it("describes a run and its error in Spanish", () => {

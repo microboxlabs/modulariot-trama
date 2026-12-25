@@ -53,10 +53,10 @@ const STAGE: Record<string, string> = {
 
 const COMPONENT: Record<string, string> = { recetas: "Recetas", pizarras: "Pizarras compartidas" };
 
-/** Null while the island is healthy or has not reported. The recipes component names the failed run as `<recipe>: <code>`. */
+/** Null while the island and its components are healthy, or before it reports. The recipes component names the failed run as `<recipe>: <code>`. */
 export function healthLine(island: Island): string | null {
   const health = island.health;
-  if (!health || health.healthy) return null;
+  if (!health) return null;
   const parts = Object.entries(health.components)
     .filter(([, c]) => !c.healthy)
     .map(([name, c]) => {
@@ -65,13 +65,15 @@ export function healthLine(island: Island): string | null {
       const [recipe, code] = c.lastError.split(": ");
       return code && RUN_ERROR[code] ? `${label}: ${recipe}, ${RUN_ERROR[code].toLowerCase()}` : `${label}: ${c.lastError}`;
     });
-  return parts.length ? parts.join(" · ") : (health.lastError ?? "Con problemas");
+  if (parts.length) return parts.join(" · ");
+  return health.healthy ? null : (health.lastError ?? "Con problemas");
 }
 
 export function runErrorText(error: RunError): string {
   const what = RUN_ERROR[error.code] ?? `Error ${error.code}`;
   const stage = error.stage ? ` (etapa: ${STAGE[error.stage] ?? error.stage})` : "";
-  return `${what}${stage}${error.message ? `: ${error.message}` : ""}`;
+  const detail = error.message ? `: ${error.message}` : "";
+  return `${what}${stage}${detail}`;
 }
 
 const numbers = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 1 });
@@ -101,7 +103,8 @@ export function runLine(run: Run, now = Date.now()): string {
 
 export function tablesLine(run: Run): string | null {
   if (!run.tables.length) return null;
-  return `Tablas: ${run.tables.map((t) => (t.rows === null ? t.table : `${t.table} (${plural(t.rows, "fila", "filas")})`)).join(", ")}`;
+  const tables = run.tables.map((t) => (t.rows === null ? t.table : `${t.table} (${plural(t.rows, "fila", "filas")})`));
+  return `Tablas: ${tables.join(", ")}`;
 }
 
 export function lastRunLine(run: Run | null, now = Date.now()): string | null {

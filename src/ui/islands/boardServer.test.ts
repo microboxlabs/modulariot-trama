@@ -89,6 +89,47 @@ describe("board-server key of an island", () => {
     expect(links.stateOf(island())).toMatchObject({ status: "failed", message: "El servidor de pizarras compartidas no admite más islas conectadas." });
   });
 
+  it("keeps the runners it could not delete and deletes them on the next sync", async () => {
+    const create = vi.fn().mockResolvedValueOnce(runner("N".repeat(22))).mockResolvedValueOnce(runner("M".repeat(22)));
+    const put = vi.fn().mockRejectedValueOnce(new Error("La plataforma no respondió.")).mockResolvedValueOnce(undefined);
+    const d = deps({ create, put });
+    const unreachable = new Error("No se pudo contactar al servidor de compartir.");
+    d.runners.deleteRunner.mockRejectedValueOnce(unreachable).mockRejectedValueOnce(unreachable);
+    const links = new BoardServerLinks(() => d);
+    const stale = island({ boardServer: { runnerId: "O".repeat(22), encryptionKeyId: "0000000000000000", updatedAt: null } });
+    links.sync([stale]);
+    await settled();
+    links.retry(stale);
+    await settled();
+    expect(links.stateOf(stale)?.status).toBe("done");
+    expect(d.islands.putBoardServer).toHaveBeenLastCalledWith("i1", expect.objectContaining({ runnerId: "M".repeat(22) }));
+    expect(d.runners.deleteRunner.mock.calls).toEqual([["N".repeat(22)], ["O".repeat(22)]]);
+    links.sync([]);
+    await settled();
+    expect(d.runners.deleteRunner.mock.calls.slice(2)).toEqual([["N".repeat(22)], ["O".repeat(22)]]);
+    links.sync([]);
+    await settled();
+    expect(d.runners.deleteRunner).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(["fails", "succeeds"])("keeps the state of the island's new key when the link for its old key %s later", async (end) => {
+    let finish!: () => void;
+    const first = new Promise<CreatedRunner>((resolve, reject) => {
+      finish = () => (end === "fails" ? reject(new Error("No se pudo contactar al servidor de compartir.")) : resolve(runner("A".repeat(22))));
+    });
+    const create = vi.fn().mockReturnValueOnce(first).mockReturnValue(new Promise<CreatedRunner>(() => {}));
+    const d = deps({ create });
+    const links = new BoardServerLinks(() => d);
+    const rotated = island({ encryptionKeyId: "b2b2b2b2b2b2b2b2" });
+    links.sync([island()]);
+    links.sync([rotated]);
+    finish();
+    await settled();
+    expect(links.stateOf(rotated)).toEqual({ key: "b2b2b2b2b2b2b2b2", status: "working" });
+    links.sync([rotated]);
+    expect(d.runners.createRunner).toHaveBeenCalledTimes(2);
+  });
+
   it("does nothing while the sharing server is not ready", async () => {
     const links = new BoardServerLinks(() => null);
     links.sync([island()]);

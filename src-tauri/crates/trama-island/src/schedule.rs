@@ -24,7 +24,7 @@ pub enum Schedule {
 
 /// `90m`, `6h`, `2d`.
 fn interval(text: &str) -> Option<SignedDuration> {
-    let (n, unit) = text.split_at(text.len().checked_sub(1)?);
+    let (n, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
     if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -236,9 +236,9 @@ impl Agenda {
         }
     }
 
-    /// Forgets request ids handled more than 7 days before `now`.
-    pub fn prune(&mut self, now: Timestamp) {
-        self.requests.retain(|_, at| at.parse::<Timestamp>().is_ok_and(|t| now.duration_since(t) < REQUEST_MEMORY));
+    /// Forgets request ids handled more than 7 days before `now` that `plan` no longer has.
+    pub fn prune(&mut self, plan: &Plan, now: Timestamp) {
+        self.requests.retain(|id, at| plan.requests.iter().any(|r| &r.id == id) || at.parse::<Timestamp>().is_ok_and(|t| now.duration_since(t) < REQUEST_MEMORY));
     }
 
     /// The runs to start at `now`: requests first, oldest first, then recipes due, the most
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(Schedule::parse(&json!({ "every": "5m" })).unwrap(), Some(Schedule::Every(MIN_EVERY)));
         assert_eq!(Schedule::parse(&json!({ "every": "30d" })).unwrap(), Some(Schedule::Every(MAX_EVERY)));
         assert_eq!(Schedule::parse(&Value::Null).unwrap(), None);
-        for bad in [json!({ "every": "4m" }), json!({ "every": "31d" }), json!({ "every": "6" }), json!({ "every": "h" }), json!({ "every": "-5m" }), json!({ "every": "1.5h" }), json!({ "every": 60 })] {
+        for bad in [json!({ "every": "4m" }), json!({ "every": "31d" }), json!({ "every": "6" }), json!({ "every": "h" }), json!({ "every": "-5m" }), json!({ "every": "1.5h" }), json!({ "every": 60 }), json!({ "every": "é" }), json!({ "every": "5é" })] {
             assert!(Schedule::parse(&bad).is_err(), "{bad}");
         }
         assert!(Schedule::parse(&json!({ "at": ["18:00", "06:00", "06:00"], "timeZone": "America/Santiago" })).is_ok());
@@ -410,7 +410,11 @@ mod tests {
             [Pick { recipe: "ventas".into(), request: None, slot: Some(t("2026-12-24T13:00:00Z")) }],
             "the most overdue first, within the limit"
         );
-        restarted.prune(t("2027-01-02T00:00:00Z"));
+        let week = t("2027-01-02T00:00:00Z");
+        restarted.prune(&p, week);
+        assert_eq!(restarted.requests.len(), 3, "a request still in the plan keeps its mark");
+        assert!(restarted.pick(&p, &HashSet::new(), 4, week).iter().all(|p| p.request.is_none()));
+        restarted.prune(&Plan::default(), week);
         assert!(restarted.requests.is_empty());
     }
 }

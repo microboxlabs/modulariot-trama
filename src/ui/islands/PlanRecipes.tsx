@@ -16,8 +16,8 @@ interface Choice {
 /** The names the island can bind to a role: its sealed connections, then its install ones, as the island looks them up. */
 export function choices(island: Island, local: readonly Connection[], type: string): Choice[] {
   const named = new Map(local.map((c) => [c.id, c.name]));
+  const taken = new Set(island.connections.map((c) => c.name));
   const sealed = island.connections.filter((c) => c.type === type).map((c) => ({ name: c.name, label: named.get(c.name) ?? otherComputer(c.type) }));
-  const taken = new Set(sealed.map((c) => c.name));
   const install = (island.effective?.connections ?? [])
     .filter((c) => c.source === "install" && c.type === type && !taken.has(c.name))
     .map((c) => ({ name: c.name, label: `${c.name} · instalada en la isla` }));
@@ -52,6 +52,11 @@ export function entryForm(recipe: CatalogRecipe, entry: PlanRecipe | null, optio
 
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/])/;
 
+function fileProblem(path: string): string | null {
+  if (ABSOLUTE.test(path)) return null;
+  return path ? "Escribe la ruta completa, desde la raíz." : "Escribe dónde está el archivo en la isla.";
+}
+
 /** The plan entry, or per field what is missing: keys `c:<role>`, `f:<role>`, `p:<name>` and `schedule`. */
 export function planEntry(recipe: CatalogRecipe, form: EntryForm): { entry: PlanRecipe } | { problems: Record<string, string> } {
   const problems: Record<string, string> = {};
@@ -64,8 +69,9 @@ export function planEntry(recipe: CatalogRecipe, form: EntryForm): { entry: Plan
   const paths: Record<string, string> = {};
   for (const s of files(recipe)) {
     const path = form.files[s.role]?.trim() ?? "";
-    if (ABSOLUTE.test(path)) paths[s.role] = path;
-    else problems[`f:${s.role}`] = path ? "Escribe la ruta completa, desde la raíz." : "Escribe dónde está el archivo en la isla.";
+    const problem = fileProblem(path);
+    if (problem) problems[`f:${s.role}`] = problem;
+    else paths[s.role] = path;
   }
   const parameters: Record<string, ParameterValue> = {};
   for (const p of recipe.parameters) {
@@ -153,24 +159,22 @@ export function PlanRecipes({ island, api, catalog, local, onChanged }: Readonly
     setBusy(false);
   };
 
-  if (plan === undefined) {
-    return loadError ? (
-      <p className="ai-error" role="alert">
-        {loadError}{" "}
-        <button type="button" className="link" onClick={() => setLoads((n) => n + 1)}>
-          Reintentar
-        </button>
-      </p>
-    ) : (
-      <p className="ai-muted">Abriendo el plan…</p>
-    );
-  }
+  const failed = loadError ? (
+    <p className="ai-error" role="alert">
+      {loadError}{" "}
+      <button type="button" className="link" onClick={() => setLoads((n) => n + 1)}>
+        Reintentar
+      </button>
+    </p>
+  ) : null;
+  if (plan === undefined) return failed ?? <p className="ai-muted">Abriendo el plan…</p>;
   const doc = plan?.document ?? EMPTY_PLAN;
   const inPlan = new Set(doc.recipes.map((r) => r.recipe));
   const known = (id: string) => catalog?.find((r) => r.id === id) ?? null;
 
   return (
     <>
+      {failed}
       {doc.recipes.length ? (
         <ul className="island-list" aria-label="Recetas de la isla">
           {doc.recipes.map((r) => {
@@ -207,11 +211,7 @@ export function PlanRecipes({ island, api, catalog, local, onChanged }: Readonly
       ) : (
         <p className="ai-muted">Sin recetas en el plan.</p>
       )}
-      {note && (
-        <p className="ai-muted" role="status">
-          {note}
-        </p>
-      )}
+      {note && <output className="ai-muted">{note}</output>}
       {error && (
         <p className="ai-error" role="alert">
           {error}
@@ -219,6 +219,7 @@ export function PlanRecipes({ island, api, catalog, local, onChanged }: Readonly
       )}
       {editing ? (
         <RecipeEditor
+          key={editing.recipe ?? ""}
           island={island}
           local={local}
           catalog={catalog ?? []}
@@ -251,7 +252,7 @@ export function PlanRecipes({ island, api, catalog, local, onChanged }: Readonly
             void save((d) => ({ ...d, serveTables: on }));
           }}
         />
-        Las pizarras compartidas pueden consultar las tablas de la isla
+        <span>Las pizarras compartidas pueden consultar las tablas de la isla</span>
       </label>
     </>
   );

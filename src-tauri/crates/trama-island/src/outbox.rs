@@ -4,7 +4,7 @@
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -81,11 +81,31 @@ impl Outbox {
         }
         let mut line = serde_json::to_string(report).map_err(|e| e.to_string())?;
         line.push('\n');
-        std::fs::OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f| f.write_all(line.as_bytes())).map_err(io)
+        let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(&self.path).map_err(io)?;
+        let len = file.metadata().map_err(io)?.len();
+        if len > 0 {
+            let mut last = [0u8];
+            file.seek(SeekFrom::Start(len - 1)).and_then(|_| file.read_exact(&mut last)).map_err(io)?;
+            if last[0] != b'\n' {
+                line.insert(0, '\n');
+            }
+        }
+        if let Err(e) = file.write_all(line.as_bytes()) {
+            let _ = file.set_len(len);
+            return Err(io(e));
+        }
+        Ok(())
     }
 
-    fn read(&self) -> Vec<RunReport> {
-        std::fs::read_to_string(&self.path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    /// The reports of the file, skipping lines that do not read, and its number of lines.
+    fn read(&self) -> Result<(Vec<RunReport>, usize), String> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((vec![], 0)),
+            Err(e) => return Err(format!("{}: {e}", self.path.display())),
+        };
+        let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()).collect();
+        Ok((lines.iter().filter_map(|l| serde_json::from_slice(l).ok()).collect(), lines.len()))
     }
 
     fn write(&self, reports: &[RunReport]) -> Result<(), String> {
@@ -100,21 +120,20 @@ impl Outbox {
 
     /// The reports not sent yet, oldest first. Reports that finished more than 7 days before
     /// `now`, and lines that do not read, are dropped from the file.
-    pub fn pending(&self, now: Timestamp) -> Vec<RunReport> {
+    pub fn pending(&self, now: Timestamp) -> Result<Vec<RunReport>, String> {
         let _one = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
-        let all = self.read();
+        let (all, lines) = self.read()?;
         let kept: Vec<RunReport> = all.into_iter().filter(|r| r.finished_at.parse::<Timestamp>().is_ok_and(|t| now.duration_since(t) <= KEEP)).collect();
-        if kept.len() != text.lines().count() {
+        if kept.len() != lines {
             let _ = self.write(&kept);
         }
-        kept
+        Ok(kept)
     }
 
     /// Drops the reports with these ids.
     pub fn remove(&self, ids: &HashSet<String>) -> Result<(), String> {
         let _one = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let kept: Vec<RunReport> = self.read().into_iter().filter(|r| !ids.contains(&r.id)).collect();
+        let kept: Vec<RunReport> = self.read()?.0.into_iter().filter(|r| !ids.contains(&r.id)).collect();
         self.write(&kept)
     }
 }
@@ -152,7 +171,7 @@ async fn post(client: &reqwest::Client, url: &str, token: &str, runs: &[RunRepor
 pub async fn flush(outbox: &Outbox, client: &reqwest::Client, platform: &str, token: &(dyn Fn() -> String + Sync), now: Timestamp) -> Result<usize, String> {
     let url = format!("{platform}{RUNS_PATH}");
     let mut sent = 0;
-    for batch in outbox.pending(now).chunks(BATCH) {
+    for batch in outbox.pending(now)?.chunks(BATCH) {
         let mut done: HashSet<String> = HashSet::new();
         match post(client, &url, &token(), batch).await {
             Answer::Accepted => done.extend(batch.iter().map(|r| r.id.clone())),
@@ -209,16 +228,16 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outbox = Outbox::new(dir.path());
         let now: Timestamp = "2026-12-24T12:00:00Z".parse().unwrap();
-        assert!(outbox.pending(now).is_empty());
+        assert!(outbox.pending(now).unwrap().is_empty());
         outbox.push(&report("viejo", "2026-12-17T11:59:59Z")).unwrap();
         outbox.push(&report("justo", "2026-12-17T12:00:00Z")).unwrap();
         outbox.push(&report("nuevo", "2026-12-24T11:00:00Z")).unwrap();
         std::fs::OpenOptions::new().append(true).open(path(dir.path())).unwrap().write_all(b"no es json\n").unwrap();
         let ids = |rs: Vec<RunReport>| rs.into_iter().map(|r| r.id).collect::<Vec<_>>();
-        assert_eq!(ids(outbox.pending(now)), ["justo", "nuevo"]);
+        assert_eq!(ids(outbox.pending(now).unwrap()), ["justo", "nuevo"]);
         assert_eq!(std::fs::read_to_string(path(dir.path())).unwrap().lines().count(), 2, "dropped lines leave the file");
         outbox.remove(&["justo".to_string()].into()).unwrap();
-        assert_eq!(ids(outbox.pending(now)), ["nuevo"]);
+        assert_eq!(ids(outbox.pending(now).unwrap()), ["nuevo"]);
 
         let line: serde_json::Value = serde_json::from_str(std::fs::read_to_string(path(dir.path())).unwrap().trim()).unwrap();
         assert_eq!(line["requestId"], serde_json::Value::Null);
@@ -228,5 +247,23 @@ pub(crate) mod tests {
         let mut failed = report("fallo", "2026-12-24T11:00:00Z");
         failed.error = Some(RunError { code: "source_failed".into(), stage: "source".into(), message: None });
         assert_eq!(serde_json::to_value(&failed).unwrap()["error"], serde_json::json!({ "code": "source_failed", "stage": "source" }));
+    }
+
+    #[test]
+    fn a_cut_line_with_an_invalid_byte_hides_no_other_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Outbox::new(dir.path());
+        let now: Timestamp = "2026-12-24T12:00:00Z".parse().unwrap();
+        outbox.push(&report("antes", "2026-12-24T11:00:00Z")).unwrap();
+        std::fs::OpenOptions::new().append(true).open(path(dir.path())).unwrap().write_all(b"{\"id\":\"cort\xc3").unwrap();
+        outbox.push(&report("despues", "2026-12-24T11:30:00Z")).unwrap();
+        let ids: Vec<String> = outbox.pending(now).unwrap().into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, ["antes", "despues"]);
+        assert_eq!(std::fs::read_to_string(path(dir.path())).unwrap().lines().count(), 2, "the cut line leaves the file");
+
+        std::fs::remove_file(path(dir.path())).unwrap();
+        std::fs::create_dir(path(dir.path())).unwrap();
+        assert!(outbox.pending(now).is_err(), "a file that does not read is not an empty queue");
+        assert!(outbox.remove(&HashSet::new()).is_err());
     }
 }

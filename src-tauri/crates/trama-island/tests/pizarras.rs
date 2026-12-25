@@ -262,6 +262,9 @@ async fn proyecto_reads_the_published_tables() {
     let island = Island::new(Config::parse(&text, &s.root).unwrap(), &|_| None).unwrap();
     assert_eq!(island.run().await.status, "ok");
     let project = s.root.join("isla");
+    let key = project.join("datos/isla/claves/sobre.key");
+    std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+    std::fs::write(&key, "no se lee").unwrap();
     let engine = EngineDir::new(Some(&duckdb)).unwrap();
     let tables = Tables { prep: engine.prep(s.source.clone()), project };
 
@@ -274,11 +277,15 @@ async fn proyecto_reads_the_published_tables() {
     count["request"]["parameters"] = json!([]);
     stream.send("run", count);
     stream.send("run", job("j_p", "proyecto", "select 1"));
-    let mut posts = [server.post().await, server.post().await];
+    let mut private = job("j_k", "proyecto", &format!("select content from read_blob('{}')", key.display()));
+    private["request"]["parameters"] = json!([]);
+    stream.send("run", private);
+    let mut posts = [server.post().await, server.post().await, server.post().await];
     posts.sort_by_key(|p| p["path"].as_str().unwrap().to_string());
-    assert_eq!(posts[1]["path"], format!("{JOBS_PATH}/j_t"));
-    assert_eq!(posts[1]["body"]["reading"]["rows"], json!([{ "n": 3 }]), "{}", posts[1]);
-    assert_eq!(posts[0]["body"]["error"]["kind"], "unsupported", "proyecto takes no parameters: {}", posts[0]);
+    assert_eq!(posts[2]["path"], format!("{JOBS_PATH}/j_t"));
+    assert_eq!(posts[2]["body"]["reading"]["rows"], json!([{ "n": 3 }]), "{}", posts[2]);
+    assert_eq!(posts[1]["body"]["error"]["kind"], "unsupported", "proyecto takes no parameters: {}", posts[1]);
+    assert_eq!(posts[0]["body"]["error"]["code"], "not_allowed", "the island's keys are not readable: {}", posts[0]);
     stop.send_replace(true);
     assert_eq!(exit(serving).await, Exit::Stopped);
 }

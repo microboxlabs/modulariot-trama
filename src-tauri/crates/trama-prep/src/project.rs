@@ -1,9 +1,9 @@
 //! Queries on the project's published tables (the built-in connection `proyecto`):
-//! one view per table, under the lockdown, at most `max_rows + 1` rows.
+//! one view per table, under the lockdown of `datos/tablas/`, at most `max_rows + 1` rows.
 
 use crate::engine::{translate, Cancel, Script};
 use crate::error::Result;
-use crate::layout::Layout;
+use crate::layout::{Layout, TABLES};
 use crate::prep::{self, Prep};
 use crate::sqltext;
 use crate::types::{ProjectReading, SchemaColumn, TableSchema};
@@ -18,7 +18,7 @@ impl Prep {
         let layout = Layout::new(project);
         let tables = prep::published(&layout);
         let body = sqltext::one_statement(text, "The query")?;
-        let mut script = Script::default();
+        let mut script = Script::within(TABLES);
         for t in &tables {
             let data = layout.table(&t.name).join("datos.parquet");
             script.exec(format!("CREATE VIEW {} AS SELECT * FROM read_parquet({})", sqltext::ident(&t.name), sqltext::path(&data)));

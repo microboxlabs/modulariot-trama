@@ -68,7 +68,7 @@ export function scheduleOf(form: ScheduleForm): { schedule: Schedule } | { probl
   if (new Set(times).size !== times.length) return { problem: "Hay una hora repetida." };
   if (times.length > MAX_TIMES) return { problem: `Puedes elegir hasta ${MAX_TIMES} horas.` };
   if (!validTimeZone(form.timeZone)) return { problem: "Elige una zona horaria." };
-  return { schedule: { at: times.sort((a, b) => a.localeCompare(b)), timeZone: form.timeZone } };
+  return { schedule: { at: times.toSorted((a, b) => a.localeCompare(b)), timeZone: form.timeZone } };
 }
 
 const UNIT_TEXT: Record<Unit, [string, string]> = { m: ["minuto", "minutos"], h: ["hora", "horas"], d: ["día", "días"] };

@@ -6,10 +6,10 @@ import { localServer, type Connection } from "../../dashboard/server";
 import { IslandError, type Enrollment, type Island, type IslandsApi, type Run } from "../../platform/islands";
 import type { Sealer } from "../../platform/seal";
 import type { CatalogRecipe } from "../../recipes/types";
-import type { SharingApi } from "../../sharing/api";
+import { ShareError, type SharingApi } from "../../sharing/api";
 import { message } from "../connections/CredentialForm";
 import { ServiceMark } from "../connections/marks";
-import { deleteRunner, type BoardServerLinks, type LinkState } from "./boardServer";
+import type { BoardServerLinks, LinkState } from "./boardServer";
 import { EnrollmentPanel } from "./Enrollment";
 import { PlanRecipes } from "./PlanRecipes";
 import { healthLine, otherComputer, PLACEMENT_LABEL, planLine, runErrorText, runLine, statusLine, tablesLine, typeLabel } from "./text";
@@ -23,9 +23,35 @@ export interface Leftover {
   reason: string;
 }
 
-export const leftoverText = (l: Leftover) => `Se quitó «${l.island}», pero su acceso a las pizarras compartidas sigue activo. ${l.reason}`;
+export const leftoverText = (l: Leftover) => `Se quitó «${l.island}», pero no se pudo cerrar su acceso a las pizarras compartidas. ${l.reason}`;
 
 const NO_SHARING = "El servidor de pizarras compartidas no está disponible.";
+
+/** Why a runner was not deleted. The sharing server answers 404 also for a runner of another person. */
+export function leftoverReason(e: unknown): string {
+  if (e instanceof ShareError && e.status === 404) return "El servidor de pizarras compartidas no lo encuentra en tu cuenta: puede ser de otra persona.";
+  return message(e);
+}
+
+/** For a request sent again and again: an answer counts unless an answer to a later request already counted, or `reset` came after it was sent. */
+export function latestAnswers() {
+  let sent = 0;
+  let shown = 0;
+  let floor = 0;
+  return {
+    next() {
+      const mine = ++sent;
+      return () => {
+        if (mine <= shown || mine <= floor) return false;
+        shown = mine;
+        return true;
+      };
+    },
+    reset() {
+      floor = sent;
+    },
+  };
+}
 
 /** Types whose connections stay on this computer. */
 const NOT_SENT = new Set(["MAPBOX", "MODULARIOT", "PROJECT"]);
@@ -48,50 +74,68 @@ export function IslandPage({ id, api, platform, catalog, sealer, links, runners,
   const [error, setError] = useState<string | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
   const [local, setLocal] = useState<Connection[]>([]);
+  const [localError, setLocalError] = useState<string | null>(null);
   const [recipes, setRecipes] = useState<CatalogRecipe[] | null>(null);
+  const [recipesError, setRecipesError] = useState<string | null>(null);
+  const [retries, setRetries] = useState(0);
+  const retry = () => setRetries((n) => n + 1);
 
-  const loads = useRef(0);
+  const [islandAnswers] = useState(latestAnswers);
+  const [runAnswers] = useState(latestAnswers);
   const refresh = useCallback(() => {
-    const mine = ++loads.current;
+    const islandFresh = islandAnswers.next();
+    const runsFresh = runAnswers.next();
     api.get(id).then(
       (next) => {
-        if (mine !== loads.current) return;
+        if (!islandFresh()) return;
         setIsland(next);
         setError(null);
         links?.sync([next]);
       },
-      (e: unknown) => mine === loads.current && setError(message(e)),
+      (e: unknown) => islandFresh() && setError(message(e)),
     );
     api.runs(id).then(
       (next) => {
-        if (mine !== loads.current) return;
+        if (!runsFresh()) return;
         setRuns(next);
         setRunsError(null);
       },
-      (e: unknown) => mine === loads.current && setRunsError(message(e)),
+      (e: unknown) => runsFresh() && setRunsError(message(e)),
     );
-  }, [api, id, links]);
+  }, [api, id, links, islandAnswers, runAnswers]);
   useEffect(() => {
     refresh();
     const timer = setInterval(refresh, REFRESH_MS);
     return () => {
       clearInterval(timer);
-      loads.current++;
+      islandAnswers.reset();
+      runAnswers.reset();
     };
-  }, [refresh]);
-  useEffect(() => {
-    localServer().listConnections().then(setLocal, () => setLocal([]));
-  }, []);
+  }, [refresh, islandAnswers, runAnswers]);
   useEffect(() => {
     let gone = false;
+    localServer()
+      .listConnections()
+      .then(
+        (list) => {
+          if (gone) return;
+          setLocal(list);
+          setLocalError(null);
+        },
+        (e: unknown) => !gone && setLocalError(message(e)),
+      );
     catalog().then(
-      (list) => !gone && setRecipes(list),
-      () => !gone && setRecipes([]),
+      (list) => {
+        if (gone) return;
+        setRecipes(list);
+        setRecipesError(null);
+      },
+      (e: unknown) => !gone && setRecipesError(message(e)),
     );
     return () => {
       gone = true;
     };
-  }, [catalog]);
+  }, [catalog, retries]);
 
   const title = useCallback((recipe: string) => recipes?.find((r) => r.id === recipe)?.title ?? recipe, [recipes]);
 
@@ -114,10 +158,12 @@ export function IslandPage({ id, api, platform, catalog, sealer, links, runners,
       <Overview island={island} api={api} platform={platform} links={links} runners={runners} onRemoved={onRemoved} />
       <section className="island-part" aria-label="Conexiones">
         <h3>Conexiones</h3>
+        {localError && <Failed text={`No se pudieron leer las conexiones de este computador: ${localError}`} onRetry={retry} />}
         <IslandConnections island={island} local={local} api={api} sealer={sealer} onChanged={refresh} />
       </section>
       <section className="island-part" aria-label="Recetas">
         <h3>Recetas</h3>
+        {recipesError && <Failed text={`No se pudo leer el catálogo de recetas: ${recipesError}`} onRetry={retry} />}
         <PlanRecipes island={island} api={api} catalog={recipes} local={local} onChanged={refresh} />
       </section>
       <section className="island-part" aria-label="Ejecuciones">
@@ -125,6 +171,17 @@ export function IslandPage({ id, api, platform, catalog, sealer, links, runners,
         <Runs runs={runs} error={runsError} title={title} />
       </section>
     </div>
+  );
+}
+
+function Failed({ text, onRetry }: Readonly<{ text: string; onRetry: () => void }>) {
+  return (
+    <p className="ai-error" role="alert">
+      {text}{" "}
+      <button type="button" className="link" onClick={onRetry}>
+        Reintentar
+      </button>
+    </p>
   );
 }
 
@@ -188,10 +245,10 @@ function Overview({ island, api, platform, links, runners, onRemoved }: Readonly
     if (!runnerId) return onRemoved(null);
     try {
       if (!runners) throw new Error(NO_SHARING);
-      await deleteRunner(runners, runnerId);
+      await runners.deleteRunner(runnerId);
       onRemoved(null);
     } catch (e) {
-      onRemoved({ island: island.name, runnerId, reason: message(e) });
+      onRemoved({ island: island.name, runnerId, reason: leftoverReason(e) });
     }
   };
 
@@ -248,11 +305,7 @@ function Overview({ island, api, platform, links, runners, onRemoved }: Readonly
           </button>
         )}
       </div>
-      {note && (
-        <p className="ai-muted" role="status">
-          {note}
-        </p>
-      )}
+      {note && <output className="ai-muted">{note}</output>}
       {error && (
         <p className="ai-error" role="alert">
           {error}

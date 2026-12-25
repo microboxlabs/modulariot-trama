@@ -5,9 +5,9 @@ import type { CatalogRecipe } from "../../recipes/types";
 import type { SharingApi } from "../../sharing/api";
 import { message } from "../connections/CredentialForm";
 import { ChevronIcon, ServerIcon } from "../icons";
-import { BoardServerLinks, deleteRunner, type LinkDeps, type LinkState } from "./boardServer";
+import { BoardServerLinks, type LinkDeps, type LinkState } from "./boardServer";
 import { EnrollmentPanel } from "./Enrollment";
-import { IslandPage, leftoverText, REFRESH_MS, type Leftover } from "./IslandPage";
+import { IslandPage, latestAnswers, leftoverReason, leftoverText, REFRESH_MS, type Leftover } from "./IslandPage";
 import { lastRunLine, PLACEMENT_LABEL, planLine, statusLine } from "./text";
 import "./islands.css";
 
@@ -69,38 +69,38 @@ export function Islands({ api, platform, boards, catalog, sealer = nativeSealer 
   const links = boards ? allLinks : null;
   const runners = boards?.api ?? null;
 
-  const loads = useRef(0);
+  const [answers] = useState(latestAnswers);
   const reload = useCallback(() => {
-    const mine = ++loads.current;
+    const fresh = answers.next();
     api.list().then(
       (list) => {
-        if (mine !== loads.current) return;
+        if (!fresh()) return;
         setIslands(list);
         setError(null);
         links?.sync(list);
       },
-      (e: unknown) => mine === loads.current && setError(e instanceof Error ? e : new Error(String(e))),
+      (e: unknown) => fresh() && setError(e instanceof Error ? e : new Error(String(e))),
     );
-  }, [api, links]);
+  }, [api, links, answers]);
   useEffect(() => {
     if (open) return;
     reload();
     const timer = setInterval(reload, REFRESH_MS);
     return () => {
       clearInterval(timer);
-      loads.current++;
+      answers.reset();
     };
-  }, [reload, open]);
+  }, [reload, open, answers]);
 
   const forbidden = error instanceof IslandError && error.status === 403;
   const list = () => setOpen(null);
   const deleteLeftover = async (l: Leftover) => {
     if (!runners) return;
     try {
-      await deleteRunner(runners, l.runnerId);
+      await runners.deleteRunner(l.runnerId);
       setLeftover(null);
     } catch (e) {
-      setLeftover({ ...l, reason: message(e) });
+      setLeftover({ ...l, reason: leftoverReason(e) });
     }
   };
 

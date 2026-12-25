@@ -229,7 +229,7 @@ pub(crate) async fn prepare(w: &Work<'_>, r: &mut RecipeReport) -> Result<(), Fa
         if w.cancel.is_cancelled() {
             return Err(Failure::new("timeout", "source", "La ejecución se detuvo"));
         }
-        w.prep.load_file(w.project, &recipe, &node.id, file, on_state.clone()).await.map_err(|e| Failure::new("source_failed", "source", format!("Fuente {}: {}", s.name, e.message)))?;
+        w.prep.load_file_with_cancel(w.project, &recipe, &node.id, file, on_state.clone(), w.cancel).await.map_err(|e| Failure::new("source_failed", "source", format!("Fuente {}: {}", s.name, e.message)))?;
     }
     let reload: Vec<String> = recipe.nodes.iter().filter(|n| matches!(&n.spec, Spec::Source(s) if matches!(s.origin, Origin::Query { .. }))).map(|n| n.id.clone()).collect();
     let options = RunOptions { nodes: None, reload: Some(reload), sample: Some(false) };

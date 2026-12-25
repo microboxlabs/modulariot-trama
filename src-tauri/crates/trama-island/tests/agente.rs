@@ -474,6 +474,32 @@ async fn a_request_runs_once_also_after_a_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_enrollment_sets_the_previous_plan_aside() {
+    let s = setup();
+    let mut platform = Platform::start(Script::default()).await;
+    let (stop, running) = start(options(&s, &platform.url, None));
+    let encryption_key = platform.enroll().await["encryptionKey"].as_str().unwrap().to_string();
+    let mut conn = platform.connection().await;
+    conn.next().await;
+    let (message, _) = remote(&s, &encryption_key, &plan(&s, Value::Null, json!([])));
+    conn.send(message);
+    conn.until(|m| status(m) == Some(RemoteConfigStatuses::Applied)).await;
+    stop.send_replace(true);
+    assert_eq!(tokio::time::timeout(WAIT, running).await.unwrap().unwrap(), Ok(Ending::Stopped));
+
+    std::fs::remove_file(s.data.join("datos/isla/identidad.json")).unwrap();
+    let (stop, running) = start(options(&s, &platform.url, None));
+    platform.enroll().await;
+    let first = platform.connection().await.next().await;
+    assert_eq!((effective(&first).unwrap()["plan"].clone(), status(&first)), (json!(0), Some(RemoteConfigStatuses::Unset)), "the new identity waits for its own plan");
+    let aside: Vec<PathBuf> = std::fs::read_dir(s.data.join("datos/isla")).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("anterior-")).collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert!(aside[0].join("plan.json").is_file() && !s.data.join("datos/isla/plan.json").exists());
+    stop.send_replace(true);
+    assert_eq!(tokio::time::timeout(WAIT, running).await.unwrap().unwrap(), Ok(Ending::Stopped));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_refused_upgrade_or_a_revoked_island_waits_before_trying_again() {
     let s = setup();
     let mut platform = Platform::start(Script { upgrades: VecDeque::from([401]), ..Default::default() }).await;

@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 pub const DATOS: &str = "datos";
+/// The published tables, in `datos/`.
+pub const TABLES: &str = "tablas";
 /// The app's board files: `<project>/pizarras/<board>.trama`.
 pub const BOARDS: &str = "pizarras";
 /// Loads kept per source; older ones are removed after a new load.
@@ -60,7 +62,7 @@ impl Layout {
         self.steps(board).join(node)
     }
     pub fn tables(&self) -> PathBuf {
-        self.datos.join("tablas")
+        self.datos.join(TABLES)
     }
     pub fn table(&self, name: &str) -> PathBuf {
         self.tables().join(name)
