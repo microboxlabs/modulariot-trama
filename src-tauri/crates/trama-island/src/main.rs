@@ -1,13 +1,18 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use trama_island::{log_path, verify, Config, Island, Report};
+use std::sync::Arc;
+use tokio::sync::watch;
+use trama_island::install::Install;
+use trama_island::{agent, log_path, verify, Config, Island, Report};
 
 const USAGE: &str = "Uso:
+  trama-island agent --data <carpeta> [--config <instalacion.toml>]
   trama-island run --config <isla.toml>
   trama-island verify --config <isla.toml>";
 
 #[derive(Debug, PartialEq)]
 enum Command {
+    Agent { data: PathBuf, config: Option<PathBuf> },
     Run { config: PathBuf },
     Verify { config: PathBuf },
 }
@@ -15,14 +20,18 @@ enum Command {
 fn parse(args: &[String]) -> Result<Command, String> {
     let (verb, rest) = args.split_first().ok_or("Falta el comando")?;
     let mut config = None;
+    let mut data = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--config" => config = Some(PathBuf::from(it.next().ok_or("--config espera la ruta del archivo")?)),
+            "--data" => data = Some(PathBuf::from(it.next().ok_or("--data espera una carpeta")?)),
             other => return Err(format!("Opción desconocida: {other}")),
         }
     }
     match verb.as_str() {
+        "agent" => Ok(Command::Agent { data: data.ok_or("Falta --data")?, config }),
+        "run" | "verify" if data.is_some() => Err(format!("{verb} no lleva --data")),
         "run" => Ok(Command::Run { config: config.ok_or("Falta --config")? }),
         "verify" => Ok(Command::Verify { config: config.ok_or("Falta --config")? }),
         other => Err(format!("Comando desconocido: {other}")),
@@ -57,6 +66,28 @@ fn summary(r: &Report) -> String {
 fn island(path: &Path) -> Result<Island, String> {
     let config = Config::load(path)?;
     Island::new(config, &|name| std::env::var(name).ok())
+}
+
+/// True after the first Ctrl-C or SIGTERM, which prints `notice`; a second Ctrl-C exits.
+fn stop_signal(notice: &'static str) -> watch::Receiver<bool> {
+    let (stop, stopped) = watch::channel(false);
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        {
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+        stop.send_replace(true);
+        eprintln!("{notice}");
+        let _ = tokio::signal::ctrl_c().await;
+        std::process::exit(130);
+    });
+    stopped
 }
 
 async fn run(config: PathBuf) -> ExitCode {
@@ -98,10 +129,38 @@ async fn verify(config: PathBuf) -> ExitCode {
     }
 }
 
+async fn agent(data: PathBuf, config: Option<PathBuf>) -> ExitCode {
+    let install = match config.as_deref().map(Install::load).transpose() {
+        Ok(i) => i.unwrap_or_default(),
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let options = agent::Options {
+        data,
+        install,
+        platform: env("TRAMA_PLATFORM_URL"),
+        enrollment: env("TRAMA_ISLAND_ENROLLMENT"),
+        env: Arc::new(env),
+        timing: agent::Timing::default(),
+    };
+    let stop = stop_signal("Ctrl-C otra vez para salir ya.");
+    match agent::run(options, stop).await {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(fatal) => {
+            eprintln!("{}", fatal.message);
+            ExitCode::from(fatal.code)
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse(&args) {
+        Ok(Command::Agent { data, config }) => agent(data, config).await,
         Ok(Command::Run { config }) => run(config).await,
         Ok(Command::Verify { config }) => verify(config).await,
         Err(e) => {
@@ -121,10 +180,14 @@ mod tests {
 
     #[test]
     fn commands() {
+        assert_eq!(parse(&args("agent --data /datos")), Ok(Command::Agent { data: "/datos".into(), config: None }));
+        assert_eq!(parse(&args("agent --config isla.toml --data /datos")), Ok(Command::Agent { data: "/datos".into(), config: Some("isla.toml".into()) }));
         assert_eq!(parse(&args("run --config isla.toml")), Ok(Command::Run { config: "isla.toml".into() }));
         assert_eq!(parse(&args("verify --config a.toml")), Ok(Command::Verify { config: "a.toml".into() }));
+        assert!(parse(&args("agent --config isla.toml")).unwrap_err().contains("--data"));
+        assert!(parse(&args("run --config a.toml --data /datos")).is_err());
         assert!(parse(&args("run --config a.toml --every 1h")).is_err());
-        assert!(parse(&args("serve --config nodo.toml")).is_err());
+        assert!(parse(&args("serve --config isla.toml")).is_err());
         assert!(parse(&args("run")).is_err());
         assert!(parse(&[]).is_err());
     }

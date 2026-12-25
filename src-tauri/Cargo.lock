@@ -7129,6 +7129,7 @@ dependencies = [
  "trama-board",
  "trama-prep",
  "trama-recipes",
+ "tungstenite",
  "uuid",
 ]
 

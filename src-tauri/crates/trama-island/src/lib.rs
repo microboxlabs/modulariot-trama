@@ -1,10 +1,13 @@
-//! Trama island: runs recipes and sends the findings of their controls, and serves the queries
-//! of shared boards as a runner. See README.md.
+//! Trama island: runs recipes on the schedule of a plan from the platform, sends the findings
+//! of their controls and the reports of their runs, and serves the queries of shared boards.
+//! See README.md.
 
+pub mod agent;
 pub mod config;
 pub mod events;
 pub mod findings;
 pub mod identity;
+pub mod install;
 pub mod installed;
 pub mod opamp;
 pub mod outbox;
