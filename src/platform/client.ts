@@ -21,7 +21,7 @@ async function refusedUnverified(res: Response): Promise<boolean> {
 export interface PlatformClient {
   readonly base: string;
   /** The answer as is, after one renewal and retry on 401; a second 401 is reported to `auth.refresh` without another retry. Throws when there is no session or no network. */
-  send(method: "GET" | "POST", path: string, body?: unknown): Promise<Response>;
+  send(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<Response>;
 }
 
 export class NoSession extends Error {
