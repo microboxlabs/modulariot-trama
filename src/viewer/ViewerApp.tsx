@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readAppearance, resolve, setAppearance } from "../theme";
 import { sharingApi } from "../sharing/api";
-import type { Info, LoginConfig } from "../sharing/contract";
-import { SharedView } from "../ui/sharing/SharedView";
-import { TramaMark } from "../ui/Logo";
-import { Legal } from "../ui/Legal";
-import { MailLogo, ProviderLogo } from "../ui/ProviderLogo";
-import { beginLogin, CALLBACK_PATH, EMAIL_CONNECTION, takeNotice, completeLogin, hasSession, keepToken, SIGNED_OUT_PATH, signedOutReturn, signOut, silentAllowed, viewerToken } from "./auth";
+import type { Info } from "../sharing/contract";
+import { GateCard, SharedView } from "../ui/sharing/SharedView";
+import { beginLogin, CALLBACK_PATH, completeLogin, hasSession, keepToken, landingPath, SIGNED_OUT_PATH, signOut, silentAllowed, viewerToken } from "./auth";
 import { shareIdOf, signInStep, type Gate } from "./gate";
+import { ViewerSignIn } from "./ViewerSignIn";
 
 const ContrastIcon = () => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -57,45 +55,10 @@ function useFocusOnMount<T extends HTMLElement>() {
   return ref;
 }
 
-/** One sign-in at a time: a second click while the first redirect is being prepared does nothing. */
-export function OidcSignIn({ login, begin }: Readonly<{ login: LoginConfig; begin: (connection?: string) => Promise<void> }>) {
-  const ref = useFocusOnMount<HTMLButtonElement>();
-  const [busy, setBusy] = useState(false);
-  const [notice] = useState(takeNotice);
-  const start = (connection?: string) => {
-    if (busy) return;
-    setBusy(true);
-    begin(connection).catch(() => setBusy(false));
-  };
-  const providers = login.connections ?? [];
-  const note = notice && <output className="dialog-description signin-notice">{notice}</output>;
-  if (providers.length === 0 && !login.passwordless) return <>{note}<button ref={ref} className="signin" disabled={busy} onClick={() => start()}>Iniciar sesión</button><Legal /></>;
-  return (
-    <>
-      {note}
-      <div className="signin-providers">
-        {providers.map((c, i) => (
-          <button key={c.connection} ref={i === 0 ? ref : undefined} type="button" className="secondary signin-provider" disabled={busy} onClick={() => start(c.connection)}>
-            <ProviderLogo label={c.label} connection={c.connection} />
-            <span>Continuar con {c.label}</span>
-          </button>
-        ))}
-        {login.passwordless && (
-          <button ref={providers.length === 0 ? ref : undefined} type="button" className="secondary signin-provider" disabled={busy} onClick={() => start(EMAIL_CONNECTION)}>
-            <MailLogo />
-            <span>Continuar con correo</span>
-          </button>
-        )}
-      </div>
-      <Legal />
-    </>
-  );
-}
-
-function GateMessage({ error, path, back }: Readonly<{ error: string | null; path: string; back: string | null }>) {
+function GateMessage({ error, path }: Readonly<{ error: string | null; path: string }>) {
   if (error) return <><h1>No se pudo abrir la pizarra</h1><p className="shared-muted">{error}</p></>;
   if (path === CALLBACK_PATH) return <p className="shared-muted">Terminando el inicio de sesión…</p>;
-  if (path === SIGNED_OUT_PATH) return <><h1>Cerraste la sesión</h1>{back && <a className="signin" href={back}>Volver a la pizarra</a>}</>;
+  if (path === SIGNED_OUT_PATH) return <h1>Cerraste la sesión</h1>;
   return <><h1>No encontramos esta pizarra</h1><p className="shared-muted">Revisa el enlace.</p></>;
 }
 
@@ -110,7 +73,7 @@ export function ViewerApp() {
   const [info, setInfo] = useState<Info | null>(null);
   const [session, setSession] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [path, setPath] = useState(location.pathname);
+  const [path, setPath] = useState(() => landingPath(location.pathname));
   const shareId = shareIdOf(path);
 
   useEffect(() => {
@@ -139,42 +102,27 @@ export function ViewerApp() {
   }, [info, path, fail]);
 
   const signIn = (gate: Extract<Gate, { kind: "signIn" }>) => {
-    if (signInStep(gate, silentAllowed()) === "silent") return <SilentSignIn run={silent} />;
+    if (signInStep(gate, silentAllowed()) === "silent") return <GateCard><SilentSignIn run={silent} /></GateCard>;
+    if (gate.method === "oidc" && info?.login) return (
+      <ViewerSignIn login={info.login} path={path} expired={gate.expired} onError={fail} onSession={() => setSession((n) => n + 1)} />
+    );
     const lead = gate.expired ? "Tu sesión venció." : "Esta pizarra necesita una sesión.";
     if (gate.method === "dev" && info) return (
-      <>
+      <GateCard>
         <h1>{lead}</h1>
         <DevSignIn info={info} onToken={() => setSession((n) => n + 1)} />
-      </>
-    );
-    if (gate.method === "oidc" && info?.login) return (
-      <>
-        <h1>{lead}</h1>
-        <p className="shared-muted">Inicia sesión con tu cuenta de ModularIoT para verla.</p>
-        <OidcSignIn login={info.login} begin={(connection) => beginLogin(info.login!, path, { connection }).catch((e: unknown) => {
-          fail(e);
-          throw e;
-        })} />
-      </>
+      </GateCard>
     );
     return (
-      <>
+      <GateCard>
         <h1>{lead}</h1>
         <p className="shared-muted">Este servidor no tiene inicio de sesión configurado.</p>
-      </>
+      </GateCard>
     );
   };
 
   if (error || !shareId || path === CALLBACK_PATH) {
-    const back = path === SIGNED_OUT_PATH ? signedOutReturn() : null;
-    return (
-      <div className="shared-gate">
-        <div className="shared-gate-card">
-          <TramaMark size={36} />
-          <GateMessage error={error} path={path} back={back} />
-        </div>
-      </div>
-    );
+    return <GateCard><GateMessage error={error} path={path} /></GateCard>;
   }
 
   if (!info) return <div className="shared-gate" aria-busy="true" />;

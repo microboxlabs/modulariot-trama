@@ -94,10 +94,10 @@ async function post(config: OidcConfig, path: string, body: Record<string, unkno
   }
 }
 
-async function grant(as: oauth.AuthorizationServer, config: OidcConfig, grantType: string, params: Record<string, string>, fetcher: Fetcher, step: Step): Promise<Tokens> {
+async function grant(as: oauth.AuthorizationServer, config: OidcConfig, grantType: string, params: Record<string, string>, fetcher: Fetcher, step: Step, scope: string): Promise<Tokens> {
   const client: oauth.Client = { client_id: config.clientId };
   try {
-    const response = await oauth.genericTokenEndpointRequest(as, client, oauth.None(), grantType, { ...params, scope: OIDC_SCOPE }, { [oauth.customFetch]: fetcher });
+    const response = await oauth.genericTokenEndpointRequest(as, client, oauth.None(), grantType, { ...params, scope }, { [oauth.customFetch]: fetcher });
     const result = await oauth.processGenericTokenEndpointResponse(as, client, response);
     const claims = oauth.getValidatedIdTokenClaims(result);
     if (!result.id_token || !claims) throw new AuthFailure("El proveedor de identidad no entregó la sesión.");
@@ -113,8 +113,8 @@ export const startEmailCode = (config: OidcConfig, email: string, fetcher: Fetch
   post(config, "/passwordless/start", { client_id: config.clientId, connection: "email", email: email.trim(), send: "code", authParams: { scope: OIDC_SCOPE } }, fetcher, "codeStart");
 
 /** `redirect_uri` is required by the endpoint; it is one of the registered loopback callbacks. */
-export const codeSignIn = (as: oauth.AuthorizationServer, config: OidcConfig, email: string, code: string, fetcher: Fetcher) =>
-  grant(as, config, OTP_GRANT, { username: email.trim(), otp: code.trim(), realm: "email", redirect_uri: `http://127.0.0.1:${LOOPBACK_PORTS[0]}/callback` }, fetcher, "code");
+export const codeSignIn = (as: oauth.AuthorizationServer, config: OidcConfig, email: string, code: string, fetcher: Fetcher, scope = OIDC_SCOPE) =>
+  grant(as, config, OTP_GRANT, { username: email.trim(), otp: code.trim(), realm: "email", redirect_uri: `http://127.0.0.1:${LOOPBACK_PORTS[0]}/callback` }, fetcher, "code", scope);
 
 /** Database and e-mail code accounts whose ID token says the address is not confirmed yet. */
 export function needsVerification(idToken: string): boolean {

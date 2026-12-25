@@ -39,12 +39,3 @@ export function ProviderLogo({ label, connection }: Readonly<{ label: string; co
   }
   return null;
 }
-
-export function MailLogo() {
-  return (
-    <svg className="provider-logo" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-      <rect x="1.5" y="3.2" width="13" height="9.6" rx="1.4" />
-      <path d="m2 4 6 4.6L14 4" />
-    </svg>
-  );
-}

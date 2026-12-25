@@ -411,7 +411,7 @@ The viewer runs Authorization Code with PKCE, `state` and `nonce`, scope `TRAMA_
 | Moment | Viewer |
 | --- | --- |
 | A board answers `401`, or the session expires (`expired` event) | Redirects to the issuer with `prompt=none`. With a session at the issuer it comes back signed in. |
-| The issuer answers `login_required` or similar, or a silent try ran less than a minute ago | Shows one button per `TRAMA_OIDC_VIEWER_CONNECTIONS` provider, plus "Continuar con correo" with `TRAMA_OIDC_VIEWER_PASSWORDLESS`. Each redirects without `prompt`, with `connection` set, so the issuer goes straight to that provider or to its e-mail code page. With neither setting it shows "Iniciar sesión", a redirect to the issuer's own page. |
+| The issuer answers `login_required` or similar, or a silent try ran less than a minute ago | Shows the app's sign-in screen: one button per `TRAMA_OIDC_VIEWER_CONNECTIONS` provider, plus the e-mail field with `TRAMA_OIDC_VIEWER_PASSWORDLESS`. A button redirects without `prompt`, with `connection` set, so the issuer goes straight to that provider. The e-mail field calls `/passwordless/start` and the passwordless OTP grant, as the app does. With neither setting it shows "Continuar", a redirect to the issuer's own page. |
 | Page reload | The token is gone; the first `401` signs in again through the issuer's session. |
 | "Cerrar sesión" | Forgets the token and redirects to the issuer's `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`. Without that endpoint it goes to `/auth/signed-out` directly. No silent sign-in until the person signs in again. |
 

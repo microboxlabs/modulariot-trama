@@ -1,16 +1,25 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoginConfig } from "../sharing/contract";
-import { completeLogin, SIGN_IN_NOT_DONE, silentAllowed, takeNotice } from "./auth";
+import { completeLogin, hasSession, landingPath, signInWithCode, SIGN_IN_NOT_DONE, silentAllowed, takeNotice } from "./auth";
 
 const login: LoginConfig = { issuer: "https://id.example.com/", clientId: "visor-web", scope: "openid profile email" };
 const BOARD = "/Ab12Cd34Ef56Gh78Ij90Kl";
 
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+const b64 = (v: unknown) => btoa(JSON.stringify(v)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const now = () => Math.floor(Date.now() / 1000);
+const idToken = () => `${b64({ alg: "RS256", typ: "JWT" })}.${b64({ iss: login.issuer, aud: login.clientId, sub: "email|1", iat: now(), exp: now() + 600 })}.c2ln`;
+let requests: { url: string; body: string }[];
+
 beforeEach(() => {
   sessionStorage.clear();
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-    issuer: login.issuer, authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/oauth/token",
-  }), { status: 200, headers: { "content-type": "application/json" } })));
+  requests = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    requests.push({ url: String(url), body: String(init?.body ?? "") });
+    if (String(url).endsWith("/oauth/token")) return json({ access_token: "opaque", token_type: "Bearer", expires_in: 86400, id_token: idToken() });
+    return json({ issuer: login.issuer, authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/oauth/token" });
+  }));
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -36,5 +45,34 @@ describe("return from the issuer without a session", () => {
 
   it("still fails a silent try the issuer refuses for another reason", async () => {
     await expect(returnFrom("error=server_error", true)).rejects.toThrow();
+  });
+});
+
+describe("after signing out", () => {
+  it("goes back to the board, which asks for a session again", () => {
+    sessionStorage.setItem("trama-viewer:signed-out", BOARD);
+    history.replaceState(null, "", "/auth/signed-out");
+    expect(landingPath(location.pathname)).toBe(BOARD);
+    expect(location.pathname).toBe(BOARD);
+    expect(silentAllowed()).toBe(false);
+  });
+
+  it("stays on the signed-out page without a board to go back to", () => {
+    sessionStorage.setItem("trama-viewer:signed-out", "/");
+    history.replaceState(null, "", "/auth/signed-out");
+    expect(landingPath(location.pathname)).toBe("/auth/signed-out");
+  });
+});
+
+describe("e-mail code", () => {
+  it("asks the issuer for a code and signs in with it, without a refresh token", async () => {
+    sessionStorage.setItem("trama-viewer:signed-out", BOARD);
+    await signInWithCode(login, " ana@example.com ", "123456");
+    const grant = new URLSearchParams(requests.find((r) => r.url.endsWith("/oauth/token"))!.body);
+    expect(grant.get("grant_type")).toBe("http://auth0.com/oauth/grant-type/passwordless/otp");
+    expect([grant.get("username"), grant.get("otp"), grant.get("realm")]).toEqual(["ana@example.com", "123456", "email"]);
+    expect(grant.get("scope")).toBe("openid profile email");
+    expect(hasSession()).toBe(true);
+    expect(silentAllowed()).toBe(true);
   });
 });
