@@ -109,8 +109,8 @@ async function grant(as: oauth.AuthorizationServer, config: OidcConfig, grantTyp
   }
 }
 
-export const startEmailCode = (config: OidcConfig, email: string, fetcher: Fetcher) =>
-  post(config, "/passwordless/start", { client_id: config.clientId, connection: "email", email: email.trim(), send: "code", authParams: { scope: OIDC_SCOPE } }, fetcher, "codeStart");
+export const startEmailCode = (config: OidcConfig, email: string, fetcher: Fetcher, scope = OIDC_SCOPE) =>
+  post(config, "/passwordless/start", { client_id: config.clientId, connection: "email", email: email.trim(), send: "code", authParams: { scope } }, fetcher, "codeStart");
 
 /** `redirect_uri` is required by the endpoint and must be a registered callback: the app's first loopback one by default. */
 export const codeSignIn = (as: oauth.AuthorizationServer, config: OidcConfig, email: string, code: string, fetcher: Fetcher,

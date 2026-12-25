@@ -69,7 +69,7 @@ describe("e-mail code", () => {
     await sendEmailCode(login, " ana@example.com ");
     expect(requests).toHaveLength(1);
     expect(requests[0].url).toBe("https://id.example.com/passwordless/start");
-    expect(JSON.parse(requests[0].body)).toMatchObject({ client_id: "visor-web", connection: "email", email: "ana@example.com", send: "code" });
+    expect(JSON.parse(requests[0].body)).toMatchObject({ client_id: "visor-web", connection: "email", email: "ana@example.com", send: "code", authParams: { scope: "openid profile email" } });
   });
 
   it("signs in with the code at the viewer's callback, without a refresh token", async () => {

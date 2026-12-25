@@ -6,8 +6,12 @@ import type { LoginConfig } from "../sharing/contract";
 import { SignInScreen, type AccessAuth } from "../ui/SignInScreen";
 import { beginLogin, sendEmailCode, signInWithCode, takeNotice } from "./auth";
 
+/** Shown again, after the browser's Back, without a reload. */
+const pageShown = () => new Promise<void>((done) => addEventListener("pageshow", () => done(), { once: true }));
+
+/** A provider redirect keeps the screen locked until the page leaves; it unlocks if the page comes back or the redirect cannot start. */
 export function viewerAuth(login: LoginConfig, path: string, note: string | null, onSession: () => void): AccessAuth {
-  const redirect = (connection?: string) => beginLogin(login, path, { connection }).catch(() => {
+  const redirect = (connection?: string) => beginLogin(login, path, { connection }).then(pageShown, () => {
     throw new Error(UNREACHABLE);
   });
   const connections = login.connections ?? [];

@@ -129,7 +129,7 @@ export async function beginLogin(login: LoginConfig, returnTo: string, { silent 
 const oidc = (login: LoginConfig) => ({ issuer: login.issuer, clientId: login.clientId });
 
 /** E-mails a sign-in code through the issuer's Authentication API, as the desktop app does. */
-export const sendEmailCode = (login: LoginConfig, email: string) => startEmailCode(oidc(login), email, fetch);
+export const sendEmailCode = (login: LoginConfig, email: string) => startEmailCode(oidc(login), email, fetch, login.scope);
 
 /** Signs in with the e-mailed code; its ID token becomes the session. */
 export async function signInWithCode(login: LoginConfig, email: string, code: string) {

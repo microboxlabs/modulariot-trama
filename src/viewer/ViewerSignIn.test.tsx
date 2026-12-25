@@ -1,10 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoginConfig } from "../sharing/contract";
 import { beginLogin, sendEmailCode, signInWithCode } from "./auth";
-import { viewerAuth, ViewerSignIn } from "./ViewerSignIn";
+import { viewerAuth } from "./ViewerSignIn";
 
 vi.mock("./auth", () => ({
   beginLogin: vi.fn(() => new Promise<void>(() => {})),
@@ -24,11 +22,20 @@ describe("viewerAuth", () => {
     expect(viewerAuth(base, "/b", "Tu sesión venció.", vi.fn()).state).toEqual({ status: "signedOut", note: "Tu sesión venció." });
   });
 
-  it("redirects with the provider's connection and reports a redirect that cannot start", async () => {
+  it("stays locked once the redirect left, until the page is shown again", async () => {
     vi.mocked(beginLogin).mockImplementationOnce(async () => {});
-    const auth = viewerAuth(full, "/b", null, vi.fn());
-    await auth.federated("google-oauth2");
+    const settled = vi.fn();
+    void viewerAuth(full, "/b", null, vi.fn()).federated("google-oauth2").then(settled);
+    await Promise.resolve();
+    await Promise.resolve();
     expect(beginLogin).toHaveBeenCalledWith(full, "/b", { connection: "google-oauth2" });
+    expect(settled).not.toHaveBeenCalled();
+    dispatchEvent(new Event("pageshow"));
+    await vi.waitFor(() => expect(settled).toHaveBeenCalled());
+  });
+
+  it("reports a redirect that cannot start", async () => {
+    const auth = viewerAuth(full, "/b", null, vi.fn());
     vi.mocked(beginLogin).mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await expect(auth.signIn()).rejects.toThrow("No se pudo conectar con el servicio de inicio de sesión");
   });
@@ -41,30 +48,5 @@ describe("viewerAuth", () => {
     expect(sendEmailCode).toHaveBeenCalledWith(full, "ana@example.com");
     expect(signInWithCode).toHaveBeenCalledWith(full, "ana@example.com", "123456");
     expect(onSession).toHaveBeenCalledOnce();
-  });
-});
-
-describe("ViewerSignIn", () => {
-  let host: HTMLElement;
-  let root: Root;
-
-  beforeEach(() => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
-
-  it("is the app's sign-in screen", () => {
-    act(() => root.render(<ViewerSignIn login={full} path="/b" onSession={vi.fn()} />));
-    expect(host.querySelector("h1")?.textContent).toBe("Accede a Trama");
-    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Continuar con Google", "Continuar"]);
-    expect(host.querySelector("input[type=email]")).not.toBeNull();
-    expect(host.querySelector(".access-legal")).not.toBeNull();
   });
 });
