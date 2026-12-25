@@ -5,6 +5,7 @@ pub mod config;
 pub mod events;
 pub mod findings;
 pub mod installed;
+pub mod opamp;
 pub mod run;
 pub mod serve;
 pub mod source;
