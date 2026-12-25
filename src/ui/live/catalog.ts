@@ -44,8 +44,8 @@ export function rememberConnection(id: string, known: readonly Connection[] | nu
   }
 }
 
-/** The connection a new query starts on: the last one used if it still exists, else the first that runs queries. */
+/** The connection a new query starts on: the last one used if it still exists, else the first that runs queries live. */
 export function startConnection(list: readonly Connection[] | null): Connection | undefined {
   const runs = (list ?? []).filter((c) => kindOfConnection(c));
-  return runs.find((c) => c.id === lastConnection()) ?? runs[0];
+  return runs.find((c) => c.id === lastConnection()) ?? runs.find((c) => !typeOf(c.type).preparationOnly) ?? runs[0];
 }

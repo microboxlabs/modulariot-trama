@@ -15,11 +15,25 @@ function breakWord(word: string, maxWidth: number, measure: Measure): string[] {
   return parts;
 }
 
+export const isSpace = (s: string) => /^(?:(?![\u00a0\u202f])\s)+$/.test(s);
+
+/** Words and the runs of space between them where a line may break; a no-break space and the space before "%" do not break. */
+export function breakParts(text: string): string[] {
+  const out: string[] = [];
+  for (const part of text.split(/((?:(?![\u00a0\u202f])\s)+)/)) {
+    if (!part) continue;
+    const n = out.length;
+    if (part.startsWith("%") && n >= 2 && isSpace(out[n - 1])) out.splice(n - 2, 2, `${out[n - 2]} ${part}`);
+    else out.push(part);
+  }
+  return out;
+}
+
 /** Word wrap with explicit newlines kept and over-long words split, like `white-space: pre-wrap; overflow-wrap: anywhere`. */
 export function wrapText(text: string, maxWidth: number, measure: Measure): string[] {
   const lines: string[] = [];
   for (const para of text.split("\n")) {
-    const words = para.split(/(\s+)/).filter((w) => w !== "");
+    const words = breakParts(para);
     let line = "";
     for (const w of words) {
       const candidate = line + w;
@@ -27,7 +41,7 @@ export function wrapText(text: string, maxWidth: number, measure: Measure): stri
         line = candidate;
         continue;
       }
-      if (/^\s+$/.test(w)) {
+      if (isSpace(w)) {
         lines.push(line);
         line = "";
         continue;

@@ -14,6 +14,7 @@ import type { Connection } from "../dashboard/server";
 import { isDataNode } from "../board/presentation";
 import { isPrepNode, PREP_LABEL, prepName, type PrepNode } from "../board/prep";
 import type { PrepClient } from "../prep/client";
+import type { RecipeBackend } from "../recipes/types";
 import { prepError } from "../prep/transport";
 import type { FileOptions, PrepState, Recipe, RowsTab } from "../prep/types";
 import { boardImage, boardSnapshot, nodeLabel, type ImageFormat } from "../export/exporter";
@@ -24,6 +25,7 @@ import { parseStory, type Story } from "../story/story";
 import { boardStory, planBoardOf } from "../story/transform";
 import { agentName } from "./activity";
 import { MAX_TITLE, applyPlan, planOrder, planPatch, revision, touchedNodes, type Catalog, type Plan, type RefreshFloor } from "./patch";
+import { recipeTool, type BoardTools } from "./recipes";
 
 export interface Call {
   tool: string;
@@ -87,6 +89,8 @@ export interface AgentHost {
   planRequired?(): boolean;
   /** The data preparation of the open project. */
   prep?(): PrepClient | null;
+  /** The recipe catalog and the open project's recetas.json. */
+  recipes?(): RecipeBackend | null;
 }
 
 export type ConnectionFocus = "credential" | "details";
@@ -368,12 +372,8 @@ export class AgentDispatcher {
         const { id, title, nodes, edges, frames, queries, updatedAt } = doc;
         return { revision: revision(doc), open: this.host.current()?.get().id === id, board: { id, title, nodes, edges, frames, queries, updatedAt } };
       }
-      case "board_create": {
-        const store = await this.host.show(emptyBoard(title(args)));
-        const doc = store.get();
-        this.host.onEdit({ agent, boardId: doc.id, summary: `Creó «${doc.title}»`, touched: [] });
-        return { boardId: doc.id, title: doc.title, revision: revision(doc), open: true };
-      }
+      case "board_create":
+        return this.newBoard(title(args), agent, true);
       case "board_open": {
         const id = boardId(args);
         await this.read(id);
@@ -414,6 +414,9 @@ export class AgentDispatcher {
           const { code, message } = prepError(e);
           throw new ToolError(fail(code, message));
         });
+      case "recipe_list":
+      case "recipe_install":
+        return this.recipe(name, args, agent);
       case "board_share_status": {
         const id = boardId(args);
         await this.read(id);
@@ -663,6 +666,31 @@ export class AgentDispatcher {
       rowCount: state?.reading?.rowCount ?? 0,
       truncated: sample.length < (state?.reading?.rowCount ?? 0),
     };
+  }
+
+  /** A new empty board; `show` opens it in the window, else it is only saved. */
+  private async newBoard(boardTitle: string, agent: string, show: boolean) {
+    const doc = show ? (await this.host.show(emptyBoard(boardTitle))).get() : emptyBoard(boardTitle);
+    if (!show) await this.host.save(doc);
+    this.host.onEdit({ agent, boardId: doc.id, summary: `Creó «${doc.title}»`, touched: [] });
+    return { boardId: doc.id, title: doc.title, revision: revision(doc), open: show };
+  }
+
+  /** Installed boards are not shown: board_patch saves a hidden board itself, and the window's autosave can miss an edit to a board shown a moment before. */
+  private async recipe(name: string, args: Record<string, unknown>, agent: string) {
+    const tools: BoardTools = {
+      create: (boardTitle) => this.newBoard(boardTitle, agent, false),
+      patch: (id, ifMatch, ops, summary) => this.patch({ boardId: id, ifMatch, ops, summary }, agent),
+      remove: async (id, ifMatch) => {
+        await this.deleteBoard({ boardId: id, ifMatch }, agent);
+      },
+      runPrep: async (id) => (await this.tool("prep_run", { boardId: id }, agent)) as { runId: string },
+      catalog: () => this.catalog(),
+      floor: () => floorOf(this.host.plan?.() ?? null),
+    };
+    const reply = await recipeTool(name, args, this.host, tools);
+    if ("error" in reply) throw new ToolError(reply);
+    return reply.ok;
   }
 
   /** Connections of this computer and their query kinds, so planning can check queries. */

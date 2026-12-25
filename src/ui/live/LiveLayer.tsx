@@ -9,7 +9,7 @@ import { isExpanded, layerInputsOf, queryTitle, sourceOf } from "../../board/que
 import { metaLine } from "../../board/querynode";
 import type { BoardStore } from "../../board/store";
 import type { BoardView } from "../../board/view";
-import { shownStatus, type LiveClient } from "../../live/client";
+import { isIdle, shownStatus, type LiveClient } from "../../live/client";
 import type { NodeAction } from "../../board/kinds/types";
 import { openExternal } from "../external";
 import { Menu, type MenuEntry } from "../Menu";
@@ -231,7 +231,7 @@ export function LiveLayer({ view, store, live, prep, miniatures, onOpenBoard, ov
     const q = doc.queries[n.queryId];
     return [
       { label: isExpanded(n) ? "Plegar" : "Desplegar", run: () => view.toggleQuery(n.id), needs: "expand" },
-      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: shownStatus(live.state(n.queryId)) === "sin_definir", needs: "refresh" },
+      { label: "Actualizar ahora", run: () => live.refresh(n.queryId), disabled: isIdle(shownStatus(live.state(n.queryId))), needs: "refresh" },
       { label: q?.paused ? "Reanudar" : "Pausar", run: () => togglePause(store, n.queryId), needs: "editQuery" },
       { label: "Agregar vista…", run: () => view.onPalette?.({ viewsOnly: true, queryNodeId: n.id }), needs: "add" },
       "sep",

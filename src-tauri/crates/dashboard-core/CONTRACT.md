@@ -11,8 +11,8 @@ Unknown fields are refused.
 | `name` | string | Required. |
 | `type` | string | Required. A type below with `available` true. |
 | `isActive` | boolean | Required. |
-| `target` | string | `POSTGREST`: https base URL (http only on loopback), no userinfo or fragment. `BIGQUERY`: `project.dataset` or `dataset`. Other types: derived, input ignored. |
-| `settings` | object | Database types and `BIGQUERY`. The type's fields below. |
+| `target` | string | `POSTGREST`: https base URL (http only on loopback), no userinfo or fragment. `SAP_ODATA`, `SALESFORCE`, `ODOO`: the same, without a query string. `BIGQUERY`: `project.dataset` or `dataset`. Other types: derived, input ignored. |
+| `settings` | object | Database types, `BIGQUERY`, `SAP_ODATA`, `SALESFORCE` and `ODOO`. The type's fields below. |
 | `description` | string or `null` | Optional. |
 | `credentialRef` | string or `null` | Optional. The credential's kind must be one the type accepts. `SQLITE` takes none. |
 
@@ -28,11 +28,16 @@ The stored datasource adds `id`, `updatedAt` and `settings` with defaults applie
 | `MARIADB` | `host`, `port` (3306), `database`, `tls`, `caCert`, pool fields | `USERNAME_PASSWORD` (required) | connect, `SELECT 1` | `SQL` |
 | `SQLITE` | `path` (absolute) | none | open read-only, read the schema | `SQL` |
 | `BIGQUERY` | `target`, `maxBytesBilledGb` | `SERVICE_ACCOUNT`, `BEARER` (required) | token, read the dataset, dry run of `SELECT 1` | `SQL`. See BigQuery request. |
+| `SAP_ODATA` | `target`, `sapClient`, `services`, `pageSize` | `BASIC`, `OAUTH2_CLIENT_CREDENTIALS`, `BEARER` (required) | the first listed service, else `target` | `ODATA`, export only. See SAP request. |
+| `SALESFORCE` | `target`, `apiVersion` | `OAUTH2_CLIENT_CREDENTIALS`, `BEARER` (required) | `GET limits`, else the API version's resources | `SOQL`. See Salesforce request. |
+| `ODOO` | `target`, `database` (required), `api` | `USERNAME_PASSWORD` (required): login and API key | `search_count` of `res.users` | `ODOO`. See Odoo request. |
 | `MODULARIOT` | none | none | none | `HTTP_GET`. `builtin`: part of the app, never created or stored. See ModularIoT. |
 | `PROJECT` | none | none | none | `SQL`. `builtin`, id `proyecto`: the tables the open project published, run by the app's data engine with the same row, byte and time limits. |
 | `SQLSERVER`, `MONGODB`, `REDIS` | — | — | — | Listed with `available: false`; cannot be created. |
 
-A type may set `minRefreshSeconds`, the shortest refresh interval of a board query on it: `BIGQUERY` 300. The poller raises a shorter interval to it.
+A type may set `minRefreshSeconds`, the shortest refresh interval of a board query on it: `BIGQUERY` 300, `SALESFORCE` and `ODOO` 60. The poller raises a shorter interval to it.
+
+`preparationOnly: true` (`SAP_ODATA`): only `export_query` reads rows. `run_query`, `run_operation` and `put_operation` refuse it with `unsupported`, `code` `sap_preparation_only` (SAP API Policy §2.2.2). Test and schema stay allowed.
 
 `registry::TYPES` holds this table; `src/connections/registry.snapshot.json` is its JSON and a test keeps both equal.
 
@@ -42,7 +47,7 @@ A type may set `minRefreshSeconds`, the shortest refresh interval of a board que
 | --- | --- |
 | `host` | Host name or IP address. No scheme, userinfo, path or spaces. |
 | `port` | 1 to 65535. |
-| `database` | 1 to 128 characters. |
+| `database` | 1 to 128 characters. `ODOO`: required, the database name, 1 to 63 of `A-Z a-z 0-9 _ . -`. |
 | `tls` | The engine's TLS mode, table below. Default: full verification. |
 | `caCert` | Optional. Absolute path of a PEM file of CA certificates, read at connect time. Used to check the server certificate instead of the system roots. |
 | `path` | Absolute path of an existing SQLite file. |
@@ -51,6 +56,11 @@ A type may set `minRefreshSeconds`, the shortest refresh interval of a board que
 | `poolIdleSeconds` | 10 to 3600, default 60. An unused connection closes after this, checked every `min(idle, lifetime)`. |
 | `poolLifetimeSeconds` | 60 to 86400, default 1800. A connection older than this closes when it comes back. |
 | `maxBytesBilledGb` | `BIGQUERY`. 1 to 100, default 1. Sent as `maximumBytesBilled` (GB × 10^9) with every run. Field section `cost`. |
+| `sapClient` | `SAP_ODATA`. Optional. Sent as `sap-client` with every request. |
+| `services` | `SAP_ODATA`. Optional field type `list`: 1 to 50 names separated by commas, each up to 256 of `A-Z a-z 0-9 _ - . ; = /`, such as `API_SALES_ORDER_SRV` or `API_OUTBOUND_DELIVERY_SRV;v=0002`. The test and the schema read them. |
+| `pageSize` | `SAP_ODATA`. 1 to 5000, default 1000. Rows per request when paging. Field section `paging`. |
+| `apiVersion` | `SALESFORCE`. REST API version, default `62.0`: 1 to 3 digits, a dot, 1 or 2 digits. |
+| `api` | `ODOO`. `json2` (default; Odoo 19 and later) or `jsonrpc` (Odoo 14 to 18). |
 
 Pool fields are whole numbers in field section `pool`. A datasource stored without them reads the defaults.
 
@@ -169,13 +179,13 @@ The body that creates or replaces an operation. Unknown fields are refused.
 | Field | Type | Rule |
 | --- | --- | --- |
 | `name` | string | Required. 1 to 200 characters. |
-| `kind` | `"HTTP_GET"` or `"SQL"` | Required. Must be the datasource type's operation kind. |
+| `kind` | `"HTTP_GET"`, `"SQL"`, `"ODATA"`, `"SOQL"` or `"ODOO"` | Required. Must be the datasource type's operation kind. |
 | `description` | string | Optional. |
 | `isActive` | boolean | Default `true`. An inactive operation does not run. |
 | `path` | string | `HTTP_GET` only, required. Relative to the datasource `target`. Segments of `A-Z a-z 0-9 _ . ~ -`, or a whole segment `{name}` naming a declared string or number parameter; no `..`, `?` or `#`. One leading `/` is dropped. At most 1,024 characters. |
 | `rows` | string | `HTTP_GET` only, optional. Dot path to the rows in the answer, 1 to 8 keys of `A-Z a-z 0-9 _ -`. With it the answer is shaped (Shaping). |
 | `paging` | object | `HTTP_GET` on `MODULARIOT` only, optional. `{"page", "size", "pageSize", "first"?}`: see Paging. Other connections refuse it with `unsupported`. |
-| `statement` | string | `SQL` only, required. One statement, at most 20,000 characters, trimmed. |
+| `statement` | string | `SQL`, `ODATA`, `SOQL` and `ODOO`, required. One statement, at most 20,000 characters, trimmed. `ODATA`, `SOQL` and `ODOO` take no parameters and no isolation other than the default. |
 | `parameters` | array of parameter | Default `[]`. At most 100. Names are unique. |
 | `isolation` | object | Default `{"credentialScoped": true}`. Or `{"tenantParameter": "<name>"}`, `HTTP_GET` only. |
 
@@ -281,13 +291,150 @@ Two columns with the same name are refused; alias them.
 | ARRAY of STRUCT, deeper values | JSON text, `null` over 2,048 characters |
 | BYTES | refused; cast it, such as `TO_BASE64(col)` |
 
+## SAP request
+
+`SAP_ODATA` reads OData v2 and v4 services of SAP Gateway. Only `export_query` reads rows (see Types).
+
+| Part | Value |
+| --- | --- |
+| Statement | `<service>/<entity set or path>[?<options>]`, relative to `target`. The service is the longest name of `services` the path starts with; otherwise the segments before the first one with `(`, or all but the last. |
+| Options | `$select`, `$filter`, `$orderby`, `$top`, `$skip`, `$expand`, `$search`, `$apply`, `$count`, `$inlinecount`, and custom names of `A-Z a-z 0-9 - _`. `$format`, `sap-client` and `sap-ds-debug` are refused. `$top` and `$skip` are whole numbers. Values are percent-decoded and sent encoded: write `&` inside a value as `%26`. |
+| Request | `GET`, `accept: application/json`, `$format=json`, `sap-client`. A 401 with an OAuth2 credential renews the token once. Redirects are not followed. |
+| Metadata | `<service>/$metadata`, read before the first export and kept 10 minutes per connection version; at most 16 MiB. It gives the columns and their types. An entity set it does not list fails at stage `query`, `detail` naming the sets. |
+| Paging | Windows of `$top` = `pageSize` and `$skip`, inside the statement's own `$top` and `$skip`, ordered by the entity keys when the statement has no `$orderby`. Each window follows `__next` (v2) and `@odata.nextLink` (v4); a link to another host is read from `target`'s host. A window shorter than its `$top` ends the read. |
+| End | No more rows, `max_rows` (`cut: true`), or the time limit. A page is at most 64 MiB. |
+| Columns | `$select`, else the entity type's properties plus each expanded navigation; with `$apply`, the keys of the first row. `__metadata`, `@odata` annotations and deferred navigation are dropped. |
+
+| EDM type | Column | Value |
+| --- | --- | --- |
+| `Edm.Byte`, `SByte`, `Int16`, `Int32`, `Int64` | integer | `Int64` sent as text is read as an integer |
+| `Edm.Decimal`, `Double`, `Single` | number | v2 sends them as text |
+| `Edm.Boolean` | boolean | |
+| `Edm.Date`; `Edm.DateTime` with `sap:display-format="Date"` | date | |
+| `Edm.DateTime`, `Edm.DateTimeOffset` | datetime | `/Date(ms)/` and `/Date(ms±hhmm)/` are UTC milliseconds; v4 sends ISO text |
+| `Edm.Time`, `Edm.TimeOfDay` | text | `PT12H30M00S` becomes `12:30:00` |
+| `Edm.String`, `Edm.Guid`, others | text | |
+| Expanded navigation | text | its JSON without metadata |
+
+A value that does not parse as its type is `null`.
+
+| SAP answer | Error |
+| --- | --- |
+| 400 | `upstream`, stage `query` |
+| 403 or 404 with code `/IWFND/MED/170` | `upstream`, stage `query`; on the test, stage `config`. The message names the inactive service and transaction `/IWFND/MAINT_SERVICE` |
+| 401, 403 | `upstream`, stage `auth` |
+| 404 | `upstream`, stage `query`; on the test, stage `config` |
+| 429 | `busy` |
+| Other | `upstream`, stage `http` |
+
+`code` is SAP's error code and `detail` its message, from the v2 or v4 JSON error or the XML error.
+
+| Part | Value |
+| --- | --- |
+| Test | With `services`: `GET <first service>/`. Without: `GET target`, which fails only on 401 and 5xx. |
+| Schema | One schema per listed service: its entity sets as tables, their properties as columns with the EDM type and `sap:label`. Without `services`: `unsupported`. |
+
+## Salesforce request
+
+`SALESFORCE` reads SOQL through the REST API with `export_query`, `run_query` and `run_operation`.
+
+| Part | Value |
+| --- | --- |
+| Statement | One SOQL `SELECT`, sent as written. |
+| Request | `GET <target>/services/data/v<apiVersion>/query?q=<statement>`, `accept: application/json`. A 401 with an OAuth2 credential renews the token once. Redirects are not followed. |
+| Paging | Follows `nextRecordsUrl` until `done`. A link to another host is read from `target`'s host. |
+| End | No more records, `max_rows` (`cut: true`), or the time limit. A page is at most 64 MiB in an export and 4 × `max_bytes` in a run. |
+| Columns | The SELECT list in order, spelled as Salesforce spells the fields. A relationship field is one column, such as `Account.Owner.Name`; a `null` relationship gives `null` in its columns. `attributes` is dropped. A subquery is one column holding its records as JSON text. `FIELDS(ALL)`, `FIELDS(STANDARD)` and `FIELDS(CUSTOM)` give the object's fields. `SELECT COUNT() …` gives one row with the column `count`. |
+| Aggregates | With an aggregate function or `GROUP BY`, the columns are the keys of the first row: the alias, `exprN`, or the field's last name. |
+| Types | From `sobjects/<object>/describe` of the queried object and of each object a relationship path goes through, kept 10 minutes per connection version; at most 20 descriptions per read. Columns of `TYPEOF` and of statements this reader does not follow are typed by their first non-null value. |
+
+| Salesforce type | Column | Value |
+| --- | --- | --- |
+| `boolean` | boolean | |
+| `int`, `long` | integer | |
+| `double`, `currency`, `percent` | number | |
+| `date` | date | |
+| `datetime` | datetime | `2025-01-02T03:04:05.000+0000` becomes UTC |
+| `time` | text | `10:30:00.000Z` becomes `10:30:00` |
+| `address`, `location` | text | JSON |
+| Others | text | |
+| `COUNT`, `COUNT_DISTINCT`, `CALENDAR_YEAR` and the other date functions | integer | |
+| `SUM`, `AVG`, `convertCurrency` | number | |
+| `MIN`, `MAX` | the field's type | |
+| `DAY_ONLY` | date | |
+| `toLabel`, `FORMAT` | text | |
+
+A value that does not parse as its type is `null`.
+
+| Salesforce answer | Error |
+| --- | --- |
+| 400 | `upstream`, stage `query`; `position` from `ERROR at Row:R:Column:C` |
+| 401 | `upstream`, stage `auth` |
+| 403 with `REQUEST_LIMIT_EXCEEDED`, 429 | `busy` |
+| 403 | `upstream`, stage `auth` |
+| 404 on `query`, `limits` or `sobjects` | `upstream`, stage `config`: no such API version at `target` |
+| 414, 431 | `upstream`, stage `query` |
+| Other | `upstream`, stage `http` |
+
+`code` is Salesforce's `errorCode` and `detail` its `message`.
+
+| Part | Value |
+| --- | --- |
+| Test | `GET limits`; the message gives the API requests left today. Without the permission to read limits (403), `GET` of the API version's resources. |
+| Schema | One schema, `sobjects`: the queryable objects with their fields (name, Salesforce type, label; a reference adds its relationship name and target objects). Common sales objects come first, then custom objects (`__c`), then the rest, while the caps and the 20-second limit allow. |
+
+## Odoo request
+
+`ODOO` reads models with `search_read` through Odoo's external API with `export_query`, `run_query` and `run_operation`.
+
+| Part | Value |
+| --- | --- |
+| Statement | JSON: `{"model": "sale.order", "fields": ["name", "partner_id"], "domain": [["state", "=", "sale"]], "order": "date_order desc", "limit": 1000, "context": {"lang": "es_CL"}}`. `model` and `fields` (field names, at least one) are required; other keys are refused. `domain` is Odoo's domain, sent as written. `limit` caps the rows read. |
+| `json2` | `POST <target>/json/2/<model>/<method>` with `Authorization: bearer <API key>` and `X-Odoo-Database: <database>`; the arguments are named in the JSON body. |
+| `jsonrpc` | `POST <target>/jsonrpc`. `common.authenticate(database, login, API key, {})` gives the user id, kept 10 minutes per connection and credential version; then `object.execute_kw(database, uid, API key, model, method, [domain], {…})`. |
+| Order | The statement's `order` with `, id` added when it has no `id` term; `id` without one. |
+| Paging | 2000 rows per request. With the order `id`: the next page adds `["id", ">", <last id>]` to the domain. Other orders: `offset`. |
+| End | A short page, `limit`, `max_rows` (`cut: true`), or the time limit. A page is at most 64 MiB in an export and 4 × `max_bytes` in a run. Redirects are not followed. |
+| Columns | `id`, then `fields` in order. A `many2one` field gives two columns: `<field>` (the id) and `<field>.name` (the display name). |
+| Types | From `fields_get` of the model (attributes `type`, `string`, `relation`), kept 10 minutes per connection version. A field `fields_get` does not list is an error before the read. |
+
+| Odoo type | Column | Value |
+| --- | --- | --- |
+| `integer`, `many2one_reference` | integer | |
+| `float`, `monetary` | number | |
+| `boolean` | boolean | `false` stays `false` |
+| `date` | date | |
+| `datetime` | datetime | Odoo's UTC `YYYY-MM-DD HH:MM:SS` |
+| `many2one` | integer and text | `[id, display name]` |
+| `one2many`, `many2many` | text | The ids as JSON, such as `[4,7]` |
+| Others | text | Lists and objects as JSON |
+
+Odoo's `false` in a field that is not boolean is `null`.
+
+| Odoo answer | Error |
+| --- | --- |
+| `odoo.exceptions.AccessDenied`, `werkzeug.exceptions.Unauthorized`, 401; `authenticate` gives `false` | `upstream`, stage `auth` |
+| `odoo.exceptions.AccessError`, 403 | `upstream`, stage `auth` |
+| `UserError`, `ValidationError`, `MissingError`, `ValueError`, `TypeError`, `KeyError`, `AttributeError`, `NotFound`, `BadRequest`, `UnprocessableEntity`; 400, 404 or 422 with a JSON body | `upstream`, stage `query` |
+| `psycopg2.OperationalError` saying the database does not exist; `json2` 404 page "No database is selected" | `upstream`, stage `config`: no such database |
+| `json2` 404 page otherwise; `jsonrpc` 404 | `upstream`, stage `config`: no such API at `target` |
+| 429 | `busy` |
+| Other | `upstream`, stage `http` |
+
+`code` is the exception's `name` and `detail` its `message`. JSON-2 answers errors with their HTTP status; JSON-RPC answers them with 200 and `error.data`.
+
+| Part | Value |
+| --- | --- |
+| Test | Over `jsonrpc`, `authenticate`. Then `search_count` of `res.users`; the message gives the active users. |
+| Schema | One schema named after the database: the models `ir.model` lists, but transient ones, with their fields (name, Odoo type, label; a relational field adds its model). Common models come first, then the rest by name, while the caps and the 20-second limit allow. Without read access to `ir.model`, the common models that exist. |
+
 ## Query body
 
 A query is an operation that is not stored: a board keeps its text and runs it with `Store::run_query`. Unknown fields are refused.
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `kind` | `"HTTP_GET"` or `"SQL"` | Required. Must be the datasource type's operation kind. |
+| `kind` | `"HTTP_GET"`, `"SQL"`, `"ODATA"`, `"SOQL"` or `"ODOO"` | Required. Must be the datasource type's operation kind. |
 | `title` | string | Optional. The name in activity events; default `Consulta de pizarra`. 1 to 200 characters after trimming. |
 | `path` | string | As in the operation body. |
 | `statement` | string | As in the operation body. |

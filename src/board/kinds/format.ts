@@ -43,14 +43,30 @@ export function compact(v: number, decimals = 0): string {
   return num(v, a >= 100 ? 0 : decimals);
 }
 
-/** The number with its unit, if any. */
-export const withUnit = (text: string, unit: string) => (unit ? `${text} ${unit}` : text);
+/** The number with its unit, if any: «$1.234» and «−$1.234» for pesos, «1 proveedor» and «2 proveedores» for counts. */
+export function withUnit(text: string, unit: string): string {
+  if (!unit) return text;
+  if (unit === "$") return /^[−-]/.test(text) ? `${text[0]}$${text.slice(1)}` : `$${text}`;
+  return `${text} ${unitFor(text, unit)}`;
+}
+
+/** A one-word plural unit in the singular when the number written is 1. */
+export function unitFor(text: string, unit: string): string {
+  if (!/^[−-]?1$/.test(text) || !/^[a-záéíóúñ]+s$/.test(unit)) return unit;
+  if (unit === "meses") return "mes";
+  if (unit.endsWith("ones")) return `${unit.slice(0, -4)}ón`;
+  if (unit.endsWith("ces")) return `${unit.slice(0, -3)}z`;
+  if (/[rlndj]es$/.test(unit)) return unit.slice(0, -2);
+  return unit.slice(0, -1);
+}
 
 export const pct = (share: number) => `${num(share * 100, share < 0.1 ? 1 : 0)} %`;
 
 export const hm = TIME.format("%H:%M");
 export const hms = TIME.format("%H:%M:%S");
 export const dayMonth = TIME.format("%e %b");
+export const monthShort = TIME.format("%b");
+export const dayMonthShort = TIME.format("%-d %b");
 export const weekday = TIME.format("%a %e");
 export const full = TIME.format("%e %b, %H:%M:%S");
 export const dateTime = TIME.format("%d/%m/%Y %H:%M");
@@ -104,7 +120,23 @@ export function periodOf(times: readonly number[]): Period | null {
 /** An axis tick: compact, with only the decimals the step between `ticks` needs. */
 export function tickText(v: number, ticks: readonly number[]): string {
   const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1;
-  return compact(v, step < 1 ? Math.min(12, Math.ceil(-Math.log10(step))) : 0);
+  const top = ticks.reduce((a, t) => Math.max(a, Math.abs(t)), Math.abs(v));
+  const unit = TICK_UNITS.find(([at]) => top >= at);
+  if (!unit) return num(v, places(step));
+  if (v === 0) return "0";
+  return `${num(v / unit[1], places(step / unit[1]))} ${unit[2]}`;
+}
+
+/** Every tick of an axis takes the unit of its largest one: 0, 0,5 M, 1,0 M. Below a million the number is written whole, as finance reads 400.000 MM$. */
+const TICK_UNITS: [number, number, string][] = [
+  [1e9, 1e9, "mil M"],
+  [1e6, 1e6, "M"],
+];
+
+/** Decimal places a step of 1, 2 or 5 times a power of ten needs. */
+function places(step: number): number {
+  for (let d = 0; d < 6; d++) if (Math.abs(Math.round(step * 10 ** d) - step * 10 ** d) < 1e-6) return d;
+  return 6;
 }
 
 export const INTERVALS: Record<"local" | "utc", Record<Period, TimeInterval>> = {

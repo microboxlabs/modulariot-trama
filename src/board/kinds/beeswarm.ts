@@ -5,7 +5,7 @@ import type { Reading } from "../../live/data";
 import { THEME } from "../../theme";
 import { STATE_LABEL, stateColor, stateOfText, stateOfValue, withAlpha, type Rule, type State } from "./color";
 import { cornerNote, farTitle, fit, font, legend, message, noise, sampleReading, tooltip, type Tip, missingMessage } from "./draw";
-import { compact, full, num, withUnit } from "./format";
+import { full, num, tickText, withUnit } from "./format";
 import { detail, Glide, progress } from "./marks";
 import { decimalsIn, latestByKey, missingColumn } from "./rows";
 import type { Frame, LiveKind } from "./types";
@@ -282,7 +282,7 @@ function drawAxis(ctx: CanvasRenderingContext2D, m: BeeswarmModel, s: BeeswarmSp
   ctx.textBaseline = "top";
   const ticks = sx.ticks(Math.max(2, Math.floor(box.w / 80)));
   ticks.forEach((v, i) => {
-    const text = i === ticks.length - 1 ? withUnit(compact(v, m.decimals), s.unit) : compact(v, m.decimals);
+    const text = i === ticks.length - 1 ? withUnit(tickText(v, ticks), s.unit) : tickText(v, ticks);
     const half = ctx.measureText(text).width / 2;
     ctx.fillText(text, Math.max(box.x + half, Math.min(box.x + box.w - half, sx(v))), y + 4);
   });

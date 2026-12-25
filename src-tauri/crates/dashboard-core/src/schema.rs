@@ -64,6 +64,41 @@ impl Schema {
     }
 }
 
+/// Entity sets, objects or models of an HTTP connection grouped as tables within `caps`.
+pub(crate) struct Builder {
+    caps: Caps,
+    schema: Schema,
+    columns: usize,
+}
+
+impl Builder {
+    pub fn new(caps: Caps, default_schema: Option<String>) -> Self {
+        Self { caps, schema: Schema { read_at: crate::now(), truncated: false, default_schema, schemas: Vec::new() }, columns: 0 }
+    }
+
+    /// False when `table` does not fit the caps: it is left out and the schema is marked truncated.
+    pub fn add(&mut self, namespace: &str, table: Table) -> bool {
+        if self.schema.table_count() >= self.caps.tables || self.columns + table.columns.len() > self.caps.columns {
+            self.schema.truncated = true;
+            return false;
+        }
+        self.columns += table.columns.len();
+        match self.schema.schemas.iter_mut().find(|n| n.name == namespace) {
+            Some(ns) => ns.tables.push(table),
+            None => self.schema.schemas.push(Namespace { name: namespace.to_string(), tables: vec![table] }),
+        }
+        true
+    }
+
+    pub fn truncate(&mut self) {
+        self.schema.truncated = true;
+    }
+
+    pub fn finish(self) -> Schema {
+        self.schema
+    }
+}
+
 /// Rows to ask the catalog for: one more than the cap, so a cut shows.
 pub(crate) fn rows_wanted(caps: Caps) -> usize {
     caps.columns.saturating_add(caps.tables).saturating_add(1)

@@ -2,16 +2,23 @@ import type { Completion } from "@codemirror/autocomplete";
 import type { SQLNamespace } from "@codemirror/lang-sql";
 import { localServer, type DataSourceKind, type DbSchema } from "../../dashboard/server";
 
-/** PROJECT: the project's data engine, whose SQL follows PostgreSQL. */
-export type SqlDialectId = "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "PROJECT";
+/** PROJECT: the project's data engine, whose SQL follows PostgreSQL. SALESFORCE: SOQL. */
+export type SqlDialectId = "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "PROJECT" | "SALESFORCE";
 
-export const isSqlDialect = (t: string | undefined): t is SqlDialectId => t === "POSTGRESQL" || t === "MYSQL" || t === "MARIADB" || t === "SQLITE" || t === "PROJECT";
+export const isSqlDialect = (t: string | undefined): t is SqlDialectId =>
+  t === "POSTGRESQL" || t === "MYSQL" || t === "MARIADB" || t === "SQLITE" || t === "PROJECT" || t === "SALESFORCE";
 
 const quoteOf = (d: SqlDialectId) => (d === "MYSQL" || d === "MARIADB" ? "`" : '"');
 
+function plainName(d: SqlDialectId): RegExp {
+  if (d === "MYSQL" || d === "MARIADB") return /^[a-z_][a-z_\d$]*$/i;
+  if (d === "SALESFORCE") return /^\w+$/;
+  return /^[a-z_][a-z_\d]*$/;
+}
+
 /** A completion that inserts the name quoted when the engine would fold or reject it bare. */
 function named(label: string, type: string, detail: string, d: SqlDialectId, info?: string): Completion {
-  const plain = d === "MYSQL" || d === "MARIADB" ? /^[a-z_][a-z_\d$]*$/i : /^[a-z_][a-z_\d]*$/;
+  const plain = plainName(d);
   const q = quoteOf(d);
   const c: Completion = plain.test(label) ? { label, type, detail } : { label, type, detail, apply: `${q}${label}${q}` };
   return info ? { ...c, info } : c;

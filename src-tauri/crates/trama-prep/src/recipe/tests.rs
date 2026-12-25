@@ -79,6 +79,24 @@ fn a_table_name_published_by_the_same_board_is_not_taken() {
 }
 
 #[test]
+fn a_table_of_a_deleted_board_is_free_when_the_project_keeps_boards() {
+    let project = std::env::temp_dir().join(format!("trama-prep-claimed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    let layout = crate::layout::Layout::new(&project);
+    for m in [manifest("ventas", "b_deleted"), manifest("stock", "b_kept")] {
+        crate::layout::write_json(&layout.table(&m.name).join("manifiesto.json"), &m).unwrap();
+    }
+    let r = recipe(json!([source("n1", "a"), table("n2", "ventas", &["n1"]), table("n3", "stock", &["n1"])]));
+    let taken = || r.problems(&crate::prep::claimed(&layout)).into_iter().map(|e| (e.code, e.node.unwrap_or_default())).collect::<Vec<_>>();
+    let pair = |node: &str| ("table_name_taken".to_string(), node.to_string());
+    assert_eq!(taken(), [pair("n2"), pair("n3")], "a folder without pizarras/ keeps every table");
+    std::fs::create_dir_all(layout.boards()).unwrap();
+    std::fs::write(layout.boards().join("b_kept.trama"), "{}").unwrap();
+    assert_eq!(taken(), [pair("n3")]);
+    std::fs::remove_dir_all(&project).unwrap();
+}
+
+#[test]
 fn a_query_source_with_its_query_is_valid() {
     let r = recipe(json!([json!({ "id": "n1", "kind": "source", "name": "a", "inputs": [], "spec": { "name": "a", "origin": { "type": "query", "queryId": "q1" } } })]));
     assert!(codes(&r, &[]).is_empty());

@@ -118,7 +118,7 @@ impl Prep {
         for n in &recipe.nodes {
             segment(&n.id)?;
         }
-        recipe.validate(&prep::published(&layout))?;
+        recipe.validate(&prep::claimed(&layout))?;
         for id in options.nodes.iter().flatten().chain(options.reload.iter().flatten()) {
             if recipe.node(id).is_none() {
                 return Err(Error::new("not_found", format!("Node {id} is not in the recipe")));

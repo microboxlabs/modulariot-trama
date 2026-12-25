@@ -1,6 +1,6 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionSource } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { MariaSQL, MySQL, PostgreSQL, SQLite, sql, type SQLDialect, type SQLNamespace } from "@codemirror/lang-sql";
+import { MariaSQL, MySQL, PostgreSQL, SQLDialect, SQLite, sql, type SQLNamespace } from "@codemirror/lang-sql";
 import { bracketMatching, HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, placeholder as placeholderText, tooltips, type DecorationSet } from "@codemirror/view";
@@ -8,7 +8,17 @@ import { tags } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 import type { SqlDialectId } from "./sqlSchema";
 
-const DIALECTS: Record<SqlDialectId, SQLDialect> = { POSTGRESQL: PostgreSQL, MYSQL: MySQL, MARIADB: MariaSQL, SQLITE: SQLite, PROJECT: PostgreSQL };
+const SOQL = SQLDialect.define({
+  keywords:
+    "select from where and or not in like includes excludes order by asc desc nulls first last limit offset group having rollup cube with data category above below at above_or_below security_enforced user_mode system_mode for view reference update tracking viewstat using scope typeof when then else end true false null",
+  builtin:
+    "today yesterday tomorrow this_week last_week next_week this_month last_month next_month this_quarter last_quarter next_quarter this_year last_year next_year this_fiscal_quarter last_fiscal_quarter next_fiscal_quarter this_fiscal_year last_fiscal_year next_fiscal_year last_90_days next_90_days last_n_days next_n_days last_n_weeks next_n_weeks last_n_months next_n_months last_n_quarters next_n_quarters last_n_years next_n_years n_days_ago n_weeks_ago n_months_ago n_quarters_ago n_years_ago",
+  types: "",
+  backslashEscapes: true,
+  caseInsensitiveIdentifiers: true,
+});
+
+const DIALECTS: Record<SqlDialectId, SQLDialect> = { POSTGRESQL: PostgreSQL, MYSQL: MySQL, MARIADB: MariaSQL, SQLITE: SQLite, PROJECT: PostgreSQL, SALESFORCE: SOQL };
 
 const FUNCTIONS: Record<SqlDialectId, string[]> = {
   POSTGRESQL: ["date_trunc", "date_part", "extract", "now", "current_date", "to_char", "to_timestamp", "generate_series", "string_agg", "array_agg", "percentile_cont", "nullif"],
@@ -16,15 +26,17 @@ const FUNCTIONS: Record<SqlDialectId, string[]> = {
   MARIADB: ["date_format", "from_unixtime", "unix_timestamp", "now", "curdate", "timestampdiff", "group_concat", "ifnull", "nullif"],
   SQLITE: ["strftime", "datetime", "date", "julianday", "ifnull", "nullif", "group_concat", "printf"],
   PROJECT: ["date_trunc", "date_part", "strftime", "strptime", "make_date", "epoch", "string_agg", "list", "median", "quantile_cont", "regexp_matches", "nullif", "try_cast"],
+  SALESFORCE: ["count_distinct", "calendar_year", "calendar_quarter", "calendar_month", "day_only", "fiscal_year", "fiscal_quarter", "week_in_year", "tolabel", "format", "convertcurrency", "fields"],
 };
-const COMMON = ["count", "sum", "avg", "min", "max", "coalesce", "round", "abs", "lower", "upper", "length", "substring", "cast", "replace", "trim"];
+const AGGREGATES = ["count", "sum", "avg", "min", "max"];
+const COMMON = [...AGGREGATES, "coalesce", "round", "abs", "lower", "upper", "length", "substring", "cast", "replace", "trim"];
 
 const isWordChar = (c: string) => /^\w$/.test(c);
 
 function functionSource(d: SqlDialectId): CompletionSource {
   const spec = DIALECTS[d].spec;
   const words = new Set(`${spec.keywords ?? ""} ${spec.builtin ?? ""} ${spec.types ?? ""}`.toLowerCase().split(/\s+/));
-  const options = [...COMMON, ...FUNCTIONS[d]].filter((f) => !words.has(f)).map((label) => ({ label, type: "function", apply: `${label}(`, detail: "función" }));
+  const options = [...(d === "SALESFORCE" ? AGGREGATES : COMMON), ...FUNCTIONS[d]].filter((f) => !words.has(f)).map((label) => ({ label, type: "function", apply: `${label}(`, detail: "función" }));
   return (ctx) => {
     const line = ctx.state.doc.lineAt(ctx.pos);
     let from = ctx.pos;

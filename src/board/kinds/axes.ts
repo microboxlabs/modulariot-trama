@@ -1,7 +1,7 @@
 import { scaleLinear, scaleLog, scaleTime, type ScaleLinear } from "d3-scale";
 import { z } from "zod";
 import { THEME } from "../../theme";
-import { fit, font } from "./draw";
+import { fit, font, measureCtx } from "./draw";
 import { bucketLabel, sig, tickText } from "./format";
 import { choice } from "./options";
 import type { OptionDef } from "./types";
@@ -140,6 +140,16 @@ export function plotBox(area: Box, a: AxesSpec, yRoom: number): Box {
   const left = a.yAxis === "left" ? yRoom : 16;
   const right = a.yAxis === "right" ? yRoom : 16;
   return { x: area.x + left, y: area.y + top, w: Math.max(10, area.w - left - right), h: Math.max(10, area.h - top - bottom) };
+}
+
+/** Room beside a vertical value axis from `lo` to `hi` for its widest tick label, at least `least`. */
+export function valueRoom(lo: number, hi: number, least: number): number {
+  const ticks = scaleLinear().domain([lo, hi]).ticks(4);
+  const ctx = measureCtx();
+  if (ctx) ctx.font = font(10.5);
+  const width = (text: string) => (ctx ? ctx.measureText(text).width : text.length * 6.2);
+  const widest = ticks.reduce((a, t) => Math.max(a, width(tickText(t, ticks))), 0);
+  return Math.max(least, Math.ceil(widest) + 12);
 }
 
 /** Where a tick label goes for a position `at` along the axis on `side` of `box`; sets the text alignment. */

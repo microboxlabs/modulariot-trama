@@ -453,6 +453,52 @@ impl Source for ScriptedSource {
     }
 }
 
+/// Answers `window_visible` like the app: through the main thread, which may be reading the same query's state.
+#[derive(Default)]
+struct MainThread {
+    poller: std::sync::OnceLock<std::sync::Weak<Poller>>,
+    checks: std::sync::atomic::AtomicUsize,
+    stuck: std::sync::atomic::AtomicBool,
+}
+
+struct MainThreadSource(Arc<MainThread>);
+
+impl Source for MainThreadSource {
+    fn run(&self, query: &Query, _: &BoardRef, _: dashboard_core::RunLimits) -> RunFuture {
+        let v = query.statement.clone().unwrap_or_default();
+        Box::pin(async move { Ok(trama_board::live::Reading { columns: vec!["v".into()], rows: vec![json!({ "v": v }).as_object().unwrap().clone()], at: trama_board::live::now(), row_count: 1, truncated: false, quality: None }) })
+    }
+
+    fn window_visible(&self) -> bool {
+        let Some(poller) = self.0.poller.get().and_then(std::sync::Weak::upgrade) else { return true };
+        self.0.checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = poller.read("k1");
+            let _ = tx.send(());
+        });
+        if rx.recv_timeout(Duration::from_secs(2)).is_err() {
+            self.0.stuck.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_check_runs_while_the_main_thread_can_read_the_query() {
+    let dir = temp("main-thread");
+    let main = Arc::new(MainThread::default());
+    let sink = Arc::new(Collect::default());
+    let poller = Arc::new(Poller::new(tokio::runtime::Handle::current(), Arc::new(MainThreadSource(main.clone())), sink.clone(), Cache::new(dir.join("cache"), 1 << 20, 10), 1));
+    main.poller.set(Arc::downgrade(&poller)).unwrap();
+    poller.watch(watch_query("k1", &sql("c", "uno"), true, false)).unwrap();
+    sink.until(0, "a reading", |u| u.status == Status::Vivo).await;
+    let mark = sink.len();
+    sink.until(mark, "a scheduled run", |u| u.status == Status::Vivo).await;
+    assert!(main.checks.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    assert!(!main.stuck.load(std::sync::atomic::Ordering::SeqCst), "the window check waited on the main thread while the query's state was locked");
+}
+
 fn scripted(dir: &Path) -> (Arc<Scripted>, Arc<Collect>, Poller) {
     let script = Arc::new(Scripted::default());
     let sink = Arc::new(Collect::default());

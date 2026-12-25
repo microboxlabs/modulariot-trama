@@ -1,0 +1,6 @@
+{
+  "tables": { "cob_pedidos": { "rows": 4 }, "cob_ventas_region": { "rows": 2 } },
+  "values": [
+    { "title": "Monto total de pedidos", "sql": "select sum(monto) from cob_pedidos", "expected": 1000, "tolerance": 0.01 }
+  ]
+}

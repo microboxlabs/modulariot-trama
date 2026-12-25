@@ -1,0 +1,62 @@
+{
+  "tables": {
+    "emb_oportunidades": {"rows": 5732},
+    "emb_concesionarios": {"rows": 36},
+    "emb_prospectos": {"rows": 14999},
+    "emb_origenes": {"rows": 6},
+    "emb_totales": {"rows": 3}
+  },
+  "values": [
+    {
+      "title": "Tasa de cierre por año de la fecha de cierre (%)",
+      "sql": "select string_agg(anio_cierre || ': ' || tasa, ' · ' order by anio_cierre) from (select anio_cierre, round(100.0 * count(*) filter (where ganada) / count(*), 1) as tasa from emb_oportunidades where cerrada group by anio_cierre)",
+      "expected": "2025: 32.2 · 2026: 32.7"
+    },
+    {
+      "title": "Venta después de prueba de manejo: Automotora Tiuque y resto de la red (%)",
+      "sql": "select concesionario || ' ' || tasa_prueba_venta || ' · resto de la red ' || tasa_red from emb_concesionarios where bajo",
+      "expected": "Automotora Tiuque 11.8 · resto de la red 42.7"
+    },
+    {
+      "title": "Cotizaciones detenidas y su monto ($)",
+      "sql": "select count(*) || ' · ' || cast(round(sum(monto)) as bigint) from emb_oportunidades where detenida",
+      "expected": "126 · 16660057730"
+    },
+    {
+      "title": "Cotizaciones detenidas por concesionario, las cuatro mayores",
+      "sql": "select string_agg(concesionario || ' ' || cotizaciones_detenidas, ' · ' order by cotizaciones_detenidas desc) from (select concesionario, cotizaciones_detenidas from emb_concesionarios order by cotizaciones_detenidas desc limit 4)",
+      "expected": "Venta directa 30 · Automotora Bandurria 20 · Automotora Cachaña 17 · Automotora Queltehue 7"
+    },
+    {
+      "title": "Cotización detenida más antigua: oportunidad, vendedor y días",
+      "sql": "select nombre || ' · ' || nombre_vendedor || ' · ' || dias_en_etapa from emb_oportunidades where detenida order by dias_en_etapa desc limit 1",
+      "expected": "Orvik Fjord 1.5 MT · Particular · Matías Rodríguez · 143"
+    },
+    {
+      "title": "Fecha de cierre postergada 3 veces o más desde el 1 oct 2026, y su monto ($)",
+      "sql": "select count(*) || ' · ' || cast(round(sum(monto)) as bigint) from emb_oportunidades where postergada",
+      "expected": "114 · 12045744390"
+    },
+    {
+      "title": "Postergadas 3 veces o más y aún abiertas, sumadas por concesionario",
+      "sql": "select cast(sum(postergadas) as bigint) from emb_concesionarios",
+      "expected": 105
+    },
+    {
+      "title": "Por origen: horas hasta la primera llamada (mediana) / nunca llamados (%)",
+      "sql": "select string_agg(origen || ' ' || mediana_horas || '/' || pct_sin_llamar, ' · ' order by mediana_horas) from emb_origenes",
+      "expected": "Showroom 0.2/2.3 · Teléfono 0.5/3.9 · Referido 3.1/9.9 · Web 14.3/12.4 · Evento 25.9/13.0 · Campaña digital 48.7/26.4"
+    },
+    {
+      "title": "Prospectos convertidos (%)",
+      "sql": "select round(100.0 * count(*) filter (where convertido) / count(*), 1) from emb_prospectos",
+      "expected": 34.9,
+      "tolerance": 0.05
+    },
+    {
+      "title": "Días hasta cerrar una venta ganada, mediana por tipo de venta",
+      "sql": "select string_agg(tipo || ' ' || dias || ' días (' || ventas || ')', ' · ' order by tipo) from (select tipo, median(dias_ciclo) as dias, count(*) as ventas from emb_oportunidades where ganada group by tipo)",
+      "expected": "Flota 43.0 días (174) · Particular 21.0 días (1587)"
+    }
+  ]
+}

@@ -1,0 +1,291 @@
+{
+  "title": "Mercado automotor · participación por segmento",
+  "ops": [
+    {
+      "op": "add_node",
+      "ref": "titulo",
+      "kind": "note",
+      "x": 0,
+      "y": 0,
+      "w": 760,
+      "h": 240,
+      "text": "## Participación por segmento\n\nÚltimo mes del archivo. Participación en %; cambios en puntos frente al mes anterior y al promedio de los 3 meses anteriores. Total es el mercado completo.\n\nPunto rojo: va en contra de las marcas propias (una marca propia que baja o un competidor que sube). Punto verde: a favor.\n\nEn los rankings, las marcas propias van en naranjo y la competencia en azul."
+    },
+    {
+      "op": "add_query",
+      "ref": "q-mapa",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "with ultimo as (select * from anac_participacion where mes = (select max(mes) from anac_participacion)), principales as (select marca, unidades as total from ultimo where segmento = 'Total' qualify row_number() over (order by unidades desc) <= 15 or es_propia) select u.marca as \"Marca\", u.segmento as \"Segmento\", round(u.participacion, 1) as \"Participación (%)\" from ultimo u join principales p using (marca) order by p.total desc, list_position(['Total', 'SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], u.segmento)",
+      "title": "Participación por marca y segmento"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-mapa",
+      "kind": "query",
+      "x": 0,
+      "y": 290,
+      "queryId": "q-mapa"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-mapa",
+      "kind": "live",
+      "x": 0,
+      "y": 370,
+      "w": 620,
+      "h": 560,
+      "view": {
+        "kind": "cells",
+        "spec": {
+          "label": "Participación (%): 15 marcas que más venden y marcas propias",
+          "x": "Segmento",
+          "y": "Marca",
+          "value": "Participación (%)",
+          "labels": true,
+          "palette": "sequential",
+          "sort": "data"
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-mapa",
+      "to": "v-mapa"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-cambios",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select segmento as \"Segmento\", marca as \"Marca\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\", unidades as \"Unidades\", round(participacion, 1) as \"Participación (%)\", cambio_mes as \"Cambio vs mes anterior (puntos)\", cambio_3m as \"Cambio vs promedio 3 meses (puntos)\", sign(case when es_propia then cambio_3m else -cambio_3m end) as \"Para las marcas propias\" from anac_participacion where segmento <> 'Total' and mes = (select max(mes) from anac_participacion) and abs(cambio_3m) > 1 order by list_position(['SUV', 'Camionetas', 'Pasajeros', 'Comerciales'], segmento), cambio_3m desc",
+      "title": "Quién gana y quién pierde"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-cambios",
+      "kind": "query",
+      "x": 660,
+      "y": 290,
+      "queryId": "q-cambios"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-cambios",
+      "kind": "live",
+      "x": 660,
+      "y": 370,
+      "w": 1000,
+      "h": 560,
+      "view": {
+        "kind": "table",
+        "spec": {
+          "label": "Marcas que cambian más de 1 punto frente a su promedio de 3 meses",
+          "value": "Para las marcas propias",
+          "rules": [
+            {
+              "min": null,
+              "max": 0,
+              "state": "critico",
+              "label": "En contra"
+            },
+            {
+              "min": 0,
+              "max": null,
+              "state": "ok",
+              "label": "A favor"
+            }
+          ],
+          "columns": [
+            "Segmento",
+            "Marca",
+            "Tipo",
+            "Unidades",
+            "Participación (%)",
+            "Cambio vs mes anterior (puntos)",
+            "Cambio vs promedio 3 meses (puntos)"
+          ],
+          "formats": [
+            {
+              "column": "Tipo",
+              "tone": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-cambios",
+      "to": "v-cambios"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-ranking-suv",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'SUV' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "title": "Ranking SUV"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-ranking-suv",
+      "kind": "query",
+      "x": 0,
+      "y": 990,
+      "queryId": "q-ranking-suv"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-ranking-suv",
+      "kind": "live",
+      "x": 0,
+      "y": 1070,
+      "w": 350,
+      "h": 300,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "SUV: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
+          "unit": "%",
+          "decimals": 1,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-ranking-suv",
+      "to": "v-ranking-suv"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-ranking-camionetas",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'Camionetas' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "title": "Ranking Camionetas"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-ranking-camionetas",
+      "kind": "query",
+      "x": 390,
+      "y": 990,
+      "queryId": "q-ranking-camionetas"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-ranking-camionetas",
+      "kind": "live",
+      "x": 390,
+      "y": 1070,
+      "w": 350,
+      "h": 300,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "Camionetas: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
+          "unit": "%",
+          "decimals": 1,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-ranking-camionetas",
+      "to": "v-ranking-camionetas"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-ranking-pasajeros",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'Pasajeros' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "title": "Ranking Pasajeros"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-ranking-pasajeros",
+      "kind": "query",
+      "x": 780,
+      "y": 990,
+      "queryId": "q-ranking-pasajeros"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-ranking-pasajeros",
+      "kind": "live",
+      "x": 780,
+      "y": 1070,
+      "w": 350,
+      "h": 300,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "Pasajeros: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
+          "unit": "%",
+          "decimals": 1,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-ranking-pasajeros",
+      "to": "v-ranking-pasajeros"
+    },
+    {
+      "op": "add_query",
+      "ref": "q-ranking-comerciales",
+      "connectionId": "proyecto",
+      "kind": "SQL",
+      "statement": "select marca as \"Marca\", round(participacion, 1) as \"Participación (%)\", case when es_propia then 'Propia' else 'Competencia' end as \"Tipo\" from anac_participacion where segmento = 'Comerciales' and mes = (select max(mes) from anac_participacion) and unidades > 0 order by participacion desc",
+      "title": "Ranking Comerciales"
+    },
+    {
+      "op": "add_node",
+      "ref": "nq-ranking-comerciales",
+      "kind": "query",
+      "x": 1170,
+      "y": 990,
+      "queryId": "q-ranking-comerciales"
+    },
+    {
+      "op": "add_node",
+      "ref": "v-ranking-comerciales",
+      "kind": "live",
+      "x": 1170,
+      "y": 1070,
+      "w": 350,
+      "h": 300,
+      "view": {
+        "kind": "ranking",
+        "spec": {
+          "label": "Comerciales: participación en el último mes (%)",
+          "key": "Marca",
+          "value": "Participación (%)",
+          "category": "Tipo",
+          "unit": "%",
+          "decimals": 1,
+          "limit": 10
+        }
+      }
+    },
+    {
+      "op": "add_edge",
+      "from": "nq-ranking-comerciales",
+      "to": "v-ranking-comerciales"
+    }
+  ]
+}

@@ -1,0 +1,377 @@
+{
+  "format": 1,
+  "id": "capital-de-trabajo-archivos",
+  "version": "1.0.0",
+  "title": "Capital de trabajo con exportaciones de SAP",
+  "summary": "Diagnóstico de capital de trabajo con tres listas que TI exporta de SAP GUI (FBL5N, FBL1N y MB51), sin conectarse a SAP. Calcula DSO, DIO, DPO y ciclo de caja al cierre de cada mes, y la antigüedad de la cartera, la deuda con proveedores y el stock.",
+  "questions": [
+    "¿Cuántos días de caja inmoviliza la operación al cierre de cada mes y cómo evoluciona?",
+    "¿Qué explica el cambio del ciclo de caja: cobro, inventario o pago a proveedores?",
+    "¿Cuánta cartera está vencida, en qué tramos y de qué clientes?",
+    "¿Qué clientes tienen deuda vencida hace más de 90 días?",
+    "¿Cuánto debemos a proveedores, con qué plazos y cuánto está vencido?",
+    "¿Qué proveedores acortaron su plazo de pago respecto del año anterior?",
+    "¿Cuánto stock lleva más de 120 días en bodega, en qué centro y de qué material?"
+  ],
+  "systems": [
+    {
+      "role": "fbl5n",
+      "type": "FILE",
+      "label": "FBL5N: partidas de clientes (Excel, CSV o TXT)",
+      "requires": [
+        "Todas las partidas de clientes de la sociedad, abiertas y compensadas",
+        "Columnas Sociedad, Cliente, Nombre 1, Clase de documento, Nº documento, Ejercicio, Posición, Fecha de contabilización, Vencimiento neto, Importe en ML, Moneda local, Fecha de compensación, Referencia"
+      ],
+      "notes": "Desde un año antes del primer cierre que se analiza hasta la fecha de corte. El LEEME dice la selección y la ruta de exportación."
+    },
+    {
+      "role": "fbl1n",
+      "type": "FILE",
+      "label": "FBL1N: partidas de proveedores (Excel, CSV o TXT)",
+      "requires": [
+        "Todas las partidas de proveedores de la sociedad, abiertas y compensadas",
+        "Columnas Sociedad, Proveedor, Nombre 1, Clase de documento, Nº documento, Ejercicio, Posición, Fecha de contabilización, Vencimiento neto, Importe en ML, Moneda local, Fecha de compensación, Referencia"
+      ],
+      "notes": "El mismo período que FBL5N."
+    },
+    {
+      "role": "mb51",
+      "type": "FILE",
+      "label": "MB51: documentos de material (Excel, CSV o TXT)",
+      "requires": [
+        "Todos los movimientos de los centros de la sociedad",
+        "Columnas Material, Texto breve de material, Centro, Lote, Clase de movimiento, Documento material, Posición, Fecha de contabilización, Cantidad, Importe ML, Moneda"
+      ],
+      "notes": "Desde una fecha con stock cero en esos centros, o desde la puesta en marcha de SAP, hasta la fecha de corte. Cantidades e importes con signo."
+    }
+  ],
+  "parameters": [
+    { "name": "clases_factura", "type": "text", "title": "Clases de documento de las facturas a clientes", "default": "RV", "help": "Clases de documento de FBL5N que suman la facturación del DSO, separadas por coma: RV o RV,DR." },
+    { "name": "clases_factura_proveedor", "type": "text", "title": "Clases de documento de las facturas de proveedores", "default": "RE,KR", "help": "Clases de documento de FBL1N que son facturas, separadas por coma. Dan el plazo de pago de cada proveedor." },
+    { "name": "movimientos_costo_venta", "type": "text", "title": "Clases de movimiento del costo de ventas", "default": "601,602", "help": "Clases de movimiento de MB51 que suman el costo de ventas, separadas por coma: la salida por entrega y su anulación." },
+    { "name": "dias_ventana", "type": "number", "title": "Días de la ventana de facturación y costo", "default": 90, "help": "El DSO usa la facturación y el DIO y el DPO el costo de ventas de los días que terminan en cada cierre." },
+    { "name": "dias_stock_antiguo", "type": "number", "title": "Días en bodega desde los que el stock es antiguo", "default": 120 },
+    { "name": "dias_cambio_plazo", "type": "number", "title": "Cambio de plazo de pago que muestra la pizarra Proveedores (días)", "default": 10, "help": "Cambio del plazo promedio de un proveedor respecto del trimestre anterior desde el que aparece en la tabla de cambios de plazo." },
+    { "name": "alza_ccc_dias", "type": "number", "title": "Alza del ciclo de caja en tres meses que genera hallazgo (días)", "default": 10 },
+    { "name": "dio_maximo", "type": "number", "title": "Días de inventario sobre los que hay hallazgo", "default": 75 },
+    { "name": "baja_dpo_dias", "type": "number", "title": "Baja de los días de pago en doce meses que genera hallazgo (días)", "default": 10 }
+  ],
+  "sources": [
+    {
+      "name": "partidas_clientes",
+      "title": "FBL5N: partidas de clientes",
+      "system": "fbl5n",
+      "expects": [
+        { "name": "Sociedad", "type": "text" },
+        { "name": "Cliente", "type": "text" },
+        { "name": "Nombre 1", "type": "text" },
+        { "name": "Clase de documento", "type": "text" },
+        { "name": "Nº documento", "type": "text" },
+        { "name": "Ejercicio", "type": "text" },
+        { "name": "Posición", "type": "text" },
+        { "name": "Fecha de contabilización", "type": "date" },
+        { "name": "Vencimiento neto", "type": "date" },
+        { "name": "Importe en ML", "type": "text" },
+        { "name": "Moneda local", "type": "text" },
+        { "name": "Fecha de compensación", "type": "date" },
+        { "name": "Referencia", "type": "text" }
+      ],
+      "example": {
+        "rows": [
+          ["CL10", "1000101", "Automotora Tiuque", "RV", "9000000001", "2026", "1", "2026-10-05", "2026-11-04", "120.000.000", "CLP", "2026-11-06", "90000001"],
+          ["CL10", "1000101", "Automotora Tiuque", "DZ", "1400000001", "2026", "1", "2026-11-06", "2026-11-06", "120.000.000-", "CLP", "2026-11-06", "90000001"],
+          ["CL10", "1000101", "Automotora Tiuque", "RV", "9000000002", "2026", "1", "2026-11-20", "2026-12-20", "95.000.000", "CLP", null, "90000002"],
+          ["CL10", "1000154", "Servicios Mineros Canastero", "RV", "9000000003", "2026", "1", "2026-08-10", "2026-09-09", "60.000.000", "CLP", null, "90000003"],
+          ["CL10", "1000154", "Servicios Mineros Canastero", "RV", "9000000004", "2026", "1", "2026-12-02", "2027-01-01", "80.000.000", "CLP", null, "90000004"],
+          ["CL10", "1000160", "Rent a Car Concón", "RV", "9000000005", "2026", "1", "2026-12-15", "2027-01-14", "45.000.000", "CLP", null, "90000005"]
+        ]
+      }
+    },
+    {
+      "name": "partidas_proveedores",
+      "title": "FBL1N: partidas de proveedores",
+      "system": "fbl1n",
+      "expects": [
+        { "name": "Sociedad", "type": "text" },
+        { "name": "Proveedor", "type": "text" },
+        { "name": "Nombre 1", "type": "text" },
+        { "name": "Clase de documento", "type": "text" },
+        { "name": "Nº documento", "type": "text" },
+        { "name": "Ejercicio", "type": "text" },
+        { "name": "Posición", "type": "text" },
+        { "name": "Fecha de contabilización", "type": "date" },
+        { "name": "Vencimiento neto", "type": "date" },
+        { "name": "Importe en ML", "type": "text" },
+        { "name": "Moneda local", "type": "text" },
+        { "name": "Fecha de compensación", "type": "date" },
+        { "name": "Referencia", "type": "text" }
+      ],
+      "example": {
+        "rows": [
+          ["CL10", "2000001", "Orvik Motor Works", "RE", "5100000001", "2026", "1", "2026-09-21", "2026-11-05", "300.000.000-", "CLP", "2026-11-04", "ORV-26-00101"],
+          ["CL10", "2000001", "Orvik Motor Works", "KZ", "1500000001", "2026", "1", "2026-11-04", "2026-11-04", "300.000.000", "CLP", "2026-11-04", "ORV-26-00101"],
+          ["CL10", "2000001", "Orvik Motor Works", "RE", "5100000002", "2026", "1", "2026-11-21", "2027-01-05", "280.000.000-", "CLP", null, "ORV-26-00102"],
+          ["CL10", "2000002", "Taruka Industrial", "RE", "5100000003", "2026", "1", "2026-12-06", "2027-01-20", "150.000.000-", "CLP", null, "TAR-26-00088"],
+          ["CL10", "2000101", "Transportes Chirigüe Carga", "RE", "5100000004", "2026", "1", "2026-11-30", "2026-12-30", "12.000.000-", "CLP", null, "104012"]
+        ]
+      }
+    },
+    {
+      "name": "movimientos_material",
+      "title": "MB51: documentos de material",
+      "system": "mb51",
+      "expects": [
+        { "name": "Material", "type": "text" },
+        { "name": "Texto breve de material", "type": "text" },
+        { "name": "Centro", "type": "text" },
+        { "name": "Lote", "type": "text" },
+        { "name": "Clase de movimiento", "type": "text" },
+        { "name": "Documento material", "type": "text" },
+        { "name": "Posición", "type": "text" },
+        { "name": "Fecha de contabilización", "type": "date" },
+        { "name": "Cantidad", "type": "text" },
+        { "name": "Importe ML", "type": "text" },
+        { "name": "Moneda", "type": "text" }
+      ],
+      "example": {
+        "rows": [
+          ["ORV-GLA-01", "Orvik Glaciar 2.2 Diésel MT", "1100", "2606210001", "101", "5000000001", "1", "2026-06-21", "40", "803.000.000", "CLP"],
+          ["ORV-GLA-01", "Orvik Glaciar 2.2 Diésel MT", "1100", "2606210001", "601", "4900000001", "1", "2026-10-15", "10-", "200.750.000-", "CLP"],
+          ["ORV-GLA-01", "Orvik Glaciar 2.2 Diésel MT", "1100", "2606210001", "601", "4900000002", "1", "2026-12-10", "5-", "100.375.000-", "CLP"],
+          ["MIR-CIE-01", "Mirlo Cielo 1.6 MT", "1100", "2611060001", "101", "5000000002", "1", "2026-11-06", "30", "308.790.000", "CLP"],
+          ["MIR-CIE-01", "Mirlo Cielo 1.6 MT", "1100", "2611060001", "601", "4900000003", "1", "2026-12-18", "12-", "123.516.000-", "CLP"],
+          ["R-1001", "Extintor PQS 1 kg", "1100", null, "101", "5000000003", "1", "2026-11-10", "200", "3.069.400", "CLP"],
+          ["R-1001", "Extintor PQS 1 kg", "1100", null, "201", "4950000001", "1", "2026-11-30", "150-", "2.302.050-", "CLP"]
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "clientes_limpios",
+      "title": "Partidas de clientes con fechas e importes",
+      "technique": "clean",
+      "says": "Lee las fechas dd.mm.aaaa y los importes con punto de miles y signo menos a la derecha, y marca las facturas.",
+      "inputs": ["partidas_clientes"],
+      "code": "pasos/clientes_limpios.sql",
+      "checks": [
+        { "type": "unique", "columns": ["sociedad", "documento", "ejercicio", "posicion"] },
+        { "type": "complete", "columns": ["contabilizado", "monto"] }
+      ]
+    },
+    {
+      "name": "proveedores_limpios",
+      "title": "Partidas de proveedores con fechas e importes",
+      "technique": "clean",
+      "says": "Lee las fechas y los importes de FBL1N. Las facturas de proveedores vienen con signo menos.",
+      "inputs": ["partidas_proveedores"],
+      "code": "pasos/proveedores_limpios.sql",
+      "checks": [
+        { "type": "unique", "columns": ["sociedad", "documento", "ejercicio", "posicion"] },
+        { "type": "complete", "columns": ["contabilizado", "monto"] }
+      ]
+    },
+    {
+      "name": "movimientos_limpios",
+      "title": "Movimientos de material con cantidades e importes",
+      "technique": "clean",
+      "says": "Lee las fechas, cantidades e importes de MB51 con su signo y marca las salidas que son costo de ventas.",
+      "inputs": ["movimientos_material"],
+      "code": "pasos/movimientos_limpios.sql",
+      "checks": [
+        { "type": "unique", "columns": ["documento", "posicion"] },
+        { "type": "complete", "columns": ["contabilizado", "cantidad", "valor"] }
+      ]
+    },
+    {
+      "name": "fecha_corte",
+      "title": "Fecha de corte",
+      "technique": "compute",
+      "says": "Toma como fecha de corte el día más reciente con partidas o movimientos en los tres archivos.",
+      "inputs": ["clientes_limpios", "proveedores_limpios", "movimientos_limpios"],
+      "code": "pasos/fecha_corte.sql"
+    },
+    {
+      "name": "capital_mensual",
+      "title": "Cartera, stock, deuda y días al cierre de cada mes",
+      "technique": "compute",
+      "says": "Calcula al cierre de cada mes y al corte la cartera, el stock y la deuda con proveedores, y con la facturación y el costo de la ventana, el DSO, el DIO, el DPO y el ciclo de caja.",
+      "inputs": ["clientes_limpios", "proveedores_limpios", "movimientos_limpios", "fecha_corte"],
+      "code": "pasos/capital_mensual.sql"
+    },
+    {
+      "name": "cartera_abierta",
+      "title": "Cartera abierta al corte",
+      "technique": "filter",
+      "says": "Deja las partidas de clientes abiertas a la fecha de corte y calcula sus días de atraso.",
+      "inputs": ["clientes_limpios", "fecha_corte"],
+      "code": "pasos/cartera_abierta.sql"
+    },
+    {
+      "name": "deuda_abierta",
+      "title": "Deuda con proveedores al corte",
+      "technique": "filter",
+      "says": "Deja las partidas de proveedores abiertas a la fecha de corte, con su plazo y sus días de atraso.",
+      "inputs": ["proveedores_limpios", "fecha_corte"],
+      "code": "pasos/deuda_abierta.sql"
+    },
+    {
+      "name": "plazos_proveedor",
+      "title": "Plazo de pago por proveedor y trimestre",
+      "technique": "group",
+      "says": "Promedia por proveedor y trimestre de contabilización los días hasta el vencimiento y hasta el pago de sus facturas, ponderados por importe, y los compara con el mismo trimestre del año anterior.",
+      "inputs": ["proveedores_limpios", "fecha_corte"],
+      "code": "pasos/plazos_proveedor.sql"
+    },
+    {
+      "name": "stock_lotes",
+      "title": "Stock al corte por fecha de entrada",
+      "technique": "group",
+      "says": "Suma los movimientos hasta el corte por centro, material y lote. Los materiales sin lote toman la fecha de sus últimas entradas.",
+      "inputs": ["movimientos_limpios", "fecha_corte"],
+      "code": "pasos/stock_lotes.sql"
+    },
+    {
+      "name": "totales_lectura",
+      "title": "Totales de los archivos",
+      "technique": "stack",
+      "says": "Cuenta las filas y suma los importes de cada archivo por clase y mes, para compararlos con SAP.",
+      "inputs": ["clientes_limpios", "proveedores_limpios", "movimientos_limpios"],
+      "code": "pasos/totales_lectura.sql"
+    }
+  ],
+  "tables": [
+    {
+      "name": "cta_capital_mes",
+      "title": "Capital de trabajo al cierre de cada mes",
+      "input": "capital_mensual",
+      "description": "Un cierre de mes por fila, más la fecha de corte, con la cartera, el stock y la deuda con proveedores a esa fecha, la facturación y el costo de ventas de la ventana, y los días de cobro, inventario y pago.",
+      "columns": {
+        "cartera": "Partidas de clientes abiertas a esa fecha, con IVA.",
+        "facturado_ventana": "Facturas a clientes contabilizadas en los días de la ventana que terminan en esa fecha.",
+        "vencido_90": "Parte de la cartera vencida hace más de 90 días.",
+        "stock": "Suma de los importes de MB51 hasta esa fecha.",
+        "costo_ventas_ventana": "Importe de las salidas por venta de la ventana.",
+        "proveedores": "Partidas de proveedores abiertas a esa fecha.",
+        "dso": "cartera / facturado_ventana × días de la ventana.",
+        "dio": "stock / costo_ventas_ventana × días de la ventana.",
+        "dpo": "proveedores / costo_ventas_ventana × días de la ventana.",
+        "ccc": "Ciclo de caja: dso + dio - dpo.",
+        "ventana_completa": "Falso cuando la ventana empieza antes de la primera partida de cliente o el primer movimiento leído.",
+        "es_corte": "Verdadero en la fila de la fecha de corte.",
+        "alza_ccc_3m": "Ciclo de caja menos el de tres cierres antes.",
+        "baja_dpo_12m": "Días de pago de doce cierres antes menos los de esta fecha."
+      },
+      "checks": [{ "type": "unique", "columns": ["fecha"] }]
+    },
+    {
+      "name": "cta_cartera",
+      "title": "Cartera abierta al corte",
+      "input": "cartera_abierta",
+      "description": "Una partida de cliente abierta por fila a la fecha de corte: facturas impagas, notas de crédito y pagos sin aplicar.",
+      "columns": {
+        "monto": "Importe en moneda local; los pagos sin aplicar restan.",
+        "dias_vencido": "Días desde el vencimiento neto hasta el corte; cero o menos es por vencer.",
+        "tramo": "Por vencer, 1 a 30, 31 a 60, 61 a 90 o Más de 90 días."
+      },
+      "checks": [{ "type": "unique", "columns": ["sociedad", "documento", "ejercicio", "posicion"] }]
+    },
+    {
+      "name": "cta_proveedores",
+      "title": "Deuda con proveedores al corte",
+      "input": "deuda_abierta",
+      "description": "Una partida de proveedor abierta por fila a la fecha de corte.",
+      "columns": {
+        "deuda": "Importe adeudado en moneda local: positivo en facturas, negativo en anticipos y notas de crédito.",
+        "dias_vencido": "Días desde el vencimiento neto hasta el corte; cero o menos es por vencer.",
+        "plazo_dias": "Días entre la contabilización y el vencimiento neto."
+      },
+      "checks": [{ "type": "unique", "columns": ["sociedad", "documento", "ejercicio", "posicion"] }]
+    },
+    {
+      "name": "cta_plazos",
+      "title": "Plazo de pago por proveedor y trimestre",
+      "input": "plazos_proveedor",
+      "description": "Un proveedor en un trimestre de contabilización por fila, con el plazo y los días hasta el pago de sus facturas, ponderados por importe.",
+      "columns": {
+        "monto": "Importe de las facturas del trimestre, en moneda local.",
+        "plazo_dias": "Días desde la contabilización hasta el vencimiento neto.",
+        "dias_pago": "Días desde la contabilización hasta la compensación, solo facturas pagadas.",
+        "plazo_anio_anterior": "plazo_dias del mismo proveedor un año antes.",
+        "cambio_plazo": "plazo_dias menos plazo_anio_anterior."
+      },
+      "checks": [{ "type": "unique", "columns": ["proveedor", "trimestre"] }]
+    },
+    {
+      "name": "cta_stock",
+      "title": "Stock al corte por antigüedad",
+      "input": "stock_lotes",
+      "description": "Una fila por lote con stock al corte. Los materiales sin lote tienen una fila por entrada que aún queda en stock.",
+      "columns": {
+        "entrada": "Fecha de la entrada de mercancía del lote, o de la entrada que queda en stock si el material no lleva lote.",
+        "valor": "Importe del stock en moneda local.",
+        "dias_en_stock": "Días desde la entrada hasta el corte.",
+        "antiguo": "Verdadero cuando lleva en bodega más días que el parámetro de stock antiguo."
+      }
+    },
+    {
+      "name": "cta_totales",
+      "title": "Totales para conciliar con SAP",
+      "input": "totales_lectura",
+      "description": "Filas e importes de cada archivo por clase de documento o de movimiento y por mes de contabilización.",
+      "columns": {
+        "clase": "Clase de documento (FBL5N, FBL1N) o clase de movimiento (MB51).",
+        "importe": "Suma de Importe en ML o Importe ML, con signo.",
+        "cantidad": "Suma de Cantidad en MB51, con signo."
+      }
+    }
+  ],
+  "boards": [
+    "pizarras/1-resumen.json",
+    "pizarras/2-clientes.json",
+    "pizarras/3-proveedores.json",
+    "pizarras/4-inventario.json"
+  ],
+  "controls": [
+    {
+      "id": "ciclo-de-caja-en-alza",
+      "title": "Ciclo de caja en alza",
+      "says": "El ciclo de caja al corte subió más días que el parámetro respecto de tres cierres antes.",
+      "severity": "critico",
+      "sql": "select 'CCC' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(ccc as varchar), '.', ',') as dias, replace(cast(ccc_hace_3m as varchar), '.', ',') as dias_antes, strftime(fecha_hace_3m, '%d-%m-%Y') as antes, replace(cast(alza_ccc_3m as varchar), '.', ',') as alza from cta_capital_mes where es_corte and ccc_en_alza",
+      "key": ["indicador"],
+      "message": "El ciclo de caja subió {alza} días en tres meses: de {dias_antes} días al {antes} a {dias} días al {al}.",
+      "labels": {"indicador": "Indicador", "al": "Fecha de corte", "dias": "Días al corte", "antes": "Cierre de comparación", "dias_antes": "Días en ese cierre", "alza": "Alza (días)"}
+    },
+    {
+      "id": "inventario-sobre-maximo",
+      "title": "Días de inventario sobre el máximo",
+      "says": "El DIO al corte supera el máximo del parámetro.",
+      "severity": "aviso",
+      "sql": "select 'DIO' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(dio as varchar), '.', ',') as dias, cast(cast(dio_maximo as integer) as varchar) as maximo from cta_capital_mes where es_corte and dio_sobre_maximo",
+      "key": ["indicador"],
+      "message": "Los días de inventario llegan a {dias} al {al}, sobre el máximo de {maximo} días.",
+      "labels": {"indicador": "Indicador", "al": "Fecha de corte", "dias": "Días de inventario", "maximo": "Máximo (días)"}
+    },
+    {
+      "id": "pago-a-proveedores-en-baja",
+      "title": "Días de pago a proveedores en baja",
+      "says": "El DPO al corte bajó más días que el parámetro respecto de doce cierres antes: los proveedores cobran antes.",
+      "severity": "aviso",
+      "sql": "select 'DPO' as indicador, strftime(fecha, '%d-%m-%Y') as al, replace(cast(dpo as varchar), '.', ',') as dias, replace(cast(dpo_hace_12m as varchar), '.', ',') as dias_antes, strftime(fecha_hace_12m, '%d-%m-%Y') as antes, replace(cast(baja_dpo_12m as varchar), '.', ',') as baja from cta_capital_mes where es_corte and dpo_en_baja",
+      "key": ["indicador"],
+      "message": "Los días de pago a proveedores bajaron {baja} días en doce meses: de {dias_antes} al {antes} a {dias} al {al}.",
+      "labels": {"indicador": "Indicador", "al": "Fecha de corte", "dias": "Días al corte", "antes": "Cierre de comparación", "dias_antes": "Días en ese cierre", "baja": "Baja (días)"}
+    },
+    {
+      "id": "cliente-vencido-90",
+      "title": "Clientes con cartera vencida a más de 90 días",
+      "says": "Clientes con partidas vencidas hace más de 90 días a la fecha de corte.",
+      "severity": "critico",
+      "sql": "select cliente, cliente_nombre, count(*) as partidas, '$' || replace(format('{:,}', cast(round(sum(monto)) as bigint)), ',', '.') as vencido from cta_cartera where dias_vencido > 90 group by cliente, cliente_nombre having sum(monto) > 0",
+      "key": ["cliente"],
+      "message": "{cliente_nombre} tiene {vencido} vencidos hace más de 90 días en {partidas} partidas.",
+      "labels": {"cliente": "Código de cliente", "cliente_nombre": "Cliente", "partidas": "Partidas", "vencido": "Vencido a más de 90 días"}
+    }
+  ]
+}

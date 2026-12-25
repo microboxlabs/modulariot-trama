@@ -6,6 +6,8 @@
 pub mod audit;
 mod bigquery;
 mod cipher;
+#[cfg(test)]
+mod fake_http;
 pub mod credentials;
 pub mod datasources;
 mod error;
@@ -13,13 +15,17 @@ pub mod export;
 pub mod mapbox;
 pub mod net;
 mod oauth;
+mod odoo;
 pub mod operations;
 mod parse;
 pub mod platform;
 mod pool;
 pub mod project;
 pub mod registry;
+mod rest;
 mod run;
+mod salesforce;
+mod sap;
 pub mod schema;
 mod sql;
 mod store;

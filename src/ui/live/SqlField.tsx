@@ -7,8 +7,10 @@ import { isSqlDialect, namespaceOf, offsetOfPosition, schemaOf, schemaSummary } 
 
 const SqlCodeEditor = lazy(() => import("./SqlCodeEditor"));
 
-const PLACEHOLDER = "select ts, valor from lecturas order by ts";
-const LABEL = "Consulta SQL";
+const WORDS = {
+  sql: { label: "Consulta SQL", title: "Consulta SQL, una sola, de lectura", placeholder: "select ts, valor from lecturas order by ts" },
+  soql: { label: "Consulta SOQL", title: "Consulta SOQL, una sola", placeholder: "SELECT Id, Name, Amount FROM Opportunity WHERE IsClosed = false" },
+};
 
 interface Props {
   connection: Connection | undefined;
@@ -16,10 +18,13 @@ interface Props {
   onText: (text: string) => void;
   onRun: () => void;
   failure: LiveFailure | undefined;
+  /** A Salesforce query: SOQL, without parameters. */
+  soql?: boolean;
 }
 
 /** The plain text area, shown while CodeMirror loads and for connections without a SQL dialect. */
-function PlainSql({ text, onText, onRun }: Readonly<Pick<Props, "text" | "onText" | "onRun">>) {
+function PlainSql({ text, onText, onRun, soql }: Readonly<Pick<Props, "text" | "onText" | "onRun" | "soql">>) {
+  const { label, placeholder } = WORDS[soql ? "soql" : "sql"];
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -35,7 +40,7 @@ function PlainSql({ text, onText, onRun }: Readonly<Pick<Props, "text" | "onText
   };
   return (
     <textarea className="mono qn-sql" data-scroll="" rows={7} value={text} onChange={(e) => onText(e.target.value)} onKeyDown={onKeyDown}
-      spellCheck={false} autoCapitalize="off" placeholder={PLACEHOLDER} aria-label={LABEL} data-query-text="" />
+      spellCheck={false} autoCapitalize="off" placeholder={placeholder} aria-label={label} data-query-text="" />
   );
 }
 
@@ -76,22 +81,24 @@ function SchemaLine({ state, onRefresh }: Readonly<{ state: SchemaState; onRefre
 }
 
 /** SQL text of a query node: CodeMirror with the connection's dialect and schema, and the place of the last error. */
-export function SqlField({ connection, text, onText, onRun, failure }: Readonly<Props>) {
+export function SqlField({ connection, text, onText, onRun, failure, soql }: Readonly<Props>) {
+  const { label, title, placeholder } = WORDS[soql ? "soql" : "sql"];
   const dialect = isSqlDialect(connection?.type) ? connection.type : null;
   const [schema, refresh] = useSchema(dialect ? connection : undefined);
   const namespace = useMemo(() => (schema.schema && dialect ? namespaceOf(schema.schema, dialect) : undefined), [schema.schema, dialect]);
   const errorAt = useMemo(() => (failure?.position ? { offset: offsetOfPosition(text, failure.position) } : null), [failure]); // eslint-disable-line react-hooks/exhaustive-deps
-  const plain = <PlainSql text={text} onText={onText} onRun={onRun} />;
+  const plain = <PlainSql text={text} onText={onText} onRun={onRun} soql={soql} />;
+  const placeholders = connection ? placeholderHint(connection.type) : "$1 o ?";
   return (
     <div className="qn-field">
-      <span>Consulta SQL, una sola, de lectura</span>
+      <span>{title}</span>
       {dialect ? (
         <Suspense fallback={plain}>
           <SqlCodeEditor value={text} onChange={onText} onRun={onRun} dialect={dialect} schema={namespace} defaultSchema={schema.schema?.defaultSchema ?? undefined}
-            errorAt={errorAt} placeholder={PLACEHOLDER} label={LABEL} />
+            errorAt={errorAt} placeholder={placeholder} label={label} />
         </Suspense>
       ) : plain}
-      <span className="qn-hint">Parámetros: {connection ? placeholderHint(connection.type) : "$1 o ?"}. ⌘↵ ejecuta.</span>
+      <span className="qn-hint">{soql ? "Sin parámetros: escribe los valores en la consulta" : `Parámetros: ${placeholders}`}. ⌘↵ ejecuta.</span>
       {dialect && <SchemaLine state={schema} onRefresh={refresh} />}
     </div>
   );

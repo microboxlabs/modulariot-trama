@@ -3,8 +3,9 @@ import { detectRoles, profile, toNumber, toTime, type Reading } from "../../live
 import { KINDS, kindOf, loadKind, mapSpec, parseSpec } from ".";
 import { AXES } from "./axes";
 import { fakeCtx } from "./fakectx";
-import { kind as indicator, type IndicatorSpec } from "./indicator";
-import { kind as timeseries, type TimeSeriesSpec } from "./timeseries";
+import { changeColor, kind as indicator, periodBefore, type IndicatorSpec } from "./indicator";
+import { THEME } from "../../theme";
+import { kind as timeseries, tickLabel, type TimeSeriesSpec } from "./timeseries";
 
 const reading = (rows: Record<string, unknown>[], columns = Object.keys(rows[0] ?? {})): Reading => ({
   columns,
@@ -55,7 +56,7 @@ describe("kind registry", () => {
 
   it("maps a spec between kinds by shared fields and fills required roles from the columns", () => {
     const ts = { time: "ts", value: "temp", series: "sala", label: "Temperatura", unit: "°C" };
-    expect(mapSpec(ts, "indicator")).toEqual({ spec: { value: "temp", time: "ts", label: "Temperatura", unit: "°C", sparkline: true, decimals: null } });
+    expect(mapSpec(ts, "indicator")).toEqual({ spec: { value: "temp", time: "ts", label: "Temperatura", unit: "°C", sparkline: true, decimals: null, better: "higher" } });
     const ind = { value: "temp", time: null, label: "", unit: "", sparkline: true, decimals: null };
     const r = reading([{ ts: minute(0), temp: "1" }]);
     expect(mapSpec(ind, "timeseries", r)).toMatchObject({ spec: { time: "ts", value: "temp" } });
@@ -91,6 +92,42 @@ describe("time series", () => {
     const stamps = timeseries.update(null, reading([{ ts: "2026-06-15T06:00:00", v: 1 }, { ts: "2026-06-15T12:00:00", v: 2 }, { ts: "2026-06-15T18:00:00", v: 3 }]), tsSpec(), 0);
     expect(stamps.dates).toBe(false);
     expect(texts(stamps).some((t) => t.includes("12:00:00"))).toBe(true);
+  });
+
+  it("writes the last value from afar only for a single series", () => {
+    const far = (m: ReturnType<typeof timeseries.update>, spec: TimeSeriesSpec) => {
+      const out: string[] = [];
+      const ctx = fakeCtx();
+      (ctx as unknown as { fillText: (t: string) => void }).fillText = (t: string) => void out.push(t);
+      timeseries.draw(ctx, m, spec, { w: 420, h: 240, body: { x: 0, y: 0, w: 420, h: 240 }, px: 1, lod: "far", t: 0, dt: 0.016, reduced: true, hover: null });
+      return out;
+    };
+    const rows = [{ ts: minute(0), s: "a", v: 7 }, { ts: minute(1), s: "a", v: 8 }, { ts: minute(0), s: "b", v: 3 }, { ts: minute(1), s: "b", v: 4 }];
+    expect(far(timeseries.update(null, reading(rows.filter((r) => r.s === "a")), tsSpec(), 0), tsSpec())).toContain("8");
+    const two = tsSpec({ series: "s" });
+    expect(far(timeseries.update(null, reading(rows), two, 0), two).filter((t) => /^\d+$/.test(t))).toEqual([]);
+  });
+
+  it("names every series in the legend, or counts those that do not fit", () => {
+    const names = ["Distribuidora Repuestos Sur", "Lubricantes Tepa", "Mirlo Automobile Group", "Orvik Motor Works", "Taruka Industrial"];
+    const rows = names.flatMap((s, i) => [0, 1].map((t) => ({ ts: minute(t), s, v: i + t })));
+    const spec = tsSpec({ series: "s" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t: string) => void out.push(t);
+    timeseries.draw(ctx, timeseries.update(null, reading(rows), spec, 0), spec, { w: 420, h: 240, body: { x: 0, y: 24, w: 420, h: 216 }, px: 1, lod: "near", t: 0, dt: 0.016, reduced: true, hover: null });
+    expect(out.some((t) => t.startsWith("Taruka") || /^\+\d$/.test(t))).toBe(true);
+  });
+
+  it("writes legend names whole when they fit", () => {
+    const names = ["Cuentas por cobrar", "Ventas de 90 días con IVA"];
+    const rows = names.flatMap((s, i) => [0, 1].map((t) => ({ ts: minute(t), s, v: i + t })));
+    const spec = tsSpec({ series: "s" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t: string) => void out.push(t);
+    timeseries.draw(ctx, timeseries.update(null, reading(rows), spec, 0), spec, { w: 520, h: 300, body: { x: 0, y: 24, w: 520, h: 276 }, px: 1, lod: "near", t: 0, dt: 0.016, reduced: true, hover: null });
+    expect(out).toContain("Ventas de 90 días con IVA");
   });
 
   it("keeps nulls as gaps and reads decimals from text", () => {
@@ -151,10 +188,20 @@ describe("time series", () => {
     expect(timeseries.draw(fakeCtx(), next, tsSpec(), { ...f, t: 10.2 })).toBe(true);
   });
 
-  it("splits rows by the series column", () => {
+  it("splits rows by the series column, in the order each series first appears", () => {
     const r = reading([{ ts: minute(0), s: "b", v: 1 }, { ts: minute(0), s: "a", v: 2 }, { ts: minute(1), s: "a", v: 3 }]);
     const m = timeseries.update(null, r, tsSpec({ series: "s" }), 0);
-    expect(m.series.map((x) => [x.key, x.points.length])).toEqual([["a", 2], ["b", 1]]);
+    expect(m.series.map((x) => [x.key, x.points.length])).toEqual([["b", 1], ["a", 2]]);
+  });
+
+  it("gives the first colour to the series the query lists first and keeps it in later readings", () => {
+    const spec = tsSpec({ series: "s" });
+    const first = timeseries.update(null, reading([{ ts: minute(0), s: "SUV", v: 1 }, { ts: minute(0), s: "Camionetas", v: 2 }]), spec, 0);
+    expect(first.colors.slot("SUV")).toBe(0);
+    const suv = first.colors.color("SUV");
+    const next = timeseries.update(first, reading([{ ts: minute(1), s: "Camionetas", v: 2 }, { ts: minute(1), s: "SUV", v: 1 }]), spec, 1);
+    expect(next.colors.color("SUV")).toBe(suv);
+    expect(next.colors.color("Camionetas")).not.toBe(suv);
   });
 
   it("builds a model of 5,000 rows quickly", () => {
@@ -167,9 +214,16 @@ describe("time series", () => {
   });
 });
 
-const indSpec = (over: Partial<IndicatorSpec> = {}): IndicatorSpec => ({ value: "v", time: null, label: "Pedidos", unit: "", sparkline: true, decimals: null, ...over });
+const indSpec = (over: Partial<IndicatorSpec> = {}): IndicatorSpec => ({ value: "v", time: null, label: "Pedidos", unit: "", sparkline: true, decimals: null, better: "higher", ...over });
 
 describe("indicator", () => {
+  it("colours a rise red when lower is better", () => {
+    expect(changeColor(1, "higher")).toBe(THEME.okText);
+    expect(changeColor(1, "lower")).toBe(THEME.danger);
+    expect(changeColor(-1, "lower")).toBe(THEME.okText);
+    expect(changeColor(0, "lower")).toBe(THEME.faint);
+  });
+
   it("compares with the previous reading and counts from the old value", () => {
     const a = indicator.update(null, reading([{ v: "10" }]), indSpec(), 1);
     expect(a).toMatchObject({ value: 10, previous: null, from: null });
@@ -178,11 +232,71 @@ describe("indicator", () => {
     expect(indicator.summary(b, indSpec())).toBe("Indicador «Pedidos»: 12, ▲ +2 (20,0 %) frente a la lectura anterior.");
   });
 
+  it("shrinks a long number so its unit stays inside the card", () => {
+    const s = indSpec({ unit: "MM$" });
+    const m = indicator.update(null, reading([{ v: "103201" }]), s, 0);
+    for (const lod of ["near", "far"] as const) {
+      const texts: { text: string; x: number; px: number }[] = [];
+      const ctx = fakeCtx();
+      const px = () => Number(/([\d.]+)px/.exec(String(ctx.font))?.[1] ?? 10);
+      ctx.measureText = (t: string) => ({ width: t.length * px() * 0.6 }) as TextMetrics;
+      ctx.fillText = (text: string, x: number) => void texts.push({ text, x, px: px() });
+      indicator.draw(ctx, m, s, { w: 260, h: 220, body: { x: 0, y: 24, w: 260, h: 196 }, px: 1, lod, t: 10, dt: 0.016, reduced: true, hover: null });
+      const unit = texts.find((t) => t.text === "MM$")!;
+      expect(unit.x + 3 * unit.px * 0.6).toBeLessThanOrEqual(260);
+    }
+  });
+
+  it("writes a negative value with the minus sign", () => {
+    const s = indSpec({ unit: "puntos", decimals: 1 });
+    const m = indicator.update(null, reading([{ v: "-0.4" }]), s, 0);
+    const texts: string[] = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (text: string) => void texts.push(text);
+    indicator.draw(ctx, m, s, { w: 260, h: 220, body: { x: 0, y: 24, w: 260, h: 196 }, px: 1, lod: "near", t: 10, dt: 0.016, reduced: true, hover: null });
+    expect(texts).toContain("−0,4");
+  });
+
+  it("keeps the change line below the comma and the unit on the number's baseline", () => {
+    const s = indSpec({ unit: "días", decimals: 1 });
+    const m = indicator.update(indicator.update(null, reading([{ v: "74.9" }]), s, 0), reading([{ v: "82.3" }]), s, 1);
+    const texts: { text: string; y: number; px: number }[] = [];
+    const ctx = fakeCtx();
+    const px = () => Number(/([\d.]+)px/.exec(String(ctx.font))?.[1] ?? 10);
+    const depth: Record<string, number> = { "0": 0.97, ",": 1.22 };
+    ctx.measureText = (t: string) => ({ width: t.length * px() * 0.6, actualBoundingBoxDescent: (depth[t] ?? 0.97) * px() }) as TextMetrics;
+    ctx.fillText = (text: string, _x: number, y: number) => void texts.push({ text, y, px: px() });
+    indicator.draw(ctx, m, s, { w: 260, h: 220, body: { x: 0, y: 24, w: 260, h: 196 }, px: 1, lod: "near", t: 10, dt: 0.016, reduced: true, hover: null });
+    const value = texts.find((t) => t.text === "82,3")!;
+    const unit = texts.find((t) => t.text === "días")!;
+    const change = texts.find((t) => t.text.startsWith("▲"))!;
+    expect(change.y).toBeGreaterThan(value.y + 1.22 * value.px);
+    expect(unit.y + 0.97 * unit.px).toBeCloseTo(value.y + 0.97 * value.px, 5);
+  });
+
+  it("gives the change of a percentage in points", () => {
+    const a = indicator.update(null, reading([{ v: "24.1" }]), indSpec({ unit: "%", decimals: 1 }), 1);
+    const b = indicator.update(a, reading([{ v: "22.3" }]), indSpec({ unit: "%", decimals: 1 }), 2);
+    expect(indicator.summary(b, indSpec({ unit: "%", decimals: 1 }))).toBe("Indicador «Pedidos»: 22,3 %, ▼ −1,8 puntos frente a la lectura anterior.");
+  });
+
   it("uses the latest row by time and the row before it", () => {
     const r = reading([{ ts: minute(2), v: "3.5" }, { ts: minute(0), v: "1.0" }, { ts: minute(1), v: "2.0" }]);
     const m = indicator.update(null, r, indSpec({ time: "ts" }), 0);
     expect(m).toMatchObject({ value: 3.5, previous: 2, decimals: 1 });
     expect(m.spark).toEqual([1, 2, 3.5]);
+  });
+
+  it("names the previous row by the time between the last two rows", () => {
+    const monthly = reading([{ t: "2026-10-31", v: "40" }, { t: "2026-11-30", v: "44" }]);
+    const m = indicator.update(null, monthly, indSpec({ time: "t" }), 0);
+    expect(indicator.summary(m, indSpec({ time: "t" }))).toContain("▲ +4 (10,0 %) frente al mes anterior");
+    expect(m.before).toBe("el mes anterior");
+    expect(periodBefore(91 * 86_400_000)).toBe("el trimestre anterior");
+    expect(periodBefore(22 * 86_400_000)).toBe("el mes anterior");
+    expect(periodBefore(181 * 86_400_000)).toBe("el semestre anterior");
+    expect(periodBefore(3 * 86_400_000)).toBe("la lectura anterior");
+    expect(periodBefore(null)).toBe("la lectura anterior");
   });
 
   it("is registered", () => {
@@ -202,5 +316,16 @@ describe("palette samples", () => {
       const model = k.update(null, reading, (parsed as { spec: Record<string, unknown> }).spec, 0) as { missing: string | null };
       expect(model.missing).toBeNull();
     }
+  });
+});
+
+describe("time axis labels", () => {
+  const day = 86_400_000;
+  it("gives the year on long spans and the day and month on short ones", () => {
+    expect(tickLabel(new Date(2026, 0, 1), 700 * day)).toBe("2026");
+    expect(tickLabel(new Date(2026, 3, 1), 700 * day)).toMatch(/^abr/);
+    expect(tickLabel(new Date(2025, 6, 1), 700 * day, true)).toMatch(/^jul.* 2025$/);
+    expect(tickLabel(new Date(2026, 3, 1), 30 * day)).toMatch(/^1 abr/);
+    expect(tickLabel(new Date(2026, 8, 1), 700 * day)).toBe("sep");
   });
 });

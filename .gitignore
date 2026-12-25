@@ -8,3 +8,5 @@ src-tauri/gen
 .env
 .env.local
 .env.*.local
+mocks/.estado/
+mocks/datos/

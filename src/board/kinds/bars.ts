@@ -4,7 +4,7 @@ import { stack, stackOffsetDiverging, stackOffsetExpand } from "d3-shape";
 import { z } from "zod";
 import { cellText, toNumber, toTime, type Reading } from "../../live/data";
 import { THEME } from "../../theme";
-import { AXES, axesOptions, axesShape, axisTitles, bandAxis, declaredX, declaredY, LINEAR, numberAxis, numberDomain, numberScale, namesRoom, plotBox, slantBox, SCALES, scalesOptions, scalesShape, titleRoom, type Declared, type NumberScale } from "./axes";
+import { AXES, axesOptions, axesShape, axisTitles, bandAxis, declaredX, declaredY, LINEAR, numberAxis, numberDomain, numberScale, namesRoom, plotBox, slantBox, SCALES, scalesOptions, scalesShape, titleRoom, valueRoom, type Declared, type NumberScale } from "./axes";
 import { KeyColors, OTHERS, withAlpha } from "./color";
 import { cornerNote, farTitle, font, legend, message, missingMessage, noise, sampleReading, tooltip, type Tip, type TipLine } from "./draw";
 import { bucketLabel, compact, full, INTERVALS, num, pct, periodLabel, periodOf, tickText, withGaps, withUnit, type Period } from "./format";
@@ -235,9 +235,18 @@ function boxOf(m: BarsModel, s: BarsSpec, f: Frame, top: number): Box {
     return { x: f.body.x + side, y: top + 4, w: Math.max(10, f.body.w - side * 2), h: Math.max(10, end - side - top - 4) };
   }
   const y = top + Math.max(s.series ? 24 : 10, titleRoom(s));
-  const box = plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? 44 : names(m, f));
-  return s.orientation === "vertical" && !m.temporal ? slantBox(box, s.xAxis, m.cats.map((c) => c.label)) : box;
+  const box = plotBox({ x: f.body.x, y, w: f.body.w, h: end - y }, s, s.orientation === "vertical" ? valueRoom(m.v.lo, m.v.hi, 44) : names(m, f));
+  if (s.orientation === "horizontal") return s.mode === "stacked" ? { ...box, w: Math.max(10, box.w - totalsRoom(m)) } : box;
+  return m.temporal ? box : slantBox(box, s.xAxis, m.cats.map((c) => c.label));
 }
+
+/** Room right of horizontal bars for the total written after the longest one. */
+function totalsRoom(m: BarsModel): number {
+  const chars = m.cats.reduce((a, c) => (c.hasRows ? Math.max(a, totalText(m, c.total).length) : a), 0);
+  return chars ? chars * 6.2 + 4 : 0;
+}
+
+const totalText = (m: BarsModel, total: number) => num(total, Math.abs(total) >= 100 ? 0 : m.decimals);
 
 function geometry(m: BarsModel, s: BarsSpec, f: Frame, top: number): Geometry {
   const box = boxOf(m, s, f, top);
@@ -327,8 +336,9 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
   ctx.textAlign = g.vertical ? "center" : "left";
   ctx.textBaseline = g.vertical ? "bottom" : "middle";
   m.cats.forEach((c, i) => {
-    const text = compact(c.total, m.decimals);
     if (!c.hasRows) return;
+    const whole = totalText(m, c.total);
+    const text = !g.vertical || ctx.measureText(whole).width <= g.step - 2 ? whole : compact(c.total, m.decimals);
     if (g.vertical ? ctx.measureText(text).width > g.step - 2 : g.step < 11) return;
     const top = [...c.values.values()].reduce((a, v) => (v > 0 ? a + v : a), 0);
     const mid = g.at(i) + (g.step * 0.78) / 2;
@@ -338,13 +348,34 @@ function drawTotals(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
   ctx.textAlign = "left";
 }
 
+/** The value of each vertical grouped bar past its end, when every value fits the width of its bar. */
+function drawGroupValues(ctx: CanvasRenderingContext2D, m: BarsModel, g: Geometry) {
+  ctx.font = font(10, 600);
+  const cats = new Map(m.cats.map((c) => [c.key, c]));
+  const labels = g.segs.flatMap((r) => {
+    const v = cats.get(r.cat)?.values.get(r.series);
+    return v === undefined || r.w <= 0 ? [] : [{ r, v, text: num(v, m.decimals) }];
+  });
+  if (!labels.length || labels.some((l) => ctx.measureText(l.text).width > l.r.w + 2)) return;
+  ctx.fillStyle = THEME.muted;
+  ctx.textAlign = "center";
+  for (const { r, v, text } of labels) {
+    ctx.textBaseline = v < 0 ? "top" : "bottom";
+    ctx.fillText(text, r.x + r.w / 2, v < 0 ? r.y + r.h + 3 : r.y - 3);
+  }
+  ctx.textAlign = "left";
+}
+
+/** Series in the order they are drawn: top first in a vertical stack, otherwise left to right and top to bottom. */
+const keysAsDrawn = (m: BarsModel, s: BarsSpec) => (s.orientation === "vertical" && s.mode !== "grouped" ? m.keys.toReversed() : m.keys);
+
 function tipOf(m: BarsModel, s: BarsSpec, h: Hover): Tip | null {
   const cat = m.cats.find((c) => c.key === h.cat);
   if (!cat) return null;
   const value = (v: number) => withUnit(num(v, m.decimals), m.unit);
   if (m.keys.length === 1 && m.keys[0] === SINGLE) return { title: cat.title, lines: [{ label: kind.title(s), value: value(cat.total), color: colorOf(m, SINGLE) }] };
   const share = (v: number) => (cat.total ? ` · ${pct(v / cat.total)}` : "");
-  const lines: TipLine[] = m.keys.toReversed().map((k) => ({ label: k, value: value(cat.values.get(k) ?? 0) + share(cat.values.get(k) ?? 0), color: colorOf(m, k) }));
+  const lines: TipLine[] = keysAsDrawn(m, s).map((k) => ({ label: k, value: value(cat.values.get(k) ?? 0) + share(cat.values.get(k) ?? 0), color: colorOf(m, k) }));
   lines.push({ label: "Total", value: value(cat.total) });
   return { title: h.series ?? cat.title, lines, foot: h.series ? cat.title : undefined };
 }
@@ -360,7 +391,7 @@ function note(m: BarsModel): string | null {
 function drawAround(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, g: Geometry, f: Frame, top: number) {
   drawLabels(ctx, m, s, g);
   const used = axisTitles(ctx, g.box, f.body, { xAxis: s.xAxis, yAxis: s.yAxis, x: s.xTitle, y: s.yTitle, xNumbers: !g.vertical, yNumbers: g.vertical });
-  if (s.series) legend(ctx, m.keys.toReversed().map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
+  if (s.series) legend(ctx, keysAsDrawn(m, s).map((k) => ({ label: k, color: colorOf(m, k) })), f.body.x + 12 + used.left, top + 4, f.body.w - 24 - used.left - used.right);
   const text = note(m);
   if (text && detail(f) === "near") cornerNote(ctx, text, { body: { ...f.body, y: top, h: 20, w: f.body.w - used.right } });
 }
@@ -386,8 +417,9 @@ function draw(ctx: CanvasRenderingContext2D, m: BarsModel, s: BarsSpec, f: Frame
   ctx.rect(g.box.x, g.box.y - 2, g.box.w, g.box.h + 4);
   ctx.clip();
   drawSegs(ctx, m, g, f, h);
-  if (level === "near" && s.mode === "stacked") drawTotals(ctx, m, g);
   ctx.restore();
+  if (level === "near" && s.mode === "stacked") drawTotals(ctx, m, g);
+  if (level === "near" && s.mode === "grouped" && g.vertical) drawGroupValues(ctx, m, g);
   if (level !== "far") drawAround(ctx, m, s, g, f, top);
   const tip = h && f.hover ? tipOf(m, s, h) : null;
   if (tip && f.hover) tooltip(ctx, tip, f.hover, f.body);

@@ -57,6 +57,13 @@ describe("table update", () => {
     expect(m.cols.find((c) => c.name === "temp")).toMatchObject({ type: "number", decimals: 2 });
   });
 
+  it("keeps a code column as written", () => {
+    const r = reading([{ pedido: "2108475", monto: "295768000" }, { pedido: "2108500", monto: "38104000" }]);
+    const m = table.update(null, r, spec({ key: null, value: null, formats: [{ column: "pedido", rules: [], display: "code", tone: false }] }), 0);
+    expect(m.cols.find((c) => c.name === "pedido")).toMatchObject({ type: "text" });
+    expect(m.cols.find((c) => c.name === "monto")).toMatchObject({ type: "number" });
+  });
+
   it("shows a date as a date and a datetime with its time", () => {
     const r = reading([{ equipo: "MOV0001", desde: "2026-06-15", hasta: "2026-12-14T08:30:00" }]);
     const m = table.update(null, r, spec({ key: "desde", value: null }), 0);
@@ -138,6 +145,78 @@ describe("table draw", () => {
     expect(m.order).toEqual(["a", "b"]);
     const next = table.update(m, units({ a: "1", b: "3" }), spec(), 11);
     expect(next.sortBy).toBe("unidad");
+  });
+
+  it("narrows text columns before it cuts a number", () => {
+    const rows = [{ proveedor: "Agencia de Aduanas Rara Limitada", semestre: "segundo semestre de 2026", monto: 21950123456, facturas: 28 }];
+    const s = spec({ key: "proveedor", value: "monto" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 300, body: { x: 0, y: 32, w: 300, h: 288 } }));
+    expect(out).toContain("21.950.123.456");
+  });
+
+  it("puts a header that does not fit on two lines instead of cutting it", () => {
+    const rows = [{ proveedor: "Taruka", "Participación del gasto (%)": 36, "Acumulado del gasto (%)": 66.9 }];
+    const s = spec({ key: "proveedor", value: undefined });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 260, body: { x: 0, y: 32, w: 260, h: 288 } }));
+    expect(out).toEqual(expect.arrayContaining(["Participación del gasto", "(%)"]));
+  });
+
+  it("drops the last columns before it cuts a header word or a number", () => {
+    const rows = [{ Puesto: 1, Nombre: "Orvik Motor Works", Clase: "A", "Gasto (MM$)": 406405, "Participación (%)": 36, "Acumulado (%)": 36, Facturas: 155, "Grupo de compras": "V01" }];
+    const s = spec({ key: "Nombre", value: undefined });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 600, body: { x: 0, y: 32, w: 600, h: 288 } }));
+    expect(out).toEqual(expect.arrayContaining(["Puesto", "Clase", "Facturas", "406.405"]));
+  });
+
+  it("puts headers on two lines before it cuts a text cell", () => {
+    const rows = [{ Segmento: "Comerciales livianos", "Cambio frente al mes anterior (puntos)": 1.7, "Cambio frente al promedio de 3 meses (puntos)": 1.3 }];
+    const s = spec({ key: "Segmento", value: undefined });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 492, body: { x: 0, y: 32, w: 492, h: 288 } }));
+    expect(out).toContain("Comerciales livianos");
+  });
+
+  it("keeps the value column when it drops columns", () => {
+    const rows = [{ Marca: "ORVIK", Unidades: 690, "Participación": 4.8, Promedio: 6.1, Efecto: -1.3 }];
+    const s = spec({ key: "Marca", value: "Efecto" });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 300, body: { x: 0, y: 32, w: 300, h: 288 } }));
+    expect(out.some((t) => t.startsWith("Efecto"))).toBe(true);
+  });
+
+  it("keeps the reading's order when its value column is hidden", () => {
+    const rows = [{ Marca: "TARUKA", signo: -1 }, { Marca: "VELKA", signo: 1 }, { Marca: "ORVIK", signo: -1 }];
+    const s = spec({ key: "Marca", value: "signo", columns: ["Marca"], rules: [{ min: null, max: 0, state: "critico" }, { min: 0, max: null, state: "ok" }] });
+    const m = table.update(null, reading(rows), s, 0);
+    expect(m.order).toEqual(["TARUKA", "VELKA", "ORVIK"]);
+    expect(table.summary(m, s)).not.toContain("ordenadas por");
+    expect([...m.rows.values()].map((r) => r.state)).toEqual(["critico", "ok", "critico"]);
+  });
+
+  it("keeps a tone pill's text whole", () => {
+    const rows = [
+      { Marca: "VALDEN", Tipo: "Competencia", "Cambio frente al mes anterior (puntos)": 1.3, "Efecto para las marcas propias (puntos)": -1.1 },
+      { Marca: "ORVIK", Tipo: "Propia", "Cambio frente al mes anterior (puntos)": -2.1, "Efecto para las marcas propias (puntos)": -1.3 },
+    ];
+    const s = spec({ key: "Marca", value: undefined, formats: [{ column: "Tipo", rules: [], display: "text", tone: true }] });
+    const out: string[] = [];
+    const ctx = fakeCtx();
+    (ctx as unknown as { fillText: (t: string) => void }).fillText = (t) => void out.push(t);
+    table.draw(ctx, table.update(null, reading(rows), s, 0), s, frame({ t: 10, w: 500, body: { x: 0, y: 32, w: 500, h: 288 } }));
+    expect(out).toContain("Competencia");
   });
 
   it("updates and draws 5,000 rows quickly", () => {

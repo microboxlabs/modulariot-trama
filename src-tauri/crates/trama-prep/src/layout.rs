@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 pub const DATOS: &str = "datos";
+/// The app's board files: `<project>/pizarras/<board>.trama`.
+pub const BOARDS: &str = "pizarras";
 /// Loads kept per source; older ones are removed after a new load.
 pub const KEPT_LOADS: usize = 2;
 
@@ -35,6 +37,9 @@ impl Layout {
     }
     pub fn project(&self) -> &Path {
         self.datos.parent().unwrap_or(&self.datos)
+    }
+    pub fn boards(&self) -> PathBuf {
+        self.project().join(BOARDS)
     }
     pub fn sources(&self, board: &str) -> PathBuf {
         self.datos.join("fuentes").join(board)

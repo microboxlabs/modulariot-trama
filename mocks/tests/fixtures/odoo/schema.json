@@ -1,0 +1,233 @@
+{
+  "models": {
+    "res.users": {
+      "fields": {
+        "id": {
+          "type": "integer",
+          "string": "ID"
+        },
+        "name": {
+          "type": "char",
+          "string": "Nombre"
+        },
+        "login": {
+          "type": "char",
+          "string": "Usuario"
+        },
+        "active": {
+          "type": "boolean",
+          "string": "Activo"
+        }
+      }
+    },
+    "res.currency": {
+      "fields": {
+        "name": {
+          "type": "char",
+          "string": "Moneda"
+        },
+        "symbol": {
+          "type": "char",
+          "string": "Símbolo"
+        }
+      }
+    },
+    "res.partner.category": {
+      "fields": {
+        "name": {
+          "type": "char",
+          "string": "Etiqueta"
+        }
+      }
+    },
+    "res.partner": {
+      "order": "name, id desc",
+      "fields": {
+        "id": {
+          "type": "integer",
+          "string": "ID"
+        },
+        "name": {
+          "type": "char",
+          "string": "Nombre",
+          "required": true
+        },
+        "display_name": {
+          "type": "char",
+          "string": "Nombre mostrado"
+        },
+        "is_company": {
+          "type": "boolean",
+          "string": "Es empresa"
+        },
+        "parent_id": {
+          "type": "many2one",
+          "relation": "res.partner",
+          "string": "Empresa relacionada"
+        },
+        "child_ids": {
+          "type": "one2many",
+          "relation": "res.partner",
+          "relation_field": "parent_id",
+          "string": "Contactos"
+        },
+        "category_id": {
+          "type": "many2many",
+          "relation": "res.partner.category",
+          "string": "Etiquetas"
+        },
+        "customer_rank": {
+          "type": "integer",
+          "string": "Rango cliente"
+        },
+        "credit_limit": {
+          "type": "float",
+          "string": "Límite de crédito",
+          "digits": [
+            16,
+            2
+          ]
+        },
+        "city": {
+          "type": "char",
+          "string": "Ciudad"
+        },
+        "user_id": {
+          "type": "many2one",
+          "relation": "res.users",
+          "string": "Vendedor"
+        },
+        "x_big": {
+          "type": "integer",
+          "string": "Contador grande"
+        },
+        "active": {
+          "type": "boolean",
+          "string": "Activo"
+        },
+        "create_date": {
+          "type": "datetime",
+          "string": "Creado el"
+        }
+      }
+    },
+    "product.product": {
+      "fields": {
+        "display_name": {
+          "type": "char",
+          "string": "Producto"
+        },
+        "default_code": {
+          "type": "char",
+          "string": "Referencia interna"
+        },
+        "active": {
+          "type": "boolean",
+          "string": "Activo"
+        }
+      }
+    },
+    "sale.order": {
+      "fields": {
+        "name": {
+          "type": "char",
+          "string": "Referencia del pedido"
+        },
+        "partner_id": {
+          "type": "many2one",
+          "relation": "res.partner",
+          "string": "Cliente"
+        },
+        "date_order": {
+          "type": "datetime",
+          "string": "Fecha de la orden"
+        },
+        "validity_date": {
+          "type": "date",
+          "string": "Vencimiento"
+        },
+        "state": {
+          "type": "selection",
+          "string": "Estado",
+          "selection": [
+            [
+              "draft",
+              "Cotización"
+            ],
+            [
+              "sent",
+              "Cotización enviada"
+            ],
+            [
+              "sale",
+              "Orden de venta"
+            ],
+            [
+              "cancel",
+              "Cancelado"
+            ]
+          ]
+        },
+        "amount_total": {
+          "type": "monetary",
+          "string": "Total"
+        },
+        "currency_id": {
+          "type": "many2one",
+          "relation": "res.currency",
+          "string": "Moneda"
+        },
+        "user_id": {
+          "type": "many2one",
+          "relation": "res.users",
+          "string": "Vendedor"
+        },
+        "order_line": {
+          "type": "one2many",
+          "relation": "sale.order.line",
+          "relation_field": "order_id",
+          "string": "Líneas"
+        },
+        "note": {
+          "type": "text",
+          "string": "Términos"
+        },
+        "lot_id": {
+          "type": "many2one",
+          "relation": "stock.lot",
+          "string": "Lote"
+        }
+      }
+    },
+    "sale.order.line": {
+      "fields": {
+        "order_id": {
+          "type": "many2one",
+          "relation": "sale.order",
+          "string": "Pedido"
+        },
+        "product_id": {
+          "type": "many2one",
+          "relation": "product.product",
+          "string": "Producto"
+        },
+        "name": {
+          "type": "text",
+          "string": "Descripción"
+        },
+        "product_uom_qty": {
+          "type": "float",
+          "string": "Cantidad"
+        },
+        "price_unit": {
+          "type": "float",
+          "string": "Precio unitario"
+        },
+        "price_subtotal": {
+          "type": "monetary",
+          "string": "Subtotal"
+        }
+      }
+    }
+  }
+}

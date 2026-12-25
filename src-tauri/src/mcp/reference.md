@@ -159,7 +159,7 @@ Each view kind takes column roles (column names of the query's rows) and options
 |---|---|---|---|---|
 | `timeseries` | a value changes over time, one line per series | `time`*, `value`*, `series` | axes and vertical scale (see below) | 420 × 240 |
 | `heatmap` | many entities over time; spot which one and when | `key`* (one row of cells per entity), `time`*, `value`* | `bucket` (`auto`, `minute`, `hour`, `day`), `agg` (`avg`, `sum`, `max`), `sort` (`name`, `value`), `rules` | 520 × 300 |
-| `indicator` | one number matters: the latest value and its change | `value`*, `time` | `sparkline` (default true) | 260 × 180 |
+| `indicator` | one number matters: the latest value and its change | `value`*, `time` | `sparkline` (default true), `better` (`higher` default; `lower` shows a rise in red, for days of debt, stock or delay) | 260 × 180 |
 | `ranking` | which entities lead now; bars change places between readings | `key`*, `value`*, `time` (latest row per key), `category` (colour) | `limit` (3 to 40, default 10), `order` (`desc`, `asc`), `rules` | 380 × 300 |
 | `beeswarm` | which units are out of range right now; one dot per entity along the value axis | `key`*, `value`*, `time` (latest row per key), `state` (text such as "crítico", "aviso", "ok") | `rules`, `min`, `max` (fix the axis) | 520 × 260 |
 | `stream` | how a total splits into parts over time | `time`*, `value`*, `series`* | `offset` (`wiggle` flowing, `expand` shares, `zero` stacked) | 520 × 280 |
@@ -174,7 +174,7 @@ Each view kind takes column roles (column names of the query's rows) and options
 | `arrow` | the change of each row between two moments in two measures at once | `x`*, `y`* (before), `x2`*, `y2`* (after), `name` (text at the tip), `series`, `facet` | axes and scales (see below) | 520 × 340 |
 | `hexbin` | how many rows fall in each zone of two numbers, when there are too many to read as dots (thousands of rows) | `x`*, `y`* (numbers or times, one row per observation), `facet` | `count` (`auto`, `10`, `20`, `40`: about that many hexagons across), `shape` (`hex` default, `rect` squares), axes and scales (see below) | 520 × 340 |
 | `density` | where the rows concentrate in two numbers: outlines of equal density, one set per series; shows the centres and the form of each group | `x`*, `y`*, `series`, `facet` | `points` (default true: each row as a dot under the outlines), axes and scales (see below) | 520 × 340 |
-| `cells` | one value per crossing of two categories, as colour: days by month, hour by place, entity by year, a correlation matrix. Unlike `heatmap` it has no time window: every category of the rows is drawn | `x`* (columns), `y`* (rows; up to 400 categories each, dates keep their order), `value`*, `facet` | `reduce` (`sum` default, `mean`, `max`, `min`, `count`: what several rows in a cell become), `palette` (`auto` default: two colours from zero when the values have both signs, one otherwise; `sequential`; `diverging`), `labels` (default false: the value written in each cell), `sort` (`data` as the rows come, `value` rows from the highest total, `name` both axes by name with numbers in order), axes (see below) | 560 × 320 |
+| `cells` | one value per crossing of two categories, as colour: days by month, hour by place, entity by year, a correlation matrix. Unlike `heatmap` it has no time window: every category of the rows is drawn | `x`* (columns), `y`* (rows; up to 400 categories each, dates keep their order), `value`*, `facet` | `reduce` (`sum` default, `mean`, `max`, `min`, `count`: what several rows in a cell become), `palette` (`auto` default: two colours from zero when the values have both signs, one otherwise; `sequential`; `diverging`; `diverging_reversed`, the same with the colours of the two sides swapped, so a fall reads red), `labels` (default false: the value written in each cell), `sort` (`data` as the rows come, `value` rows from the highest total, `name` both axes by name with numbers in order), axes (see below) | 560 × 320 |
 | `treemap` | parts of a whole in two or three levels; click a group to zoom in | `category`* (group), `key`* (item), `value`*, `parent` (outer level), `state` | `rules` | 480 × 360 |
 | `sankey` | volumes moving between stages (rows are source → target links) | `source`*, `target`*, `value`* | `particles` (default true), `align` (`justify`, `left`) | 560 × 340 |
 | `graph` | entities and their relations (rows are links) | `source`*, `target`*, `value` (link weight), `category` (group of the source node) | `labels` (`auto`, `none`) | 520 × 400 |
@@ -212,7 +212,7 @@ With `modulariot`, grey pins carry their label ("Sin señal · hace 12 min", "Mo
 
 | Field | Value |
 | --- | --- |
-| `formats` | Up to 12 `{ "column", "rules", "display", "tone" }`, one per column. `rules` (same shape as above) tints the cell and puts a state dot in it. `display`: `text` (default) or `bar`, a bar in the cell scaled from 0 to the column's largest value. `tone: true` gives each distinct value of a text column its own colour from the palette, as a pill. |
+| `formats` | Up to 12 `{ "column", "rules", "display", "tone" }`, one per column. `rules` (same shape as above) tints the cell and puts a state dot in it. `display`: `text` (default), `bar`, a bar in the cell scaled from 0 to the column's largest value, or `code`, for identifiers such as document numbers and plant codes: shown and sorted as written, never as a number. `tone: true` gives each distinct value of a text column its own colour from the palette, as a pill. |
 | `actions` | Up to 4 actions shown on the hovered row: `{ "label", "kind": "open_url", "url" }` opens a link, `{ "label", "kind": "copy", "text" }` copies a text. `{column}` in `url` or `text` takes that cell's value (URL-encoded in `url`). `url` must start with `https://` or `http://`. Labels are what the person reads; write them in their language. |
 
 Example: `"formats": [{"column": "temperatura", "rules": [{"min": 8, "max": null, "state": "critico"}], "display": "bar"}, {"column": "zona", "tone": true}], "actions": [{"label": "Abrir ficha", "kind": "open_url", "url": "https://example.com/unidades/{unidad}"}]`. While the board is in edit mode each row's menu also offers "Agregar fila a la conversación" when `key` is set; it attaches the node with that row (see Attached nodes).
@@ -245,8 +245,8 @@ Use `plot` when the question needs marks the other kinds do not combine. For one
 | `candle` | one candle per period of a price or a balance: the body from the open to the close, green when it closed higher and red when lower, with a line from the low to the high | `x`* (the period: a date, a timestamp or a name), `open`*, `close`*, `high`*, `low`* (number columns the query gives per period) |
 | `hex` | how many rows fall in each cell of a grid of hexagons over two numbers; a fuller cell is more opaque. Use it in place of `dot` past a few thousand rows | `x`*, `y`*, `count` (`auto` default, `10`, `20`, `40`: about that many hexagons across), `shape` (`hex` default; `rect` counts in squares) |
 | `density` | where the rows concentrate: six nested outlines of equal density, one set per series. Put a `dot` mark after it to show the rows too | `x`*, `y`*, `series` |
-| `cell` | one rectangle per pair of categories, more opaque the further its value is from the low end (or from zero, in two colours, when the values have both signs); a strip at the top right gives the ends | `x`*, `y`* (categories), `value`*, `reduce` (`sum` default, `mean`, `max`, `min`, `count`), `palette` (`auto`, `sequential`, `diverging`), `label` (default false; true writes the value of each cell) |
-| `rect` | one rectangle per row between two values on each axis: bars of any width (ranges already counted by the query, a width that is another measure), spans, the parts of a whole laid out by the query in two measures | `x`*, `x2`* (the two ends on the horizontal axis: numbers or dates), `y`* (the top), `y2` (the bottom; default zero), `series` (colour), `value` (a number: colours the rectangles by it as `cell` does, in place of `series`), `palette` (`auto`, `sequential`, `diverging`) |
+| `cell` | one rectangle per pair of categories, more opaque the further its value is from the low end (or from zero, in two colours, when the values have both signs); a strip at the top right gives the ends | `x`*, `y`* (categories), `value`*, `reduce` (`sum` default, `mean`, `max`, `min`, `count`), `palette` (`auto`, `sequential`, `diverging`, `diverging_reversed`), `label` (default false; true writes the value of each cell) |
+| `rect` | one rectangle per row between two values on each axis: bars of any width (ranges already counted by the query, a width that is another measure), spans, the parts of a whole laid out by the query in two measures | `x`*, `x2`* (the two ends on the horizontal axis: numbers or dates), `y`* (the top), `y2` (the bottom; default zero), `series` (colour), `value` (a number: colours the rectangles by it as `cell` does, in place of `series`), `palette` (`auto`, `sequential`, `diverging`, `diverging_reversed`) |
 | `rule` | a reference line across the plot at a constant | `x` or `y` (a number, one of them), `label` |
 
 `facet` (a column, default none) draws one panel per value of that column, up to 12 (in order when the values are numbers or dates, else as the rows come), each with the same marks over its own rows and all on the same axes and colours: use it to compare the same chart across zones, products or periods instead of a series with too many colours. Panels do not show the axis titles.
@@ -310,7 +310,7 @@ Steps:
 3. `live_node_read` on the query node or a live node: the query, a one-line `summary` of what the view shows (top items, totals, states), `status`, `readingAt`, the `error` when it fails, and the latest rows (`limit`, default 50, max 500; `truncated` is true when rows were left out).
 4. `board_snapshot` with the view's rectangle as `region` to see what it draws: order, colours, labels.
 
-States: `cargando` (the first run has not ended; on the open board `live_node_read` and `board_snapshot` start it and wait up to 15 s, so call again when it is still `cargando`), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text).
+States: `cargando` (the first run has not ended; on the open board `live_node_read` and `board_snapshot` start it and wait up to 15 s, so call again when it is still `cargando`), `vivo`, `atrasado` (the last reading is old or came from the cache), `sin_conexion` (the host did not answer), `error` (the run failed; `error.stage` and `error.message` say why), `falta_credencial` (call `connection_open` on the connection so the person fixes it), `falta_conexion` (the connection id does not exist on this computer; the person picks one on the query node, or you call `update_query` with a `connectionId` from `connection_list`), `sin_definir` (the query has no text), `al_preparar` (the connection is read only by data preparation, such as SAP: the query never runs on the board; its rows reach the board through the tables the preparation publishes).
 
 `add_query` and `update_query` refuse a second statement, a kind that does not match the connection, a path outside the connection, undeclared or mistyped values and a required parameter without a value. `paging` (`modulariot` only) reads every page of a paged answer in one run; see the ModularIoT reference.
 
@@ -493,7 +493,7 @@ To wait for a run, call `prep_status` every few seconds until `run.id` is the `r
 | `timeout`, `cancelled` | A statement, query or program ran 30 minutes, or the run was cancelled. | Narrow the work, or ask the person. |
 | `no_prep` | The board has no sources, steps or tables. | Use the board that holds them. |
 | `unsupported` | Data preparation needs the desktop app. | Tell the person. |
-| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL connection, or ask the person for an export file. |
+| `http_source` | A ModularIoT or other HTTP query feeds a source. | Use a SQL, SAP, Salesforce or Odoo connection, or ask the person for an export file. |
 | `project_source` | A query on `proyecto` feeds a source. | Build on the source or step behind that table, on the board that publishes it. |
 | `query` | The database refused the statement, or a column type cannot be exported. | Fix the statement; cast binary columns. |
 | `connection` | The database cannot be reached, or its settings are wrong. | `connection_test`, then tell the person. |
@@ -513,6 +513,7 @@ To wait for a run, call `prep_status` every few seconds until `run.id` is the `r
 The connection `proyecto` is built in and listed first. It reads the published tables of the open project, with no credential.
 
 - `connection_schema` lists the tables in schema `main` with their columns, types and descriptions; `prep_tables` adds rows and quality.
+- Deleting a board keeps the tables it published. Another board can publish a table with the same name, and that replaces the data.
 - Queries are DuckDB SQL, one SELECT, table names as published: `select semana, count(*) as viajes from viajes group by all`. The `data-preparation` method lists the dialect differences that matter.
 - Query parameters are refused (`not_supported`); write values into the statement.
 - The usual limits of a run apply (20 seconds by default, 5,000 rows, 2 MiB, 100 columns): aggregate in SQL.
@@ -543,6 +544,33 @@ Refer to them by these words, for example "la banda rayada son datos de ejemplo"
 | `prep_rows` | 200 rows per call |
 | Step results | Not readable on `proyecto`. To count or aggregate a step's rows, publish a table from it. |
 | Loads kept | The two most recent per source |
+
+## Recipes
+
+A recipe is a ready-made data preparation for a question across business systems, with its analysis boards and controls. The catalog comes with Trama. `discovery_guide` with method `recipes` says when to propose one.
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `recipe_list` | none | `recipes` [`id`, `version`, `title`, `summary`, `questions`, `systems` [`role`, `type`, `label`, `requires`, `notes`], `parameters` [`name`, `type`, `title`, `default`, `help`], `tables` [`name`, `title`, `description`], `boards` (titles), `controls` [`id`, `title`, `says`, `severity`], `readme`]; `installed`, the entries of `recetas.json` [`recipeId`, `version`, `bindings` (role to connection id), `parameters`, `prepBoardId`, `boardIds`, `controlsBoardId`, `installedAt`]. |
+| `recipe_install` | `recipeId`; `connections` {role: connection id} for each role whose type is not `FILE`; `parameters` {name: value} to change | `installed`, as in `recipe_list`, and `runId` of the preparation; or `runId` null and `prepError` when the run did not start. |
+
+`recipe_install`:
+
+1. Checks the parameters (a missing one takes its default) and that each role's connection is on this computer and has the role's type.
+2. Creates the board "Preparación · <title>": per source a folded query node on the bound connection (refresh every hour) feeding a source with origin `query`, then the steps and tables with their edges, left to right. A `FILE` source has no query; it waits for its file.
+3. Creates the analysis boards and the board "Controles · <title>": per control a note and a table view of its rows, read from `proyecto`.
+4. Writes `recetas.json` in the project folder and starts `prep_run` on the preparation board. Follow it with `prep_status` on `prepBoardId`.
+
+`{{name}}` in a statement, step code or board text is the parameter's value: text quoted for the query kind, numbers as written, dates `YYYY-MM-DD`, booleans `true` or `false`. A control is one SELECT over the recipe's tables. Each row is an open finding, and its `key` columns identify it from one run to the next. On the controls board, its table shows the `key` columns as codes. With `labels`, `{column: header}`, the table shows only those columns, in that order, under their headers; the SQL, `key` and `message` keep the column names. For a `FILE` role, load the person's file with `prep_load_file` and call `prep_run`.
+
+| Error | When |
+| --- | --- |
+| `recipe_not_found` | No recipe has that id. Call `recipe_list`. |
+| `already_installed` | The project has the recipe and one of its boards exists; `installed` names them. |
+| `invalid_arguments` | An unknown role or parameter, or a value of the wrong type. |
+| `missing_connection` | A role has no connection, the id is not on this computer, or its type is not the role's; `role`, `type` and `label` say which. |
+| `table_name_taken` | Another board of the project publishes a table of the recipe; `tables` names them. |
+| `invalid_recipe` | A board of the recipe breaks a `board_patch` rule; nothing was created. |
 
 ## Attached nodes
 
@@ -577,6 +605,9 @@ Trama keeps the person's data connections and credentials on this computer (`ori
 | `POSTGRESQL`, `MYSQL`, `MARIADB` | `settings`: `host`, `port`, `database`, `tls` (the engine's sslmode, default full verification), `caCert`, pool fields | `SQL` |
 | `SQLITE` | a file the person picks | `SQL` |
 | `BIGQUERY` | `target`: `project.dataset`, or `dataset` when the service account names the project; `settings`: `maxBytesBilledGb` | `SQL`; see BigQuery |
+| `SAP_ODATA` | `target`: https URL of the OData root, such as `https://host/sap/opu/odata/sap/`; `settings`: `sapClient`, `services` (comma-separated, such as `API_SALES_ORDER_SRV`), `pageSize` | `ODATA`, only in data preparation; see SAP |
+| `SALESFORCE` | `target`: the org's My Domain URL, such as `https://example.my.salesforce.com`; `settings`: `apiVersion` (default `62.0`) | `SOQL`; see Salesforce |
+| `ODOO` | `target`: the Odoo URL, such as `https://example.odoo.com`; `settings`: `database` (required), `api` (`json2`, the default, for Odoo 19 and later; `jsonrpc` for Odoo 14 to 18) | `ODOO`; see Odoo |
 | `MAPBOX` | nothing; one per computer, holds the public map token | none: it gives `map` views their `basemap` tiles |
 
 - A credential is its own object (`credential_list`): one may serve several connections. You never see or send its secret.
@@ -611,6 +642,45 @@ SQL runs inside a read-only transaction (SQLite: a read-only file); the database
 | Values | INT64 as a number, or text beyond ±2^53; FLOAT64 and BOOL as such; NUMERIC, BIGNUMERIC, DATE, DATETIME, TIME, STRING, JSON and GEOGRAPHY as text; TIMESTAMP as ISO-8601 UTC text. An ARRAY of scalars is a list; a STRUCT becomes `column.field` columns; anything deeper is JSON text. BYTES is refused: cast it, for example `TO_BASE64(col)`. |
 | Schema | `connection_schema` lists the connection's dataset first, then the project's other datasets the credential can list, each as a schema with its tables, views and column types. |
 | Errors | `detail` holds BigQuery's message with `[line:column]`; `position` points at it. Quota and rate limits answer `busy`. |
+
+### SAP
+
+SAP is read only by the fixed queries of a data preparation or a recipe: a `source` node fed by an `ODATA` query node, run by `prep_run`. `query_run`, `operation_run` and `operation_save` on SAP answer `not_supported` with `engineCode` `sap_preparation_only`; read the tables the preparation publishes instead. `connection_test` and `connection_schema` work.
+
+| Rule | Value |
+| --- | --- |
+| Statement | `<service>/<entity set>?<options>`, such as `API_SALES_ORDER_SRV/A_SalesOrder?$select=SalesOrder,SoldToParty,TotalNetAmount&$filter=SalesOrganization eq 'CL10'`. No parameters: write values in the statement. |
+| Options | `$select`, `$filter`, `$orderby`, `$top`, `$skip`, `$expand`, `$search`, `$apply`, `$count`, `$inlinecount`. Not `$format` or `sap-client`: the connection sets them. Select only the columns you need. |
+| Paging | Trama reads every page, `pageSize` rows per request (default 1000), in key order unless the statement has `$orderby`. |
+| Types | From the service's `$metadata`: integers, decimals as numbers, booleans, dates, datetimes in UTC, times as `12:30:00`, everything else text. |
+| Schema | `connection_schema` lists one schema per service in `services`, with its entity sets and their properties. Without `services` it answers `not_supported`. |
+| Errors | `detail` holds SAP's message, `engineCode` its error code. `engineCode` `/IWFND/MED/170` means the service is not active in SAP Gateway: ask the person's IT team to activate it with transaction `/IWFND/MAINT_SERVICE`. |
+
+### Salesforce
+
+| Rule | Value |
+| --- | --- |
+| Credential | `OAUTH2_CLIENT_CREDENTIALS` of an external client app with the client credentials flow: `tokenUrl` `https://<My Domain>/services/oauth2/token`. Salesforce documents the client ID and secret in the request body: `clientAuth` `body`. Or `BEARER` with an access token. |
+| Statement | One SOQL `SELECT`, such as `SELECT Id, Name, Amount, StageName, CloseDate, Account.Name FROM Opportunity WHERE IsClosed = false`. No parameters: write values in the statement. |
+| Paging | Trama reads every page Salesforce gives. A board query stops at the run limits; add `LIMIT` or aggregate with `GROUP BY` for boards. |
+| Columns | The SELECT list in order. `Account.Owner.Name` is one column with that name; `attributes` is dropped. A subquery is one column of JSON text. `SELECT COUNT() …` gives one row with the column `count`. With `GROUP BY` or aggregate functions, columns are named by alias or `expr0`, `expr1`…: give every aggregate an alias. |
+| Types | From each object's `describe`: `int` as integers, `double`, `currency` and `percent` as numbers, booleans, dates, datetimes in UTC, everything else text. |
+| Refresh | At most every 60 seconds; each run uses the org's daily API requests. |
+| Schema | `connection_schema` lists the queryable objects (common sales objects first, then custom `__c` objects) with their fields, types and labels. A reference field names its relationship, such as `AccountId · Account → Account`: write `Account.Name`. |
+| Errors | `detail` holds Salesforce's message, `engineCode` its `errorCode`, `position` the place it points at. `REQUEST_LIMIT_EXCEEDED` answers `busy`. |
+
+### Odoo
+
+| Rule | Value |
+| --- | --- |
+| Credential | `USERNAME_PASSWORD`: the person's Odoo login and an API key (Preferences → Account Security → New API Key). |
+| Statement | JSON: `{"model": "sale.order", "fields": ["name", "partner_id", "amount_total"], "domain": [["state", "=", "sale"]], "order": "date_order desc", "limit": 500}`. `model` and `fields` are required; `domain`, `order`, `limit` and `context` are optional. No parameters: write values in the domain. |
+| Columns | `id`, then `fields` in order. A many2one field gives two columns: `partner_id` (the id) and `partner_id.name` (the display name). Do not list `partner_id.name` in `fields`. |
+| Types | From `fields_get`: `integer` as integers, `float` and `monetary` as numbers, booleans, dates, datetimes in UTC, `one2many` and `many2many` as JSON text of ids, everything else text. Odoo's `false` in a field that is not boolean is null. |
+| Paging | Trama reads every page, 2000 rows per request, and adds `id` to the order. A board query stops at the run limits; set `limit` or a narrow `domain` for boards. |
+| Refresh | At most every 60 seconds. |
+| Schema | `connection_schema` lists the models (common sales, stock and accounting models first) with their fields, Odoo types and labels; a relational field names its model, such as `Customer → res.partner`. |
+| Errors | `detail` holds Odoo's message, `engineCode` the exception name, such as `builtins.ValueError` for a wrong field or domain. |
 
 No tool accepts or returns a secret, and unknown arguments are refused. Never ask the person to paste a token, password or key in the chat.
 

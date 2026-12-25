@@ -4,7 +4,7 @@ import type { QueryPaging } from "../board/document";
 import { isDesktop } from "../storage/storage";
 import { simulatedServer } from "./simulated";
 
-export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY" | "MAPBOX" | "MODULARIOT" | "PROJECT";
+export type DataSourceKind = "POSTGREST" | "POSTGRESQL" | "MYSQL" | "MARIADB" | "SQLITE" | "BIGQUERY" | "SAP_ODATA" | "SALESFORCE" | "ODOO" | "MAPBOX" | "MODULARIOT" | "PROJECT";
 
 export type CredentialInput =
   | { kind: "NONE" }
@@ -147,7 +147,8 @@ export interface OperationParameter {
   const?: ParameterValue;
 }
 
-export type OperationKind = "HTTP_GET" | "SQL";
+/** ODATA, SOQL and ODOO: the statement of a SAP, Salesforce or Odoo connection. */
+export type OperationKind = "HTTP_GET" | "SQL" | "ODATA" | "SOQL" | "ODOO";
 
 /** The operation body (dashboard-core CONTRACT.md). */
 export interface OperationInput {

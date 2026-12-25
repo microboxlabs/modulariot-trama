@@ -1,4 +1,4 @@
-import { queryKey, type BoardQuery, type ParameterType, type QueryParameter } from "../../board/document";
+import { queryKey, queryText, takesStatement, type BoardQuery, type ParameterType, type QueryKind, type QueryParameter } from "../../board/document";
 
 /** A parameter row while it is edited; `key` only identifies the row. */
 export interface ParamRow {
@@ -21,7 +21,7 @@ export const rowKey = () => `p${++rowSeq}`;
 
 export function draftOf(q: BoardQuery): Draft {
   return {
-    text: (q.kind === "SQL" ? q.statement : q.path) ?? "",
+    text: queryText(q),
     title: q.title ?? "",
     params: q.parameters.map((p) => ({ key: rowKey(), name: p.name, type: p.type, required: !!p.required, value: p.value === undefined ? "" : String(p.value) })),
   };
@@ -54,6 +54,29 @@ function paramOf(row: ParamRow, seen: Set<string>): QueryParameter | string | nu
   return { name, type: row.type, ...(row.required ? { required: true } : {}), ...parsed };
 }
 
+const EMPTY: Record<QueryKind, string> = {
+  SQL: "Escribe una consulta SQL.",
+  HTTP_GET: "Escribe una ruta.",
+  ODATA: "Escribe una consulta OData.",
+  SOQL: "Escribe una consulta SOQL.",
+  ODOO: "Escribe la consulta de Odoo en JSON.",
+};
+
+/** What is wrong with the JSON of an Odoo query, or null. Odoo checks the model, fields and domain. */
+function odooProblem(text: string): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (e) {
+    return `El JSON no es válido: ${e instanceof Error ? e.message : String(e)}.`;
+  }
+  const o = value as { model?: unknown; fields?: unknown };
+  if (typeof value !== "object" || value === null || Array.isArray(value) || typeof o.model !== "string" || !Array.isArray(o.fields) || !o.fields.length) {
+    return 'La consulta de Odoo es un objeto JSON con "model" y una lista "fields", como {"model": "sale.order", "fields": ["name"]}.';
+  }
+  return null;
+}
+
 /** The query parts of a draft, or the message about its first problem. */
 export function partsOf(kind: BoardQuery["kind"], d: Draft): Pick<BoardQuery, "statement" | "path" | "parameters" | "title"> | string {
   const parameters: QueryParameter[] = [];
@@ -63,8 +86,11 @@ export function partsOf(kind: BoardQuery["kind"], d: Draft): Pick<BoardQuery, "s
     if (typeof p === "string") return p;
     if (p) parameters.push(p);
   }
-  if (!d.text.trim()) return kind === "SQL" ? "Escribe una consulta SQL." : "Escribe una ruta.";
-  const text = kind === "SQL" ? { statement: d.text } : { path: d.text.trim() };
+  if (!d.text.trim()) return EMPTY[kind];
+  if (parameters.length && kind !== "SQL" && kind !== "HTTP_GET") return "Esta consulta no lleva parámetros: escribe los valores en la consulta.";
+  const odoo = kind === "ODOO" ? odooProblem(d.text) : null;
+  if (odoo) return odoo;
+  const text = takesStatement(kind) ? { statement: d.text } : { path: d.text.trim() };
   return { ...text, parameters, ...(d.title.trim() ? { title: d.title.trim() } : {}) };
 }
 
@@ -72,7 +98,7 @@ export function partsOf(kind: BoardQuery["kind"], d: Draft): Pick<BoardQuery, "s
 export function differs(q: BoardQuery, parts: ReturnType<typeof partsOf>): boolean {
   if (typeof parts === "string") return true;
   const next = { ...q, ...parts };
-  return queryKey(next) !== queryKey(q) || (next.title ?? "") !== (q.title ?? "") || (q.kind === "SQL" ? next.statement !== q.statement : next.path !== q.path);
+  return queryKey(next) !== queryKey(q) || (next.title ?? "") !== (q.title ?? "") || (takesStatement(q.kind) ? next.statement !== q.statement : next.path !== q.path);
 }
 
 /** Drafts survive folding the node and switching boards for this session; the board keeps only what ran. */

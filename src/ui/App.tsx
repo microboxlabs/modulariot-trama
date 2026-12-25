@@ -46,7 +46,7 @@ import { EntryScreen, Preparing } from "./EntryScreens";
 import { geoTemplate, GEO_TEMPLATE_ID, withRefreshFloor } from "../platform/template";
 import { Account } from "./Account";
 import { Settings, type SettingsSection } from "./Settings";
-import type { ConnectionTarget } from "./Connections";
+import type { ConnectionTarget, NewConnectionTarget } from "./Connections";
 import { ChoosePlan } from "./ChoosePlan";
 import { RefreshFloor } from "./planContext";
 import { trialText } from "./planText";
@@ -65,6 +65,9 @@ import { FullscreenControl, useFullscreen } from "./Fullscreen";
 import { LiveClient } from "../live/client";
 import { createTransport } from "../live/transport";
 import { PrepClient } from "../prep/client";
+import { createRecipes } from "../recipes/backend";
+import { canCreate, RecipesDialog } from "./recipes/RecipesDialog";
+import { useRecipesDialog } from "./recipes/useRecipesDialog";
 import { Miniatures } from "../prep/miniatures";
 import { THEME_EVENT } from "../theme";
 import { TableReaders } from "../prep/readers";
@@ -366,6 +369,8 @@ function Workspace({
   const reportSessionError = (e: unknown) => setToast(e instanceof Error ? e.message : String(e));
   const desktop = useMemo(isDesktop, []);
   const prep = useMemo(() => PrepClient.create(createPrepTransport(desktop), project.id), [desktop, project.id]);
+  const recipes = useMemo(() => createRecipes(project.id), [project.id]);
+  const recipesDialog = useRecipesDialog();
   useEffect(() => () => prep.dispose(), [prep]);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [boardPreview, setBoardPreview] = useState<BoardPreviewTarget | null>(null);
@@ -658,11 +663,17 @@ function Workspace({
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer-field")?.focus());
   }, []);
   const openConnections = useCallback(() => setSettings("conexiones"), []);
-  const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget | null>(null);
+  const [connectionTarget, setConnectionTarget] = useState<ConnectionTarget | NewConnectionTarget | null>(null);
   const openConnection = useCallback((id: string, focus: ConnectionTarget["focus"]) => {
     setConnectionTarget((t) => ({ id, focus, seq: (t?.seq ?? 0) + 1 }));
     setSettings("conexiones");
   }, []);
+  const suspendRecipes = recipesDialog.suspend;
+  const newConnectionForRecipe = useCallback((type: string) => {
+    suspendRecipes();
+    if (canCreate(type)) setConnectionTarget((t) => ({ type, seq: (t?.seq ?? 0) + 1 }));
+    setSettings("conexiones");
+  }, [suspendRecipes]);
   const drawNode = useCallback<DrawNode>((ctx, id, w, h, dpr) => viewRef.current?.drawThumb(ctx, id, w, h, dpr) ?? false, []);
   const focusNode = useCallback((id: string) => {
     viewRef.current?.select(id);
@@ -689,6 +700,7 @@ function Workspace({
   }, [platformApi, accessToken, auth.state, organizations, sharing, live]);
   useEffect(() => live.setDoc(doc), [live, doc]);
   useEffect(() => prep.setDoc(doc), [prep, doc]);
+  useEffect(() => prep.setBoards(boards.map((b) => b.id)), [prep, boards]);
   const tableReaders = useMemo(() => new TableReaders((id) => storage.load(id)), [storage]);
   useEffect(() => void tableReaders.sync(boards), [tableReaders, boards]);
   const miniatures = useMemo(
@@ -978,6 +990,7 @@ function Workspace({
         plan: () => planRef.current,
         planRequired: () => planGate.current.required,
         prep: () => prep,
+        recipes: () => recipes,
         shareStatus: async (boardId) => {
           if (sharing.get().status !== "ready" || !sharing.api) return null;
           const s = await sharing.api.shareOf(boardId);
@@ -998,7 +1011,7 @@ function Workspace({
           presence.record({ agent, text, boardId, ids: touched });
         },
       }),
-    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, prep, migrate, presence, sharing, openConnection, assets, desktop],
+    [storage, refresh, openBoard, showNew, removeBoard, activity, project, projects, live, prep, recipes, migrate, presence, sharing, openConnection, assets, desktop],
   );
 
   const removeProject = async (folder: Project) => {
@@ -1365,7 +1378,7 @@ function Workspace({
               onReveal={(folder) => void onRevealProject(folder.id).catch(fail)}
               onExport={(folder) => void exportProject(folder)} onRemove={removeProject}
               onExportImages={(folder) => void flushRef.current().then((saved) => saved && setExporting({ kind: "folder", folder }), fail)}
-              onColors={setColors} />
+              onColors={setColors} recipesFor={project.id} onRecipes={recipesDialog.open} />
             {favoriteBoards.length > 0 && (
               <section className="board-folder favorite-boards" aria-label="Favoritas">
                 <h3 className="sidebar-section-title">Favoritas</h3>
@@ -1692,7 +1705,10 @@ function Workspace({
             setSettings(null);
             setConnectionTarget(null);
             void live.reloadConnections();
+            recipesDialog.resume();
           }} />}
+      {recipesDialog.shown && <RecipesDialog backend={recipes} dispatcher={dispatcher} prep={prep} boards={boards} saved={recipesDialog.saved}
+          onOpenBoard={open} onNewConnection={newConnectionForRecipe} onClose={recipesDialog.close} />}
       {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
       {needsOrganization && platform && (
         <NameOrganization onClose={() => setOrganizationLater(true)} onCreate={async (input) => {

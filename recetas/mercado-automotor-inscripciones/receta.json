@@ -1,0 +1,306 @@
+{
+  "format": 1,
+  "id": "mercado-automotor-inscripciones",
+  "version": "1.0.0",
+  "title": "Mercado automotor: inscripciones por región y segmento",
+  "summary": "Lee el detalle mensual de inscripciones de vehículos nuevos que entrega un proveedor de datos. Mide la participación de las marcas propias por región y segmento, quién gana donde caen, qué segmentos crecen y cómo cambia la mezcla de versiones.",
+  "questions": [
+    "¿Qué participación tienen las marcas propias en cada región y segmento, y dónde cayó?",
+    "¿Qué marca de la competencia ganó participación donde caen las marcas propias?",
+    "¿Qué segmentos crecen en cada región este año?",
+    "¿Cómo cambia la mezcla de versiones dentro de cada modelo propio?"
+  ],
+  "systems": [
+    {
+      "role": "inscripciones",
+      "type": "FILE",
+      "label": "Archivo mensual de inscripciones de vehículos nuevos (CSV)",
+      "requires": [
+        "Columnas Año, Mes, Región, Marca, Modelo, Versión, Segmento e Inscripciones",
+        "Una fila por mes, región, marca, modelo, versión y segmento",
+        "Al menos los últimos 12 meses más los meses que se comparan"
+      ],
+      "notes": "El archivo que entrega el proveedor, separado por punto y coma, con la primera fila de nombres de columna. Trama lo lee tal como viene: no lo abra ni lo guarde en Excel antes de cargarlo."
+    }
+  ],
+  "parameters": [
+    {
+      "name": "marcas_propias",
+      "type": "text",
+      "title": "Marcas propias",
+      "default": "ORVIK, TARUKA, MIRLO",
+      "help": "Marcas separadas por coma, escritas como en el archivo. Las demás cuentan como competencia."
+    },
+    {
+      "name": "umbral_puntos",
+      "type": "number",
+      "title": "Puntos de participación que generan una alerta",
+      "default": 2,
+      "help": "Puntos porcentuales que las marcas propias pierden, o que un competidor gana, en una región y segmento."
+    },
+    {
+      "name": "mercado_minimo",
+      "type": "number",
+      "title": "Mercado mínimo de una región y segmento (inscripciones)",
+      "default": 2000,
+      "help": "Inscripciones del segmento en la región en los meses comparados. Las celdas más chicas no generan alertas."
+    },
+    {
+      "name": "meses_ventana",
+      "type": "number",
+      "title": "Meses que se comparan",
+      "default": 3,
+      "help": "Últimos meses del archivo, comparados con los mismos meses del año anterior."
+    }
+  ],
+  "sources": [
+    {
+      "name": "inscripciones_archivo",
+      "title": "Inscripciones del proveedor",
+      "system": "inscripciones",
+      "expects": [
+        {"name": "Año", "type": "integer"},
+        {"name": "Mes", "type": "integer"},
+        {"name": "Región", "type": "text"},
+        {"name": "Marca", "type": "text"},
+        {"name": "Modelo", "type": "text"},
+        {"name": "Versión", "type": "text"},
+        {"name": "Segmento", "type": "text"},
+        {"name": "Inscripciones", "type": "integer"}
+      ],
+      "example": {
+        "rows": [
+          [2025, 11, "BIOBIO", "ORVIK", "GLACIAR", "2.2 DIESEL MT", "SUV", 50],
+          [2025, 11, "BIOBIO", "ORVIK", "GLACIAR", "2.0 HIBRIDO AT", "SUV", 21],
+          [2025, 11, "BIOBIO", "ORVIK", "FJORD", "1.5 MT", "SUV", 40],
+          [2025, 11, "BIOBIO", "TARUKA", "PUNA", "1.5 MT", "SUV", 28],
+          [2025, 11, "BIOBIO", "MIRLO", "PLUMA", "1.2T MT", "SUV", 26],
+          [2025, 11, "BIOBIO", "HAKON", "NORD", "1.5 CVT", "SUV", 170],
+          [2025, 11, "BIOBIO", "ANDRA", "SIERRA", "1.5 CVT", "SUV", 420],
+          [2025, 11, "BIOBIO", "BEXO", "BX4", "1.5 CVT", "SUV", 330],
+          [2025, 11, "BIOBIO", "DELMAR", "COSTA", "1.5 CVT", "SUV", 340],
+          [2025, 11, "BIOBIO", "KALMA", "SORA", "1.5 CVT", "SUV", 290],
+          [2025, 11, "BIOBIO", "FIORA", "F30", "1.5 CVT", "SUV", 230],
+          [2025, 11, "BIOBIO", "ESTELAR", "ORION", "1.5 CVT", "SUV", 120],
+          [2025, 11, "ANTOFAGASTA", "TARUKA", "ROCA", "2.5 DIESEL MT 4X4", "PICK UP", 60],
+          [2025, 11, "ANTOFAGASTA", "ORVIK", "KRAN", "2.4 DIESEL MT 4X4", "PICK UP", 22],
+          [2025, 11, "ANTOFAGASTA", "CORVAN", "TITAN", "2.4 DIESEL MT 4X4", "PICK UP", 120],
+          [2025, 11, "ANTOFAGASTA", "ANDRA", "TORO", "2.4 DIESEL MT 4X2", "PICK UP", 95],
+          [2025, 11, "ANTOFAGASTA", "HAKON", "VIKING", "2.4 DIESEL MT 4X4", "PICK UP", 55],
+          [2025, 11, "METROPOLITANA", "TARUKA", "ROCA", "2.5 DIESEL MT 4X2", "PICK UP", 110],
+          [2025, 11, "METROPOLITANA", "CORVAN", "TITAN", "2.4 DIESEL MT 4X2", "PICK UP", 260],
+          [2025, 11, "METROPOLITANA", "MIRLO", "CIELO", "1.6 MT", "SEDAN", 60],
+          [2025, 11, "METROPOLITANA", "MIRLO", "CIELO", "1.6 CVT", "SEDAN", 40],
+          [2025, 11, "METROPOLITANA", "BEXO", "B5", "1.6 CVT", "SEDAN", 420],
+          [2025, 11, "METROPOLITANA", "ANDRA", "PRISMA", "1.6 MT", "SEDAN", 450],
+          [2026, 11, "BIOBIO", "ORVIK", "GLACIAR", "2.2 DIESEL MT", "SUV", 12],
+          [2026, 11, "BIOBIO", "ORVIK", "GLACIAR", "2.0 HIBRIDO AT", "SUV", 38],
+          [2026, 11, "BIOBIO", "ORVIK", "FJORD", "1.5 MT", "SUV", 22],
+          [2026, 11, "BIOBIO", "TARUKA", "PUNA", "1.5 MT", "SUV", 14],
+          [2026, 11, "BIOBIO", "MIRLO", "PLUMA", "1.2T MT", "SUV", 10],
+          [2026, 11, "BIOBIO", "HAKON", "NORD", "1.5 CVT", "SUV", 345],
+          [2026, 11, "BIOBIO", "ANDRA", "SIERRA", "1.5 CVT", "SUV", 410],
+          [2026, 11, "BIOBIO", "BEXO", "BX4", "1.5 CVT", "SUV", 335],
+          [2026, 11, "BIOBIO", "DELMAR", "COSTA", "1.5 CVT", "SUV", 330],
+          [2026, 11, "BIOBIO", "KALMA", "SORA", "1.5 CVT", "SUV", 280],
+          [2026, 11, "BIOBIO", "FIORA", "F30", "1.5 CVT", "SUV", 225],
+          [2026, 11, "BIOBIO", "ESTELAR", "ORION", "1.5 CVT", "SUV", 115],
+          [2026, 11, "ANTOFAGASTA", "TARUKA", "ROCA", "2.5 DIESEL MT 4X4", "PICK UP", 78],
+          [2026, 11, "ANTOFAGASTA", "ORVIK", "KRAN", "2.4 DIESEL MT 4X4", "PICK UP", 30],
+          [2026, 11, "ANTOFAGASTA", "CORVAN", "TITAN", "2.4 DIESEL MT 4X4", "PICK UP", 150],
+          [2026, 11, "ANTOFAGASTA", "ANDRA", "TORO", "2.4 DIESEL MT 4X2", "PICK UP", 118],
+          [2026, 11, "ANTOFAGASTA", "HAKON", "VIKING", "2.4 DIESEL MT 4X4", "PICK UP", 70],
+          [2026, 11, "METROPOLITANA", "TARUKA", "ROCA", "2.5 DIESEL MT 4X2", "PICK UP", 112],
+          [2026, 11, "METROPOLITANA", "CORVAN", "TITAN", "2.4 DIESEL MT 4X2", "PICK UP", 268],
+          [2026, 11, "METROPOLITANA", "MIRLO", "CIELO", "1.6 MT", "SEDAN", 20],
+          [2026, 11, "METROPOLITANA", "MIRLO", "CIELO", "1.6 CVT", "SEDAN", 85],
+          [2026, 11, "METROPOLITANA", "BEXO", "B5", "1.6 CVT", "SEDAN", 430],
+          [2026, 11, "METROPOLITANA", "ANDRA", "PRISMA", "1.6 MT", "SEDAN", 440]
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "name": "inscripciones_limpias",
+      "title": "Inscripciones con nombres claros",
+      "technique": "clean",
+      "says": "Arma el mes, pasa los textos a mayúsculas sin espacios sobrantes, marca las marcas propias y suma las filas repetidas.",
+      "inputs": ["inscripciones_archivo"],
+      "code": "pasos/inscripciones_limpias.sql",
+      "checks": [
+        {"type": "complete", "columns": ["mes", "region", "segmento", "marca"]},
+        {"type": "condition", "sql": "inscripciones >= 0", "says": "Las inscripciones no son negativas."}
+      ]
+    },
+    {
+      "name": "fecha_corte",
+      "title": "Meses que se comparan",
+      "technique": "compute",
+      "says": "Toma el último mes del archivo como corte y calcula los meses que se comparan, los del año anterior y el año hasta el corte.",
+      "inputs": ["inscripciones_limpias"],
+      "code": "pasos/fecha_corte.sql"
+    },
+    {
+      "name": "inscripciones_periodos",
+      "title": "Inscripciones marcadas por período",
+      "technique": "compute",
+      "says": "Marca cada fila según caiga en los meses comparados, en los mismos meses del año anterior o en el año hasta el corte.",
+      "inputs": ["inscripciones_limpias", "fecha_corte"],
+      "code": "pasos/inscripciones_periodos.sql",
+      "main": "inscripciones_limpias",
+      "key": ["mes", "region", "segmento", "marca", "modelo", "version"]
+    },
+    {
+      "name": "celdas",
+      "title": "Participación por región y segmento",
+      "technique": "group",
+      "says": "Suma por región y segmento el mercado y las marcas propias en los dos períodos, y calcula la participación y su cambio en puntos.",
+      "inputs": ["inscripciones_periodos", "fecha_corte"],
+      "code": "pasos/celdas.sql",
+      "checks": [{"type": "unique", "columns": ["region", "segmento"]}]
+    },
+    {
+      "name": "marcas_celda",
+      "title": "Participación de cada marca por región y segmento",
+      "technique": "group",
+      "says": "Calcula la participación de cada marca en su región y segmento en los dos períodos, y marca a la competencia que gana donde caen las marcas propias.",
+      "inputs": ["inscripciones_periodos", "celdas"],
+      "code": "pasos/marcas_celda.sql",
+      "checks": [{"type": "unique", "columns": ["region", "segmento", "marca"]}]
+    },
+    {
+      "name": "mezcla_versiones",
+      "title": "Mezcla de versiones por modelo",
+      "technique": "group",
+      "says": "Calcula qué parte de las inscripciones de cada modelo es de cada versión en los dos períodos.",
+      "inputs": ["inscripciones_periodos", "fecha_corte"],
+      "code": "pasos/mezcla_versiones.sql",
+      "checks": [{"type": "unique", "columns": ["marca", "modelo", "version"]}]
+    },
+    {
+      "name": "totales_lectura",
+      "title": "Totales de lo leído",
+      "technique": "group",
+      "says": "Cuenta las filas y suma las inscripciones del archivo por mes, para compararlas con el informe del proveedor.",
+      "inputs": ["inscripciones_archivo"],
+      "code": "pasos/totales_lectura.sql"
+    }
+  ],
+  "tables": [
+    {
+      "name": "ins_inscripciones",
+      "title": "Inscripciones de vehículos nuevos",
+      "input": "inscripciones_periodos",
+      "description": "Una fila por mes, región, segmento, marca, modelo y versión, con las inscripciones del archivo y el período al que pertenece.",
+      "columns": {
+        "mes": "Primer día del mes de inscripción.",
+        "es_propia": "Verdadero cuando la marca está en el parámetro marcas_propias.",
+        "en_ventana": "Verdadero en los últimos meses del archivo que se comparan (parámetro meses_ventana).",
+        "en_ventana_anterior": "Verdadero en los mismos meses del año anterior.",
+        "en_acumulado": "Verdadero desde enero hasta el último mes del archivo.",
+        "en_acumulado_anterior": "Verdadero en los mismos meses del año anterior a en_acumulado.",
+        "corte": "Último mes del archivo."
+      },
+      "checks": [{"type": "unique", "columns": ["mes", "region", "segmento", "marca", "modelo", "version"]}]
+    },
+    {
+      "name": "ins_celdas",
+      "title": "Participación de las marcas propias por región y segmento",
+      "input": "celdas",
+      "description": "Una fila por región y segmento, con el mercado y las inscripciones de las marcas propias en los meses comparados y en los mismos meses del año anterior.",
+      "columns": {
+        "mercado": "Inscripciones de todas las marcas en los meses comparados.",
+        "mercado_anterior": "Inscripciones de todas las marcas en los mismos meses del año anterior.",
+        "propias": "Inscripciones de las marcas propias en los meses comparados.",
+        "participacion": "propias / mercado, en %.",
+        "participacion_anterior": "propias_anterior / mercado_anterior, en %.",
+        "cambio_puntos": "participacion − participacion_anterior, en puntos porcentuales.",
+        "cae": "Verdadero cuando la participación cayó más de umbral_puntos y el mercado es de mercado_minimo o más.",
+        "acumulado": "Inscripciones de enero al último mes del archivo.",
+        "acumulado_anterior": "Inscripciones de los mismos meses del año anterior.",
+        "crecimiento_pct": "acumulado / acumulado_anterior − 1, en %.",
+        "periodo": "Meses comparados, como «sep a nov 2026».",
+        "periodo_anterior": "Los mismos meses del año anterior.",
+        "corte": "Último mes del archivo."
+      },
+      "checks": [{"type": "unique", "columns": ["region", "segmento"]}]
+    },
+    {
+      "name": "ins_marcas",
+      "title": "Participación de cada marca por región y segmento",
+      "input": "marcas_celda",
+      "description": "Una fila por región, segmento y marca, con su participación en los meses comparados y en los mismos meses del año anterior.",
+      "columns": {
+        "participacion": "Inscripciones de la marca / mercado de la región y segmento, en %.",
+        "cambio_puntos": "participacion − participacion_anterior, en puntos porcentuales.",
+        "celda_cae": "Verdadero cuando las marcas propias caen en esa región y segmento (cae en ins_celdas).",
+        "cambio_propias": "Cambio en puntos de las marcas propias juntas en esa región y segmento.",
+        "gana": "Verdadero cuando la marca es de la competencia, la celda cae y la marca ganó más de umbral_puntos."
+      },
+      "checks": [{"type": "unique", "columns": ["region", "segmento", "marca"]}]
+    },
+    {
+      "name": "ins_mezcla",
+      "title": "Mezcla de versiones por modelo",
+      "input": "mezcla_versiones",
+      "description": "Una fila por marca, modelo y versión, con la parte de las inscripciones del modelo que es de esa versión en los meses comparados y en los mismos meses del año anterior.",
+      "columns": {
+        "versiones": "Versiones del modelo en el archivo.",
+        "participacion": "Inscripciones de la versión / inscripciones del modelo en los meses comparados, en %.",
+        "participacion_anterior": "Lo mismo en los mismos meses del año anterior, en %.",
+        "cambio_puntos": "participacion − participacion_anterior, en puntos porcentuales."
+      },
+      "checks": [{"type": "unique", "columns": ["marca", "modelo", "version"]}]
+    },
+    {
+      "name": "ins_totales",
+      "title": "Totales para conciliar con el sistema",
+      "input": "totales_lectura",
+      "description": "Una fila por mes del archivo, con las filas, las inscripciones y cuántas regiones, marcas y modelos trae, para compararlas con el informe del proveedor.",
+      "columns": {"mes": "Primer día del mes.", "filas": "Filas del archivo en ese mes.", "inscripciones": "Suma de la columna Inscripciones."},
+      "checks": [{"type": "unique", "columns": ["mes"]}]
+    }
+  ],
+  "boards": ["pizarras/1-resumen.json", "pizarras/2-participacion.json", "pizarras/3-segmentos.json", "pizarras/4-versiones.json"],
+  "controls": [
+    {
+      "id": "participacion-cae",
+      "title": "Regiones y segmentos donde cae la participación propia",
+      "says": "Región y segmento donde las marcas propias perdieron más puntos de participación que el umbral, con un mercado de al menos el mínimo, frente a los mismos meses del año anterior.",
+      "severity": "critico",
+      "sql": "select region, segmento, round(participacion_anterior, 1) as antes, round(participacion, 1) as ahora, round(-cambio_puntos, 1) as puntos, mercado, periodo, periodo_anterior from ins_celdas where cae order by cambio_puntos",
+      "key": ["region", "segmento"],
+      "message": "Las marcas propias bajaron en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos menos, en un mercado de {mercado} inscripciones.",
+      "labels": {
+        "region": "Región",
+        "segmento": "Segmento",
+        "puntos": "Puntos perdidos",
+        "ahora": "Participación (%)",
+        "antes": "Participación año anterior (%)",
+        "mercado": "Mercado (inscripciones)",
+        "periodo": "Período",
+        "periodo_anterior": "Período anterior"
+      }
+    },
+    {
+      "id": "competidor-gana",
+      "title": "Competidores que ganan donde cae la participación propia",
+      "says": "Marca de la competencia que ganó más puntos de participación que el umbral en una región y segmento donde caen las marcas propias.",
+      "severity": "aviso",
+      "sql": "select region, segmento, marca, round(participacion_anterior, 1) as antes, round(participacion, 1) as ahora, round(cambio_puntos, 1) as puntos, periodo, periodo_anterior from ins_marcas where gana order by cambio_puntos desc",
+      "key": ["region", "segmento", "marca"],
+      "message": "{marca} subió en {segmento} de {region} de {antes} % ({periodo_anterior}) a {ahora} % ({periodo}): {puntos} puntos más, donde las marcas propias perdieron participación.",
+      "labels": {
+        "region": "Región",
+        "segmento": "Segmento",
+        "marca": "Marca",
+        "puntos": "Puntos ganados",
+        "ahora": "Participación (%)",
+        "antes": "Participación año anterior (%)",
+        "periodo": "Período",
+        "periodo_anterior": "Período anterior"
+      }
+    }
+  ]
+}

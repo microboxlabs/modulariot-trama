@@ -4,7 +4,7 @@ import type { Auth } from "../auth/useAuth";
 import { BRAND } from "../brand";
 import { isDesktop } from "../storage/storage";
 import { AiSettings } from "./AiSettings";
-import { Connections, PlugIcon, type ConnectionTarget } from "./Connections";
+import { Connections, PlugIcon, type ConnectionTarget, type NewConnectionTarget } from "./Connections";
 import { ContrastIcon, GaugeIcon, InfoIcon, SparkIcon, UserIcon } from "./icons";
 import { PlanScreen, type PlanScreenProps } from "./PlanScreen";
 import { readAppearance, setAppearance, type Appearance } from "../theme";
@@ -34,8 +34,8 @@ interface Props {
   onClose: () => void;
   /** Present when the build has a platform and someone is signed in. */
   plan?: PlanScreenProps;
-  /** Opens Conexiones on this connection. */
-  connection?: ConnectionTarget | null;
+  /** Opens Conexiones on this connection, or on the form for a new one. */
+  connection?: ConnectionTarget | NewConnectionTarget | null;
 }
 
 export function Settings({ auth, apps, onAiReset, initial, onClose, plan, connection }: Readonly<Props>) {

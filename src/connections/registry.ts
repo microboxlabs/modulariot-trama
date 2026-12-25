@@ -2,9 +2,10 @@
 // registry (src-tauri/crates/dashboard-core/src/registry.rs). registry.test.ts
 // checks ids, fields and accepted kinds against registry.snapshot.json, which a
 // Rust test keeps equal to the Rust table.
-import type { CredentialKind, DataSourceKind } from "../dashboard/server";
+import type { CredentialKind, DataSourceKind, OperationKind } from "../dashboard/server";
 
-export type FieldType = "url" | "dataset" | "host" | "port" | "text" | "path" | "choice" | "integer";
+/** `list`: names separated by commas. */
+export type FieldType = "url" | "dataset" | "host" | "port" | "text" | "path" | "choice" | "integer" | "list";
 
 export interface TypeField {
   key: string;
@@ -16,7 +17,7 @@ export interface TypeField {
   min?: number;
   max?: number;
   /** Fields of a section are shown apart from the main ones. */
-  section?: "pool" | "cost";
+  section?: "pool" | "cost" | "paging";
   label: string;
   placeholder?: string;
   hint?: string;
@@ -36,9 +37,11 @@ export interface ConnectionType {
   fields: TypeField[];
   credentials: CredentialKind[];
   credentialRequired: boolean;
-  operation?: "HTTP_GET" | "SQL";
+  operation?: OperationKind;
   /** Shortest refresh interval of a board query on this type, in seconds. */
   minRefreshSeconds?: number;
+  /** Read only by the queries of a data preparation: board queries on it do not run live. */
+  preparationOnly?: true;
   /** Words the gallery search also matches. */
   keywords: string;
   /** Credential fields the type sets itself; the form does not ask for them. */
@@ -167,6 +170,54 @@ export const TYPES: ConnectionType[] = [
     operation: "SQL",
     minRefreshSeconds: 300,
     keywords: "google gcp sql",
+  },
+  {
+    id: "SAP_ODATA",
+    label: "SAP OData",
+    available: true,
+    blurb: "S/4HANA y ECC por OData, para preparar datos",
+    fields: [
+      { key: "target", type: "url", required: true, label: "URL raíz de OData", placeholder: "https://s4.ejemplo.com/sap/opu/odata/sap/" },
+      { key: "sapClient", type: "text", required: false, label: "Mandante (sap-client)", placeholder: "100" },
+      { key: "services", type: "list", required: false, label: "Servicios", placeholder: "API_SALES_ORDER_SRV, API_BUSINESS_PARTNER", hint: "Separados por coma. Sus entity sets forman el esquema de la conexión y la prueba usa el primero." },
+      { key: "pageSize", type: "integer", required: false, default: 1000, min: 1, max: 5000, section: "paging", label: "Filas por solicitud", hint: "Cuántas filas pide Trama a SAP en cada solicitud. No la subas sobre el máximo que acepta el servicio." },
+    ],
+    credentials: ["BASIC", "OAUTH2_CLIENT_CREDENTIALS", "BEARER"],
+    credentialRequired: true,
+    operation: "ODATA",
+    preparationOnly: true,
+    keywords: "sap s4hana s/4hana ecc erp odata gateway",
+  },
+  {
+    id: "SALESFORCE",
+    label: "Salesforce",
+    available: true,
+    blurb: "CRM: cuentas, oportunidades y casos con SOQL",
+    fields: [
+      { key: "target", type: "url", required: true, label: "URL de la instancia", placeholder: "https://miempresa.my.salesforce.com" },
+      { key: "apiVersion", type: "text", required: false, default: "62.0", label: "Versión de la API" },
+    ],
+    credentials: ["OAUTH2_CLIENT_CREDENTIALS", "BEARER"],
+    credentialRequired: true,
+    operation: "SOQL",
+    minRefreshSeconds: 60,
+    keywords: "crm sfdc soql ventas oportunidades",
+  },
+  {
+    id: "ODOO",
+    label: "Odoo",
+    available: true,
+    blurb: "ERP: ventas, inventario y contabilidad",
+    fields: [
+      { key: "target", type: "url", required: true, label: "URL de Odoo", placeholder: "https://miempresa.odoo.com" },
+      { key: "database", type: "text", required: true, label: "Base de datos", placeholder: "miempresa" },
+      { key: "api", type: "choice", required: false, default: "json2", choices: ["json2", "jsonrpc"], label: "API", hint: "json2 es la API de Odoo 19 en adelante. Para Odoo 14 a 18 elige jsonrpc." },
+    ],
+    credentials: LOGIN,
+    credentialRequired: true,
+    operation: "ODOO",
+    minRefreshSeconds: 60,
+    keywords: "erp ventas inventario contabilidad openerp",
   },
   {
     id: "MAPBOX",

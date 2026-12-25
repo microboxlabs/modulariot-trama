@@ -1,0 +1,138 @@
+{
+ "objects": {
+  "User": {
+   "label": "Usuario",
+   "labelPlural": "Usuarios",
+   "fields": {
+    "Id": {
+     "type": "id"
+    },
+    "Name": {
+     "type": "string",
+     "length": 121
+    },
+    "Email": {
+     "type": "email"
+    },
+    "IsActive": {
+     "type": "boolean"
+    },
+    "Title": {
+     "type": "string",
+     "length": 80
+    }
+   }
+  },
+  "Account": {
+   "label": "Cuenta",
+   "labelPlural": "Cuentas",
+   "fields": {
+    "Id": {
+     "type": "id"
+    },
+    "Name": {
+     "type": "string"
+    },
+    "Industry": {
+     "type": "picklist",
+     "picklistValues": [
+      "Manufacturing",
+      "Retail",
+      "Technology",
+      "Banking"
+     ]
+    },
+    "AnnualRevenue": {
+     "type": "currency",
+     "precision": 18,
+     "scale": 0
+    },
+    "NumberOfEmployees": {
+     "type": "int",
+     "digits": 8
+    },
+    "OwnerId": {
+     "type": "reference",
+     "referenceTo": "User",
+     "relationshipName": "Owner"
+    },
+    "Website": {
+     "type": "url"
+    },
+    "Phone": {
+     "type": "phone"
+    },
+    "Description": {
+     "type": "textarea"
+    },
+    "CreatedDate": {
+     "type": "datetime"
+    }
+   }
+  },
+  "Opportunity": {
+   "label": "Oportunidad",
+   "labelPlural": "Oportunidades",
+   "fields": {
+    "Id": {
+     "type": "id"
+    },
+    "Name": {
+     "type": "string",
+     "length": 120
+    },
+    "AccountId": {
+     "type": "reference",
+     "referenceTo": "Account",
+     "relationshipName": "Account"
+    },
+    "OwnerId": {
+     "type": "reference",
+     "referenceTo": "User",
+     "relationshipName": "Owner"
+    },
+    "StageName": {
+     "type": "picklist",
+     "picklistValues": [
+      {
+       "value": "Prospecting",
+       "label": "Prospección"
+      },
+      {
+       "value": "Negotiation",
+       "label": "Negociación"
+      },
+      {
+       "value": "Closed Won",
+       "label": "Cerrada ganada"
+      },
+      {
+       "value": "Closed Lost",
+       "label": "Cerrada perdida"
+      }
+     ]
+    },
+    "Amount": {
+     "type": "currency"
+    },
+    "Probability": {
+     "type": "percent",
+     "precision": 3,
+     "scale": 0
+    },
+    "CloseDate": {
+     "type": "date"
+    },
+    "IsWon": {
+     "type": "boolean"
+    },
+    "IsClosed": {
+     "type": "boolean"
+    },
+    "CreatedDate": {
+     "type": "datetime"
+    }
+   }
+  }
+ }
+}

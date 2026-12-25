@@ -208,6 +208,17 @@ pub(crate) fn published(layout: &Layout) -> Vec<Manifest> {
     out
 }
 
+/// Published tables whose board still has its file in `pizarras/`. A deleted board's
+/// names are free to publish again; a project without `pizarras/` keeps them all.
+pub(crate) fn claimed(layout: &Layout) -> Vec<Manifest> {
+    let boards = layout.boards();
+    let mut tables = published(layout);
+    if boards.is_dir() {
+        tables.retain(|m| boards.join(format!("{}.trama", m.board)).is_file());
+    }
+    tables
+}
+
 /// The state from the files on disk: stored results whose fingerprint still matches are
 /// `done` (or `error`), everything else `stale`, sources with nothing `waiting_file`, Python
 /// steps whose program the person has not approved `needs_review`.

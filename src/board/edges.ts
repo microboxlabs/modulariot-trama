@@ -17,22 +17,32 @@ function handleLength(p0: Point, p1: Point) {
   return Math.min(160, Math.max(24, Math.hypot(p1.x - p0.x, p1.y - p0.y) * 0.4));
 }
 
+/** How far `q` lies in front of side `s` of a rectangle, measured from that side's midpoint `p`. */
+const ahead = (s: Side, p: Point, q: Point) => dot(NORMAL[s], { x: q.x - p.x, y: q.y - p.y });
+const MIN_AHEAD = 12;
+
+function pairScore(a: Rect, b: Rect, from: Side, to: Side): number {
+  const ca = center(a);
+  const cb = center(b);
+  const p0 = sidePoint(a, from);
+  const p1 = sidePoint(b, to);
+  const d = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+  const facesB = dot(NORMAL[from], { x: cb.x - ca.x, y: cb.y - ca.y }) > 0;
+  const facesA = dot(NORMAL[to], { x: ca.x - cb.x, y: ca.y - cb.y }) > 0;
+  const clear = ahead(from, p0, p1) >= MIN_AHEAD && ahead(to, p1, p0) >= MIN_AHEAD;
+  return d + (facesB ? 0 : 1e6) + (facesA ? 0 : 1e6) + (clear ? 0 : 1e3);
+}
+
 /**
  * Picks the pair of side midpoints that are closest, preferring sides that face
- * each other, and bends the curve out along both side normals.
+ * each other and ends that lie in front of the other end's side, and bends the
+ * curve out along both side normals, no further than the other end.
  */
 export function route(a: Rect, b: Rect): Route {
   let best: { from: Side; to: Side; score: number } | null = null;
-  const ca = center(a);
-  const cb = center(b);
   for (const from of SIDES) {
-    const p0 = sidePoint(a, from);
     for (const to of SIDES) {
-      const p1 = sidePoint(b, to);
-      const d = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-      const facesB = dot(NORMAL[from], { x: cb.x - ca.x, y: cb.y - ca.y }) > 0;
-      const facesA = dot(NORMAL[to], { x: ca.x - cb.x, y: ca.y - cb.y }) > 0;
-      const score = d + (facesB ? 0 : 1e6) + (facesA ? 0 : 1e6);
+      const score = pairScore(a, b, from, to);
       if (!best || score < best.score) best = { from, to, score };
     }
   }
@@ -40,10 +50,12 @@ export function route(a: Rect, b: Rect): Route {
   const p0 = sidePoint(a, from);
   const p1 = sidePoint(b, to);
   const k = handleLength(p0, p1);
+  const k0 = Math.min(k, Math.max(24, ahead(from, p0, p1)));
+  const k1 = Math.min(k, Math.max(24, ahead(to, p1, p0)));
   return {
     p0,
-    c0: { x: p0.x + NORMAL[from].x * k, y: p0.y + NORMAL[from].y * k },
-    c1: { x: p1.x + NORMAL[to].x * k, y: p1.y + NORMAL[to].y * k },
+    c0: { x: p0.x + NORMAL[from].x * k0, y: p0.y + NORMAL[from].y * k0 },
+    c1: { x: p1.x + NORMAL[to].x * k1, y: p1.y + NORMAL[to].y * k1 },
     p1,
     from,
     to,

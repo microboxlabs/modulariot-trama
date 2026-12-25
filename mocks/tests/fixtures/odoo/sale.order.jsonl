@@ -1,0 +1,5 @@
+{"id": 1, "name": "S00001", "partner_id": 1, "date_order": "2026-12-01 10:00:00", "validity_date": "2026-12-31", "state": "sale", "amount_total": 1190000, "currency_id": 45, "user_id": 6, "note": null, "lot_id": null}
+{"id": 2, "name": "S00002", "partner_id": 3, "date_order": "2026-12-15 23:30:00", "validity_date": null, "state": "draft", "amount_total": 500000.5, "currency_id": 45, "user_id": 2, "note": "Entrega en faena", "lot_id": null}
+{"id": 3, "name": "S00003", "partner_id": 3, "date_order": "2026-12-16 00:00:00", "validity_date": "2027-01-15", "state": "cancel", "amount_total": null, "currency_id": 45, "user_id": null, "note": null, "lot_id": null}
+{"id": 4, "name": "S00004", "partner_id": 2, "date_order": "2026-11-30 08:15:00", "validity_date": "2026-12-10", "state": "sale", "amount_total": 250000, "currency_id": 45, "user_id": 6, "note": "", "lot_id": null}
+{"id": 5, "name": "S00005", "partner_id": 4, "date_order": "2026-10-02 09:00:00", "validity_date": null, "state": "sent", "amount_total": 75000, "currency_id": 45, "user_id": 7, "note": null, "lot_id": null}

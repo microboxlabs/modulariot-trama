@@ -1,0 +1,5 @@
+{"SalesOrder": "0000004711", "SalesOrderItem": "10", "Material": "TR-1000", "RequestedQuantity": 10, "RequestedQuantityUnit": "EA", "NetAmount": 1000000, "TransactionCurrency": "CLP"}
+{"SalesOrder": "0000004711", "SalesOrderItem": "20", "Material": "TR-2000", "RequestedQuantity": 2.5, "RequestedQuantityUnit": "KG", "NetAmount": 250000, "TransactionCurrency": "CLP"}
+{"SalesOrder": "0000004712", "SalesOrderItem": "10", "Material": "TR-1000", "RequestedQuantity": 8, "RequestedQuantityUnit": "EA", "NetAmount": 830500.5, "TransactionCurrency": "CLP"}
+{"SalesOrder": "0000004713", "SalesOrderItem": "10", "Material": "TR-3000", "RequestedQuantity": 1, "RequestedQuantityUnit": "EA", "NetAmount": 1999.99, "TransactionCurrency": "USD"}
+{"SalesOrder": "0000004714", "SalesOrderItem": "10", "Material": "TR-2000", "RequestedQuantity": 100, "RequestedQuantityUnit": "KG", "NetAmount": 45000, "TransactionCurrency": "USD"}

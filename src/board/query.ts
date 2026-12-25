@@ -9,6 +9,7 @@ import {
   OPEN,
   PILL,
   queryText,
+  takesStatement,
   VIEW_GAP,
   type BoardDoc,
   type BoardNode,
@@ -38,7 +39,7 @@ export function valuesOf(q: Pick<BoardQuery, "parameters">): Record<string, Para
 export function queryBody(q: Pick<BoardQuery, "kind" | "statement" | "path" | "rows" | "paging" | "parameters" | "title">) {
   return {
     kind: q.kind,
-    ...(q.kind === "SQL" ? { statement: q.statement ?? "" } : { path: q.path ?? "", ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) }),
+    ...(takesStatement(q.kind) ? { statement: q.statement ?? "" } : { path: q.path ?? "", ...(q.rows ? { rows: q.rows } : {}), ...(q.paging ? { paging: q.paging } : {}) }),
     parameters: q.parameters.map((p) => ({ name: p.name, type: p.type, ...(p.required ? { required: true } : {}) })),
     ...(q.title?.trim() ? { title: q.title.trim() } : {}),
   };
@@ -311,7 +312,7 @@ export function setExpanded(n: BoardNode, open: boolean) {
 }
 
 export function emptyQuery(connectionId: string, kind: QueryKind): BoardQuery {
-  return { connectionId, kind, ...(kind === "SQL" ? { statement: "" } : { path: "" }), parameters: [], refresh: { everySeconds: DEFAULT_REFRESH_S } };
+  return { connectionId, kind, ...(takesStatement(kind) ? { statement: "" } : { path: "" }), parameters: [], refresh: { everySeconds: DEFAULT_REFRESH_S } };
 }
 
 export function queryNode(queryId: string, x: number, y: number, z: number, expanded: boolean): QueryNode {
@@ -363,7 +364,7 @@ export interface StoredOperation {
 export function fromOperation(op: StoredOperation, values: Record<string, ParameterValue> = {}): Pick<BoardQuery, "kind" | "statement" | "path" | "parameters" | "title"> {
   return {
     kind: op.kind,
-    ...(op.kind === "SQL" ? { statement: op.statement ?? "" } : { path: op.path ?? "" }),
+    ...(takesStatement(op.kind) ? { statement: op.statement ?? "" } : { path: op.path ?? "" }),
     parameters: op.parameters.map((p) => {
       const value = p.const ?? values[p.name];
       return { name: p.name, type: p.type, ...(p.required || p.const !== undefined ? { required: true } : {}), ...(value === undefined ? {} : { value }) };
@@ -374,7 +375,7 @@ export function fromOperation(op: StoredOperation, values: Record<string, Parame
 
 function withKind(q: BoardQuery, kind: QueryKind): BoardQuery {
   const { statement: _s, path: _p, ...rest } = q;
-  return { ...rest, kind, ...(kind === "SQL" ? { statement: "" } : { path: "" }) };
+  return { ...rest, kind, ...(takesStatement(kind) ? { statement: "" } : { path: "" }) };
 }
 
 export interface Catalog {

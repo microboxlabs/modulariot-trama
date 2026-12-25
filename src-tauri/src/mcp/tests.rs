@@ -63,7 +63,9 @@ async fn lists_the_board_tools_and_the_reference_resource() {
             "prep_status",
             "prep_rows",
             "prep_profile",
-            "prep_tables"
+            "prep_tables",
+            "recipe_list",
+            "recipe_install"
         ]
     );
     let delete = tools.iter().find(|tool| tool.name == "board_delete").unwrap();
@@ -114,7 +116,10 @@ async fn answers_the_discovery_guide_without_the_app() {
     let error = &unknown.structured_content.unwrap()["error"];
     assert_eq!(error["code"], "invalid_arguments");
     assert!(error["message"].as_str().unwrap().contains("material-flow"));
-    assert_eq!(error["methods"], json!(["material-flow", "financial-flow", "data-preparation"]));
+    assert_eq!(error["methods"], json!(["material-flow", "financial-flow", "data-preparation", "recipes"]));
+
+    let recipes = guide(&client, json!({ "method": "recipes" })).await;
+    assert!(text_of(&recipes).starts_with("# Method: recipes"));
 
     let financial = guide(&client, json!({ "method": "financial-flow" })).await;
     assert!(text_of(&financial).starts_with("# Method: financial flow"));
@@ -335,4 +340,26 @@ async fn prep_tools_go_to_the_window_with_strict_schemas() {
     assert_eq!(r.structured_content, Some(json!({ "runId": "r1" })));
     let call = seen.lock().unwrap().clone().unwrap();
     assert_eq!((call.tool.as_str(), call.args.clone()), ("prep_run", json!({ "boardId": "b_1", "nodes": ["n_2"] })));
+}
+
+#[tokio::test]
+async fn recipe_tools_go_to_the_window() {
+    let seen = Arc::new(Mutex::new(None));
+    let s = seen.clone();
+    let client = connect(move |call| {
+        *s.lock().unwrap() = Some(call);
+        json!({ "ok": { "installed": { "recipeId": "cobranza-demo" }, "runId": "r1" } })
+    })
+    .await;
+    let tools = client.list_all_tools().await.unwrap();
+    for (name, read_only) in [("recipe_list", true), ("recipe_install", false)] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        assert_eq!(serde_json::to_value(&tool.input_schema).unwrap()["additionalProperties"], json!(false), "{name}");
+        assert_eq!(tool.annotations.as_ref().unwrap().read_only_hint, Some(read_only), "{name}");
+    }
+    let install = json!({ "recipeId": "cobranza-demo", "connections": { "erp": "c1" }, "parameters": { "desde": "2026-03-01" } });
+    let r = client.call_tool(CallToolRequestParams::new("recipe_install").with_arguments(args(install.clone()))).await.unwrap();
+    assert_eq!(r.structured_content.unwrap()["runId"], "r1");
+    let call = seen.lock().unwrap().clone().unwrap();
+    assert_eq!((call.tool.as_str(), call.args.clone()), ("recipe_install", install));
 }
