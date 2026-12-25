@@ -12,6 +12,8 @@ export const EMAIL_CONNECTION = "email";
 const PENDING = "trama-viewer:pending";
 const SIGNED_OUT = "trama-viewer:signed-out";
 const SILENT_AT = "trama-viewer:silent-at";
+const NOTICE = "trama-viewer:notice";
+export const SIGN_IN_NOT_DONE = "No se completó el inicio de sesión. Intenta de nuevo o elige otra opción.";
 const MARGIN_MS = 5000;
 /** Answers of a `prompt=none` request that mean the person has to sign in themselves. */
 const NEEDS_INTERACTION = new Set(["login_required", "interaction_required", "consent_required", "account_selection_required"]);
@@ -72,6 +74,13 @@ export function silentAllowed(now = Date.now()): boolean {
   return Number.isNaN(elapsed) || elapsed >= 60_000;
 }
 
+/** The notice of a sign-in that came back without a session, once. */
+export function takeNotice(): string | null {
+  const notice = read(NOTICE);
+  write(NOTICE, null);
+  return notice;
+}
+
 /** The share to go back to after signing out. */
 export const signedOutReturn = (): string | null => {
   const back = read(SIGNED_OUT);
@@ -125,7 +134,8 @@ export async function idTokenSession(as: oauth.AuthorizationServer, client: oaut
 }
 
 /** Finishes the redirect back from the issuer and returns the path to go back to. A silent try the
- * person must answer themselves ends without a session. */
+ * person must answer themselves ends without a session; so does an interactive try the person cancels
+ * or the provider refuses, which leaves a notice for the sign-in buttons. */
 export async function completeLogin(login: LoginConfig): Promise<string> {
   const raw = read(PENDING);
   write(PENDING, null);
@@ -139,8 +149,12 @@ export async function completeLogin(login: LoginConfig): Promise<string> {
   try {
     params = oauth.validateAuthResponse(as, client, new URL(location.href), pending.state);
   } catch (e) {
-    if (pending.silent && e instanceof oauth.AuthorizationResponseError && NEEDS_INTERACTION.has(e.error)) return returnTo;
-    throw e;
+    if (!(e instanceof oauth.AuthorizationResponseError)) throw e;
+    if (pending.silent && NEEDS_INTERACTION.has(e.error)) return returnTo;
+    if (pending.silent) throw e;
+    write(SILENT_AT, String(Date.now()));
+    write(NOTICE, SIGN_IN_NOT_DONE);
+    return returnTo;
   }
   const response = await oauth.authorizationCodeGrantRequest(as, client, oauth.None(), params, location.origin + CALLBACK_PATH, pending.verifier);
   const s = await idTokenSession(as, client, response, pending.nonce);
