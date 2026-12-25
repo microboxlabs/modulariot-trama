@@ -2,8 +2,6 @@
 # trama-island agent with the DuckDB CLI 2.0.1. Build from the repo root:
 #   docker build -f src-tauri/crates/trama-island/Dockerfile -t trama-island .
 
-ARG TARGETARCH
-
 FROM rust:1.100.0-slim-trixie AS build
 WORKDIR /src
 COPY src-tauri ./src-tauri
@@ -15,20 +13,14 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
     cargo build --manifest-path src-tauri/Cargo.toml --release --locked -p trama-island \
     && install -D src-tauri/target/release/trama-island /out/trama-island
 
-FROM scratch AS duckdb-amd64
-ADD --checksum=sha256:b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca \
-    https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz /duckdb.tar.gz
-
-FROM scratch AS duckdb-arm64
-ADD --checksum=sha256:84e37891fcc45c887e30220f51a4914995cd8174139e87f8efd311ac83c956a7 \
-    https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-arm64.tar.gz /duckdb.tar.gz
-
-FROM duckdb-${TARGETARCH} AS duckdb-archive
-
 FROM debian:trixie-slim AS duckdb
-COPY --from=duckdb-archive /duckdb.tar.gz /tmp/duckdb.tar.gz
+ARG TARGETARCH
+ADD --checksum=sha256:b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca \
+    https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz /tmp/duckdb-amd64.tar.gz
+ADD --checksum=sha256:84e37891fcc45c887e30220f51a4914995cd8174139e87f8efd311ac83c956a7 \
+    https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-arm64.tar.gz /tmp/duckdb-arm64.tar.gz
 RUN mkdir /tmp/duckdb \
-    && tar -xzf /tmp/duckdb.tar.gz -C /tmp/duckdb \
+    && tar -xzf "/tmp/duckdb-${TARGETARCH}.tar.gz" -C /tmp/duckdb \
     && install -D -m 0755 /tmp/duckdb/duckdb /out/duckdb
 
 FROM debian:trixie-slim
