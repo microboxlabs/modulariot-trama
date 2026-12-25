@@ -67,7 +67,7 @@ export function recipeOf(state: RecipesState): CatalogRecipe | null {
   return state.catalog?.find((r) => r.id === id) ?? null;
 }
 
-const inputOf = (p: RecipeParameter): string | boolean => {
+export const inputOf = (p: RecipeParameter): string | boolean => {
   if (p.type === "boolean") return p.default === true;
   return p.default === null ? "" : String(p.default);
 };
@@ -93,7 +93,7 @@ export function initialForm(recipe: CatalogRecipe, list: ConnectionChoice[]): Fo
   };
 }
 
-function parameterValue(p: RecipeParameter, raw: string | boolean | undefined): ParameterValue | { problem: string } {
+export function parameterValue(p: RecipeParameter, raw: string | boolean | undefined): ParameterValue | { problem: string } {
   if (p.type === "boolean") return raw === true;
   const text = typeof raw === "string" ? raw.trim() : "";
   if (p.type === "text") return text;

@@ -25,7 +25,7 @@ export interface IslandHealth extends ComponentHealth {
   components: Record<string, ComponentHealth>;
 }
 
-/** A connection sealed for the island; `name` is the desktop connection id. */
+/** A connection sealed for the island; `name` is its id on the computer that sealed it. */
 export interface SealedConnection {
   name: string;
   type: string;
@@ -42,7 +42,7 @@ export interface BoardServer {
 export interface EffectiveConnection {
   name: string;
   type: string;
-  /** `install`: written in the island's install file; it never leaves the island. */
+  /** `install`: from the island's own configuration file. */
   source: "plan" | "install";
   host: string | null;
   usable: boolean;
@@ -110,7 +110,7 @@ export interface Enrollment {
 
 export type ParameterValue = string | number | boolean;
 
-/** `null`: the recipe runs only on request. */
+/** `null`: the recipe runs when someone asks for a run. */
 export type Schedule = { every: string } | { at: string[]; timeZone: string } | null;
 
 export interface PlanRecipe {

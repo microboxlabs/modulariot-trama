@@ -33,6 +33,7 @@ import { platformClient } from "../platform/client";
 import { collectUsage } from "../platform/collect";
 import { lastPlan, planInForce, refreshFloor } from "../platform/limits";
 import { useShareSync } from "./sharing/useShareSync";
+import { islandsApi } from "../platform/islands";
 import { createOrganization, listOrganizations } from "../platform/organization";
 import { planApi, planName, readPlan, type Plan } from "../platform/plan";
 import { platformOf, reportUsage, usageCounters } from "../platform/usage";
@@ -540,6 +541,7 @@ function Workspace({
     return () => window.clearTimeout(timer);
   }, [validUntil, refreshPlan]);
   const plans = useMemo(() => (platform && activeOrganization ? planApi(platform, activeOrganization) : null), [platform, activeOrganization]);
+  const islands = useMemo(() => (platform && activeOrganization ? islandsApi(platform, activeOrganization) : null), [platform, activeOrganization]);
   const choosingPlan = gateOf(auth.state.status, auth.configured, true, true, !!plans && planMissing(planState)) === "choosePlan" || pickerSwitching;
   const planPickerOpen = !!plans && choosingPlan;
   planGate.current = { open: planPickerOpen, required: planPickerOpen };
@@ -1701,7 +1703,13 @@ function Workspace({
             setOnboarding("open");
           }}
           plan={platform && account ? planScreen : undefined}
-          runners={sharing.api && sharingState.status === "ready" ? { api: sharing.api, server: sharing.api.base } : undefined}
+          islands={platform && islands && activeOrganization ? {
+            api: islands,
+            organization: activeOrganization,
+            platform: platform.base,
+            boards: sharing.api && sharingState.status === "ready" ? { api: sharing.api, server: sharing.api.base } : null,
+            catalog: recipes.catalog,
+          } : undefined}
           initial={settings} connection={connectionTarget} onClose={() => {
             setSettings(null);
             setConnectionTarget(null);

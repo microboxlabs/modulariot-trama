@@ -1,0 +1,54 @@
+.islands { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.island-crumbs { display: flex; align-items: center; min-width: 0; white-space: nowrap; overflow: hidden; }
+.islands-add { align-self: flex-start; margin-bottom: 6px; }
+
+.island-row { width: 100%; text-align: left; color: inherit; align-items: center; }
+.island-row:hover { background: var(--hover); }
+.island-mark { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--hover); color: var(--muted); }
+.island-mark.on { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--okText); }
+.island-go { display: inline-grid; place-items: center; color: var(--faint); transform: rotate(90deg); }
+
+.island-panel { display: flex; flex-direction: column; gap: 10px; margin-bottom: 6px; padding: 14px 16px; border-radius: 12px; box-shadow: 0 0 0 1px var(--lineStrong); }
+.island-panel h3, .island-panel h4 { margin: 4px 0 0; font-size: 13px; font-weight: 650; }
+.island-panel h3:first-child, .island-panel h4:first-child { margin-top: 0; }
+.island-panel p { margin: 0; line-height: 1.45; }
+.island-label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.island-label .dialog-input { margin: 0; font-weight: 400; color: var(--ink); }
+.island-placements { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.island-placements legend { margin-bottom: 6px; padding: 0; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.island-choice { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.island-choice > span { display: flex; flex-direction: column; gap: 2px; }
+.island-choice input { margin-top: 2px; accent-color: var(--brandInk); }
+.island-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.island-copy { display: flex; align-items: flex-start; gap: 8px; }
+.island-command, .island-token {
+  flex: 1; min-width: 0; margin: 0; padding: 8px 10px; border-radius: 8px;
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere;
+  user-select: all; -webkit-user-select: all;
+}
+.island-command { white-space: pre-wrap; }
+
+.island-page { display: flex; flex-direction: column; gap: 22px; }
+.island-part { display: flex; flex-direction: column; gap: 10px; }
+.island-part h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.island-status { margin: 0; font-size: 13.5px; font-weight: 600; }
+.island-part .reset-confirm { margin-top: 0; }
+.island-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
+.island-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; }
+.island-item + .island-item { box-shadow: inset 0 1px 0 var(--line); }
+.island-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.island-item-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.island-item-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.island-warn { font-size: 12.5px; font-weight: 600; color: var(--danger); }
+.island-blank { display: inline-block; width: 18px; height: 18px; flex: none; }
+.island-dot { margin-top: 5px; }
+.island-dot.failed { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--danger); }
+.island-add { display: flex; align-items: center; gap: 8px; }
+.island-add .dialog-input { flex: 1; min-width: 0; margin: 0; }
+.island-entry { display: flex; flex-direction: column; gap: 16px; }
+.island-modes { align-self: flex-start; flex-wrap: wrap; }
+.island-every { display: flex; align-items: center; gap: 8px; }
+.island-every .dialog-input { width: auto; margin: 0; }
+.island-every input.dialog-input { width: 72px; }
+.island-serve { margin-top: 4px; font-weight: 400; }
