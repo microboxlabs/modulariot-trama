@@ -382,7 +382,7 @@ function EntryFields({ island, local, recipe, entry, busy, onSave, onCancel }: R
                   id={`${id}-f-${s.role}`}
                   className="dialog-input"
                   value={form.files[s.role] ?? ""}
-                  placeholder="/datos/entrada/archivo.xlsx"
+                  placeholder="/data/archivo.xlsx"
                   spellCheck={false}
                   aria-invalid={problem ? true : undefined}
                   onChange={(e) => set("files", { ...form.files, [s.role]: e.target.value })}

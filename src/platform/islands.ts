@@ -454,6 +454,6 @@ const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace
 
 /** The command that installs a CUSTOMER_NETWORK island with Docker. */
 export function dockerCommand(platform: string, token: string): string {
-  return String.raw`docker run -d --name trama-isla --restart unless-stopped -v trama-isla:/datos \
+  return String.raw`docker run -d --name trama-island --restart unless-stopped -v trama-island:/data \
   -e TRAMA_PLATFORM_URL=${shellWord(platform)} -e TRAMA_ISLAND_ENROLLMENT=${shellWord(token)} ${ISLAND_IMAGE}`;
 }

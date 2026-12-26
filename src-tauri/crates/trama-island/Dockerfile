@@ -29,10 +29,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 65532 nonroot \
     && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /nonexistent nonroot \
-    && install -d -o 65532 -g 65532 /datos
+    && install -d -o 65532 -g 65532 /data
 COPY --from=duckdb /out/duckdb /usr/local/bin/duckdb
 COPY --from=build /out/trama-island /usr/local/bin/trama-island
 RUN duckdb -version | grep -qE '^v2\.0\.1( |$)'
 USER 65532:65532
-VOLUME ["/datos"]
-ENTRYPOINT ["trama-island", "agent", "--data", "/datos"]
+VOLUME ["/data"]
+# An island installed before 0.2.4 mounted its volume at /datos and keeps using it.
+ENTRYPOINT ["trama-island", "agent", "--data", "/data", "--previous-data", "/datos"]
