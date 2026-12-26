@@ -292,6 +292,7 @@ pub async fn info(State(app): S) -> Json<Value> {
         "devAuth": app.dev.is_some(),
         "identity": app.tenancy.kind(),
         "teamUrl": c.platform_team_url.as_deref().filter(|u| !u.trim().is_empty()),
+        "platformApiUrl": c.public_platform(),
         "login": login,
         "allowNetworks": c.allow_networks.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "generalAccess": crate::db::ACCESS,

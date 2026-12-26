@@ -6,6 +6,7 @@ import { codeOf, UNVERIFIED_CODES } from "./organization";
 export const PLACEMENTS = ["CUSTOMER_NETWORK", "MICROBOXLABS_CLOUD"] as const;
 export type Placement = (typeof PLACEMENTS)[number];
 export type IslandStatus = "PENDING" | "ENROLLED";
+export type Transport = "websocket" | "http";
 export type ApplyStatus = "APPLIED" | "APPLYING" | "FAILED";
 
 export interface IslandPlanState {
@@ -87,6 +88,8 @@ export interface Island {
   placement: Placement;
   status: IslandStatus;
   online: boolean;
+  /** How the island reached the platform last; null before it connects. */
+  transport: Transport | null;
   lastSeenAt: string | null;
   enrolledAt: string | null;
   createdAt: string | null;
@@ -284,6 +287,7 @@ export function parseIsland(raw: unknown): Island | null {
     placement,
     status: r.status === "ENROLLED" ? "ENROLLED" : "PENDING",
     online: r.online === true,
+    transport: r.transport === "websocket" || r.transport === "http" ? r.transport : null,
     lastSeenAt: text(r.lastSeenAt),
     enrolledAt: text(r.enrolledAt),
     createdAt: text(r.createdAt),

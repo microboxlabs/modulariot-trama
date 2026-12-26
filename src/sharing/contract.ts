@@ -154,6 +154,8 @@ export interface Info {
   identity: "claims" | "platform";
   /** The platform page where members are invited, when configured. */
   teamUrl: string | null;
+  /** The platform API as the browser reaches it; the islands console needs it. */
+  platformApiUrl: string | null;
   login: LoginConfig | null;
   /** CIDR ranges uploaded connections may reach although private. */
   allowNetworks: string[];
