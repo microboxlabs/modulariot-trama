@@ -412,7 +412,7 @@ async fn the_viewer_shell_answers_only_its_own_paths() {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let get = |path: &str| http.get(format!("http://{}{path}", running.addr)).send();
 
-    let shell = ["/", "/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out", "/islas"];
+    let shell = ["/", "/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out", "/islands"];
     for path in shell {
         let res = get(path).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK, "{path}");

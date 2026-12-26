@@ -68,7 +68,7 @@ function SilentSignIn({ run }: Readonly<{ run: () => void }>) {
   return <p className="shared-muted" aria-busy="true">Abriendo tu sesión…</p>;
 }
 
-/** The web viewer of shared boards (`/<shareId>`, read-only, live) and the islands console (`/islas`). */
+/** The web viewer of shared boards (`/<shareId>`, read-only, live) and the islands console (`/islands`). */
 export function ViewerApp() {
   const api = useMemo(() => sharingApi(location.origin, () => viewerToken()), []);
   const [info, setInfo] = useState<Info | null>(null);

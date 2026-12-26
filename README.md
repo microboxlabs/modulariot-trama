@@ -66,7 +66,7 @@ The second command returns a token for `Authorization: Bearer`. A new key makes 
 | `TRAMA_PLATFORM_CACHE_ENTRIES` | `10000` | Memberships kept at most. Member and team lists: one sixteenth, at least 16. |
 | `TRAMA_PLATFORM_TIMEOUT_SECONDS` | `5` | Timeout of each platform request. |
 | `TRAMA_PLATFORM_TEAM_URL` | none | Platform page where members are invited. The share dialog links to it when an invitee is not a member. |
-| `TRAMA_PUBLIC_PLATFORM_URL` | none | The platform API as browsers reach it, for example `https://api.modulariot.com`. The islands console at `/islas` calls it with the viewer's sign-in; without it the console is off. |
+| `TRAMA_PUBLIC_PLATFORM_URL` | none | The platform API as browsers reach it, for example `https://api.modulariot.com`. The islands console at `/islands` calls it with the viewer's sign-in; without it the console is off. |
 | `TRAMA_MAPBOX_PUBLIC_TOKEN` | none | Public Mapbox token (`pk.`) for viewers of boards with maps. `sk.` tokens stop the server at start. Without it maps show no tiles. |
 | `TRAMA_OIDC_LEEWAY_SECONDS` | `60` | Clock skew. |
 | `TRAMA_DEV_AUTH` | `false` | Same as `--dev-auth`. Loopback only. |

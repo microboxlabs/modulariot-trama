@@ -62,7 +62,7 @@ function write(key: string, value: string | null) {
 }
 
 /** A board (`/<shareId>`) or the islands console; anything else goes home. */
-const safePath = (p: unknown) => (typeof p === "string" && /^\/(?:[0-9A-Za-z]{22}|islas)$/.test(p) ? p : "/");
+const safePath = (p: unknown) => (typeof p === "string" && /^\/(?:[0-9A-Za-z]{22}|islands)$/.test(p) ? p : "/");
 
 /** Whether a sign-in may run without the person: not after signing out, nor within a minute of the last try. */
 export function silentAllowed(now = Date.now()): boolean {

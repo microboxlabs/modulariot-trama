@@ -32,13 +32,13 @@ const returnFrom = (query: string, silent: boolean) => {
 
 describe("return from the issuer", () => {
   it("goes back to the islands console when the sign-in started there", async () => {
-    sessionStorage.setItem("trama-viewer:pending", JSON.stringify({ verifier: "v", state: "ST", nonce: "NO", returnTo: "/islas", silent: true }));
+    sessionStorage.setItem("trama-viewer:pending", JSON.stringify({ verifier: "v", state: "ST", nonce: "NO", returnTo: "/islands", silent: true }));
     history.replaceState(null, "", "/auth/callback?error=login_required&state=ST");
-    await expect(completeLogin(login)).resolves.toBe("/islas");
+    await expect(completeLogin(login)).resolves.toBe("/islands");
   });
 
   it("does not follow any other path", async () => {
-    sessionStorage.setItem("trama-viewer:pending", JSON.stringify({ verifier: "v", state: "ST", nonce: "NO", returnTo: "https://otro.example.com/islas", silent: true }));
+    sessionStorage.setItem("trama-viewer:pending", JSON.stringify({ verifier: "v", state: "ST", nonce: "NO", returnTo: "https://otro.example.com/islands", silent: true }));
     history.replaceState(null, "", "/auth/callback?error=login_required&state=ST");
     await expect(completeLogin(login)).resolves.toBe("/");
   });
@@ -72,9 +72,9 @@ describe("after signing out", () => {
   });
 
   it("goes back to the islands console after signing out there", () => {
-    sessionStorage.setItem("trama-viewer:signed-out", "/islas");
+    sessionStorage.setItem("trama-viewer:signed-out", "/islands");
     history.replaceState(null, "", "/auth/signed-out");
-    expect(landingPath(location.pathname)).toBe("/islas");
+    expect(landingPath(location.pathname)).toBe("/islands");
   });
 
   it("stays on the signed-out page without a board to go back to", () => {

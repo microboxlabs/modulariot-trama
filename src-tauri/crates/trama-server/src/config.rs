@@ -101,7 +101,7 @@ pub struct Config {
     #[arg(long, env = "TRAMA_PLATFORM_TEAM_URL")]
     pub platform_team_url: Option<String>,
 
-    /// The platform API as browsers reach it, for the islands console (`/islas`).
+    /// The platform API as browsers reach it, for the islands console (`/islands`).
     #[arg(long, env = "TRAMA_PUBLIC_PLATFORM_URL")]
     pub public_platform_url: Option<String>,
 

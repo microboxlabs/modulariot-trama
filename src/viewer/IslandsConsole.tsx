@@ -1,4 +1,4 @@
-// The islands console at /islas: an organisation's administrators add, watch, restart and remove its islands.
+// The islands console at /islands: an organisation's administrators add, watch, restart and remove its islands.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { platformClient } from "../platform/client";
 import { ADMINS_ONLY, IslandError, islandsApi, type Enrollment, type Island, type IslandsApi } from "../platform/islands";
@@ -13,8 +13,8 @@ import { viewerToken } from "./auth";
 import "../ui/islands/islands.css";
 import "./console.css";
 
-export const CONSOLE_PATH = "/islas";
-const ORG_KEY = "trama.islas.organizacion";
+export const CONSOLE_PATH = "/islands";
+const ORG_KEY = "trama.islands.organization";
 
 const remembered = () => {
   try {

@@ -14,7 +14,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 /// Client routes of the viewer (`src/viewer/auth.ts`) and the islands console.
-pub const ROUTES: [&str; 3] = ["/auth/callback", "/auth/signed-out", "/islas"];
+pub const ROUTES: [&str; 3] = ["/auth/callback", "/auth/signed-out", "/islands"];
 
 /// The site's card payment page. It loads Mercado Pago's SDK and card iframes and calls the platform API.
 const CHECKOUT_PAGE: &str = "payment.html";
