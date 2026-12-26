@@ -277,7 +277,7 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
               })}>
                 {busy === "remove" ? "Quitando…" : "Quitar isla"}
               </button>
-              <button type="button" className="secondary" disabled={busy !== null} onClick={() => setConfirming(false)}>
+              <button type="button" className="link" disabled={busy !== null} onClick={() => setConfirming(false)}>
                 Cancelar
               </button>
             </span>
