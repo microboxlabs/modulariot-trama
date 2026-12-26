@@ -126,9 +126,9 @@ describe("the islands console", () => {
     await mount(fetcher);
     await click(button("Reiniciar"));
     expect(calls.some((c) => c.method === "POST" && c.path === `${ISLANDS}/i1/restart`)).toBe(true);
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("Reinicio pedido: la isla lo recibe en su próxima consulta, dentro de 30 s.");
+    expect(host.querySelector("output")?.textContent).toBe("Reinicio pedido: la isla lo recibe en su próxima consulta, dentro de 30 s.");
     await click(button("Quitar"));
-    expect(host.querySelector("dialog")?.textContent).toContain("no se puede deshacer");
+    expect(host.querySelector('[role="alertdialog"]')?.textContent).toContain("no se puede deshacer");
     await click(button("Quitar isla"));
     expect(calls.some((c) => c.method === "DELETE" && c.path === `${ISLANDS}/i1`)).toBe(true);
     expect(host.querySelector(".island-item")).toBeNull();

@@ -86,8 +86,10 @@ export function IslandsConsole({ platform, onExpired, actions }: Readonly<Island
   }, [client]);
 
   const choose = (next: string) => {
-    remember(next);
-    setSlug(next);
+    const org = orgs?.find((o) => o.slug === next);
+    if (!org) return;
+    remember(org.slug);
+    setSlug(org.slug);
   };
 
   let body: ReactNode;
@@ -271,10 +273,10 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
             {line}
           </span>
         ))}
-        {restarting && <span className="ai-muted" role="status">{restartNotice(island)}</span>}
+        {restarting && <output className="ai-muted">{restartNotice(island)}</output>}
         {problem && <span className="island-warn" role="alert">{problem}</span>}
         {confirming && (
-          <dialog open className="reset-confirm" aria-label={`Quitar ${island.name}`}>
+          <span className="reset-confirm" role="alertdialog" aria-label={`Quitar ${island.name}`}>
             <span>La isla deja de recibir su plan y se desconecta. Esto no se puede deshacer.</span>
             <span className="confirm-actions">
               <button type="button" className="danger" disabled={busy !== null} onClick={() => void run("remove", async () => {
@@ -287,7 +289,7 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
                 Cancelar
               </button>
             </span>
-          </dialog>
+          </span>
         )}
       </span>
       {!confirming && (
