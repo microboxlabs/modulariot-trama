@@ -1,7 +1,9 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 const stub = fileURLToPath(new URL("./src/viewer/no-tauri.ts", import.meta.url));
 const TAURI = ["@tauri-apps/api/core", "@tauri-apps/api/event", "@tauri-apps/api/window", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-http", "@tauri-apps/plugin-opener", "@fabianlars/tauri-plugin-oauth"];
 
@@ -16,7 +18,7 @@ export default defineConfig(({ mode }) => {
     envPrefix: "TRAMA_VIEWER_PUBLIC_",
     resolve: { alias: TAURI.map((find) => ({ find, replacement: stub })) },
     define: {
-      __APP_VERSION__: JSON.stringify(""),
+      __APP_VERSION__: JSON.stringify(version),
       "import.meta.env.VITE_MAPBOX_TOKEN": JSON.stringify(""),
       "import.meta.env.TRAMA_PUBLIC_SHARING_URL": JSON.stringify(""),
       ...Object.fromEntries(["MIOT_BASE_URL", "MIOT_LOGIN_URL", "MIOT_OAUTH_TOKEN_URL", "MIOT_API_URL", "MIOT_OIDC_ISSUER", "MIOT_OIDC_CLIENT_ID", "MIOT_OIDC_CONNECTIONS", "MIOT_OIDC_PASSWORDLESS"].map((n) => [`import.meta.env.${n}`, JSON.stringify("")])),

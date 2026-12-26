@@ -37,6 +37,12 @@ export function pickOrganization(orgs: readonly Organization[], saved: string | 
   return orgs.find((o) => o.slug === saved)?.slug ?? orgs[0]?.slug ?? null;
 }
 
+const RESTART_NOTICE_MS = 45_000;
+
+/** Over HTTP the island hears the restart at its next poll, up to 30 s later. */
+export const restartNotice = (island: Island) =>
+  island.transport === "http" ? "Reinicio pedido: la isla lo recibe en su próxima consulta, dentro de 30 s." : "Reinicio pedido.";
+
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface IslandsConsoleProps {
@@ -92,7 +98,7 @@ export function IslandsConsole({ platform, onExpired, actions }: Readonly<Island
         <TramaMark size={22} />
         <h1>Islas</h1>
         {orgs && orgs.length > 1 && slug && (
-          <select aria-label="Organización" value={slug} onChange={(e) => choose(e.target.value)}>
+          <select className="dialog-input" aria-label="Organización" value={slug} onChange={(e) => choose(e.target.value)}>
             {orgs.map((o) => (
               <option key={o.slug} value={o.slug}>
                 {o.name}
@@ -206,7 +212,7 @@ function NewIsland({ api, onCreated }: Readonly<{ api: IslandsApi; onCreated: (n
     }}>
       <label className="island-label">
         Nueva isla
-        <input value={name} placeholder="Ej.: Planta Norte, nube de producción" maxLength={120} onChange={(e) => setName(e.target.value)} />
+        <input className="dialog-input" value={name} placeholder="Ej.: Planta Norte, nube de producción" maxLength={120} onChange={(e) => setName(e.target.value)} />
       </label>
       {problem && <p className="island-warn" role="alert">{problem}</p>}
       <span className="island-actions">
@@ -230,6 +236,12 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
   const [busy, setBusy] = useState<"restart" | "enroll" | "remove" | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  useEffect(() => {
+    if (!restarting) return;
+    const timer = setTimeout(() => setRestarting(false), RESTART_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [restarting]);
   const run = async (what: "restart" | "enroll" | "remove", action: () => Promise<void>) => {
     setBusy(what);
     setProblem(null);
@@ -253,6 +265,7 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
             {line}
           </span>
         ))}
+        {restarting && <span className="ai-muted" role="status">{restartNotice(island)}</span>}
         {problem && <span className="island-warn" role="alert">{problem}</span>}
         {confirming && (
           <span className="reset-confirm" role="alertdialog" aria-label={`Quitar ${island.name}`}>
@@ -276,6 +289,7 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
           {island.status === "ENROLLED" && (
             <button type="button" className="secondary small" disabled={busy !== null || !island.online} onClick={() => void run("restart", async () => {
               await api.restart(island.id);
+              setRestarting(true);
               onChanged();
             })}>
               {busy === "restart" ? "Reiniciando…" : "Reiniciar"}

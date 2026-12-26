@@ -115,7 +115,7 @@ export function ViewerApp() {
     if (gate.method === "oidc" && info?.login) return (
       <ViewerSignIn login={info.login} path={path} expired={gate.expired} onSession={() => setSession((n) => n + 1)} />
     );
-    const lead = gate.expired ? "Tu sesión venció." : "Esta pizarra necesita una sesión.";
+    const lead = gate.expired ? "Tu sesión venció." : path === CONSOLE_PATH ? "Inicia sesión para administrar las islas de tu organización." : "Esta pizarra necesita una sesión.";
     if (gate.method === "dev" && info) return (
       <GateCard>
         <h1>{lead}</h1>
