@@ -1,4 +1,4 @@
-//! `agent` against a platform this file plays on 127.0.0.1: enrollment, the OpAMP WebSocket,
+//! `agent` against a platform this file plays on 127.0.0.1: enrollment, OpAMP over WebSocket and HTTP,
 //! the remote config, a scheduled run of the `isla-demo` fixture (skipped without the DuckDB
 //! CLI), run reports, findings, the restart command and refusals.
 
@@ -6,6 +6,7 @@ mod support;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
+use prost::Message as _;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -163,8 +164,18 @@ struct Script {
     upgrades: VecDeque<u16>,
 }
 
+/// One OpAMP post the platform answered.
+struct Poll {
+    authorization: String,
+    content_type: String,
+    message: AgentToServer,
+}
+
 struct Platform {
     url: String,
+    polls: mpsc::UnboundedReceiver<Poll>,
+    /// Answers for the next posts; a post finds none gets 200 and an empty reply.
+    answers: Arc<Mutex<VecDeque<(u16, ServerToAgent)>>>,
     enrolls: mpsc::UnboundedReceiver<Value>,
     runs: mpsc::UnboundedReceiver<Value>,
     events: mpsc::UnboundedReceiver<Value>,
@@ -185,12 +196,16 @@ impl Platform {
         let (runs_tx, runs) = mpsc::unbounded_channel();
         let (events_tx, events) = mpsc::unbounded_channel();
         let (conn_tx, connections) = mpsc::unbounded_channel();
+        let (polls_tx, polls) = mpsc::unbounded_channel();
+        let answers: Arc<Mutex<VecDeque<(u16, ServerToAgent)>>> = Arc::default();
+        let queued = answers.clone();
         let upgrades = Arc::new(Mutex::new(vec![]));
         let script = Arc::new(Mutex::new(script));
         let seen = upgrades.clone();
         tokio::spawn(async move {
             while let Ok((mut sock, _)) = listener.accept().await {
                 let (enroll_tx, runs_tx, events_tx, conn_tx, script, seen) = (enroll_tx.clone(), runs_tx.clone(), events_tx.clone(), conn_tx.clone(), script.clone(), seen.clone());
+                let (polls_tx, queued) = (polls_tx.clone(), queued.clone());
                 tokio::spawn(async move {
                     let Some(req) = read_request(&mut sock).await else { return };
                     let auth = req.headers.get("authorization").cloned().unwrap_or_default();
@@ -210,6 +225,18 @@ impl Platform {
                         ("POST", "/api/v1/orgs/demo/integrations/events") => {
                             let _ = events_tx.send(json!({ "authorization": auth, "body": body }));
                             answer(202, "{}")
+                        }
+                        ("POST", "/api/v1/trama/opamp") => {
+                            let message = AgentToServer::decode(req.body.as_slice()).expect("a bare AgentToServer");
+                            let content_type = req.headers.get("content-type").cloned().unwrap_or_default();
+                            let _ = polls_tx.send(Poll { authorization: auth, content_type, message });
+                            let (status, reply) = queued.lock().unwrap().pop_front().unwrap_or((200, ServerToAgent { capabilities: 7, ..Default::default() }));
+                            let body = reply.encode_to_vec();
+                            let mut out = format!("HTTP/1.1 {status} X\r\nContent-Type: application/x-protobuf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+                            out.extend(body);
+                            let _ = sock.write_all(&out).await;
+                            let _ = sock.shutdown().await;
+                            return;
                         }
                         ("GET", "/api/v1/trama/opamp") => {
                             let status = script.lock().unwrap().upgrades.pop_front();
@@ -239,7 +266,27 @@ impl Platform {
                 });
             }
         });
-        Platform { url, enrolls, runs, events, upgrades, connections }
+        Platform { url, polls, answers, enrolls, runs, events, upgrades, connections }
+    }
+
+    async fn poll(&mut self) -> Poll {
+        tokio::time::timeout(WAIT, self.polls.recv()).await.expect("the island posts").unwrap()
+    }
+
+    /// The first post that matches, skipping the others.
+    async fn poll_until(&mut self, what: impl Fn(&AgentToServer) -> bool) -> Poll {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            assert!(Instant::now() < deadline, "no post matched");
+            let p = self.poll().await;
+            if what(&p.message) {
+                return p;
+            }
+        }
+    }
+
+    fn answer(&self, status: u16, m: ServerToAgent) {
+        self.answers.lock().unwrap().push_back((status, m));
     }
 
     async fn enroll(&mut self) -> Value {
@@ -277,7 +324,7 @@ fn setup() -> Setup {
 }
 
 fn timing() -> Timing {
-    Timing { heartbeat: Duration::from_millis(300), first_wait: Duration::from_millis(20), refused_wait: Duration::from_millis(800), drain: Duration::from_secs(5), reports_every: Duration::from_millis(200) }
+    Timing { heartbeat: Duration::from_millis(300), first_wait: Duration::from_millis(20), refused_wait: Duration::from_millis(800), drain: Duration::from_secs(5), reports_every: Duration::from_millis(200), websocket_again: Duration::from_secs(60) }
 }
 
 fn options(s: &Setup, platform: &str, duckdb: Option<PathBuf>) -> Options {
@@ -575,4 +622,63 @@ async fn the_binary_exits_0_on_the_restart_command_and_2_when_it_cannot_enroll()
     let out = tokio::time::timeout(WAIT, child.wait_with_output()).await.expect("the agent exits after the restart command").unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("reiniciar"), "{}", text(&out.stderr));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_websocket_refused_by_a_proxy_falls_back_to_http_and_comes_back() {
+    let s = setup();
+    let mut platform = Platform::start(Script { upgrades: VecDeque::from([400, 400]), ..Default::default() }).await;
+    let mut o = options(&s, &platform.url, None);
+    o.timing.websocket_again = Duration::from_millis(1500);
+    let (_stop, running) = start(o);
+    let enroll = platform.enroll().await;
+    let signing_key = enroll["signingKey"].as_str().unwrap().to_string();
+    let encryption_key = enroll["encryptionKey"].as_str().unwrap().to_string();
+
+    let first = platform.poll().await;
+    assert_eq!(first.content_type, "application/x-protobuf");
+    assert_eq!(claims(&first.authorization, &signing_key, &platform.url)["sub"], "sa-1");
+    assert_eq!(first.message.sequence_num, 0);
+    assert!(first.message.agent_description.is_some() && first.message.health.is_some() && first.message.effective_config.is_some());
+
+    let (message, hash) = remote(&s, &encryption_key, &plan(&s, json!({ "every": "1h" }), json!([])));
+    platform.answer(200, message);
+    let applied = platform.poll_until(|m| status(m) == Some(RemoteConfigStatuses::Applied)).await;
+    assert_eq!(applied.message.remote_config_status.as_ref().unwrap().last_remote_config_hash, hash);
+    assert_eq!(effective(&applied.message).unwrap()["plan"], 1);
+
+    platform.answer(200, ServerToAgent { flags: 1, capabilities: 7, ..Default::default() });
+    let full = platform.poll_until(|m| m.agent_description.is_some()).await;
+    assert!(full.message.sequence_num > applied.message.sequence_num);
+
+    let mut conn = platform.connection().await;
+    let back = conn.next().await;
+    assert!(back.agent_description.is_some(), "the WebSocket starts with the full state");
+    let attempts = platform.upgrades.lock().unwrap().clone();
+    assert_eq!(attempts.iter().map(|(_, a)| *a).collect::<Vec<_>>(), [400, 400, 101]);
+    assert!(attempts[1].0 - attempts[0].0 >= Duration::from_millis(1500), "WebSocket is tried again after websocket_again");
+
+    conn.send(restart());
+    assert_eq!(tokio::time::timeout(WAIT, running).await.unwrap().unwrap(), Ok(Ending::Restart));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn over_http_the_restart_comes_in_a_reply_and_a_401_waits_the_refused_time() {
+    let s = setup();
+    let mut platform = Platform::start(Script { upgrades: VecDeque::from([400, 400]), ..Default::default() }).await;
+    let (_stop, running) = start(options(&s, &platform.url, None));
+    platform.enroll().await;
+    let first = platform.poll().await;
+    platform.answer(401, ServerToAgent::default());
+    let refused = platform.poll().await;
+    let again = platform.poll().await;
+    assert!(again.message.agent_description.is_some(), "a new session starts with the full state");
+    assert!(again.message.sequence_num > refused.message.sequence_num && refused.message.sequence_num > first.message.sequence_num);
+    let upgrades = platform.upgrades.lock().unwrap().clone();
+    assert!(upgrades[1].0 - upgrades[0].0 >= timing().refused_wait, "a 401 waits the refused time");
+
+    platform.answer(200, restart());
+    let last = platform.poll_until(|m| m.agent_disconnect.is_some()).await;
+    assert!(last.message.sequence_num > again.message.sequence_num);
+    assert_eq!(tokio::time::timeout(WAIT, running).await.unwrap().unwrap(), Ok(Ending::Restart));
 }

@@ -1,5 +1,5 @@
-//! OpAMP messages on the WebSocket: each binary frame is the header byte 0 followed by one
-//! protobuf message.
+//! OpAMP messages. On the WebSocket each binary frame is the header byte 0 followed by one
+//! protobuf message; over plain HTTP the body is the message alone.
 
 #[allow(clippy::all, clippy::pedantic)]
 pub mod proto;
@@ -9,6 +9,9 @@ use proto::any_value::Value;
 use proto::{AgentDescription, AnyValue, KeyValue};
 
 pub const PATH: &str = "/api/v1/trama/opamp";
+
+/// The content type of OpAMP over plain HTTP.
+pub const CONTENT_TYPE: &str = "application/x-protobuf";
 
 /// ReportsStatus, AcceptsRemoteConfig, ReportsEffectiveConfig, AcceptsRestartCommand,
 /// ReportsHealth and ReportsRemoteConfig.
