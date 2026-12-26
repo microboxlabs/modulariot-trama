@@ -10,6 +10,7 @@ const island = (over: Partial<Island>): Island => ({
   placement: "CUSTOMER_NETWORK",
   status: "ENROLLED",
   online: true,
+  transport: null,
   lastSeenAt: "2026-12-24T11:59:30Z",
   enrolledAt: null,
   createdAt: null,

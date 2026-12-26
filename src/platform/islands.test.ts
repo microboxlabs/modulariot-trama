@@ -143,7 +143,7 @@ describe("islands API", () => {
 describe("docker command", () => {
   it("names the platform, the token and the image, quoting what the shell would split", () => {
     expect(dockerCommand("https://api.example.com", "mti_AbC-123_x")).toBe(
-      "docker run -d --name trama-isla --restart unless-stopped -v trama-isla:/datos \\\n" +
+      "docker run -d --name trama-island --restart unless-stopped -v trama-island:/data \\\n" +
         "  -e TRAMA_PLATFORM_URL=https://api.example.com -e TRAMA_ISLAND_ENROLLMENT=mti_AbC-123_x ghcr.io/microboxlabs/trama-island:" + __APP_VERSION__,
     );
     expect(dockerCommand("http://localhost:8080/a b", "x'y")).toContain("TRAMA_PLATFORM_URL='http://localhost:8080/a b' -e TRAMA_ISLAND_ENROLLMENT='x'\\''y'");

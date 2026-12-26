@@ -20,6 +20,12 @@ export function statusLine(island: Island, now = Date.now()): string {
   return island.lastSeenAt ? `Desconectada · vista ${ago(island.lastSeenAt, now)}` : "Desconectada";
 }
 
+/** How a connected island reaches the platform; null while it is not connected. */
+export function transportLine(island: Island): string | null {
+  if (!island.online || !island.transport) return null;
+  return island.transport === "http" ? "Por HTTP: consulta a la plataforma cada 30 s" : "Por WebSocket";
+}
+
 /** Null while the island has no plan or has not reported on it. */
 export function planLine(plan: IslandPlanState | null): string | null {
   if (!plan?.applyStatus) return null;

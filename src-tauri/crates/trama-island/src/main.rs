@@ -6,13 +6,13 @@ use trama_island::install::Install;
 use trama_island::{agent, log_path, verify, Config, Island, Report};
 
 const USAGE: &str = "Uso:
-  trama-island agent --data <carpeta> [--config <instalacion.toml>]
-  trama-island run --config <isla.toml>
-  trama-island verify --config <isla.toml>";
+  trama-island agent --data <carpeta> [--previous-data <carpeta>] [--config <island.toml>]
+  trama-island run --config <island.toml>
+  trama-island verify --config <island.toml>";
 
 #[derive(Debug, PartialEq)]
 enum Command {
-    Agent { data: PathBuf, config: Option<PathBuf> },
+    Agent { data: PathBuf, previous: Option<PathBuf>, config: Option<PathBuf> },
     Run { config: PathBuf },
     Verify { config: PathBuf },
 }
@@ -21,17 +21,19 @@ fn parse(args: &[String]) -> Result<Command, String> {
     let (verb, rest) = args.split_first().ok_or("Falta el comando")?;
     let mut config = None;
     let mut data = None;
+    let mut previous = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--config" => config = Some(PathBuf::from(it.next().ok_or("--config espera la ruta del archivo")?)),
             "--data" => data = Some(PathBuf::from(it.next().ok_or("--data espera una carpeta")?)),
+            "--previous-data" => previous = Some(PathBuf::from(it.next().ok_or("--previous-data espera una carpeta")?)),
             other => return Err(format!("Opción desconocida: {other}")),
         }
     }
     match verb.as_str() {
-        "agent" => Ok(Command::Agent { data: data.ok_or("Falta --data")?, config }),
-        "run" | "verify" if data.is_some() => Err(format!("{verb} no lleva --data")),
+        "agent" => Ok(Command::Agent { data: data.ok_or("Falta --data")?, previous, config }),
+        "run" | "verify" if data.is_some() || previous.is_some() => Err(format!("{verb} no lleva --data")),
         "run" => Ok(Command::Run { config: config.ok_or("Falta --config")? }),
         "verify" => Ok(Command::Verify { config: config.ok_or("Falta --config")? }),
         other => Err(format!("Comando desconocido: {other}")),
@@ -129,6 +131,11 @@ async fn verify(config: PathBuf) -> ExitCode {
     }
 }
 
+/// `previous` when it exists, else `data`. The image has no `/datos`: it exists only when an island installed before 0.2.4 mounts its volume there.
+fn data_folder(data: PathBuf, previous: Option<PathBuf>) -> PathBuf {
+    previous.filter(|p| p.is_dir()).unwrap_or(data)
+}
+
 async fn agent(data: PathBuf, config: Option<PathBuf>) -> ExitCode {
     let install = match config.as_deref().map(Install::load).transpose() {
         Ok(i) => i.unwrap_or_default(),
@@ -160,7 +167,7 @@ async fn agent(data: PathBuf, config: Option<PathBuf>) -> ExitCode {
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse(&args) {
-        Ok(Command::Agent { data, config }) => agent(data, config).await,
+        Ok(Command::Agent { data, previous, config }) => agent(data_folder(data, previous), config).await,
         Ok(Command::Run { config }) => run(config).await,
         Ok(Command::Verify { config }) => verify(config).await,
         Err(e) => {
@@ -180,15 +187,29 @@ mod tests {
 
     #[test]
     fn commands() {
-        assert_eq!(parse(&args("agent --data /datos")), Ok(Command::Agent { data: "/datos".into(), config: None }));
-        assert_eq!(parse(&args("agent --config isla.toml --data /datos")), Ok(Command::Agent { data: "/datos".into(), config: Some("isla.toml".into()) }));
-        assert_eq!(parse(&args("run --config isla.toml")), Ok(Command::Run { config: "isla.toml".into() }));
+        assert_eq!(parse(&args("agent --data /data")), Ok(Command::Agent { data: "/data".into(), previous: None, config: None }));
+        assert_eq!(
+            parse(&args("agent --config island.toml --data /data --previous-data /datos")),
+            Ok(Command::Agent { data: "/data".into(), previous: Some("/datos".into()), config: Some("island.toml".into()) })
+        );
+        assert_eq!(parse(&args("run --config island.toml")), Ok(Command::Run { config: "island.toml".into() }));
         assert_eq!(parse(&args("verify --config a.toml")), Ok(Command::Verify { config: "a.toml".into() }));
-        assert!(parse(&args("agent --config isla.toml")).unwrap_err().contains("--data"));
-        assert!(parse(&args("run --config a.toml --data /datos")).is_err());
+        assert!(parse(&args("agent --config island.toml")).unwrap_err().contains("--data"));
+        assert!(parse(&args("run --config a.toml --data /data")).is_err());
+        assert!(parse(&args("run --config a.toml --previous-data /datos")).is_err());
         assert!(parse(&args("run --config a.toml --every 1h")).is_err());
-        assert!(parse(&args("serve --config isla.toml")).is_err());
+        assert!(parse(&args("serve --config island.toml")).is_err());
         assert!(parse(&args("run")).is_err());
         assert!(parse(&[]).is_err());
+    }
+
+    #[test]
+    fn a_mounted_previous_folder_is_used_instead_of_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, previous) = (dir.path().join("data"), dir.path().join("datos"));
+        assert_eq!(data_folder(data.clone(), Some(previous.clone())), data, "a missing previous folder");
+        std::fs::create_dir_all(&previous).unwrap();
+        assert_eq!(data_folder(data.clone(), Some(previous.clone())), previous, "a previous folder without an island");
+        assert_eq!(data_folder(data.clone(), None), data);
     }
 }

@@ -132,7 +132,7 @@ A null limit is unlimited. A `403` or `404` from the plan endpoint, or an answer
 | --- | --- | --- |
 | `GET /healthz` | none | `200 {"status":"ok"}` |
 | `GET /desktop/callback` | none | `200` HTML page. See Desktop sign-in return. |
-| `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`. `login` is `{issuer, clientId, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. See Web viewer sign-in. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
+| `GET /api/info` | none | `200 Info`. `identity` is `claims` or `platform`; `teamUrl` is `TRAMA_PLATFORM_TEAM_URL` or `null`; `platformApiUrl` is `TRAMA_PUBLIC_PLATFORM_URL` or `null`. `login` is `{issuer, clientId, scope}` when `TRAMA_OIDC_VIEWER_CLIENT_ID` is set and dev auth is off, else `null`. See Web viewer sign-in. `allowNetworks` lists `TRAMA_ALLOW_NETWORKS`. |
 | `GET /api/me` | session | `200 Identity`. With `platform`, `tenantName` is the platform's display name of the organisation. |
 | `GET /api/organizations` | session | `200 {"items": [{"slug", "name"}]}`, by name. `platform`: the caller's organisations from the platform, cached like memberships; `X-Trama-Organization` is not needed; `403 email_unverified` when the platform says the caller's e-mail is not confirmed. `claims`: the token's tenant, or none. |
 | `PUT /api/assets/{name}` | session | `201` new, `200` already stored: `{"name","size"}` |

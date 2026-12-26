@@ -101,6 +101,10 @@ pub struct Config {
     #[arg(long, env = "TRAMA_PLATFORM_TEAM_URL")]
     pub platform_team_url: Option<String>,
 
+    /// The platform API as browsers reach it, for the islands console (`/islands`).
+    #[arg(long, env = "TRAMA_PUBLIC_PLATFORM_URL")]
+    pub public_platform_url: Option<String>,
+
     /// Public Mapbox token (`pk.`) given to viewers of boards with a map. Without it maps are drawn without tiles.
     #[arg(long, env = "TRAMA_MAPBOX_PUBLIC_TOKEN", hide_env_values = true)]
     pub mapbox_public_token: Option<String>,
@@ -326,7 +330,12 @@ impl Config {
         Self::parse_from(["trama-server", "--data-dir", data_dir.to_str().unwrap_or(".")])
     }
 
-    /// The viewer page's Content-Security-Policy: the issuer for sign-in when configured, Mapbox only for boards that show its tiles.
+    /// `TRAMA_PUBLIC_PLATFORM_URL` without a trailing slash; None when unset or blank.
+    pub fn public_platform(&self) -> Option<&str> {
+        self.public_platform_url.as_deref().map(|u| u.trim().trim_end_matches('/')).filter(|u| !u.is_empty())
+    }
+
+    /// The viewer page's Content-Security-Policy: the issuer for sign-in and the platform for the islands console when configured, Mapbox only for boards that show its tiles.
     pub fn viewer_policy(&self, mapbox: bool) -> String {
         if let Some(csp) = &self.viewer_csp {
             return csp.clone();
@@ -336,6 +345,9 @@ impl Config {
             if let Some(origin) = self.oidc_issuer.as_deref().and_then(origin_of) {
                 connect.push(origin);
             }
+        }
+        if let Some(origin) = self.public_platform().and_then(origin_of) {
+            connect.push(origin);
         }
         let mut img = vec!["'self'", "blob:", "data:"];
         let mut worker = "'none'";
@@ -391,5 +403,16 @@ mod tests {
         assert!(policy.contains("frame-src https://auth.example.com;"), "{policy}");
         config.oidc_issuer = None;
         assert!(config.account_policy().contains("frame-src 'none';"));
+    }
+
+    #[test]
+    fn the_viewer_may_call_the_public_platform() {
+        let mut config = Config::defaults(std::env::temp_dir());
+        assert!(config.viewer_policy(false).contains("connect-src 'self';"), "{}", config.viewer_policy(false));
+        config.public_platform_url = Some(" https://api.example.com/ ".into());
+        assert_eq!(config.public_platform(), Some("https://api.example.com"));
+        assert!(config.viewer_policy(false).contains("connect-src 'self' https://api.example.com;"), "{}", config.viewer_policy(false));
+        config.public_platform_url = Some("  ".into());
+        assert_eq!(config.public_platform(), None);
     }
 }

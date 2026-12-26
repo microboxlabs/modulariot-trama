@@ -58,11 +58,13 @@ pub struct Timing {
     pub drain: Duration,
     /// How often unsent run reports are sent again.
     pub reports_every: Duration,
+    /// How often an island polling over HTTP tries WebSocket again.
+    pub websocket_again: Duration,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Timing { heartbeat: Duration::from_secs(30), first_wait: Duration::from_secs(1), refused_wait: Duration::from_secs(300), drain: Duration::from_secs(30), reports_every: Duration::from_secs(60) }
+        Timing { heartbeat: Duration::from_secs(30), first_wait: Duration::from_secs(1), refused_wait: Duration::from_secs(300), drain: Duration::from_secs(30), reports_every: Duration::from_secs(60), websocket_again: Duration::from_secs(600) }
     }
 }
 

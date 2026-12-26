@@ -412,7 +412,7 @@ async fn the_viewer_shell_answers_only_its_own_paths() {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let get = |path: &str| http.get(format!("http://{}{path}", running.addr)).send();
 
-    let shell = ["/", "/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out"];
+    let shell = ["/", "/0123456789abcdefABCDEF", "/auth/callback", "/auth/signed-out", "/islands"];
     for path in shell {
         let res = get(path).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK, "{path}");
@@ -892,6 +892,7 @@ async fn platform_server(dir: &Path, platform: &str, ttl: u64) -> Running {
         c.platform_url = Some(platform);
         c.platform_cache_seconds = ttl;
         c.platform_team_url = Some("https://platform.example.com/app/es/users/settings/team".into());
+        c.public_platform_url = Some("https://platform.example.com/".into());
     })
     .await
 }
@@ -936,6 +937,7 @@ async fn platform_membership_decides_access() {
 
     let (_, info) = c.get("/api/info", None).await;
     assert_eq!((info["identity"].as_str(), info["teamUrl"].as_str()), (Some("platform"), Some("https://platform.example.com/app/es/users/settings/team")));
+    assert_eq!(info["platformApiUrl"].as_str(), Some("https://platform.example.com"));
     let (_, me) = c.get("/api/me", Some(&owner)).await;
     assert!(me["tenant"].is_null(), "no organisation named, none assumed: {me}");
     let (status, me) = c.org_get("/api/me", &member, org_a).await;

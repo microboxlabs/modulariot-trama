@@ -6,27 +6,29 @@ Runs Trama recipes without the desktop app. `agent` takes its plan from the plat
 
 | Command | What it does |
 | --- | --- |
-| `trama-island agent --data <folder> [--config instalacion.toml]` | Runs until Ctrl-C, SIGTERM or the platform's restart command. See [Agent](#agent). |
-| `trama-island run --config isla.toml` | Runs each recipe of the file once. See [run and verify](#run-and-verify). |
-| `trama-island verify --config isla.toml` | `run`, then checks each recipe's `pruebas/esperado.json` and prints a table. |
+| `trama-island agent --data <folder> [--previous-data <folder>] [--config island.toml]` | Runs until Ctrl-C, SIGTERM or the platform's restart command. With `--previous-data`, uses that folder instead when it holds an enrolled island. See [Agent](#agent). |
+| `trama-island run --config island.toml` | Runs each recipe of the file once. See [run and verify](#run-and-verify). |
+| `trama-island verify --config island.toml` | `run`, then checks each recipe's `pruebas/esperado.json` and prints a table. |
 
 ## Agent
 
 **Docker.** Trama shows this command, with the token, when you add an island in Ajustes › Islas:
 
 ```sh
-docker run -d --name trama-isla --restart unless-stopped -v trama-isla:/datos \
+docker run -d --name trama-island --restart unless-stopped -v trama-island:/data \
   -e TRAMA_PLATFORM_URL=https://platform.example.com -e TRAMA_ISLAND_ENROLLMENT=<token> \
   ghcr.io/microboxlabs/trama-island:<version>
 ```
 
-For an install file, add `-v /srv/isla/instalacion.toml:/config/instalacion.toml:ro` before the image and `--config /config/instalacion.toml` after it. `docker stop` kills the process after 10 s: use `docker stop -t 60 trama-isla` so runs in progress can end.
+For an install file, add `-v /srv/island/island.toml:/config/island.toml:ro` before the image and `--config /config/island.toml` after it. `docker stop` kills the process after 10 s: use `docker stop -t 60 trama-island` so runs in progress can end.
+
+An island installed before 0.2.4 runs as `trama-isla` with its volume at `/datos`. Update it with its own command and the new image: the image uses `/datos` when that folder is mounted, so it keeps its identity and data.
 
 **From source:**
 
 ```sh
 TRAMA_PLATFORM_URL=http://localhost:8080 TRAMA_ISLAND_ENROLLMENT=<token> \
-  cargo run --manifest-path src-tauri/Cargo.toml -p trama-island -- agent --data /tmp/isla
+  cargo run --manifest-path src-tauri/Cargo.toml -p trama-island -- agent --data /tmp/island
 ```
 
 | Variable | Use |
@@ -50,7 +52,7 @@ send_error_text = true
 
 [connections.archivo]
 type = "SQLITE"
-settings = { path = "/datos/entrada/archivo.sqlite" }
+settings = { path = "/data/archivo.sqlite" }
 
 [connections.erp]
 type = "ODOO"
@@ -71,7 +73,7 @@ Relative paths start at the install file's folder.
 ### What the agent does
 
 1. On the first start it creates its keys, enrolls with the token and saves its identity. Later starts reuse them. To enroll again, delete `datos/isla/identidad.json` (and `datos/isla/claves/` for new keys) and start with a new token. The new enrollment moves the plan, agenda, findings state and unsent reports of the previous one to `datos/isla/anterior-<time>/`.
-2. It keeps a WebSocket open to `<platform>/api/v1/trama/opamp`. After an error it waits 1 s, doubling up to 60 s; the wait goes back to 1 s after a connection that lasted 60 s. After a 401 or a revocation it tries every 5 minutes and logs that once.
+2. It keeps a WebSocket open to `<platform>/api/v1/trama/opamp`. When the WebSocket does not connect (a proxy that blocks it, for example), it posts OpAMP over HTTP to the same path every 30 s and on every change, and tries the WebSocket again every 10 minutes. After an error it waits 1 s, doubling up to 60 s; the wait goes back to 1 s after a connection that lasted 60 s. After a 401 or a revocation it tries every 5 minutes and logs that once.
 3. It applies each plan the platform sends and saves it in `datos/isla/plan.json`. A plan that does not parse is reported as failed, and the current plan stays. When the platform is unreachable it goes on with the saved plan.
 4. It runs each recipe of the plan on its schedule, and each run request once, also after a restart. A recipe that fell behind while the island was stopped runs once.
 5. A run finds each connection in the plan's sealed connections, then in the install file, and the recipe in the built-in catalog, then in `recipes_dir`. Then it runs as described in [A run](#a-run) and sends a report to `/api/v1/trama/islands/runs`. Reports the platform did not receive wait in `datos/isla/informes.jsonl` for up to 7 days.
@@ -112,8 +114,8 @@ The log goes to stderr: one line per event, in Spanish, with the UTC time.
 | Item | Value |
 | --- | --- |
 | Image | `ghcr.io/microboxlabs/trama-island`, linux/amd64 and linux/arm64. `latest` from trunk, `X.Y.Z` from the tag `vX.Y.Z`. |
-| Entrypoint | `trama-island agent --data /datos` |
-| Volume | `/datos` |
+| Entrypoint | `trama-island agent --data /data --previous-data /datos` |
+| Volume | `/data` |
 | User | `nonroot`, uid 65532 |
 | DuckDB | CLI 2.0.1 in `/usr/local/bin/duckdb` |
 

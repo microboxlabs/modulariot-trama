@@ -20,7 +20,8 @@ export function CopyButton({ text, label, done }: Readonly<{ text: string; label
 function until(expiresAt: string | null): string {
   const at = expiresAt ? new Date(expiresAt) : null;
   if (!at || Number.isNaN(at.getTime())) return "Sirve una vez.";
-  return `Sirve una vez y vence a las ${at.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })}.`;
+  const day = at.toLocaleDateString("es-CL", { day: "numeric", month: "long" });
+  return `Sirve una vez y vence el ${day} a las ${at.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })}.`;
 }
 
 /** The enrollment token and the docker command that uses it, shown once. */

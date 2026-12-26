@@ -3,8 +3,9 @@ import { readAppearance, resolve, setAppearance } from "../theme";
 import { sharingApi } from "../sharing/api";
 import type { Info } from "../sharing/contract";
 import { GateCard, SharedView } from "../ui/sharing/SharedView";
-import { beginLogin, CALLBACK_PATH, completeLogin, hasSession, keepToken, landingPath, SIGNED_OUT_PATH, signOut, silentAllowed, viewerToken } from "./auth";
-import { shareIdOf, signInStep, type Gate } from "./gate";
+import { beginLogin, CALLBACK_PATH, completeLogin, forgetToken, hasSession, keepToken, landingPath, SIGNED_OUT_PATH, signOut, silentAllowed, viewerToken } from "./auth";
+import { shareIdOf, signInMethod, signInStep, type Gate } from "./gate";
+import { CONSOLE_PATH, IslandsConsole } from "./IslandsConsole";
 import { ViewerSignIn } from "./ViewerSignIn";
 
 const ContrastIcon = () => (
@@ -67,13 +68,19 @@ function SilentSignIn({ run }: Readonly<{ run: () => void }>) {
   return <p className="shared-muted" aria-busy="true">Abriendo tu sesión…</p>;
 }
 
-/** The web viewer of shared boards: `/<shareId>`, read-only, live. */
+function signInLead(expired: boolean | undefined, path: string) {
+  if (expired) return "Tu sesión venció.";
+  return path === CONSOLE_PATH ? "Inicia sesión para administrar las islas de tu organización." : "Esta pizarra necesita una sesión.";
+}
+
+/** The web viewer of shared boards (`/<shareId>`, read-only, live) and the islands console (`/islands`). */
 export function ViewerApp() {
   const api = useMemo(() => sharingApi(location.origin, () => viewerToken()), []);
   const [info, setInfo] = useState<Info | null>(null);
   const [session, setSession] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [path, setPath] = useState(() => landingPath(location.pathname));
+  const [consoleExpired, setConsoleExpired] = useState(false);
   const shareId = shareIdOf(path);
 
   useEffect(() => {
@@ -94,7 +101,14 @@ export function ViewerApp() {
 
   useEffect(() => {
     if (shareId) document.title = "Trama";
-  }, [shareId]);
+    if (path === CONSOLE_PATH) document.title = "Islas · Trama";
+  }, [shareId, path]);
+
+  const expireConsole = useCallback(() => {
+    forgetToken();
+    setConsoleExpired(true);
+    setSession((n) => n + 1);
+  }, []);
 
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
   const silent = useCallback(() => {
@@ -106,7 +120,7 @@ export function ViewerApp() {
     if (gate.method === "oidc" && info?.login) return (
       <ViewerSignIn login={info.login} path={path} expired={gate.expired} onSession={() => setSession((n) => n + 1)} />
     );
-    const lead = gate.expired ? "Tu sesión venció." : "Esta pizarra necesita una sesión.";
+    const lead = signInLead(gate.expired, path);
     if (gate.method === "dev" && info) return (
       <GateCard>
         <h1>{lead}</h1>
@@ -120,6 +134,27 @@ export function ViewerApp() {
       </GateCard>
     );
   };
+
+  if (path === CONSOLE_PATH && !error) {
+    if (!info) return <div className="shared-gate" aria-busy="true" />;
+    if (!info.platformApiUrl) return <GateCard><h1>Este servidor no tiene la consola de islas</h1></GateCard>;
+    if (!viewerToken()) return signIn({ kind: "signIn", method: signInMethod(info), expired: consoleExpired });
+    return (
+      <IslandsConsole
+        key={session}
+        platform={info.platformApiUrl}
+        onExpired={expireConsole}
+        actions={
+          <>
+            {(info.login || info.devAuth) && (
+              <button type="button" className="text-button" onClick={() => signOut(info.login, path).catch(fail)}>Cerrar sesión</button>
+            )}
+            <ThemeButton />
+          </>
+        }
+      />
+    );
+  }
 
   if (error || !shareId || path === CALLBACK_PATH) {
     return <GateCard><GateMessage error={error} path={path} /></GateCard>;

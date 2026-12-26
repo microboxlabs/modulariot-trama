@@ -1,0 +1,11 @@
+#root > .console { position: fixed; inset: 0; overflow: auto; background: var(--canvas); }
+.console-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px; background: var(--card); box-shadow: 0 1px 0 var(--line); font-size: 13px; }
+.console-head h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.console-head select.dialog-input { width: auto; max-width: 260px; min-height: 32px; margin: 0; padding-top: 4px; padding-bottom: 4px; font-size: 13px; }
+.console-head .shared-actions { margin-left: auto; }
+.console-org { color: var(--muted); }
+.console-main { display: flex; flex-direction: column; gap: 12px; max-width: 760px; margin: 0 auto; padding: 28px 20px 48px; font-size: 13px; }
+.console-main .ai-intro { margin: 0; }
+.console-note { margin: 0; color: var(--muted); }
+.console .island-dot.online { background: var(--ok); }
+.console .reset-confirm { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }

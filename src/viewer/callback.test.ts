@@ -30,6 +30,20 @@ const returnFrom = (query: string, silent: boolean) => {
   return completeLogin(login);
 };
 
+describe("return from the issuer", () => {
+  it("goes back to the islands console when the sign-in started there", async () => {
+    sessionStorage.setItem("trama-viewer:pending", JSON.stringify({ verifier: "v", state: "ST", nonce: "NO", returnTo: "/islands", silent: true }));
+    history.replaceState(null, "", "/auth/callback?error=login_required&state=ST");
+    await expect(completeLogin(login)).resolves.toBe("/islands");
+  });
+
+  it("does not follow any other path", async () => {
+    sessionStorage.setItem("trama-viewer:pending", JSON.stringify({ verifier: "v", state: "ST", nonce: "NO", returnTo: "https://otro.example.com/islands", silent: true }));
+    history.replaceState(null, "", "/auth/callback?error=login_required&state=ST");
+    await expect(completeLogin(login)).resolves.toBe("/");
+  });
+});
+
 describe("return from the issuer without a session", () => {
   it("takes a cancelled sign-in back to the board with a notice and no silent retry", async () => {
     await expect(returnFrom("error=access_denied&error_description=User%20cancelled", false)).resolves.toBe(BOARD);
@@ -55,6 +69,12 @@ describe("after signing out", () => {
     expect(landingPath(location.pathname)).toBe(BOARD);
     expect(location.pathname).toBe(BOARD);
     expect(silentAllowed()).toBe(false);
+  });
+
+  it("goes back to the islands console after signing out there", () => {
+    sessionStorage.setItem("trama-viewer:signed-out", "/islands");
+    history.replaceState(null, "", "/auth/signed-out");
+    expect(landingPath(location.pathname)).toBe("/islands");
   });
 
   it("stays on the signed-out page without a board to go back to", () => {

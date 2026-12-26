@@ -6,6 +6,7 @@ import { codeOf, UNVERIFIED_CODES } from "./organization";
 export const PLACEMENTS = ["CUSTOMER_NETWORK", "MICROBOXLABS_CLOUD"] as const;
 export type Placement = (typeof PLACEMENTS)[number];
 export type IslandStatus = "PENDING" | "ENROLLED";
+export type Transport = "websocket" | "http";
 export type ApplyStatus = "APPLIED" | "APPLYING" | "FAILED";
 
 export interface IslandPlanState {
@@ -87,6 +88,8 @@ export interface Island {
   placement: Placement;
   status: IslandStatus;
   online: boolean;
+  /** How the island reached the platform last; null before it connects. */
+  transport: Transport | null;
   lastSeenAt: string | null;
   enrolledAt: string | null;
   createdAt: string | null;
@@ -284,6 +287,7 @@ export function parseIsland(raw: unknown): Island | null {
     placement,
     status: r.status === "ENROLLED" ? "ENROLLED" : "PENDING",
     online: r.online === true,
+    transport: r.transport === "websocket" || r.transport === "http" ? r.transport : null,
     lastSeenAt: text(r.lastSeenAt),
     enrolledAt: text(r.enrolledAt),
     createdAt: text(r.createdAt),
@@ -454,6 +458,6 @@ const shellWord = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace
 
 /** The command that installs a CUSTOMER_NETWORK island with Docker. */
 export function dockerCommand(platform: string, token: string): string {
-  return String.raw`docker run -d --name trama-isla --restart unless-stopped -v trama-isla:/datos \
+  return String.raw`docker run -d --name trama-island --restart unless-stopped -v trama-island:/data \
   -e TRAMA_PLATFORM_URL=${shellWord(platform)} -e TRAMA_ISLAND_ENROLLMENT=${shellWord(token)} ${ISLAND_IMAGE}`;
 }
