@@ -22,7 +22,7 @@ docker run -d --name trama-island --restart unless-stopped -v trama-island:/data
 
 For an install file, add `-v /srv/island/island.toml:/config/island.toml:ro` before the image and `--config /config/island.toml` after it. `docker stop` kills the process after 10 s: use `docker stop -t 60 trama-island` so runs in progress can end.
 
-An island installed before 0.2.4 runs as `trama-isla` with its volume at `/datos`. Update it with its own command and the new image: the image uses `/datos` when it holds the island's identity, so it does not enroll again.
+An island installed before 0.2.4 runs as `trama-isla` with its volume at `/datos`. Update it with its own command and the new image: the image uses `/datos` when that folder is mounted, so it keeps its identity and data.
 
 **From source:**
 

@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 enum End {
     Retry(String),
     /// A 401 on the upgrade or a 1008 close.
@@ -132,6 +134,7 @@ impl Link for Http<'_> {
             .bearer_auth(self.agent.token())
             .header(reqwest::header::CONTENT_TYPE, CONTENT_TYPE)
             .body(m.encode_to_vec())
+            .timeout(REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(|e| End::Retry(format!("No se pudo conectar con la plataforma ({})", crate::events::network(&e))))?;
@@ -316,6 +319,10 @@ fn reason(e: &reqwest_websocket::Error) -> String {
 }
 
 async fn connect(agent: &Agent, url: &str) -> Result<WebSocket, End> {
+    tokio::time::timeout(REQUEST_TIMEOUT, upgrade(agent, url)).await.unwrap_or_else(|_| Err(End::Retry("La plataforma no respondió a la conexión".into())))
+}
+
+async fn upgrade(agent: &Agent, url: &str) -> Result<WebSocket, End> {
     let response = agent.client.get(url).bearer_auth(agent.token()).upgrade().send().await.map_err(|e| End::Retry(format!("No se pudo conectar con la plataforma ({})", reason(&e))))?;
     match response.status().as_u16() {
         101 => response.into_websocket().await.map_err(|e| End::Retry(format!("La conexión con la plataforma falló ({})", reason(&e)))),

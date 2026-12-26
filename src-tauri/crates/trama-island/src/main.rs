@@ -131,9 +131,9 @@ async fn verify(config: PathBuf) -> ExitCode {
     }
 }
 
-/// `previous` when it holds an enrolled island, else `data`.
+/// `previous` when it exists, else `data`. The image has no `/datos`: it exists only when an island installed before 0.2.4 mounts its volume there.
 fn data_folder(data: PathBuf, previous: Option<PathBuf>) -> PathBuf {
-    previous.filter(|p| trama_island::identity::identity_path(p).is_file()).unwrap_or(data)
+    previous.filter(|p| p.is_dir()).unwrap_or(data)
 }
 
 async fn agent(data: PathBuf, config: Option<PathBuf>) -> ExitCode {
@@ -204,16 +204,12 @@ mod tests {
     }
 
     #[test]
-    fn an_enrolled_previous_folder_is_used_instead_of_data() {
+    fn a_mounted_previous_folder_is_used_instead_of_data() {
         let dir = tempfile::tempdir().unwrap();
         let (data, previous) = (dir.path().join("data"), dir.path().join("datos"));
         assert_eq!(data_folder(data.clone(), Some(previous.clone())), data, "a missing previous folder");
         std::fs::create_dir_all(&previous).unwrap();
-        assert_eq!(data_folder(data.clone(), Some(previous.clone())), data, "a previous folder without an island");
-        let identity = trama_island::identity::identity_path(&previous);
-        std::fs::create_dir_all(identity.parent().unwrap()).unwrap();
-        std::fs::write(&identity, "{}").unwrap();
-        assert_eq!(data_folder(data.clone(), Some(previous.clone())), previous);
+        assert_eq!(data_folder(data.clone(), Some(previous.clone())), previous, "a previous folder without an island");
         assert_eq!(data_folder(data.clone(), None), data);
     }
 }

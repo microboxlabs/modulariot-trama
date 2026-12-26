@@ -68,6 +68,11 @@ function SilentSignIn({ run }: Readonly<{ run: () => void }>) {
   return <p className="shared-muted" aria-busy="true">Abriendo tu sesión…</p>;
 }
 
+function signInLead(expired: boolean | undefined, path: string) {
+  if (expired) return "Tu sesión venció.";
+  return path === CONSOLE_PATH ? "Inicia sesión para administrar las islas de tu organización." : "Esta pizarra necesita una sesión.";
+}
+
 /** The web viewer of shared boards (`/<shareId>`, read-only, live) and the islands console (`/islands`). */
 export function ViewerApp() {
   const api = useMemo(() => sharingApi(location.origin, () => viewerToken()), []);
@@ -115,7 +120,7 @@ export function ViewerApp() {
     if (gate.method === "oidc" && info?.login) return (
       <ViewerSignIn login={info.login} path={path} expired={gate.expired} onSession={() => setSession((n) => n + 1)} />
     );
-    const lead = gate.expired ? "Tu sesión venció." : path === CONSOLE_PATH ? "Inicia sesión para administrar las islas de tu organización." : "Esta pizarra necesita una sesión.";
+    const lead = signInLead(gate.expired, path);
     if (gate.method === "dev" && info) return (
       <GateCard>
         <h1>{lead}</h1>

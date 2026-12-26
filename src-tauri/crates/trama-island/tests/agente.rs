@@ -229,8 +229,8 @@ impl Platform {
                         ("POST", "/api/v1/trama/opamp") => {
                             let message = AgentToServer::decode(req.body.as_slice()).expect("a bare AgentToServer");
                             let content_type = req.headers.get("content-type").cloned().unwrap_or_default();
-                            let _ = polls_tx.send(Poll { authorization: auth, content_type, message });
                             let (status, reply) = queued.lock().unwrap().pop_front().unwrap_or((200, ServerToAgent { capabilities: 7, ..Default::default() }));
+                            let _ = polls_tx.send(Poll { authorization: auth, content_type, message });
                             let body = reply.encode_to_vec();
                             let mut out = format!("HTTP/1.1 {status} X\r\nContent-Type: application/x-protobuf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
                             out.extend(body);

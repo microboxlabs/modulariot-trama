@@ -59,7 +59,11 @@ export function IslandsConsole({ platform, onExpired, actions }: Readonly<Island
   const client = useMemo(
     () =>
       platformClient(platform, {
-        token: () => viewerToken(),
+        token: () => {
+          const token = viewerToken();
+          if (token === null) expired.current();
+          return token;
+        },
         refresh: async () => {
           expired.current();
           return false;
@@ -146,7 +150,9 @@ function OrganizationIslands({ api, slug, platform }: Readonly<{ api: IslandsApi
   if (error instanceof IslandError && error.status === 403) return <p className="console-note" role="alert">{ADMINS_ONLY}</p>;
 
   const removed = async (island: Island) => {
+    answers.reset();
     setIslands((all) => all?.filter((i) => i.id !== island.id) ?? null);
+    reload();
     const runnerId = island.boardServer?.runnerId;
     if (!runnerId) return;
     try {
@@ -211,7 +217,7 @@ function NewIsland({ api, onCreated }: Readonly<{ api: IslandsApi; onCreated: (n
       void submit();
     }}>
       <label className="island-label">
-        Nueva isla
+        <span>Nueva isla</span>
         <input className="dialog-input" value={name} placeholder="Ej.: Planta Norte, nube de producción" maxLength={120} onChange={(e) => setName(e.target.value)} />
       </label>
       {problem && <p className="island-warn" role="alert">{problem}</p>}
@@ -268,7 +274,7 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
         {restarting && <span className="ai-muted" role="status">{restartNotice(island)}</span>}
         {problem && <span className="island-warn" role="alert">{problem}</span>}
         {confirming && (
-          <span className="reset-confirm" role="alertdialog" aria-label={`Quitar ${island.name}`}>
+          <dialog open className="reset-confirm" aria-label={`Quitar ${island.name}`}>
             <span>La isla deja de recibir su plan y se desconecta. Esto no se puede deshacer.</span>
             <span className="confirm-actions">
               <button type="button" className="danger" disabled={busy !== null} onClick={() => void run("remove", async () => {
@@ -281,7 +287,7 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
                 Cancelar
               </button>
             </span>
-          </span>
+          </dialog>
         )}
       </span>
       {!confirming && (
@@ -295,7 +301,7 @@ function IslandItem({ island, api, onInstall, onRemoved, onChanged }: Readonly<I
               {busy === "restart" ? "Reiniciando…" : "Reiniciar"}
             </button>
           )}
-          {island.status === "PENDING" && (
+          {island.status === "PENDING" && island.placement === "CUSTOMER_NETWORK" && (
             <button type="button" className="secondary small" disabled={busy !== null} onClick={() => void run("enroll", async () => onInstall(await api.enroll(island.id)))}>
               {busy === "enroll" ? "Creando clave…" : "Nueva clave de alta"}
             </button>

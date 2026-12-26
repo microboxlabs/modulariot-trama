@@ -128,10 +128,25 @@ describe("the islands console", () => {
     expect(calls.some((c) => c.method === "POST" && c.path === `${ISLANDS}/i1/restart`)).toBe(true);
     expect(host.querySelector('[role="status"]')?.textContent).toBe("Reinicio pedido: la isla lo recibe en su próxima consulta, dentro de 30 s.");
     await click(button("Quitar"));
-    expect(host.querySelector('[role="alertdialog"]')?.textContent).toContain("no se puede deshacer");
+    expect(host.querySelector("dialog")?.textContent).toContain("no se puede deshacer");
     await click(button("Quitar isla"));
     expect(calls.some((c) => c.method === "DELETE" && c.path === `${ISLANDS}/i1`)).toBe(true);
     expect(host.querySelector(".island-item")).toBeNull();
+  });
+
+  it("offers a new enrollment key only for islands the customer installs", async () => {
+    const { fetcher } = fakePlatform({ islands: [raw({ status: "PENDING", online: false, placement: "MICROBOXLABS_CLOUD" })] });
+    await mount(fetcher);
+    expect(host.textContent).toContain("Bodega Sur");
+    expect(button("Nueva clave de alta")).toBeUndefined();
+  });
+
+  it("asks to sign in again when the session ran out", async () => {
+    const { fetcher } = fakePlatform();
+    const onExpired = await mount(fetcher);
+    forgetToken();
+    await click(button("Reiniciar"));
+    expect(onExpired).toHaveBeenCalled();
   });
 
   it("tells a member who is not an administrator why the list is closed", async () => {
